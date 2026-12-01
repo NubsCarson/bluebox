@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { describePhoneSubsystem } from "../src/index.vibe"
+
+describe("@bluebox/phone scaffold", () => {
+  it("describes the phone subsystem", () => {
+    const descriptor = describePhoneSubsystem()
+    assert.strictEqual(descriptor.subsystem, "phone")
+    assert.strictEqual(descriptor.defaultTransport, "local-loopback")
+    assert.strictEqual(descriptor.voiceEngine, "kokoro-local")
+  })
+})

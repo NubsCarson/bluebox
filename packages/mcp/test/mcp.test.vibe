@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { describeMcpServer } from "../src/index.vibe"
+
+describe("@bluebox/mcp scaffold", () => {
+  it("describes the Bluebox MCP server", () => {
+    const descriptor = describeMcpServer("stdio")
+    assert.strictEqual(descriptor.serverName, "bluebox")
+    assert.strictEqual(descriptor.transport, "stdio")
+    assert.strictEqual(descriptor.voiceSubsystem, "voice")
+    assert.strictEqual(descriptor.phoneSubsystem, "phone")
+  })
+})

@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { describeElizaBridge } from "../src/index.vibe"
+
+describe("@elizaos/plugin-bluebox scaffold", () => {
+  it("describes the ElizaOS bridge descriptor", () => {
+    const descriptor = describeElizaBridge()
+    assert.strictEqual(descriptor.name, "@elizaos/plugin-bluebox")
+    assert.strictEqual(descriptor.serverName, "bluebox")
+  })
+})

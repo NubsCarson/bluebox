@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { describeVoiceSubsystem } from "../src/index.vibe"
+
+describe("@bluebox/voice scaffold", () => {
+  it("describes the voice subsystem", () => {
+    const descriptor = describeVoiceSubsystem()
+    assert.strictEqual(descriptor.subsystem, "voice")
+    assert.strictEqual(descriptor.defaultEngine, "kokoro-local")
+  })
+})

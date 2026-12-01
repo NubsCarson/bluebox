@@ -1,0 +1,22 @@
+import { BLUEBOX_VERSION } from "@bluebox/core"
+import { describeMcpServer } from "@bluebox/mcp"
+import { describePhoneSubsystem } from "@bluebox/phone"
+import { describeVoiceSubsystem } from "@bluebox/voice"
+
+export schema BlueboxElizaPluginDescriptor {
+  readonly name: "@elizaos/plugin-bluebox"
+  readonly version: string
+  readonly serverName: string
+  readonly voiceEngine: string
+  readonly phoneTransport: string
+}
+
+export function describeElizaBridge(): BlueboxElizaPluginDescriptor {
+  return {
+    name: "@elizaos/plugin-bluebox",
+    version: BLUEBOX_VERSION,
+    serverName: describeMcpServer("stdio").serverName,
+    voiceEngine: describeVoiceSubsystem().defaultEngine,
+    phoneTransport: describePhoneSubsystem().defaultTransport,
+  }
+}

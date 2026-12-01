@@ -1,0 +1,1 @@
+export { BLUEBOX_VERSION, normalizePhoneLabel } from "./shared.vibe"

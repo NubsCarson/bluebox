@@ -1,0 +1,23 @@
+import { BLUEBOX_VERSION } from "@bluebox/core"
+import { describePhoneSubsystem } from "@bluebox/phone"
+import { describeVoiceSubsystem } from "@bluebox/voice"
+
+export schema McpTransportMode = "stdio" | "streamable-http"
+
+export schema McpServerDescriptor {
+  readonly serverName: "bluebox"
+  readonly transport: McpTransportMode
+  readonly version: string
+  readonly voiceSubsystem: string
+  readonly phoneSubsystem: string
+}
+
+export function describeMcpServer(transport: McpTransportMode): McpServerDescriptor {
+  return {
+    serverName: "bluebox",
+    transport,
+    version: BLUEBOX_VERSION,
+    voiceSubsystem: describeVoiceSubsystem().subsystem,
+    phoneSubsystem: describePhoneSubsystem().subsystem,
+  }
+}

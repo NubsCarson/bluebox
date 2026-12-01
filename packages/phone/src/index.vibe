@@ -1,0 +1,21 @@
+import { BLUEBOX_VERSION } from "@bluebox/core"
+import { describeVoiceSubsystem } from "@bluebox/voice"
+
+export schema PhoneTransportKind = "mac-continuity" | "local-loopback" | "telnyx-sip"
+
+export schema PhoneSubsystemDescriptor {
+  readonly subsystem: "phone"
+  readonly version: string
+  readonly defaultTransport: PhoneTransportKind
+  readonly voiceEngine: string
+}
+
+export function describePhoneSubsystem(): PhoneSubsystemDescriptor {
+  const voice = describeVoiceSubsystem()
+  return {
+    subsystem: "phone",
+    version: BLUEBOX_VERSION,
+    defaultTransport: "local-loopback",
+    voiceEngine: voice.defaultEngine,
+  }
+}

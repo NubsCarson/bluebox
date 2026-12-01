@@ -1,0 +1,6 @@
+export const BLUEBOX_VERSION = "0.1.0"
+
+export function normalizePhoneLabel(input: string): string {
+  const trimmed = input.trim()
+  return trimmed.length > 0 ? trimmed : "bluebox"
+}

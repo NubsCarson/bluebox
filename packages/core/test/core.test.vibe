@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { BLUEBOX_VERSION, normalizePhoneLabel } from "../src/index.vibe"
+
+describe("@bluebox/core scaffold", () => {
+  it("exports version and shared helpers", () => {
+    assert.strictEqual(BLUEBOX_VERSION, "0.1.0")
+    assert.strictEqual(normalizePhoneLabel("  line-1  "), "line-1")
+    assert.strictEqual(normalizePhoneLabel("   "), "bluebox")
+  })
+})

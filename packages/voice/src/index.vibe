@@ -1,0 +1,17 @@
+import { BLUEBOX_VERSION } from "@bluebox/core"
+
+export schema VoiceEngineKind = "kokoro-local" | "cartesia-ws"
+
+export schema VoiceSubsystemDescriptor {
+  readonly subsystem: "voice"
+  readonly version: string
+  readonly defaultEngine: VoiceEngineKind
+}
+
+export function describeVoiceSubsystem(): VoiceSubsystemDescriptor {
+  return {
+    subsystem: "voice",
+    version: BLUEBOX_VERSION,
+    defaultEngine: "kokoro-local",
+  }
+}

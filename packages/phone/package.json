@@ -1,0 +1,37 @@
+{
+  "name": "@bluebox/phone",
+  "version": "0.1.0",
+  "description": "Agent Phone transport, Mac live call bridge, and telephony orchestration for Bluebox.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "vibelang -p tsconfig.build.json",
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bluebox/core": "workspace:*",
+    "@bluebox/voice": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
+    "vibelang-runtime": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vibelang": "catalog:",
+    "vibelang-vite": "catalog:",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
