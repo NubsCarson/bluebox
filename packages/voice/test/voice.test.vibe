@@ -187,21 +187,26 @@ module node {
   export function runWsTtsSession(
     url: string,
     headers: Readonly<Record<string, string>>,
-    frame: Record<string, unknown>,
+    frames: readonly (Record<string, unknown> | string)[],
   ): Promise<readonly Record<string, unknown>[]> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url, { headers: { ...headers } })
       const received: Record<string, unknown>[] = []
       ws.on("open", () => {
-        ws.send(JSON.stringify(frame))
+        for (const frame of frames) {
+          ws.send(typeof frame === "string" ? frame : JSON.stringify(frame))
+        }
       })
       ws.on("message", (raw) => {
         const text = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw)
         const parsed = JSON.parse(text) as Record<string, unknown>
         received.push(parsed)
-        if (parsed.done === true) {
-          ws.close(1000)
-          resolve(received)
+        if (parsed.type === "done" || parsed.type === "error") {
+          const expectsDone = frames.some((f) => typeof f !== "string" && f.continue !== true)
+          if (!expectsDone || parsed.type === "done") {
+            ws.close(1000)
+            resolve(received)
+          }
         }
       })
       ws.on("error", reject)
@@ -259,6 +264,7 @@ describe('Audio codecs and DTMF generator (spec/voice/index.md, "Story: Run synt
 
     const envReport = inspectVoiceEnvironment()
     assert.strictEqual(envReport.daemonScriptExists, true)
+    assert.strictEqual(typeof envReport.cloneModelCached, "boolean")
 
     const dtmf = generateDtmfPcm16("159*0#,", { sampleRate: 16000, toneMs: 120, pauseMs: 40 })
     assert.strictEqual(dtmf.length > 16000, true)
@@ -570,6 +576,30 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
             )
             try Effect.try(() => assert.strictEqual(badRateRes.status, 400))
 
+            const badEncodingRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/stt/transcribe?encoding=bogus_codec`,
+                "POST",
+                { ...authHeaders, "Content-Type": "application/octet-stream" },
+                speechRes.body,
+              ),
+            )
+            try Effect.try(() => assert.strictEqual(badEncodingRes.status, 400))
+
+            const pcmSpeechRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/v1/audio/speech`,
+                "POST",
+                { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+                JSON.stringify({ model: "paradee-8m", input: "Raw PCM check", voice: "nova", response_format: "pcm" }),
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(pcmSpeechRes.status, 200)
+              assert.strictEqual(pcmSpeechRes.headers["content-type"], "application/octet-stream")
+              assert.strictEqual(pcmSpeechRes.body.byteLength > 0, true)
+            })
+
             const sttForm = buildMultipart([
               { name: "file", filename: "sample.wav", bytes: speechRes.body },
               { name: "model", value: "phonon-2" },
@@ -640,24 +670,44 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
             try Effect.try(() => assert.strictEqual(cloneSynthRes.status, 501))
 
             const wsTtsFrames = try tryPromise(() =>
-              runWsTtsSession(`${server.wsBaseUrl}/tts/websocket?cartesia_version=2026-08-14`, authHeaders, {
-                context_id: "ctx-ws-1",
-                model_id: "paradee-8m",
-                transcript: "Streaming voice timestamps test",
-                voice: { mode: "id", id: DEFAULT_VOICE_ID },
-                output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 16000 },
-                add_timestamps: true,
-                flush: true,
-              }),
+              runWsTtsSession(`${server.wsBaseUrl}/tts/websocket?cartesia_version=2026-08-14`, authHeaders, [
+                {
+                  context_id: "ctx-ws-1",
+                  model_id: "paradee-8m",
+                  transcript: "Streaming voice timestamps",
+                  voice: { mode: "id", id: DEFAULT_VOICE_ID },
+                  output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 16000 },
+                  add_timestamps: true,
+                  continue: true,
+                  flush: true,
+                },
+                {
+                  context_id: "ctx-ws-1",
+                  transcript: "continuation check",
+                  continue: false,
+                  flush: true,
+                },
+              ]),
             )
             try Effect.try(() => {
               const chunkFrames = wsTtsFrames.filter((f) => f.type === "chunk")
               assert.strictEqual(chunkFrames.length > 0, true)
-              assert.strictEqual(wsTtsFrames.some((f) => f.type === "timestamps"), true)
-              assert.strictEqual(wsTtsFrames.some((f) => f.type === "flush_done"), true)
+              assert.strictEqual(wsTtsFrames.filter((f) => f.type === "timestamps").length, 2)
+              assert.strictEqual(wsTtsFrames.filter((f) => f.type === "flush_done").length, 2)
               assert.strictEqual(wsTtsFrames.some((f) => f.type === "done"), true)
               const firstChunk = chunkFrames[0]?.data
               assert.strictEqual(typeof firstChunk === "string" && base64Decode(firstChunk).byteLength > 0, true)
+            })
+
+            const wsCancelFrames = try tryPromise(() =>
+              runWsTtsSession(`${server.wsBaseUrl}/tts/websocket?cartesia_version=2026-08-14`, authHeaders, [
+                "123",
+                { context_id: "ctx-barge", cancel: true },
+              ]),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(wsCancelFrames.some((f) => f.type === "error" && f.status_code === 400), true)
+              assert.strictEqual(wsCancelFrames.some((f) => f.type === "done" && f.context_id === "ctx-barge"), true)
             })
 
             const synth16k = synthesizeTestSpeechPcm16("Hello live STT", { sampleRate: 16000 })
@@ -682,12 +732,34 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
               assert.strictEqual(wsSttResult.frames.some((f) => f.type === "done"), true)
             })
 
+            const synth8k = synthesizeTestSpeechPcm16("Telephony mulaw check", { sampleRate: 8000 })
+            const mulawLeadingSilence = new Uint8Array(400).fill(0xff)
+            const wsMulawResult = try tryPromise(() =>
+              runWsSttSession(
+                `${server.wsBaseUrl}/stt/websocket?model=phonon-2&encoding=pcm_mulaw&sample_rate=8000&language=en`,
+                authHeaders,
+                [mulawLeadingSilence, encodeMulaw(synth8k.pcm16)],
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(wsMulawResult.frames.some((f) => f.type === "transcript" && f.is_final === true), true)
+              assert.strictEqual(wsMulawResult.frames.some((f) => f.type === "done"), true)
+            })
+
             const badWsRate = try tryPromise(() =>
               runWsSttSession(`${server.wsBaseUrl}/stt/websocket?sample_rate=abc`, authHeaders, [], false),
             )
             try Effect.try(() => {
               assert.strictEqual(badWsRate.closeCode, 4400)
               assert.strictEqual(badWsRate.frames[0]?.status_code, 400)
+            })
+
+            const badWsEncoding = try tryPromise(() =>
+              runWsSttSession(`${server.wsBaseUrl}/stt/websocket?encoding=invalid_fmt`, authHeaders, [], false),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(badWsEncoding.closeCode, 4400)
+              assert.strictEqual(badWsEncoding.frames[0]?.status_code, 400)
             })
 
             const oversizedChunk = new Uint8Array(Math.floor(MAX_WS_STT_BUFFER_BYTES / 2) + 1024)

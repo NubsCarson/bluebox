@@ -1,6 +1,6 @@
 // spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
 import { assert, describe, it } from "@effect/vitest"
-import { Call, Pairing, Policy, Voice } from "@bluebox/core"
+import { Call, Pairing, Policy, Voice, base64Encode } from "@bluebox/core"
 import {
   OAuthServerStore,
   inMemoryBlueboxBackendLayer,
@@ -8,7 +8,7 @@ import {
   startHttpMcpServer,
 } from "@bluebox/mcp"
 import { createVoiceClient, createVoiceHttpHandler } from "@bluebox/voice"
-import {
+import defaultPlugin, {
   BlueboxService,
   BlueboxTranscriptionService,
   ElizaModelType,
@@ -18,6 +18,7 @@ import {
   createLocalBlueboxInvoker,
   createRemoteBlueboxInvoker,
   describeElizaBridge,
+  plugin as namedPlugin,
   type AudioStreamResult,
   type ElizaRuntimeLike,
   type ModelRegistrationMetadata,
@@ -84,16 +85,33 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       if (plugin.init) {
         try tryPromise(() => Promise.resolve(plugin.init!({}, fakeRuntime)))
       }
+      for (const [modelType, handler] of Object.entries(plugin.models)) {
+        fakeRuntime.registerModel?.(
+          modelType,
+          (rt, rawParams) =>
+            (handler as (runtime: ElizaRuntimeLike, params: unknown) => Promise<unknown>)(rt, rawParams),
+          plugin.name,
+          plugin.priority,
+          plugin.modelMetadata[modelType],
+        )
+      }
 
-      const discoveredAsr = fakeRuntime
-        .getModelRegistrations?.()
-        .find((r) => r.modelType === "TRANSCRIPTION" && r.metadata?.local === true)
-      const discoveredTts = fakeRuntime
-        .getModelRegistrations?.()
-        .find((r) => r.modelType === "TEXT_TO_SPEECH" && r.metadata?.local === true)
-      try Effect.try(() => assert.strictEqual(discoveredAsr?.provider, "bluebox"))
+      const registeredModels = fakeRuntime.getModelRegistrations?.() ?? []
+      const discoveredAsr = registeredModels.find(
+        (r) => r.modelType === "TRANSCRIPTION" && r.metadata?.local === true,
+      )
+      const discoveredTts = registeredModels.find(
+        (r) => r.modelType === "TEXT_TO_SPEECH" && r.metadata?.local === true,
+      )
+      try Effect.try(() => assert.strictEqual(registeredModels.length, 2))
+      try Effect.try(() => assert.strictEqual(discoveredAsr?.provider, "@elizaos/plugin-bluebox"))
       try Effect.try(() => assert.strictEqual(discoveredAsr?.priority, -50))
+      try Effect.try(() => assert.strictEqual(discoveredTts?.provider, "@elizaos/plugin-bluebox"))
       try Effect.try(() => assert.strictEqual(discoveredTts?.metadata?.streamable, true))
+      try Effect.try(() => assert.strictEqual(defaultPlugin, blueboxPlugin))
+      try Effect.try(() => assert.strictEqual(namedPlugin, blueboxPlugin))
+      try Effect.try(() => assert.strictEqual(blueboxPlugin.packageName, "@elizaos/plugin-bluebox"))
+      try Effect.try(() => assert.ok(blueboxPlugin.autoEnable?.envKeys?.includes("BLUEBOX_BASE_URL")))
 
       const ttsBytes = try tryPromise(() => plugin.models.TEXT_TO_SPEECH(fakeRuntime, { text: "Hello Eliza v4" }))
       try Effect.try(() => assert.ok(ttsBytes instanceof Uint8Array && ttsBytes.byteLength > 44))
@@ -183,6 +201,107 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       try Effect.try(() => assert.strictEqual(remoteCallStatus.success, true))
 
       try tryPromise(() => server.close())
+    }
+  })
+
+  it.effect('propagates plugin options and init config to services, resolves defaultVoiceId, decodes data: audio URIs, and validates action options (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', effect () => {
+    provide makeBridgeLayers() {
+      const oauthStore = try OAuthServerStore
+      const testVoiceHttp = createVoiceHttpHandler({ client: createVoiceClient({ mode: "test" }) })
+      const server = try startHttpMcpServer({
+        host: "127.0.0.1",
+        port: 0,
+        rawHandler: (req, res) => testVoiceHttp.handleHttp(req, res),
+      })
+      try ensuring(
+        effect {
+          const issued = try oauthStore.issueLocalBearerToken("eliza-v4-config", "voice:read voice:speak voice:transcribe policy:read")
+          const emptyRuntime: ElizaRuntimeLike = { agentId: "eliza-empty" }
+
+          const configuredByOptions = createBlueboxElizaPlugin({
+            baseUrl: server.url,
+            bearerToken: issued.accessToken,
+            defaultVoiceId: "bf_isabella",
+          })
+          const [OptSvcClass, OptTrClass] = configuredByOptions.services!
+          const optSvc = (try tryPromise(() => OptSvcClass!.start(emptyRuntime))) as BlueboxService
+          const optTr = (try tryPromise(() => OptTrClass!.start(emptyRuntime))) as BlueboxTranscriptionService
+          try Effect.try(() => assert.strictEqual(optSvc instanceof BlueboxService, true))
+          try Effect.try(() => assert.strictEqual(optTr instanceof BlueboxTranscriptionService, true))
+          try Effect.try(() => assert.strictEqual(optSvc.invoker.baseUrl, server.url))
+
+          const trVoices = try tryPromise(() => optTr.getAvailableVoices())
+          const trBuf = try tryPromise(() => optTr.textToSpeech("Bound service synthesis"))
+          try Effect.try(() => assert.ok(trVoices.length >= 8))
+          try Effect.try(() => assert.ok(trBuf.byteLength > 44))
+
+          const configuredByInit = createBlueboxElizaPlugin()
+          try tryPromise(() =>
+            Promise.resolve(
+              configuredByInit.init?.(
+                {
+                  BLUEBOX_BASE_URL: server.url,
+                  BLUEBOX_BEARER_TOKEN: issued.accessToken,
+                  BLUEBOX_VOICE_ID: "am_puck",
+                },
+                emptyRuntime,
+              ),
+            ),
+          )
+          const [InitSvcClass] = configuredByInit.services!
+          const initSvc = (try tryPromise(() => InitSvcClass!.start(emptyRuntime))) as BlueboxService
+          try Effect.try(() => assert.strictEqual(initSvc.invoker.baseUrl, server.url))
+
+          const initWav = (try tryPromise(() =>
+            configuredByInit.models.TEXT_TO_SPEECH(emptyRuntime, "Init config speech check"),
+          )) as Uint8Array
+          try Effect.try(() => assert.ok(initWav.byteLength > 44))
+
+          const dataUri = `data:audio/wav;base64,${base64Encode(initWav)}`
+          const dataUriTranscript = try tryPromise(() =>
+            configuredByInit.models.TRANSCRIPTION(emptyRuntime, {
+              audioUrl: dataUri,
+              mimeType: "audio/wav",
+            }),
+          )
+          const arrayBufferCopy = new ArrayBuffer(initWav.byteLength)
+          new Uint8Array(arrayBufferCopy).set(initWav)
+          const arrayBufferTranscript = try tryPromise(() =>
+            configuredByInit.models.TRANSCRIPTION(emptyRuntime, arrayBufferCopy),
+          )
+          try Effect.try(() => assert.ok(dataUriTranscript.length > 0))
+          try Effect.try(() => assert.ok(arrayBufferTranscript.length > 0))
+
+          let capturedVoiceId = ""
+          const localInvoker = try createLocalBlueboxInvoker({ actorId: "voice-default-check", humanConfirmed: false })
+          const defaultVoicePlugin = createBlueboxElizaPlugin({
+            defaultVoiceId: "bf_isabella",
+            invoker: {
+              ...localInvoker,
+              speakBytes: async (input) => {
+                capturedVoiceId = input.voiceId ?? ""
+                return localInvoker.speakBytes(input)
+              },
+            },
+          })
+          try tryPromise(() => defaultVoicePlugin.models.TEXT_TO_SPEECH(emptyRuntime, { text: "Default voice check" }))
+          try Effect.try(() => assert.strictEqual(capturedVoiceId, "bf_isabella"))
+
+          const speakAction = defaultVoicePlugin.actions.find((a) => a.name === "BLUEBOX_SPEAK")!
+          const prepAction = defaultVoicePlugin.actions.find((a) => a.name === "BLUEBOX_PREPARE_CALL")!
+          const speakValidViaOptions = try tryPromise(() =>
+            speakAction.validate(emptyRuntime, { content: {} }, undefined, { parameters: { text: "From options" } }),
+          )
+          const prepValidViaOptions = try tryPromise(() =>
+            prepAction.validate(emptyRuntime, { content: {} }, undefined, { parameters: { destination: "+14155550199" } }),
+          )
+          const prepInvalidEmpty = try tryPromise(() => prepAction.validate(emptyRuntime, { content: {} }))
+          try Effect.try(() => assert.strictEqual(speakValidViaOptions, true))
+          try Effect.try(() => assert.strictEqual(prepValidViaOptions, true))
+          try Effect.try(() => assert.strictEqual(prepInvalidEmpty, false))
+        },
+        Effect.promise(() => server.close()),
+      )
     }
   })
 })

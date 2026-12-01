@@ -819,7 +819,7 @@ module node {
         ? fs.readFileSync(handle.audioLeasePath, "utf8")
         : ""
       const existing = parseLeaseFile(existingRaw)
-      if (existing !== undefined && isPidAlive(existing.pid)) {
+      if (existing !== undefined && (isPidAlive(existing.pid) || existing.needsHangup)) {
         throw makeLeaseConflictCause(existing.callId, existing.pid, handle.audioLeasePath)
       }
       try {

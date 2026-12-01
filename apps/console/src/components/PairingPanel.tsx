@@ -208,13 +208,13 @@ export function PairingPanel({
           <div className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-foreground">MCP Server</span>
-              <span className="font-mono text-xs text-primary">
+              <span className="font-mono text-xs text-info">
                 {snapshot.metadata.integrations.mcpTransport === "stdio+http" ? "stdio + OAuth 2.1" : "stdio"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <code className="truncate font-mono text-xs text-muted-foreground">{mcpUrl}</code>
-              <CopyButton text={mcpUrl} label="Copy" ariaLabel="Copy MCP endpoint URL" variant="subtle" />
+              <CopyButton text={mcpUrl} ariaLabel="Copy MCP endpoint URL" variant="subtle" />
             </div>
           </div>
 

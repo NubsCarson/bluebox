@@ -61,8 +61,22 @@ export function makeSingleChunkAudioStream(bytes: Uint8Array, mimeType: string):
   };
 }
 
+function decodeDataAudioUri(uri: string): Uint8Array {
+  const commaIdx = uri.indexOf(",");
+  if (commaIdx < 0) {
+    throw new Error("Invalid data: audio URI (missing comma separator)");
+  }
+  const meta = uri.slice(5, commaIdx);
+  const payload = uri.slice(commaIdx + 1);
+  if (/;base64$/i.test(meta) || meta.toLowerCase().includes(";base64;")) {
+    return new Uint8Array(Buffer.from(payload, "base64"));
+  }
+  return new Uint8Array(Buffer.from(decodeURIComponent(payload), "utf8"));
+}
+
 export async function readAudioInputBytes(
   input: string | Uint8Array | ArrayBuffer | NodeJS.ReadableStream,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   if (input instanceof Uint8Array) {
     return input;
@@ -71,14 +85,21 @@ export async function readAudioInputBytes(
     return new Uint8Array(input);
   }
   if (typeof input === "string") {
-    if (input.startsWith("http://") || input.startsWith("https://")) {
-      const res = await fetch(input, { signal: AbortSignal.timeout(30_000) });
+    const trimmed = input.trim();
+    if (trimmed.length === 0) {
+      throw new Error("Audio input URL or path must be non-empty");
+    }
+    if (trimmed.startsWith("data:")) {
+      return decodeDataAudioUri(trimmed);
+    }
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      const res = await fetch(trimmed, { signal: signal ?? AbortSignal.timeout(30_000) });
       if (!res.ok) {
         throw new Error(`Failed to fetch audio URL (${String(res.status)})`);
       }
       return new Uint8Array(await res.arrayBuffer());
     }
-    const filePath = input.startsWith("file://") ? new URL(input) : input;
+    const filePath = trimmed.startsWith("file://") ? new URL(trimmed) : trimmed;
     return new Uint8Array(fs.readFileSync(filePath));
   }
   const chunks: Uint8Array[] = [];

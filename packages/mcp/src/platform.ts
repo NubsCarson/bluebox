@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
-import type { Duplex } from "node:stream";
+import type { Duplex, Readable, Writable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -11,7 +11,13 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
+  isJSONRPCErrorResponse,
+  isJSONRPCNotification,
+  isJSONRPCRequest,
+  isJSONRPCResultResponse,
   type CallToolResult,
+  type JSONRPCMessage,
+  type RequestId,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import AjvImport, { type ValidateFunction } from "ajv";
@@ -117,6 +123,23 @@ export function tryParseJsonValue(
   }
 }
 
+const activeServerCalls = new WeakMap<Server, Set<Promise<unknown>>>();
+
+async function trackServerCall<T>(server: Server, run: () => Promise<T>): Promise<T> {
+  let active = activeServerCalls.get(server);
+  if (!active) {
+    active = new Set();
+    activeServerCalls.set(server, active);
+  }
+  const task = run();
+  active.add(task);
+  try {
+    return await task;
+  } finally {
+    active.delete(task);
+  }
+}
+
 export function createMcpSdkServer(
   name: string,
   version: string,
@@ -127,26 +150,147 @@ export function createMcpSdkServer(
 ): Server {
   const server = new Server({ name, version }, { capabilities: { tools: {} } });
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const tools = await handler.listTools();
-    return { tools: [...tools] };
-  });
+  server.setRequestHandler(ListToolsRequestSchema, async () =>
+    trackServerCall(server, async () => {
+      const tools = await handler.listTools();
+      return { tools: [...tools] };
+    }),
+  );
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const args = request.params.arguments ?? {};
-    return handler.callTool(request.params.name, args);
-  });
+  server.setRequestHandler(CallToolRequestSchema, async (request) =>
+    trackServerCall(server, async () => {
+      const args = request.params.arguments ?? {};
+      return handler.callTool(request.params.name, args);
+    }),
+  );
 
   return server;
 }
 
-export async function connectStdioServer(server: Server): Promise<() => Promise<void>> {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  return async () => {
-    await transport.close();
-    await server.close();
+export interface StdioServerOptions {
+  readonly stdin?: Readable;
+  readonly stdout?: Writable;
+}
+
+export interface StdioServerHandle {
+  readonly waitForIdle: () => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+export async function connectStdioServer(
+  server: Server,
+  options?: StdioServerOptions,
+): Promise<StdioServerHandle> {
+  const stdin = options?.stdin ?? process.stdin;
+  const stdout = options?.stdout ?? process.stdout;
+  const transport = new StdioServerTransport(stdin, stdout);
+
+  const pendingRequestCounts = new Map<RequestId, number>();
+  const pendingSends = new Set<Promise<void>>();
+  const idleWaiters = new Set<() => void>();
+  let closePromise: Promise<void> | undefined;
+
+  const isTransportIdle = (): boolean =>
+    pendingRequestCounts.size === 0 && pendingSends.size === 0;
+
+  const notifyIfIdle = (): void => {
+    if (!isTransportIdle()) {
+      return;
+    }
+    for (const resolve of idleWaiters) {
+      resolve();
+    }
+    idleWaiters.clear();
   };
+
+  const decrementPendingRequest = (id: RequestId): void => {
+    const count = pendingRequestCounts.get(id);
+    if (count === undefined) {
+      return;
+    }
+    if (count <= 1) {
+      pendingRequestCounts.delete(id);
+    } else {
+      pendingRequestCounts.set(id, count - 1);
+    }
+  };
+
+  transport.onmessage = (message: JSONRPCMessage): void => {
+    if (isJSONRPCRequest(message)) {
+      pendingRequestCounts.set(message.id, (pendingRequestCounts.get(message.id) ?? 0) + 1);
+    } else if (
+      isJSONRPCNotification(message) &&
+      message.method === "notifications/cancelled" &&
+      message.params !== undefined &&
+      "requestId" in message.params
+    ) {
+      const reqId: unknown = message.params.requestId;
+      if (typeof reqId === "string" || typeof reqId === "number") {
+        decrementPendingRequest(reqId);
+        notifyIfIdle();
+      }
+    }
+  };
+
+  const baseSend = transport.send.bind(transport);
+  transport.send = (message: JSONRPCMessage): Promise<void> => {
+    const sendTask = baseSend(message).finally(() => {
+      pendingSends.delete(sendTask);
+      if (
+        (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
+        message.id !== undefined
+      ) {
+        decrementPendingRequest(message.id);
+      }
+      notifyIfIdle();
+    });
+    pendingSends.add(sendTask);
+    return sendTask;
+  };
+
+  const clearTransportPending = (): void => {
+    pendingRequestCounts.clear();
+    pendingSends.clear();
+    notifyIfIdle();
+  };
+  stdout.once("close", clearTransportPending);
+  transport.onclose = clearTransportPending;
+
+  await server.connect(transport);
+
+  const hasPendingWork = (): boolean => {
+    const active = activeServerCalls.get(server);
+    const hasActive = active !== undefined && active.size > 0;
+    const hasPendingTransport = !isTransportIdle() && !stdout.destroyed && !stdout.writableEnded;
+    return hasActive || hasPendingTransport;
+  };
+
+  const waitForIdle = async (): Promise<void> => {
+    do {
+      const active = activeServerCalls.get(server);
+      if (active && active.size > 0) {
+        await Promise.allSettled([...active]);
+      } else if (!isTransportIdle() && !stdout.destroyed && !stdout.writableEnded) {
+        await new Promise<void>((resolve) => {
+          idleWaiters.add(resolve);
+        });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    } while (hasPendingWork());
+  };
+
+  const close = async (): Promise<void> => {
+    closePromise ??= (async () => {
+      await waitForIdle();
+      stdout.off("close", clearTransportPending);
+      await transport.close();
+      await server.close();
+    })();
+    return closePromise;
+  };
+
+  return { waitForIdle, close };
 }
 
 export interface InMemoryMcpPair {

@@ -13,7 +13,6 @@ import {
 
 type ConsoleRuntime = ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
 export type ConsoleConnectionState = "connecting" | "live" | "disconnected";
-export type ThemeMode = "light" | "dark";
 
 export interface VoiceAuditionState {
   readonly status: "idle" | "loading" | "playing" | "disconnected" | "error";
@@ -93,7 +92,7 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string): Promis
     method: "POST",
     headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
     body: JSON.stringify({
-      model_id: "sonic-2",
+      model_id: "paradee-8m",
       transcript,
       voice: { mode: "id", id: voiceId },
       output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
@@ -474,70 +473,5 @@ export function useConsole(runtime: ConsoleRuntime = defaultConsoleRuntime): {
     audition: storeState.audition,
     actionError: storeState.actionError,
     actions,
-  };
-}
-
-const themeListeners = new Set<() => void>();
-let explicitTheme: ThemeMode | null = null;
-
-function readDocumentTheme(): ThemeMode {
-  if (explicitTheme !== null) return explicitTheme;
-  if (typeof document !== "undefined") {
-    const root = document.documentElement;
-    if (root.classList.contains("dark")) return "dark";
-    if (root.classList.contains("light")) return "light";
-  }
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-  return "light";
-}
-
-function applyThemeToDocument(mode: ThemeMode): void {
-  explicitTheme = mode;
-  if (typeof document !== "undefined") {
-    const root = document.documentElement;
-    root.classList.toggle("dark", mode === "dark");
-    root.classList.toggle("light", mode === "light");
-  }
-  for (const listener of themeListeners) {
-    listener();
-  }
-}
-
-function subscribeTheme(listener: () => void): () => void {
-  themeListeners.add(listener);
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onMediaChange = () => {
-      if (explicitTheme === null) {
-        for (const notify of themeListeners) notify();
-      }
-    };
-    media.addEventListener("change", onMediaChange);
-    return () => {
-      themeListeners.delete(listener);
-      media.removeEventListener("change", onMediaChange);
-    };
-  }
-  return () => {
-    themeListeners.delete(listener);
-  };
-}
-
-function serverTheme(): ThemeMode {
-  return "light";
-}
-
-export function useTheme(): {
-  readonly theme: ThemeMode;
-  readonly setTheme: (next: ThemeMode) => void;
-  readonly toggleTheme: () => void;
-} {
-  const theme = useSyncExternalStore(subscribeTheme, readDocumentTheme, serverTheme);
-  return {
-    theme,
-    setTheme: applyThemeToDocument,
-    toggleTheme: () => applyThemeToDocument(theme === "dark" ? "light" : "dark"),
   };
 }

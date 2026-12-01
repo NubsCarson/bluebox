@@ -54,7 +54,7 @@ export const mcpCommand = defineCommand({
       });
       const relayHub = await Effect.runPromise(createChatRelayHub());
       const layer = makeBlueboxRuntimeMcpLayer({ store, voiceClient, relayHub });
-      const closeStdio = await Effect.runPromise(
+      const stdio = await Effect.runPromise(
         Effect.provide(
           startStdioMcpServer({
             actorId: flags.actor ?? "stdio-agent",
@@ -63,10 +63,13 @@ export const mcpCommand = defineCommand({
           layer,
         ),
       );
-      await waitForShutdownSignal(true);
-      await closeStdio();
+      try {
+        await waitForShutdownSignal(true);
+      } finally {
+        await stdio.close();
+      }
     });
 
-    return { ok: true, data: { stopped: true } };
+    return { ok: true, data: { stopped: true }, silentStdout: true };
   },
 });

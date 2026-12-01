@@ -628,20 +628,30 @@ effect function runRehearseCall(
 
   let synthesizedBytes = 0
   let lastAudio: Uint8Array = new Uint8Array(0)
-  for (const heard of input.callerTurns) {
-    const turn = try runProcessTurn(rt, { callId, heard, brain: input.brain, synthesize: true })
-    synthesizedBytes += turn.audioBytes
-    if (turn.audioBytes > 0) {
-      lastAudio = turn.audio
+  effect {
+    for (const heard of input.callerTurns) {
+      const turn = try runProcessTurn(rt, { callId, heard, brain: input.brain, synthesize: true })
+      synthesizedBytes += turn.audioBytes
+      if (turn.audioBytes > 0) {
+        lastAudio = turn.audio
+      }
     }
-  }
 
-  if (input.recordRequested === true && input.recordingConsent === "grant") {
-    try runGrantConsent(rt, callId)
-    const recordingPayload = lastAudio.byteLength > 0 ? lastAudio : new Uint8Array([0x52, 0x49, 0x46, 0x46])
-    try runPersistRecording(rt, callId, recordingPayload)
-  } else if (input.recordRequested === true && input.recordingConsent === "deny") {
-    try runDenyConsent(rt, callId)
+    if (input.recordRequested === true && input.recordingConsent === "grant") {
+      try runGrantConsent(rt, callId)
+      const recordingPayload = lastAudio.byteLength > 0 ? lastAudio : new Uint8Array([0x52, 0x49, 0x46, 0x46])
+      try runPersistRecording(rt, callId, recordingPayload)
+    } else if (input.recordRequested === true && input.recordingConsent === "deny") {
+      try runDenyConsent(rt, callId)
+    }
+  } catch effect (err) => {
+    const failedState =
+      rt.store.callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => liveState
+    syncCallRecord(rt.store, Call.findCall(failedState.calls, callId), {
+      outcome: `rehearsal-failed:${err._tag}`,
+      endedAt: try Clock.currentTimeMillis,
+    }) catch () => prepared.record
+    throw err
   }
 
   const done = try runHangupCall(rt, {

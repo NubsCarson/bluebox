@@ -324,7 +324,8 @@ export const serveCommand = defineCommand({
       }
 
       ctx.io.writeOut(`Bluebox daemon listening on ${running.url}\n`);
-      ctx.io.writeOut(`  Console Airgap: ${running.url}/\n`);
+      ctx.io.writeOut(`  Landing Page:   ${running.url}/\n`);
+      ctx.io.writeOut(`  Console Airgap: ${running.url}/console\n`);
       ctx.io.writeOut(`  Cartesia Voice: ${running.url}/tts/bytes (WS: /tts/websocket, /stt/websocket)\n`);
       ctx.io.writeOut(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
       ctx.io.writeOut(`  Agent Skill:    ${running.url}/SKILL.md\n`);

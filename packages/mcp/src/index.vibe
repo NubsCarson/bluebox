@@ -76,6 +76,7 @@ export {
 } from "./runtime-adapter.vibe"
 
 export {
+  connectStdioServer,
   jsonResponse,
   randomOpaqueToken,
   randomUserCode,
@@ -88,4 +89,6 @@ export {
   type RawHttpRequest,
   type RawPreBodyHandler,
   type RunningHttpServer,
+  type StdioServerHandle,
+  type StdioServerOptions,
 } from "./platform.ts"

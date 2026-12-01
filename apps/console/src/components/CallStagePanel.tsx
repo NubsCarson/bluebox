@@ -29,7 +29,7 @@ function callStatusTone(status: Call.CallStatus): string {
     case "CallFailed":
       return "bg-destructive";
     case "CallCompleted":
-      return "bg-primary";
+      return "bg-info";
     case "CallPrepared":
     case "CallEnded":
       return "bg-muted-foreground";
@@ -101,7 +101,7 @@ function CallSessionItem({
     <li
       className={cn(
         "flex flex-col gap-2.5 rounded-lg border p-3.5 transition-colors",
-        isSelected ? "border-primary bg-accent/40" : "border-border bg-background",
+        isSelected ? "border-foreground/50 bg-secondary/50" : "border-border bg-background",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,7 +229,7 @@ function ChatRelayCard({
               className={cn(
                 "rounded-md border px-2 py-0.5 font-mono text-xs",
                 activeAwaitingReply
-                  ? "border-primary bg-primary/15 text-primary"
+                  ? "border-info/50 bg-info/15 text-info"
                   : "border-border bg-secondary text-secondary-foreground",
               )}
             >
@@ -257,7 +257,7 @@ function ChatRelayCard({
                   className={cn(
                     "flex flex-col gap-0.5 rounded-md border px-3 py-2 text-xs",
                     turn.speaker === "TurnAgent"
-                      ? "border-primary/40 bg-accent/50"
+                      ? "border-info/35 bg-info/10"
                       : turn.speaker === "TurnCaller"
                         ? "border-border bg-card"
                         : "border-border bg-muted/60",
@@ -445,8 +445,8 @@ export function CallStagePanel({
                       "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs transition-colors",
                       focusRing,
                       selectedMode === item.mode
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-secondary text-secondary-foreground hover:bg-accent",
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-secondary text-secondary-foreground hover:border-foreground/40 hover:bg-accent",
                     )}
                   >
                     {item.label}

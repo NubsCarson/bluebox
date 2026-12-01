@@ -61,6 +61,18 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
   else
     printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
   fi
+
+  CLONE_MODEL="${BLUEBOX_CLONE_MODEL:-mlx-community/pocket-tts}"
+  if [[ "${BLUEBOX_INSTALL_CLONE_MODEL:-1}" != "0" && "$CLONE_MODEL" != "none" && "$CLONE_MODEL" != "off" ]]; then
+    printf '[bluebox] Pre-caching local MLX zero-shot voice cloning model (%s)...\n' "$CLONE_MODEL"
+    "$PYTHON_BIN" - "$CLONE_MODEL" <<'PY'
+import sys
+from mlx_audio.tts.utils import get_model_path
+model_id = sys.argv[1]
+path = get_model_path(model_id)
+print(f"  [ok] cached {model_id} -> {path}")
+PY
+  fi
 fi
 
 printf '[bluebox] Verifying installed Python modules...\n'
@@ -78,6 +90,13 @@ for mod in ("mlx", "fermion", "mlx_audio"):
         print(f"  [ok] {mod} (Apple Silicon MLX)")
     except Exception:
         pass
+try:
+    from huggingface_hub import try_to_load_from_cache
+    cfg = try_to_load_from_cache("mlx-community/pocket-tts", "config.json")
+    if isinstance(cfg, str):
+        print("  [ok] mlx-community/pocket-tts cached (lazy-load local voice cloning)")
+except Exception:
+    pass
 PY
 
 printf '[bluebox] Setup complete! Start daemon with:\n  %s %s --host 127.0.0.1 --port 4291\n' \

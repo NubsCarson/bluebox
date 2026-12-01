@@ -3,14 +3,12 @@ import { useRef, useState } from "react";
 
 export function CopyButton({
   text,
-  label = "Copy",
+  variant,
   ariaLabel,
-  variant = "subtle",
 }: {
   readonly text: string;
-  readonly label?: string;
+  readonly variant: "primary" | "subtle";
   readonly ariaLabel?: string;
-  readonly variant?: "primary" | "subtle";
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [copyCycle, setCopyCycle] = useState(0);
@@ -54,27 +52,29 @@ export function CopyButton({
         data-failed={copyState === "failed" ? "" : undefined}
         onClick={() => void handleCopy()}
         className={cn(
-          "inline-flex cursor-pointer items-center justify-center rounded-md font-mono text-xs font-medium",
+          "inline-flex cursor-pointer items-center justify-center font-semibold",
           focusRing,
-          variant === "primary" ? "h-8 min-w-24 px-3.5" : "h-7 min-w-20 border px-2.5",
+          variant === "primary"
+            ? "min-h-9 min-w-24 rounded-lg px-4 py-1.5 text-xs"
+            : "min-h-7 min-w-20 rounded-md border px-2.5 py-1 font-mono text-xs",
           copyState === "copied"
             ? variant === "primary"
-              ? "bg-ok text-primary-foreground"
-              : "border-ok bg-ok/15 text-ok"
+              ? "bg-ok text-background"
+              : "border-ok/40 bg-ok/15 text-ok"
             : copyState === "failed"
               ? variant === "primary"
                 ? "bg-destructive text-destructive-foreground"
-                : "border-destructive bg-destructive/15 text-destructive"
+                : "border-destructive/40 bg-destructive/15 text-destructive"
               : variant === "primary"
-                ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                : "border-border bg-secondary text-secondary-foreground hover:bg-accent",
+                ? "bg-foreground text-background hover:opacity-90"
+                : "border-border bg-card text-foreground transition-colors hover:border-foreground/40",
         )}
       >
         {copyState === "idle" ? (
-          label
+          "Copy"
         ) : (
           <span key={copyCycle} data-bbx="copy-timer" onAnimationEnd={resetFeedback}>
-            {copyState === "copied" ? "Copied" : "Failed"}
+            {copyState === "copied" ? "Copied ✓" : "Copy failed"}
           </span>
         )}
       </button>

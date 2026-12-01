@@ -47,6 +47,9 @@ export function createCliVoiceClient(options: {
 }
 
 export async function waitForShutdownSignal(watchStdinEof = false): Promise<void> {
+  if (watchStdinEof && (process.stdin.readableEnded || process.stdin.destroyed)) {
+    return;
+  }
   await new Promise<void>((resolve) => {
     let settled = false;
     const done = () => {
@@ -63,9 +66,9 @@ export async function waitForShutdownSignal(watchStdinEof = false): Promise<void
     process.on("SIGINT", done);
     process.on("SIGTERM", done);
     if (watchStdinEof) {
-      process.stdin.resume();
       process.stdin.on("end", done);
       process.stdin.on("close", done);
+      process.stdin.resume();
     }
   });
 }

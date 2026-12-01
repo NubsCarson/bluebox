@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "specs": {
+    "spec/call/index.md": {
+      "@document": [
+        "1f541eb82b8a"
+      ],
+      "## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease": [
+        "ea7418671037"
+      ],
+      "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
+        "f69abbb3d718",
+        "39b1b3f3d0df"
+      ],
+      "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
+        "9eb508d01cfc"
+      ],
+      "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
+        "4ed1a733dd66",
+        "c8fbce248764",
+        "ab785facf210"
+      ]
+    },
+    "spec/console/index.md": {
+      "@document": [
+        "df9d2d67dbe7"
+      ]
+    },
+    "spec/voice/index.md": {
+      "@document": [
+        "ea3a80884a6d"
+      ],
+      "## Story: Track daemon readiness and register or clone voices with consent": [
+        "7533542dd5c9"
+      ],
+      "Story: Track daemon readiness and register or clone voices with consent / Voice records have unique IDs, cloned voices require recorded speaker consent, and local vs cloud engines are explicitly classified": [
+        "c1511d4799ed",
+        "d17b4a5278d9"
+      ],
+      "## Story: Run synthesis jobs safely against active voices and a warm daemon": [
+        "620a90bbdf77"
+      ],
+      "Story: Run synthesis jobs safely against active voices and a warm daemon / Active synthesis jobs reference active voices and terminal jobs stay terminal": [
+        "400d507bea03",
+        "3fdc19a116e5",
+        "0169da130c03"
+      ]
+    },
+    "spec/policy/index.md": {
+      "@document": [
+        "0e741fee16ee"
+      ],
+      "## Story: Isolate provider secrets and govern outbound dialing safety postures": [
+        "0009b5efa380"
+      ],
+      "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
+        "0b142952f7d7",
+        "34fd1e130a36"
+      ],
+      "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
+        "b81447d1a293"
+      ],
+      "Story: Evaluate outbound dial attempts and record an immutable audit trail / Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record": [
+        "6547a6245d2d",
+        "79cf494d552b",
+        "2fe476ccb0e5"
+      ]
+    },
+    "spec/pairing/index.md": {
+      "@document": [
+        "8a354204dafc"
+      ],
+      "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
+        "1181816457ba"
+      ],
+      "Story: Pair agents through single-use human confirmation without leaking raw tokens / Pairing sessions and tokens are uniquely indexed, human-approved before collection, single-use, and non-regressing": [
+        "4de4f2868892",
+        "1553fb644e22"
+      ]
+    },
+    "spec/core/index.md": {
+      "@document": [
+        "a2bc41f6c3e5"
+      ],
+      "## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems": [
+        "bcd3d721370d"
+      ],
+      "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
+        "0fea123e16dd",
+        "4836e90230e4",
+        "69dfe1cd7182"
+      ]
+    },
+    "spec/index.md": {
+      "@document": [
+        "2148c3644612"
+      ]
+    }
+  },
+  "contracts": {},
+  "unproved": {}
+}

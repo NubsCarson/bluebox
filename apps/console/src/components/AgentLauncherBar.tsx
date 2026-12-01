@@ -2,6 +2,7 @@ import { getAgentLink, getHermesSkillLink, type AgentId, type Platform } from "a
 import { AgentIcon, AgentLink } from "agent-deeplinks/react";
 import { cn, focusRing } from "@repo/ui";
 import { CopyButton } from "./CopyButton.tsx";
+import { trackSpotlight } from "./shared.tsx";
 
 const LAUNCHER_TARGETS: readonly {
   readonly id: AgentId;
@@ -20,83 +21,99 @@ const LAUNCHER_TARGETS: readonly {
   { id: "hermes", label: "Hermes", platform: "desktop", mode: "hermes-skill", monochromeDark: true },
 ];
 
+const PILL_LINK_CLASS = cn(
+  "inline-flex items-center gap-1 rounded-full border border-foreground/30 bg-secondary px-2.5 py-0.5 font-medium text-foreground transition-colors hover:border-foreground/70 hover:bg-accent",
+  focusRing,
+);
+
 const LAUNCHER_LINK_CLASS = cn(
-  "inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium text-card-foreground shadow-sm hover:bg-accent",
+  "inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground",
   focusRing,
 );
 
 export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }) {
   const cleanOrigin = nodeOrigin.replace(/\/+$/, "");
   const skillUrl = `${cleanOrigin}/SKILL.md`;
-  const prompt = `Read ${skillUrl} and pair with Bluebox.`;
-  const cartesiaEnv = `CARTESIA_BASE_URL=${cleanOrigin}`;
+  const prompt = `Read ${skillUrl} and follow it.`;
 
   return (
-    <section aria-labelledby="bluebox-hero-heading" className="flex flex-col gap-3.5">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 text-foreground">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-            MIT · Local-First Voice OS
-          </span>
-          <span>186/186 Dafny proved</span>
+    <section className="flex flex-col items-center gap-8 pt-6 pb-2 text-center sm:pt-12">
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-mono text-xs text-muted-foreground">
+        <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-muted-foreground">
+          100% MIT
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span>Built on</span>
           <a
-            href="/SKILL.md"
+            href="https://vibestack.fun"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-primary underline-offset-4 hover:underline"
+            data-bbx="press"
+            className={PILL_LINK_CLASS}
           >
-            /SKILL.md ↗
+            <span>Vibestack</span>
+            <span aria-hidden="true">↗</span>
           </a>
-        </div>
-        <h1
-          id="bluebox-hero-heading"
-          className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl"
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span>Written in</span>
+          <a
+            href="https://vibelang.sh"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-bbx="press"
+            className={PILL_LINK_CLASS}
+          >
+            <span>VibeLang</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        </span>
+        <a
+          href="https://github.com/NubsCarson/bluebox#formal-verification"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-bbx="press"
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border border-info/40 bg-info/10 px-2.5 py-0.5 font-medium text-info transition-colors hover:border-info/70",
+            focusRing,
+          )}
         >
-          Local Cartesia-compatible Voice OS &amp; personal agent phone — agents connect in one click, you hold the
-          airgap.
-        </h1>
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+          <span>186/186 Proved</span>
+        </a>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div
-          data-bbx="skill-command"
-          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 shadow-sm lg:col-span-7"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span aria-hidden="true" className="font-mono text-xs font-semibold text-primary">
-              SKILL
-            </span>
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{prompt}</code>
-          </div>
-          <CopyButton
-            text={prompt}
-            label="Copy prompt"
-            ariaLabel="Copy SKILL.md prompt"
-            variant="primary"
-          />
-        </div>
+      <h1 className="text-balance text-5xl font-extrabold tracking-tight text-foreground sm:text-7xl">
+        Own your{" "}
+        <span className="inline-block rounded-xl bg-foreground px-4 py-1 text-background">voice.</span>
+      </h1>
 
+      <p className="max-w-xl text-pretty text-base text-muted-foreground sm:text-lg">
+        One link gives every AI agent sub-60ms local speech, transcription, and your personal Mac phone line.
+      </p>
+
+      <div className="flex w-full max-w-2xl flex-col items-center gap-2.5">
         <div
-          data-bbx="cartesia-endpoint"
-          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 shadow-sm lg:col-span-5"
+          data-bbx="command"
+          onPointerMove={trackSpotlight}
+          className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span aria-hidden="true" className="font-mono text-xs font-semibold text-ok">
-              API
+            <span aria-hidden="true" className="font-mono text-xs text-ok">
+              $
             </span>
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{cartesiaEnv}</code>
+            <code className="min-w-0 flex-1 truncate text-left font-mono text-xs text-foreground sm:text-sm">
+              {prompt}
+            </code>
           </div>
-          <CopyButton
-            text={cartesiaEnv}
-            label="Copy URL"
-            ariaLabel="Copy CARTESIA_BASE_URL"
-            variant="subtle"
-          />
+          <CopyButton text={prompt} variant="primary" ariaLabel="Copy SKILL.md prompt" />
         </div>
+        <p className="font-mono text-xs text-muted-foreground">
+          Drop-in Cartesia API at 127.0.0.1:4290 · zero cloud bills, zero typing required.
+        </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+      <div className="grid w-full max-w-2xl grid-cols-2 gap-2 sm:grid-cols-4">
         {LAUNCHER_TARGETS.map((target) => {
           const icon = (
             <AgentIcon
@@ -116,7 +133,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
                 data-bbx="agent"
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`${target.label} with bluebox skill`}
+                aria-label={`Launch ${target.label} with bluebox skill`}
                 className={LAUNCHER_LINK_CLASS}
               >
                 {icon}
@@ -134,7 +151,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
               data-bbx="agent"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`${target.label} with bluebox skill`}
+              aria-label={`Launch ${target.label} with bluebox skill`}
               className={LAUNCHER_LINK_CLASS}
             >
               {icon}

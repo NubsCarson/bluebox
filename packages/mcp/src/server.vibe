@@ -15,6 +15,8 @@ import {
   type RawHttpRequest,
   type RawPreBodyHandler,
   type RunningHttpServer,
+  type StdioServerHandle,
+  type StdioServerOptions,
 } from "./platform.ts"
 import {
   captureBlueboxMcpLayer,
@@ -52,9 +54,12 @@ export effect function buildScopedSdkServer(ctx: McpCallContext) {
   )
 }
 
-export effect function startStdioMcpServer(ctx: McpCallContext) {
+export effect function startStdioMcpServer(
+  ctx: McpCallContext,
+  options?: StdioServerOptions,
+): StdioServerHandle!unknown!BlueboxMcpCoreServices {
   const server = try buildScopedSdkServer(ctx)
-  return try tryPromise(() => connectStdioServer(server))
+  return try tryPromise(() => connectStdioServer(server, options))
 }
 
 export effect function connectInMemoryMcpClient(

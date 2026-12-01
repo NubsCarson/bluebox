@@ -6,6 +6,8 @@ export * from "@antithesishq/bombadil/browser/defaults";
 
 const bodyText = extract((state) => state.document.body?.innerText ?? "");
 
+const pathname = extract((state) => state.document.location.pathname.replace(/\/+$/, "") || "/");
+
 const launcherCount = extract(
   (state) => state.document.querySelectorAll('a[aria-label*="with bluebox skill"]').length,
 );
@@ -16,7 +18,9 @@ const homeHref = extract(
 
 export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/");
 
-export const allEightAgentLaunchersStayVisible = always(() => launcherCount.current === 8);
+export const allEightAgentLaunchersStayVisible = always(
+  () => pathname.current !== "/" || launcherCount.current === 8,
+);
 
 export const zeroPersonalDataLeaks = always(
   () =>

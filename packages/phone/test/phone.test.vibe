@@ -4,6 +4,7 @@ import { CARTESIA_API_KEY_SECRET_ID, containsSecretText, sha256Hex } from "@blue
 import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16 } from "@bluebox/voice"
 import {
   CARTESIA_FROM_NUMBER_SECRET_ID,
+  CallBrainError,
   LATEST_SCHEMA_VERSION,
   type MacCommandRunner,
   StorageError,
@@ -830,6 +831,131 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               )
               assert.strictEqual(decodedPadded?.samples[sourceSamples.length], 0)
               assert.strictEqual(decodedPadded?.samples[decodedPadded.samples.length - 1], 0)
+            })
+          },
+          store.close(),
+        )
+      },
+    ),
+  )
+
+  it.live("refuses silent takeover of dead-PID needsHangup lease, fails errored rehearsals cleanly, and interrupts concurrent ChatRelayBrain turns", () =>
+    withTempDir(
+      effect (dir) => {
+        const store = try openBlueboxStore(dir)
+        try ensuring(
+          effect {
+            const deadPid = findDeadPid()
+            try store.acquireAudioRouteLease({
+              callId: "call-dead-needs-hangup",
+              previousInput: "Built-in Microphone",
+              previousOutput: "MacBook Speakers",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "MacBook Speakers",
+              pidOverride: deadPid,
+            })
+            try store.markAudioLeaseNeedsHangup("call-dead-needs-hangup")
+
+            const blockedTakeover =
+              store.acquireAudioRouteLease({
+                callId: "call-hijack-attempt",
+                previousInput: "Built-in Microphone",
+                previousOutput: "MacBook Speakers",
+                activeInput: "BlackHole 2ch",
+                activeOutput: "MacBook Speakers",
+              }) catch (err) => err._tag
+            const explicitRecovery = try store.recoverStaleAudioRouteLease()
+
+            const failingOrchestrator = createCallOrchestrator({
+              store,
+              brain: {
+                kind: "failing-test",
+                effect reply() {
+                  throw new CallBrainError({ adapter: "failing-test", detail: "Simulated brain failure" })
+                },
+              },
+            })
+            const failedRehearsalTag =
+              failingOrchestrator.rehearseCall({
+                callId: "rehearsal-fail-cleanup",
+                idempotencyKey: "idem-rehearsal-fail-cleanup",
+                destination: "+15550100100",
+                objective: "Verify failure cleanup",
+                callerTurns: ["Hello?"],
+              }) catch (err) => err._tag
+            const failedRow = try store.getCallRecord("rehearsal-fail-cleanup")
+
+            const relayHub = try createChatRelayHub({ defaultTimeoutMs: 5000 })
+            const relayOrchestrator = createCallOrchestrator({
+              store,
+              brain: createChatRelayBrain(relayHub, { timeoutMs: 5000 }),
+              relayHub,
+              transports: {
+                Rehearsal: createRehearsalTransport({ voiceBridge: createDeterministicVoiceBridge() }),
+              },
+            })
+            const prep = try relayOrchestrator.prepareCall({
+              callId: "rehearsal-barge-1",
+              idempotencyKey: "idem-rehearsal-barge-1",
+              destination: "+15550100100",
+              mode: "Rehearsal",
+              objective: "Confirm reservation with barge-in",
+            })
+            try relayOrchestrator.dialCall({ callId: prep.session.callId })
+
+            const firstTurnFiber = fork effect {
+              return (
+                relayOrchestrator.processCallTurn({
+                  callId: prep.session.callId,
+                  heard: "Hold on a second...",
+                  synthesize: true,
+                }) catch (err) => ({
+                  failedTag: err._tag,
+                  interrupted: err._tag === "CallBrainError" && err.interrupted === true,
+                })
+              )
+            }
+            try sleep(Duration.millis(25))
+
+            const secondTurnFiber = fork relayOrchestrator.processCallTurn({
+              callId: prep.session.callId,
+              heard: "Actually yes, Friday at seven works.",
+              synthesize: true,
+            })
+            try sleep(Duration.millis(25))
+
+            const pending = try relayHub.pollPendingTurn({ callId: prep.session.callId, waitMs: 500 })
+            try relayHub.submitAgentReply({
+              turnId: pending?.turnId,
+              reply: "Wonderful, Friday at seven is confirmed.",
+            })
+
+            const firstTurnOutcome = join firstTurnFiber
+            const secondTurnOutcome = join secondTurnFiber
+            const done = try relayOrchestrator.hangupCall({
+              callId: prep.session.callId,
+              complete: true,
+            })
+
+            try Effect.try(() => {
+              assert.strictEqual(blockedTakeover, "AudioLeaseConflictError")
+              assert.strictEqual(explicitRecovery.recovered, true)
+              assert.strictEqual(explicitRecovery.restoreSafe, false)
+              assert.strictEqual(failedRehearsalTag, "CallBrainError")
+              assert.strictEqual(failedRow?.status, "CallFailed")
+              assert.strictEqual(failedRow?.outcome.startsWith("rehearsal-failed:"), true)
+              assert.strictEqual(failedRow?.endedAt !== undefined, true)
+              assert.strictEqual(
+                "failedTag" in firstTurnOutcome && firstTurnOutcome.failedTag === "CallBrainError",
+                true,
+              )
+              assert.strictEqual(
+                "interrupted" in firstTurnOutcome && firstTurnOutcome.interrupted === true,
+                true,
+              )
+              assert.strictEqual(secondTurnOutcome.audioBytes > 44, true)
+              assert.strictEqual(secondTurnOutcome.reply, "Wonderful, Friday at seven is confirmed.")
+              assert.strictEqual(done.session.status, "CallCompleted")
             })
           },
           store.close(),

@@ -7,7 +7,7 @@ description: Connect to and operate a local-first Bluebox Voice OS and Agent Pho
 
 Bluebox is a 100% MIT-licensed, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
 
-You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, rehearse or prepare phone calls safely, and hand the user their local Console link (`http://127.0.0.1:4290`) whenever human confirmation or pairing approval is required.
+You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, rehearse or prepare phone calls safely, and hand the user their local Airgap Console link (`http://127.0.0.1:4290/console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
 
 ---
 
@@ -28,9 +28,9 @@ When the user asks you to set up or connect Bluebox:
    ```
    Verify `GET http://127.0.0.1:4290/health` returns HTTP `200`.
 4. **Connect MCP (`stdio` locally or OAuth 2.1 HTTP remotely):**
-   Register the `stdio` server (Section 2) in your agent runtime, or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
-5. **Hand the user their local Airgap Console (`http://127.0.0.1:4290`):**
-   Every high-trust action — switching safety postures, toggling the emergency Kill Switch, editing the phone allowlist, approving pairing codes, granting recording consent, or confirming a `Supervised` live dial — belongs strictly to the human in the local Console or local CLI.
+   Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio`, or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
+5. **Hand the user their local Airgap Console (`http://127.0.0.1:4290/console`):**
+   `http://127.0.0.1:4290/` serves the agent-first landing & hardware showcase, while `http://127.0.0.1:4290/console` serves the local Airgap Console. Every high-trust action — switching safety postures, toggling the emergency Kill Switch, editing the phone allowlist, approving pairing codes, granting recording consent, or confirming a `Supervised` live dial — belongs strictly to the human in the local Console or local CLI.
 
 ---
 
@@ -49,23 +49,29 @@ When the user asks you to set up or connect Bluebox:
 
 ### Local Agents (Antigravity, Codex, Claude Code, Cursor, OpenClaw, Hermes, Nub Stack)
 
-Configure Bluebox via `stdio`:
+Configure Bluebox via `stdio` using `node` directly or `pnpm --silent` (never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC `stdio` clients):
 
 ```json
 {
   "mcpServers": {
     "bluebox": {
-      "command": "bluebox",
-      "args": ["mcp", "--stdio", "--data-dir", "~/.bluebox"]
+      "command": "node",
+      "args": ["packages/cli/src/main.ts", "mcp", "--stdio", "--data-dir", "~/.bluebox"]
     }
   }
 }
 ```
 
+Or via silent pnpm from the workspace root:
+
+```sh
+pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
+```
+
 Inspect the 13-tool catalog without starting the stdio loop:
 
 ```sh
-bluebox mcp --describe --json
+pnpm --silent bluebox mcp --describe --json
 ```
 
 ### Remote & Mobile Agents (OAuth 2.1 PKCE S256 Streamable HTTP)
@@ -175,3 +181,5 @@ bluebox pair <start|approve|tokens|revoke> [--json]
 bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
+
+> For local `stdio` MCP clients, invoke `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` so stdout remains pure newline-delimited JSON-RPC.

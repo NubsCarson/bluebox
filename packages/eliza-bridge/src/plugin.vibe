@@ -77,7 +77,7 @@ export interface ElizaActionParameter {
   readonly required?: boolean
   readonly schema: {
     readonly type: string
-    readonly enum?: readonly string[]
+    readonly enum?: string[]
     readonly description?: string
   }
 }
@@ -148,13 +148,14 @@ export interface ElizaProvider {
 
 export interface ElizaAction {
   readonly name: "BLUEBOX_SPEAK" | "BLUEBOX_LIST_VOICES" | "BLUEBOX_PREPARE_CALL" | "BLUEBOX_CALL_STATUS"
-  readonly similes: readonly string[]
+  readonly similes: string[]
   readonly description: string
-  readonly parameters: readonly ElizaActionParameter[]
+  readonly parameters: ElizaActionParameter[]
   readonly validate: (
     runtime: ElizaRuntimeLike,
     message: ElizaMemoryLike,
     state?: ElizaStateLike,
+    options?: Readonly<Record<string, unknown>>,
   ) => Promise<boolean>
   readonly handler: (
     runtime: ElizaRuntimeLike,
@@ -179,11 +180,15 @@ export interface BlueboxServiceClass {
 
 export interface ElizaPlugin {
   readonly name: string
+  readonly packageName: string
   readonly description: string
   readonly version: string
   readonly priority?: number
+  readonly autoEnable?: {
+    readonly envKeys?: string[]
+  }
   readonly init?: (config: Record<string, string>, runtime: ElizaRuntimeLike) => Promise<void> | void
-  readonly services?: readonly BlueboxServiceClass[]
+  readonly services?: BlueboxServiceClass[]
   readonly models: {
     readonly TEXT_TO_SPEECH: (
       runtime: ElizaRuntimeLike,
@@ -194,9 +199,9 @@ export interface ElizaPlugin {
       params: TranscriptionParams | Uint8Array | ArrayBuffer | string,
     ) => Promise<string>
   }
-  readonly modelMetadata: Readonly<Record<string, ModelRegistrationMetadata>>
-  readonly providers: readonly ElizaProvider[]
-  readonly actions: readonly ElizaAction[]
+  readonly modelMetadata: Record<string, ModelRegistrationMetadata>
+  readonly providers: ElizaProvider[]
+  readonly actions: ElizaAction[]
 }
 
 export interface BlueboxBridgeInvoker {
@@ -331,26 +336,43 @@ export function createRemoteBlueboxInvoker(options: RemoteHttpClientOptions): Bl
   }
 }
 
+interface MutableBlueboxConfig {
+  baseUrl?: string
+  bearerToken?: string
+  apiKey?: string
+  defaultVoiceId?: string
+}
+
 function readSettingString(runtime: ElizaRuntimeLike | undefined, key: string): string | undefined {
   const value = runtime?.getSetting?.(key)
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function readConfigString(config: Readonly<Record<string, string>> | undefined, key: string): string | undefined {
+  const value = config?.[key]
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
 }
 
 function resolveRuntimeInvoker(
   options: BlueboxElizaPluginOptions | undefined,
   runtime: ElizaRuntimeLike | undefined,
+  initConfig?: Readonly<MutableBlueboxConfig>,
 ): BlueboxBridgeInvoker {
   if (options?.invoker) {
     return options.invoker
   }
+  const hasExplicitEndpoint = options?.baseUrl !== undefined || initConfig?.baseUrl !== undefined
   const fromService = runtime?.getService?.("bluebox") as { readonly invoker?: BlueboxBridgeInvoker } | undefined
-  if (fromService?.invoker) {
+  if (fromService?.invoker && !hasExplicitEndpoint) {
     return fromService.invoker
   }
-  const baseUrl = options?.baseUrl ?? readSettingString(runtime, "BLUEBOX_BASE_URL") ?? "http://127.0.0.1:4290"
-  const bearerToken = options?.bearerToken ?? readSettingString(runtime, "BLUEBOX_BEARER_TOKEN")
-  const apiKey = options?.apiKey ?? readSettingString(runtime, "BLUEBOX_API_KEY")
-  const defaultVoiceId = options?.defaultVoiceId ?? readSettingString(runtime, "BLUEBOX_VOICE_ID") ?? DEFAULT_VOICE_ID
+  const baseUrl =
+    options?.baseUrl ?? initConfig?.baseUrl ?? readSettingString(runtime, "BLUEBOX_BASE_URL") ?? "http://127.0.0.1:4290"
+  const bearerToken =
+    options?.bearerToken ?? initConfig?.bearerToken ?? readSettingString(runtime, "BLUEBOX_BEARER_TOKEN")
+  const apiKey = options?.apiKey ?? initConfig?.apiKey ?? readSettingString(runtime, "BLUEBOX_API_KEY")
+  const defaultVoiceId =
+    options?.defaultVoiceId ?? initConfig?.defaultVoiceId ?? readSettingString(runtime, "BLUEBOX_VOICE_ID") ?? DEFAULT_VOICE_ID
   return createRemoteBlueboxInvoker({
     baseUrl,
     ...(bearerToken ? { bearerToken } : {}),
@@ -470,7 +492,7 @@ export class BlueboxTranscriptionService implements BlueboxServiceInstance {
   }
 }
 
-export const BLUEBOX_MODEL_METADATA: Readonly<Record<string, ModelRegistrationMetadata>> = {
+export const BLUEBOX_MODEL_METADATA: Record<string, ModelRegistrationMetadata> = {
   TEXT_TO_SPEECH: {
     local: true,
     streamable: true,
@@ -482,13 +504,16 @@ export const BLUEBOX_MODEL_METADATA: Readonly<Record<string, ModelRegistrationMe
   },
 }
 
-function makeStatusProvider(options?: BlueboxElizaPluginOptions): ElizaProvider {
+function makeStatusProvider(
+  options?: BlueboxElizaPluginOptions,
+  initConfig?: Readonly<MutableBlueboxConfig>,
+): ElizaProvider {
   return {
     name: "BLUEBOX_STATUS",
     description: "Exposes Bluebox warm local voice engine readiness, available voices, calling safety posture, and active call summary.",
     dynamic: true,
     get: async (runtime) => {
-      const invoker = resolveRuntimeInvoker(options, runtime)
+      const invoker = resolveRuntimeInvoker(options, runtime, initConfig)
       try {
         const [health, voices] = await Promise.all([
           invoker.health().catch((): Readonly<Record<string, unknown>> => ({ ok: false })),
@@ -546,7 +571,10 @@ function readActionNumber(
   return undefined
 }
 
-function makeSpeakAction(options?: BlueboxElizaPluginOptions): ElizaAction {
+function makeSpeakAction(
+  options?: BlueboxElizaPluginOptions,
+  initConfig?: Readonly<MutableBlueboxConfig>,
+): ElizaAction {
   return {
     name: "BLUEBOX_SPEAK",
     similes: ["SPEAK_LOCAL_VOICE", "SYNTHESIZE_SPEECH", "BLUEBOX_TTS"],
@@ -556,12 +584,21 @@ function makeSpeakAction(options?: BlueboxElizaPluginOptions): ElizaAction {
       { name: "voiceId", description: "Local voice ID (default af_heart)", required: false, schema: { type: "string" } },
       { name: "speed", description: "Speech speed multiplier (0.5 to 2.0)", required: false, schema: { type: "number" } },
     ],
-    validate: async (_runtime, message) => Boolean((message.content.text ?? "").trim() || message.content.data?.text),
+    validate: async (_runtime, message, _state, actionOptions) =>
+      Boolean(
+        readActionParam(actionOptions, message?.content?.data, "text") ||
+          (message?.content?.text ?? "").trim().length > 0,
+      ),
     handler: async (runtime, message, _state, actionOptions, callback) => {
-      const invoker = resolveRuntimeInvoker(options, runtime)
-      const text = readActionParam(actionOptions, message.content.data, "text") ?? (message.content.text ?? "").trim()
-      const voiceId = readActionParam(actionOptions, message.content.data, "voiceId") ?? options?.defaultVoiceId ?? DEFAULT_VOICE_ID
-      const rawSpeed = readActionNumber(actionOptions, message.content.data, "speed")
+      const invoker = resolveRuntimeInvoker(options, runtime, initConfig)
+      const text = readActionParam(actionOptions, message?.content?.data, "text") ?? (message?.content?.text ?? "").trim()
+      const voiceId =
+        readActionParam(actionOptions, message?.content?.data, "voiceId") ??
+        options?.defaultVoiceId ??
+        initConfig?.defaultVoiceId ??
+        readSettingString(runtime, "BLUEBOX_VOICE_ID") ??
+        DEFAULT_VOICE_ID
+      const rawSpeed = readActionNumber(actionOptions, message?.content?.data, "speed")
       const speed = rawSpeed !== undefined ? Math.min(2.0, Math.max(0.5, rawSpeed)) : undefined
       try {
         const audio = await invoker.speakBytes({
@@ -591,7 +628,10 @@ function makeSpeakAction(options?: BlueboxElizaPluginOptions): ElizaAction {
   }
 }
 
-function makeListVoicesAction(options?: BlueboxElizaPluginOptions): ElizaAction {
+function makeListVoicesAction(
+  options?: BlueboxElizaPluginOptions,
+  initConfig?: Readonly<MutableBlueboxConfig>,
+): ElizaAction {
   return {
     name: "BLUEBOX_LIST_VOICES",
     similes: ["LIST_BLUEBOX_VOICES", "GET_LOCAL_VOICES"],
@@ -599,7 +639,7 @@ function makeListVoicesAction(options?: BlueboxElizaPluginOptions): ElizaAction 
     parameters: [],
     validate: async () => true,
     handler: async (runtime, _message, _state, _actionOptions, callback) => {
-      const invoker = resolveRuntimeInvoker(options, runtime)
+      const invoker = resolveRuntimeInvoker(options, runtime, initConfig)
       try {
         const voices = await invoker.listVoices()
         const text = `Available Bluebox voices (${String(voices.length)}): ${voices.map((v) => `${v.id} (${v.language})`).join(", ")}`
@@ -615,7 +655,10 @@ function makeListVoicesAction(options?: BlueboxElizaPluginOptions): ElizaAction 
   }
 }
 
-function makePrepareCallAction(options?: BlueboxElizaPluginOptions): ElizaAction {
+function makePrepareCallAction(
+  options?: BlueboxElizaPluginOptions,
+  initConfig?: Readonly<MutableBlueboxConfig>,
+): ElizaAction {
   return {
     name: "BLUEBOX_PREPARE_CALL",
     similes: ["DRAFT_PHONE_CALL", "PREPARE_OUTBOUND_CALL"],
@@ -626,14 +669,22 @@ function makePrepareCallAction(options?: BlueboxElizaPluginOptions): ElizaAction
       { name: "voiceId", description: "Local voice ID for the call", required: false, schema: { type: "string" } },
       { name: "mode", description: "Rehearsal, MacContinuity, or CartesiaCloud", required: false, schema: { type: "string", enum: ["Rehearsal", "MacContinuity", "CartesiaCloud"] } },
     ],
-    validate: async (_runtime, message) =>
-      Boolean(message.content.data?.destination || (message.content.text ?? "").trim().length > 0),
+    validate: async (_runtime, message, _state, actionOptions) =>
+      Boolean(
+        readActionParam(actionOptions, message?.content?.data, "destination") ||
+          (message?.content?.text ?? "").trim().length > 0,
+      ),
     handler: async (runtime, message, _state, actionOptions, callback) => {
-      const invoker = resolveRuntimeInvoker(options, runtime)
-      const destination = readActionParam(actionOptions, message.content.data, "destination") ?? ""
-      const objective = readActionParam(actionOptions, message.content.data, "objective") ?? (message.content.text ?? "").trim()
-      const voiceId = readActionParam(actionOptions, message.content.data, "voiceId") ?? options?.defaultVoiceId ?? DEFAULT_VOICE_ID
-      const mode = readActionParam(actionOptions, message.content.data, "mode") ?? "MacContinuity"
+      const invoker = resolveRuntimeInvoker(options, runtime, initConfig)
+      const destination = readActionParam(actionOptions, message?.content?.data, "destination") ?? ""
+      const objective = readActionParam(actionOptions, message?.content?.data, "objective") ?? (message?.content?.text ?? "").trim()
+      const voiceId =
+        readActionParam(actionOptions, message?.content?.data, "voiceId") ??
+        options?.defaultVoiceId ??
+        initConfig?.defaultVoiceId ??
+        readSettingString(runtime, "BLUEBOX_VOICE_ID") ??
+        DEFAULT_VOICE_ID
+      const mode = readActionParam(actionOptions, message?.content?.data, "mode") ?? "MacContinuity"
       if (destination === "" || objective === "") {
         return {
           success: false,
@@ -662,7 +713,10 @@ function makePrepareCallAction(options?: BlueboxElizaPluginOptions): ElizaAction
   }
 }
 
-function makeCallStatusAction(options?: BlueboxElizaPluginOptions): ElizaAction {
+function makeCallStatusAction(
+  options?: BlueboxElizaPluginOptions,
+  initConfig?: Readonly<MutableBlueboxConfig>,
+): ElizaAction {
   return {
     name: "BLUEBOX_CALL_STATUS",
     similes: ["CHECK_PHONE_CALL", "LIST_BLUEBOX_CALLS"],
@@ -672,8 +726,8 @@ function makeCallStatusAction(options?: BlueboxElizaPluginOptions): ElizaAction 
     ],
     validate: async () => true,
     handler: async (runtime, message, _state, actionOptions, callback) => {
-      const invoker = resolveRuntimeInvoker(options, runtime)
-      const callId = readActionParam(actionOptions, message.content.data, "callId")
+      const invoker = resolveRuntimeInvoker(options, runtime, initConfig)
+      const callId = readActionParam(actionOptions, message?.content?.data, "callId")
       const res = await invoker.invoke("call_status", callId ? { callId } : {})
       if (!res.ok) {
         return { success: false, text: res.error ?? "Unable to inspect call status", error: res.error }
@@ -690,16 +744,48 @@ function makeCallStatusAction(options?: BlueboxElizaPluginOptions): ElizaAction 
 
 export function createBlueboxElizaPlugin(options?: BlueboxElizaPluginOptions): ElizaPlugin {
   const priority = options?.modelPriority ?? -50
+  const initConfig: MutableBlueboxConfig = {}
+  const resolveInvoker = (runtime: ElizaRuntimeLike | undefined): BlueboxBridgeInvoker =>
+    resolveRuntimeInvoker(options, runtime, initConfig)
+
+  class BoundBlueboxService extends BlueboxService {
+    static override readonly serviceType = BlueboxService.serviceType
+
+    constructor(runtime?: ElizaRuntimeLike, invoker?: BlueboxBridgeInvoker) {
+      super(runtime, invoker ?? resolveInvoker(runtime))
+    }
+
+    static override async start(runtime: ElizaRuntimeLike): Promise<BlueboxService> {
+      return new BoundBlueboxService(runtime)
+    }
+  }
+
+  class BoundBlueboxTranscriptionService extends BlueboxTranscriptionService {
+    static override readonly serviceType = BlueboxTranscriptionService.serviceType
+
+    constructor(runtime?: ElizaRuntimeLike, invoker?: BlueboxBridgeInvoker) {
+      super(runtime, invoker ?? resolveInvoker(runtime))
+    }
+
+    static override async start(runtime: ElizaRuntimeLike): Promise<BlueboxTranscriptionService> {
+      return new BoundBlueboxTranscriptionService(runtime)
+    }
+  }
 
   const handleTts = async (
     runtime: ElizaRuntimeLike,
     params: TextToSpeechParams | string,
   ): Promise<Uint8Array | AudioStreamResult> => {
-    const invoker = resolveRuntimeInvoker(options, runtime)
+    const invoker = resolveInvoker(runtime)
     const normalized = typeof params === "string" ? { text: params } : params
+    const voiceId =
+      normalized.voice ??
+      options?.defaultVoiceId ??
+      initConfig.defaultVoiceId ??
+      readSettingString(runtime, "BLUEBOX_VOICE_ID")
     const bytes = await invoker.speakBytes({
       text: normalized.text,
-      ...(normalized.voice ? { voiceId: normalized.voice } : {}),
+      ...(voiceId ? { voiceId } : {}),
       ...(normalized.speed !== undefined ? { speed: normalized.speed } : {}),
       ...(normalized.signal ? { signal: normalized.signal } : {}),
     })
@@ -710,21 +796,17 @@ export function createBlueboxElizaPlugin(options?: BlueboxElizaPluginOptions): E
     runtime: ElizaRuntimeLike,
     params: TranscriptionParams | Uint8Array | ArrayBuffer | string,
   ): Promise<string> => {
-    const invoker = resolveRuntimeInvoker(options, runtime)
+    const invoker = resolveInvoker(runtime)
+    const isParamObj =
+      typeof params === "object" && !(params instanceof Uint8Array) && !(params instanceof ArrayBuffer)
+    const mimeType = isParamObj ? params.mimeType : undefined
+    const signal = isParamObj ? params.signal : undefined
     const audioBytes =
       params instanceof Uint8Array || params instanceof ArrayBuffer || typeof params === "string"
-        ? await readAudioInputBytes(params)
+        ? await readAudioInputBytes(params, signal)
         : params.audio !== undefined
-          ? await readAudioInputBytes(params.audio)
-          : await readAudioInputBytes(params.audioUrl)
-    const mimeType =
-      typeof params === "object" && !(params instanceof Uint8Array) && !(params instanceof ArrayBuffer)
-        ? params.mimeType
-        : undefined
-    const signal =
-      typeof params === "object" && !(params instanceof Uint8Array) && !(params instanceof ArrayBuffer)
-        ? params.signal
-        : undefined
+          ? await readAudioInputBytes(params.audio, signal)
+          : await readAudioInputBytes(params.audioUrl, signal)
     const result = await invoker.transcribeBytes({
       audioBytes,
       ...(mimeType ? { mimeType } : {}),
@@ -735,44 +817,42 @@ export function createBlueboxElizaPlugin(options?: BlueboxElizaPluginOptions): E
 
   return {
     name: "@elizaos/plugin-bluebox",
+    packageName: "@elizaos/plugin-bluebox",
     description: "ElizaOS v4 local Voice OS (TTS/STT) and consent-gated Agent Phone plugin powered by Bluebox.",
     version: BLUEBOX_VERSION,
     priority,
-    init: (_config, runtime) => {
-      if (runtime.registerModel) {
-        runtime.registerModel(
-          ElizaModelType.TEXT_TO_SPEECH,
-          (rt, rawParams) => handleTts(rt, rawParams as TextToSpeechParams | string),
-          "bluebox",
-          priority,
-          BLUEBOX_MODEL_METADATA.TEXT_TO_SPEECH,
-        )
-        runtime.registerModel(
-          ElizaModelType.TRANSCRIPTION,
-          (rt, rawParams) => handleTranscription(rt, rawParams as TranscriptionParams | Uint8Array | ArrayBuffer | string),
-          "bluebox",
-          priority,
-          BLUEBOX_MODEL_METADATA.TRANSCRIPTION,
-        )
-      }
+    autoEnable: {
+      envKeys: ["BLUEBOX_BASE_URL", "BLUEBOX_BEARER_TOKEN", "BLUEBOX_API_KEY"],
     },
-    services: [BlueboxService, BlueboxTranscriptionService],
+    init: (config) => {
+      const baseUrl = readConfigString(config, "BLUEBOX_BASE_URL")
+      const bearerToken = readConfigString(config, "BLUEBOX_BEARER_TOKEN")
+      const apiKey = readConfigString(config, "BLUEBOX_API_KEY")
+      const defaultVoiceId = readConfigString(config, "BLUEBOX_VOICE_ID")
+      if (baseUrl !== undefined) initConfig.baseUrl = baseUrl
+      if (bearerToken !== undefined) initConfig.bearerToken = bearerToken
+      if (apiKey !== undefined) initConfig.apiKey = apiKey
+      if (defaultVoiceId !== undefined) initConfig.defaultVoiceId = defaultVoiceId
+    },
+    services: [BoundBlueboxService, BoundBlueboxTranscriptionService],
     models: {
       TEXT_TO_SPEECH: handleTts,
       TRANSCRIPTION: handleTranscription,
     },
-    modelMetadata: BLUEBOX_MODEL_METADATA,
-    providers: [makeStatusProvider(options)],
+    modelMetadata: { ...BLUEBOX_MODEL_METADATA },
+    providers: [makeStatusProvider(options, initConfig)],
     actions: [
-      makeSpeakAction(options),
-      makeListVoicesAction(options),
-      makePrepareCallAction(options),
-      makeCallStatusAction(options),
+      makeSpeakAction(options, initConfig),
+      makeListVoicesAction(options, initConfig),
+      makePrepareCallAction(options, initConfig),
+      makeCallStatusAction(options, initConfig),
     ],
   }
 }
 
 export const blueboxPlugin: ElizaPlugin = createBlueboxElizaPlugin()
+
+export const plugin: ElizaPlugin = blueboxPlugin
 
 export const blueboxStatusProvider: ElizaProvider = makeStatusProvider()
 

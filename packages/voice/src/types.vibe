@@ -146,6 +146,7 @@ export interface VoiceEnvironmentReport {
   readonly kokoroCached: boolean
   readonly phonon2Cached: boolean
   readonly fasterWhisperCached: boolean
+  readonly cloneModelCached: boolean
   readonly fluidAudioBin?: string
 }
 

@@ -121,7 +121,7 @@ effect function dialViaStoreTransport(
     })
   }
   const dialRes = transport.dial(transportCtx) catch effect (err) => {
-    transport.hangup({ ...transportCtx, hangupConfirmed: true }) catch () => undefined
+    transport.hangup({ ...transportCtx, hangupConfirmed: false }) catch () => undefined
     throw new McpToolError({
       code: err._tag === "AudioLeaseConflictError" ? "AUDIO_LEASE_BUSY" : "BACKEND_ERROR",
       message: `Failed to dial via ${transport.name} transport: ${toErrorMessage(err)}`,

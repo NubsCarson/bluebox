@@ -1,4 +1,5 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -465,6 +466,253 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
         }
       });
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('spawns bluebox mcp --stdio as a child process and completes JSON-RPC initialize, tools/list, tools/call, and clean EOF shutdown (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-stdio-e2e-"));
+    const child = spawn(
+      process.execPath,
+      [path.join(REPO_ROOT, "packages/cli/src/main.ts"), "mcp", "--stdio", "--test-voice", "--data-dir", tmpDir],
+      { cwd: REPO_ROOT, stdio: ["pipe", "pipe", "pipe"] },
+    );
+
+    const nonJsonLines: string[] = [];
+    let stderrText = "";
+    const waiters = new Map<number, (msg: Record<string, unknown>) => void>();
+    let lineBuffer = "";
+
+    child.stderr.on("data", (chunk: Buffer | string) => {
+      stderrText += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      lineBuffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      let nlIdx = lineBuffer.indexOf("\n");
+      while (nlIdx >= 0) {
+        const line = lineBuffer.slice(0, nlIdx).trim();
+        lineBuffer = lineBuffer.slice(nlIdx + 1);
+        if (line.length > 0) {
+          try {
+            const parsed = JSON.parse(line) as Record<string, unknown>;
+            const id = typeof parsed.id === "number" ? parsed.id : undefined;
+            if (id !== undefined) {
+              const resolve = waiters.get(id);
+              if (resolve) {
+                waiters.delete(id);
+                resolve(parsed);
+              }
+            }
+          } catch {
+            nonJsonLines.push(line);
+          }
+        }
+        nlIdx = lineBuffer.indexOf("\n");
+      }
+    });
+
+    const exitPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve) => {
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+    });
+
+    const sendRpc = (id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        const signal = AbortSignal.timeout(10_000);
+        const onAbort = () => {
+          waiters.delete(id);
+          reject(new Error(`Timed out waiting for stdio RPC id=${String(id)} (${method}). stderr=${stderrText}`));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        waiters.set(id, (msg) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(msg);
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+
+    try {
+      const initResp = await sendRpc(1, "initialize", {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "bluebox-cli-stdio-test", version: "1.0.0" },
+      });
+      const initResult = (initResp.result ?? {}) as { readonly serverInfo?: { readonly name?: string } };
+      expect(initResult.serverInfo?.name).toBe("bluebox");
+
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+
+      const listResp = await sendRpc(2, "tools/list", {});
+      const listResult = (listResp.result ?? {}) as { readonly tools?: readonly { readonly name?: string }[] };
+      expect(listResult.tools?.length).toBe(13);
+
+      const parseTool = (resp: Record<string, unknown>): { readonly isError: boolean; readonly data: Record<string, unknown> } => {
+        const result = (resp.result ?? {}) as {
+          readonly isError?: boolean;
+          readonly content?: readonly { readonly text?: string }[];
+        };
+        return {
+          isError: result.isError === true,
+          data: JSON.parse(result.content?.[0]?.text ?? "{}") as Record<string, unknown>,
+        };
+      };
+
+      const policy = parseTool(await sendRpc(3, "tools/call", { name: "policy_status", arguments: {} }));
+      expect(policy.isError).toBe(false);
+      expect(policy.data.posture).toBe("LocalSafe");
+
+      const voices = parseTool(await sendRpc(4, "tools/call", { name: "voice_list", arguments: {} }));
+      expect(voices.isError).toBe(false);
+      expect(Array.isArray(voices.data.voices) ? voices.data.voices.length : 0).toBeGreaterThanOrEqual(8);
+
+      const rehearsal = parseTool(
+        await sendRpc(5, "tools/call", {
+          name: "call_rehearse",
+          arguments: {
+            destination: "+15550100100",
+            objective: "CLI stdio child-process rehearsal",
+            callerTurns: ["Hello from stdio pipe"],
+          },
+        }),
+      );
+      expect(rehearsal.isError).toBe(false);
+      expect((rehearsal.data.call as { readonly status?: string }).status).toBe("CallCompleted");
+
+      child.stdin.end();
+      const exitSignal = AbortSignal.timeout(8_000);
+      const exited = await Promise.race([
+        exitPromise,
+        new Promise<never>((_, reject) => {
+          exitSignal.addEventListener(
+            "abort",
+            () => reject(new Error("Stdio MCP child did not exit cleanly after stdin EOF")),
+            { once: true },
+          );
+        }),
+      ]);
+      expect(exited.code).toBe(0);
+      expect(nonJsonLines).toEqual([]);
+    } finally {
+      if (child.exitCode === null && !child.killed) {
+        child.kill("SIGTERM");
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('drains pipelined async stdio MCP tool calls on immediate stdin EOF without --json stdout pollution (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-stdio-eof-"));
+    const mainScript = path.join(REPO_ROOT, "packages/cli/src/main.ts");
+    const child = spawn(
+      process.execPath,
+      [mainScript, "mcp", "--stdio", "--json", "--test-voice", "--data-dir", tmpDir],
+      { cwd: REPO_ROOT, stdio: ["pipe", "pipe", "pipe"] },
+    );
+
+    let stdoutText = "";
+    let stderrText = "";
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      stdoutText += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer | string) => {
+      stderrText += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+
+    const exitPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve) => {
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+    });
+
+    try {
+      const pipelined = [
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "bluebox-cli-eof-test", version: "1.0.0" },
+          },
+        }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "voice_speak",
+            arguments: { text: "Pipelined stdio voice_speak before immediate EOF." },
+          },
+        }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "call_rehearse",
+            arguments: {
+              destination: "+15550100102",
+              objective: "Pipelined stdio rehearsal before immediate EOF",
+              callerTurns: ["Hello from EOF pipe"],
+            },
+          },
+        }),
+      ].join("\n");
+
+      child.stdin.end(`${pipelined}\n`);
+
+      const exitSignal = AbortSignal.timeout(10_000);
+      const exited = await Promise.race([
+        exitPromise,
+        new Promise<never>((_, reject) => {
+          exitSignal.addEventListener(
+            "abort",
+            () => reject(new Error(`Pipelined stdio MCP child timed out. stderr=${stderrText}`)),
+            { once: true },
+          );
+        }),
+      ]);
+
+      expect(exited.code).toBe(0);
+      expect(stderrText).toBe("");
+
+      const lines = stdoutText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      expect(lines.length).toBe(3);
+
+      const responsesById = new Map<number, Record<string, unknown>>();
+      for (const line of lines) {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        expect(parsed.jsonrpc).toBe("2.0");
+        expect(typeof parsed.id).toBe("number");
+        responsesById.set(parsed.id as number, parsed);
+      }
+
+      expect([...responsesById.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3]);
+      const initResult = (responsesById.get(1)?.result ?? {}) as { readonly serverInfo?: { readonly name?: string } };
+      expect(initResult.serverInfo?.name).toBe("bluebox");
+
+      const speakResult = (responsesById.get(2)?.result ?? {}) as {
+        readonly isError?: boolean;
+        readonly content?: readonly { readonly text?: string }[];
+      };
+      expect(speakResult.isError).toBe(false);
+      const speakPayload = JSON.parse(speakResult.content?.[0]?.text ?? "{}") as { readonly byteLength?: number };
+      expect(speakPayload.byteLength ?? 0).toBeGreaterThan(44);
+
+      const rehearseResult = (responsesById.get(3)?.result ?? {}) as {
+        readonly isError?: boolean;
+        readonly content?: readonly { readonly text?: string }[];
+      };
+      expect(rehearseResult.isError).toBe(false);
+      const rehearsePayload = JSON.parse(rehearseResult.content?.[0]?.text ?? "{}") as {
+        readonly call?: { readonly status?: string };
+      };
+      expect(rehearsePayload.call?.status).toBe("CallCompleted");
+    } finally {
+      if (child.exitCode === null && !child.killed) {
+        child.kill("SIGTERM");
+      }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

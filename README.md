@@ -43,7 +43,7 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
   <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
 </p>
 
-> The built-in **Bluebox Console** (`http://127.0.0.1:4290`) includes native `agent-deeplinks` buttons for all 8 agents (**Antigravity, Codex, Claude Code, ChatGPT, Claude, Cursor, OpenClaw, Hermes**), live voice auditioning, posture/allowlist controls, pairing approvals, and a 1-click emergency Kill Switch.
+> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (native `agent-deeplinks` buttons for all 8 agents — **Antigravity, Codex, Claude Code, ChatGPT, Claude, Cursor, OpenClaw, Hermes** — plus live `Paradee-8M` & `2600 Hz` showcase) and **`http://127.0.0.1:4290/console`** for the local **Human Airgap Console** (voice auditioning, posture/allowlist controls, pairing approvals, and a 1-click emergency Kill Switch).
 
 ---
 
@@ -58,6 +58,8 @@ pnpm bluebox doctor --json
 pnpm bluebox init --posture LocalSafe --json
 pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
 ```
+
+Once running, open **`http://127.0.0.1:4290/`** for onboarding & live voice showcase and **`http://127.0.0.1:4290/console`** for the local Human Airgap Console.
 
 To install the unified local Python voice environment (`~/.bluebox/venv` with `Paradee-8M`, `Kokoro-82M`, `Faster-Whisper`, and Apple Silicon `Phonon-2` MLX):
 
@@ -220,6 +222,23 @@ bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
 
+**Local `stdio` MCP Client Config** (use `node` directly or `pnpm --silent` — never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC clients):
+
+```json
+{
+  "mcpServers": {
+    "bluebox": {
+      "command": "node",
+      "args": ["packages/cli/src/main.ts", "mcp", "--stdio", "--data-dir", "~/.bluebox"]
+    }
+  }
+}
+```
+
+```sh
+pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
+```
+
 **13 Strictly Validated MCP Tools (`additionalProperties: false`):**
 `voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `allowlist_list`
 
@@ -236,7 +255,7 @@ bluebox doctor [--data-dir ~/.bluebox] [--json]
 | `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 13 Ajv-validated tools wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `doctor`, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
-| `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` Human Airgap Deck & Local Voice Lab |
+| `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` landing (`/`) & Human Airgap Console (`/console`) |
 | `skills/bluebox/SKILL.md` | Agent Skill | Zero-touch onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 
 Run verification locally:

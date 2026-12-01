@@ -7,8 +7,10 @@ import { App } from "../src/App.tsx";
 import {
   addAllowlistDestination,
   createConsoleRuntime,
+  dispatchConsoleAction,
   readSnapshot,
   switchSafetyPosture,
+  type ConsoleActionRequest,
 } from "../src/runtime.vibe";
 
 function findButton(container: HTMLElement, label: string): HTMLButtonElement {
@@ -26,18 +28,25 @@ function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: str
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
   const cleanups: (() => void)[] = [];
 
-  beforeAll(() => {
+  beforeAll(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    await import("../src/ConsolePage.tsx");
   });
 
   afterEach(() => {
     while (cleanups.length > 0) {
       cleanups.pop()?.();
     }
-    document.documentElement.classList.remove("dark", "light");
     vi.restoreAllMocks();
   });
 
@@ -68,22 +77,20 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     );
   }
 
-  test("renders brand home link, all 8 agent launchers, copy chips, theme toggle, and all 4 interactive airgap tabs", async () => {
+  test("renders / landing with Woz hardware hub, 8 agent launchers, 2600 Hz showcase, interactive posture bento, copy buttons, and quickstart", async () => {
     stubDisconnectedEndpoint();
-    const runtime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void runtime.dispose();
-    });
+    const { container, root } = mountRoot();
 
     await act(async () => {
-      root.render(<App runtime={runtime} nodeOrigin="http://127.0.0.1:4290" />);
-      await Promise.resolve();
-      await Promise.resolve();
+      root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
     });
 
     const homeLink = container.querySelector('a[aria-label="bluebox Home"]');
     expect(homeLink?.getAttribute("href")).toBe("/");
-    expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Local Airgap");
+    expect(container.textContent).toContain("Own your");
+    expect(container.textContent).toContain("voice.");
+    expect(container.textContent).toContain("186/186 Proved");
 
     const launchers = Array.from(container.querySelectorAll('a[aria-label*="with bluebox skill"]'));
     expect(launchers).toHaveLength(8);
@@ -96,124 +103,137 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(hrefs.some((href) => href.startsWith("openclaw://"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("hermes://"))).toBe(true);
 
+    const hwImg = container.querySelector('img[src="/bluebox-hardware.png"]');
+    expect(hwImg).not.toBeNull();
+    expect(container.textContent).toContain("Paradee-8M · 51ms");
+    expect(container.textContent).toContain("Phonon-2 · 39ms");
+    expect(container.textContent).toContain("Start daemon to audition live");
+
+    act(() => {
+      findButton(container, "2600 Hz").click();
+    });
+    expect(container.textContent).toContain("2600 Hz");
+
+    act(() => {
+      findButton(container, "Hear Paradee-8M").click();
+    });
+    expect(container.textContent).toContain("Start daemon to audition live");
+
+    const localSafeBtn = findButton(container, "LocalSafe");
+    const liveAutoBtn = findButton(container, "LiveAutonomous");
+    act(() => {
+      localSafeBtn.click();
+    });
+    expect(localSafeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Outbound phone dialing stays hard-blocked.");
+    act(() => {
+      liveAutoBtn.click();
+    });
+    expect(liveAutoBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("hardware kill switch is clear.");
+
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
     });
+
     const copyPromptButton = container.querySelector('button[aria-label="Copy SKILL.md prompt"]') as HTMLButtonElement;
     await act(async () => {
       copyPromptButton.click();
       await Promise.resolve();
     });
-    expect(writeText).toHaveBeenCalledWith("Read http://127.0.0.1:4290/SKILL.md and pair with Bluebox.");
+    expect(writeText).toHaveBeenCalledWith("Read http://127.0.0.1:4290/SKILL.md and follow it.");
 
-    const copyCartesiaButton = container.querySelector(
-      'button[aria-label="Copy CARTESIA_BASE_URL"]',
+    const copyQuickstartButton = container.querySelector(
+      'button[aria-label="Copy quickstart commands"]',
     ) as HTMLButtonElement;
     await act(async () => {
-      copyCartesiaButton.click();
+      copyQuickstartButton.click();
       await Promise.resolve();
     });
-    expect(writeText).toHaveBeenCalledWith("CARTESIA_BASE_URL=http://127.0.0.1:4290");
+    expect(writeText).toHaveBeenCalledWith(
+      "pnpm bluebox init\npnpm bluebox serve --spawn-voice\nCARTESIA_BASE_URL=http://127.0.0.1:4290",
+    );
 
-    const themeButton = container.querySelector('button[aria-label="Switch to dark theme"]') as HTMLButtonElement;
-    act(() => {
-      themeButton.click();
-    });
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-
-    act(() => {
-      findButton(container, "Supervised").click();
-    });
-    expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe("Supervised");
-
-    const allowlistInput = container.querySelector('input[aria-label="Allowlist phone number"]') as HTMLInputElement;
-    act(() => {
-      setInputValue(allowlistInput, "(415) 555-0199");
-    });
-    act(() => {
-      findButton(container, "Add").click();
-    });
-    expect(container.textContent).toContain("+1 (415) 555-0199");
-
-    act(() => {
-      findButton(container, "Engage Kill Switch").click();
-    });
-    expect(container.textContent).toContain("Kill Switch Engaged");
-    act(() => {
-      findButton(container, "Clear Kill Switch").click();
-    });
-    expect(container.textContent).toContain("Kill Switch Clear");
-
-    act(() => {
-      findButton(container, "Call Stage & Relay").click();
-    });
-    act(() => {
-      findButton(container, "Prepare Rehearsal").click();
-    });
-    expect(container.textContent).toContain("Start Rehearsal");
-    act(() => {
-      findButton(container, "Start Rehearsal").click();
-    });
-    const replyBox = container.querySelector('textarea[aria-label="Agent relay reply"]') as HTMLTextAreaElement;
-    act(() => {
-      setInputValue(replyBox, "Hello from Bluebox rehearsal relay.");
-    });
-    act(() => {
-      findButton(container, "Send Agent Reply").click();
-    });
-    expect(container.textContent).toContain("Hello from Bluebox rehearsal relay.");
-
-    act(() => {
-      findButton(container, "Local Voice Lab").click();
-    });
-    expect(container.textContent).toContain("Paradee-8M");
-    expect(container.textContent).toContain("Kokoro-82M");
-    expect(container.textContent).toContain("Phonon-2 MLX");
-    expect(container.textContent).toContain("FluidAudio");
-    act(() => {
-      findButton(container, "Audition Voice").click();
-    });
-    expect(container.textContent).toContain("Live daemon offline");
-
-    act(() => {
-      findButton(container, "Agent Pairing").click();
-    });
-    const clientInput = container.querySelector('input[aria-label="Agent client name"]') as HTMLInputElement;
-    act(() => {
-      setInputValue(clientInput, "claude-code-mcp");
-    });
-    act(() => {
-      findButton(container, "Request Code").click();
-    });
-    expect(container.textContent).toContain("claude-code-mcp");
-    act(() => {
-      findButton(container, "Approve").click();
-    });
-    act(() => {
-      findButton(container, "Issue Token").click();
-    });
-    expect(container.textContent).toContain("sha256:");
-    expect(container.textContent).not.toContain("bbx_");
-    expect(container.textContent).toContain("@elizaos/plugin-bluebox");
+    const quickstartRegion = container.querySelector('pre[role="region"]');
+    expect(quickstartRegion?.getAttribute("tabindex")).toBe("0");
   });
 
-  test("connects to Live Daemon snapshot, dispatches CSRF-guarded actions, and auditions via POST /tts/bytes", async () => {
+  test("lights up live Open Console pill on / and auditions Paradee-8M when daemon is live", async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? init.body : "";
+      requests.push({ url, method, body });
+      if (url.endsWith("/api/console/snapshot")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ mode: "live" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), {
+          status: 200,
+          headers: { "content-type": "audio/wav" },
+        }),
+      );
+    });
+
+    const { container, root } = mountRoot();
+    await act(async () => {
+      root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
+    });
+
+    const liveConsoleLink = container.querySelector('a[aria-label="Open Console"]');
+    expect(liveConsoleLink?.getAttribute("href")).toBe("/console");
+    expect(liveConsoleLink?.querySelector('[data-bbx="pulse"]')).not.toBeNull();
+
+    await act(async () => {
+      findButton(container, "Hear Paradee-8M").click();
+      await flushMicrotasks();
+    });
+
+    const ttsReq = requests.find((r) => r.url.endsWith("/tts/bytes"));
+    expect(ttsReq?.method).toBe("POST");
+    expect(ttsReq?.body).toContain('"paradee-8m"');
+    expect(ttsReq?.body).toContain('"af_heart"');
+  });
+
+  test("renders /console offline connection card without fake static data when daemon is disconnected", async () => {
+    stubDisconnectedEndpoint();
+    const runtime = createConsoleRuntime();
+    const { container, root } = mountRoot(() => {
+      void runtime.dispose();
+    });
+
+    await act(async () => {
+      root.render(<App runtime={runtime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Offline");
+    });
+    expect(container.textContent).toContain("No Local Bluebox Daemon Connected");
+    expect(container.querySelector('a[href="/"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("Sandbox Mode");
+  });
+
+  test("connects /console to Live Daemon, exercises all 4 airgap tabs, CSRF actions, and POST /tts/bytes audition", async () => {
     const serverRuntime = createConsoleRuntime();
     serverRuntime.runSync(addAllowlistDestination("+14155550199"));
-    const liveInitial = {
+
+    const toLiveSnapshot = () => ({
       ...serverRuntime.runSync(readSnapshot()),
       mode: "live" as const,
       dataDir: "/var/lib/bluebox",
       baseUrl: "http://127.0.0.1:4290",
-    };
-    const liveAfterPosture = {
-      ...serverRuntime.runSync(switchSafetyPosture("Supervised")),
-      mode: "live" as const,
-      dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4290",
-    };
+    });
 
     const requests: { readonly url: string; readonly method: string; readonly header: string | null; readonly body: string }[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -224,15 +244,17 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       requests.push({ url, method, header: headers.get("X-Bluebox-Console"), body });
       if (url.endsWith("/api/console/snapshot")) {
         return Promise.resolve(
-          new Response(JSON.stringify(liveInitial), {
+          new Response(JSON.stringify(toLiveSnapshot()), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
         );
       }
       if (url.endsWith("/api/console/action")) {
+        const parsed = JSON.parse(body) as ConsoleActionRequest;
+        serverRuntime.runSync(dispatchConsoleAction(parsed));
         return Promise.resolve(
-          new Response(JSON.stringify(liveAfterPosture), {
+          new Response(JSON.stringify(toLiveSnapshot()), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -253,43 +275,108 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
 
     await act(async () => {
-      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4290" />);
-      await Promise.resolve();
-      await Promise.resolve();
+      root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
     });
 
-    expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
+    await vi.waitFor(() => {
+      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
+    });
     expect(container.textContent).toContain("/var/lib/bluebox");
 
     await act(async () => {
       findButton(container, "Supervised").click();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
-
     const actionReq = requests.find((r) => r.url.endsWith("/api/console/action"));
     expect(actionReq?.method).toBe("POST");
     expect(actionReq?.header).toBe("1");
     expect(actionReq?.body).toContain('"action":"setPosture"');
     expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe("Supervised");
 
+    const allowlistInput = container.querySelector('input[aria-label="Allowlist phone number"]') as HTMLInputElement;
+    act(() => {
+      setInputValue(allowlistInput, "(415) 555-0123");
+    });
+    await act(async () => {
+      findButton(container, "Add").click();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("+1 (415) 555-0123");
+
+    await act(async () => {
+      findButton(container, "Engage Kill Switch").click();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("Kill Switch Engaged");
+    await act(async () => {
+      findButton(container, "Clear Kill Switch").click();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("Kill Switch Clear");
+
+    act(() => {
+      findButton(container, "Call Stage & Relay").click();
+    });
+    await act(async () => {
+      findButton(container, "Prepare Rehearsal").click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      findButton(container, "Start Rehearsal").click();
+      await flushMicrotasks();
+    });
+    const replyBox = container.querySelector('textarea[aria-label="Agent relay reply"]') as HTMLTextAreaElement;
+    act(() => {
+      setInputValue(replyBox, "Hello from Bluebox rehearsal relay.");
+    });
+    await act(async () => {
+      findButton(container, "Send Agent Reply").click();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("Hello from Bluebox rehearsal relay.");
+
     act(() => {
       findButton(container, "Local Voice Lab").click();
     });
+    expect(container.textContent).toContain("Paradee-8M");
+    expect(container.textContent).toContain("Kokoro-82M");
+    expect(container.textContent).toContain("Phonon-2 MLX");
+    expect(container.textContent).toContain("FluidAudio");
     await act(async () => {
       findButton(container, "Audition Voice").click();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
     const ttsReq = requests.find((r) => r.url.endsWith("/tts/bytes"));
     expect(ttsReq?.method).toBe("POST");
     expect(ttsReq?.header).toBe("1");
     expect(ttsReq?.body).toContain('"af_heart"');
+
+    act(() => {
+      findButton(container, "Agent Pairing").click();
+    });
+    const clientInput = container.querySelector('input[aria-label="Agent client name"]') as HTMLInputElement;
+    act(() => {
+      setInputValue(clientInput, "claude-code-mcp");
+    });
+    await act(async () => {
+      findButton(container, "Request Code").click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      findButton(container, "Approve").click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      findButton(container, "Issue Token").click();
+      await flushMicrotasks();
+    });
+    expect(container.textContent).toContain("sha256:");
+    expect(container.textContent).not.toContain("bbx_");
+    expect(container.textContent).toContain("@elizaos/plugin-bluebox");
   });
 
-  test("serializes concurrent live actions in FIFO order and surfaces live action errors", async () => {
+  test("serializes concurrent /console live actions in FIFO order and surfaces 403 error alerts", async () => {
     const serverRuntime = createConsoleRuntime();
     const liveInitial = {
       ...serverRuntime.runSync(readSnapshot()),
@@ -355,9 +442,12 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
 
     await act(async () => {
-      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4290" />);
-      await Promise.resolve();
-      await Promise.resolve();
+      root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
     });
 
     await act(async () => {
@@ -376,10 +466,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
           headers: { "content-type": "application/json" },
         }),
       );
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
 
     expect(actionOrder).toHaveLength(2);
@@ -388,9 +475,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
 
     await act(async () => {
       findButton(container, "Engage Kill Switch").click();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
 
     const errorAlert = container.querySelector('[role="alert"]');

@@ -72,6 +72,15 @@ function parseEncoding(raw: unknown): AudioEncoding {
   return "pcm_s16le"
 }
 
+function parseStrictEncodingQuery(raw: string | null): AudioEncoding | undefined {
+  if (raw === null || raw.trim().length === 0) return "pcm_s16le"
+  const trimmed = raw.trim()
+  if (trimmed === "pcm_s16le" || trimmed === "pcm_f32le" || trimmed === "pcm_mulaw" || trimmed === "pcm_alaw") {
+    return trimmed
+  }
+  return undefined
+}
+
 function parseSampleRate(raw: unknown, fallback: SampleRate): SampleRate {
   if (typeof raw === "number" && VALID_SAMPLE_RATES.has(raw)) {
     return raw as SampleRate
@@ -351,6 +360,11 @@ effect function handleSttRoute(
     jsonReply(res, 400, version, { error: "Invalid sample_rate query parameter" })
     return
   }
+  const encoding = parseStrictEncodingQuery(url.searchParams.get("encoding"))
+  if (encoding === undefined) {
+    jsonReply(res, 400, version, { error: "Invalid encoding query parameter" })
+    return
+  }
   const body = try readBodyOrReply(req, res, version)
   if (body === undefined) return
   const rawContentType = readHeader(req, "content-type") ?? ""
@@ -380,7 +394,7 @@ effect function handleSttRoute(
     client.transcribe({
       audio: audioBytes,
       mimeType: contentType || "application/octet-stream",
-      encoding: parseEncoding(url.searchParams.get("encoding")),
+      encoding,
       sampleRate,
       model,
       language,
@@ -407,13 +421,33 @@ effect function handleSttRoute(
 }
 
 function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): void {
-  let flushSeq = 0
+  const flushCounters = new Map<string, number>()
+  const contextGenerations = new Map<string, number>()
+  const contextQueues = new Map<string, Promise<void>>()
+  const contextDefaults = new Map<
+    string,
+    {
+      readonly voiceId?: string
+      readonly modelId?: string
+      readonly language?: string
+      readonly speed?: number
+      readonly volume?: number
+      readonly container: AudioContainer
+      readonly encoding: AudioEncoding
+      readonly sampleRate: SampleRate
+      readonly addTimestamps: boolean
+    }
+  >()
+
   session.onMessage((data, isBinary) => {
     if (isBinary || typeof data !== "string") return
     let payload: Record<string, unknown>
     try {
       const parsed = JSON.parse(data) as unknown
-      if (!isRecord(parsed)) return
+      if (!isRecord(parsed)) {
+        session.sendText(JSON.stringify({ type: "error", status_code: 400, done: true, error: "JSON frame must be an object" }))
+        return
+      }
       payload = parsed
     } catch {
       session.sendText(JSON.stringify({ type: "error", status_code: 400, done: true, error: "Invalid JSON frame" }))
@@ -421,85 +455,144 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
     }
     const contextId = typeof payload.context_id === "string" && payload.context_id ? payload.context_id : "ctx-1"
     if (payload.cancel === true) {
+      contextGenerations.set(contextId, (contextGenerations.get(contextId) ?? 0) + 1)
+      contextDefaults.delete(contextId)
+      flushCounters.delete(contextId)
       session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
       return
     }
-    const transcript = typeof payload.transcript === "string" ? payload.transcript : ""
+
+    const generation = contextGenerations.get(contextId) ?? 0
+    const prev = contextDefaults.get(contextId)
     const fmt = isRecord(payload.output_format) ? payload.output_format : {}
     const gen = isRecord(payload.generation_config) ? payload.generation_config : {}
-    const flushId = payload.flush === true ? ++flushSeq : undefined
+    const resolvedVoiceId = extractVoiceId(payload.voice) ?? prev?.voiceId
+    const resolvedModelId = typeof payload.model_id === "string" ? payload.model_id : prev?.modelId
+    const resolvedLanguage = typeof payload.language === "string" ? payload.language : prev?.language
+    const resolvedSpeed = typeof gen.speed === "number" ? gen.speed : prev?.speed
+    const resolvedVolume = typeof gen.volume === "number" ? gen.volume : prev?.volume
+    const resolvedContainer =
+      fmt.container !== undefined ? parseContainer(fmt.container) : (prev?.container ?? "raw")
+    const resolvedEncoding =
+      fmt.encoding !== undefined ? parseEncoding(fmt.encoding) : (prev?.encoding ?? "pcm_s16le")
+    const resolvedSampleRate =
+      fmt.sample_rate !== undefined ? parseSampleRate(fmt.sample_rate, 24000) : (prev?.sampleRate ?? 24000)
+    const wantTimestamps =
+      typeof payload.add_timestamps === "boolean" ? payload.add_timestamps : (prev?.addTimestamps ?? false)
+    const transcript = typeof payload.transcript === "string" ? payload.transcript : ""
     const isContinue = payload.continue === true
-    const wantTimestamps = payload.add_timestamps === true
+    const flushId =
+      payload.flush === true
+        ? (() => {
+            const next = (flushCounters.get(contextId) ?? 0) + 1
+            flushCounters.set(contextId, next)
+            return next
+          })()
+        : undefined
 
-    void runPromise(
-      effect {
-        if (transcript.trim().length > 0) {
-          const res =
-            client.synthesize({
-              text: transcript,
-              voiceId: extractVoiceId(payload.voice),
-              modelId: typeof payload.model_id === "string" ? payload.model_id : undefined,
-              language: typeof payload.language === "string" ? payload.language : undefined,
-              speed: typeof gen.speed === "number" ? gen.speed : undefined,
-              volume: typeof gen.volume === "number" ? gen.volume : undefined,
-              container: parseContainer(fmt.container ?? "raw"),
-              encoding: parseEncoding(fmt.encoding),
-              sampleRate: parseSampleRate(fmt.sample_rate, 24000),
-              includeTimestamps: wantTimestamps,
-            }) catch (err) => {
-              const mapped = mapFailureToHttp(err)
+    if (isContinue) {
+      contextDefaults.set(contextId, {
+        voiceId: resolvedVoiceId,
+        modelId: resolvedModelId,
+        language: resolvedLanguage,
+        speed: resolvedSpeed,
+        volume: resolvedVolume,
+        container: resolvedContainer,
+        encoding: resolvedEncoding,
+        sampleRate: resolvedSampleRate,
+        addTimestamps: wantTimestamps,
+      })
+    } else {
+      contextDefaults.delete(contextId)
+    }
+
+    const previousTask = contextQueues.get(contextId) ?? Promise.resolve()
+    const nextTask = previousTask.then(() =>
+      runPromise(
+        effect {
+          if ((contextGenerations.get(contextId) ?? 0) !== generation) return
+          if (transcript.trim().length > 0) {
+            const res =
+              client.synthesize({
+                text: transcript,
+                voiceId: resolvedVoiceId,
+                modelId: resolvedModelId,
+                language: resolvedLanguage,
+                speed: resolvedSpeed,
+                volume: resolvedVolume,
+                container: resolvedContainer,
+                encoding: resolvedEncoding,
+                sampleRate: resolvedSampleRate,
+                includeTimestamps: wantTimestamps,
+              }) catch (err) => {
+                if ((contextGenerations.get(contextId) ?? 0) === generation) {
+                  const mapped = mapFailureToHttp(err)
+                  session.sendText(
+                    JSON.stringify({
+                      type: "error",
+                      context_id: contextId,
+                      status_code: mapped.statusCode,
+                      done: true,
+                      error: mapped.message,
+                    }),
+                  )
+                }
+                return undefined
+              }
+            if (res === undefined || (contextGenerations.get(contextId) ?? 0) !== generation) return
+            for (let offset = 0; offset < res.audio.byteLength; offset += 8192) {
+              if ((contextGenerations.get(contextId) ?? 0) !== generation) return
+              const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
               session.sendText(
                 JSON.stringify({
-                  type: "error",
+                  type: "chunk",
                   context_id: contextId,
-                  status_code: mapped.statusCode,
-                  done: true,
-                  error: mapped.message,
+                  status_code: 206,
+                  done: false,
+                  data: base64Encode(slice),
+                  step_time: offset === 0 ? res.latencyMs : 0,
+                  ...(flushId !== undefined ? { flush_id: flushId } : {}),
                 }),
               )
-              return undefined
             }
-          if (res === undefined) return
-          for (let offset = 0; offset < res.audio.byteLength; offset += 8192) {
-            const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
+            if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
+              if ((contextGenerations.get(contextId) ?? 0) !== generation) return
+              session.sendText(
+                JSON.stringify({
+                  type: "timestamps",
+                  context_id: contextId,
+                  status_code: 206,
+                  done: false,
+                  ...(flushId !== undefined ? { flush_id: flushId } : {}),
+                  word_timestamps: {
+                    words: res.words.map((w) => w.word),
+                    start: res.words.map((w) => w.start),
+                    end: res.words.map((w) => w.end),
+                  },
+                }),
+              )
+            }
+          }
+          if ((contextGenerations.get(contextId) ?? 0) !== generation) return
+          if (flushId !== undefined) {
             session.sendText(
               JSON.stringify({
-                type: "chunk",
+                type: "flush_done",
                 context_id: contextId,
-                status_code: 206,
+                status_code: 200,
                 done: false,
-                data: base64Encode(slice),
-                step_time: offset === 0 ? res.latencyMs : 0,
-                ...(flushId !== undefined ? { flush_id: flushId } : {}),
+                flush_id: flushId,
               }),
             )
           }
-          if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
-            session.sendText(
-              JSON.stringify({
-                type: "timestamps",
-                context_id: contextId,
-                status_code: 206,
-                done: false,
-                word_timestamps: {
-                  words: res.words.map((w) => w.word),
-                  start: res.words.map((w) => w.start),
-                  end: res.words.map((w) => w.end),
-                },
-              }),
-            )
+          if (!isContinue) {
+            flushCounters.delete(contextId)
+            session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
           }
-        }
-        if (flushId !== undefined) {
-          session.sendText(
-            JSON.stringify({ type: "flush_done", context_id: contextId, status_code: 200, done: false, flush_id: flushId }),
-          )
-        }
-        if (!isContinue) {
-          session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
-        }
-      },
+        },
+      ),
     )
+    contextQueues.set(contextId, nextTask)
   })
 }
 
@@ -518,11 +611,24 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
     session.close(4400, "Invalid sample_rate")
     return
   }
+  const encoding = parseStrictEncodingQuery(url.searchParams.get("encoding"))
+  if (encoding === undefined) {
+    session.sendText(
+      JSON.stringify({
+        type: "error",
+        request_id: requestId,
+        status_code: 400,
+        error: "Invalid encoding query parameter",
+      }),
+    )
+    session.close(4400, "Invalid encoding")
+    return
+  }
 
   const chunks: Uint8Array[] = []
   let bufferedBytes = 0
   let language = url.searchParams.get("language") ?? "en"
-  const encoding = parseEncoding(url.searchParams.get("encoding"))
+  const model = url.searchParams.get("model") ?? undefined
 
   session.onMessage((data, isBinary) => {
     if (isBinary && data instanceof Uint8Array) {
@@ -574,7 +680,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
       effect {
         if (merged.byteLength > 0) {
           const res =
-            client.transcribe({ audio: merged, encoding, sampleRate, language }) catch (err) => {
+            client.transcribe({ audio: merged, encoding, sampleRate, model, language }) catch (err) => {
               session.sendText(
                 JSON.stringify({
                   type: "error",

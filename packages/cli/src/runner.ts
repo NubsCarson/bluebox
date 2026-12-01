@@ -27,7 +27,7 @@ export interface CliContext {
 }
 
 export type CommandResult =
-  | { readonly ok: true; readonly data: unknown; readonly lines?: readonly string[] }
+  | { readonly ok: true; readonly data: unknown; readonly lines?: readonly string[]; readonly silentStdout?: boolean }
   | { readonly ok: false; readonly message: string; readonly exitCode?: number; readonly data?: unknown };
 
 export interface CommandSpec<F extends FlagSpecs = FlagSpecs> {
@@ -360,6 +360,9 @@ export async function runCli(options: RunCliOptions): Promise<number> {
   if (!result.ok) {
     emitFailure(options.io, json, command.name, result.message, result.data);
     return result.exitCode ?? 1;
+  }
+  if (result.silentStdout === true) {
+    return 0;
   }
   if (json) {
     emitJson(options.io, { ok: true, command: command.name, data: result.data });

@@ -12,6 +12,7 @@ import {
 } from "@bluebox/core"
 import {
   type CallTransport,
+  PhoneTransportError,
   createChatRelayHub,
   openBlueboxStore,
 } from "@bluebox/phone"
@@ -21,6 +22,7 @@ import {
   MCP_TOOL_DEFINITIONS,
   McpToolError,
   OAuthServerStore,
+  buildScopedSdkServer,
   connectInMemoryMcpClient,
   describeMcpServer,
   executeMcpTool,
@@ -37,6 +39,8 @@ import {
   makeTempBlueboxDir,
   parseJsonObject,
   removeTempBlueboxDir,
+  runStdioEofDrainRoundtrip,
+  runStdioWireRoundtrip,
 } from "./http-helper.ts"
 
 function makeTestLayers(persistPath?: string) {
@@ -253,6 +257,10 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
 
           const wellKnownAs = try tryPromise(() => httpRequest(`${server.url}/.well-known/oauth-authorization-server`))
           try Effect.try(() => assert.strictEqual(wellKnownAs.status, 200))
+          const wellKnownPr = try tryPromise(() => httpRequest(`${server.url}/.well-known/oauth-protected-resource`))
+          try Effect.try(() => assert.strictEqual(wellKnownPr.status, 200))
+          const prJson = try Effect.try(() => parseJsonObject(wellKnownPr.text))
+          try Effect.try(() => assert.strictEqual(prJson.resource, `${server.url}/mcp`))
 
           const regRes = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/register`, {
@@ -547,6 +555,8 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         let armCount = 0
         let dialCount = 0
         let hangupCount = 0
+        let failNextDial = false
+        const hangupConfirmedArgs: boolean[] = []
         const mockMacTransport: CallTransport = {
           mode: "MacContinuity",
           name: "mock-mac-continuity",
@@ -556,6 +566,14 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           },
           effect dial(ctx) {
             dialCount += 1
+            if (failNextDial) {
+              failNextDial = false
+              throw new PhoneTransportError({
+                transport: "mock-mac-continuity",
+                operation: "dial",
+                detail: "Simulated dial failure for rollback check",
+              })
+            }
             return { connected: true, remoteCallId: `mac-${ctx.callId}`, telUri: `tel:${ctx.destination}` }
           },
           effect speak() {
@@ -566,6 +584,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           },
           effect hangup(ctx) {
             hangupCount += 1
+            hangupConfirmedArgs.push(ctx.hangupConfirmed)
             return { hangupConfirmed: ctx.hangupConfirmed, leaseReleased: true }
           },
         }
@@ -614,6 +633,37 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(hangupCount, 1))
           const endedRow = try store.getCallRecord("call-rt-1")
           try Effect.try(() => assert.strictEqual(endedRow?.status, "CallEnded"))
+
+          failNextDial = true
+          try executeMcpTool(ctx, "call_prepare", {
+            callId: "call-rt-rollback",
+            idempotencyKey: "idem-rt-rollback",
+            destination: "+14155550199",
+            objective: "Verify dial error rollback keeps hangupConfirmed false",
+            mode: "MacContinuity",
+          })
+          const failedDial = executeMcpTool(ctx, "call_dial", { callId: "call-rt-rollback" }) catch (err) => ({
+            failed: true as const,
+            code: err.code,
+          })
+          try Effect.try(() => assert.strictEqual((failedDial as { readonly code?: string }).code, "BACKEND_ERROR"))
+          try Effect.try(() => assert.strictEqual(hangupConfirmedArgs[hangupConfirmedArgs.length - 1], false))
+
+          const stdioServer = try buildScopedSdkServer({ actorId: "stdio-wire-agent", humanConfirmed: false })
+          const stdioWire = try tryPromise(() => runStdioWireRoundtrip(stdioServer))
+          try Effect.try(() => assert.strictEqual(stdioWire.serverName, "bluebox"))
+          try Effect.try(() => assert.strictEqual(stdioWire.toolCount, 13))
+          try Effect.try(() => assert.strictEqual(stdioWire.policyPosture, "Supervised"))
+          try Effect.try(() => assert.ok(stdioWire.voiceCount >= 8))
+          try Effect.try(() => assert.strictEqual(stdioWire.rehearsalStatus, "CallCompleted"))
+          try Effect.try(() => assert.strictEqual(stdioWire.nonJsonLines.length, 0))
+
+          const drainServer = try buildScopedSdkServer({ actorId: "stdio-eof-agent", humanConfirmed: false })
+          const drained = try tryPromise(() => runStdioEofDrainRoundtrip(drainServer))
+          try Effect.try(() => assert.deepStrictEqual(drained.responseIds, [1, 2, 3]))
+          try Effect.try(() => assert.ok(drained.voiceByteLength > 44))
+          try Effect.try(() => assert.strictEqual(drained.rehearsalStatus, "CallCompleted"))
+          try Effect.try(() => assert.strictEqual(drained.nonJsonRpcLines.length, 0))
         }
       },
       effect {

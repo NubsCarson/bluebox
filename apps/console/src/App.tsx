@@ -1,15 +1,14 @@
-import { Alert, Button, cn, focusRing } from "@repo/ui";
-import { useState } from "react";
+import { cn, focusRing } from "@repo/ui";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { AgentLauncherBar } from "./components/AgentLauncherBar.tsx";
-import { CallStagePanel } from "./components/CallStagePanel.tsx";
-import { PairingPanel } from "./components/PairingPanel.tsx";
-import { SafetyPanel } from "./components/SafetyPanel.tsx";
-import { VoiceLabPanel } from "./components/VoiceLabPanel.tsx";
-import { useConsole, useTheme } from "./useConsole.ts";
+import { BentoShowcase } from "./components/BentoShowcase.tsx";
+import { CopyButton } from "./components/CopyButton.tsx";
+import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
+import { AppShell } from "./components/shared.tsx";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices } from "./runtime.vibe";
 
-type DeckTab = "safety" | "calls" | "voice" | "pairing";
+const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
 
 function defaultOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
@@ -18,211 +17,203 @@ function defaultOrigin(): string {
   return "http://127.0.0.1:4290";
 }
 
-function BlueboxMark({ className }: { readonly className: string }) {
+function readCurrentPath(initialPath?: string): string {
+  if (initialPath !== undefined) return initialPath;
+  if (typeof window !== "undefined" && typeof window.location?.pathname === "string") {
+    return window.location.pathname;
+  }
+  return "/";
+}
+
+function isConsoleRoute(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "") === "/console";
+}
+
+function isStaticPublicHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location?.hostname?.toLowerCase() ?? "";
+  return host.endsWith(".github.io");
+}
+
+const liveProbeListeners = new Set<() => void>();
+let liveProbeValue = false;
+let liveProbeGen = 0;
+let liveProbeController: AbortController | null = null;
+
+function subscribeLiveProbe(listener: () => void): () => void {
+  liveProbeListeners.add(listener);
+  if (liveProbeController === null && typeof fetch === "function" && typeof window !== "undefined") {
+    const protocol = window.location?.protocol;
+    if (protocol === "http:" || protocol === "https:") {
+      liveProbeGen += 1;
+      const gen = liveProbeGen;
+      const controller = new AbortController();
+      liveProbeController = controller;
+      void fetch("/api/console/snapshot", {
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      })
+        .then((res) => (gen === liveProbeGen && res.ok ? (res.json() as Promise<unknown>) : null))
+        .then((data) => {
+          if (gen !== liveProbeGen) return;
+          const next = typeof data === "object" && data !== null && "mode" in data && data.mode === "live";
+          if (next !== liveProbeValue) {
+            liveProbeValue = next;
+            for (const notify of liveProbeListeners) notify();
+          }
+        })
+        .catch(() => undefined);
+    }
+  }
+  return () => {
+    liveProbeListeners.delete(listener);
+    if (liveProbeListeners.size === 0) {
+      liveProbeGen += 1;
+      liveProbeController?.abort();
+      liveProbeController = null;
+      liveProbeValue = false;
+    }
+  };
+}
+
+function noopSubscribe(): () => void {
+  return () => undefined;
+}
+
+function readFalse(): boolean {
+  return false;
+}
+
+function readLiveProbe(): boolean {
+  return liveProbeValue;
+}
+
+function useLiveNodeDetected(enabled: boolean): boolean {
+  return useSyncExternalStore(
+    enabled ? subscribeLiveProbe : noopSubscribe,
+    enabled ? readLiveProbe : readFalse,
+    readFalse,
+  );
+}
+
+const QUICKSTART_SNIPPET = `pnpm bluebox init
+pnpm bluebox serve --spawn-voice
+CARTESIA_BASE_URL=http://127.0.0.1:4290`;
+
+function PublicLandingMain({
+  nodeOrigin,
+  liveNodeDetected,
+}: {
+  readonly nodeOrigin: string;
+  readonly liveNodeDetected: boolean;
+}) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 28 28" className={className}>
-      <rect x="2" y="2" width="24" height="24" rx="5" fill="currentColor" />
-      <circle cx="9.5" cy="9.5" r="1.8" className="fill-primary-foreground" />
-      <circle cx="14" cy="9.5" r="1.8" className="fill-primary-foreground" />
-      <circle cx="18.5" cy="9.5" r="1.8" className="fill-primary-foreground" />
-      <circle cx="9.5" cy="14" r="1.8" className="fill-primary-foreground" />
-      <circle cx="14" cy="14" r="1.8" className="fill-primary-foreground" />
-      <circle cx="18.5" cy="14" r="1.8" className="fill-primary-foreground" />
-      <rect x="8" y="18.2" width="12" height="2.4" rx="1.2" className="fill-primary-foreground" />
-    </svg>
+    <main className="mx-auto flex max-w-5xl flex-col gap-12 px-4 pt-10 pb-24 sm:px-6">
+      <AgentLauncherBar nodeOrigin={nodeOrigin} />
+
+      <HardwareShowcase liveNodeDetected={liveNodeDetected} />
+
+      <BentoShowcase />
+
+      <section aria-labelledby="quickstart-caption" className="flex flex-col gap-3 border-t border-border/70 pt-10">
+        <figure className="flex flex-col gap-3">
+          <figcaption
+            id="quickstart-caption"
+            className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-foreground"
+          >
+            <span className="flex flex-wrap items-baseline gap-2">
+              <span>Or run it yourself</span>
+              <span className="font-mono text-xs font-normal text-muted-foreground">
+                (local loopback, zero cloud keys)
+              </span>
+            </span>
+            <CopyButton text={QUICKSTART_SNIPPET} variant="subtle" ariaLabel="Copy quickstart commands" />
+          </figcaption>
+          <pre
+            role="region"
+            aria-labelledby="quickstart-caption"
+            tabIndex={0}
+            data-bbx="code"
+            className="overflow-x-auto rounded-xl border border-border bg-card p-4 font-mono text-xs leading-relaxed text-foreground"
+          >
+            <code>{QUICKSTART_SNIPPET}</code>
+          </pre>
+        </figure>
+      </section>
+    </main>
+  );
+}
+
+function ConsoleLoadingFallback() {
+  return (
+    <AppShell
+      onConsolePage
+      statusSlot={
+        <span
+          aria-label="Console connection mode"
+          className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
+        >
+          Connecting
+        </span>
+      }
+    >
+      <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-10 pb-20 sm:px-6">
+        <div className="mx-auto mt-12 flex max-w-xl flex-col gap-3 rounded-lg border border-border bg-card p-6 text-center text-card-foreground shadow-sm">
+          <h1 className="text-lg font-semibold text-foreground">Loading Bluebox Airgap Console…</h1>
+          <p className="text-xs text-muted-foreground">
+            Connecting to <code className="font-mono text-foreground">/api/console/snapshot</code> on this host.
+          </p>
+        </div>
+      </main>
+    </AppShell>
   );
 }
 
 export function App({
   runtime,
-  nodeOrigin,
+  nodeOrigin = defaultOrigin(),
+  initialPath,
 }: {
   readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
   readonly nodeOrigin?: string;
+  readonly initialPath?: string;
 }) {
-  const { snapshot, connectionState, audition, actionError, actions } = useConsole(runtime);
-  const { theme, toggleTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState<DeckTab>("safety");
+  const onConsolePage = isConsoleRoute(readCurrentPath(initialPath));
+  const liveNodeDetected = useLiveNodeDetected(!onConsolePage && !isStaticPublicHost());
 
-  const resolvedOrigin = snapshot.baseUrl ?? nodeOrigin ?? defaultOrigin();
-  const activeVoiceCount = snapshot.voice.voices.filter((v) => v.active).length;
-  const liveCallCount = snapshot.call.calls.filter((c) => c.status === "CallLive").length;
-  const pendingPairCount = snapshot.pairing.sessions.filter((s) => s.status === "PairPending").length;
-  const activeTokenCount = snapshot.pairing.tokens.filter((t) => t.status === "TokenActive").length;
-
-  const tabs: readonly { readonly id: DeckTab; readonly label: string; readonly count: number }[] = [
-    { id: "safety", label: "Safety & Allowlist", count: snapshot.policy.allowlist.length },
-    { id: "calls", label: "Call Stage & Relay", count: liveCallCount },
-    { id: "voice", label: "Local Voice Lab", count: activeVoiceCount },
-    { id: "pairing", label: "Agent Pairing", count: pendingPairCount },
-  ];
+  if (onConsolePage) {
+    return (
+      <Suspense fallback={<ConsoleLoadingFallback />}>
+        <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
+      </Suspense>
+    );
+  }
 
   return (
-    <div data-bbx="stage" className="min-h-screen text-foreground">
-      <div aria-hidden="true" data-bbx="grid" />
-
-      <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <a
-              href="/"
-              aria-label="bluebox Home"
-              className={cn("inline-flex items-center gap-2.5 rounded-md", focusRing)}
-            >
-              <BlueboxMark className="size-7 shrink-0 text-primary" />
-              <span className="font-mono text-sm font-semibold tracking-tight text-foreground">bluebox</span>
-            </a>
-            <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-              v{snapshot.version}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              aria-label="Console connection mode"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs",
-                connectionState === "live"
-                  ? "border-ok bg-ok/15 text-ok"
-                  : "border-border bg-secondary text-secondary-foreground",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "size-1.5 rounded-full",
-                  connectionState === "live" ? "bg-ok" : "bg-muted-foreground",
-                )}
-              />
-              {connectionState === "live" ? "Live Daemon" : "Local Airgap"}
-            </span>
-
-            <button
-              type="button"
-              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              data-bbx="press"
-              onClick={toggleTheme}
-              className={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-3 font-mono text-xs text-foreground hover:bg-secondary",
-                focusRing,
-              )}
-            >
-              <span>{theme === "dark" ? "Light" : "Dark"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={snapshot.policy.killSwitch}
-              data-bbx="press"
-              onClick={() => {
-                if (snapshot.policy.killSwitch) {
-                  actions.clearKillSwitch();
-                } else {
-                  actions.engageKillSwitch();
-                }
-              }}
-              className={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 font-mono text-xs font-semibold",
-                focusRing,
-                snapshot.policy.killSwitch
-                  ? "border-destructive bg-destructive text-destructive-foreground"
-                  : "border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive hover:text-destructive-foreground",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "size-1.5 rounded-full",
-                  snapshot.policy.killSwitch ? "bg-destructive-foreground" : "bg-destructive",
-                )}
-              />
-              {snapshot.policy.killSwitch ? "Kill Switch: ON" : "Kill Switch"}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-5 pb-12 sm:px-6">
-        <AgentLauncherBar nodeOrigin={resolvedOrigin} />
-
-        <section aria-label="Human Airgap Control Deck" className="flex flex-col gap-3.5 border-t border-border pt-4">
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3.5 py-2">
-              <span className="font-mono text-xs text-muted-foreground">Posture</span>
-              <span className="font-mono text-xs font-semibold text-foreground">{snapshot.policy.posture}</span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3.5 py-2">
-              <span className="font-mono text-xs text-muted-foreground">Audio Lease</span>
-              <span className="font-mono text-xs font-semibold text-foreground">
-                {snapshot.call.audioLeaseOwner !== "" ? snapshot.call.audioLeaseOwner : "Free"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3.5 py-2">
-              <span className="font-mono text-xs text-muted-foreground">Voice Daemon</span>
-              <span className="font-mono text-xs font-semibold text-foreground">
-                {snapshot.voice.daemonStatus.replace("Daemon", "")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3.5 py-2">
-              <span className="font-mono text-xs text-muted-foreground">Agent Tokens</span>
-              <span className="font-mono text-xs font-semibold text-foreground">{activeTokenCount} active</span>
-            </div>
-          </div>
-
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <nav aria-label="Airgap control panels" className="flex flex-wrap items-center gap-1.5">
-              {tabs.map((tab) => (
-                <Button
-                  key={tab.id}
-                  type="button"
-                  size="sm"
-                  variant={activeTab === tab.id ? "primary" : "outline"}
-                  aria-current={activeTab === tab.id ? "page" : undefined}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  <span>{tab.label}</span>
-                  {tab.count > 0 ? (
-                    <span className="rounded-sm bg-background/20 px-1.5 font-mono text-xs">{tab.count}</span>
-                  ) : null}
-                </Button>
-              ))}
-            </nav>
-
-            {snapshot.dataDir ? (
-              <span
-                title={snapshot.dataDir}
-                className="max-w-full min-w-0 truncate font-mono text-xs text-muted-foreground"
-              >
-                {snapshot.dataDir}
-              </span>
-            ) : null}
-          </div>
-
-          {actionError !== "" ? (
-            <Alert variant="destructive">{actionError}</Alert>
-          ) : snapshot.metadata.lastNotice !== "" ? (
-            <Alert variant="info">{snapshot.metadata.lastNotice}</Alert>
+    <AppShell
+      onConsolePage={false}
+      statusSlot={
+        <a
+          href="/console"
+          aria-label="Open Console"
+          data-bbx="press"
+          className={cn(
+            "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-xs font-medium transition-colors",
+            focusRing,
+            liveNodeDetected
+              ? "border-ok/40 bg-ok/10 text-ok hover:border-ok/70"
+              : "border-border bg-secondary text-foreground hover:border-foreground/50 hover:bg-accent",
+          )}
+        >
+          {liveNodeDetected ? (
+            <span aria-hidden="true" data-bbx="pulse" className="size-1.5 rounded-full bg-ok" />
           ) : null}
-
-          {activeTab === "safety" ? <SafetyPanel snapshot={snapshot} actions={actions} /> : null}
-          {activeTab === "calls" ? <CallStagePanel snapshot={snapshot} actions={actions} /> : null}
-          {activeTab === "voice" ? (
-            <VoiceLabPanel
-              snapshot={snapshot}
-              connectionState={connectionState}
-              audition={audition}
-              actions={actions}
-            />
-          ) : null}
-          {activeTab === "pairing" ? (
-            <PairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
-          ) : null}
-        </section>
-      </main>
-
-      <footer className="border-t border-border px-4 py-4 text-center font-mono text-xs text-muted-foreground sm:px-6">
-        bluebox · MIT License · Local Voice OS &amp; Agent Phone · Built on Vibestack &amp; VibeLang
-      </footer>
-    </div>
+          <span className="hidden sm:inline">Open Console</span>
+          <span className="sm:hidden">Console</span>
+        </a>
+      }
+    >
+      <PublicLandingMain nodeOrigin={nodeOrigin} liveNodeDetected={liveNodeDetected} />
+    </AppShell>
   );
 }

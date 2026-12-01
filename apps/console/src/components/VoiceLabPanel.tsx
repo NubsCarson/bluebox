@@ -201,8 +201,8 @@ export function VoiceLabPanel({
                     "cursor-pointer rounded-md border px-2 py-1 font-mono text-xs transition-colors disabled:cursor-default",
                     focusRing,
                     snapshot.voice.daemonStatus === status
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background text-muted-foreground hover:bg-secondary",
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:bg-secondary",
                   )}
                 >
                   {status.replace("Daemon", "")}
@@ -308,7 +308,7 @@ export function VoiceLabPanel({
                   {voice.cloned ? (
                     <>
                       <span>·</span>
-                      <span className="text-primary">Cloned (Consented)</span>
+                      <span className="text-info">Cloned (Consented)</span>
                     </>
                   ) : null}
                 </div>

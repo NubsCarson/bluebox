@@ -17,6 +17,8 @@ export function describeElizaBridge(): BlueboxElizaPluginDescriptor {
   }
 }
 
+import { blueboxPlugin } from "./plugin.vibe"
+
 export {
   BLUEBOX_MODEL_METADATA,
   BlueboxService,
@@ -28,6 +30,7 @@ export {
   createElizaCallBrain,
   createLocalBlueboxInvoker,
   createRemoteBlueboxInvoker,
+  plugin,
   type AudioStreamResult,
   type BlueboxBridgeInvocationResult,
   type BlueboxBridgeInvoker,
@@ -51,3 +54,5 @@ export {
   type TextToSpeechParams,
   type TranscriptionParams,
 } from "./plugin.vibe"
+
+export default blueboxPlugin

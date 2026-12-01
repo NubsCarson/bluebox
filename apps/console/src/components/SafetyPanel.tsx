@@ -26,7 +26,7 @@ const POSTURE_OPTIONS: readonly {
     posture: "LiveAutonomous",
     label: "LiveAutonomous",
     summary: "Allowlisted destinations may dial while kill switch is clear.",
-    tone: "bg-primary",
+    tone: "bg-info",
   },
 ];
 
@@ -216,8 +216,8 @@ export function SafetyPanel({
                     "flex cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
                     focusRing,
                     active
-                      ? "border-primary bg-accent text-accent-foreground"
-                      : "border-border bg-background text-foreground hover:bg-secondary",
+                      ? "border-foreground/60 bg-secondary text-foreground"
+                      : "border-border bg-background text-foreground hover:border-foreground/30 hover:bg-secondary/60",
                   )}
                 >
                   <div className="flex flex-col gap-0.5">

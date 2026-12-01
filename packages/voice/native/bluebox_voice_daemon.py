@@ -12,6 +12,8 @@ import asyncio
 import base64
 import concurrent.futures
 import hmac
+import importlib.util
+import inspect
 import io
 import json
 import math
@@ -21,6 +23,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 import wave
@@ -39,6 +42,8 @@ VALID_SAMPLE_RATES = {8000, 16000, 22050, 24000, 44100, 48000}
 VALID_ENCODINGS = {"pcm_s16le", "pcm_f32le", "pcm_mulaw", "pcm_alaw"}
 VALID_CONTAINERS = {"wav", "raw", "mp3"}
 MAX_STT_BUFFER_BYTES = 10 * 1024 * 1024
+DEFAULT_CLONE_MODEL = "mlx-community/pocket-tts"
+CLONE_DISABLED_VALUES = {"none", "off", "false", "0", "disabled"}
 
 PARADEE_VOICES = {
     "af_heart",
@@ -179,6 +184,34 @@ def parse_bool_flag(raw: Any) -> bool:
     return False
 
 
+def validate_encoding(raw: str | None, default: str = "pcm_s16le") -> str:
+    value = (raw or "").strip() or default
+    if value not in VALID_ENCODINGS:
+        raise HTTPException(status_code=400, detail=f"Unsupported encoding: {value}")
+    return value
+
+
+def clone_engine_name_for_spec(spec: str) -> str:
+    return "pocket-tts" if "pocket" in spec.lower() else "qwen3-tts"
+
+
+def resolve_cached_hf_dir(repo_or_path: str) -> Path | None:
+    candidate = Path(repo_or_path).expanduser()
+    if candidate.is_dir():
+        return candidate
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        cfg_path = try_to_load_from_cache(repo_or_path, "config.json")
+        if isinstance(cfg_path, str):
+            snapshot_dir = Path(cfg_path).parent
+            if snapshot_dir.is_dir() and any(snapshot_dir.glob("*.safetensors")):
+                return snapshot_dir
+    except Exception:
+        pass
+    return None
+
+
 def kokoro_lang_for_voice(voice_id: str, requested_lang: str | None) -> str:
     if requested_lang:
         low = requested_lang.strip().lower()
@@ -286,21 +319,33 @@ def float32_to_pcm16(samples: np.ndarray) -> np.ndarray:
     return np.round(clipped * 32767.0).astype("<i2")
 
 
-def decode_audio_to_float32_16k(
+def decode_audio_to_float32(
     raw: bytes,
     encoding: str = "pcm_s16le",
     sample_rate: int = 16000,
+    target_rate: int = 16000,
+    allow_container: bool = True,
 ) -> tuple[np.ndarray, float]:
     if not raw:
         return np.zeros(0, dtype=np.float32), 0.0
 
-    # Auto-detect container formats (WAV, FLAC, OGG, MP3, M4A)
-    is_container = (
-        raw[:4] in {b"RIFF", b"fLaC", b"OggS", b"ID3\x03", b"ID3\x04"}
+    # Auto-detect container formats (WAV, FLAC, OGG, MP3, M4A) without confusing
+    # G.711 mu-law silence (0xFF 0xFF ...) or raw WebSocket frames for MP3 sync words.
+    has_magic = (
+        raw[:4] in {b"RIFF", b"fLaC", b"OggS"}
+        or raw[:3] == b"ID3"
         or (len(raw) >= 8 and raw[4:8] == b"ftyp")
-        or (len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0)
     )
-    if is_container:
+    has_mpeg_sync = (
+        encoding not in {"pcm_mulaw", "pcm_alaw"}
+        and len(raw) >= 4
+        and raw[0] == 0xFF
+        and (raw[1] & 0xE0) == 0xE0
+        and (raw[1] & 0x06) != 0
+        and (raw[2] & 0xF0) != 0xF0
+        and (raw[2] & 0x0C) != 0x0C
+    )
+    if allow_container and (has_magic or has_mpeg_sync):
         samples_f32: np.ndarray | None = None
         sr = sample_rate
         if raw[:4] == b"RIFF":
@@ -334,7 +379,20 @@ def decode_audio_to_float32_16k(
                 if not ffmpeg_bin:
                     raise HTTPException(status_code=400, detail="Unsupported audio container and ffmpeg not found")
                 proc = subprocess.run(
-                    [ffmpeg_bin, "-v", "error", "-i", "pipe:0", "-f", "f32le", "-ac", "1", "-ar", "16000", "pipe:1"],
+                    [
+                        ffmpeg_bin,
+                        "-v",
+                        "error",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "f32le",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        str(target_rate),
+                        "pipe:1",
+                    ],
                     input=raw,
                     capture_output=True,
                     check=False,
@@ -342,9 +400,9 @@ def decode_audio_to_float32_16k(
                 if proc.returncode != 0:
                     raise HTTPException(status_code=400, detail="Failed to decode uploaded audio")
                 samples_f32 = np.frombuffer(proc.stdout, dtype="<f4").copy()
-                sr = 16000
+                sr = target_rate
         duration = float(len(samples_f32)) / float(max(sr, 1))
-        return resample_float32(samples_f32, sr, 16000), duration
+        return resample_float32(samples_f32, sr, target_rate), duration
 
     if encoding == "pcm_f32le":
         usable = len(raw) - (len(raw) % 4)
@@ -358,7 +416,7 @@ def decode_audio_to_float32_16k(
         samples_f32 = np.frombuffer(raw[:usable], dtype="<i2").astype(np.float32) / 32768.0
 
     duration = float(len(samples_f32)) / float(max(sample_rate, 1))
-    return resample_float32(samples_f32, sample_rate, 16000), duration
+    return resample_float32(samples_f32, sample_rate, target_rate), duration
 
 
 def encode_audio_output(
@@ -512,9 +570,13 @@ class VoiceDaemonState:
     kokoro: Any = None
     clone_model: Any = None
     clone_model_id: str | None = None
+    clone_model_source: str | None = None
+    clone_engine_name: str = "pocket-tts"
+    clone_available: bool = False
     phonon: Any = None
     whisper: Any = None
     fluidaudio_bin: str | None = None
+    fluidaudio_model_dir: str | None = None
     tts_statuses: dict[str, EngineStatus] = field(default_factory=dict)
     stt_statuses: dict[str, EngineStatus] = field(default_factory=dict)
     voices: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -525,9 +587,13 @@ class VoiceDaemonState:
     stt_executor: concurrent.futures.ThreadPoolExecutor = field(
         default_factory=lambda: concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="bluebox-stt")
     )
+    mlx_lock: threading.Lock = field(default_factory=threading.Lock)
     tts_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stt_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     warmup_task: asyncio.Task[None] | None = None
+
+    def is_clone_capable(self) -> bool:
+        return self.clone_model is not None or self.clone_available
 
     @property
     def voices_dir(self) -> Path:
@@ -574,16 +640,83 @@ class VoiceDaemonState:
         return None
 
     def _discover_fluidaudio(self) -> str | None:
-        found = shutil.which("fluidaudiocli")
-        if not found:
-            return None
-        resolved = os.path.realpath(found)
-        if os.path.isfile(resolved) and os.access(resolved, os.X_OK):
-            return resolved
+        candidates: list[str] = []
+        env_bin = os.environ.get("BLUEBOX_FLUIDAUDIO_BIN", "").strip()
+        if env_bin:
+            candidates.append(str(Path(env_bin).expanduser()))
+        found_on_path = shutil.which("fluidaudiocli")
+        if found_on_path:
+            candidates.append(found_on_path)
+        for fallback in (
+            self.data_dir / "bin" / "fluidaudiocli",
+            Path.home() / ".bluebox" / "bin" / "fluidaudiocli",
+            Path.home() / ".local" / "bin" / "fluidaudiocli",
+        ):
+            candidates.append(str(fallback))
+        for candidate in candidates:
+            resolved = os.path.realpath(candidate)
+            if os.path.isfile(resolved) and os.access(resolved, os.X_OK):
+                return resolved
         return None
 
-    def _load_tts_engines_sync(self) -> None:
-        # 1. Paradee-8M-v1.3
+    def _discover_fluidaudio_model_dir(self) -> str | None:
+        candidates: list[Path] = []
+        env_dir = os.environ.get("BLUEBOX_FLUIDAUDIO_MODEL_DIR", "").strip()
+        if env_dir:
+            candidates.append(Path(env_dir).expanduser())
+        candidates.append(
+            Path.home() / "Library" / "Application Support" / "FluidAudio" / "Models" / "parakeet-tdt-0.6b-v3"
+        )
+        for directory in candidates:
+            if directory.is_dir():
+                return str(directory)
+        return None
+
+    def _ensure_clone_model_loaded_sync(self) -> Any:
+        if self.clone_model is not None:
+            return self.clone_model
+        if not self.clone_available or not self.clone_model_source:
+            raise HTTPException(
+                status_code=501,
+                detail=(
+                    f"Cloned voice synthesis requires a local cloning model (e.g. {DEFAULT_CLONE_MODEL} "
+                    "or BLUEBOX_CLONE_MODEL). Refusing to silently substitute another voice."
+                ),
+            )
+        t0 = time.perf_counter()
+        try:
+            with self.mlx_lock:
+                from mlx_audio.tts.utils import load_model
+
+                model = load_model(self.clone_model_source)
+            mimi = getattr(model, "mimi", None)
+            if mimi is not None and getattr(mimi, "encoder", None) is None:
+                raise RuntimeError("Loaded Pocket-TTS weights do not include voice-cloning Mimi encoder")
+            self.clone_model = model
+            load_ms = (time.perf_counter() - t0) * 1000.0
+            sr = int(getattr(model, "sample_rate", 24000))
+            self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                id=self.clone_engine_name,
+                available=True,
+                ready=True,
+                warmup_ms=load_ms,
+                detail=f"{self.clone_model_id} ({sr}Hz MLX zero-shot clone)",
+            )
+            return model
+        except (Exception, SystemExit) as exc:
+            self.clone_available = False
+            self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                id=self.clone_engine_name,
+                available=False,
+                ready=False,
+                detail=f"unavailable: {exc}",
+            )
+            raise HTTPException(
+                status_code=501,
+                detail=f"Local voice cloning model failed to load ({exc}). Refusing to silently substitute another voice.",
+            ) from exc
+
+    def _load_paradee_sync(self) -> None:
         paradee_status = EngineStatus(id="paradee-8m")
         t0 = time.perf_counter()
         try:
@@ -600,7 +733,8 @@ class VoiceDaemonState:
             paradee_status.detail = f"unavailable: {exc}"
         self.tts_statuses["paradee-8m"] = paradee_status
 
-        # 2. Kokoro-82M ONNX
+    def _load_kokoro_and_clone_sync(self) -> None:
+        # 2. Kokoro-82M ONNX (tuned to performance cores to avoid E-core oversubscription)
         kokoro_status = EngineStatus(id="kokoro-82m")
         t0 = time.perf_counter()
         try:
@@ -608,10 +742,18 @@ class VoiceDaemonState:
             if paths is None:
                 kokoro_status.detail = "model files not cached (kokoro-v1.0*.onnx + voices-v1.0.bin)"
             else:
+                import onnxruntime as ort
                 from kokoro_onnx import Kokoro
 
                 model_path, voices_path = paths
-                kokoro = Kokoro(str(model_path), str(voices_path))
+                sess_opts = ort.SessionOptions()
+                sess_opts.intra_op_num_threads = min(8, max(2, (os.cpu_count() or 8) // 2))
+                sess_opts.inter_op_num_threads = 1
+                sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                session = ort.InferenceSession(
+                    str(model_path), sess_options=sess_opts, providers=["CPUExecutionProvider"]
+                )
+                kokoro = Kokoro.from_session(session, str(voices_path))
                 kokoro.create("Ready.", voice="af_heart", speed=1.0, lang="en-us")
                 self.kokoro = kokoro
                 kokoro_status.available = True
@@ -622,25 +764,66 @@ class VoiceDaemonState:
             kokoro_status.detail = f"unavailable: {exc}"
         self.tts_statuses["kokoro-82m"] = kokoro_status
 
-        # 3. Optional MLX cloning model (only if explicitly configured via BLUEBOX_CLONE_MODEL)
-        clone_status = EngineStatus(id="qwen3-tts")
-        clone_spec = os.environ.get("BLUEBOX_CLONE_MODEL", "").strip()
-        if clone_spec:
-            t0 = time.perf_counter()
-            try:
-                from mlx_audio.tts.utils import load_model
+        # 3. Optional MLX zero-shot cloning model (lazy-loaded by default so boot stays <=5s)
+        raw_clone_env = os.environ.get("BLUEBOX_CLONE_MODEL", "").strip()
+        preload_clone = parse_bool_flag(os.environ.get("BLUEBOX_PRELOAD_CLONE", "0"))
+        has_mlx_audio = importlib.util.find_spec("mlx_audio") is not None
 
-                self.clone_model = load_model(clone_spec)
-                self.clone_model_id = clone_spec
-                clone_status.available = True
-                clone_status.ready = True
-                clone_status.warmup_ms = (time.perf_counter() - t0) * 1000.0
-                clone_status.detail = clone_spec
-            except (Exception, SystemExit) as exc:
-                clone_status.detail = f"unavailable: {exc}"
+        if raw_clone_env.lower() in CLONE_DISABLED_VALUES:
+            self.clone_engine_name = "pocket-tts"
+            self.clone_available = False
+            self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                id=self.clone_engine_name,
+                available=False,
+                ready=False,
+                detail="disabled via BLUEBOX_CLONE_MODEL",
+            )
+        elif not has_mlx_audio:
+            self.clone_engine_name = clone_engine_name_for_spec(raw_clone_env or DEFAULT_CLONE_MODEL)
+            self.clone_available = False
+            self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                id=self.clone_engine_name,
+                available=False,
+                ready=False,
+                detail="mlx-audio not installed (local voice cloning unavailable)",
+            )
         else:
-            clone_status.detail = "optional (set BLUEBOX_CLONE_MODEL for local voice cloning)"
-        self.tts_statuses["qwen3-tts"] = clone_status
+            if raw_clone_env:
+                cached_dir = resolve_cached_hf_dir(raw_clone_env)
+                self.clone_model_id = raw_clone_env
+                self.clone_model_source = str(cached_dir) if cached_dir else raw_clone_env
+                self.clone_engine_name = clone_engine_name_for_spec(raw_clone_env)
+                self.clone_available = True
+            else:
+                cached_default = resolve_cached_hf_dir(DEFAULT_CLONE_MODEL)
+                self.clone_engine_name = clone_engine_name_for_spec(DEFAULT_CLONE_MODEL)
+                if cached_default is not None:
+                    self.clone_model_id = DEFAULT_CLONE_MODEL
+                    self.clone_model_source = str(cached_default)
+                    self.clone_available = True
+                else:
+                    self.clone_available = False
+                    self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                        id=self.clone_engine_name,
+                        available=False,
+                        ready=False,
+                        detail=f"optional (cache {DEFAULT_CLONE_MODEL} or set BLUEBOX_CLONE_MODEL)",
+                    )
+
+            if self.clone_available:
+                if preload_clone:
+                    try:
+                        self._ensure_clone_model_loaded_sync()
+                    except HTTPException:
+                        pass
+                else:
+                    self.tts_statuses[self.clone_engine_name] = EngineStatus(
+                        id=self.clone_engine_name,
+                        available=True,
+                        ready=False,
+                        warmup_ms=0.0,
+                        detail=f"{self.clone_model_id} (cached, lazy-load on first clone synthesis)",
+                    )
 
         if self.allow_test_synth:
             self.tts_statuses["test-synth"] = EngineStatus(
@@ -651,22 +834,17 @@ class VoiceDaemonState:
                 detail="explicit BLUEBOX_VOICE_TEST_SYNTH=1 mode",
             )
 
-    def _load_stt_engines_sync(self) -> None:
-        # Pre-import resampler so first audio request pays zero import overhead
-        try:
-            resample_float32(np.zeros(2400, dtype=np.float32), 24000, 16000)
-        except Exception:
-            pass
-
+    def _load_phonon_sync(self) -> None:
         # 1. Phonon-2 MLX (Apple Silicon offline cached)
         phonon_status = EngineStatus(id="phonon-2")
         t0 = time.perf_counter()
         try:
             from fermion import load_speech
 
-            engine = load_speech("phonon-2")
-            warmup_audio, _ = synthesize_test_tone("ready", sample_rate=16000)
-            engine.transcribe_array(warmup_audio.astype(np.float32, copy=False))
+            with self.mlx_lock:
+                engine = load_speech("phonon-2")
+                warmup_audio, _ = synthesize_test_tone("ready", sample_rate=16000)
+                engine.transcribe_array(warmup_audio.astype(np.float32, copy=False))
             self.phonon = engine
             phonon_status.available = True
             phonon_status.ready = True
@@ -675,6 +853,13 @@ class VoiceDaemonState:
         except (Exception, SystemExit) as exc:
             phonon_status.detail = f"unavailable: {exc}"
         self.stt_statuses["phonon-2"] = phonon_status
+
+    def _load_whisper_and_fluid_sync(self) -> None:
+        # Pre-import resampler concurrently so first audio request pays zero import overhead
+        try:
+            resample_float32(np.zeros(2400, dtype=np.float32), 24000, 16000)
+        except Exception:
+            pass
 
         # 2. Faster-Whisper tiny.en (local cache preferred)
         whisper_status = EngineStatus(id="faster-whisper")
@@ -696,15 +881,18 @@ class VoiceDaemonState:
             whisper_status.detail = f"unavailable: {exc}"
         self.stt_statuses["faster-whisper"] = whisper_status
 
-        # 3. Optional FluidAudio Parakeet-v3 CLI
+        # 3. Optional FluidAudio Parakeet-v3 CoreML CLI
         fluid_status = EngineStatus(id="parakeet-v3")
         fluid_bin = self._discover_fluidaudio()
+        self.fluidaudio_model_dir = self._discover_fluidaudio_model_dir()
         if fluid_bin:
             self.fluidaudio_bin = fluid_bin
             fluid_status.available = True
             fluid_status.ready = True
             fluid_status.warmup_ms = 0.0
-            fluid_status.detail = fluid_bin
+            fluid_status.detail = (
+                f"{fluid_bin} (model cached)" if self.fluidaudio_model_dir else fluid_bin
+            )
         else:
             fluid_status.detail = "fluidaudiocli not built/found on PATH"
         self.stt_statuses["parakeet-v3"] = fluid_status
@@ -712,10 +900,13 @@ class VoiceDaemonState:
     async def warmup(self) -> None:
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
-        await asyncio.gather(
-            loop.run_in_executor(self.tts_executor, self._load_tts_engines_sync),
-            loop.run_in_executor(self.stt_executor, self._load_stt_engines_sync),
-        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="bluebox-warmup") as pool:
+            await asyncio.gather(
+                loop.run_in_executor(pool, self._load_paradee_sync),
+                loop.run_in_executor(pool, self._load_kokoro_and_clone_sync),
+                loop.run_in_executor(pool, self._load_phonon_sync),
+                loop.run_in_executor(pool, self._load_whisper_and_fluid_sync),
+            )
         self.warmup_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         tts_ready = any(s.ready for s in self.tts_statuses.values())
         stt_ready = any(s.ready for s in self.stt_statuses.values())
@@ -775,22 +966,25 @@ class VoiceDaemonState:
 
     def _select_tts_backend(self, model_id: str | None, voice: dict[str, Any]) -> str:
         if voice.get("cloned"):
-            if self.clone_model is not None:
-                return "qwen3-tts"
+            if self.is_clone_capable():
+                return self.clone_engine_name
             raise HTTPException(
                 status_code=501,
                 detail=(
-                    "Cloned voice synthesis requires a local cloning model (e.g. mlx-audio Qwen3-TTS or Pocket-TTS) "
-                    "configured via BLUEBOX_CLONE_MODEL. Refusing to silently substitute another voice."
+                    f"Cloned voice synthesis requires a local cloning model (e.g. {DEFAULT_CLONE_MODEL} "
+                    "or BLUEBOX_CLONE_MODEL). Refusing to silently substitute another voice."
                 ),
             )
         normalized = (model_id or "").strip().lower()
         if normalized in {"qwen3-tts", "pocket-tts", "clone"}:
-            if self.clone_model is not None:
-                return "qwen3-tts"
+            if self.is_clone_capable():
+                return self.clone_engine_name
             raise HTTPException(
                 status_code=501,
-                detail="Local voice cloning model is not loaded. Configure BLUEBOX_CLONE_MODEL to enable it.",
+                detail=(
+                    f"Local voice cloning model is not available. Cache {DEFAULT_CLONE_MODEL} "
+                    "or configure BLUEBOX_CLONE_MODEL to enable it."
+                ),
             )
         if normalized in {"kokoro", "kokoro-82m", "sonic-3", "sonic-3.6", "sonic-2"}:
             if self.kokoro is not None:
@@ -813,6 +1007,68 @@ class VoiceDaemonState:
         if self.allow_test_synth:
             return "test-synth"
         raise HTTPException(status_code=503, detail="No local TTS engine is loaded and ready.")
+
+    def _synthesize_clone_sync(
+        self,
+        transcript: str,
+        voice: dict[str, Any],
+        clamped_speed: float,
+    ) -> tuple[np.ndarray, int, list[dict[str, Any]]]:
+        model = self._ensure_clone_model_loaded_sync()
+        voice_id = voice["id"]
+        voice_dir = self.voices_dir / voice_id
+        clip_path = voice_dir / "clip.wav"
+        if voice.get("cloned") and not clip_path.is_file():
+            raise HTTPException(status_code=404, detail=f"Reference audio clip missing for cloned voice: {voice_id}")
+
+        with self.mlx_lock:
+            if hasattr(model, "mimi") and hasattr(model, "_encode_audio"):
+                if clip_path.is_file():
+                    emb_path = voice_dir / "speaker.safetensors"
+                    needs_encode = (
+                        not emb_path.is_file()
+                        or emb_path.stat().st_mtime < clip_path.stat().st_mtime
+                    )
+                    if needs_encode:
+                        import mlx.core as mx
+
+                        audio_mx = model._load_audio(str(clip_path))
+                        emb = model._encode_audio(audio_mx)
+                        mx.eval(emb)
+                        mx.save_safetensors(str(emb_path), {"emb": emb})
+                        try:
+                            os.chmod(emb_path, 0o600)
+                        except OSError:
+                            pass
+                    results = list(model.generate(text=transcript, voice=str(emb_path)))
+                else:
+                    results = list(model.generate(text=transcript))
+            else:
+                gen_params = inspect.signature(model.generate).parameters
+                kwargs: dict[str, Any] = {"text": transcript}
+                if clip_path.is_file() and "ref_audio" in gen_params:
+                    kwargs["ref_audio"] = str(clip_path)
+                ref_text = str(voice.get("ref_text") or "").strip()
+                if ref_text and "ref_text" in gen_params:
+                    kwargs["ref_text"] = ref_text
+                if "speed" in gen_params:
+                    kwargs["speed"] = clamped_speed
+                results = list(model.generate(**kwargs))
+
+        chunks: list[np.ndarray] = []
+        sr = int(getattr(model, "sample_rate", 24000))
+        for item in results:
+            audio_data = getattr(item, "audio", item)
+            item_sr = getattr(item, "sample_rate", None)
+            if item_sr:
+                sr = int(item_sr)
+            part = np.asarray(audio_data, dtype=np.float32).reshape(-1)
+            if part.size > 0:
+                chunks.append(part)
+        if not chunks:
+            raise HTTPException(status_code=500, detail="Cloning model produced no audio")
+        arr = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+        return arr, sr, []
 
     def _synthesize_sync(
         self,
@@ -845,23 +1101,8 @@ class VoiceDaemonState:
             arr = np.asarray(samples, dtype=np.float32).reshape(-1)
             return arr, int(sr), []
 
-        if backend == "qwen3-tts":
-            clip_path = self.voices_dir / voice_id / "clip.wav"
-            ref_audio = str(clip_path) if clip_path.is_file() else None
-            results = list(
-                self.clone_model.generate(
-                    text=transcript,
-                    ref_audio=ref_audio,
-                    speed=clamped_speed,
-                )
-            )
-            if not results:
-                raise HTTPException(status_code=500, detail="Cloning model produced no audio")
-            first = results[0]
-            audio_data = getattr(first, "audio", first)
-            sr = int(getattr(first, "sample_rate", 24000))
-            arr = np.asarray(audio_data, dtype=np.float32).reshape(-1)
-            return arr, sr, []
+        if backend in {"pocket-tts", "qwen3-tts"}:
+            return self._synthesize_clone_sync(transcript, voice, clamped_speed)
 
         if backend == "test-synth":
             arr, words = synthesize_test_tone(transcript, sample_rate=24000, speed=clamped_speed)
@@ -974,7 +1215,8 @@ class VoiceDaemonState:
                 seg = audio[start : start + max_chunk]
                 if len(seg) < 400:
                     continue
-                result = self.phonon.transcribe_array(seg.astype(np.float32, copy=False))
+                with self.mlx_lock:
+                    result = self.phonon.transcribe_array(seg.astype(np.float32, copy=False))
                 seg_text = result[0] if isinstance(result, tuple) else str(result)
                 cleaned = str(seg_text).strip()
                 if cleaned:
@@ -1006,25 +1248,65 @@ class VoiceDaemonState:
             return " ".join(texts).strip(), detected, words
 
         if backend == "parakeet-v3" and self.fluidaudio_bin:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                tmp_path = tmp.name
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_wav, tempfile.NamedTemporaryFile(
+                suffix=".json", delete=False
+            ) as tmp_json:
+                tmp_path = tmp_wav.name
+                json_path = tmp_json.name
                 wav_bytes, _ = encode_audio_output(audio, 16000, "wav", "pcm_s16le", 16000)
-                tmp.write(wav_bytes)
+                tmp_wav.write(wav_bytes)
             try:
-                proc = subprocess.run(
-                    [self.fluidaudio_bin, "transcribe", tmp_path],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                cmd = [
+                    self.fluidaudio_bin,
+                    "transcribe",
+                    tmp_path,
+                    "--model-version",
+                    "v3",
+                    "--word-timestamps",
+                    "--output-json",
+                    json_path,
+                ]
+                if self.fluidaudio_model_dir:
+                    cmd.extend(["--model-dir", self.fluidaudio_model_dir])
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise HTTPException(status_code=504, detail="fluidaudiocli transcription timed out") from exc
                 if proc.returncode != 0:
                     raise HTTPException(status_code=500, detail=f"fluidaudiocli failed: {proc.stderr.strip()}")
-                return proc.stdout.strip(), language or "en", []
-            finally:
+                words: list[dict[str, Any]] = []
+                text_out = proc.stdout.strip()
                 try:
-                    os.unlink(tmp_path)
-                except OSError:
+                    raw_json = Path(json_path).read_text(encoding="utf-8")
+                    if raw_json.strip():
+                        parsed = json.loads(raw_json)
+                        if isinstance(parsed, dict):
+                            if isinstance(parsed.get("text"), str):
+                                text_out = parsed["text"].strip()
+                            for item in parsed.get("wordTimings") or []:
+                                if isinstance(item, dict) and isinstance(item.get("word"), str):
+                                    words.append(
+                                        {
+                                            "word": item["word"].strip(),
+                                            "start": round(float(item.get("startTime", 0.0)), 4),
+                                            "end": round(float(item.get("endTime", 0.0)), 4),
+                                        }
+                                    )
+                except Exception:
                     pass
+                return text_out, language or "en", words
+            finally:
+                for p in (tmp_path, json_path):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
 
         raise HTTPException(status_code=503, detail=f"Unsupported STT backend: {backend}")
 
@@ -1035,8 +1317,16 @@ class VoiceDaemonState:
         sample_rate: int = 16000,
         model: str | None = None,
         language: str | None = None,
+        allow_container: bool = True,
     ) -> dict[str, Any]:
-        audio_16k, duration = decode_audio_to_float32_16k(raw_audio, encoding=encoding, sample_rate=sample_rate)
+        validated_encoding = validate_encoding(encoding)
+        audio_16k, duration = decode_audio_to_float32(
+            raw_audio,
+            encoding=validated_encoding,
+            sample_rate=sample_rate,
+            target_rate=16000,
+            allow_container=allow_container,
+        )
         backend = self._select_stt_backend(model)
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
@@ -1083,6 +1373,16 @@ def parse_float_param(raw: Any, default: float, name: str) -> float:
     return value
 
 
+async def parse_json_object(request: Request) -> dict[str, Any]:
+    try:
+        parsed = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Request body must be a JSON object")
+    return parsed
+
+
 def verify_auth(state: VoiceDaemonState, api_key_header: str | None, auth_header: str | None, query_key: str | None = None) -> None:
     if not state.api_key:
         return
@@ -1101,6 +1401,13 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         allow_test_synth=allow_test_synth,
     )
     state.init_voices()
+
+    def present_voice(voice: dict[str, Any]) -> dict[str, Any]:
+        if not voice.get("cloned"):
+            return voice
+        out = dict(voice)
+        out["clone_ready"] = state.is_clone_capable()
+        return out
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -1142,14 +1449,14 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             "activeVoices": len(state.voices),
             "defaultTtsEngine": state.default_tts_engine(),
             "defaultSttEngine": state.default_stt_engine(),
-            "cloneCapable": state.clone_model is not None,
+            "cloneCapable": state.is_clone_capable(),
         }
 
     async def handle_tts_bytes(request: Request) -> Response:
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
-        body = await request.json()
-        fmt = body.get("output_format") or {}
-        gen = body.get("generation_config") or {}
+        body = await parse_json_object(request)
+        fmt = body.get("output_format") if isinstance(body.get("output_format"), dict) else {}
+        gen = body.get("generation_config") if isinstance(body.get("generation_config"), dict) else {}
         result = await state.synthesize(
             transcript=str(body.get("transcript", "")),
             voice_spec=body.get("voice", "af_heart"),
@@ -1178,14 +1485,16 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
     @app.post("/v1/audio/speech")
     async def openai_speech(request: Request) -> Response:
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
-        body = await request.json()
-        resp_fmt = str(body.get("response_format", "wav")).lower()
+        body = await parse_json_object(request)
+        resp_fmt = str(body.get("response_format", "wav") or "wav").strip().lower()
         if resp_fmt == "pcm":
             container, encoding = "raw", "pcm_s16le"
         elif resp_fmt == "mp3":
             container, encoding = "mp3", "pcm_s16le"
-        else:
+        elif resp_fmt == "wav":
             container, encoding = "wav", "pcm_s16le"
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported response_format: {resp_fmt}")
         result = await state.synthesize(
             transcript=str(body.get("input", "")),
             voice_spec=body.get("voice", "af_heart"),
@@ -1200,13 +1509,14 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             media_type=result["mime_type"],
             headers={
                 "X-Bluebox-Engine": str(result["engine"]),
+                "X-Bluebox-Voice-Id": str(result["voice_id"]),
                 "X-Bluebox-Latency-Ms": str(result["latency_ms"]),
             },
         )
 
     async def handle_list_voices(request: Request) -> dict[str, Any]:
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
-        return {"data": list(state.voices.values())}
+        return {"data": [present_voice(v) for v in state.voices.values()]}
 
     app.add_api_route("/voices", handle_list_voices, methods=["GET"])
     app.add_api_route("/v1/voices", handle_list_voices, methods=["GET"])
@@ -1215,7 +1525,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
         if voice_id not in state.voices:
             raise HTTPException(status_code=404, detail=f"Voice not found: {voice_id}")
-        return state.voices[voice_id]
+        return present_voice(state.voices[voice_id])
 
     app.add_api_route("/voices/{voice_id}", handle_get_voice, methods=["GET"])
     app.add_api_route("/v1/voices/{voice_id}", handle_get_voice, methods=["GET"])
@@ -1245,6 +1555,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         mode: str = Form(""),
         consent: str = Form(""),
         speaker_consent: str = Form(""),
+        ref_text: str = Form(""),
     ) -> JSONResponse:
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
         has_consent = parse_bool_flag(speaker_consent) or parse_bool_flag(consent)
@@ -1261,7 +1572,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         if not raw_clip or len(raw_clip) < 64:
             raise HTTPException(status_code=400, detail="Voice clone clip is empty or too short.")
 
-        samples_16k, duration = decode_audio_to_float32_16k(raw_clip)
+        samples_24k, duration = decode_audio_to_float32(raw_clip, target_rate=24000)
         if duration < 0.25 or duration > 65.0:
             raise HTTPException(
                 status_code=400,
@@ -1270,7 +1581,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 
         voice_id = f"clone_{slugify(clean_name, 'voice')}_{uuid.uuid4().hex[:8]}"
         resolved_access = "public" if (access or mode).strip().lower() == "public" else "private"
-        voice_obj = {
+        voice_obj: dict[str, Any] = {
             "id": voice_id,
             "name": clean_name,
             "description": description.strip() or f"Cloned local voice ({duration:.1f}s clip)",
@@ -1281,14 +1592,16 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             "engine": "EngineQwenClone",
             "cloned": True,
             "consent_recorded": True,
-            "clone_ready": state.clone_model is not None,
+            "clone_ready": state.is_clone_capable(),
         }
+        if ref_text.strip():
+            voice_obj["ref_text"] = ref_text.strip()
 
         voice_dir = state.voices_dir / voice_id
         voice_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(voice_dir, 0o700)
 
-        wav_bytes, _ = encode_audio_output(samples_16k, 16000, "wav", "pcm_s16le", 16000)
+        wav_bytes, _ = encode_audio_output(samples_24k, 24000, "wav", "pcm_s16le", 24000)
         clip_path = voice_dir / "clip.wav"
         meta_path = voice_dir / "voice.json"
         clip_path.write_bytes(wav_bytes)
@@ -1309,7 +1622,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         ctype = (request.headers.get("content-type") or "").lower()
         model = request.query_params.get("model")
         language = request.query_params.get("language")
-        encoding = request.query_params.get("encoding", "pcm_s16le")
+        encoding = validate_encoding(request.query_params.get("encoding"), "pcm_s16le")
         sample_rate = parse_sample_rate_param(request.query_params.get("sample_rate"), 16000)
 
         if "multipart/form-data" in ctype:
@@ -1365,84 +1678,85 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             return
 
         await websocket.accept()
+        ws_send_lock = asyncio.Lock()
         flush_counters: dict[str, int] = {}
-        try:
-            while True:
-                raw_msg = await websocket.receive_text()
-                try:
-                    payload = json.loads(raw_msg)
-                except json.JSONDecodeError:
-                    await websocket.send_json(
-                        {"type": "error", "status_code": 400, "done": True, "error": "Invalid JSON frame"}
-                    )
-                    continue
+        context_defaults: dict[str, dict[str, Any]] = {}
+        context_runners: dict[str, tuple[asyncio.Event, asyncio.Queue[dict[str, Any] | None], asyncio.Task[None]]] = {}
 
-                context_id = str(payload.get("context_id") or uuid.uuid4().hex)
-                if payload.get("cancel"):
-                    await websocket.send_json(
-                        {"type": "done", "context_id": context_id, "status_code": 200, "done": True}
-                    )
-                    continue
+        async def send_frame(data: dict[str, Any]) -> None:
+            async with ws_send_lock:
+                await websocket.send_json(data)
 
-                transcript = str(payload.get("transcript", ""))
-                is_continue = bool(payload.get("continue", False))
-                want_flush = bool(payload.get("flush", False))
-                want_timestamps = bool(payload.get("add_timestamps", False))
-                fmt = payload.get("output_format") or {}
-                gen = payload.get("generation_config") or {}
-                flush_id: int | None = None
-                if want_flush:
-                    flush_counters[context_id] = flush_counters.get(context_id, 0) + 1
-                    flush_id = flush_counters[context_id]
+        async def run_context_worker(
+            ctx_id: str,
+            cancel_event: asyncio.Event,
+            queue: asyncio.Queue[dict[str, Any] | None],
+        ) -> None:
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None or cancel_event.is_set():
+                        return
+                    transcript: str = item["transcript"]
+                    is_continue: bool = item["is_continue"]
+                    flush_id: int | None = item["flush_id"]
+                    want_timestamps: bool = item["want_timestamps"]
+                    if transcript.strip():
+                        try:
+                            res = await state.synthesize(
+                                transcript=transcript,
+                                voice_spec=item["voice_spec"],
+                                model_id=item["model_id"],
+                                language=item["language"],
+                                speed=item["speed"],
+                                volume=item["volume"],
+                                container=item["container"],
+                                encoding=item["encoding"],
+                                sample_rate=item["sample_rate"],
+                                want_timestamps=want_timestamps,
+                            )
+                        except HTTPException as exc:
+                            if not cancel_event.is_set():
+                                await send_frame(
+                                    {
+                                        "type": "error",
+                                        "context_id": ctx_id,
+                                        "status_code": exc.status_code,
+                                        "done": True,
+                                        "error": str(exc.detail),
+                                    }
+                                )
+                            if not is_continue:
+                                flush_counters.pop(ctx_id, None)
+                                return
+                            continue
 
-                if transcript.strip():
-                    try:
-                        res = await state.synthesize(
-                            transcript=transcript,
-                            voice_spec=payload.get("voice", "af_heart"),
-                            model_id=payload.get("model_id"),
-                            language=payload.get("language"),
-                            speed=parse_float_param(gen.get("speed"), 1.0, "speed"),
-                            volume=parse_float_param(gen.get("volume"), 1.0, "volume"),
-                            container=str(fmt.get("container", "raw")),
-                            encoding=str(fmt.get("encoding", "pcm_s16le")),
-                            sample_rate=parse_sample_rate_param(fmt.get("sample_rate"), 24000),
-                            want_timestamps=want_timestamps,
-                        )
-                    except HTTPException as exc:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "context_id": context_id,
-                                "status_code": exc.status_code,
-                                "done": True,
-                                "error": str(exc.detail),
+                        if cancel_event.is_set():
+                            return
+
+                        audio_bytes: bytes = res["audio"]
+                        chunk_size = 8192
+                        step_time = res["latency_ms"]
+                        for offset in range(0, len(audio_bytes), chunk_size):
+                            if cancel_event.is_set():
+                                return
+                            piece = audio_bytes[offset : offset + chunk_size]
+                            frame: dict[str, Any] = {
+                                "type": "chunk",
+                                "context_id": ctx_id,
+                                "status_code": 206,
+                                "done": False,
+                                "data": base64.b64encode(piece).decode("ascii"),
+                                "step_time": step_time if offset == 0 else 0.0,
                             }
-                        )
-                        continue
+                            if flush_id is not None:
+                                frame["flush_id"] = flush_id
+                            await send_frame(frame)
 
-                    audio_bytes: bytes = res["audio"]
-                    chunk_size = 8192
-                    step_time = res["latency_ms"]
-                    for offset in range(0, len(audio_bytes), chunk_size):
-                        piece = audio_bytes[offset : offset + chunk_size]
-                        frame: dict[str, Any] = {
-                            "type": "chunk",
-                            "context_id": context_id,
-                            "status_code": 206,
-                            "done": False,
-                            "data": base64.b64encode(piece).decode("ascii"),
-                            "step_time": step_time if offset == 0 else 0.0,
-                        }
-                        if flush_id is not None:
-                            frame["flush_id"] = flush_id
-                        await websocket.send_json(frame)
-
-                    if want_timestamps and res["words"]:
-                        await websocket.send_json(
-                            {
+                        if want_timestamps and res["words"] and not cancel_event.is_set():
+                            ts_frame: dict[str, Any] = {
                                 "type": "timestamps",
-                                "context_id": context_id,
+                                "context_id": ctx_id,
                                 "status_code": 206,
                                 "done": False,
                                 "word_timestamps": {
@@ -1451,25 +1765,149 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
                                     "end": [w["end"] for w in res["words"]],
                                 },
                             }
+                            if flush_id is not None:
+                                ts_frame["flush_id"] = flush_id
+                            await send_frame(ts_frame)
+
+                    if flush_id is not None and not cancel_event.is_set():
+                        await send_frame(
+                            {
+                                "type": "flush_done",
+                                "context_id": ctx_id,
+                                "status_code": 200,
+                                "done": False,
+                                "flush_id": flush_id,
+                            }
                         )
 
-                if flush_id is not None:
-                    await websocket.send_json(
-                        {
-                            "type": "flush_done",
-                            "context_id": context_id,
-                            "status_code": 200,
-                            "done": False,
-                            "flush_id": flush_id,
-                        }
-                    )
+                    if not is_continue:
+                        flush_counters.pop(ctx_id, None)
+                        if not cancel_event.is_set():
+                            await send_frame(
+                                {"type": "done", "context_id": ctx_id, "status_code": 200, "done": True}
+                            )
+                        return
+            except asyncio.CancelledError:
+                return
+            finally:
+                current = context_runners.get(ctx_id)
+                if current is not None and current[0] is cancel_event:
+                    context_runners.pop(ctx_id, None)
 
-                if not is_continue:
-                    await websocket.send_json(
+        try:
+            while True:
+                raw_msg = await websocket.receive_text()
+                try:
+                    payload = json.loads(raw_msg)
+                except json.JSONDecodeError:
+                    await send_frame(
+                        {"type": "error", "status_code": 400, "done": True, "error": "Invalid JSON frame"}
+                    )
+                    continue
+                if not isinstance(payload, dict):
+                    await send_frame(
+                        {"type": "error", "status_code": 400, "done": True, "error": "JSON frame must be an object"}
+                    )
+                    continue
+
+                context_id = str(payload.get("context_id") or uuid.uuid4().hex)
+                if payload.get("cancel"):
+                    runner = context_runners.pop(context_id, None)
+                    context_defaults.pop(context_id, None)
+                    flush_counters.pop(context_id, None)
+                    if runner is not None:
+                        cancel_event, _, task = runner
+                        cancel_event.set()
+                        task.cancel()
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
+                    await send_frame(
                         {"type": "done", "context_id": context_id, "status_code": 200, "done": True}
                     )
+                    continue
+
+                prev_defaults = context_defaults.get(context_id, {})
+                raw_fmt = payload.get("output_format") if isinstance(payload.get("output_format"), dict) else {}
+                raw_gen = payload.get("generation_config") if isinstance(payload.get("generation_config"), dict) else {}
+                fmt = {**prev_defaults.get("output_format", {}), **raw_fmt}
+                gen = {**prev_defaults.get("generation_config", {}), **raw_gen}
+                voice_spec = payload["voice"] if "voice" in payload and payload["voice"] is not None else prev_defaults.get("voice", "af_heart")
+                model_id = payload["model_id"] if "model_id" in payload and payload["model_id"] is not None else prev_defaults.get("model_id")
+                language = payload["language"] if "language" in payload and payload["language"] is not None else prev_defaults.get("language")
+                want_timestamps = bool(
+                    payload["add_timestamps"] if "add_timestamps" in payload else prev_defaults.get("add_timestamps", False)
+                )
+                is_continue = bool(payload.get("continue", False))
+                want_flush = bool(payload.get("flush", False))
+
+                try:
+                    speed = parse_float_param(gen.get("speed"), 1.0, "speed")
+                    volume = parse_float_param(gen.get("volume"), 1.0, "volume")
+                    sample_rate = parse_sample_rate_param(fmt.get("sample_rate"), 24000)
+                    container = str(fmt.get("container", "raw"))
+                    encoding = validate_encoding(str(fmt.get("encoding", "pcm_s16le")), "pcm_s16le")
+                except HTTPException as exc:
+                    await send_frame(
+                        {
+                            "type": "error",
+                            "context_id": context_id,
+                            "status_code": exc.status_code,
+                            "done": True,
+                            "error": str(exc.detail),
+                        }
+                    )
+                    continue
+
+                if is_continue:
+                    context_defaults[context_id] = {
+                        "voice": voice_spec,
+                        "model_id": model_id,
+                        "language": language,
+                        "output_format": fmt,
+                        "generation_config": gen,
+                        "add_timestamps": want_timestamps,
+                    }
+                else:
+                    context_defaults.pop(context_id, None)
+
+                flush_id: int | None = None
+                if want_flush:
+                    flush_counters[context_id] = flush_counters.get(context_id, 0) + 1
+                    flush_id = flush_counters[context_id]
+
+                runner = context_runners.get(context_id)
+                if runner is None or runner[2].done():
+                    cancel_event = asyncio.Event()
+                    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+                    task = asyncio.create_task(run_context_worker(context_id, cancel_event, queue))
+                    runner = (cancel_event, queue, task)
+                    context_runners[context_id] = runner
+
+                await runner[1].put(
+                    {
+                        "transcript": str(payload.get("transcript", "")),
+                        "is_continue": is_continue,
+                        "flush_id": flush_id,
+                        "want_timestamps": want_timestamps,
+                        "voice_spec": voice_spec,
+                        "model_id": model_id,
+                        "language": language,
+                        "speed": speed,
+                        "volume": volume,
+                        "container": container,
+                        "encoding": encoding,
+                        "sample_rate": sample_rate,
+                    }
+                )
         except WebSocketDisconnect:
             return
+        finally:
+            for cancel_event, _, task in list(context_runners.values()):
+                cancel_event.set()
+                task.cancel()
+            context_runners.clear()
 
     app.add_api_websocket_route("/tts/websocket", handle_tts_ws)
     app.add_api_websocket_route("/v1/tts/websocket", handle_tts_ws)
@@ -1489,8 +1927,8 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         await websocket.accept()
         request_id = f"stt_{uuid.uuid4().hex[:12]}"
         model = websocket.query_params.get("model")
-        encoding = websocket.query_params.get("encoding", "pcm_s16le")
         try:
+            encoding = validate_encoding(websocket.query_params.get("encoding"), "pcm_s16le")
             sample_rate = parse_sample_rate_param(websocket.query_params.get("sample_rate"), 16000)
         except HTTPException as exc:
             await websocket.send_json(
@@ -1519,6 +1957,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
                     sample_rate=sample_rate,
                     model=model,
                     language=language,
+                    allow_container=False,
                 )
                 await websocket.send_json(
                     {
