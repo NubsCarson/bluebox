@@ -12,7 +12,7 @@ export const voiceCommand = defineCommand({
   usage: "bluebox voice <list|health|speak|transcribe|clone> [--data-dir <dir>] [--voice-port <port>] [--voice <id>] [--model <id>] [--out <file>] [--file <path>] [--name <name>] [--consent] [--test-voice] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
-    "voice-port": { kind: "string", description: "Voice daemon port (default 4191)" },
+    "voice-port": { kind: "string", description: "Voice daemon port (default 4291)" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
     model: { kind: "string", short: "m", description: "Model ID (paradee-8m, kokoro-82m, phonon-2)" },
     out: { kind: "string", short: "o", description: "Output WAV file path for speak" },

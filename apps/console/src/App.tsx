@@ -15,7 +15,7 @@ function defaultOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
     return window.location.origin;
   }
-  return "http://127.0.0.1:4190";
+  return "http://127.0.0.1:4290";
 }
 
 function BlueboxMark({ className }: { readonly className: string }) {

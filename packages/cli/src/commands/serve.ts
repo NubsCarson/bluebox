@@ -118,12 +118,12 @@ function waitForVoiceWarmup(probeClient: VoiceClient, machineClient: VoiceClient
 export const serveCommand = defineCommand({
   name: "serve",
   summary: "Start the unified Bluebox daemon (Cartesia/OpenAI Voice API, Live Chat-Relay, OAuth 2.1 HTTP MCP, Console Airgap API, /SKILL.md, and Console SPA)",
-  usage: "bluebox serve [--host 127.0.0.1] [--port 4190] [--voice-port 4191] [--data-dir ~/.bluebox] [--issuer <url>] [--spawn-voice] [--test-voice] [--console-dir <dir>] [--smoke] [--json]",
+  usage: "bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--spawn-voice] [--test-voice] [--console-dir <dir>] [--smoke] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
     host: { kind: "string", description: "Bind host (default 127.0.0.1)" },
-    port: { kind: "string", short: "p", description: "Main HTTP/WS port (default 4190; 0 for ephemeral)" },
-    "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4191)" },
+    port: { kind: "string", short: "p", description: "Main HTTP/WS port (default 4290; 0 for ephemeral)" },
+    "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
     issuer: { kind: "string", description: "Public OAuth issuer URL (e.g. Tailscale/Cloudflare Tunnel URL)" },
     "spawn-voice": { kind: "boolean", description: "Spawn and supervise the warm local Python voice daemon" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT engine (for offline dev/tests)" },
@@ -133,8 +133,8 @@ export const serveCommand = defineCommand({
   run: async ({ flags }, ctx) => {
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const host = flags.host ?? "127.0.0.1";
-    const parsedPort = flags.port !== undefined ? Number.parseInt(flags.port, 10) : 4190;
-    const port = Number.isFinite(parsedPort) ? parsedPort : 4190;
+    const parsedPort = flags.port !== undefined ? Number.parseInt(flags.port, 10) : 4290;
+    const port = Number.isFinite(parsedPort) ? parsedPort : 4290;
     const parsedVoicePort = flags["voice-port"] !== undefined ? Number.parseInt(flags["voice-port"], 10) : DEFAULT_VOICE_DAEMON_PORT;
     const voicePort = Number.isFinite(parsedVoicePort) ? parsedVoicePort : DEFAULT_VOICE_DAEMON_PORT;
 

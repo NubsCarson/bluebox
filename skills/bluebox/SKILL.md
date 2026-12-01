@@ -7,7 +7,7 @@ description: Connect to and operate a local-first Bluebox Voice OS and Agent Pho
 
 Bluebox is a 100% MIT-licensed, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
 
-You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, rehearse or prepare phone calls safely, and hand the user their local Console link (`http://127.0.0.1:4190`) whenever human confirmation or pairing approval is required.
+You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, rehearse or prepare phone calls safely, and hand the user their local Console link (`http://127.0.0.1:4290`) whenever human confirmation or pairing approval is required.
 
 ---
 
@@ -21,15 +21,15 @@ When the user asks you to set up or connect Bluebox:
 2. **Ask 2 quick plain-English setup questions:**
    - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human approval per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
    - **Voice & Phone Mode:** Local Voice OS only (`Paradee-8M` / `Kokoro-82M` / `Phonon-2` Cartesia drop-in), or also macOS Phone Continuity (`BlackHole 2ch` + iPhone Continuity)?
-3. **Initialize and start the unified local daemon (`127.0.0.1:4190`):**
+3. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
-   pnpm bluebox serve --host 127.0.0.1 --port 4190 --spawn-voice
+   pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
    ```
-   Verify `GET http://127.0.0.1:4190/health` returns HTTP `200`.
+   Verify `GET http://127.0.0.1:4290/health` returns HTTP `200`.
 4. **Connect MCP (`stdio` locally or OAuth 2.1 HTTP remotely):**
    Register the `stdio` server (Section 2) in your agent runtime, or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
-5. **Hand the user their local Airgap Console (`http://127.0.0.1:4190`):**
+5. **Hand the user their local Airgap Console (`http://127.0.0.1:4290`):**
    Every high-trust action — switching safety postures, toggling the emergency Kill Switch, editing the phone allowlist, approving pairing codes, granting recording consent, or confirming a `Supervised` live dial — belongs strictly to the human in the local Console or local CLI.
 
 ---
@@ -70,7 +70,7 @@ bluebox mcp --describe --json
 
 ### Remote & Mobile Agents (OAuth 2.1 PKCE S256 Streamable HTTP)
 
-Bluebox serves a full OAuth 2.1 PKCE (`S256`) Streamable HTTP MCP server on `http://127.0.0.1:4190` (expose over Tailscale Serve or Cloudflare Tunnel with `--issuer https://<your-host>`):
+Bluebox serves a full OAuth 2.1 PKCE (`S256`) Streamable HTTP MCP server on `http://127.0.0.1:4290` (expose over Tailscale Serve or Cloudflare Tunnel with `--issuer https://<your-host>`):
 
 - `POST /mcp` — Streamable HTTP MCP (`Authorization: Bearer <token>`, returns `401` + `WWW-Authenticate` metadata otherwise)
 - `GET /.well-known/oauth-protected-resource` — RFC 9728 metadata
@@ -114,18 +114,18 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 
 ## 3. Cartesia & OpenAI Drop-In Local Voice API
 
-Point any Cartesia SDK or OpenAI Audio client at `http://127.0.0.1:4190`:
+Point any Cartesia SDK or OpenAI Audio client at `http://127.0.0.1:4290`:
 
 ```sh
-export CARTESIA_BASE_URL="http://127.0.0.1:4190"
-curl -s http://127.0.0.1:4190/tts/bytes \
+export CARTESIA_BASE_URL="http://127.0.0.1:4290"
+curl -s http://127.0.0.1:4290/tts/bytes \
   -H "Content-Type: application/json" \
   -H "Cartesia-Version: 2026-08-14" \
   -d '{"model_id":"paradee-8m","transcript":"Hello from Bluebox.","voice":{"mode":"id","id":"af_heart"},"output_format":{"container":"wav","encoding":"pcm_s16le","sample_rate":24000}}' \
   --output hello.wav
 ```
 
-Supported routes mounted on `127.0.0.1:4190`:
+Supported routes mounted on `127.0.0.1:4290`:
 - `POST /tts/bytes` and `POST /v1/tts/bytes` — Cartesia byte synthesis (`paradee-8m` / `sonic-turbo`, `kokoro-82m` / `sonic-3`)
 - `WS /tts/websocket` and `WS /v1/tts/websocket` — Streaming audio chunks + word timestamps
 - `WS /stt/websocket` and `WS /v1/stt/websocket` — Streaming PCM transcription (`phonon-2`, `faster-whisper`, `parakeet-v3`)
@@ -158,7 +158,7 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 
 - Automatically registers `TEXT_TO_SPEECH` and `TRANSCRIPTION` at priority `-50` (outranking `plugin-localinference`'s `-100` while yielding to cloud providers at `0+`) with `modelMetadata: { local: true, streamable: true }` so `agent-host` discovers Bluebox as local ASR/TTS automatically.
 - Registers `BlueboxService` (`"bluebox"`), `BlueboxTranscriptionService` (`"transcription"`, `ITranscriptionService`), `BLUEBOX_STATUS` provider, and 4 actions (`BLUEBOX_SPEAK`, `BLUEBOX_LIST_VOICES`, `BLUEBOX_PREPARE_CALL`, `BLUEBOX_CALL_STATUS`).
-- Configure with `BLUEBOX_BASE_URL` (default `http://127.0.0.1:4190`), optional `BLUEBOX_BEARER_TOKEN`, and `BLUEBOX_VOICE_ID` (default `af_heart`).
+- Configure with `BLUEBOX_BASE_URL` (default `http://127.0.0.1:4290`), optional `BLUEBOX_BEARER_TOKEN`, and `BLUEBOX_VOICE_ID` (default `af_heart`).
 
 ---
 
@@ -166,7 +166,7 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
-bluebox serve [--host 127.0.0.1] [--port 4190] [--voice-port 4191] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
+bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]

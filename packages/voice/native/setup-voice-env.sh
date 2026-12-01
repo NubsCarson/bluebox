@@ -80,5 +80,5 @@ for mod in ("mlx", "fermion", "mlx_audio"):
         pass
 PY
 
-printf '[bluebox] Setup complete! Start daemon with:\n  %s %s --host 127.0.0.1 --port 4191\n' \
+printf '[bluebox] Setup complete! Start daemon with:\n  %s %s --host 127.0.0.1 --port 4291\n' \
   "$PYTHON_BIN" "$SCRIPT_DIR/bluebox_voice_daemon.py"

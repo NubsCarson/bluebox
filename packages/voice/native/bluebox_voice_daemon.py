@@ -1595,7 +1595,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 def main() -> None:
     parser = argparse.ArgumentParser(description="Bluebox Unified Local Voice Daemon")
     parser.add_argument("--host", default=os.environ.get("BLUEBOX_VOICE_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("BLUEBOX_VOICE_PORT", "4191")))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("BLUEBOX_VOICE_PORT", "4291")))
     parser.add_argument("--data-dir", default=os.environ.get("BLUEBOX_DATA_DIR", str(Path.home() / ".bluebox")))
     parser.add_argument("--no-warmup", action="store_true", help="Skip background engine warmup on startup")
     args = parser.parse_args()

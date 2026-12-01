@@ -245,7 +245,7 @@ export interface ElizaCallBrain {
 
 export effect function createLocalBlueboxInvoker(
   ctx: McpCallContext,
-  baseUrl = "http://127.0.0.1:4190",
+  baseUrl = "http://127.0.0.1:4290",
 ): BlueboxBridgeInvoker!!BlueboxMcpCoreServices {
   const layer = try captureBlueboxMcpLayer()
 
@@ -347,7 +347,7 @@ function resolveRuntimeInvoker(
   if (fromService?.invoker) {
     return fromService.invoker
   }
-  const baseUrl = options?.baseUrl ?? readSettingString(runtime, "BLUEBOX_BASE_URL") ?? "http://127.0.0.1:4190"
+  const baseUrl = options?.baseUrl ?? readSettingString(runtime, "BLUEBOX_BASE_URL") ?? "http://127.0.0.1:4290"
   const bearerToken = options?.bearerToken ?? readSettingString(runtime, "BLUEBOX_BEARER_TOKEN")
   const apiKey = options?.apiKey ?? readSettingString(runtime, "BLUEBOX_API_KEY")
   const defaultVoiceId = options?.defaultVoiceId ?? readSettingString(runtime, "BLUEBOX_VOICE_ID") ?? DEFAULT_VOICE_ID

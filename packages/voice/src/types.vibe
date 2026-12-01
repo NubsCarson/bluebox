@@ -4,7 +4,7 @@ import type { Voice } from "@bluebox/core"
 
 export const CARTESIA_DEFAULT_VERSION = "2026-08-14"
 export const DEFAULT_VOICE_DAEMON_HOST = "127.0.0.1"
-export const DEFAULT_VOICE_DAEMON_PORT = 4191
+export const DEFAULT_VOICE_DAEMON_PORT = 4291
 export const MAX_WS_STT_BUFFER_BYTES = 10 * 1024 * 1024
 
 export type AudioContainer = "wav" | "raw" | "mp3"

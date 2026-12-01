@@ -76,7 +76,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
 
     await act(async () => {
-      root.render(<App runtime={runtime} nodeOrigin="http://127.0.0.1:4190" />);
+      root.render(<App runtime={runtime} nodeOrigin="http://127.0.0.1:4290" />);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -106,7 +106,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       copyPromptButton.click();
       await Promise.resolve();
     });
-    expect(writeText).toHaveBeenCalledWith("Read http://127.0.0.1:4190/SKILL.md and pair with Bluebox.");
+    expect(writeText).toHaveBeenCalledWith("Read http://127.0.0.1:4290/SKILL.md and pair with Bluebox.");
 
     const copyCartesiaButton = container.querySelector(
       'button[aria-label="Copy CARTESIA_BASE_URL"]',
@@ -115,7 +115,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       copyCartesiaButton.click();
       await Promise.resolve();
     });
-    expect(writeText).toHaveBeenCalledWith("CARTESIA_BASE_URL=http://127.0.0.1:4190");
+    expect(writeText).toHaveBeenCalledWith("CARTESIA_BASE_URL=http://127.0.0.1:4290");
 
     const themeButton = container.querySelector('button[aria-label="Switch to dark theme"]') as HTMLButtonElement;
     act(() => {
@@ -206,13 +206,13 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       ...serverRuntime.runSync(readSnapshot()),
       mode: "live" as const,
       dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4190",
+      baseUrl: "http://127.0.0.1:4290",
     };
     const liveAfterPosture = {
       ...serverRuntime.runSync(switchSafetyPosture("Supervised")),
       mode: "live" as const,
       dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4190",
+      baseUrl: "http://127.0.0.1:4290",
     };
 
     const requests: { readonly url: string; readonly method: string; readonly header: string | null; readonly body: string }[] = [];
@@ -253,7 +253,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
 
     await act(async () => {
-      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4190" />);
+      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4290" />);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -295,7 +295,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       ...serverRuntime.runSync(readSnapshot()),
       mode: "live" as const,
       dataDir: "/var/lib/bluebox/very-long-workspace-directory-path-for-mobile-truncation",
-      baseUrl: "http://127.0.0.1:4190",
+      baseUrl: "http://127.0.0.1:4290",
     };
     const liveSupervised = {
       ...serverRuntime.runSync(switchSafetyPosture("Supervised")),
@@ -355,7 +355,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
 
     await act(async () => {
-      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4190" />);
+      root.render(<App runtime={uiRuntime} nodeOrigin="http://127.0.0.1:4290" />);
       await Promise.resolve();
       await Promise.resolve();
     });
