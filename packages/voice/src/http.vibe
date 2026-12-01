@@ -370,6 +370,7 @@ effect function handleSttRoute(
   const rawContentType = readHeader(req, "content-type") ?? ""
   const contentType = rawContentType.toLowerCase()
   let audioBytes = body
+  let audioMimeType = contentType || "application/octet-stream"
   let model = url.searchParams.get("model") ?? undefined
   let language = url.searchParams.get("language") ?? undefined
   let responseFormat = "json"
@@ -382,6 +383,7 @@ effect function handleSttRoute(
       return
     }
     audioBytes = filePart.data
+    audioMimeType = filePart.contentType?.trim() || "application/octet-stream"
     const modelPart = parts.find((p) => p.name === "model")
     const langPart = parts.find((p) => p.name === "language")
     const fmtPart = parts.find((p) => p.name === "response_format")
@@ -393,7 +395,7 @@ effect function handleSttRoute(
   const result =
     client.transcribe({
       audio: audioBytes,
-      mimeType: contentType || "application/octet-stream",
+      mimeType: audioMimeType,
       encoding,
       sampleRate,
       model,

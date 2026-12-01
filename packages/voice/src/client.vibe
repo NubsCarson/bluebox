@@ -913,7 +913,10 @@ effect function runTranscribe(ctx: ClientContext, request: TranscribeRequest): T
         method: "POST",
         headers: {
           ...makeAuthHeaders(ctx, false),
-          "Content-Type": request.mimeType ?? "application/octet-stream",
+          "Content-Type":
+            request.mimeType && !request.mimeType.toLowerCase().includes("multipart/form-data")
+              ? request.mimeType
+              : "application/octet-stream",
         },
         body: request.audio,
         timeoutMs: ctx.timeoutMs,

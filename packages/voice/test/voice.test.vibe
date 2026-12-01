@@ -402,12 +402,24 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
         const voiceMachine = try Voice.Machine
         const sampleWav = encodePcm16ToWav(synthesizeTestSpeechPcm16("cloud fallback").pcm16, 24000, 1)
         let allowRemoteDelete = false
+        let lastUpstreamSttContentType = ""
 
         const mockRemote = try tryPromise(() =>
           startRawServer((req, res) => {
             if (req.method === "POST" && req.url === "/tts/bytes") {
               res.writeHead(200, { "Content-Type": "audio/wav" })
               res.end(sampleWav)
+              return
+            }
+            if (req.method === "POST" && (req.url ?? "").startsWith("/stt/transcribe")) {
+              lastUpstreamSttContentType = String(req.headers["content-type"] ?? "")
+              if (lastUpstreamSttContentType.toLowerCase().includes("multipart/form-data")) {
+                res.writeHead(400, { "Content-Type": "application/json" })
+                res.end(JSON.stringify({ detail: "Invalid multipart data." }))
+                return
+              }
+              res.writeHead(200, { "Content-Type": "application/json" })
+              res.end(JSON.stringify({ text: "proxied multipart ok", engine: "phonon-2", latency_ms: 12, duration: 0.5, language: "en" }))
               return
             }
             if (req.method === "DELETE" && req.url === `/voices/${DEFAULT_VOICE_ID}`) {
@@ -490,6 +502,32 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
             try Effect.try(() => {
               assert.strictEqual(Voice.findVoice(afterSucceededDelete.voices, DEFAULT_VOICE_ID).active, false)
             })
+
+            const proxyHandler = createVoiceHttpHandler({ client: daemonClient })
+            const proxyServer = try tryPromise(() => startHttpServer(proxyHandler))
+            try ensuring(
+              effect {
+                const multipartStt = buildMultipart([
+                  { name: "file", filename: "clip.wav", bytes: sampleWav },
+                  { name: "model", value: "phonon-2" },
+                ])
+                const proxiedStt = try tryPromise(() =>
+                  requestHttp(
+                    `${proxyServer.baseUrl}/stt/transcribe`,
+                    "POST",
+                    { "Content-Type": multipartStt.contentType },
+                    multipartStt.body,
+                  ),
+                )
+                try Effect.try(() => {
+                  assert.strictEqual(proxiedStt.status, 200)
+                  assert.strictEqual(lastUpstreamSttContentType.toLowerCase().includes("multipart/form-data"), false)
+                  const parsed = JSON.parse(new TextDecoder().decode(proxiedStt.body)) as { text: string }
+                  assert.strictEqual(parsed.text, "proxied multipart ok")
+                })
+              },
+              Effect.promise(() => proxyServer.close()),
+            )
           },
           Effect.promise(() => mockRemote.close()),
         )
