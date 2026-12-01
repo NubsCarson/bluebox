@@ -1,10 +1,248 @@
+// spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import { assert, describe, it } from "@effect/vitest"
-import { BLUEBOX_VERSION, normalizePhoneLabel } from "../src/index.vibe"
+import {
+  BLUEBOX_VERSION,
+  Call,
+  CoreSpec,
+  DEFAULT_LOCAL_VOICES,
+  Pairing,
+  Policy,
+  Voice,
+  base64Decode,
+  base64Encode,
+  base64UrlEncode,
+  containsSecretText,
+  formatPhoneDisplay,
+  normalizePhoneNumber,
+  scrubSecrets,
+  sha256Bytes,
+  sha256Hex,
+  slugify,
+  toErrorMessage,
+  utf8Decode,
+  utf8Encode,
+} from "../src/index.vibe"
 
-describe("@bluebox/core scaffold", () => {
-  it("exports version and shared helpers", () => {
+describe('Core shared pure primitives (spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems")', () => {
+  it("computes NIST SHA-256 vectors, UTF-8, base64/base64url, slugs, and error strings portably", () => {
     assert.strictEqual(BLUEBOX_VERSION, "0.1.0")
-    assert.strictEqual(normalizePhoneLabel("  line-1  "), "line-1")
-    assert.strictEqual(normalizePhoneLabel("   "), "bluebox")
+    assert.strictEqual(
+      sha256Hex(""),
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    )
+    assert.strictEqual(
+      sha256Hex("abc"),
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )
+    assert.strictEqual(
+      sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    )
+    assert.strictEqual(sha256Hex([0x61, 0x62, 0x63]), sha256Hex("abc"))
+
+    const digest = sha256Bytes("abc")
+    assert.strictEqual(digest.byteLength, 32)
+    assert.strictEqual(digest[0], 0xba)
+    assert.strictEqual(digest[31], 0xad)
+
+    const sampleText = "bluebox · 日本語 🎙️"
+    assert.strictEqual(utf8Decode(utf8Encode(sampleText)), sampleText)
+
+    const binary = new Uint8Array([0x00, 0x01, 0x7f, 0x80, 0xfb, 0xfe, 0xff, 0x42])
+    const b64 = base64Encode(binary)
+    const b64Url = base64UrlEncode(binary)
+    assert.strictEqual(b64Url.includes("+"), false)
+    assert.strictEqual(b64Url.includes("/"), false)
+    assert.strictEqual(b64Url.includes("="), false)
+    assert.deepStrictEqual(Array.from(base64Decode(b64)), Array.from(binary))
+    assert.deepStrictEqual(Array.from(base64Decode(b64Url)), Array.from(binary))
+
+    assert.strictEqual(slugify("  Bluebox Voice Session #1! "), "bluebox-voice-session-1")
+    assert.strictEqual(slugify("!!!", "fallback-voice"), "fallback-voice")
+    assert.strictEqual(slugify("abcdefghij", "item", 5), "abcde")
+    assert.strictEqual(toErrorMessage(new Error("audio route busy")), "audio route busy")
+    assert.strictEqual(toErrorMessage(42), "42")
   })
+
+  it("normalizes and formats NANP and E.164 phone numbers strictly", () => {
+    assert.strictEqual(normalizePhoneNumber("(415) 555-0199"), "+14155550199")
+    assert.strictEqual(normalizePhoneNumber("415.555.0199"), "+14155550199")
+    assert.strictEqual(normalizePhoneNumber("1-415-555-0199"), "+14155550199")
+    assert.strictEqual(normalizePhoneNumber("+1 (415) 555-0199"), "+14155550199")
+    assert.strictEqual(normalizePhoneNumber("+44 20 7946 0958"), "+442079460958")
+    assert.strictEqual(normalizePhoneNumber("+81 3-1234-5678"), "+81312345678")
+
+    assert.strictEqual(normalizePhoneNumber(""), undefined)
+    assert.strictEqual(normalizePhoneNumber("   "), undefined)
+    assert.strictEqual(normalizePhoneNumber("+123456"), undefined)
+    assert.strictEqual(normalizePhoneNumber("+04155550199"), undefined)
+    assert.strictEqual(normalizePhoneNumber("+1234567890123456"), undefined)
+    assert.strictEqual(normalizePhoneNumber("015-555-0199"), undefined)
+    assert.strictEqual(normalizePhoneNumber("115-555-0199"), undefined)
+    assert.strictEqual(normalizePhoneNumber("+1+4155550199"), undefined)
+    assert.strictEqual(normalizePhoneNumber("415-555-0199 ext 42"), undefined)
+
+    assert.strictEqual(formatPhoneDisplay("4155550199"), "+1 (415) 555-0199")
+    assert.strictEqual(formatPhoneDisplay("+44 20 7946 0958"), "+442079460958")
+    assert.strictEqual(formatPhoneDisplay("  rehearsal-desk  "), "rehearsal-desk")
+  })
+
+  it('scrubs provider API keys and tokens without false positives (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+    const dirty = [
+      "cartesia=sk_car_abcdef1234567890",
+      "pair=bbx_9876543210abcdef",
+      "ghp_1234567890abcdefghij1234567890",
+      "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+      "api_key=supersecret99999",
+      "https://operator:mysecretpass@voice.local/api",
+    ].join(" ")
+    const scrubbed = scrubSecrets(dirty)
+    assert.strictEqual(scrubbed.redactedCount, 6)
+    assert.strictEqual(scrubbed.text.includes("sk_car_"), false)
+    assert.strictEqual(scrubbed.text.includes("bbx_"), false)
+    assert.strictEqual(scrubbed.text.includes("ghp_"), false)
+    assert.strictEqual(scrubbed.text.includes("supersecret99999"), false)
+    assert.strictEqual(scrubbed.text.includes("mysecretpass"), false)
+    assert.strictEqual(containsSecretText(dirty), true)
+    assert.strictEqual(containsSecretText("Local Paradee-8M voice synthesis ready."), false)
+    assert.strictEqual(containsSecretText("class sk-button { password: string; }"), false)
+  })
+
+  it('ships all 8 local Paradee/Kokoro voices aligned with local streaming rules (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+    assert.deepStrictEqual(
+      DEFAULT_LOCAL_VOICES.map((voice) => voice.voiceId),
+      ["af_heart", "bf_isabella", "am_puck", "bm_fable", "hf_alpha", "hm_omega", "ff_siwis", "em_alex"],
+    )
+    for (const preset of DEFAULT_LOCAL_VOICES) {
+      assert.strictEqual(CoreSpec.voiceSupportsLocalStreaming(preset.engine), true)
+      assert.strictEqual(preset.cloned, false)
+    }
+    assert.strictEqual(CoreSpec.voiceSupportsLocalStreaming("EngineCartesiaCloud"), false)
+  })
+})
+
+describe('Generated state machines wired with @bluebox/core helpers (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+  it.effect(
+    'runs end-to-end voice, policy, call, and pairing journeys with normalized numbers and hashed tokens (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")',
+    effect () => {
+      const normalized = normalizePhoneNumber("(415) 555-0199")
+      if (normalized === undefined) {
+        try Effect.try(() => assert.fail("expected valid E.164 phone number"))
+        return
+      }
+      const preset = DEFAULT_LOCAL_VOICES[0]
+      if (preset === undefined) {
+        try Effect.try(() => assert.fail("expected default local voice preset"))
+        return
+      }
+      const rawToken = "bbx_local_pairing_secret_001"
+      const tokenHash = sha256Hex(rawToken)
+
+      provide Voice.machine() {
+        const voiceMachine = try Voice.Machine
+        try voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonReady" })
+        try voiceMachine.send({
+          type: "registerVoice",
+          voiceId: preset.voiceId,
+          name: preset.name,
+          engine: preset.engine,
+          language: preset.language,
+          access: preset.access,
+        })
+        try voiceMachine.send({ type: "startSynthesis", jobId: "job-1", voiceId: preset.voiceId })
+        const voiceState = try voiceMachine.send({ type: "completeSynthesis", jobId: "job-1" })
+        try Effect.try(() => assert.strictEqual(voiceState.jobs[0]?.status, "JobCompleted"))
+      }
+
+      provide Policy.machine() {
+        const policyMachine = try Policy.Machine
+        try policyMachine.send({ type: "addAllowlistNumber", destination: normalized })
+        try policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+        const policyState = try policyMachine.send({
+          type: "evaluateDial",
+          destination: normalized,
+          humanConfirmed: true,
+        })
+        try Effect.try(() => {
+          assert.strictEqual(policyState.auditLog.length, 1)
+          assert.strictEqual(policyState.auditLog[0]?.permitted, true)
+          assert.strictEqual(
+            CoreSpec.liveDialAllowedByPolicy(
+              policyState.posture,
+              policyState.killSwitch,
+              policyState.allowlist,
+              normalized,
+              true,
+              "MacContinuity",
+            ),
+            true,
+          )
+        })
+      }
+
+      provide Call.machine() {
+        const callMachine = try Call.Machine
+        try callMachine.send({
+          type: "prepareCall",
+          callId: "call-1",
+          idempotencyKey: sha256Hex(`call-1:${normalized}`),
+          destination: normalized,
+          voiceId: preset.voiceId,
+          mode: "MacContinuity",
+          recordRequested: true,
+        })
+        const arming = try callMachine.send({ type: "armCall", callId: "call-1" })
+        try Effect.try(() => {
+          assert.strictEqual(CoreSpec.modeRequiresAudioLease("MacContinuity"), true)
+          assert.strictEqual(arming.audioLeaseOwner, "call-1")
+        })
+        try callMachine.send({ type: "markArmed", callId: "call-1" })
+        try callMachine.send({ type: "startLive", callId: "call-1" })
+        try callMachine.send({ type: "appendTurn", callId: "call-1", speaker: "TurnSystem" })
+        try callMachine.send({ type: "grantRecordingConsent", callId: "call-1" })
+        try callMachine.send({ type: "persistRecording", callId: "call-1" })
+        const done = try callMachine.send({
+          type: "completeCall",
+          callId: "call-1",
+          hangupConfirmed: true,
+        })
+        try Effect.try(() => {
+          assert.strictEqual(done.audioLeaseOwner, "")
+          assert.strictEqual(done.calls[0]?.status, "CallCompleted")
+          assert.strictEqual(done.calls[0]?.recordingSaved, true)
+          assert.strictEqual(done.calls[0]?.turnCount, 1)
+        })
+      }
+
+      provide Pairing.machine() {
+        const pairingMachine = try Pairing.Machine
+        try pairingMachine.send({
+          type: "startPairing",
+          sessionId: "pair-1",
+          userCode: "BLUE-101",
+          clientName: "eliza-agent",
+          expiresAt: 10,
+        })
+        try pairingMachine.send({
+          type: "approvePairing",
+          sessionId: "pair-1",
+          humanConfirmed: true,
+        })
+        const collected = try pairingMachine.send({
+          type: "collectPairing",
+          sessionId: "pair-1",
+          tokenId: "tok-1",
+          tokenHash,
+          secretToken: rawToken,
+          tokenExpiresAt: 20,
+        })
+        try Effect.try(() => {
+          assert.strictEqual(collected.sessions[0]?.status, "PairCollected")
+          assert.strictEqual(collected.tokens[0]?.tokenHash, tokenHash)
+          assert.strictEqual(containsSecretText(tokenHash), false)
+          assert.strictEqual(CoreSpec.pairingTokenUsable("TokenActive", 20, collected.clock), true)
+        })
+      }
+    },
+  )
 })

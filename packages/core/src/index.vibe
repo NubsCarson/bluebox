@@ -1,1 +1,24 @@
-export { BLUEBOX_VERSION, normalizePhoneLabel } from "./shared.vibe"
+export * as Call from "../gen/call.effect.vibe"
+export * as CoreSpec from "../gen/core.effect.vibe"
+export * as Pairing from "../gen/pairing.effect.vibe"
+export * as Policy from "../gen/policy.effect.vibe"
+export * as Voice from "../gen/voice.effect.vibe"
+
+export {
+  BLUEBOX_VERSION,
+  DEFAULT_LOCAL_VOICES,
+  type LocalVoicePreset,
+  base64Decode,
+  base64Encode,
+  base64UrlEncode,
+  containsSecretText,
+  formatPhoneDisplay,
+  normalizePhoneNumber,
+  scrubSecrets,
+  sha256Bytes,
+  sha256Hex,
+  slugify,
+  toErrorMessage,
+  utf8Decode,
+  utf8Encode,
+} from "./shared.vibe"
