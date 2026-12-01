@@ -1,0 +1,81 @@
+import { Policy } from "@bluebox/core";
+import { Effect } from "effect";
+import { resolveDataDir, withBlueboxStore } from "../context.ts";
+import { defineCommand } from "../runner.ts";
+
+export const policyCommand = defineCommand({
+  name: "policy",
+  summary: "Inspect calling safety posture, switch posture, or engage/clear the emergency kill switch",
+  usage: "bluebox policy <status|posture|kill|resume> [<LocalSafe|Supervised|LiveAutonomous>] [--data-dir <dir>] [--json]",
+  flags: {
+    "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
+  },
+  run: async ({ flags, positionals }, ctx) => {
+    const sub = positionals[0] ?? "status";
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+
+    return withBlueboxStore(dataDir, async (store) => {
+      let state = await Effect.runPromise(store.policyMachine.get());
+
+      if (sub === "status") {
+        const publicState = {
+          posture: state.posture,
+          killSwitch: state.killSwitch,
+          requireDisclosure: state.requireDisclosure,
+          allowlist: state.allowlist,
+          configuredSecretIds: state.configuredSecretIds,
+          clock: state.clock,
+          auditCount: state.auditLog.length,
+          recentAudit: state.auditLog.slice(-10),
+        };
+        return {
+          ok: true,
+          data: publicState,
+          lines: [
+            `Policy: posture=${state.posture} killSwitch=${String(state.killSwitch)} disclosure=${String(state.requireDisclosure)}`,
+            `  Allowlist: ${String(state.allowlist.length)} number(s), Audit records: ${String(state.auditLog.length)}`,
+          ],
+        };
+      }
+
+      if (sub === "posture") {
+        const nextPosture = positionals[1];
+        if (nextPosture !== "LocalSafe" && nextPosture !== "Supervised" && nextPosture !== "LiveAutonomous") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox policy posture <LocalSafe|Supervised|LiveAutonomous>" };
+        }
+        if (Policy.canSetPosture(state, nextPosture)) {
+          state = await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture }));
+        }
+        return {
+          ok: true,
+          data: { posture: state.posture, killSwitch: state.killSwitch },
+          lines: [`Safety posture set to ${state.posture}`],
+        };
+      }
+
+      if (sub === "kill") {
+        if (Policy.canEngageKillSwitch(state)) {
+          state = await Effect.runPromise(store.policyMachine.send({ type: "engageKillSwitch" }));
+        }
+        return {
+          ok: true,
+          data: { posture: state.posture, killSwitch: state.killSwitch },
+          lines: ["Emergency kill switch ENGAGED — all live outbound dialing blocked."],
+        };
+      }
+
+      if (sub === "resume") {
+        if (Policy.canClearKillSwitch(state)) {
+          state = await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch" }));
+        }
+        return {
+          ok: true,
+          data: { posture: state.posture, killSwitch: state.killSwitch },
+          lines: [`Emergency kill switch cleared (posture=${state.posture}).`],
+        };
+      }
+
+      return { ok: false, exitCode: 2, message: `Unknown policy subcommand "${sub}". Expected status, posture, kill, or resume.` };
+    });
+  },
+});

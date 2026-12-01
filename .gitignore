@@ -37,3 +37,5 @@ test/__traces__/
 *.pem
 *.key
 secrets/
+__pycache__/
+*.py[cod]

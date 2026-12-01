@@ -1,0 +1,161 @@
+import { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION } from "@bluebox/core";
+import { createCallOrchestrator, createScriptedBrain } from "@bluebox/phone";
+import { Effect } from "effect";
+import { resolveDataDir, withBlueboxStore } from "../context.ts";
+import { defineCommand } from "../runner.ts";
+
+export const callCommand = defineCommand({
+  name: "call",
+  summary: "Rehearse, prepare, dial, inspect, hang up, or emergency-kill Bluebox phone calls",
+  usage: "bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--data-dir <dir>] [--to <number>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|CartesiaCloud] [--id <callId>] [--confirm] [--record] [--json]",
+  flags: {
+    "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
+    to: { kind: "string", description: "Destination phone number (E.164 or 10-digit NANP)" },
+    objective: { kind: "string", description: "Plain-English purpose of the call" },
+    voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
+    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | CartesiaCloud" },
+    id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare)" },
+    "idempotency-key": { kind: "string", description: "Optional idempotency key" },
+    "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
+    record: { kind: "boolean", description: "Request consent-gated recording" },
+    confirm: { kind: "boolean", description: "Explicit human confirmation (for Supervised dial or hangup confirmation)" },
+  },
+  run: async ({ flags, positionals }, ctx) => {
+    const sub = positionals[0] ?? "status";
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+
+    return withBlueboxStore(dataDir, async (store) => {
+      const orchestrator = createCallOrchestrator({
+        store,
+        brain: createScriptedBrain(),
+      });
+
+      if (sub === "status") {
+        const callId = flags.id ?? positionals[1];
+        const callState = await Effect.runPromise(store.callMachine.get());
+        if (callId) {
+          const session = Call.findCall(callState.calls, callId);
+          if (session.callId === "") {
+            return { ok: false, exitCode: 1, message: `Unknown callId "${callId}"` };
+          }
+          const record = await Effect.runPromise(store.getCallRecord(callId));
+          const turns = await Effect.runPromise(store.listCallTurns(callId));
+          return {
+            ok: true,
+            data: { session, record, turns, audioLeaseOwner: callState.audioLeaseOwner },
+            lines: [
+              `Call ${session.callId}: ${session.status} (${session.mode} -> ${session.destination}, turns=${String(session.turnCount)})`,
+              ...turns.map((t) => `  [${t.speaker}] ${t.text}`),
+            ],
+          };
+        }
+        const records = await Effect.runPromise(store.listCalls(50));
+        return {
+          ok: true,
+          data: { audioLeaseOwner: callState.audioLeaseOwner, calls: callState.calls, records },
+          lines: [
+            `Calls (${String(callState.calls.length)}, audioLeaseOwner=${callState.audioLeaseOwner || "none"}):`,
+            ...callState.calls.map((c) => `  ${c.callId} [${c.status}] ${c.mode} -> ${c.destination} (turns=${String(c.turnCount)})`),
+          ],
+        };
+      }
+
+      if (sub === "rehearse") {
+        const destination = flags.to ?? positionals[1] ?? REHEARSAL_DEFAULT_DESTINATION;
+        const objective = flags.objective ?? "Rehearse local Bluebox assistant call";
+        const callerTurns = flags["caller-turn"] ? [flags["caller-turn"]] : ["Hello, how can I help you today?"];
+        const result = await Effect.runPromise(
+          orchestrator.rehearseCall({
+            ...(flags.id ? { callId: flags.id } : {}),
+            ...(flags["idempotency-key"] ? { idempotencyKey: flags["idempotency-key"] } : {}),
+            destination,
+            voiceId: flags.voice ?? DEFAULT_VOICE_ID,
+            objective,
+            callerTurns,
+          }),
+        );
+        return {
+          ok: true,
+          data: result,
+          lines: [
+            `Rehearsal ${result.session.callId} completed (${String(result.turns.length)} turns, ${String(result.synthesizedBytes)}B synthesized)`,
+            ...result.turns.map((t) => `  [${t.speaker}] ${t.text}`),
+          ],
+        };
+      }
+
+      if (sub === "prepare") {
+        const destination = flags.to ?? positionals[1] ?? "";
+        const objective = flags.objective ?? "Prepared call";
+        if (destination === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox call prepare --to <number> --objective <text>" };
+        }
+        const modeRaw = flags.mode ?? "MacContinuity";
+        if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "CartesiaCloud") {
+          return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}".` };
+        }
+        const result = await Effect.runPromise(
+          orchestrator.prepareCall({
+            ...(flags.id ? { callId: flags.id } : {}),
+            ...(flags["idempotency-key"] ? { idempotencyKey: flags["idempotency-key"] } : {}),
+            destination,
+            voiceId: flags.voice ?? DEFAULT_VOICE_ID,
+            mode: modeRaw,
+            objective,
+            recordRequested: flags.record,
+          }),
+        );
+        return {
+          ok: true,
+          data: { ...result, telUri: `tel:${result.session.destination}` },
+          lines: [
+            `Prepared ${result.session.callId} (${result.session.mode} -> ${result.session.destination}, deduplicated=${String(result.deduplicated)})`,
+          ],
+        };
+      }
+
+      if (sub === "dial") {
+        const callId = flags.id ?? positionals[1] ?? "";
+        if (callId === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox call dial <callId> [--confirm]" };
+        }
+        const result = await Effect.runPromise(
+          orchestrator.dialCall({ callId, humanConfirmed: flags.confirm }),
+        );
+        return {
+          ok: true,
+          data: result,
+          lines: [`Dialed ${result.session.callId} (${result.session.status}, mode=${result.session.mode})`],
+        };
+      }
+
+      if (sub === "hangup") {
+        const callId = flags.id ?? positionals[1] ?? "";
+        if (callId === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox call hangup <callId> [--confirm]" };
+        }
+        const result = await Effect.runPromise(
+          orchestrator.hangupCall({ callId, hangupConfirmed: flags.confirm }),
+        );
+        return {
+          ok: true,
+          data: result,
+          lines: [`Ended ${result.session.callId} (status=${result.session.status})`],
+        };
+      }
+
+      if (sub === "kill-all") {
+        const result = await Effect.runPromise(orchestrator.emergencyKillAll("CLI emergency kill-all"));
+        return {
+          ok: true,
+          data: result,
+          lines: [
+            `Kill switch engaged; terminated ${String(result.killedCallIds.length)} call(s), leaseReleased=${String(result.releasedLease)}`,
+          ],
+        };
+      }
+
+      return { ok: false, exitCode: 2, message: `Unknown call subcommand "${sub}".` };
+    });
+  },
+});

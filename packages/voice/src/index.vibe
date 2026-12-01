@@ -1,17 +1,50 @@
-import { BLUEBOX_VERSION } from "@bluebox/core"
-
-export schema VoiceEngineKind = "kokoro-local" | "cartesia-ws"
-
-export schema VoiceSubsystemDescriptor {
-  readonly subsystem: "voice"
-  readonly version: string
-  readonly defaultEngine: VoiceEngineKind
-}
-
-export function describeVoiceSubsystem(): VoiceSubsystemDescriptor {
-  return {
-    subsystem: "voice",
-    version: BLUEBOX_VERSION,
-    defaultEngine: "kokoro-local",
-  }
-}
+export {
+  type WavAudio,
+  computePcm16Rms,
+  decodeAlaw,
+  decodeMulaw,
+  decodeWavToPcm16,
+  encodeAlaw,
+  encodeMulaw,
+  encodePcm16ToWav,
+  float32ToBytes,
+  float32ToPcm16,
+  generateDtmfPcm16,
+  pcm16ToBytes,
+  pcm16ToFloat32,
+  resamplePcm16,
+  synthesizeTestSpeechPcm16,
+} from "./audio.vibe"
+export { createVoiceClient } from "./client.vibe"
+export { type VoiceHttpHandlerOptions, createVoiceHttpHandler } from "./http.vibe"
+export { createVoiceDaemonSupervisor, inspectVoiceEnvironment } from "./supervisor.vibe"
+export {
+  type AudioContainer,
+  type AudioEncoding,
+  CARTESIA_DEFAULT_VERSION,
+  type CloneVoiceRequest,
+  DEFAULT_VOICE_DAEMON_HOST,
+  DEFAULT_VOICE_DAEMON_PORT,
+  type EngineStatusInfo,
+  MAX_WS_STT_BUFFER_BYTES,
+  type SampleRate,
+  type SynthesizeRequest,
+  type SynthesizeResult,
+  type TranscribeRequest,
+  type TranscribeResult,
+  type VoiceClient,
+  type VoiceClientConfig,
+  type VoiceClientFailure,
+  VoiceCloneCapabilityError,
+  VoiceCloneConsentError,
+  type VoiceDaemonHealth,
+  type VoiceDaemonSupervisor,
+  type VoiceDaemonSupervisorConfig,
+  type VoiceEnvironmentReport,
+  VoiceError,
+  type VoiceHttpHandler,
+  VoiceNotFoundError,
+  type VoiceObject,
+  VoiceStateRejectedError,
+  type WordTimestamp,
+} from "./types.vibe"

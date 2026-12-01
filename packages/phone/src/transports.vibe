@@ -1,0 +1,859 @@
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
+import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, toErrorMessage } from "@bluebox/core"
+import {
+  CARTESIA_DEFAULT_VERSION,
+  type SampleRate,
+  type VoiceClient,
+  computePcm16Rms,
+  createVoiceClient,
+  decodeWavToPcm16,
+  encodePcm16ToWav,
+  generateDtmfPcm16,
+  synthesizeTestSpeechPcm16,
+} from "@bluebox/voice"
+import {
+  type AudioLeaseConflictError,
+  type HangupRequiredError,
+  PhoneTransportError,
+  type SecretVaultError,
+  type StorageError,
+  UnsupportedPlatformError,
+} from "./errors.vibe"
+import type { BlueboxStoreHandle } from "./store.vibe"
+
+export { CARTESIA_API_KEY_SECRET_ID }
+export const CARTESIA_FROM_NUMBER_SECRET_ID = "CARTESIA_FROM_NUMBER_ID"
+export const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
+export const DEFAULT_TAP_PROCESSES: readonly string[] = [
+  "Phone",
+  "FaceTime",
+  "avconferenced",
+  "callservicesd",
+]
+
+export interface BinaryFetchResponseLike {
+  readonly ok: boolean
+  readonly status: number
+  arrayBuffer(): Promise<ArrayBuffer>
+  text(): Promise<string>
+}
+
+export type BinaryFetchLike = (
+  url: string,
+  init: {
+    readonly method: string
+    readonly headers: Record<string, string>
+    readonly body?: string | Uint8Array
+    readonly signal?: AbortSignal
+  },
+) => Promise<BinaryFetchResponseLike>
+
+export interface VoiceSynthesisInput {
+  readonly text: string
+  readonly voiceId: string
+  readonly modelId?: string
+  readonly sampleRate?: SampleRate
+  readonly container?: "wav" | "raw"
+}
+
+export interface VoiceBridge {
+  synthesize(input: VoiceSynthesisInput): Uint8Array!PhoneTransportError
+  transcribe?(input: {
+    readonly audio: Uint8Array
+    readonly sampleRate?: SampleRate
+    readonly language?: string
+  }): string!PhoneTransportError
+}
+
+export interface MacAudioDevice {
+  readonly id: number
+  readonly name: string
+  readonly hasInput: boolean
+  readonly hasOutput: boolean
+  readonly sampleRate: number
+  readonly isDefaultInput: boolean
+  readonly isDefaultOutput: boolean
+}
+
+export interface TapProcessHandle {
+  readonly pid?: number
+  readonly exited?: Promise<number | null>
+  stop(): void
+}
+
+export interface MacCommandRunner {
+  execFile(
+    file: string,
+    args: readonly string[],
+  ): Promise<{ readonly stdout: string; readonly stderr: string }>
+  spawnTap?(
+    file: string,
+    args: readonly string[],
+    onAudioChunk?: (chunk: Uint8Array) => void,
+  ): Promise<TapProcessHandle>
+  fileExists?(targetPath: string): boolean
+}
+
+export interface TransportCallContext {
+  readonly callId: string
+  readonly destination: string
+  readonly voiceId: string
+  readonly objective: string
+  readonly remoteCallId?: string
+  readonly hangupConfirmed: boolean
+  readonly store: BlueboxStoreHandle
+}
+
+export interface TransportArmResult {
+  readonly armed: boolean
+  readonly audioRouteLeased: boolean
+  readonly previousInput?: string
+  readonly previousOutput?: string
+  readonly activeInput?: string
+  readonly activeOutput?: string
+}
+
+export interface TransportDialResult {
+  readonly connected: boolean
+  readonly remoteCallId: string
+  readonly telUri?: string
+}
+
+export interface TransportSpeakResult {
+  readonly audio: Uint8Array
+  readonly byteLength: number
+}
+
+export interface TransportHangupResult {
+  readonly hangupConfirmed: boolean
+  readonly leaseReleased: boolean
+  readonly restoredInput?: string
+  readonly restoredOutput?: string
+}
+
+export interface CallTransport {
+  readonly mode: Call.CallMode
+  readonly name: string
+  arm(
+    context: TransportCallContext,
+  ): TransportArmResult!(
+    PhoneTransportError | UnsupportedPlatformError | StorageError | AudioLeaseConflictError | SecretVaultError
+  )
+  dial(
+    context: TransportCallContext,
+  ): TransportDialResult!(
+    PhoneTransportError | UnsupportedPlatformError | StorageError | AudioLeaseConflictError | SecretVaultError
+  )
+  speak(context: TransportCallContext, text: string): TransportSpeakResult!PhoneTransportError
+  sendDtmf(context: TransportCallContext, digits: string): Uint8Array!(PhoneTransportError | UnsupportedPlatformError)
+  hangup(
+    context: TransportCallContext,
+  ): TransportHangupResult!(
+    PhoneTransportError | UnsupportedPlatformError | StorageError | AudioLeaseConflictError | HangupRequiredError | SecretVaultError
+  )
+}
+
+export interface VadConfig {
+  readonly voicedThreshold: number
+  readonly preRollFrames: number
+  readonly silenceHoldFrames: number
+  readonly maxTurnFrames: number
+}
+
+export const DEFAULT_VAD_CONFIG: VadConfig = {
+  voicedThreshold: 0.005,
+  preRollFrames: 8,
+  silenceHoldFrames: 20,
+  maxTurnFrames: 250,
+}
+
+module node {
+  import { execFile as cpExecFile, spawn as cpSpawn } from "node:child_process"
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+  import type { BinaryFetchLike, BinaryFetchResponseLike, TapProcessHandle } from "./transports.vibe"
+
+  /** @throws {never} */
+  export function currentPlatform(): string {
+    return process.platform
+  }
+
+  /** @throws {never} */
+  export function defaultBlueboxBinDir(): string {
+    return path.join(os.homedir(), ".bluebox", "bin")
+  }
+
+  /** @throws {never} */
+  export function joinBinPath(binDir: string, binaryName: string): string {
+    return path.join(binDir, binaryName)
+  }
+
+  /** @throws {never} */
+  export function existsFile(targetPath: string): boolean {
+    return fs.existsSync(targetPath)
+  }
+
+  /** @throws {never} */
+  export function execFilePromise(
+    file: string,
+    args: readonly string[],
+  ): Promise<{ readonly stdout: string; readonly stderr: string }> {
+    return new Promise((resolve, reject) => {
+      cpExecFile(file, [...args], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err !== null) {
+          reject(err)
+          return
+        }
+        resolve({ stdout: String(stdout), stderr: String(stderr) })
+      })
+    })
+  }
+
+  /** @throws {never} */
+  export function spawnTapProcess(
+    file: string,
+    args: readonly string[],
+    onAudioChunk?: (chunk: Uint8Array) => void,
+  ): Promise<TapProcessHandle> {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const child = cpSpawn(file, [...args], { stdio: ["ignore", "pipe", "pipe"] })
+      const exited = new Promise<number | null>((resolveExit) => {
+        child.once("close", (code) => resolveExit(code))
+        child.once("error", () => resolveExit(null))
+      })
+
+      if (child.stdout !== null) {
+        child.stdout.on("error", () => {
+          void 0
+        })
+        if (onAudioChunk !== undefined) {
+          child.stdout.on("data", (chunk: Buffer | Uint8Array) => {
+            onAudioChunk(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+          })
+        } else {
+          child.stdout.resume()
+        }
+      }
+      if (child.stderr !== null) {
+        child.stderr.on("error", () => {
+          void 0
+        })
+        child.stderr.resume()
+      }
+
+      child.once("error", (err) => {
+        if (!settled) {
+          settled = true
+          reject(err)
+        }
+      })
+
+      child.once("spawn", () => {
+        if (!settled) {
+          settled = true
+          resolve({
+            pid: child.pid,
+            exited,
+            stop() {
+              if (!child.killed) {
+                child.kill("SIGTERM")
+              }
+            },
+          })
+        }
+      })
+    })
+  }
+
+  /** @throws {Error} */
+  export async function binaryFetchRequest(
+    url: string,
+    method: string,
+    headers: Record<string, string>,
+    body: string | Uint8Array | undefined,
+    signal: AbortSignal,
+    fetchImpl?: BinaryFetchLike,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly bytes: Uint8Array; readonly text: string }> {
+    const runner: BinaryFetchLike =
+      fetchImpl ??
+      ((targetUrl, init) =>
+        globalThis.fetch(targetUrl, {
+          method: init.method,
+          headers: init.headers,
+          body: init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body,
+          signal: init.signal,
+        }) as Promise<BinaryFetchResponseLike>)
+    const response = await runner(url, { method, headers, body, signal })
+    if (!response.ok) {
+      const errText = await response.text()
+      return { ok: false, status: response.status, bytes: new Uint8Array(0), text: errText }
+    }
+    const ab = await response.arrayBuffer()
+    const bytes = new Uint8Array(ab)
+    return { ok: true, status: response.status, bytes, text: Buffer.from(bytes).toString("utf8") }
+  }
+}
+
+import {
+  binaryFetchRequest,
+  currentPlatform,
+  defaultBlueboxBinDir,
+  execFilePromise,
+  existsFile,
+  joinBinPath,
+  spawnTapProcess,
+} from node
+
+export { spawnTapProcess as spawnAudioTapProcess }
+
+effect function encodeDtmfWav(
+  transport: string,
+  digits: string,
+  sampleRate: SampleRate,
+): Uint8Array!PhoneTransportError {
+  if (!/^[0-9*#,]+$/.test(digits)) {
+    throw new PhoneTransportError({
+      transport,
+      operation: "sendDtmf",
+      detail: "DTMF digits may contain only 0-9, *, #, and comma pauses",
+    })
+  }
+  return encodePcm16ToWav(generateDtmfPcm16(digits, { sampleRate }), sampleRate, 1)
+}
+
+export function appendSilenceTailWav(audio: Uint8Array, sampleRate: number, tailMs = 150): Uint8Array {
+  const safeTailMs = Math.max(0, tailMs)
+  if (safeTailMs === 0) {
+    return audio
+  }
+  const decoded = decodeWavToPcm16(audio)
+  if (decoded !== undefined) {
+    const padFrames = Math.max(0, Math.floor((decoded.sampleRate * safeTailMs) / 1000))
+    if (padFrames === 0) {
+      return audio
+    }
+    const padded = new Int16Array(decoded.samples.length + padFrames * decoded.channels)
+    padded.set(decoded.samples, 0)
+    return encodePcm16ToWav(padded, decoded.sampleRate, decoded.channels)
+  }
+  const padBytes = Math.max(0, Math.floor((sampleRate * safeTailMs) / 1000)) * 2
+  if (padBytes === 0) {
+    return audio
+  }
+  const out = new Uint8Array(audio.length + padBytes)
+  out.set(audio, 0)
+  return out
+}
+
+function concatInt16Frames(frames: readonly Int16Array[]): Int16Array {
+  let total = 0
+  for (const frame of frames) {
+    total += frame.length
+  }
+  const out = new Int16Array(total)
+  let cursor = 0
+  for (const frame of frames) {
+    out.set(frame, cursor)
+    cursor += frame.length
+  }
+  return out
+}
+
+export function segmentVoicedFrames(
+  frames: readonly Int16Array[],
+  config?: Partial<VadConfig>,
+): readonly Int16Array[] {
+  const voicedThreshold = config?.voicedThreshold ?? DEFAULT_VAD_CONFIG.voicedThreshold
+  const preRollFrames = Math.max(0, config?.preRollFrames ?? DEFAULT_VAD_CONFIG.preRollFrames)
+  const silenceHoldFrames = Math.max(1, config?.silenceHoldFrames ?? DEFAULT_VAD_CONFIG.silenceHoldFrames)
+  const maxTurnFrames = Math.max(1, config?.maxTurnFrames ?? DEFAULT_VAD_CONFIG.maxTurnFrames)
+
+  const utterances: Int16Array[] = []
+  const preRoll: Int16Array[] = []
+  let active: Int16Array[] = []
+  let speaking = false
+  let silentCount = 0
+
+  for (const frame of frames) {
+    const voiced = computePcm16Rms(frame) >= voicedThreshold
+    if (!speaking) {
+      if (voiced) {
+        speaking = true
+        silentCount = 0
+        active = [...preRoll, frame]
+        preRoll.length = 0
+      } else {
+        preRoll.push(frame)
+        if (preRoll.length > preRollFrames) {
+          preRoll.shift()
+        }
+      }
+      continue
+    }
+
+    active.push(frame)
+    if (voiced) {
+      silentCount = 0
+    } else {
+      silentCount += 1
+    }
+
+    if (silentCount >= silenceHoldFrames || active.length >= maxTurnFrames) {
+      utterances.push(concatInt16Frames(active))
+      active = []
+      speaking = false
+      silentCount = 0
+    }
+  }
+
+  if (speaking && active.length > 0) {
+    utterances.push(concatInt16Frames(active))
+  }
+  return utterances
+}
+
+export function createDeterministicVoiceBridge(): VoiceBridge {
+  return {
+    effect synthesize(input: VoiceSynthesisInput): Uint8Array!PhoneTransportError {
+      const sampleRate = input.sampleRate ?? 24000
+      const rendered = synthesizeTestSpeechPcm16(input.text, { sampleRate })
+      if (input.container === "raw") {
+        return new Uint8Array(rendered.pcm16.buffer, rendered.pcm16.byteOffset, rendered.pcm16.byteLength)
+      }
+      return encodePcm16ToWav(rendered.pcm16, sampleRate, 1)
+    },
+    effect transcribe(input): string!PhoneTransportError {
+      return `transcribed-${String(input.audio.byteLength)}-bytes`
+    },
+  }
+}
+
+export function createVoiceClientBridge(client: VoiceClient): VoiceBridge {
+  return {
+    effect synthesize(input: VoiceSynthesisInput): Uint8Array!PhoneTransportError {
+      const res =
+        client.synthesize({
+          text: input.text,
+          voiceId: input.voiceId,
+          modelId: input.modelId,
+          sampleRate: input.sampleRate ?? 24000,
+          container: input.container ?? "wav",
+          encoding: "pcm_s16le",
+        }) catch effect (err) => {
+          throw new PhoneTransportError({
+            transport: "voice-client-bridge",
+            operation: "synthesize",
+            detail: toErrorMessage(err),
+          })
+        }
+      return res.audio
+    },
+    effect transcribe(input): string!PhoneTransportError {
+      const res =
+        client.transcribe({
+          audio: input.audio,
+          sampleRate: input.sampleRate ?? 16000,
+          language: input.language,
+        }) catch effect (err) => {
+          throw new PhoneTransportError({
+            transport: "voice-client-bridge",
+            operation: "transcribe",
+            detail: toErrorMessage(err),
+          })
+        }
+      return res.text
+    },
+  }
+}
+
+export function createRehearsalTransport(options?: { readonly voiceBridge?: VoiceBridge }): CallTransport {
+  const voiceBridge = options?.voiceBridge ?? createDeterministicVoiceBridge()
+  return {
+    mode: "Rehearsal",
+    name: "rehearsal",
+    effect arm() {
+      return { armed: true, audioRouteLeased: false }
+    },
+    effect dial(context) {
+      return { connected: true, remoteCallId: `rehearsal:${context.callId}` }
+    },
+    effect speak(context, text) {
+      const audio = try voiceBridge.synthesize({
+        text,
+        voiceId: context.voiceId,
+        sampleRate: 24000,
+        container: "wav",
+      })
+      return { audio, byteLength: audio.byteLength }
+    },
+    effect sendDtmf(_context, digits) {
+      return try encodeDtmfWav("rehearsal", digits, 48000)
+    },
+    effect hangup() {
+      return { hangupConfirmed: true, leaseReleased: false }
+    },
+  }
+}
+
+export interface MacContinuityTransportOptions {
+  readonly binDir?: string
+  readonly virtualMicName?: string
+  readonly tapProcesses?: readonly string[]
+  readonly voiceBridge?: VoiceBridge
+  readonly startAudioTap?: boolean
+  readonly onTapAudioChunk?: (chunk: Uint8Array) => void
+  readonly platformOverride?: string
+  readonly runner?: MacCommandRunner
+}
+
+export interface MacContinuityTransport extends CallTransport {
+  inspectAudioDevices(): readonly MacAudioDevice[]!(PhoneTransportError | UnsupportedPlatformError)
+}
+
+function parseRoutePair(rawStdout: string): { readonly input: string; readonly output: string } | undefined {
+  const trimmed = rawStdout.trim()
+  if (trimmed === "") {
+    return undefined
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (Array.isArray(parsed) && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
+      return { input: parsed[0], output: parsed[1] }
+    }
+    if (typeof parsed === "object" && parsed !== null) {
+      const obj = parsed as Record<string, unknown>
+      if (typeof obj["input"] === "string" && typeof obj["output"] === "string") {
+        return { input: obj["input"], output: obj["output"] }
+      }
+    }
+  } catch {
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+    if (lines.length >= 2 && lines[0] !== undefined && lines[1] !== undefined) {
+      return { input: lines[0], output: lines[1] }
+    }
+  }
+  return undefined
+}
+
+export function createMacContinuityTransport(options?: MacContinuityTransportOptions): MacContinuityTransport {
+  const binDir = options?.binDir ?? defaultBlueboxBinDir()
+  const routeBin = joinBinPath(binDir, "bluebox-audio-route")
+  const tapBin = joinBinPath(binDir, "bluebox-audio-tap")
+  const virtualMicName = options?.virtualMicName ?? DEFAULT_VIRTUAL_MIC_DEVICE
+  const tapProcesses = options?.tapProcesses ?? DEFAULT_TAP_PROCESSES
+  const voiceBridge = options?.voiceBridge ?? createVoiceClientBridge(createVoiceClient({ mode: "daemon" }))
+  const runner: MacCommandRunner = options?.runner ?? {
+    execFile: execFilePromise,
+    spawnTap: spawnTapProcess,
+    fileExists: existsFile,
+  }
+  const activeTaps = new Map<string, TapProcessHandle>()
+
+  effect function ensureMacOs(): void!UnsupportedPlatformError {
+    const platform = options?.platformOverride ?? currentPlatform()
+    if (platform !== "darwin") {
+      throw new UnsupportedPlatformError({
+        platform,
+        feature: "MacContinuityTransport",
+        detail: "Mac Phone Continuity and CoreAudio routing require macOS (darwin)",
+      })
+    }
+  }
+
+  effect function runMacCommand(operation: string, file: string, args: readonly string[]): string!PhoneTransportError {
+    const out = try tryPromise({
+      try: () => runner.execFile(file, args),
+      catch: (cause) =>
+        new PhoneTransportError({
+          transport: "mac-continuity",
+          operation,
+          detail: toErrorMessage(cause),
+        }),
+    })
+    return out.stdout
+  }
+
+  return {
+    mode: "MacContinuity",
+    name: "mac-continuity",
+    effect inspectAudioDevices() {
+      try ensureMacOs()
+      const stdout = try runMacCommand("inspectAudioDevices", routeBin, ["--list"])
+      return try Effect.try({
+        try: () => JSON.parse(stdout) as readonly MacAudioDevice[],
+        catch: (cause) =>
+          new PhoneTransportError({
+            transport: "mac-continuity",
+            operation: "inspectAudioDevices",
+            detail: toErrorMessage(cause),
+          }),
+      })
+    },
+    effect arm(context) {
+      try ensureMacOs()
+      const currentRaw = try runMacCommand("readAudioRoute", routeBin, [])
+      const current = parseRoutePair(currentRaw)
+      if (current === undefined) {
+        throw new PhoneTransportError({
+          transport: "mac-continuity",
+          operation: "readAudioRoute",
+          detail: "bluebox-audio-route did not return a valid [input, output] pair",
+        })
+      }
+      try context.store.acquireAudioRouteLease({
+        callId: context.callId,
+        previousInput: current.input,
+        previousOutput: current.output,
+        activeInput: virtualMicName,
+        activeOutput: current.output,
+      })
+      runMacCommand("switchAudioRoute", routeBin, [virtualMicName, current.output]) catch effect (err) => {
+        context.store.releaseAudioRouteLease(context.callId, true) catch () => undefined
+        throw err
+      }
+      return {
+        armed: true,
+        audioRouteLeased: true,
+        previousInput: current.input,
+        previousOutput: current.output,
+        activeInput: virtualMicName,
+        activeOutput: current.output,
+      }
+    },
+    effect dial(context) {
+      try ensureMacOs()
+      const normalized = normalizePhoneNumber(context.destination)
+      if (normalized === undefined) {
+        throw new PhoneTransportError({
+          transport: "mac-continuity",
+          operation: "dial",
+          detail: `Invalid E.164 destination: ${context.destination}`,
+        })
+      }
+      const shouldTap = options?.startAudioTap !== false
+      const tapExists = runner.fileExists !== undefined ? runner.fileExists(tapBin) : true
+      const spawnTap = runner.spawnTap
+      let spawnedTap: TapProcessHandle | undefined = undefined
+      if (shouldTap && tapExists && spawnTap !== undefined) {
+        spawnedTap = try tryPromise({
+          try: () => spawnTap(tapBin, ["--processes", tapProcesses.join(",")], options?.onTapAudioChunk),
+          catch: (cause) =>
+            new PhoneTransportError({
+              transport: "mac-continuity",
+              operation: "spawnAudioTap",
+              detail: toErrorMessage(cause),
+            }),
+        })
+        activeTaps.set(context.callId, spawnedTap)
+      }
+      const telUri = `tel:${normalized}`
+      runMacCommand("openTelUri", "open", [telUri]) catch effect (err) => {
+        if (spawnedTap !== undefined) {
+          activeTaps.delete(context.callId)
+          try sync(() => spawnedTap.stop())
+        }
+        throw err
+      }
+      try context.store.markAudioLeaseNeedsHangup(context.callId)
+      return {
+        connected: true,
+        remoteCallId: `mac-continuity:${context.callId}`,
+        telUri,
+      }
+    },
+    effect speak(context, text) {
+      const rawWav = try voiceBridge.synthesize({
+        text,
+        voiceId: context.voiceId,
+        sampleRate: 48000,
+        container: "wav",
+      })
+      const padded = appendSilenceTailWav(rawWav, 48000, 150)
+      return { audio: padded, byteLength: padded.byteLength }
+    },
+    effect sendDtmf(_context, digits) {
+      try ensureMacOs()
+      return try encodeDtmfWav("mac-continuity", digits, 48000)
+    },
+    effect hangup(context) {
+      try ensureMacOs()
+      const released = try context.store.releaseAudioRouteLease(context.callId, context.hangupConfirmed)
+      const tap = activeTaps.get(context.callId)
+      if (tap !== undefined) {
+        activeTaps.delete(context.callId)
+        try sync(() => tap.stop())
+      }
+      if (released !== undefined && released.previousInput !== "" && released.previousOutput !== "") {
+        try runMacCommand("restoreAudioRoute", routeBin, [released.previousInput, released.previousOutput])
+      }
+      return {
+        hangupConfirmed: context.hangupConfirmed,
+        leaseReleased: released !== undefined,
+        restoredInput: released?.previousInput,
+        restoredOutput: released?.previousOutput,
+      }
+    },
+  }
+}
+
+export interface CartesiaCloudTransportOptions {
+  readonly baseUrl?: string
+  readonly cartesiaVersion?: string
+  readonly timeoutMs?: number
+  readonly voiceBridge?: VoiceBridge
+  readonly fetchImpl?: BinaryFetchLike
+}
+
+export interface CartesiaCloudTransport extends CallTransport {
+  pollRemoteStatus(
+    store: BlueboxStoreHandle,
+    remoteCallId: string,
+  ): { readonly remoteCallId: string; readonly status: string }!(PhoneTransportError | SecretVaultError)
+}
+
+export function createCartesiaCloudTransport(options?: CartesiaCloudTransportOptions): CartesiaCloudTransport {
+  const baseUrl = (options?.baseUrl ?? "https://api.cartesia.ai").replace(/\/+$/, "")
+  const cartesiaVersion = options?.cartesiaVersion ?? CARTESIA_DEFAULT_VERSION
+  const timeoutMs = Math.max(100, options?.timeoutMs ?? 20000)
+  const fallbackVoiceBridge = options?.voiceBridge ?? createDeterministicVoiceBridge()
+
+  effect function requireCloudCredentials(store: BlueboxStoreHandle): {
+    readonly apiKey: string
+    readonly fromNumberId: string
+  }!(PhoneTransportError | SecretVaultError) {
+    const apiKey = try store.readSecret(CARTESIA_API_KEY_SECRET_ID)
+    const fromNumberId = try store.readSecret(CARTESIA_FROM_NUMBER_SECRET_ID)
+    if (apiKey === undefined || apiKey.trim() === "" || fromNumberId === undefined || fromNumberId.trim() === "") {
+      throw new PhoneTransportError({
+        transport: "cartesia-cloud",
+        operation: "credentials",
+        detail: "CARTESIA_API_KEY and CARTESIA_FROM_NUMBER_ID must be stored in encrypted secrets before dialing",
+      })
+    }
+    return { apiKey: apiKey.trim(), fromNumberId: fromNumberId.trim() }
+  }
+
+  effect function callCloudApi(
+    operation: string,
+    method: string,
+    endpointPath: string,
+    apiKey: string,
+    body?: string,
+  ): Record<string, unknown>!PhoneTransportError {
+    const headers: Record<string, string> = {
+      "cartesia-version": cartesiaVersion,
+      "x-api-key": apiKey,
+    }
+    if (body !== undefined) {
+      headers["content-type"] = "application/json"
+    }
+    const req = tryPromise({
+      try: (signal) =>
+        binaryFetchRequest(`${baseUrl}${endpointPath}`, method, headers, body, signal, options?.fetchImpl),
+      catch: (cause) =>
+        new PhoneTransportError({
+          transport: "cartesia-cloud",
+          operation,
+          detail: toErrorMessage(cause),
+        }),
+    })
+    const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
+    if (Option.isNone(maybeRes)) {
+      throw new PhoneTransportError({
+        transport: "cartesia-cloud",
+        operation,
+        detail: `Cartesia Cloud timed out after ${String(timeoutMs)}ms`,
+      })
+    }
+    const res = maybeRes.value
+    if (!res.ok) {
+      throw new PhoneTransportError({
+        transport: "cartesia-cloud",
+        operation,
+        detail: `Cartesia Cloud returned HTTP ${String(res.status)}`,
+        statusCode: res.status,
+      })
+    }
+    if (res.text.trim() === "") {
+      return {}
+    }
+    return try Effect.try({
+      try: () => JSON.parse(res.text) as Record<string, unknown>,
+      catch: (cause) =>
+        new PhoneTransportError({
+          transport: "cartesia-cloud",
+          operation,
+          detail: toErrorMessage(cause),
+        }),
+    })
+  }
+
+  return {
+    mode: "CartesiaCloud",
+    name: "cartesia-cloud",
+    effect arm(context) {
+      try requireCloudCredentials(context.store)
+      return { armed: true, audioRouteLeased: false }
+    },
+    effect dial(context) {
+      const creds = try requireCloudCredentials(context.store)
+      const normalized = normalizePhoneNumber(context.destination)
+      if (normalized === undefined) {
+        throw new PhoneTransportError({
+          transport: "cartesia-cloud",
+          operation: "dial",
+          detail: `Invalid E.164 destination: ${context.destination}`,
+        })
+      }
+      const data = try callCloudApi(
+        "dial",
+        "POST",
+        "/calls",
+        creds.apiKey,
+        JSON.stringify({
+          to: normalized,
+          from_number_id: creds.fromNumberId,
+          voice_id: context.voiceId,
+          metadata: {
+            call_id: context.callId,
+            objective: context.objective,
+          },
+        }),
+      )
+      const remoteCallId = typeof data["id"] === "string" && data["id"] !== "" ? data["id"] : `cloud:${context.callId}`
+      return { connected: true, remoteCallId }
+    },
+    effect pollRemoteStatus(store, remoteCallId) {
+      const creds = try requireCloudCredentials(store)
+      const data = try callCloudApi("pollRemoteStatus", "GET", `/calls/${encodeURIComponent(remoteCallId)}`, creds.apiKey)
+      return {
+        remoteCallId,
+        status: typeof data["status"] === "string" ? data["status"] : "unknown",
+      }
+    },
+    effect speak(context, text) {
+      const audio = try fallbackVoiceBridge.synthesize({
+        text,
+        voiceId: context.voiceId,
+        sampleRate: 16000,
+        container: "wav",
+      })
+      return { audio, byteLength: audio.byteLength }
+    },
+    effect sendDtmf(_context, digits) {
+      return try encodeDtmfWav("cartesia-cloud", digits, 16000)
+    },
+    effect hangup(context) {
+      if (context.remoteCallId !== undefined && context.remoteCallId !== "") {
+        const creds = try requireCloudCredentials(context.store)
+        try callCloudApi("hangup", "POST", `/calls/${encodeURIComponent(context.remoteCallId)}/hangup`, creds.apiKey, "{}")
+      }
+      return { hangupConfirmed: true, leaseReleased: false }
+    },
+  }
+}

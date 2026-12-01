@@ -25,6 +25,14 @@
     "effect": "catalog:",
     "vibelang-runtime": "catalog:"
   },
+  "peerDependencies": {
+    "@elizaos/core": ">=4.0.0-alpha.0"
+  },
+  "peerDependenciesMeta": {
+    "@elizaos/core": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",

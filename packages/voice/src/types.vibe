@@ -1,0 +1,216 @@
+import type * as http from "node:http"
+import type { Duplex } from "node:stream"
+import type { Voice } from "@bluebox/core"
+
+export const CARTESIA_DEFAULT_VERSION = "2026-08-14"
+export const DEFAULT_VOICE_DAEMON_HOST = "127.0.0.1"
+export const DEFAULT_VOICE_DAEMON_PORT = 4191
+export const MAX_WS_STT_BUFFER_BYTES = 10 * 1024 * 1024
+
+export type AudioContainer = "wav" | "raw" | "mp3"
+export type AudioEncoding = "pcm_s16le" | "pcm_f32le" | "pcm_mulaw" | "pcm_alaw"
+export type SampleRate = 8000 | 16000 | 22050 | 24000 | 44100 | 48000
+
+export interface VoiceObject {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly language: string
+  readonly is_public: boolean
+  readonly access: "public" | "private"
+  readonly created_at: string
+  readonly engine: Voice.VoiceEngineKind
+  readonly cloned: boolean
+  readonly consent_recorded: boolean
+  readonly clone_ready?: boolean
+}
+
+export interface WordTimestamp {
+  readonly word: string
+  readonly start: number
+  readonly end: number
+}
+
+export interface EngineStatusInfo {
+  readonly id: string
+  readonly available: boolean
+  readonly ready: boolean
+  readonly warmupMs?: number
+  readonly detail?: string
+}
+
+export interface VoiceDaemonHealth {
+  readonly ok: boolean
+  readonly status: "cold" | "warming" | "ready" | "degraded"
+  readonly engines: {
+    readonly tts: readonly EngineStatusInfo[]
+    readonly stt: readonly EngineStatusInfo[]
+  }
+  readonly warmupMs: number
+  readonly activeVoices: number
+  readonly defaultTtsEngine: string
+  readonly defaultSttEngine: string
+  readonly cloneCapable: boolean
+}
+
+export interface SynthesizeRequest {
+  readonly text: string
+  readonly voiceId?: string
+  readonly modelId?: string
+  readonly language?: string
+  readonly speed?: number
+  readonly volume?: number
+  readonly container?: AudioContainer
+  readonly encoding?: AudioEncoding
+  readonly sampleRate?: SampleRate
+  readonly includeTimestamps?: boolean
+}
+
+export interface SynthesizeResult {
+  readonly audio: Uint8Array
+  readonly mimeType: string
+  readonly sampleRate: number
+  readonly container: AudioContainer
+  readonly encoding: AudioEncoding
+  readonly voiceId: string
+  readonly engine: Voice.VoiceEngineKind
+  readonly latencyMs: number
+  readonly words?: readonly WordTimestamp[]
+}
+
+export interface TranscribeRequest {
+  readonly audio: Uint8Array
+  readonly mimeType?: string
+  readonly sampleRate?: number
+  readonly encoding?: AudioEncoding
+  readonly model?: string
+  readonly language?: string
+}
+
+export interface TranscribeResult {
+  readonly text: string
+  readonly duration: number
+  readonly language: string
+  readonly engine: Voice.SttEngineKind
+  readonly latencyMs: number
+  readonly isFinal: boolean
+  readonly words?: readonly WordTimestamp[]
+}
+
+export interface CloneVoiceRequest {
+  readonly clip: Uint8Array
+  readonly clipFileName?: string
+  readonly name: string
+  readonly description?: string
+  readonly language?: string
+  readonly access?: "public" | "private"
+  readonly speakerConsent: boolean
+}
+
+export interface VoiceClientConfig {
+  readonly mode?: "daemon" | "cloud" | "test"
+  readonly baseUrl?: string
+  readonly cartesiaApiKey?: string
+  readonly cartesiaBaseUrl?: string
+  readonly cartesiaVersion?: string
+  readonly apiKey?: string
+  readonly dataDir?: string
+  readonly timeoutMs?: number
+  readonly machine?: Voice.Machine.Shape
+}
+
+export interface VoiceDaemonSupervisorConfig {
+  readonly host?: string
+  readonly port?: number
+  readonly dataDir?: string
+  readonly pythonPath?: string
+  readonly apiKey?: string
+  readonly testSynth?: boolean
+  readonly skipWarmup?: boolean
+  readonly startupTimeoutMs?: number
+  readonly machine?: Voice.Machine.Shape
+}
+
+export interface VoiceEnvironmentReport {
+  readonly platform: string
+  readonly arch: string
+  readonly dataDir: string
+  readonly venvPython: string
+  readonly venvExists: boolean
+  readonly daemonScript: string
+  readonly daemonScriptExists: boolean
+  readonly audioTapBin: string
+  readonly audioTapExists: boolean
+  readonly audioRouteBin: string
+  readonly audioRouteExists: boolean
+  readonly kokoroCached: boolean
+  readonly phonon2Cached: boolean
+  readonly fasterWhisperCached: boolean
+  readonly fluidAudioBin?: string
+}
+
+export interface VoiceHttpHandler {
+  readonly handleHttp: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>
+  readonly handleUpgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => boolean
+}
+
+export error VoiceError {
+  reason: string
+  statusCode?: number
+  code?: string
+}
+
+export error VoiceNotFoundError {
+  voiceId: string
+}
+
+export error VoiceCloneConsentError {
+  voiceId: string
+  reason: string
+}
+
+export error VoiceCloneCapabilityError {
+  voiceId: string
+  reason: string
+}
+
+export error VoiceStateRejectedError {
+  eventType: string
+  reason: string
+}
+
+export type VoiceClientFailure =
+  | VoiceError
+  | VoiceNotFoundError
+  | VoiceCloneConsentError
+  | VoiceCloneCapabilityError
+  | VoiceStateRejectedError
+
+export interface VoiceClient {
+  readonly mode: "daemon" | "cloud" | "test"
+  readonly baseUrl: string
+  readonly health: () => VoiceDaemonHealth!VoiceError
+  readonly syncMachine: () => Voice.VoiceState!VoiceError
+  readonly listVoices: () => readonly VoiceObject[]!VoiceError
+  readonly getVoice: (voiceId: string) => VoiceObject!(VoiceNotFoundError | VoiceError)
+  readonly deleteVoice: (voiceId: string) => void!(VoiceNotFoundError | VoiceStateRejectedError | VoiceError)
+  readonly cloneVoice: (
+    request: CloneVoiceRequest,
+  ) => VoiceObject!(VoiceCloneConsentError | VoiceStateRejectedError | VoiceError)
+  readonly synthesize: (
+    request: SynthesizeRequest,
+  ) => SynthesizeResult!(VoiceNotFoundError | VoiceCloneCapabilityError | VoiceStateRejectedError | VoiceError)
+  readonly transcribe: (request: TranscribeRequest) => TranscribeResult!VoiceError
+}
+
+export interface VoiceDaemonSupervisor {
+  readonly baseUrl: string
+  readonly start: () => { readonly pid: number; readonly baseUrl: string; readonly health: VoiceDaemonHealth }!VoiceError
+  readonly stop: () => void!VoiceError
+  readonly status: () => {
+    readonly running: boolean
+    readonly pid: number | null
+    readonly baseUrl: string
+    readonly recentLogs: readonly string[]
+  }
+}

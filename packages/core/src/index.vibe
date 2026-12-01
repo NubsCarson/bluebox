@@ -6,7 +6,10 @@ export * as Voice from "../gen/voice.effect.vibe"
 
 export {
   BLUEBOX_VERSION,
+  CARTESIA_API_KEY_SECRET_ID,
   DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
+  REHEARSAL_DEFAULT_DESTINATION,
   type LocalVoicePreset,
   base64Decode,
   base64Encode,
@@ -18,6 +21,7 @@ export {
   sha256Bytes,
   sha256Hex,
   slugify,
+  timingSafeEqualStrings,
   toErrorMessage,
   utf8Decode,
   utf8Encode,

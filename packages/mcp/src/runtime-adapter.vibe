@@ -1,0 +1,417 @@
+import {
+  Call,
+  CoreSpec,
+  DEFAULT_VOICE_ID,
+  Pairing,
+  Policy,
+  Voice,
+  toErrorMessage,
+} from "@bluebox/core"
+import {
+  type BlueboxStoreHandle,
+  type CallBrain,
+  type CallTransport,
+  type ChatRelayHub,
+  createCartesiaCloudTransport,
+  createMacContinuityTransport,
+  createRehearsalTransport,
+  createScriptedBrain,
+  createVoiceClientBridge,
+} from "@bluebox/phone"
+import {
+  type SampleRate,
+  type VoiceClient,
+  type VoiceDaemonHealth,
+  decodeWavToPcm16,
+} from "@bluebox/voice"
+import {
+  BlueboxMcpBackend,
+  McpToolError,
+  type CallMetaRecord,
+  type CallTranscriptTurn,
+  type PendingRelayTurn,
+} from "./backend.vibe"
+import { oauthServerStoreLayer } from "./oauth.vibe"
+
+function mapHealthStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
+  if (status === "ready") return "DaemonReady"
+  if (status === "warming") return "DaemonWarming"
+  if (status === "degraded") return "DaemonDegraded"
+  return "DaemonCold"
+}
+
+function computeAudioDurationMs(
+  audio: Uint8Array,
+  format: "wav" | "raw" | "mp3",
+  sampleRate: number,
+  fallbackLatencyMs: number,
+): number {
+  if (format === "wav") {
+    const decoded = decodeWavToPcm16(audio)
+    if (decoded && decoded.sampleRate > 0) {
+      return Math.max(1, Math.round((decoded.samples.length / (decoded.sampleRate * Math.max(1, decoded.channels))) * 1000))
+    }
+  }
+  if (format === "raw" && sampleRate > 0) {
+    return Math.max(1, Math.round((audio.byteLength / 2 / sampleRate) * 1000))
+  }
+  return Math.max(100, Math.round(fallbackLatencyMs))
+}
+
+effect function upsertStoreCallRecord(
+  store: BlueboxStoreHandle,
+  callId: string,
+  overrides: {
+    readonly objective?: string
+    readonly transport?: string
+    readonly remoteCallId?: string
+    readonly fallbackTurnCount?: number
+  },
+): void!! {
+  const callState = try store.callMachine.get()
+  const session = Call.findCall(callState.calls, callId)
+  const existing = store.getCallRecord(callId) catch () => undefined
+  const now = Date.now()
+  store.upsertCallRecord({
+    callId,
+    idempotencyKey: session.idempotencyKey || existing?.idempotencyKey || `idem-${callId}`,
+    destination: session.destination || existing?.destination || "",
+    voiceId: session.voiceId || existing?.voiceId || DEFAULT_VOICE_ID,
+    mode: session.callId !== "" ? session.mode : (existing?.mode ?? "Rehearsal"),
+    status: session.callId !== "" ? session.status : (existing?.status ?? "CallPrepared"),
+    objective: overrides.objective ?? existing?.objective ?? "",
+    systemPrompt: existing?.systemPrompt ?? "",
+    transport: overrides.transport ?? existing?.transport ?? (session.mode === "MacContinuity" ? "mac-continuity" : "rehearsal"),
+    remoteCallId: overrides.remoteCallId ?? existing?.remoteCallId ?? "",
+    recordRequested: session.callId !== "" ? session.recordRequested : (existing?.recordRequested ?? false),
+    recordingConsent: session.callId !== "" ? session.recordingConsent : (existing?.recordingConsent ?? "ConsentNone"),
+    recordingSaved: session.callId !== "" ? session.recordingSaved : (existing?.recordingSaved ?? false),
+    recordingPath: existing?.recordingPath ?? "",
+    audioRouteLeased: session.callId !== "" ? session.audioRouteLeased : false,
+    needsHangup: session.callId !== "" ? session.needsHangup : false,
+    turnCount: session.callId !== "" ? session.turnCount : (overrides.fallbackTurnCount ?? existing?.turnCount ?? 0),
+    outcome: existing?.outcome ?? "",
+    metadataJson: existing?.metadataJson ?? "{}",
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    endedAt: session.callId !== "" && Call.isTerminalCall(session.status) ? now : existing?.endedAt,
+  }) catch () => undefined
+}
+
+effect function dialViaStoreTransport(
+  store: BlueboxStoreHandle,
+  transports: Readonly<Record<Call.CallMode, CallTransport>>,
+  input: { readonly call: Call.CallSession; readonly objective: string },
+): { readonly launched: boolean; readonly detail: string }!McpToolError {
+  const transport = transports[input.call.mode]
+  const existing = store.getCallRecord(input.call.callId) catch () => undefined
+  const transportCtx = {
+    callId: input.call.callId,
+    destination: input.call.destination,
+    voiceId: input.call.voiceId,
+    objective: input.objective,
+    remoteCallId: existing?.remoteCallId || undefined,
+    hangupConfirmed: false,
+    store,
+  }
+  transport.arm(transportCtx) catch effect (err) => {
+    throw new McpToolError({
+      code: err._tag === "AudioLeaseConflictError" ? "AUDIO_LEASE_BUSY" : "BACKEND_ERROR",
+      message: `Failed to arm ${transport.name} transport: ${toErrorMessage(err)}`,
+    })
+  }
+  const dialRes = transport.dial(transportCtx) catch effect (err) => {
+    transport.hangup({ ...transportCtx, hangupConfirmed: true }) catch () => undefined
+    throw new McpToolError({
+      code: err._tag === "AudioLeaseConflictError" ? "AUDIO_LEASE_BUSY" : "BACKEND_ERROR",
+      message: `Failed to dial via ${transport.name} transport: ${toErrorMessage(err)}`,
+    })
+  }
+  try upsertStoreCallRecord(store, input.call.callId, {
+    objective: input.objective || existing?.objective || "",
+    transport: transport.name,
+    remoteCallId: dialRes.remoteCallId,
+  })
+  return {
+    launched: dialRes.connected,
+    detail: dialRes.telUri
+      ? `Dialed ${transport.name} (${dialRes.telUri})`
+      : `Dialed ${transport.name} (${dialRes.remoteCallId})`,
+  }
+}
+
+effect function hangupViaStoreTransport(
+  store: BlueboxStoreHandle,
+  relayHub: ChatRelayHub,
+  transports: Readonly<Record<Call.CallMode, CallTransport>>,
+  input: { readonly callId: string; readonly hangupConfirmed: boolean },
+): { readonly confirmed: boolean }!McpToolError {
+  const callState = try store.callMachine.get()
+  const session = Call.findCall(callState.calls, input.callId)
+  const record = store.getCallRecord(input.callId) catch () => undefined
+  const mode: Call.CallMode = session.callId !== "" ? session.mode : (record?.mode ?? "Rehearsal")
+  const transport = transports[mode]
+  const hangupRes = transport.hangup({
+    callId: input.callId,
+    destination: session.destination || record?.destination || "",
+    voiceId: session.voiceId || record?.voiceId || DEFAULT_VOICE_ID,
+    objective: record?.objective ?? "",
+    remoteCallId: record?.remoteCallId || undefined,
+    hangupConfirmed: input.hangupConfirmed,
+    store,
+  }) catch effect (err) => {
+    throw new McpToolError({
+      code: err._tag === "HangupRequiredError" ? "HANGUP_CONFIRMATION_REQUIRED" : "BACKEND_ERROR",
+      message: `Failed to hang up via ${transport.name} transport: ${toErrorMessage(err)}`,
+    })
+  }
+  try relayHub.cancelCallTurns(input.callId)
+  if (!session.recordingSaved && !CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
+    store.deleteRecordingFile(input.callId, record?.recordingPath) catch () => false
+  }
+  if (session.audioRouteLeased && !hangupRes.leaseReleased) {
+    store.releaseAudioRouteLease(input.callId, input.hangupConfirmed) catch () => undefined
+  }
+  return { confirmed: hangupRes.hangupConfirmed }
+}
+
+export interface StoreBlueboxBackendOptions {
+  readonly store: BlueboxStoreHandle
+  readonly voiceClient: VoiceClient
+  readonly relayHub: ChatRelayHub
+  readonly brain?: CallBrain
+  readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>
+  readonly oauthPersistPath?: string
+}
+
+export effect function makeStoreBlueboxBackend(
+  options: StoreBlueboxBackendOptions,
+): BlueboxMcpBackend.Shape!! {
+  const { store, voiceClient, relayHub } = options
+  const brain = options.brain ?? createScriptedBrain()
+  const voiceBridge = createVoiceClientBridge(voiceClient)
+  const transports: Readonly<Record<Call.CallMode, CallTransport>> = {
+    Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport({ voiceBridge }),
+    MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport({ voiceBridge }),
+    CartesiaCloud: options.transports?.CartesiaCloud ?? createCartesiaCloudTransport(),
+  }
+
+  return {
+    effect getVoiceHealth() {
+      const health = voiceClient.health() catch () => undefined
+      if (!health) {
+        return {
+          daemonStatus: "DaemonCold" as const,
+          ttsEngines: [] as readonly string[],
+          sttEngines: [] as readonly string[],
+        }
+      }
+      return {
+        daemonStatus: mapHealthStatus(health.status),
+        ttsEngines: health.engines.tts.filter((e) => e.ready || e.available).map((e) => e.id),
+        sttEngines: health.engines.stt.filter((e) => e.ready || e.available).map((e) => e.id),
+        warmupMs: health.warmupMs,
+      }
+    },
+    effect synthesize(input) {
+      const sampleRate = input.sampleRate as SampleRate
+      const res = voiceClient.synthesize({
+        text: input.text,
+        voiceId: input.voiceId,
+        ...(input.modelId ? { modelId: input.modelId } : {}),
+        container: input.format,
+        encoding: "pcm_s16le",
+        sampleRate,
+        speed: input.speed,
+      }) catch effect (err) => {
+        throw new McpToolError({
+          code: "BACKEND_ERROR",
+          message: `Voice synthesis failed: ${toErrorMessage(err)}`,
+        })
+      }
+      return {
+        audioBytes: res.audio,
+        mimeType: res.mimeType,
+        engine: res.engine,
+        sampleRate: res.sampleRate,
+        durationMs: computeAudioDurationMs(res.audio, input.format, res.sampleRate, res.latencyMs),
+      }
+    },
+    effect transcribe(input) {
+      const res = voiceClient.transcribe({
+        audio: input.audioBytes,
+        mimeType: input.mimeType,
+        ...(input.language ? { language: input.language } : {}),
+        ...(input.model ? { model: input.model } : {}),
+      }) catch effect (err) => {
+        throw new McpToolError({
+          code: "BACKEND_ERROR",
+          message: `Voice transcription failed: ${toErrorMessage(err)}`,
+        })
+      }
+      return {
+        text: res.text,
+        language: res.language,
+        durationMs: Math.round(res.duration * 1000),
+        engine: res.engine,
+        ...(res.words ? { words: res.words } : {}),
+      }
+    },
+    effect storeVoiceClip(input) {
+      const cloned = voiceClient.cloneVoice({
+        clip: input.audioBytes,
+        name: input.name,
+        ...(input.description ? { description: input.description } : {}),
+        language: input.language,
+        access: input.access === "VoicePublic" ? "public" : "private",
+        speakerConsent: true,
+      }) catch effect (err) => {
+        throw new McpToolError({
+          code: "BACKEND_ERROR",
+          message: `Failed to store voice clip: ${toErrorMessage(err)}`,
+        })
+      }
+      return { stored: true, voiceId: cloned.id, clipPath: `${store.dataDir}/voices/${cloned.id}` }
+    },
+    effect saveCallMetadata(meta) {
+      try upsertStoreCallRecord(store, meta.callId, {
+        objective: meta.objective,
+        fallbackTurnCount: meta.turns.length,
+      })
+      const existingTurns = store.listCallTurns(meta.callId) catch () => []
+      for (let i = existingTurns.length; i < meta.turns.length; i++) {
+        const turn = meta.turns[i]
+        if (turn) {
+          store.recordCallTurn({
+            callId: meta.callId,
+            speaker: turn.speaker,
+            text: turn.text,
+          }) catch () => undefined
+        }
+      }
+    },
+    effect getCallMetadata(callId) {
+      const record = store.getCallRecord(callId) catch () => undefined
+      if (!record) return undefined
+      const turns = store.listCallTurns(callId) catch () => []
+      return {
+        callId: record.callId,
+        objective: record.objective,
+        turns: turns.map((t) => ({
+          speaker: t.speaker,
+          text: t.text,
+          timestamp: new Date(t.createdAt).toISOString(),
+        })),
+        createdAt: new Date(record.createdAt).toISOString(),
+        updatedAt: new Date(record.updatedAt).toISOString(),
+      }
+    },
+    effect listCallMetadata() {
+      const records = store.listCalls(200) catch () => []
+      const out: Record<string, CallMetaRecord> = {}
+      for (const record of records) {
+        const turns = store.listCallTurns(record.callId) catch () => []
+        out[record.callId] = {
+          callId: record.callId,
+          objective: record.objective,
+          turns: turns.map((t) => ({
+            speaker: t.speaker,
+            text: t.text,
+            timestamp: new Date(t.createdAt).toISOString(),
+          })),
+          createdAt: new Date(record.createdAt).toISOString(),
+          updatedAt: new Date(record.updatedAt).toISOString(),
+        }
+      }
+      return out
+    },
+    effect runRehearsal(input) {
+      const now = new Date().toISOString()
+      const turns: CallTranscriptTurn[] = [
+        {
+          speaker: "TurnSystem",
+          text: `Rehearsal started for ${input.destination}: ${input.objective}`,
+          timestamp: now,
+        },
+      ]
+      const prompts = input.callerTurns.length > 0
+        ? input.callerTurns.slice(0, input.maxTurns)
+        : ["Hello, how can I help you today?"]
+      for (const heard of prompts) {
+        turns.push({ speaker: "TurnCaller", text: heard, timestamp: now })
+        const reply = brain.reply({
+          callId: input.callId,
+          objective: input.objective,
+          history: turns.map((t) => ({ speaker: t.speaker, text: t.text })),
+          heard,
+        }) catch () => `Hello, this is a local Bluebox assistant calling about: ${input.objective.slice(0, 180)}`
+        turns.push({ speaker: "TurnAgent", text: reply, timestamp: now })
+      }
+      return {
+        turns,
+        summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
+      }
+    },
+    effect dialPreparedCall(input) {
+      return try dialViaStoreTransport(store, transports, input)
+    },
+    effect hangupCallTransport(input) {
+      return try hangupViaStoreTransport(store, relayHub, transports, input)
+    },
+    effect enqueueRelayCallerTurn(callId, heard) {
+      fork.detached Effect.ignore(relayHub.submitCallerTurn({ callId, heard }))
+      const pending = try relayHub.pollPendingTurn({ callId, waitMs: 50 })
+      if (pending) {
+        return {
+          turnId: pending.turnId,
+          callId: pending.callId,
+          heard: pending.heard,
+          createdAt: new Date(pending.createdAt).toISOString(),
+        }
+      }
+      return {
+        turnId: `relay-${String(Date.now())}`,
+        callId,
+        heard,
+        createdAt: new Date().toISOString(),
+      }
+    },
+    effect pollRelayTurn(input) {
+      const pending = try relayHub.pollPendingTurn({
+        ...(input.callId ? { callId: input.callId } : {}),
+        waitMs: input.timeoutMs,
+      })
+      if (!pending) return undefined
+      const out: PendingRelayTurn = {
+        turnId: pending.turnId,
+        callId: pending.callId,
+        heard: pending.heard,
+        createdAt: new Date(pending.createdAt).toISOString(),
+      }
+      return out
+    },
+    effect replyRelayTurn(input) {
+      const ack = relayHub.submitAgentReply({
+        ...(input.turnId ? { turnId: input.turnId } : {}),
+        callId: input.callId,
+        reply: input.text,
+      }) catch () => undefined
+      if (!ack) {
+        return { delivered: false }
+      }
+      return { delivered: true, turnId: ack.turnId }
+    },
+  }
+}
+
+export function makeBlueboxRuntimeMcpLayer(options: StoreBlueboxBackendOptions) {
+  const oauthPath = options.oauthPersistPath ?? `${options.store.dataDir}/oauth-state.json`
+  return Layer.mergeAll(
+    Layer.succeed(Voice.Machine, options.store.voiceMachine),
+    Layer.succeed(Policy.Machine, options.store.policyMachine),
+    Layer.succeed(Call.Machine, options.store.callMachine),
+    Layer.succeed(Pairing.Machine, options.store.pairingMachine),
+    Layer.effect(BlueboxMcpBackend, makeStoreBlueboxBackend(options)),
+    oauthServerStoreLayer(oauthPath),
+  )
+}

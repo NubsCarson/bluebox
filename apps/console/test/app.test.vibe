@@ -1,0 +1,238 @@
+// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
+import { assert, it } from "@effect/vitest"
+import { CARTESIA_API_KEY_SECRET_ID, DEFAULT_LOCAL_VOICES, Pairing, Policy, Voice, containsSecretText } from "@bluebox/core"
+import {
+  addAllowlistDestination,
+  approveAgentPairing,
+  approveAndDialCall,
+  clearEmergencyKillSwitch,
+  cloneLocalVoice,
+  collectAgentPairing,
+  completeCallSession,
+  denyCallRecordingConsent,
+  dispatchConsoleAction,
+  engageEmergencyKillSwitch,
+  grantCallRecordingConsent,
+  makeConsoleLayer,
+  persistCallRecording,
+  prepareCallSession,
+  readSnapshot,
+  removeAllowlistDestination,
+  retireLocalVoice,
+  revokeCapabilityToken,
+  startAgentPairing,
+  submitCallerTurn,
+  submitRelayReply,
+  switchSafetyPosture,
+  updateRequireDisclosure,
+  updateVoiceDaemonStatus,
+} from "../src/runtime.vibe"
+
+it.effect(
+  'starts cleanly in LocalSafe with built-in voices and enforces allowlist, posture, disclosure, and kill switch (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")',
+  effect () => {
+    provide makeConsoleLayer() {
+      const start = try readSnapshot()
+      try Effect.try(() => {
+        assert.strictEqual(start.mode, "disconnected")
+        assert.strictEqual(start.policy.posture, "LocalSafe")
+        assert.strictEqual(start.policy.killSwitch, false)
+        assert.strictEqual(start.policy.requireDisclosure, true)
+        assert.strictEqual(start.policy.allowlist.length, 0)
+        assert.strictEqual(start.call.calls.length, 0)
+        assert.strictEqual(start.pairing.sessions.length, 0)
+        assert.strictEqual(start.voice.voices.length, DEFAULT_LOCAL_VOICES.length)
+      })
+
+      const invalid = try addAllowlistDestination("not-a-number")
+      try Effect.try(() => assert.strictEqual(invalid.policy.allowlist.length, 0))
+
+      const added = try addAllowlistDestination("(415) 555-0199")
+      try Effect.try(() => assert.deepStrictEqual(added.policy.allowlist, ["+14155550199"]))
+
+      const supervised = try switchSafetyPosture("Supervised")
+      try Effect.try(() => assert.strictEqual(supervised.policy.posture, "Supervised"))
+
+      const noDisclosure = try updateRequireDisclosure(false)
+      try Effect.try(() => assert.strictEqual(noDisclosure.policy.requireDisclosure, false))
+      const withDisclosure = try updateRequireDisclosure(true)
+      try Effect.try(() => assert.strictEqual(withDisclosure.policy.requireDisclosure, true))
+
+      const preparedMac = try prepareCallSession({
+        destination: "+14155550199",
+        voiceId: "af_heart",
+        mode: "MacContinuity",
+        recordRequested: true,
+      })
+      const macId = preparedMac.call.calls[0]?.callId ?? ""
+      const dialedMac = try approveAndDialCall(macId)
+      try Effect.try(() => {
+        assert.strictEqual(dialedMac.call.audioLeaseOwner, macId)
+        assert.strictEqual(dialedMac.call.calls[0]?.status, "CallLive")
+        assert.strictEqual(dialedMac.policy.auditLog.length, 1)
+        assert.strictEqual(dialedMac.policy.auditLog[0]?.permitted, true)
+      })
+
+      const killed = try engageEmergencyKillSwitch()
+      try Effect.try(() => {
+        assert.strictEqual(killed.policy.killSwitch, true)
+        assert.strictEqual(killed.call.audioLeaseOwner, "")
+        assert.strictEqual(killed.call.calls[0]?.status, "CallKilled")
+      })
+
+      const preparedBlocked = try prepareCallSession({
+        destination: "+14155550199",
+        voiceId: "af_heart",
+        mode: "MacContinuity",
+        recordRequested: false,
+      })
+      const blockedId = preparedBlocked.call.calls[1]?.callId ?? ""
+      const attemptBlocked = try approveAndDialCall(blockedId)
+      try Effect.try(() => {
+        assert.strictEqual(attemptBlocked.call.calls[1]?.status, "CallPrepared")
+        assert.strictEqual(attemptBlocked.policy.auditLog.length, 2)
+        assert.strictEqual(attemptBlocked.policy.auditLog[1]?.permitted, false)
+      })
+
+      const cleared = try clearEmergencyKillSwitch()
+      try Effect.try(() => assert.strictEqual(cleared.policy.killSwitch, false))
+
+      const removed = try removeAllowlistDestination("+14155550199")
+      try Effect.try(() => assert.strictEqual(removed.policy.allowlist.length, 0))
+
+      const policyMachine = try Policy.Machine
+      try policyMachine.send({ type: "storeSecret", secretId: CARTESIA_API_KEY_SECRET_ID, apiKey: "sk_car_secret_value_123456" })
+      const safeSnap = try readSnapshot()
+      try Effect.try(() => {
+        assert.deepStrictEqual(safeSnap.policy.configuredSecretIds, [CARTESIA_API_KEY_SECRET_ID])
+        assert.strictEqual(safeSnap.metadata.engines.find((e) => e.id === "cartesia")?.ready, true)
+        assert.strictEqual(safeSnap.policy.keyring.keys.length, 0)
+        assert.strictEqual(JSON.stringify(safeSnap).includes("sk_car_secret_value_123456"), false)
+      })
+    }
+  },
+)
+
+it.effect(
+  'runs rehearsal and MacContinuity calls with exclusive CoreAudio lease, recording consent, and scrubbed chat-relay (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")',
+  effect () => {
+    provide makeConsoleLayer() {
+      const prepared = try prepareCallSession({
+        destination: "",
+        voiceId: "am_puck",
+        mode: "Rehearsal",
+        recordRequested: true,
+      })
+      const callId = prepared.call.calls[0]?.callId ?? ""
+      const live = try approveAndDialCall(callId)
+      try Effect.try(() => {
+        assert.strictEqual(live.call.calls[0]?.status, "CallLive")
+        assert.strictEqual(live.call.calls[0]?.audioRouteLeased, false)
+        assert.strictEqual(live.call.audioLeaseOwner, "")
+        assert.strictEqual(live.call.calls[0]?.recordingConsent, "ConsentPending")
+      })
+
+      const withCaller = try submitCallerTurn(callId, "Can we book a table at 7pm?")
+      try Effect.try(() => assert.ok(withCaller.metadata.awaitingReplyCallIds.includes(callId)))
+
+      const withReply = try submitRelayReply(callId, "Yes, confirming 7pm using key sk_car_1234567890abcdef")
+      const turns = withReply.metadata.transcripts[callId] ?? []
+      const lastTurn = turns[turns.length - 1]
+      try Effect.try(() => {
+        assert.strictEqual(withReply.metadata.awaitingReplyCallIds.includes(callId), false)
+        assert.strictEqual(containsSecretText(lastTurn?.text ?? ""), false)
+        assert.ok((lastTurn?.text ?? "").includes("[REDACTED:CARTESIA_KEY]"))
+      })
+
+      const consented = try grantCallRecordingConsent(callId)
+      const saved = try persistCallRecording(callId)
+      const completed = try completeCallSession(callId)
+      try Effect.try(() => {
+        assert.strictEqual(consented.call.calls[0]?.recordingConsent, "ConsentGranted")
+        assert.strictEqual(saved.call.calls[0]?.recordingSaved, true)
+        assert.strictEqual(completed.call.calls[0]?.status, "CallCompleted")
+      })
+
+      const second = try prepareCallSession({
+        destination: "+14155550101",
+        voiceId: "af_heart",
+        mode: "Rehearsal",
+        recordRequested: true,
+      })
+      const secondId = second.call.calls[1]?.callId ?? ""
+      const denied = try denyCallRecordingConsent(secondId)
+      try Effect.try(() => assert.strictEqual(denied.call.calls[1]?.recordingConsent, "ConsentDenied"))
+    }
+  },
+)
+
+it.effect(
+  'enforces consent-gated voice cloning, daemon readiness, and human-only agent pairing with sealed tokens (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems")',
+  effect () => {
+    provide makeConsoleLayer() {
+      const warmed = try updateVoiceDaemonStatus("DaemonReady")
+      try Effect.try(() => {
+        assert.strictEqual(warmed.voice.daemonStatus, "DaemonReady")
+        assert.strictEqual(Voice.daemonCanSynthesize(warmed.voice.daemonStatus), true)
+        assert.strictEqual(warmed.metadata.engines.find((e) => e.id === "paradee")?.ready, true)
+      })
+
+      const unconsented = try cloneLocalVoice({
+        name: "Blocked Voice",
+        engine: "EngineQwenClone",
+        language: "en-US",
+        access: "VoicePrivate",
+        speakerConsent: false,
+      })
+      try Effect.try(() => assert.strictEqual(unconsented.voice.voices.length, DEFAULT_LOCAL_VOICES.length))
+
+      const cloned = try cloneLocalVoice({
+        name: "Studio Host",
+        engine: "EngineQwenClone",
+        language: "en-US",
+        access: "VoicePrivate",
+        speakerConsent: true,
+      })
+      const clonedRecord = cloned.voice.voices.find((v) => v.cloned)
+      try Effect.try(() => {
+        assert.ok(clonedRecord !== undefined)
+        assert.strictEqual(clonedRecord?.consentRecorded, true)
+      })
+
+      const retired = try retireLocalVoice(clonedRecord?.voiceId ?? "")
+      try Effect.try(() =>
+        assert.strictEqual(retired.voice.voices.find((v) => v.voiceId === clonedRecord?.voiceId)?.active, false),
+      )
+
+      const started = try startAgentPairing("mcp-local-client")
+      const sessionId = started.pairing.sessions[0]?.sessionId ?? ""
+      const pairingMachine = try Pairing.Machine
+      const selfApproveAllowed = Pairing.enabled(try pairingMachine.get(), {
+        type: "approvePairing",
+        sessionId,
+        humanConfirmed: false,
+      })
+      try Effect.try(() => assert.strictEqual(selfApproveAllowed, false))
+
+      const approved = try approveAgentPairing(sessionId)
+      const collected = try collectAgentPairing(sessionId)
+      const tokenId = collected.pairing.tokens[0]?.tokenId ?? ""
+      try Effect.try(() => {
+        assert.strictEqual(approved.pairing.sessions[0]?.status, "PairApproved")
+        assert.strictEqual(collected.pairing.sessions[0]?.status, "PairCollected")
+        assert.strictEqual(collected.pairing.tokens[0]?.status, "TokenActive")
+        assert.strictEqual(collected.pairing.vault.tokens.length, 0)
+        assert.strictEqual(JSON.stringify(collected).includes("bbx_"), false)
+      })
+
+      const revoked = try revokeCapabilityToken(tokenId)
+      try Effect.try(() => assert.strictEqual(revoked.pairing.tokens[0]?.status, "TokenRevoked"))
+
+      const dispatched = try dispatchConsoleAction({
+        action: "setPosture",
+        payload: { nextPosture: "LiveAutonomous" },
+      })
+      try Effect.try(() => assert.strictEqual(dispatched.policy.posture, "LiveAutonomous"))
+    }
+  },
+)

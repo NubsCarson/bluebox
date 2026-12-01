@@ -1,0 +1,216 @@
+import { Voice, scrubSecrets, toErrorMessage } from "@bluebox/core"
+import { createVoiceClient } from "./client.vibe"
+import {
+  type SpawnedProcess,
+  currentPlatform,
+  isExecutableFile,
+  joinPath,
+  nowMs,
+  pathExists,
+  probeCommandOnPath,
+  readEnv,
+  resolveDefaultDataDir,
+  resolveHomePath,
+  resolveNativeFile,
+  spawnDaemonProcess,
+} from "./platform.ts"
+import {
+  DEFAULT_VOICE_DAEMON_HOST,
+  DEFAULT_VOICE_DAEMON_PORT,
+  type VoiceDaemonHealth,
+  type VoiceDaemonSupervisor,
+  type VoiceDaemonSupervisorConfig,
+  type VoiceEnvironmentReport,
+  VoiceError,
+} from "./types.vibe"
+
+export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironmentReport {
+  const plat = currentPlatform()
+  const dataDir = resolveDefaultDataDir(dataDirOverride)
+  const localVenvPython = joinPath(dataDir, "venv", "bin", "python")
+  const homeVenvPython = resolveHomePath(".bluebox", "venv", "bin", "python")
+  const venvPython = isExecutableFile(localVenvPython)
+    ? localVenvPython
+    : isExecutableFile(homeVenvPython)
+      ? homeVenvPython
+      : localVenvPython
+  const daemonScript = resolveNativeFile("bluebox_voice_daemon.py")
+  const localTapBin = joinPath(dataDir, "bin", "bluebox-audio-tap")
+  const homeTapBin = resolveHomePath(".bluebox", "bin", "bluebox-audio-tap")
+  const audioTapBin = isExecutableFile(localTapBin)
+    ? localTapBin
+    : isExecutableFile(homeTapBin)
+      ? homeTapBin
+      : localTapBin
+  const localRouteBin = joinPath(dataDir, "bin", "bluebox-audio-route")
+  const homeRouteBin = resolveHomePath(".bluebox", "bin", "bluebox-audio-route")
+  const audioRouteBin = isExecutableFile(localRouteBin)
+    ? localRouteBin
+    : isExecutableFile(homeRouteBin)
+      ? homeRouteBin
+      : localRouteBin
+
+  const kokoroEnv = readEnv("BLUEBOX_KOKORO_DIR")
+  const kokoroDirs = [
+    ...(kokoroEnv ? [kokoroEnv] : []),
+    resolveHomePath(".cache", "kokoro-onnx"),
+    joinPath(dataDir, "models", "kokoro"),
+  ]
+  const kokoroCached = kokoroDirs.some(
+    (dir) =>
+      pathExists(joinPath(dir, "voices-v1.0.bin")) &&
+      (pathExists(joinPath(dir, "kokoro-v1.0.int8.onnx")) || pathExists(joinPath(dir, "kokoro-v1.0.onnx"))),
+  )
+
+  const hfHub = resolveHomePath(".cache", "huggingface", "hub")
+  const phonon2Cached = pathExists(joinPath(hfHub, "models--FermionResearch--Phonon-2"))
+  const fasterWhisperCached = pathExists(joinPath(hfHub, "models--Systran--faster-whisper-tiny.en"))
+  const fluidAudioBin = probeCommandOnPath("fluidaudiocli")
+
+  return {
+    platform: plat.os,
+    arch: plat.arch,
+    dataDir,
+    venvPython,
+    venvExists: isExecutableFile(venvPython),
+    daemonScript,
+    daemonScriptExists: pathExists(daemonScript),
+    audioTapBin,
+    audioTapExists: isExecutableFile(audioTapBin),
+    audioRouteBin,
+    audioRouteExists: isExecutableFile(audioRouteBin),
+    kokoroCached,
+    phonon2Cached,
+    fasterWhisperCached,
+    fluidAudioBin,
+  }
+}
+
+export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig = {}): VoiceDaemonSupervisor {
+  const host = config.host ?? DEFAULT_VOICE_DAEMON_HOST
+  const port = config.port ?? DEFAULT_VOICE_DAEMON_PORT
+  const dataDir = resolveDefaultDataDir(config.dataDir)
+  const baseUrl = `http://${host}:${port}`
+  const startupTimeoutMs = config.startupTimeoutMs ?? 30000
+  const client = createVoiceClient({
+    mode: "daemon",
+    baseUrl,
+    apiKey: config.apiKey,
+    timeoutMs: 2500,
+    machine: config.machine,
+  })
+
+  let proc: SpawnedProcess | undefined = undefined
+
+  function resolvePython(): string {
+    if (config.pythonPath && isExecutableFile(config.pythonPath)) {
+      return config.pythonPath
+    }
+    const envPy = readEnv("BLUEBOX_VOICE_PYTHON")
+    if (envPy && isExecutableFile(envPy)) {
+      return envPy
+    }
+    const venvPy = joinPath(dataDir, "venv", "bin", "python")
+    if (isExecutableFile(venvPy)) {
+      return venvPy
+    }
+    const homeVenvPy = resolveHomePath(".bluebox", "venv", "bin", "python")
+    if (isExecutableFile(homeVenvPy)) {
+      return homeVenvPy
+    }
+    return probeCommandOnPath("python3") ?? "python3"
+  }
+
+  effect function start(): { readonly pid: number; readonly baseUrl: string; readonly health: VoiceDaemonHealth }!VoiceError {
+    const existing = client.health() catch () => undefined
+    if (existing !== undefined && existing.ok) {
+      return { pid: proc?.pid ?? 0, baseUrl, health: existing }
+    }
+
+    const daemonScript = resolveNativeFile("bluebox_voice_daemon.py")
+    if (!pathExists(daemonScript)) {
+      throw new VoiceError({
+        reason: `Voice daemon script not found at ${daemonScript}`,
+        statusCode: 500,
+      })
+    }
+
+    const pythonBin = resolvePython()
+    const args = [daemonScript, "--host", host, "--port", String(port), "--data-dir", dataDir]
+    if (config.skipWarmup) {
+      args.push("--no-warmup")
+    }
+
+    const envOverrides: Record<string, string> = {}
+    if (config.apiKey) envOverrides.BLUEBOX_API_KEY = config.apiKey
+    if (config.testSynth) envOverrides.BLUEBOX_VOICE_TEST_SYNTH = "1"
+
+    const spawned = try Effect.try({
+      try: () => spawnDaemonProcess(pythonBin, args, envOverrides),
+      catch: (cause) =>
+        new VoiceError({
+          reason: `Failed to spawn voice daemon (${pythonBin}): ${scrubSecrets(toErrorMessage(cause)).text}`,
+          statusCode: 500,
+        }),
+    })
+    proc = spawned
+
+    const deadline = nowMs() + startupTimeoutMs
+    while (nowMs() < deadline) {
+      if (!spawned.isAlive()) {
+        const tail = spawned.recentLogs().slice(-6).join(" | ")
+        throw new VoiceError({
+          reason: `Voice daemon exited prematurely (code=${spawned.exitCode()}): ${scrubSecrets(tail).text}`,
+          statusCode: 500,
+        })
+      }
+      const probe = client.health() catch () => undefined
+      if (probe !== undefined && (probe.status === "warming" || probe.status === "ready")) {
+        return { pid: spawned.pid, baseUrl, health: probe }
+      }
+      try sleep("150 millis")
+    }
+
+    spawned.signal("SIGTERM")
+    throw new VoiceError({
+      reason: `Voice daemon failed to become healthy within ${startupTimeoutMs}ms`,
+      statusCode: 504,
+    })
+  }
+
+  effect function stop(): void!VoiceError {
+    const active = proc
+    if (active === undefined) {
+      return
+    }
+    proc = undefined
+    if (active.isAlive()) {
+      active.signal("SIGTERM")
+      const deadline = nowMs() + 3000
+      while (active.isAlive() && nowMs() < deadline) {
+        try sleep("100 millis")
+      }
+      if (active.isAlive()) {
+        active.signal("SIGKILL")
+      }
+    }
+    if (config.machine !== undefined) {
+      const current = try config.machine.get()
+      if (Voice.canSetDaemonStatus(current, "DaemonCold")) {
+        config.machine.send({ type: "setDaemonStatus", nextStatus: "DaemonCold" }) catch () => current
+      }
+    }
+  }
+
+  return {
+    baseUrl,
+    start,
+    stop,
+    status: () => ({
+      running: proc?.isAlive() === true,
+      pid: proc?.isAlive() === true ? proc.pid : null,
+      baseUrl,
+      recentLogs: proc?.recentLogs() ?? [],
+    }),
+  }
+}

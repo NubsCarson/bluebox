@@ -1,11 +1,840 @@
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
 import { assert, describe, it } from "@effect/vitest"
-import { describePhoneSubsystem } from "../src/index.vibe"
+import { CARTESIA_API_KEY_SECRET_ID, containsSecretText, sha256Hex } from "@bluebox/core"
+import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16 } from "@bluebox/voice"
+import {
+  CARTESIA_FROM_NUMBER_SECRET_ID,
+  LATEST_SCHEMA_VERSION,
+  type MacCommandRunner,
+  StorageError,
+  appendSilenceTailWav,
+  createCallOrchestrator,
+  createCartesiaCloudTransport,
+  createChatRelayBrain,
+  createChatRelayHub,
+  createDeterministicVoiceBridge,
+  createElizaRuntimeBrain,
+  createMacContinuityTransport,
+  createOpenAiBrain,
+  createRehearsalTransport,
+  createScriptedBrain,
+  createVoiceClientBridge,
+  openBlueboxStore,
+  resolveDataDir,
+  segmentVoicedFrames,
+  spawnAudioTapProcess,
+} from "../src/index.vibe"
 
-describe("@bluebox/phone scaffold", () => {
-  it("describes the phone subsystem", () => {
-    const descriptor = describePhoneSubsystem()
-    assert.strictEqual(descriptor.subsystem, "phone")
-    assert.strictEqual(descriptor.defaultTransport, "local-loopback")
-    assert.strictEqual(descriptor.voiceEngine, "kokoro-local")
+module node {
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+
+  /** @throws {Error} */
+  export function makeTempDir(prefix: string): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  /** @throws {never} */
+  export function removeDir(dirPath: string): void {
+    try {
+      fs.rmSync(dirPath, { recursive: true, force: true })
+    } catch {
+      void 0
+    }
+  }
+
+  /** @throws {Error} */
+  export function fileMode(targetPath: string): number {
+    return fs.statSync(targetPath).mode & 0o777
+  }
+
+  /** @throws {never} */
+  export function fileExists(targetPath: string): boolean {
+    return fs.existsSync(targetPath)
+  }
+
+  /** @throws {Error} */
+  export function corruptMachineRow(dbPath: string, name: string, badJson: string): void {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.prepare("UPDATE machine_states SET state_json = ? WHERE name = ?").run(badJson, name)
+    } finally {
+      db.close()
+    }
+  }
+
+  /** @throws {Error} */
+  export function readRawSecretCiphertext(dbPath: string, secretId: string): string {
+    const db = new DatabaseSync(dbPath)
+    try {
+      const row = db.prepare("SELECT ciphertext_b64 FROM secrets WHERE secret_id = ?").get(secretId) as
+        | { readonly ciphertext_b64: string }
+        | undefined
+      return row?.ciphertext_b64 ?? ""
+    } finally {
+      db.close()
+    }
+  }
+
+  /** @throws {never} */
+  export function nodeExecutable(): string {
+    return process.execPath
+  }
+
+  /** @throws {never} */
+  export function withBlueboxEnvDir(value: string | undefined, fn: () => string): string {
+    const prev = process.env["BLUEBOX_DATA_DIR"]
+    if (value === undefined) {
+      delete process.env["BLUEBOX_DATA_DIR"]
+    } else {
+      process.env["BLUEBOX_DATA_DIR"] = value
+    }
+    try {
+      return fn()
+    } finally {
+      if (prev === undefined) {
+        delete process.env["BLUEBOX_DATA_DIR"]
+      } else {
+        process.env["BLUEBOX_DATA_DIR"] = prev
+      }
+    }
+  }
+
+  /** @throws {never} */
+  export function findDeadPid(): number {
+    for (const candidate of [999999, 888888, 777777, 654321]) {
+      try {
+        process.kill(candidate, 0)
+      } catch (err) {
+        const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : ""
+        if (code === "ESRCH") {
+          return candidate
+        }
+      }
+    }
+    return 999999
+  }
+}
+
+import {
+  corruptMachineRow,
+  fileExists,
+  fileMode,
+  findDeadPid,
+  makeTempDir,
+  nodeExecutable,
+  readRawSecretCiphertext,
+  removeDir,
+  withBlueboxEnvDir,
+} from node
+
+effect function withTempDir<A, E>(fn: (dir: string) => A!E): A!(E | StorageError) {
+  const dir = try Effect.try({
+    try: () => makeTempDir("bluebox-phone-test-"),
+    catch: (cause) => new StorageError({ operation: "makeTempDir", detail: String(cause) }),
   })
+  return try ensuring(fn(dir), sync(() => removeDir(dir)))
+}
+
+describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  it.live(
+    'persists all 4 machines, encrypted secrets, and saved context across restart without leaking raw secrets (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")',
+    () =>
+      withTempDir(
+        effect (dir) => {
+          const rawApiKey = "sk_car_live_secret_value_99887766"
+          const rawPairToken = "bbx_pair_secret_token_44556677"
+
+          const store1 = try openBlueboxStore({ dataDir: dir, seedDefaultVoices: true })
+          try ensuring(
+            effect {
+              const version = try store1.getSchemaVersion()
+              const dbMode = try Effect.try(() => fileMode(store1.dbPath))
+              const keyMode = try Effect.try(() => fileMode(`${store1.stateDir}/master.key`))
+              try Effect.try(() => {
+                assert.strictEqual(version, LATEST_SCHEMA_VERSION)
+                assert.strictEqual(dbMode, 0o600)
+                assert.strictEqual(keyMode, 0o600)
+              })
+
+              try store1.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonReady" })
+              try store1.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+              try store1.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101" })
+              try store1.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", rawApiKey)
+              try store1.setSavedContext("callback_window", "Weekdays 09:00-17:00 UTC")
+
+              try store1.pairingMachine.send({
+                type: "startPairing",
+                sessionId: "pair-1",
+                userCode: "BLUE-771",
+                clientName: "mcp-agent",
+                expiresAt: 100,
+              })
+              try store1.pairingMachine.send({
+                type: "approvePairing",
+                sessionId: "pair-1",
+                humanConfirmed: true,
+              })
+              try store1.pairingMachine.send({
+                type: "collectPairing",
+                sessionId: "pair-1",
+                tokenId: "tok-1",
+                tokenHash: sha256Hex(rawPairToken),
+                secretToken: rawPairToken,
+                tokenExpiresAt: 200,
+              })
+
+              const decrypted = try store1.readSecret(CARTESIA_API_KEY_SECRET_ID)
+              const rawCipher = try Effect.try(() =>
+                readRawSecretCiphertext(store1.dbPath, CARTESIA_API_KEY_SECRET_ID),
+              )
+              const snapshot = try store1.getSnapshot()
+              const serializedSnapshot = JSON.stringify(snapshot)
+
+              try Effect.try(() => {
+                assert.strictEqual(decrypted, rawApiKey)
+                assert.strictEqual(rawCipher.includes(rawApiKey), false)
+                assert.strictEqual(serializedSnapshot.includes(rawApiKey), false)
+                assert.strictEqual(serializedSnapshot.includes(rawPairToken), false)
+                assert.strictEqual(containsSecretText(serializedSnapshot), false)
+                assert.deepStrictEqual(snapshot.policy.keyring.keys, [])
+                assert.deepStrictEqual(snapshot.pairing.vault.tokens, [])
+                assert.strictEqual(snapshot.secrets.length, 1)
+                assert.strictEqual(snapshot.secrets[0]?.secretId, CARTESIA_API_KEY_SECRET_ID)
+              })
+            },
+            store1.close(),
+          )
+
+          const store2 = try openBlueboxStore(dir)
+          try ensuring(
+            effect {
+              const snap = try store2.getSnapshot()
+              const ctx = try store2.getSavedContext("callback_window")
+              const secret = try store2.readSecret(CARTESIA_API_KEY_SECRET_ID)
+              try Effect.try(() => {
+                assert.strictEqual(snap.voice.daemonStatus, "DaemonReady")
+                assert.strictEqual(snap.voice.voices.length, 8)
+                assert.strictEqual(snap.policy.posture, "Supervised")
+                assert.deepStrictEqual(snap.policy.allowlist, ["+14155550101"])
+                assert.strictEqual(snap.pairing.tokens[0]?.status, "TokenActive")
+                assert.strictEqual(ctx?.value, "Weekdays 09:00-17:00 UTC")
+                assert.strictEqual(secret, rawApiKey)
+              })
+            },
+            store2.close(),
+          )
+
+          try Effect.try(() => corruptMachineRow(`${dir}/bluebox.db`, "policy", '{"bad":true}'))
+          const corruptExit = try exit(openBlueboxStore(dir))
+          try Effect.try(() => {
+            assert.strictEqual(Exit.isFailure(corruptExit), true)
+            assert.strictEqual(resolveDataDir("relative-box", "/tmp/work"), "/tmp/work/relative-box")
+            assert.strictEqual(
+              withBlueboxEnvDir("/tmp/from-env", () => resolveDataDir()),
+              "/tmp/from-env",
+            )
+          })
+        },
+      ),
+  )
+})
+
+describe('Audio route lease exclusivity, needsHangup guard, and stale-PID recovery (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  it.live("enforces O_EXCL lease lock, refuses release while needsHangup is set, and recovers ESRCH stale leases", () =>
+    withTempDir(
+      effect (dir) => {
+        const store = try openBlueboxStore(dir)
+        try ensuring(
+          effect {
+            const lease = try store.acquireAudioRouteLease({
+              callId: "call-live-1",
+              previousInput: "Built-in Microphone",
+              previousOutput: "MacBook Speakers",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "MacBook Speakers",
+            })
+            const leaseMode = try Effect.try(() => fileMode(store.audioLeasePath))
+            try Effect.try(() => {
+              assert.strictEqual(lease.callId, "call-live-1")
+              assert.strictEqual(leaseMode, 0o600)
+            })
+
+            const conflict =
+              store.acquireAudioRouteLease({
+                callId: "call-live-2",
+                previousInput: "Built-in Microphone",
+                previousOutput: "MacBook Speakers",
+                activeInput: "BlackHole 2ch",
+                activeOutput: "MacBook Speakers",
+              }) catch (err) => err._tag
+            try Effect.try(() => assert.strictEqual(conflict, "AudioLeaseConflictError"))
+
+            try store.markAudioLeaseNeedsHangup("call-live-1")
+            const earlyRelease =
+              store.releaseAudioRouteLease("call-live-1", false) catch (err) => err._tag
+            try Effect.try(() => assert.strictEqual(earlyRelease, "HangupRequiredError"))
+
+            const released = try store.releaseAudioRouteLease("call-live-1", true)
+            try Effect.try(() => {
+              assert.strictEqual(released?.callId, "call-live-1")
+              assert.strictEqual(fileExists(store.audioLeasePath), false)
+            })
+
+            const deadPid = findDeadPid()
+            try store.acquireAudioRouteLease({
+              callId: "call-crashed",
+              previousInput: "USB Mic",
+              previousOutput: "Studio Display",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "Studio Display",
+              pidOverride: deadPid,
+            })
+            const recovered = try store.recoverStaleAudioRouteLease()
+            try Effect.try(() => {
+              assert.strictEqual(recovered.recovered, true)
+              assert.strictEqual(recovered.staleLease?.callId, "call-crashed")
+              assert.strictEqual(recovered.restoreSafe, true)
+              assert.strictEqual(fileExists(store.audioLeasePath), false)
+            })
+
+            try store.acquireAudioRouteLease({
+              callId: "call-stale-2",
+              previousInput: "USB Mic",
+              previousOutput: "Studio Display",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "Studio Display",
+              pidOverride: deadPid,
+            })
+            const tookOver = try store.acquireAudioRouteLease({
+              callId: "call-fresh",
+              previousInput: "USB Mic",
+              previousOutput: "Studio Display",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "Studio Display",
+            })
+            try Effect.try(() => assert.strictEqual(tookOver.callId, "call-fresh"))
+          },
+          store.close(),
+        )
+      },
+    ),
+  )
+})
+
+describe('Rehearsal call orchestration, idempotency, and consent-gated recording (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+  it.live(
+    'runs LocalSafe rehearsals, deduplicates idempotency keys, and enforces recording consent before writing 0600 WAV (spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems")',
+    () =>
+      withTempDir(
+        effect (dir) => {
+          const store = try openBlueboxStore(dir)
+          try ensuring(
+            effect {
+            const voiceClient = createVoiceClient({ mode: "test", machine: store.voiceMachine })
+            try store.ensureDefaultVoices()
+            const clientBridge = createVoiceClientBridge(voiceClient)
+            const bridgeAudio = try clientBridge.synthesize({
+              text: "Bridge voice check",
+              voiceId: "af_heart",
+              sampleRate: 24000,
+              container: "wav",
+            })
+
+            const orchestrator = createCallOrchestrator({
+              store,
+              brain: createScriptedBrain({
+                replies: [
+                  "Hello, I am an automated assistant checking store hours. Never repeat sk_car_1234567890abcdef.",
+                  "Thank you, goodbye.",
+                ],
+              }),
+              transports: {
+                Rehearsal: createRehearsalTransport({ voiceBridge: clientBridge }),
+              },
+            })
+
+            try Effect.try(() => assert.strictEqual(bridgeAudio.byteLength > 44, true))
+
+              const rehearsed = try orchestrator.rehearseCall({
+                callId: "rehearsal-1",
+                idempotencyKey: "idem-rehearsal-1",
+                destination: "(415) 555-0199",
+                objective: "Confirm opening hours",
+                callerTurns: ["Hello, how can I help?", "We are open until 6pm."],
+                recordRequested: true,
+                recordingConsent: "grant",
+              })
+
+              const recMode = try Effect.try(() => fileMode(rehearsed.record.recordingPath))
+              const duplicatePrep = try orchestrator.prepareCall({
+                destination: "415-555-0199",
+                idempotencyKey: "idem-rehearsal-1",
+              })
+
+              try Effect.try(() => {
+                assert.strictEqual(rehearsed.session.status, "CallCompleted")
+                assert.strictEqual(rehearsed.session.audioRouteLeased, false)
+                assert.strictEqual(rehearsed.session.recordingSaved, true)
+                assert.strictEqual(rehearsed.synthesizedBytes > 0, true)
+                assert.strictEqual(rehearsed.turns.length, 5)
+                assert.strictEqual(rehearsed.turns[2]?.text.includes("sk_car_"), false)
+                assert.strictEqual(recMode, 0o600)
+                assert.strictEqual(duplicatePrep.deduplicated, true)
+                assert.strictEqual(duplicatePrep.session.callId, "rehearsal-1")
+              })
+
+              const unconsented = try orchestrator.prepareCall({
+                callId: "rehearsal-no-consent",
+                idempotencyKey: "idem-no-consent",
+                destination: "+14155550199",
+                mode: "Rehearsal",
+                recordRequested: true,
+              })
+              try orchestrator.dialCall({ callId: unconsented.session.callId })
+              const deniedSave =
+                orchestrator.persistRecording(
+                  unconsented.session.callId,
+                  new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+                ) catch (err) => err._tag
+              try orchestrator.denyRecordingConsent(unconsented.session.callId)
+              try orchestrator.hangupCall({ callId: unconsented.session.callId, complete: true })
+              const afterDeny = try store.getCallRecord(unconsented.session.callId)
+
+              try Effect.try(() => {
+                assert.strictEqual(deniedSave, "RecordingConsentError")
+                assert.strictEqual(afterDeny?.recordingConsent, "ConsentDenied")
+                assert.strictEqual(afterDeny?.recordingSaved, false)
+                assert.strictEqual(afterDeny?.recordingPath, "")
+              })
+            },
+            store.close(),
+          )
+        },
+      ),
+  )
+})
+
+describe('Policy safety postures, kill switch, MacContinuity, and CartesiaCloud transports (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+  it.live("blocks unpermitted live dials, enforces MacContinuity lease + emergencyKillAll, and dials CartesiaCloud with encrypted secrets", () =>
+    withTempDir(
+      effect (dir) => {
+        const store = try openBlueboxStore(dir)
+        try ensuring(
+          effect {
+            const macCommands: string[] = []
+            let tapStopped = false
+            const fakeMacRunner: MacCommandRunner = {
+              async execFile(file, args) {
+                macCommands.push(`${file} ${args.join(" ")}`.trim())
+                if (file.endsWith("bluebox-audio-route") && args.length === 0) {
+                  return { stdout: '["Built-in Microphone","MacBook Speakers"]\n', stderr: "" }
+                }
+                return { stdout: "", stderr: "" }
+              },
+              async spawnTap(file, args) {
+                macCommands.push(`spawn:${file} ${args.join(" ")}`)
+                return {
+                  stop() {
+                    tapStopped = true
+                  },
+                }
+              },
+              fileExists: () => true,
+            }
+
+            const cloudRequests: { readonly url: string; readonly method: string; readonly apiKey: string }[] = []
+            const cloudTransport = createCartesiaCloudTransport({
+              baseUrl: "https://cloud.example.test",
+              fetchImpl: async (url, init) => {
+                cloudRequests.push({
+                  url,
+                  method: init.method,
+                  apiKey: init.headers["x-api-key"] ?? "",
+                })
+                const body =
+                  init.method === "POST" && url.endsWith("/calls")
+                    ? JSON.stringify({ id: "car_call_77", status: "dialing" })
+                    : JSON.stringify({ id: "car_call_77", status: "in_progress" })
+                const bytes = new TextEncoder().encode(body)
+                return {
+                  ok: true,
+                  status: 200,
+                  arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+                  text: async () => body,
+                }
+              },
+            })
+
+            const macLinuxOrchestrator = createCallOrchestrator({
+              store,
+              transports: {
+                MacContinuity: createMacContinuityTransport({
+                  platformOverride: "linux",
+                  runner: fakeMacRunner,
+                }),
+              },
+            })
+
+            const prepMac = try macLinuxOrchestrator.prepareCall({
+              callId: "mac-blocked",
+              idempotencyKey: "idem-mac-blocked",
+              destination: "+14155550101",
+              mode: "MacContinuity",
+            })
+            const blockedLocalSafe =
+              macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId, humanConfirmed: true }) catch (err) =>
+                err._tag
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+            const blockedNoAllowlist =
+              macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId, humanConfirmed: true }) catch (err) =>
+                err._tag
+            try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101" })
+            const blockedNoHuman =
+              macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId, humanConfirmed: false }) catch (err) =>
+                err._tag
+            const linuxUnsupported =
+              macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId, humanConfirmed: true }) catch (err) =>
+                err._tag
+
+            try Effect.try(() => {
+              assert.strictEqual(blockedLocalSafe, "PolicyDeniedError")
+              assert.strictEqual(blockedNoAllowlist, "PolicyDeniedError")
+              assert.strictEqual(blockedNoHuman, "PolicyDeniedError")
+              assert.strictEqual(linuxUnsupported, "UnsupportedPlatformError")
+            })
+
+            const macOrchestrator = createCallOrchestrator({
+              store,
+              transports: {
+                MacContinuity: createMacContinuityTransport({
+                  binDir: "/opt/bluebox/bin",
+                  platformOverride: "darwin",
+                  runner: fakeMacRunner,
+                  voiceBridge: createDeterministicVoiceBridge(),
+                }),
+                CartesiaCloud: cloudTransport,
+              },
+            })
+
+            const livePrep = try macOrchestrator.prepareCall({
+              callId: "mac-live-1",
+              idempotencyKey: "idem-mac-live-1",
+              destination: "+14155550101",
+              mode: "MacContinuity",
+              recordRequested: true,
+            })
+            const dialed = try macOrchestrator.dialCall({
+              callId: livePrep.session.callId,
+              humanConfirmed: true,
+            })
+            const unconfirmedHangup =
+              macOrchestrator.hangupCall({ callId: livePrep.session.callId, hangupConfirmed: false }) catch (err) =>
+                err._tag
+            const killed = try macOrchestrator.emergencyKillAll("operator-panic")
+
+            const afterKillPrep = try macOrchestrator.prepareCall({
+              callId: "cloud-blocked-after-kill",
+              idempotencyKey: "idem-cloud-after-kill",
+              destination: "+14155550101",
+              mode: "CartesiaCloud",
+            })
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" })
+            const blockedByKillSwitch =
+              macOrchestrator.dialCall({ callId: afterKillPrep.session.callId, humanConfirmed: true }) catch (err) =>
+                err._tag
+
+            try store.policyMachine.send({ type: "clearKillSwitch" })
+            try store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Key", "sk_car_test_cloud_secret_001")
+            try store.storeSecret(CARTESIA_FROM_NUMBER_SECRET_ID, "From Number", "num_bluebox_01")
+            const cloudDial = try macOrchestrator.dialCall({ callId: afterKillPrep.session.callId })
+            const cloudStatus = try cloudTransport.pollRemoteStatus(store, cloudDial.dialResult.remoteCallId)
+            const cloudDone = try macOrchestrator.hangupCall({
+              callId: afterKillPrep.session.callId,
+              complete: true,
+            })
+
+            try Effect.try(() => {
+              assert.strictEqual(dialed.dialResult.telUri, "tel:+14155550101")
+              assert.strictEqual(unconfirmedHangup, "HangupRequiredError")
+              assert.strictEqual(killed.killSwitchEngaged, true)
+              assert.deepStrictEqual(killed.killedCallIds, ["mac-live-1"])
+              assert.strictEqual(killed.releasedLease, true)
+              assert.strictEqual(tapStopped, true)
+              assert.strictEqual(
+                macCommands.some((cmd) => cmd.includes("BlackHole 2ch")),
+                true,
+              )
+              assert.strictEqual(
+                macCommands.some((cmd) => cmd === "open tel:+14155550101"),
+                true,
+              )
+              assert.strictEqual(
+                macCommands.some((cmd) => cmd.includes("Built-in Microphone MacBook Speakers")),
+                true,
+              )
+              assert.strictEqual(blockedByKillSwitch, "PolicyDeniedError")
+              assert.strictEqual(cloudDial.dialResult.remoteCallId, "car_call_77")
+              assert.strictEqual(cloudStatus.status, "in_progress")
+              assert.strictEqual(cloudDone.session.status, "CallCompleted")
+              assert.strictEqual(cloudRequests.length, 3)
+              assert.strictEqual(cloudRequests[0]?.apiKey, "sk_car_test_cloud_secret_001")
+            })
+          },
+          store.close(),
+        )
+      },
+    ),
+  )
+})
+
+describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/DTMF (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+  it.live("handles timing-safe HTTP auth, caller barge-in interruption, and scrubbed replies across all brain adapters", () =>
+    effect {
+      const hub = try createChatRelayHub({ defaultTimeoutMs: 5000 })
+      try Effect.try(() => {
+        assert.strictEqual(hub.callerKey.length, 64)
+        assert.strictEqual(hub.chatKey.length, 64)
+        assert.notStrictEqual(hub.callerKey, hub.chatKey)
+      })
+
+      const wrongCallerKey = try hub.handleHttpRequest({
+        method: "POST",
+        path: "/api/relay/caller",
+        headers: { authorization: `Bearer ${hub.chatKey}` },
+        body: { callId: "call-relay", heard: "Hello?" },
+      })
+      const wrongChatKey = try hub.handleHttpRequest({
+        method: "GET",
+        path: "/api/relay/next",
+        headers: { authorization: `Bearer ${hub.callerKey}` },
+      })
+      try Effect.try(() => {
+        assert.strictEqual(wrongCallerKey.status, 401)
+        assert.strictEqual(wrongChatKey.status, 401)
+      })
+
+      const firstTurnFiber = fork hub.handleHttpRequest({
+        method: "POST",
+        path: "/api/relay/caller",
+        headers: { authorization: `Bearer ${hub.callerKey}` },
+        body: { callId: "call-relay", heard: "First utterance", objective: "Schedule callback" },
+      })
+      try sleep(Duration.millis(20))
+
+      const secondTurnFiber = fork hub.handleHttpRequest({
+        method: "POST",
+        path: "/api/relay/caller",
+        headers: { authorization: `Bearer ${hub.callerKey}` },
+        body: { callId: "call-relay", heard: "Actually make it Tuesday", objective: "Schedule callback" },
+      })
+      try sleep(Duration.millis(20))
+
+      const firstResp = join firstTurnFiber
+      const nextResp = try hub.handleHttpRequest({
+        method: "GET",
+        path: "/api/relay/next",
+        headers: { authorization: `Bearer ${hub.chatKey}` },
+        query: { callId: "call-relay" },
+      })
+      const pendingTurn = (nextResp.body as { readonly pending: { readonly turnId: string; readonly heard: string } | null })
+        .pending
+
+      const replyResp = try hub.handleHttpRequest({
+        method: "POST",
+        path: "/api/relay/reply",
+        headers: { authorization: `Bearer ${hub.chatKey}` },
+        body: {
+          turnId: pendingTurn?.turnId,
+          reply: "Tuesday works great! Do not leak sk_car_9999888877776666.",
+        },
+      })
+      const secondResp = join secondTurnFiber
+
+      const relayBrain = createChatRelayBrain(hub, { timeoutMs: 2000 })
+      const brainFiber = fork relayBrain.reply({
+        callId: "call-brain-relay",
+        objective: "Confirm delivery",
+        history: [],
+        heard: "Are you ready?",
+      })
+      try sleep(Duration.millis(20))
+      const waited = try hub.pollPendingTurn({ callId: "call-brain-relay", waitMs: 500 })
+      try hub.submitAgentReply({ turnId: waited?.turnId, reply: "Yes, ready now." })
+      const relayBrainReply = join brainFiber
+
+      const openAiBrain = createOpenAiBrain({
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "local-qwen",
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              choices: [{ message: { content: "Confirmed for 3pm with api_key=hidden_secret_1234." } }],
+            }),
+        }),
+      })
+      const openAiReply = try openAiBrain.reply({
+        callId: "call-llm",
+        objective: "Book slot",
+        history: [],
+        heard: "Does 3pm work?",
+      })
+
+      const elizaBrain = createElizaRuntimeBrain({
+        runtime: {
+          useModel: async (_type, params) => `Received: ${params.prompt.split("\n").length} lines.`,
+        },
+      })
+      const elizaReply = try elizaBrain.reply({
+        callId: "call-eliza",
+        objective: "Verify appointment",
+        history: [{ speaker: "TurnAgent", text: "Hello!" }],
+        heard: "What time?",
+      })
+
+      const silent = new Int16Array(480)
+      const voiced = new Int16Array(480).fill(5000)
+      const segments = segmentVoicedFrames([silent, silent, voiced, voiced, silent, silent, silent], {
+        voicedThreshold: 0.005,
+        preRollFrames: 1,
+        silenceHoldFrames: 2,
+      })
+      const dtmf = generateDtmfPcm16("15#", { sampleRate: 48000 })
+
+      try Effect.try(() => {
+        assert.strictEqual((firstResp.body as { readonly status: string }).status, "interrupted")
+        assert.strictEqual(pendingTurn?.heard, "Actually make it Tuesday")
+        assert.strictEqual(replyResp.status, 200)
+        assert.strictEqual((secondResp.body as { readonly status: string }).status, "replied")
+        assert.strictEqual((secondResp.body as { readonly reply: string }).reply.includes("sk_car_"), false)
+        assert.strictEqual(relayBrainReply, "Yes, ready now.")
+        assert.strictEqual(openAiReply.includes("hidden_secret_1234"), false)
+        assert.strictEqual(elizaReply.startsWith("Received:"), true)
+        assert.strictEqual(segments.length, 1)
+        assert.strictEqual(computePcm16Rms(dtmf) > 0.05, true)
+      })
+    },
+  )
+})
+
+function buildWavWithJunkChunk(samples: Int16Array, sampleRate: number): Uint8Array {
+  const baseWav = encodePcm16ToWav(samples, sampleRate, 1)
+  const junkChunk = new Uint8Array(20)
+  junkChunk.set([0x4a, 0x55, 0x4e, 0x4b], 0)
+  new DataView(junkChunk.buffer).setUint32(4, 12, true)
+  const out = new Uint8Array(baseWav.byteLength + junkChunk.byteLength)
+  out.set(baseWav.subarray(0, 36), 0)
+  out.set(junkChunk, 36)
+  out.set(baseWav.subarray(36), 56)
+  new DataView(out.buffer).setUint32(4, out.byteLength - 8, true)
+  return out
+}
+
+describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Policy.canStoreSecret guard, and chunk-safe WAV padding (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  it.live("validates spawnTap before open tel:, drains high-volume tap pipes without blocking, rejects blank secrets before SQLite write, and pads JUNK-chunk WAVs cleanly", () =>
+    withTempDir(
+      effect (dir) => {
+        const store = try openBlueboxStore(dir)
+        try ensuring(
+          effect {
+            const rejectedSecret =
+              store.storeSecret("   ", "Invalid Empty ID", "sk_car_must_never_write_0001") catch (err) => err._tag
+            const secretMetaAfterReject = try store.listSecretMetadata()
+
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+            try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199" })
+
+            const tapFailCommands: string[] = []
+            const failingTapOrchestrator = createCallOrchestrator({
+              store,
+              transports: {
+                MacContinuity: createMacContinuityTransport({
+                  binDir: "/opt/bluebox/bin",
+                  platformOverride: "darwin",
+                  runner: {
+                    async execFile(file, args) {
+                      tapFailCommands.push(`${file} ${args.join(" ")}`.trim())
+                      if (file.endsWith("bluebox-audio-route") && args.length === 0) {
+                        return { stdout: '["Built-in Microphone","MacBook Speakers"]\n', stderr: "" }
+                      }
+                      return { stdout: "", stderr: "" }
+                    },
+                    async spawnTap() {
+                      throw new Error("tap binary unavailable")
+                    },
+                    fileExists: () => true,
+                  },
+                }),
+              },
+            })
+
+            const prep = try failingTapOrchestrator.prepareCall({
+              callId: "mac-tap-fail",
+              idempotencyKey: "idem-mac-tap-fail",
+              destination: "+14155550199",
+              mode: "MacContinuity",
+            })
+            const dialErr =
+              failingTapOrchestrator.dialCall({ callId: prep.session.callId, humanConfirmed: true }) catch (err) =>
+                err._tag
+            const leaseAfterTapFail = try store.readAudioRouteLease()
+            const recordAfterTapFail = try store.getCallRecord(prep.session.callId)
+
+            let receivedBytes = 0
+            const tapWithCallback = try tryPromise(() =>
+              spawnAudioTapProcess(
+                nodeExecutable(),
+                ["-e", "process.stdout.write(Buffer.alloc(262144, 65)); process.stderr.write(Buffer.alloc(131072, 66));"],
+                (chunk) => {
+                  receivedBytes += chunk.byteLength
+                },
+              ),
+            )
+            const callbackExitCode = try tryPromise(() => tapWithCallback.exited ?? Promise.resolve(null))
+
+            const tapResumeOnly = try tryPromise(() =>
+              spawnAudioTapProcess(nodeExecutable(), [
+                "-e",
+                "process.stdout.write(Buffer.alloc(262144, 67)); process.stderr.write(Buffer.alloc(131072, 68));",
+              ]),
+            )
+            const resumeExitCode = try tryPromise(() => tapResumeOnly.exited ?? Promise.resolve(null))
+
+            const sourceSamples = new Int16Array([1200, -1200, 3400, -3400, 5600, -5600])
+            const junkWav = buildWavWithJunkChunk(sourceSamples, 16000)
+            const paddedWav = appendSilenceTailWav(junkWav, 16000, 150)
+            const decodedPadded = decodeWavToPcm16(paddedWav)
+
+            try Effect.try(() => {
+              assert.strictEqual(rejectedSecret, "Rejected")
+              assert.strictEqual(secretMetaAfterReject.length, 0)
+              assert.strictEqual(dialErr, "PhoneTransportError")
+              assert.strictEqual(
+                tapFailCommands.some((cmd) => cmd.startsWith("open tel:")),
+                false,
+              )
+              assert.strictEqual(leaseAfterTapFail, undefined)
+              assert.strictEqual(recordAfterTapFail?.status, "CallFailed")
+              assert.strictEqual(callbackExitCode, 0)
+              assert.strictEqual(receivedBytes, 262144)
+              assert.strictEqual(resumeExitCode, 0)
+              assert.strictEqual(decodedPadded?.sampleRate, 16000)
+              assert.strictEqual(decodedPadded?.samples.length, sourceSamples.length + 2400)
+              assert.deepStrictEqual(
+                Array.from(decodedPadded?.samples.subarray(0, sourceSamples.length) ?? []),
+                Array.from(sourceSamples),
+              )
+              assert.strictEqual(decodedPadded?.samples[sourceSamples.length], 0)
+              assert.strictEqual(decodedPadded?.samples[decodedPadded.samples.length - 1], 0)
+            })
+          },
+          store.close(),
+        )
+      },
+    ),
+  )
 })

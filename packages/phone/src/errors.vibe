@@ -1,0 +1,68 @@
+import type { Call, Policy } from "@bluebox/core"
+
+export error StorageError {
+  operation: string
+  detail: string
+}
+
+export error SecretVaultError {
+  operation: string
+  detail: string
+}
+
+export error AudioLeaseConflictError {
+  ownerCallId: string
+  ownerPid: number
+  leasePath: string
+}
+
+export error HangupRequiredError {
+  callId: string
+  detail: string
+}
+
+export error CallBrainError {
+  adapter: string
+  detail: string
+  statusCode?: number
+  interrupted?: boolean
+}
+
+export error ChatRelayError {
+  code: "unauthorized" | "not_found" | "bad_request" | "interrupted"
+  detail: string
+}
+
+export error UnsupportedPlatformError {
+  platform: string
+  feature: string
+  detail: string
+}
+
+export error PhoneTransportError {
+  transport: string
+  operation: string
+  detail: string
+  statusCode?: number
+}
+
+export error InvalidDestinationError {
+  destination: string
+}
+
+export error PolicyDeniedError {
+  destination: string
+  posture: Policy.SafetyPosture
+  killSwitch: boolean
+  reason: string
+}
+
+export error CallNotFoundError {
+  callId: string
+}
+
+export error RecordingConsentError {
+  callId: string
+  recordRequested: boolean
+  recordingConsent: Call.ConsentStatus
+}

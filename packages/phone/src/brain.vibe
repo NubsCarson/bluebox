@@ -1,0 +1,852 @@
+// spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+import { type Call, scrubSecrets, timingSafeEqualStrings, toErrorMessage } from "@bluebox/core"
+import { CallBrainError, ChatRelayError } from "./errors.vibe"
+
+export const DEFAULT_SPOKEN_MAX_CHARS = 400
+
+export const DEFAULT_CALL_SYSTEM_PROMPT =
+  "You are a concise, polite automated phone assistant. Speak naturally in short sentences suitable for voice synthesis, stay strictly focused on the call objective, never disclose secrets or API keys, and keep every reply under 400 characters."
+
+export interface CallBrainHistoryEntry {
+  readonly speaker: Call.TurnSpeaker
+  readonly text: string
+}
+
+export interface CallBrainTurn {
+  readonly callId: string
+  readonly objective: string
+  readonly systemPrompt?: string
+  readonly history: readonly CallBrainHistoryEntry[]
+  readonly heard: string
+  readonly maxChars?: number
+}
+
+export interface CallBrain {
+  readonly kind: string
+  reply(turn: CallBrainTurn): string!CallBrainError
+}
+
+export interface FetchResponseLike {
+  readonly ok: boolean
+  readonly status: number
+  text(): Promise<string>
+}
+
+export type FetchLike = (
+  url: string,
+  init: {
+    readonly method: string
+    readonly headers: Record<string, string>
+    readonly body?: string
+    readonly signal?: AbortSignal
+  },
+) => Promise<FetchResponseLike>
+
+export interface OpenAiBrainOptions {
+  readonly baseUrl?: string
+  readonly model: string
+  readonly apiKey?: string
+  readonly timeoutMs?: number
+  readonly maxTokens?: number
+  readonly temperature?: number
+  readonly fetchImpl?: FetchLike
+}
+
+export interface ElizaRuntimeLike {
+  useModel(
+    modelType: string,
+    params: {
+      readonly prompt: string
+      readonly system?: string
+      readonly maxTokens?: number
+      readonly temperature?: number
+    },
+  ): Promise<string> | string
+}
+
+export type ElizaBrainOptions =
+  | {
+      readonly runtime: ElizaRuntimeLike
+      readonly modelType?: string
+      readonly maxTokens?: number
+      readonly temperature?: number
+    }
+  | {
+      readonly endpointUrl: string
+      readonly apiKey?: string
+      readonly model?: string
+      readonly roomId?: string
+      readonly agentId?: string
+      readonly timeoutMs?: number
+      readonly maxTokens?: number
+      readonly temperature?: number
+      readonly fetchImpl?: FetchLike
+    }
+
+export interface ScriptedBrainOptions {
+  readonly replies?: readonly string[]
+  readonly responder?: (turn: CallBrainTurn, turnIndex: number) => string
+  readonly fallbackReply?: string
+}
+
+export interface ChatRelayPendingTurn {
+  readonly turnId: string
+  readonly callId: string
+  readonly objective: string
+  readonly heard: string
+  readonly history: readonly CallBrainHistoryEntry[]
+  readonly maxChars: number
+  readonly createdAt: number
+}
+
+export type ChatRelayCallerResult =
+  | {
+      readonly status: "replied"
+      readonly turnId: string
+      readonly callId: string
+      readonly reply: string
+    }
+  | {
+      readonly status: "interrupted"
+      readonly turnId: string
+      readonly callId: string
+    }
+  | {
+      readonly status: "timeout"
+      readonly turnId: string
+      readonly callId: string
+    }
+
+export interface ChatRelayReplyAck {
+  readonly ok: true
+  readonly turnId: string
+  readonly callId: string
+  readonly reply: string
+}
+
+export interface RelayHttpRequest {
+  readonly method: string
+  readonly path: string
+  readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>
+  readonly query?: Readonly<Record<string, string | undefined>>
+  readonly body?: unknown
+}
+
+export interface RelayHttpResponse {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: unknown
+}
+
+export interface ChatRelayHubOptions {
+  readonly callerKey?: string
+  readonly chatKey?: string
+  readonly defaultTimeoutMs?: number
+}
+
+export interface ChatRelayHub {
+  readonly callerKey: string
+  readonly chatKey: string
+  submitCallerTurn(input: {
+    readonly callId: string
+    readonly heard: string
+    readonly objective?: string
+    readonly history?: readonly CallBrainHistoryEntry[]
+    readonly maxChars?: number
+    readonly timeoutMs?: number
+  }): ChatRelayCallerResult!ChatRelayError
+  pollPendingTurn(options?: {
+    readonly callId?: string
+    readonly waitMs?: number
+  }): (ChatRelayPendingTurn | undefined)!!
+  listPendingTurns(): readonly ChatRelayPendingTurn[]!!
+  submitAgentReply(input: {
+    readonly turnId?: string
+    readonly callId?: string
+    readonly reply: string
+  }): ChatRelayReplyAck!ChatRelayError
+  cancelCallTurns(callId: string): number!!
+  handleHttpRequest(req: RelayHttpRequest): RelayHttpResponse!!
+}
+
+module node {
+  import * as crypto from "node:crypto"
+  import type { FetchLike, FetchResponseLike } from "./brain.vibe"
+
+  /** @throws {never} */
+  export function randomHex(byteCount: number): string {
+    return crypto.randomBytes(byteCount).toString("hex")
+  }
+
+  /** @throws {Error} */
+  export async function postJsonRequest(
+    url: string,
+    headers: Record<string, string>,
+    payload: unknown,
+    signal: AbortSignal,
+    fetchImpl?: FetchLike,
+  ): Promise<{ readonly status: number; readonly ok: boolean; readonly text: string }> {
+    const runner: FetchLike =
+      fetchImpl ??
+      ((targetUrl, init) =>
+        globalThis.fetch(targetUrl, init) as Promise<FetchResponseLike>)
+    const response = await runner(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    })
+    const text = await response.text()
+    return { status: response.status, ok: response.ok, text }
+  }
+}
+
+import { postJsonRequest, randomHex } from node
+
+export function formatSpokenReply(raw: string, maxChars = DEFAULT_SPOKEN_MAX_CHARS): string {
+  const scrubbed = scrubSecrets(raw).text
+  const cleaned = scrubbed
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*[-*+>]\s+/gm, " ")
+    .replace(/[`*_#]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  const limit = Math.max(16, Math.min(maxChars, 2000))
+  if (cleaned.length <= limit) {
+    return cleaned
+  }
+  const clipped = cleaned.slice(0, limit).trimEnd()
+  const lastSpace = clipped.lastIndexOf(" ")
+  if (lastSpace > Math.floor(limit * 0.6)) {
+    return `${clipped.slice(0, lastSpace).trimEnd()}...`
+  }
+  return clipped
+}
+
+function buildSystemInstruction(turn: CallBrainTurn): string {
+  const base =
+    turn.systemPrompt !== undefined && turn.systemPrompt.trim() !== ""
+      ? turn.systemPrompt.trim()
+      : DEFAULT_CALL_SYSTEM_PROMPT
+  const objective = turn.objective.trim()
+  if (objective === "") {
+    return base
+  }
+  return `${base}\nCall objective: ${objective}`
+}
+
+function buildElizaPrompt(turn: CallBrainTurn): string {
+  const lines: string[] = []
+  if (turn.objective.trim() !== "") {
+    lines.push(`Objective: ${turn.objective.trim()}`)
+  }
+  for (const entry of turn.history) {
+    const role = entry.speaker === "TurnCaller" ? "Caller" : entry.speaker === "TurnAgent" ? "Assistant" : "System"
+    lines.push(`${role}: ${entry.text}`)
+  }
+  lines.push(`Caller: ${turn.heard}`)
+  lines.push("Assistant (concise spoken reply):")
+  return lines.join("\n")
+}
+
+function extractChatCompletionText(rawText: string): string | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText) as unknown
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return undefined
+  }
+  const obj = parsed as Record<string, unknown>
+  if (typeof obj["reply"] === "string") {
+    return obj["reply"]
+  }
+  if (typeof obj["text"] === "string") {
+    return obj["text"]
+  }
+  const choices = obj["choices"]
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as Record<string, unknown> | undefined
+    const message = first?.["message"] as Record<string, unknown> | undefined
+    if (typeof message?.["content"] === "string") {
+      return message["content"]
+    }
+    if (typeof first?.["text"] === "string") {
+      return first["text"]
+    }
+  }
+  return undefined
+}
+
+function readBearerToken(headers: Readonly<Record<string, string | readonly string[] | undefined>>): string {
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === "authorization") {
+      const raw = headers[key]
+      const value = Array.isArray(raw) ? raw[0] : raw
+      if (typeof value === "string") {
+        const match = /^Bearer\s+(.+)$/i.exec(value.trim())
+        if (match !== null && match[1] !== undefined) {
+          return match[1].trim()
+        }
+      }
+    }
+  }
+  return ""
+}
+
+function parseRelayHistory(raw: unknown): readonly CallBrainHistoryEntry[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const out: CallBrainHistoryEntry[] = []
+  for (const item of raw) {
+    if (typeof item === "object" && item !== null) {
+      const rec = item as Record<string, unknown>
+      const speaker = rec["speaker"]
+      const text = rec["text"]
+      if (
+        (speaker === "TurnCaller" || speaker === "TurnAgent" || speaker === "TurnSystem") &&
+        typeof text === "string"
+      ) {
+        out.push({ speaker, text })
+      }
+    }
+  }
+  return out
+}
+
+function jsonResponse(status: number, body: unknown): RelayHttpResponse {
+  return {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+    body,
+  }
+}
+
+interface PendingTurnSlot {
+  readonly turn: ChatRelayPendingTurn
+  readonly deferred: Deferred.Deferred<ChatRelayCallerResult>
+}
+
+interface WaiterSlot {
+  readonly waiterId: string
+  readonly callId: string | undefined
+  readonly deferred: Deferred.Deferred<ChatRelayPendingTurn>
+}
+
+effect function dispatchRelayHttp(
+  req: RelayHttpRequest,
+  callerKey: string,
+  chatKey: string,
+  submitCallerTurn: ChatRelayHub["submitCallerTurn"],
+  pollPendingTurn: ChatRelayHub["pollPendingTurn"],
+  submitAgentReply: ChatRelayHub["submitAgentReply"],
+): RelayHttpResponse!! {
+  const method = req.method.toUpperCase()
+  const cleanPath = req.path.split("?")[0] ?? req.path
+  const token = readBearerToken(req.headers)
+
+  if ((cleanPath === "/api/relay/caller" || cleanPath === "/caller") && method === "POST") {
+    if (token === "" || !timingSafeEqualStrings(token, callerKey)) {
+      return jsonResponse(401, { error: "unauthorized" })
+    }
+    const payload = typeof req.body === "object" && req.body !== null ? (req.body as Record<string, unknown>) : {}
+    const callId = typeof payload["callId"] === "string" ? payload["callId"] : ""
+    const heard = typeof payload["heard"] === "string" ? payload["heard"] : ""
+    const objective = typeof payload["objective"] === "string" ? payload["objective"] : undefined
+    const maxChars = typeof payload["maxChars"] === "number" ? payload["maxChars"] : undefined
+    const timeoutMs = typeof payload["timeoutMs"] === "number" ? payload["timeoutMs"] : undefined
+    const history = parseRelayHistory(payload["history"])
+    return (
+      effect {
+        const result = try submitCallerTurn({ callId, heard, objective, history, maxChars, timeoutMs })
+        return jsonResponse(result.status === "timeout" ? 202 : 200, result)
+      } catch (err) => jsonResponse(400, { error: err.code, detail: err.detail })
+    )
+  }
+
+  if ((cleanPath === "/api/relay/next" || cleanPath === "/next") && method === "GET") {
+    if (token === "" || !timingSafeEqualStrings(token, chatKey)) {
+      return jsonResponse(401, { error: "unauthorized" })
+    }
+    const callId = req.query?.["callId"]
+    const waitRaw = req.query?.["waitMs"]
+    const waitMs = waitRaw !== undefined && /^\d+$/.test(waitRaw) ? Number(waitRaw) : 0
+    const pending = try pollPendingTurn({ callId, waitMs: Math.min(waitMs, 30000) })
+    return jsonResponse(200, { pending: pending ?? null })
+  }
+
+  if ((cleanPath === "/api/relay/reply" || cleanPath === "/reply") && method === "POST") {
+    if (token === "" || !timingSafeEqualStrings(token, chatKey)) {
+      return jsonResponse(401, { error: "unauthorized" })
+    }
+    const payload = typeof req.body === "object" && req.body !== null ? (req.body as Record<string, unknown>) : {}
+    const turnId = typeof payload["turnId"] === "string" ? payload["turnId"] : undefined
+    const callId = typeof payload["callId"] === "string" ? payload["callId"] : undefined
+    const reply = typeof payload["reply"] === "string" ? payload["reply"] : ""
+    return (
+      effect {
+        const ack = try submitAgentReply({ turnId, callId, reply })
+        return jsonResponse(200, ack)
+      } catch (err) =>
+        jsonResponse(err.code === "not_found" ? 404 : 400, { error: err.code, detail: err.detail })
+    )
+  }
+
+  return jsonResponse(404, { error: "not_found" })
+}
+
+export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRelayHub!! {
+  const callerKey =
+    options?.callerKey !== undefined && options.callerKey.trim() !== ""
+      ? options.callerKey.trim()
+      : try sync(() => randomHex(32))
+  const chatKey =
+    options?.chatKey !== undefined && options.chatKey.trim() !== ""
+      ? options.chatKey.trim()
+      : try sync(() => randomHex(32))
+  const defaultTimeoutMs = Math.max(50, options?.defaultTimeoutMs ?? 45000)
+
+  const stateRef = try Ref.make<{
+    readonly pending: readonly PendingTurnSlot[]
+    readonly waiters: readonly WaiterSlot[]
+  }>({ pending: [], waiters: [] })
+
+  effect function submitCallerTurn(input: {
+    readonly callId: string
+    readonly heard: string
+    readonly objective?: string
+    readonly history?: readonly CallBrainHistoryEntry[]
+    readonly maxChars?: number
+    readonly timeoutMs?: number
+  }): ChatRelayCallerResult!ChatRelayError {
+    const callId = input.callId.trim()
+    const heard = input.heard.trim()
+    if (callId === "" || heard === "") {
+      throw new ChatRelayError({
+        code: "bad_request",
+        detail: "callId and heard must be non-empty",
+      })
+    }
+    const turnId = `turn-${try sync(() => randomHex(8))}`
+    const turn: ChatRelayPendingTurn = {
+      turnId,
+      callId,
+      objective: input.objective ?? "",
+      heard,
+      history: input.history ?? [],
+      maxChars: input.maxChars ?? DEFAULT_SPOKEN_MAX_CHARS,
+      createdAt: try Clock.currentTimeMillis,
+    }
+    const deferred = try Deferred.make<ChatRelayCallerResult>()
+    const transition = try Ref.modify(stateRef, (state) => {
+      const interrupted: PendingTurnSlot[] = []
+      const remainingPending: PendingTurnSlot[] = []
+      for (const slot of state.pending) {
+        if (slot.turn.callId === callId) {
+          interrupted.push(slot)
+        } else {
+          remainingPending.push(slot)
+        }
+      }
+      remainingPending.push({ turn, deferred })
+      const matchedWaiters: WaiterSlot[] = []
+      const remainingWaiters: WaiterSlot[] = []
+      for (const waiter of state.waiters) {
+        if (waiter.callId === undefined || waiter.callId === callId) {
+          matchedWaiters.push(waiter)
+        } else {
+          remainingWaiters.push(waiter)
+        }
+      }
+      return [
+        { interrupted, matchedWaiters },
+        { pending: remainingPending, waiters: remainingWaiters },
+      ] as const
+    })
+
+    for (const prev of transition.interrupted) {
+      try Deferred.succeed(prev.deferred, {
+        status: "interrupted",
+        turnId: prev.turn.turnId,
+        callId: prev.turn.callId,
+      })
+    }
+    for (const waiter of transition.matchedWaiters) {
+      try Deferred.succeed(waiter.deferred, turn)
+    }
+
+    const waitMs = Math.max(10, input.timeoutMs ?? defaultTimeoutMs)
+    const outcome = try ensuring(
+      timeoutOption(Deferred.await(deferred), Duration.millis(waitMs)),
+      Ref.update(stateRef, (state) => ({
+        ...state,
+        pending: state.pending.filter((slot) => slot.turn.turnId !== turnId),
+      })),
+    )
+    if (Option.isSome(outcome)) {
+      return outcome.value
+    }
+    return { status: "timeout", turnId, callId }
+  }
+
+  effect function pollPendingTurn(pollOptions?: {
+    readonly callId?: string
+    readonly waitMs?: number
+  }): (ChatRelayPendingTurn | undefined)!! {
+    const filterCallId = pollOptions?.callId?.trim() || undefined
+    const existing = try Ref.get(stateRef)
+    const found = existing.pending.find(
+      (slot) => filterCallId === undefined || slot.turn.callId === filterCallId,
+    )
+    if (found !== undefined) {
+      return found.turn
+    }
+    const waitMs = pollOptions?.waitMs ?? 0
+    if (waitMs <= 0) {
+      return undefined
+    }
+    const waiterId = `waiter-${try sync(() => randomHex(6))}`
+    const waiterDeferred = try Deferred.make<ChatRelayPendingTurn>()
+    const immediate = try Ref.modify(stateRef, (state) => {
+      const match = state.pending.find(
+        (slot) => filterCallId === undefined || slot.turn.callId === filterCallId,
+      )
+      if (match !== undefined) {
+        return [match.turn, state] as const
+      }
+      return [
+        undefined,
+        {
+          ...state,
+          waiters: [...state.waiters, { waiterId, callId: filterCallId, deferred: waiterDeferred }],
+        },
+      ] as const
+    })
+    if (immediate !== undefined) {
+      return immediate
+    }
+    const arrived = try ensuring(
+      timeoutOption(Deferred.await(waiterDeferred), Duration.millis(waitMs)),
+      Ref.update(stateRef, (state) => ({
+        ...state,
+        waiters: state.waiters.filter((w) => w.waiterId !== waiterId),
+      })),
+    )
+    return Option.isSome(arrived) ? arrived.value : undefined
+  }
+
+  effect function listPendingTurns(): readonly ChatRelayPendingTurn[]!! {
+    const current = try Ref.get(stateRef)
+    return current.pending.map((slot) => slot.turn)
+  }
+
+  effect function submitAgentReply(input: {
+    readonly turnId?: string
+    readonly callId?: string
+    readonly reply: string
+  }): ChatRelayReplyAck!ChatRelayError {
+    const rawReply = input.reply.trim()
+    if (rawReply === "") {
+      throw new ChatRelayError({ code: "bad_request", detail: "reply must be non-empty" })
+    }
+    const targetTurnId = input.turnId?.trim() || undefined
+    const targetCallId = input.callId?.trim() || undefined
+    if (targetTurnId === undefined && targetCallId === undefined) {
+      throw new ChatRelayError({ code: "bad_request", detail: "turnId or callId is required" })
+    }
+    const matched = try Ref.modify(stateRef, (state) => {
+      const idx = state.pending.findIndex((slot) =>
+        targetTurnId !== undefined ? slot.turn.turnId === targetTurnId : slot.turn.callId === targetCallId,
+      )
+      if (idx < 0) {
+        return [undefined, state] as const
+      }
+      const slot = state.pending[idx]
+      const nextPending = state.pending.filter((_, i) => i !== idx)
+      return [slot, { ...state, pending: nextPending }] as const
+    })
+    if (matched === undefined) {
+      throw new ChatRelayError({
+        code: "not_found",
+        detail: `No pending relay turn found for ${targetTurnId ?? targetCallId ?? "request"}`,
+      })
+    }
+    const spoken = formatSpokenReply(rawReply, matched.turn.maxChars)
+    try Deferred.succeed(matched.deferred, {
+      status: "replied",
+      turnId: matched.turn.turnId,
+      callId: matched.turn.callId,
+      reply: spoken,
+    })
+    return {
+      ok: true,
+      turnId: matched.turn.turnId,
+      callId: matched.turn.callId,
+      reply: spoken,
+    }
+  }
+
+  effect function cancelCallTurns(callId: string): number!! {
+    const removed = try Ref.modify(stateRef, (state) => {
+      const cancelled: PendingTurnSlot[] = []
+      const kept: PendingTurnSlot[] = []
+      for (const slot of state.pending) {
+        if (slot.turn.callId === callId) {
+          cancelled.push(slot)
+        } else {
+          kept.push(slot)
+        }
+      }
+      return [cancelled, { ...state, pending: kept }] as const
+    })
+    for (const slot of removed) {
+      try Deferred.succeed(slot.deferred, {
+        status: "interrupted",
+        turnId: slot.turn.turnId,
+        callId: slot.turn.callId,
+      })
+    }
+    return removed.length
+  }
+
+  effect function handleHttpRequest(req: RelayHttpRequest): RelayHttpResponse!! {
+    return try dispatchRelayHttp(req, callerKey, chatKey, submitCallerTurn, pollPendingTurn, submitAgentReply)
+  }
+
+  return {
+    callerKey,
+    chatKey,
+    submitCallerTurn,
+    pollPendingTurn,
+    listPendingTurns,
+    submitAgentReply,
+    cancelCallTurns,
+    handleHttpRequest,
+  }
+}
+
+export function createChatRelayBrain(
+  hub: ChatRelayHub,
+  options?: { readonly timeoutMs?: number; readonly fallbackReply?: string },
+): CallBrain {
+  return {
+    kind: "chat-relay",
+    effect reply(turn: CallBrainTurn): string!CallBrainError {
+      const result =
+        hub.submitCallerTurn({
+          callId: turn.callId,
+          heard: turn.heard,
+          objective: turn.objective,
+          history: turn.history,
+          maxChars: turn.maxChars,
+          timeoutMs: options?.timeoutMs,
+        }) catch effect (err) => {
+          throw new CallBrainError({ adapter: "chat-relay", detail: err.detail })
+        }
+      if (result.status === "replied") {
+        return formatSpokenReply(result.reply, turn.maxChars)
+      }
+      if (result.status === "interrupted") {
+        throw new CallBrainError({
+          adapter: "chat-relay",
+          detail: `Turn ${result.turnId} interrupted by caller barge-in`,
+          interrupted: true,
+        })
+      }
+      if (options?.fallbackReply !== undefined && options.fallbackReply.trim() !== "") {
+        return formatSpokenReply(options.fallbackReply, turn.maxChars)
+      }
+      throw new CallBrainError({
+        adapter: "chat-relay",
+        detail: `Relay reply timed out for turn ${result.turnId}`,
+      })
+    },
+  }
+}
+
+export function createOpenAiBrain(options: OpenAiBrainOptions): CallBrain {
+  const baseUrl = (options.baseUrl ?? "http://127.0.0.1:11434/v1").replace(/\/+$/, "")
+  const endpoint = `${baseUrl}/chat/completions`
+  const timeoutMs = Math.max(100, options.timeoutMs ?? 20000)
+
+  return {
+    kind: "openai-compatible",
+    effect reply(turn: CallBrainTurn): string!CallBrainError {
+      const messages: { readonly role: "system" | "user" | "assistant"; readonly content: string }[] = [
+        { role: "system", content: buildSystemInstruction(turn) },
+      ]
+      for (const entry of turn.history) {
+        messages.push({
+          role: entry.speaker === "TurnAgent" ? "assistant" : entry.speaker === "TurnSystem" ? "system" : "user",
+          content: entry.text,
+        })
+      }
+      messages.push({ role: "user", content: turn.heard })
+      const headers: Record<string, string> = { "content-type": "application/json" }
+      if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
+        headers["authorization"] = `Bearer ${options.apiKey.trim()}`
+      }
+      const req = tryPromise({
+        try: (signal) =>
+          postJsonRequest(
+            endpoint,
+            headers,
+            {
+              model: options.model,
+              messages,
+              max_tokens: options.maxTokens ?? 180,
+              temperature: options.temperature ?? 0.3,
+              stream: false,
+            },
+            signal,
+            options.fetchImpl,
+          ),
+        catch: (cause) =>
+          new CallBrainError({
+            adapter: "openai-compatible",
+            detail: toErrorMessage(cause),
+          }),
+      })
+      const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
+      if (Option.isNone(maybeRes)) {
+        throw new CallBrainError({
+          adapter: "openai-compatible",
+          detail: `Request timed out after ${String(timeoutMs)}ms`,
+        })
+      }
+      const res = maybeRes.value
+      if (!res.ok) {
+        throw new CallBrainError({
+          adapter: "openai-compatible",
+          detail: `Upstream returned HTTP ${String(res.status)}`,
+          statusCode: res.status,
+        })
+      }
+      const extracted = extractChatCompletionText(res.text)
+      if (extracted === undefined || extracted.trim() === "") {
+        throw new CallBrainError({
+          adapter: "openai-compatible",
+          detail: "Empty completion payload",
+        })
+      }
+      return formatSpokenReply(extracted, turn.maxChars)
+    },
+  }
+}
+
+export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
+  if ("runtime" in options) {
+    const modelType = options.modelType ?? "RESPONSE_HANDLER"
+    return {
+      kind: "eliza-runtime",
+      effect reply(turn: CallBrainTurn): string!CallBrainError {
+        const raw = try tryPromise({
+          try: () =>
+            Promise.resolve(
+              options.runtime.useModel(modelType, {
+                prompt: buildElizaPrompt(turn),
+                system: buildSystemInstruction(turn),
+                maxTokens: options.maxTokens ?? 180,
+                temperature: options.temperature ?? 0.3,
+              }),
+            ),
+          catch: (cause) =>
+            new CallBrainError({
+              adapter: "eliza-runtime",
+              detail: toErrorMessage(cause),
+            }),
+        })
+        const formatted = formatSpokenReply(raw, turn.maxChars)
+        if (formatted === "") {
+          throw new CallBrainError({ adapter: "eliza-runtime", detail: "Eliza runtime returned empty response" })
+        }
+        return formatted
+      },
+    }
+  }
+
+  const endpointUrl = options.endpointUrl.trim()
+  const timeoutMs = Math.max(100, options.timeoutMs ?? 20000)
+  return {
+    kind: "eliza-http",
+    effect reply(turn: CallBrainTurn): string!CallBrainError {
+      const headers: Record<string, string> = { "content-type": "application/json" }
+      if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
+        headers["authorization"] = `Bearer ${options.apiKey.trim()}`
+      }
+      const req = tryPromise({
+        try: (signal) =>
+          postJsonRequest(
+            endpointUrl,
+            headers,
+            {
+              model: options.model ?? "eliza-response-handler",
+              roomId: options.roomId ?? turn.callId,
+              agentId: options.agentId,
+              messages: [
+                { role: "system", content: buildSystemInstruction(turn) },
+                ...turn.history.map((entry) => ({
+                  role: entry.speaker === "TurnAgent" ? "assistant" : "user",
+                  content: entry.text,
+                })),
+                { role: "user", content: turn.heard },
+              ],
+              max_tokens: options.maxTokens ?? 180,
+              temperature: options.temperature ?? 0.3,
+            },
+            signal,
+            options.fetchImpl,
+          ),
+        catch: (cause) => new CallBrainError({ adapter: "eliza-http", detail: toErrorMessage(cause) }),
+      })
+      const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
+      if (Option.isNone(maybeRes)) {
+        throw new CallBrainError({
+          adapter: "eliza-http",
+          detail: `Eliza HTTP endpoint timed out after ${String(timeoutMs)}ms`,
+        })
+      }
+      const res = maybeRes.value
+      if (!res.ok) {
+        throw new CallBrainError({
+          adapter: "eliza-http",
+          detail: `Eliza HTTP endpoint returned ${String(res.status)}`,
+          statusCode: res.status,
+        })
+      }
+      const extracted = extractChatCompletionText(res.text)
+      if (extracted === undefined || extracted.trim() === "") {
+        throw new CallBrainError({ adapter: "eliza-http", detail: "Empty response from Eliza HTTP endpoint" })
+      }
+      return formatSpokenReply(extracted, turn.maxChars)
+    },
+  }
+}
+
+export function createScriptedBrain(options?: ScriptedBrainOptions): CallBrain {
+  const counts = new Map<string, number>()
+  const replies = options?.replies ?? []
+  const fallbackReply = options?.fallbackReply ?? "Thank you for the update. Goodbye."
+
+  return {
+    kind: "scripted",
+    effect reply(turn: CallBrainTurn): string!CallBrainError {
+      const index = try sync(() => {
+        const nextIndex = counts.get(turn.callId) ?? 0
+        counts.set(turn.callId, nextIndex + 1)
+        return nextIndex
+      })
+      const raw =
+        options?.responder !== undefined
+          ? options.responder(turn, index)
+          : (replies[index] ?? fallbackReply)
+      return formatSpokenReply(raw, turn.maxChars)
+    },
+  }
+}

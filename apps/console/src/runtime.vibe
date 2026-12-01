@@ -1,0 +1,831 @@
+import {
+  BLUEBOX_VERSION,
+  CARTESIA_API_KEY_SECRET_ID,
+  Call,
+  CoreSpec,
+  DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
+  Pairing,
+  Policy,
+  REHEARSAL_DEFAULT_DESTINATION,
+  Voice,
+  formatPhoneDisplay,
+  normalizePhoneNumber,
+  scrubSecrets,
+  sha256Hex,
+  slugify,
+} from "@bluebox/core"
+
+export interface EngineStatusInfo {
+  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio" | "cartesia"
+  readonly label: string
+  readonly role: "tts" | "stt" | "tts+stt"
+  readonly local: boolean
+  readonly ready: boolean
+  readonly detail: string
+}
+
+export interface CallTranscriptTurn {
+  readonly turnId: string
+  readonly callId: string
+  readonly speaker: Call.TurnSpeaker
+  readonly text: string
+  readonly timestamp: string
+}
+
+export interface ConsoleAuditEntry {
+  readonly id: string
+  readonly category: "policy" | "call" | "voice" | "pairing"
+  readonly summary: string
+  readonly actor: string
+  readonly timestamp: string
+}
+
+export interface ConsoleMetadata {
+  readonly engines: readonly EngineStatusInfo[]
+  readonly transcripts: Readonly<Record<string, readonly CallTranscriptTurn[]>>
+  readonly awaitingReplyCallIds: readonly string[]
+  readonly auditEvents: readonly ConsoleAuditEntry[]
+  readonly integrations: {
+    readonly elizaPlugin: "ready" | "detected" | "available"
+    readonly mcpTransport: "stdio+http" | "stdio"
+    readonly nubstackCompanion: "connected" | "available"
+  }
+  readonly lastNotice: string
+  readonly counter: number
+}
+
+export interface ConsoleSnapshot {
+  readonly mode: "live" | "disconnected"
+  readonly version: string
+  readonly dataDir?: string
+  readonly baseUrl?: string
+  readonly voice: Voice.VoiceState
+  readonly policy: Policy.PolicyState
+  readonly call: Call.CallState
+  readonly pairing: Pairing.PairingState
+  readonly metadata: ConsoleMetadata
+}
+
+export type ConsoleActionRequest =
+  | { readonly action: "setPosture"; readonly payload: { readonly nextPosture: Policy.SafetyPosture } }
+  | { readonly action: "engageKillSwitch" }
+  | { readonly action: "clearKillSwitch" }
+  | { readonly action: "setRequireDisclosure"; readonly payload: { readonly required: boolean } }
+  | { readonly action: "addAllowlistNumber"; readonly payload: { readonly destination: string } }
+  | { readonly action: "removeAllowlistNumber"; readonly payload: { readonly destination: string } }
+  | {
+      readonly action: "prepareCall"
+      readonly payload: {
+        readonly destination: string
+        readonly voiceId: string
+        readonly mode: Call.CallMode
+        readonly recordRequested: boolean
+      }
+    }
+  | { readonly action: "approveAndDial"; readonly payload: { readonly callId: string } }
+  | { readonly action: "sendRelayReply"; readonly payload: { readonly callId: string; readonly text: string } }
+  | { readonly action: "simulateCallerTurn"; readonly payload: { readonly callId: string; readonly text: string } }
+  | { readonly action: "grantRecordingConsent"; readonly payload: { readonly callId: string } }
+  | { readonly action: "denyRecordingConsent"; readonly payload: { readonly callId: string } }
+  | { readonly action: "persistRecording"; readonly payload: { readonly callId: string } }
+  | { readonly action: "completeCall"; readonly payload: { readonly callId: string } }
+  | { readonly action: "killCall"; readonly payload: { readonly callId: string } }
+  | { readonly action: "setDaemonStatus"; readonly payload: { readonly nextStatus: Voice.DaemonStatus } }
+  | {
+      readonly action: "cloneVoice"
+      readonly payload: {
+        readonly name: string
+        readonly engine: Voice.VoiceEngineKind
+        readonly language: string
+        readonly access: Voice.VoiceAccess
+        readonly speakerConsent: boolean
+      }
+    }
+  | { readonly action: "deleteVoice"; readonly payload: { readonly voiceId: string } }
+  | { readonly action: "startPairing"; readonly payload: { readonly clientName: string } }
+  | { readonly action: "approvePairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "collectPairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "revokePairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "revokeToken"; readonly payload: { readonly tokenId: string } }
+
+function deriveLocalEngines(
+  voice: Voice.VoiceState,
+  policy: Policy.PolicyState,
+): readonly EngineStatusInfo[] {
+  const localReady = voice.daemonStatus === "DaemonReady"
+  const localDetail =
+    voice.daemonStatus === "DaemonReady"
+      ? "Warm · local loopback"
+      : voice.daemonStatus === "DaemonWarming"
+        ? "Warming local model"
+        : voice.daemonStatus === "DaemonDegraded"
+          ? "Degraded · check bluebox doctor"
+          : "Cold · start bluebox serve"
+  const cloudReady = policy.configuredSecretIds.includes(CARTESIA_API_KEY_SECRET_ID)
+  return [
+    {
+      id: "paradee",
+      label: "Paradee-8M",
+      role: "tts",
+      local: true,
+      ready: localReady,
+      detail: localDetail,
+    },
+    {
+      id: "kokoro",
+      label: "Kokoro-82M",
+      role: "tts",
+      local: true,
+      ready: localReady,
+      detail: localDetail,
+    },
+    {
+      id: "phonon2",
+      label: "Phonon-2 MLX",
+      role: "stt",
+      local: true,
+      ready: localReady,
+      detail: localDetail,
+    },
+    {
+      id: "fluidaudio",
+      label: "FluidAudio",
+      role: "tts+stt",
+      local: true,
+      ready: localReady,
+      detail: localReady ? "Apple Silicon CoreML ready" : "Idle · Apple Silicon CoreML",
+    },
+    {
+      id: "cartesia",
+      label: "Cartesia Cloud",
+      role: "tts+stt",
+      local: false,
+      ready: cloudReady,
+      detail: cloudReady ? "API key sealed in keyring" : "Optional cloud fallback",
+    },
+  ]
+}
+
+function initialVoiceState(): Voice.VoiceState {
+  let state = Voice.initial
+  for (const preset of DEFAULT_LOCAL_VOICES) {
+    state = Voice.step(state, {
+      type: "registerVoice",
+      voiceId: preset.voiceId,
+      name: preset.name,
+      engine: preset.engine,
+      language: preset.language,
+      access: preset.access,
+    })
+  }
+  return state
+}
+
+function emptyMetadata(): ConsoleMetadata {
+  return {
+    engines: [],
+    transcripts: {},
+    awaitingReplyCallIds: [],
+    auditEvents: [],
+    integrations: {
+      elizaPlugin: "ready",
+      mcpTransport: "stdio+http",
+      nubstackCompanion: "available",
+    },
+    lastNotice: "",
+    counter: 0,
+  }
+}
+
+export service ConsoleMetaStore {
+  static readonly key = "@bluebox/console/ConsoleMetaStore"
+  readonly ref: SubscriptionRef.SubscriptionRef<ConsoleMetadata>
+}
+
+export effect function readSnapshot(): ConsoleSnapshot!!(
+  Voice.Machine | Policy.Machine | Call.Machine | Pairing.Machine | ConsoleMetaStore
+) {
+  const voiceMachine = try Voice.Machine
+  const policyMachine = try Policy.Machine
+  const callMachine = try Call.Machine
+  const pairingMachine = try Pairing.Machine
+  const metaStore = try ConsoleMetaStore
+  const voice = try voiceMachine.get()
+  const rawPolicy = try policyMachine.get()
+  const call = try callMachine.get()
+  const rawPairing = try pairingMachine.get()
+  const rawMeta = try SubscriptionRef.get(metaStore.ref)
+  const policy: Policy.PolicyState = { ...rawPolicy, keyring: Policy.emptyKeyring }
+  const pairing: Pairing.PairingState = { ...rawPairing, vault: Pairing.emptyTokenVault }
+  const metadata: ConsoleMetadata = {
+    ...rawMeta,
+    engines: rawMeta.engines.length > 0 ? rawMeta.engines : deriveLocalEngines(voice, policy),
+  }
+  return {
+    mode: "disconnected",
+    version: BLUEBOX_VERSION,
+    voice,
+    policy,
+    call,
+    pairing,
+    metadata,
+  }
+}
+
+effect function nextCounterValue(): number!!ConsoleMetaStore {
+  const metaStore = try ConsoleMetaStore
+  return try SubscriptionRef.modify(metaStore.ref, (current) => {
+    const next = current.counter + 1
+    return [next, { ...current, counter: next }] as const
+  })
+}
+
+effect function appendConsoleAudit(
+  category: "policy" | "call" | "voice" | "pairing",
+  summary: string,
+  actor: string,
+  notice: string,
+): number!!ConsoleMetaStore {
+  const metaStore = try ConsoleMetaStore
+  return try SubscriptionRef.modify(metaStore.ref, (current) => {
+    const nextCounter = current.counter + 1
+    const nextMeta: ConsoleMetadata = {
+      ...current,
+      auditEvents: [
+        { id: `evt-${nextCounter}`, category, summary, actor, timestamp: `T+${nextCounter}` },
+        ...current.auditEvents,
+      ].slice(0, 40),
+      lastNotice: notice,
+      counter: nextCounter,
+    }
+    return [nextCounter, nextMeta] as const
+  })
+}
+
+effect function appendTranscriptLine(
+  callId: string,
+  speaker: Call.TurnSpeaker,
+  text: string,
+  awaitingReply: boolean,
+): void!!ConsoleMetaStore {
+  const metaStore = try ConsoleMetaStore
+  try SubscriptionRef.update(metaStore.ref, (current) => {
+    const nextCounter = current.counter + 1
+    const existing = current.transcripts[callId] ?? []
+    const nextTurn: CallTranscriptTurn = {
+      turnId: `turn-${nextCounter}`,
+      callId,
+      speaker,
+      text,
+      timestamp: `T+${nextCounter}`,
+    }
+    const filteredAwaiting = current.awaitingReplyCallIds.filter((id) => id !== callId)
+    const nextAwaiting = awaitingReply ? [...filteredAwaiting, callId] : filteredAwaiting
+    return {
+      ...current,
+      transcripts: {
+        ...current.transcripts,
+        [callId]: [...existing, nextTurn],
+      },
+      awaitingReplyCallIds: nextAwaiting,
+      counter: nextCounter,
+    }
+  })
+}
+
+effect function clearAwaitingReply(callId: string): void!!ConsoleMetaStore {
+  const metaStore = try ConsoleMetaStore
+  try SubscriptionRef.update(metaStore.ref, (current) => ({
+    ...current,
+    awaitingReplyCallIds: current.awaitingReplyCallIds.filter((id) => id !== callId),
+  }))
+}
+
+effect function trySend<S, Ev>(
+  machine: { readonly get: () => S!!; readonly send: (event: Ev) => S!unknown },
+  isEnabled: (state: S, event: Ev) => boolean,
+  event: Ev,
+): { readonly applied: boolean; readonly state: S }!! {
+  const cur = try machine.get()
+  if (!isEnabled(cur, event)) return { applied: false, state: cur }
+  return effect {
+    const state = try machine.send(event)
+    return { applied: true, state }
+  } catch () => ({ applied: false, state: cur })
+}
+
+export effect function switchSafetyPosture(nextPosture: Policy.SafetyPosture) {
+  const policyMachine = try Policy.Machine
+  const res = try trySend(policyMachine, Policy.enabled, { type: "setPosture", nextPosture })
+  if (res.applied) {
+    try appendConsoleAudit("policy", `Safety posture switched to ${nextPosture}`, "Human Operator", `Posture set to ${nextPosture}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function engageEmergencyKillSwitch() {
+  const policyMachine = try Policy.Machine
+  const callMachine = try Call.Machine
+  try trySend(policyMachine, Policy.enabled, { type: "engageKillSwitch" })
+  const currentCalls = try callMachine.get()
+  let killedCount = 0
+  for (const session of currentCalls.calls) {
+    const res = try trySend(callMachine, Call.enabled, { type: "killCall", callId: session.callId, hangupConfirmed: true })
+    if (res.applied) {
+      try clearAwaitingReply(session.callId)
+      killedCount += 1
+    }
+  }
+  const detail =
+    killedCount > 0
+      ? `Kill switch engaged; terminated ${killedCount} active call(s)`
+      : "Kill switch engaged; all live dialing blocked"
+  try appendConsoleAudit("policy", detail, "Human Operator", detail)
+  return try readSnapshot()
+}
+
+export effect function clearEmergencyKillSwitch() {
+  const policyMachine = try Policy.Machine
+  const res = try trySend(policyMachine, Policy.enabled, { type: "clearKillSwitch" })
+  if (res.applied) {
+    try appendConsoleAudit("policy", "Kill switch cleared by human operator", "Human Operator", "Kill switch cleared")
+  }
+  return try readSnapshot()
+}
+
+export effect function updateRequireDisclosure(required: boolean) {
+  const policyMachine = try Policy.Machine
+  const res = try trySend(policyMachine, Policy.enabled, { type: "setRequireDisclosure", required })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "policy",
+      `AI caller disclosure ${required ? "enabled" : "disabled"}`,
+      "Human Operator",
+      `AI disclosure ${required ? "required" : "optional"}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function addAllowlistDestination(rawDestination: string) {
+  const normalized = normalizePhoneNumber(rawDestination)
+  if (normalized === undefined) {
+    try appendConsoleAudit(
+      "policy",
+      "Rejected invalid destination format for allowlist",
+      "Policy Guard",
+      "Enter a valid E.164 or 10-digit US phone number",
+    )
+    return try readSnapshot()
+  }
+  const policyMachine = try Policy.Machine
+  const res = try trySend(policyMachine, Policy.enabled, { type: "addAllowlistNumber", destination: normalized })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "policy",
+      `Allowlisted destination ${formatPhoneDisplay(normalized)}`,
+      "Human Operator",
+      `Added ${formatPhoneDisplay(normalized)} to allowlist`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function removeAllowlistDestination(destination: string) {
+  const policyMachine = try Policy.Machine
+  const res = try trySend(policyMachine, Policy.enabled, { type: "removeAllowlistNumber", destination })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "policy",
+      `Removed ${formatPhoneDisplay(destination)} from allowlist`,
+      "Human Operator",
+      `Removed ${formatPhoneDisplay(destination)}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function prepareCallSession(input: {
+  readonly destination: string
+  readonly voiceId: string
+  readonly mode: Call.CallMode
+  readonly recordRequested: boolean
+}) {
+  const normalized =
+    input.destination.trim() === "" && input.mode === "Rehearsal"
+      ? REHEARSAL_DEFAULT_DESTINATION
+      : normalizePhoneNumber(input.destination)
+  if (normalized === undefined) {
+    try appendConsoleAudit(
+      "call",
+      "Rejected call preparation with invalid destination number",
+      "Call Guard",
+      "Enter a valid E.164 destination before preparing a call",
+    )
+    return try readSnapshot()
+  }
+  const callMachine = try Call.Machine
+  const voiceMachine = try Voice.Machine
+  const voiceState = try voiceMachine.get()
+  const activeVoice = voiceState.voices.find((v) => v.voiceId === input.voiceId && v.active)
+  const resolvedVoiceId = activeVoice?.voiceId ?? voiceState.voices.find((v) => v.active)?.voiceId ?? DEFAULT_VOICE_ID
+  const seq = try nextCounterValue()
+  const callId = `call-${seq}`
+  const idempotencyKey = sha256Hex(`${callId}:${normalized}:${input.mode}:${resolvedVoiceId}`).slice(0, 24)
+  const res = try trySend(callMachine, Call.enabled, {
+    type: "prepareCall",
+    callId,
+    idempotencyKey,
+    destination: normalized,
+    voiceId: resolvedVoiceId,
+    mode: input.mode,
+    recordRequested: input.recordRequested,
+  })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "call",
+      `Prepared ${input.mode} call ${callId} to ${formatPhoneDisplay(normalized)}`,
+      "Human Operator",
+      `Prepared ${input.mode} session ${callId}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function approveAndDialCall(callId: string) {
+  const callMachine = try Call.Machine
+  const policyMachine = try Policy.Machine
+  const initialCallState = try callMachine.get()
+  const session = Call.findCall(initialCallState.calls, callId)
+  if (session.callId === "") {
+    return try readSnapshot()
+  }
+  const policyState = try policyMachine.get()
+  if (session.mode !== "Rehearsal") {
+    try trySend(policyMachine, Policy.enabled, {
+      type: "evaluateDial",
+      destination: session.destination,
+      humanConfirmed: true,
+    })
+    const allowed = CoreSpec.liveDialAllowedByPolicy(
+      policyState.posture,
+      policyState.killSwitch,
+      policyState.allowlist,
+      session.destination,
+      true,
+      session.mode,
+    )
+    if (!allowed) {
+      try appendConsoleAudit(
+        "policy",
+        `Blocked live dial for ${callId} under ${policyState.posture}${policyState.killSwitch ? " (kill switch engaged)" : ""}`,
+        "Policy Guard",
+        `Live dial blocked for ${formatPhoneDisplay(session.destination)}`,
+      )
+      return try readSnapshot()
+    }
+  }
+  if (session.status === "CallPrepared") {
+    const armed = try trySend(callMachine, Call.enabled, { type: "armCall", callId })
+    if (!armed.applied) {
+      try appendConsoleAudit(
+        "call",
+        `CoreAudio route lease busy (${armed.state.audioLeaseOwner}) — cannot arm ${callId}`,
+        "Audio Lease Guard",
+        `Audio lease currently held by ${armed.state.audioLeaseOwner}`,
+      )
+      return try readSnapshot()
+    }
+  }
+  try trySend(callMachine, Call.enabled, { type: "markArmed", callId })
+  const liveRes = try trySend(callMachine, Call.enabled, { type: "startLive", callId })
+  if (liveRes.applied) {
+    const latestPolicy = try policyMachine.get()
+    if (latestPolicy.requireDisclosure) {
+      const turnRes = try trySend(callMachine, Call.enabled, { type: "appendTurn", callId, speaker: "TurnSystem" })
+      if (turnRes.applied) {
+        try appendTranscriptLine(
+          callId,
+          "TurnSystem",
+          "AI disclosure announced: This call is assisted by a local Bluebox voice agent.",
+          true,
+        )
+      }
+    } else {
+      try appendTranscriptLine(callId, "TurnSystem", `${session.mode} audio session live.`, true)
+    }
+    try appendConsoleAudit(
+      "call",
+      `Call ${callId} (${session.mode}) is now live`,
+      "Human Operator",
+      `${callId} live (${session.mode})`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function submitCallerTurn(callId: string, textRaw: string) {
+  const cleaned = scrubSecrets(textRaw.trim()).text
+  if (cleaned === "") {
+    return try readSnapshot()
+  }
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "appendTurn", callId, speaker: "TurnCaller" })
+  if (res.applied) {
+    try appendTranscriptLine(callId, "TurnCaller", cleaned, true)
+    try appendConsoleAudit("call", `Caller turn received on ${callId}`, "Caller", `Awaiting agent reply on ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function submitRelayReply(callId: string, textRaw: string) {
+  const scrubbed = scrubSecrets(textRaw.trim())
+  if (scrubbed.text === "") {
+    return try readSnapshot()
+  }
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "appendTurn", callId, speaker: "TurnAgent" })
+  if (res.applied) {
+    try appendTranscriptLine(callId, "TurnAgent", scrubbed.text, false)
+    const note =
+      scrubbed.redactedCount > 0
+        ? `Sent relay reply on ${callId} (${scrubbed.redactedCount} secret pattern redacted)`
+        : `Sent relay reply on ${callId}`
+    try appendConsoleAudit("call", note, "Agent Relay", note)
+  }
+  return try readSnapshot()
+}
+
+export effect function grantCallRecordingConsent(callId: string) {
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "grantRecordingConsent", callId })
+  if (res.applied) {
+    try appendConsoleAudit("call", `Recording consent granted for ${callId}`, "Human Operator", `Consent granted on ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function denyCallRecordingConsent(callId: string) {
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "denyRecordingConsent", callId })
+  if (res.applied) {
+    try appendConsoleAudit("call", `Recording consent denied for ${callId}`, "Human Operator", `Consent denied on ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function persistCallRecording(callId: string) {
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "persistRecording", callId })
+  if (res.applied) {
+    try appendConsoleAudit("call", `Persisted consented recording for ${callId}`, "Call Engine", `Recording saved for ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function completeCallSession(callId: string) {
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "completeCall", callId, hangupConfirmed: true })
+  if (res.applied) {
+    try clearAwaitingReply(callId)
+    try appendConsoleAudit("call", `Completed call ${callId} and released audio lease`, "Human Operator", `Completed ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function killCallSession(callId: string) {
+  const callMachine = try Call.Machine
+  const res = try trySend(callMachine, Call.enabled, { type: "killCall", callId, hangupConfirmed: true })
+  if (res.applied) {
+    try clearAwaitingReply(callId)
+    try appendConsoleAudit("call", `Killed call ${callId} immediately`, "Human Operator", `Hung up and killed ${callId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function updateVoiceDaemonStatus(nextStatus: Voice.DaemonStatus) {
+  const voiceMachine = try Voice.Machine
+  const res = try trySend(voiceMachine, Voice.enabled, { type: "setDaemonStatus", nextStatus })
+  if (res.applied) {
+    try appendConsoleAudit("voice", `Voice daemon status set to ${nextStatus}`, "Voice Lab", `Voice daemon ${nextStatus}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function cloneLocalVoice(input: {
+  readonly name: string
+  readonly engine: Voice.VoiceEngineKind
+  readonly language: string
+  readonly access: Voice.VoiceAccess
+  readonly speakerConsent: boolean
+}) {
+  const name = input.name.trim()
+  const language = input.language.trim() || "en-US"
+  if (name === "" || !input.speakerConsent) {
+    try appendConsoleAudit(
+      "voice",
+      "Refused voice clone without name and explicit speaker consent",
+      "Voice Guard",
+      "Speaker consent is required to register a cloned voice",
+    )
+    return try readSnapshot()
+  }
+  const voiceMachine = try Voice.Machine
+  const seq = try nextCounterValue()
+  const voiceId = `clone_${slugify(name, "voice", 24)}_${seq}`
+  const res = try trySend(voiceMachine, Voice.enabled, {
+    type: "cloneVoice",
+    voiceId,
+    name,
+    engine: input.engine,
+    language,
+    access: input.access,
+    speakerConsent: input.speakerConsent,
+  })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "voice",
+      `Cloned voice ${name} (${voiceId}) with recorded speaker consent`,
+      "Voice Lab",
+      `Registered cloned voice ${name}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function retireLocalVoice(voiceId: string) {
+  const voiceMachine = try Voice.Machine
+  const res = try trySend(voiceMachine, Voice.enabled, { type: "deleteVoice", voiceId })
+  if (res.applied) {
+    try appendConsoleAudit("voice", `Retired voice ${voiceId}`, "Voice Lab", `Retired voice ${voiceId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function startAgentPairing(clientNameRaw: string) {
+  const clientName = clientNameRaw.trim()
+  if (clientName === "") {
+    return try readSnapshot()
+  }
+  const pairingMachine = try Pairing.Machine
+  const current = try pairingMachine.get()
+  const seq = try nextCounterValue()
+  const sessionId = `pair-${seq}`
+  const userCode = `BLUE-${String(100 + seq)}`
+  const res = try trySend(pairingMachine, Pairing.enabled, {
+    type: "startPairing",
+    sessionId,
+    userCode,
+    clientName,
+    expiresAt: current.clock + 300,
+  })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "pairing",
+      `Pairing session ${userCode} requested by ${clientName}`,
+      clientName,
+      `Awaiting human approval for ${userCode}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function approveAgentPairing(sessionId: string) {
+  const pairingMachine = try Pairing.Machine
+  const res = try trySend(pairingMachine, Pairing.enabled, { type: "approvePairing", sessionId, humanConfirmed: true })
+  if (res.applied) {
+    const session = Pairing.findPairing(res.state.sessions, sessionId)
+    try appendConsoleAudit(
+      "pairing",
+      `Human approved pairing ${session.userCode || sessionId} for ${session.clientName || "agent"}`,
+      "Human Operator",
+      `Approved pairing ${session.userCode || sessionId}`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function collectAgentPairing(sessionId: string) {
+  const pairingMachine = try Pairing.Machine
+  const current = try pairingMachine.get()
+  const seq = try nextCounterValue()
+  const tokenId = `tok-${seq}`
+  const rawSecret = `bbx_${sha256Hex(`pair:${sessionId}:${seq}:${current.clock}`).slice(0, 24)}`
+  const tokenHash = sha256Hex(rawSecret)
+  const res = try trySend(pairingMachine, Pairing.enabled, {
+    type: "collectPairing",
+    sessionId,
+    tokenId,
+    tokenHash,
+    secretToken: rawSecret,
+    tokenExpiresAt: current.clock + 3600,
+  })
+  if (res.applied) {
+    try appendConsoleAudit(
+      "pairing",
+      `Issued single-use capability token ${tokenId} (hash ${tokenHash.slice(0, 12)})`,
+      "Pairing Vault",
+      `Token ${tokenId} active (secret sealed)`,
+    )
+  }
+  return try readSnapshot()
+}
+
+export effect function revokeAgentPairing(sessionId: string) {
+  const pairingMachine = try Pairing.Machine
+  const res = try trySend(pairingMachine, Pairing.enabled, { type: "revokePairing", sessionId })
+  if (res.applied) {
+    try appendConsoleAudit("pairing", `Revoked pairing session ${sessionId}`, "Human Operator", `Revoked pairing ${sessionId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function revokeCapabilityToken(tokenId: string) {
+  const pairingMachine = try Pairing.Machine
+  const res = try trySend(pairingMachine, Pairing.enabled, { type: "revokeToken", tokenId })
+  if (res.applied) {
+    try appendConsoleAudit("pairing", `Revoked capability token ${tokenId}`, "Human Operator", `Revoked token ${tokenId}`)
+  }
+  return try readSnapshot()
+}
+
+export effect function dispatchConsoleAction(request: ConsoleActionRequest) {
+  switch (request.action) {
+    case "setPosture":
+      return try switchSafetyPosture(request.payload.nextPosture)
+    case "engageKillSwitch":
+      return try engageEmergencyKillSwitch()
+    case "clearKillSwitch":
+      return try clearEmergencyKillSwitch()
+    case "setRequireDisclosure":
+      return try updateRequireDisclosure(request.payload.required)
+    case "addAllowlistNumber":
+      return try addAllowlistDestination(request.payload.destination)
+    case "removeAllowlistNumber":
+      return try removeAllowlistDestination(request.payload.destination)
+    case "prepareCall":
+      return try prepareCallSession(request.payload)
+    case "approveAndDial":
+      return try approveAndDialCall(request.payload.callId)
+    case "sendRelayReply":
+      return try submitRelayReply(request.payload.callId, request.payload.text)
+    case "simulateCallerTurn":
+      return try submitCallerTurn(request.payload.callId, request.payload.text)
+    case "grantRecordingConsent":
+      return try grantCallRecordingConsent(request.payload.callId)
+    case "denyRecordingConsent":
+      return try denyCallRecordingConsent(request.payload.callId)
+    case "persistRecording":
+      return try persistCallRecording(request.payload.callId)
+    case "completeCall":
+      return try completeCallSession(request.payload.callId)
+    case "killCall":
+      return try killCallSession(request.payload.callId)
+    case "setDaemonStatus":
+      return try updateVoiceDaemonStatus(request.payload.nextStatus)
+    case "cloneVoice":
+      return try cloneLocalVoice(request.payload)
+    case "deleteVoice":
+      return try retireLocalVoice(request.payload.voiceId)
+    case "startPairing":
+      return try startAgentPairing(request.payload.clientName)
+    case "approvePairing":
+      return try approveAgentPairing(request.payload.sessionId)
+    case "collectPairing":
+      return try collectAgentPairing(request.payload.sessionId)
+    case "revokePairing":
+      return try revokeAgentPairing(request.payload.sessionId)
+    case "revokeToken":
+      return try revokeCapabilityToken(request.payload.tokenId)
+  }
+}
+
+export function makeConsoleLayer() {
+  const metaLayer = Layer.effect(
+    ConsoleMetaStore,
+    effect {
+      const ref = try SubscriptionRef.make(emptyMetadata())
+      return { ref }
+    },
+  )
+
+  return Layer.mergeAll(
+    Voice.machine(initialVoiceState()),
+    Policy.machine(Policy.initial),
+    Call.machine(Call.initial),
+    Pairing.machine(Pairing.initial),
+    metaLayer,
+  )
+}
+
+export type ConsoleServices =
+  | Voice.Machine
+  | Policy.Machine
+  | Call.Machine
+  | Pairing.Machine
+  | ConsoleMetaStore
+
+export function createConsoleRuntime(): ManagedRuntime.ManagedRuntime<ConsoleServices, never> {
+  return ManagedRuntime.make(makeConsoleLayer())
+}

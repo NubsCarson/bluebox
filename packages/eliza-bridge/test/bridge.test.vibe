@@ -1,10 +1,188 @@
+// spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
 import { assert, describe, it } from "@effect/vitest"
-import { describeElizaBridge } from "../src/index.vibe"
+import { Call, Pairing, Policy, Voice } from "@bluebox/core"
+import {
+  OAuthServerStore,
+  inMemoryBlueboxBackendLayer,
+  oauthServerStoreLayer,
+  startHttpMcpServer,
+} from "@bluebox/mcp"
+import { createVoiceClient, createVoiceHttpHandler } from "@bluebox/voice"
+import {
+  BlueboxService,
+  BlueboxTranscriptionService,
+  ElizaModelType,
+  blueboxPlugin,
+  createBlueboxElizaPlugin,
+  createElizaCallBrain,
+  createLocalBlueboxInvoker,
+  createRemoteBlueboxInvoker,
+  describeElizaBridge,
+  type AudioStreamResult,
+  type ElizaRuntimeLike,
+  type ModelRegistrationMetadata,
+} from "../src/index.vibe"
 
-describe("@elizaos/plugin-bluebox scaffold", () => {
-  it("describes the ElizaOS bridge descriptor", () => {
-    const descriptor = describeElizaBridge()
-    assert.strictEqual(descriptor.name, "@elizaos/plugin-bluebox")
-    assert.strictEqual(descriptor.serverName, "bluebox")
+function makeBridgeLayers() {
+  return Layer.mergeAll(
+    Voice.machine(),
+    Policy.machine(),
+    Call.machine(),
+    Pairing.machine(),
+    inMemoryBlueboxBackendLayer(),
+    oauthServerStoreLayer(),
+  )
+}
+
+describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  it.effect('registers local TTS/STT models at priority -50 with metadata.local=true, mounts services/providers/actions, and bridges local + remote HTTP MCP (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', effect () => {
+    provide makeBridgeLayers() {
+      const oauthStore = try OAuthServerStore
+      const descriptor = describeElizaBridge()
+      try Effect.try(() => assert.strictEqual(descriptor.name, "@elizaos/plugin-bluebox"))
+      try Effect.try(() => assert.strictEqual(descriptor.modelPriority, -50))
+      try Effect.try(() => assert.strictEqual(blueboxPlugin.modelMetadata.TEXT_TO_SPEECH?.local, true))
+      try Effect.try(() => assert.strictEqual(blueboxPlugin.modelMetadata.TRANSCRIPTION?.local, true))
+
+      const localInvoker = try createLocalBlueboxInvoker({
+        actorId: "eliza-v4-agent",
+        humanConfirmed: false,
+      })
+      const plugin = createBlueboxElizaPlugin({ invoker: localInvoker })
+
+      const registrations: {
+        readonly modelType: string
+        readonly provider: string
+        readonly priority?: number
+        readonly metadata?: ModelRegistrationMetadata
+        readonly handler: (rt: ElizaRuntimeLike, params: unknown) => Promise<unknown>
+      }[] = []
+
+      const fakeRuntime: ElizaRuntimeLike = {
+        agentId: "eliza-v4-test",
+        getSetting: (key) => (key === "BLUEBOX_VOICE_ID" ? "af_heart" : undefined),
+        getService: (serviceType) =>
+          serviceType === "bluebox" ? new BlueboxService(undefined, localInvoker) : undefined,
+        registerModel: (modelType, handler, provider, priority, metadata) => {
+          registrations.push({
+            modelType,
+            provider,
+            ...(priority !== undefined ? { priority } : {}),
+            ...(metadata !== undefined ? { metadata } : {}),
+            handler,
+          })
+        },
+        getModelRegistrations: () => registrations,
+        useModel: async (modelType, params) => {
+          if (modelType === ElizaModelType.RESPONSE_HANDLER) {
+            return `Confirmed for ${String(params.prompt ?? "").slice(0, 20)} with sk_car_secret1234567890`
+          }
+          return ""
+        },
+      }
+
+      if (plugin.init) {
+        try tryPromise(() => Promise.resolve(plugin.init!({}, fakeRuntime)))
+      }
+
+      const discoveredAsr = fakeRuntime
+        .getModelRegistrations?.()
+        .find((r) => r.modelType === "TRANSCRIPTION" && r.metadata?.local === true)
+      const discoveredTts = fakeRuntime
+        .getModelRegistrations?.()
+        .find((r) => r.modelType === "TEXT_TO_SPEECH" && r.metadata?.local === true)
+      try Effect.try(() => assert.strictEqual(discoveredAsr?.provider, "bluebox"))
+      try Effect.try(() => assert.strictEqual(discoveredAsr?.priority, -50))
+      try Effect.try(() => assert.strictEqual(discoveredTts?.metadata?.streamable, true))
+
+      const ttsBytes = try tryPromise(() => plugin.models.TEXT_TO_SPEECH(fakeRuntime, { text: "Hello Eliza v4" }))
+      try Effect.try(() => assert.ok(ttsBytes instanceof Uint8Array && ttsBytes.byteLength > 44))
+
+      const ttsStream = (try tryPromise(() =>
+        plugin.models.TEXT_TO_SPEECH(fakeRuntime, { text: "Streaming hello", audioStream: true }),
+      )) as AudioStreamResult
+      const streamedBytes = try tryPromise(() => ttsStream.bytes)
+      try Effect.try(() => assert.strictEqual(ttsStream.mimeType, "audio/wav"))
+      try Effect.try(() => assert.ok(streamedBytes.byteLength > 44))
+
+      const transcript = try tryPromise(() =>
+        plugin.models.TRANSCRIPTION(fakeRuntime, { audioUrl: "", audio: streamedBytes, mimeType: "audio/wav" }),
+      )
+      try Effect.try(() => assert.ok(transcript.length > 0))
+
+      const svc = try tryPromise(() => BlueboxService.start(fakeRuntime))
+      try Effect.try(() => assert.strictEqual(svc.serviceType, "bluebox"))
+      const trSvc = new BlueboxTranscriptionService(fakeRuntime, localInvoker)
+      const trVoices = try tryPromise(() => trSvc.getAvailableVoices())
+      const trAudio = try tryPromise(() => trSvc.textToSpeech("Service speech test"))
+      const trOut = try tryPromise(() => trSvc.transcribeAudio(trAudio))
+      try Effect.try(() => assert.ok(trVoices.length >= 8))
+      try Effect.try(() => assert.ok(trAudio.byteLength > 44))
+      try Effect.try(() => assert.ok(trOut.text.length > 0))
+
+      const statusProvider = plugin.providers.find((p) => p.name === "BLUEBOX_STATUS")!
+      const statusOut = try tryPromise(() => statusProvider.get(fakeRuntime, { content: { text: "" } }))
+      try Effect.try(() => assert.ok(statusOut.text.includes("Bluebox Local Voice OS")))
+
+      const speakAction = plugin.actions.find((a) => a.name === "BLUEBOX_SPEAK")!
+      const listAction = plugin.actions.find((a) => a.name === "BLUEBOX_LIST_VOICES")!
+      const prepareAction = plugin.actions.find((a) => a.name === "BLUEBOX_PREPARE_CALL")!
+      const statusAction = plugin.actions.find((a) => a.name === "BLUEBOX_CALL_STATUS")!
+
+      const speakRes = try tryPromise(() =>
+        speakAction.handler(fakeRuntime, { content: { text: "Speak from Eliza", data: { speed: 1.25 } } }),
+      )
+      const listRes = try tryPromise(() => listAction.handler(fakeRuntime, { content: { text: "" } }))
+      const prepRes = try tryPromise(() =>
+        prepareAction.handler(fakeRuntime, {
+          content: {
+            text: "Confirm reservation for Friday",
+            data: { destination: "415-555-0199" },
+          },
+        }),
+      )
+      const callStatusRes = try tryPromise(() => statusAction.handler(fakeRuntime, { content: { text: "" } }))
+
+      try Effect.try(() => assert.strictEqual(speakRes.success, true))
+      try Effect.try(() => assert.strictEqual(speakRes.data?.speed, 1.25))
+      try Effect.try(() => assert.strictEqual(listRes.success, true))
+      try Effect.try(() => assert.strictEqual(prepRes.success, true))
+      try Effect.try(() => assert.ok(prepRes.text.includes("tel:+14155550199")))
+      try Effect.try(() => assert.strictEqual(callStatusRes.success, true))
+
+      const brain = createElizaCallBrain({ kind: "runtime", runtime: fakeRuntime })
+      const reply = try tryPromise(() =>
+        brain.reply({
+          callId: "call-brain-1",
+          objective: "Ask about opening hours",
+          history: [],
+          heard: "Hello, how can I help?",
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(reply.includes("sk_car_secret1234567890"), false))
+      try Effect.try(() => assert.ok(reply.includes("[REDACTED:CARTESIA")))
+
+      const testVoiceHttp = createVoiceHttpHandler({ client: createVoiceClient({ mode: "test" }) })
+      const server = try startHttpMcpServer({
+        host: "127.0.0.1",
+        port: 0,
+        rawHandler: (req, res) => testVoiceHttp.handleHttp(req, res),
+      })
+      const issued = try oauthStore.issueLocalBearerToken("eliza-remote", "voice:read call:prepare policy:read")
+      const remotePlugin = createBlueboxElizaPlugin({
+        invoker: createRemoteBlueboxInvoker({ baseUrl: server.url, bearerToken: issued.accessToken }),
+      })
+      const remoteWav = try tryPromise(() => remotePlugin.models.TEXT_TO_SPEECH(fakeRuntime, { text: "Remote roundtrip", speed: 1.1 }))
+      try Effect.try(() => assert.ok(remoteWav instanceof Uint8Array && remoteWav.byteLength > 44))
+      const remoteTranscript = try tryPromise(() =>
+        remotePlugin.models.TRANSCRIPTION(fakeRuntime, { audioUrl: "", audio: remoteWav as Uint8Array, mimeType: "audio/wav" }),
+      )
+      try Effect.try(() => assert.ok(remoteTranscript.length > 0))
+      const remoteStatusAction = remotePlugin.actions.find((a) => a.name === "BLUEBOX_CALL_STATUS")!
+      const remoteCallStatus = try tryPromise(() => remoteStatusAction.handler(fakeRuntime, { content: { text: "" } }))
+      try Effect.try(() => assert.strictEqual(remoteCallStatus.success, true))
+
+      try tryPromise(() => server.close())
+    }
   })
 })

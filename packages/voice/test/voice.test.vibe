@@ -1,10 +1,712 @@
+// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"
 import { assert, describe, it } from "@effect/vitest"
-import { describeVoiceSubsystem } from "../src/index.vibe"
+import { DEFAULT_LOCAL_VOICES, DEFAULT_VOICE_ID, Voice, base64Decode } from "@bluebox/core"
+import {
+  CARTESIA_DEFAULT_VERSION,
+  MAX_WS_STT_BUFFER_BYTES,
+  computePcm16Rms,
+  createVoiceClient,
+  createVoiceHttpHandler,
+  decodeAlaw,
+  decodeMulaw,
+  decodeWavToPcm16,
+  encodeAlaw,
+  encodeMulaw,
+  encodePcm16ToWav,
+  generateDtmfPcm16,
+  inspectVoiceEnvironment,
+  resamplePcm16,
+  synthesizeTestSpeechPcm16,
+} from "../src/index.vibe"
 
-describe("@bluebox/voice scaffold", () => {
-  it("describes the voice subsystem", () => {
-    const descriptor = describeVoiceSubsystem()
-    assert.strictEqual(descriptor.subsystem, "voice")
-    assert.strictEqual(descriptor.defaultEngine, "kokoro-local")
+module node {
+  import * as fs from "node:fs"
+  import * as http from "node:http"
+  import * as os from "node:os"
+  import * as path from "node:path"
+  import WebSocket from "ws"
+  import type { VoiceHttpHandler } from "../src/index.vibe"
+
+  export interface TestServerHandle {
+    readonly baseUrl: string
+    readonly wsBaseUrl: string
+    readonly close: () => Promise<void>
+  }
+
+  export function createTempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-voice-test-"))
+  }
+
+  export function removeTempDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+
+  export function statFileMode(filePath: string): number {
+    return fs.statSync(filePath).mode & 0o777
+  }
+
+  /** @throws {never} */
+  export function joinPaths(...parts: readonly string[]): string {
+    return path.join(...parts)
+  }
+
+  export function startHttpServer(handler: VoiceHttpHandler): Promise<TestServerHandle> {
+    return new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => {
+        void handler
+          .handleHttp(req, res)
+          .then((handled) => {
+            if (!handled) {
+              res.writeHead(404, { "Content-Type": "application/json" })
+              res.end(JSON.stringify({ unhandledByVoice: true }))
+            }
+          })
+          .catch((err: unknown) => {
+            res.writeHead(500, { "Content-Type": "application/json" })
+            res.end(JSON.stringify({ error: String(err) }))
+          })
+      })
+      server.on("upgrade", (req, socket, head) => {
+        if (!handler.handleUpgrade(req, socket, head)) {
+          socket.destroy()
+        }
+      })
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address()
+        if (addr === null || typeof addr === "string") {
+          reject(new Error("Failed to bind ephemeral port"))
+          return
+        }
+        resolve({
+          baseUrl: `http://127.0.0.1:${addr.port}`,
+          wsBaseUrl: `ws://127.0.0.1:${addr.port}`,
+          close: () =>
+            new Promise((done) => {
+              server.close(() => done())
+            }),
+        })
+      })
+    })
+  }
+
+  export function startRawServer(
+    listener: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+  ): Promise<TestServerHandle> {
+    return new Promise((resolve, reject) => {
+      const server = http.createServer(listener)
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address()
+        if (addr === null || typeof addr === "string") {
+          reject(new Error("Failed to bind ephemeral port"))
+          return
+        }
+        resolve({
+          baseUrl: `http://127.0.0.1:${addr.port}`,
+          wsBaseUrl: `ws://127.0.0.1:${addr.port}`,
+          close: () =>
+            new Promise((done) => {
+              server.close(() => done())
+            }),
+        })
+      })
+    })
+  }
+
+  export function requestHttp(
+    url: string,
+    method: string,
+    headers: Readonly<Record<string, string>>,
+    body?: Uint8Array | string,
+  ): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: Uint8Array }> {
+    return new Promise((resolve, reject) => {
+      const parsed = new URL(url)
+      const req = http.request(
+        {
+          hostname: parsed.hostname,
+          port: parsed.port,
+          path: `${parsed.pathname}${parsed.search}`,
+          method,
+          headers,
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          res.on("data", (chunk: Buffer | string) => chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk))
+          res.on("end", () => {
+            const merged = Buffer.concat(chunks)
+            const outHeaders: Record<string, string> = {}
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (typeof v === "string") outHeaders[k.toLowerCase()] = v
+            }
+            resolve({
+              status: res.statusCode ?? 500,
+              headers: outHeaders,
+              body: new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength),
+            })
+          })
+        },
+      )
+      req.on("error", reject)
+      if (body !== undefined) {
+        req.write(typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.from(body))
+      }
+      req.end()
+    })
+  }
+
+  /** @throws {never} */
+  export function buildMultipart(
+    fields: readonly { readonly name: string; readonly value?: string; readonly filename?: string; readonly bytes?: Uint8Array }[],
+  ): { readonly contentType: string; readonly body: Uint8Array } {
+    const boundary = "----BlueboxVitestBoundary"
+    const chunks: Buffer[] = []
+    for (const field of fields) {
+      chunks.push(Buffer.from(`--${boundary}\r\n`, "utf8"))
+      if (field.bytes !== undefined) {
+        chunks.push(
+          Buffer.from(
+            `Content-Disposition: form-data; name="${field.name}"; filename="${field.filename ?? "clip.wav"}"\r\nContent-Type: audio/wav\r\n\r\n`,
+            "utf8",
+          ),
+        )
+        chunks.push(Buffer.from(field.bytes))
+        chunks.push(Buffer.from("\r\n", "utf8"))
+      } else {
+        chunks.push(Buffer.from(`Content-Disposition: form-data; name="${field.name}"\r\n\r\n${field.value ?? ""}\r\n`, "utf8"))
+      }
+    }
+    chunks.push(Buffer.from(`--${boundary}--\r\n`, "utf8"))
+    const merged = Buffer.concat(chunks)
+    return {
+      contentType: `multipart/form-data; boundary=${boundary}`,
+      body: new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength),
+    }
+  }
+
+  export function runWsTtsSession(
+    url: string,
+    headers: Readonly<Record<string, string>>,
+    frame: Record<string, unknown>,
+  ): Promise<readonly Record<string, unknown>[]> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers: { ...headers } })
+      const received: Record<string, unknown>[] = []
+      ws.on("open", () => {
+        ws.send(JSON.stringify(frame))
+      })
+      ws.on("message", (raw) => {
+        const text = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw)
+        const parsed = JSON.parse(text) as Record<string, unknown>
+        received.push(parsed)
+        if (parsed.done === true) {
+          ws.close(1000)
+          resolve(received)
+        }
+      })
+      ws.on("error", reject)
+    })
+  }
+
+  export function runWsSttSession(
+    url: string,
+    headers: Readonly<Record<string, string>>,
+    pcmChunks: readonly Uint8Array[],
+    sendDone = true,
+  ): Promise<{ readonly frames: readonly Record<string, unknown>[]; readonly closeCode: number }> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers: { ...headers } })
+      const frames: Record<string, unknown>[] = []
+      ws.on("open", () => {
+        for (const chunk of pcmChunks) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(Buffer.from(chunk))
+          }
+        }
+        if (sendDone && ws.readyState === WebSocket.OPEN) {
+          ws.send("done")
+        }
+      })
+      ws.on("message", (raw) => {
+        const text = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw)
+        frames.push(JSON.parse(text) as Record<string, unknown>)
+      })
+      ws.on("close", (closeCode) => {
+        resolve({ frames, closeCode })
+      })
+      ws.on("error", reject)
+    })
+  }
+}
+
+import {
+  buildMultipart,
+  createTempDir,
+  joinPaths,
+  removeTempDir,
+  requestHttp,
+  runWsSttSession,
+  runWsTtsSession,
+  startHttpServer,
+  startRawServer,
+  statFileMode,
+} from node
+
+describe('Audio codecs and DTMF generator (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+  it("encodes and decodes WAV, G.711 mu-law/A-law, resampling, and 4x3 DTMF tones", () => {
+    assert.strictEqual(CARTESIA_DEFAULT_VERSION, "2026-08-14")
+    assert.strictEqual(DEFAULT_VOICE_ID, "af_heart")
+
+    const envReport = inspectVoiceEnvironment()
+    assert.strictEqual(envReport.daemonScriptExists, true)
+
+    const dtmf = generateDtmfPcm16("159*0#,", { sampleRate: 16000, toneMs: 120, pauseMs: 40 })
+    assert.strictEqual(dtmf.length > 16000, true)
+    assert.strictEqual(computePcm16Rms(dtmf) > 0.1, true)
+
+    const wav = encodePcm16ToWav(dtmf, 16000, 1)
+    const decoded = decodeWavToPcm16(wav)
+    assert.notStrictEqual(decoded, undefined)
+    assert.strictEqual(decoded?.sampleRate, 16000)
+    assert.strictEqual(decoded?.channels, 1)
+    assert.strictEqual(decoded?.samples.length, dtmf.length)
+    assert.strictEqual(decoded?.samples[200], dtmf[200])
+    assert.strictEqual(decodeWavToPcm16(new Uint8Array([1, 2, 3])), undefined)
+
+    const resampled = resamplePcm16(dtmf, 16000, 24000)
+    assert.strictEqual(Math.abs(resampled.length - Math.round((dtmf.length * 24000) / 16000)) <= 1, true)
+
+    const sampleVec = new Int16Array([0, 1024, -1024, 16384, -16384, 30000, -30000])
+    const mulawRoundtrip = decodeMulaw(encodeMulaw(sampleVec))
+    const alawRoundtrip = decodeAlaw(encodeAlaw(sampleVec))
+    for (let i = 0; i < sampleVec.length; i++) {
+      assert.strictEqual(Math.abs((mulawRoundtrip[i] ?? 0) - (sampleVec[i] ?? 0)) < 1200, true)
+      assert.strictEqual(Math.abs((alawRoundtrip[i] ?? 0) - (sampleVec[i] ?? 0)) < 1200, true)
+    }
   })
+})
+
+describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  it.effect(
+    'drives Voice.Machine transitions across sync, synthesis, consent-gated cloning, explicit 501 clone refusal, and guarded deletion (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")',
+    effect () => {
+      const tempDir = try Effect.try(() => createTempDir())
+      try ensuring(
+        effect {
+          provide Voice.machine() {
+            const voiceMachine = try Voice.Machine
+            const client = createVoiceClient({ mode: "test", dataDir: tempDir, machine: voiceMachine })
+
+            const synced = try client.syncMachine()
+            try Effect.try(() => {
+              assert.strictEqual(synced.daemonStatus, "DaemonReady")
+              assert.strictEqual(synced.voiceIds.length, DEFAULT_LOCAL_VOICES.length)
+            })
+
+            const synth = try client.synthesize({
+              text: "Hello from Bluebox voice synthesis",
+              voiceId: DEFAULT_VOICE_ID,
+              sampleRate: 24000,
+              container: "wav",
+              includeTimestamps: true,
+            })
+            const afterSynth = try voiceMachine.get()
+            const decoded = decodeWavToPcm16(synth.audio)
+            try Effect.try(() => {
+              assert.strictEqual(synth.mimeType, "audio/wav")
+              assert.strictEqual(decoded?.sampleRate, 24000)
+              assert.strictEqual(synth.words?.length ?? 0, 5)
+              assert.strictEqual(afterSynth.jobs.length, 1)
+              assert.strictEqual(afterSynth.jobs[0]?.status, "JobCompleted")
+            })
+
+            const missingTag =
+              effect {
+                try client.getVoice("nonexistent_voice")
+                return "ok"
+              } catch (err) => err._tag
+            try Effect.try(() => assert.strictEqual(missingTag, "VoiceNotFoundError"))
+
+            const noConsentTag =
+              effect {
+                try client.cloneVoice({
+                  clip: synth.audio,
+                  name: "Unconsented Speaker",
+                  speakerConsent: false,
+                })
+                return "ok"
+              } catch (err) => err._tag
+            try Effect.try(() => assert.strictEqual(noConsentTag, "VoiceCloneConsentError"))
+
+            const cloned = try client.cloneVoice({
+              clip: synth.audio,
+              name: "Operator Voice",
+              language: "en-US",
+              access: "private",
+              speakerConsent: true,
+            })
+            const clipPath = joinPaths(tempDir, "voices", cloned.id, "clip.wav")
+            const clipMode = try Effect.try(() => statFileMode(clipPath))
+            const afterClone = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(cloned.cloned, true)
+              assert.strictEqual(cloned.consent_recorded, true)
+              assert.strictEqual(clipMode, 0o600)
+              assert.strictEqual(Voice.findVoice(afterClone.voices, cloned.id).consentRecorded, true)
+            })
+
+            const cloneSynthTag =
+              effect {
+                try client.synthesize({ text: "Clone test", voiceId: cloned.id })
+                return "ok"
+              } catch (err) => err._tag
+            const afterFailedCloneSynth = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(cloneSynthTag, "VoiceCloneCapabilityError")
+              assert.strictEqual(afterFailedCloneSynth.jobs[1]?.status, "JobFailed")
+            })
+
+            try voiceMachine.send({ type: "startSynthesis", jobId: "job-busy", voiceId: "bf_isabella" })
+            const busyDeleteTag =
+              effect {
+                try client.deleteVoice("bf_isabella")
+                return "ok"
+              } catch (err) => err._tag
+            try Effect.try(() => assert.strictEqual(busyDeleteTag, "VoiceStateRejectedError"))
+
+            try voiceMachine.send({ type: "failSynthesis", jobId: "job-busy" })
+            try client.deleteVoice("bf_isabella")
+            try client.deleteVoice(cloned.id)
+            const finalState = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(Voice.findVoice(finalState.voices, "bf_isabella").active, false)
+              assert.strictEqual(Voice.findVoice(finalState.voices, cloned.id).active, false)
+            })
+          }
+        },
+        Effect.sync(() => removeTempDir(tempDir)),
+      )
+    },
+  )
+
+  it.live(
+    'clears failed jobs on Cartesia Cloud fallback failure, reports EngineCartesiaCloud on fallback success, and keeps Voice.Machine intact when remote DELETE fails (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")',
+    effect () => {
+      provide Voice.machine() {
+        const voiceMachine = try Voice.Machine
+        const sampleWav = encodePcm16ToWav(synthesizeTestSpeechPcm16("cloud fallback").pcm16, 24000, 1)
+        let allowRemoteDelete = false
+
+        const mockRemote = try tryPromise(() =>
+          startRawServer((req, res) => {
+            if (req.method === "POST" && req.url === "/tts/bytes") {
+              res.writeHead(200, { "Content-Type": "audio/wav" })
+              res.end(sampleWav)
+              return
+            }
+            if (req.method === "DELETE" && req.url === `/voices/${DEFAULT_VOICE_ID}`) {
+              if (!allowRemoteDelete) {
+                res.writeHead(500, { "Content-Type": "application/json" })
+                res.end(JSON.stringify({ detail: "upstream delete failed" }))
+                return
+              }
+              res.writeHead(204)
+              res.end()
+              return
+            }
+            res.writeHead(404)
+            res.end()
+          }),
+        )
+
+        try ensuring(
+          effect {
+            const failingFallbackClient = createVoiceClient({
+              mode: "daemon",
+              baseUrl: "http://127.0.0.1:1",
+              cartesiaApiKey: "test-cloud-key",
+              cartesiaBaseUrl: "http://127.0.0.1:1",
+              timeoutMs: 1000,
+              machine: voiceMachine,
+            })
+            const fallbackErrTag =
+              effect {
+                try failingFallbackClient.synthesize({ text: "Both unreachable", voiceId: DEFAULT_VOICE_ID })
+                return "ok"
+              } catch (err) => err._tag
+            const afterBothFailed = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(fallbackErrTag, "VoiceError")
+              assert.strictEqual(afterBothFailed.jobs.some((j) => j.status === "JobActive"), false)
+              assert.strictEqual(afterBothFailed.jobs[0]?.status, "JobFailed")
+              assert.strictEqual(Voice.canDeleteVoice(afterBothFailed, DEFAULT_VOICE_ID), true)
+            })
+
+            const cloudFallbackClient = createVoiceClient({
+              mode: "daemon",
+              baseUrl: "http://127.0.0.1:1",
+              cartesiaApiKey: "test-cloud-key",
+              cartesiaBaseUrl: mockRemote.baseUrl,
+              timeoutMs: 2000,
+              machine: voiceMachine,
+            })
+            const fallbackOk = try cloudFallbackClient.synthesize({
+              text: "Cloud fallback succeeds",
+              voiceId: DEFAULT_VOICE_ID,
+            })
+            const afterCloudOk = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(fallbackOk.engine, "EngineCartesiaCloud")
+              assert.notStrictEqual(decodeWavToPcm16(fallbackOk.audio), undefined)
+              assert.strictEqual(afterCloudOk.jobs[1]?.status, "JobCompleted")
+            })
+
+            const daemonClient = createVoiceClient({
+              mode: "daemon",
+              baseUrl: mockRemote.baseUrl,
+              timeoutMs: 2000,
+              machine: voiceMachine,
+            })
+            const deleteFailTag =
+              effect {
+                try daemonClient.deleteVoice(DEFAULT_VOICE_ID)
+                return "ok"
+              } catch (err) => err._tag
+            const afterFailedDelete = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(deleteFailTag, "VoiceError")
+              assert.strictEqual(Voice.findVoice(afterFailedDelete.voices, DEFAULT_VOICE_ID).active, true)
+            })
+
+            allowRemoteDelete = true
+            try daemonClient.deleteVoice(DEFAULT_VOICE_ID)
+            const afterSucceededDelete = try voiceMachine.get()
+            try Effect.try(() => {
+              assert.strictEqual(Voice.findVoice(afterSucceededDelete.voices, DEFAULT_VOICE_ID).active, false)
+            })
+          },
+          Effect.promise(() => mockRemote.close()),
+        )
+      }
+    },
+  )
+})
+
+describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+  it.live(
+    'serves /tts/bytes, /voices, /voices/clone, /v1/audio/*, /tts/websocket, and /stt/websocket with auth, query validation, and buffer limits (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")',
+    effect () => {
+      provide Voice.machine() {
+        const voiceMachine = try Voice.Machine
+        const client = createVoiceClient({ mode: "test", machine: voiceMachine })
+        try client.syncMachine()
+        const apiKey = "bluebox-test-key-01"
+        const handler = createVoiceHttpHandler({ client, apiKey })
+        const server = try tryPromise(() => startHttpServer(handler))
+        const authHeaders = {
+          "X-API-Key": apiKey,
+          "Cartesia-Version": "2026-08-14",
+        }
+
+        try ensuring(
+          effect {
+            const unauth = try tryPromise(() => requestHttp(`${server.baseUrl}/voices`, "GET", {}))
+            try Effect.try(() => assert.strictEqual(unauth.status, 401))
+
+            const passthrough = try tryPromise(() => requestHttp(`${server.baseUrl}/api/console/snapshot`, "GET", {}))
+            try Effect.try(() => {
+              assert.strictEqual(passthrough.status, 404)
+              assert.strictEqual(JSON.parse(new TextDecoder().decode(passthrough.body)).unhandledByVoice, true)
+            })
+
+            const healthRes = try tryPromise(() => requestHttp(`${server.baseUrl}/voice/health`, "GET", authHeaders))
+            try Effect.try(() => {
+              assert.strictEqual(healthRes.status, 200)
+              assert.strictEqual(healthRes.headers["cartesia-version"], "2026-08-14")
+              const parsed = JSON.parse(new TextDecoder().decode(healthRes.body)) as { ok: boolean; status: string }
+              assert.strictEqual(parsed.ok, true)
+              assert.strictEqual(parsed.status, "ready")
+            })
+
+            const ttsRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/tts/bytes`,
+                "POST",
+                { ...authHeaders, "Content-Type": "application/json" },
+                JSON.stringify({
+                  model_id: "paradee-8m",
+                  transcript: "Bluebox local voice route check.",
+                  voice: { mode: "id", id: DEFAULT_VOICE_ID },
+                  output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
+                }),
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(ttsRes.status, 200)
+              assert.strictEqual(ttsRes.headers["content-type"], "audio/wav")
+              assert.notStrictEqual(decodeWavToPcm16(ttsRes.body), undefined)
+            })
+
+            const speechRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/v1/audio/speech`,
+                "POST",
+                { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+                JSON.stringify({ model: "paradee-8m", input: "OpenAI speech alias", voice: "alloy", response_format: "wav" }),
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(speechRes.status, 200)
+              assert.notStrictEqual(decodeWavToPcm16(speechRes.body), undefined)
+            })
+
+            const badRateRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/stt/transcribe?sample_rate=notanumber`,
+                "POST",
+                { ...authHeaders, "Content-Type": "audio/wav" },
+                speechRes.body,
+              ),
+            )
+            try Effect.try(() => assert.strictEqual(badRateRes.status, 400))
+
+            const sttForm = buildMultipart([
+              { name: "file", filename: "sample.wav", bytes: speechRes.body },
+              { name: "model", value: "phonon-2" },
+              { name: "response_format", value: "json" },
+            ])
+            const transRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/v1/audio/transcriptions`,
+                "POST",
+                { ...authHeaders, "Content-Type": sttForm.contentType },
+                sttForm.body,
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(transRes.status, 200)
+              const parsed = JSON.parse(new TextDecoder().decode(transRes.body)) as { text: string }
+              assert.strictEqual(parsed.text.length > 0, true)
+            })
+
+            const badCloneForm = buildMultipart([
+              { name: "clip", filename: "clip.wav", bytes: ttsRes.body },
+              { name: "name", value: "Missing Consent" },
+            ])
+            const badCloneRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/voices/clone`,
+                "POST",
+                { ...authHeaders, "Content-Type": badCloneForm.contentType },
+                badCloneForm.body,
+              ),
+            )
+            try Effect.try(() => assert.strictEqual(badCloneRes.status, 400))
+
+            const okCloneForm = buildMultipart([
+              { name: "clip", filename: "clip.wav", bytes: ttsRes.body },
+              { name: "name", value: "Consented Voice" },
+              { name: "speaker_consent", value: "true" },
+            ])
+            const okCloneRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/voices/clone`,
+                "POST",
+                { ...authHeaders, "Content-Type": okCloneForm.contentType },
+                okCloneForm.body,
+              ),
+            )
+            const createdClone = try Effect.try(
+              () => JSON.parse(new TextDecoder().decode(okCloneRes.body)) as { id: string; cloned: boolean },
+            )
+            try Effect.try(() => {
+              assert.strictEqual(okCloneRes.status, 201)
+              assert.strictEqual(createdClone.cloned, true)
+            })
+
+            const cloneSynthRes = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/tts/bytes`,
+                "POST",
+                { ...authHeaders, "Content-Type": "application/json" },
+                JSON.stringify({
+                  model_id: "paradee-8m",
+                  transcript: "Refuse fake clone",
+                  voice: createdClone.id,
+                  output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
+                }),
+              ),
+            )
+            try Effect.try(() => assert.strictEqual(cloneSynthRes.status, 501))
+
+            const wsTtsFrames = try tryPromise(() =>
+              runWsTtsSession(`${server.wsBaseUrl}/tts/websocket?cartesia_version=2026-08-14`, authHeaders, {
+                context_id: "ctx-ws-1",
+                model_id: "paradee-8m",
+                transcript: "Streaming voice timestamps test",
+                voice: { mode: "id", id: DEFAULT_VOICE_ID },
+                output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 16000 },
+                add_timestamps: true,
+                flush: true,
+              }),
+            )
+            try Effect.try(() => {
+              const chunkFrames = wsTtsFrames.filter((f) => f.type === "chunk")
+              assert.strictEqual(chunkFrames.length > 0, true)
+              assert.strictEqual(wsTtsFrames.some((f) => f.type === "timestamps"), true)
+              assert.strictEqual(wsTtsFrames.some((f) => f.type === "flush_done"), true)
+              assert.strictEqual(wsTtsFrames.some((f) => f.type === "done"), true)
+              const firstChunk = chunkFrames[0]?.data
+              assert.strictEqual(typeof firstChunk === "string" && base64Decode(firstChunk).byteLength > 0, true)
+            })
+
+            const synth16k = synthesizeTestSpeechPcm16("Hello live STT", { sampleRate: 16000 })
+            const rawPcmBytes = new Uint8Array(
+              synth16k.pcm16.buffer,
+              synth16k.pcm16.byteOffset,
+              synth16k.pcm16.byteLength,
+            )
+            const wsSttResult = try tryPromise(() =>
+              runWsSttSession(
+                `${server.wsBaseUrl}/stt/websocket?model=phonon-2&encoding=pcm_s16le&sample_rate=16000&language=en`,
+                authHeaders,
+                [rawPcmBytes.subarray(0, 4096), rawPcmBytes.subarray(4096)],
+              ),
+            )
+            try Effect.try(() => {
+              const transcriptFrame = wsSttResult.frames.find((f) => f.type === "transcript") as
+                | { is_final?: boolean; text?: string }
+                | undefined
+              assert.strictEqual(transcriptFrame?.is_final, true)
+              assert.strictEqual((transcriptFrame?.text?.length ?? 0) > 0, true)
+              assert.strictEqual(wsSttResult.frames.some((f) => f.type === "done"), true)
+            })
+
+            const badWsRate = try tryPromise(() =>
+              runWsSttSession(`${server.wsBaseUrl}/stt/websocket?sample_rate=abc`, authHeaders, [], false),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(badWsRate.closeCode, 4400)
+              assert.strictEqual(badWsRate.frames[0]?.status_code, 400)
+            })
+
+            const oversizedChunk = new Uint8Array(Math.floor(MAX_WS_STT_BUFFER_BYTES / 2) + 1024)
+            const overflowWs = try tryPromise(() =>
+              runWsSttSession(
+                `${server.wsBaseUrl}/stt/websocket?sample_rate=16000`,
+                authHeaders,
+                [oversizedChunk, oversizedChunk],
+                false,
+              ),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(overflowWs.closeCode, 1009)
+              assert.strictEqual(overflowWs.frames[0]?.status_code, 413)
+            })
+          },
+          Effect.promise(() => server.close()),
+        )
+      }
+    },
+  )
 })

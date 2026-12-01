@@ -1,12 +1,625 @@
+// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import { assert, describe, it } from "@effect/vitest"
-import { describeMcpServer } from "../src/index.vibe"
+import {
+  Call,
+  Pairing,
+  Policy,
+  Voice,
+  base64Encode,
+  base64UrlEncode,
+  sha256Bytes,
+  sha256Hex,
+} from "@bluebox/core"
+import {
+  type CallTransport,
+  createChatRelayHub,
+  openBlueboxStore,
+} from "@bluebox/phone"
+import { createVoiceClient, encodePcm16ToWav, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
+import {
+  BlueboxMcpBackend,
+  MCP_TOOL_DEFINITIONS,
+  McpToolError,
+  OAuthServerStore,
+  connectInMemoryMcpClient,
+  describeMcpServer,
+  executeMcpTool,
+  inMemoryBlueboxBackendLayer,
+  makeBlueboxRuntimeMcpLayer,
+  makeInMemoryBlueboxBackend,
+  oauthServerStoreLayer,
+  startHttpMcpServer,
+} from "../src/index.vibe"
+import {
+  extractConsentCsrfToken,
+  httpRequest,
+  inspectPersistedFile,
+  makeTempBlueboxDir,
+  parseJsonObject,
+  removeTempBlueboxDir,
+} from "./http-helper.ts"
 
-describe("@bluebox/mcp scaffold", () => {
-  it("describes the Bluebox MCP server", () => {
-    const descriptor = describeMcpServer("stdio")
-    assert.strictEqual(descriptor.serverName, "bluebox")
-    assert.strictEqual(descriptor.transport, "stdio")
-    assert.strictEqual(descriptor.voiceSubsystem, "voice")
-    assert.strictEqual(descriptor.phoneSubsystem, "phone")
+function makeTestLayers(persistPath?: string) {
+  return Layer.mergeAll(
+    Voice.machine(),
+    Policy.machine(),
+    Call.machine(),
+    Pairing.machine(),
+    inMemoryBlueboxBackendLayer(),
+    oauthServerStoreLayer(persistPath),
+  )
+}
+
+function readToolJson(res: unknown): Record<string, unknown> {
+  const rec = typeof res === "object" && res !== null ? (res as { readonly content?: unknown }) : {}
+  const items = Array.isArray(rec.content) ? rec.content : []
+  const first = items[0] as { readonly text?: string } | undefined
+  return parseJsonObject(first?.text ?? "{}")
+}
+
+describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+  it.effect('enforces voice consent, rehearsal, policy dial gating, audio lease exclusivity, and chat-relay over MCP tools (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', effect () => {
+    provide makeTestLayers() {
+      const policy = try Policy.Machine
+      const callMachine = try Call.Machine
+      const backend = try BlueboxMcpBackend
+
+      const descriptor = describeMcpServer("stdio")
+      try Effect.try(() => assert.strictEqual(descriptor.serverName, "bluebox"))
+      try Effect.try(() => assert.strictEqual(descriptor.oauth21Required, false))
+
+      const agentPair = try connectInMemoryMcpClient({
+        actorId: "mcp-agent",
+        humanConfirmed: false,
+      })
+
+      const listed = try tryPromise(() => agentPair.client.listTools())
+      try Effect.try(() => assert.strictEqual(listed.tools.length, MCP_TOOL_DEFINITIONS.length))
+      try Effect.try(() => assert.strictEqual(listed.tools.length, 13))
+
+      const unknownField = try tryPromise(() =>
+        agentPair.client.callTool({ name: "voice_list", arguments: { extraField: true } }),
+      )
+      try Effect.try(() => assert.strictEqual(unknownField.isError, true))
+
+      const voicesRes = try tryPromise(() =>
+        agentPair.client.callTool({ name: "voice_list", arguments: {} }),
+      )
+      try Effect.try(() => assert.strictEqual(voicesRes.isError, false))
+      const voicesPayload = try Effect.try(() => readToolJson(voicesRes))
+      try Effect.try(() => assert.strictEqual(voicesPayload.daemonStatus, "DaemonReady"))
+      try Effect.try(() => assert.ok(Array.isArray(voicesPayload.voices) && voicesPayload.voices.length >= 8))
+
+      const speakRes = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "voice_speak",
+          arguments: { text: "Bluebox local synthesis check.", voiceId: "af_heart", format: "wav" },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(speakRes.isError, false))
+      const speakPayload = try Effect.try(() => readToolJson(speakRes))
+      try Effect.try(() => assert.strictEqual(speakPayload.mimeType, "audio/wav"))
+      const audioBase64 = String(speakPayload.audioBase64 ?? "")
+      try Effect.try(() => assert.ok(audioBase64.length > 40))
+
+      const transcribeRes = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "voice_transcribe",
+          arguments: { audioBase64, language: "en-US" },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(transcribeRes.isError, false))
+      const transcribePayload = try Effect.try(() => readToolJson(transcribeRes))
+      try Effect.try(() => assert.strictEqual(transcribePayload.localStt, true))
+
+      const unconsentedClone = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "voice_clone",
+          arguments: { name: "No Consent Voice", audioBase64, speakerConsent: false },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(unconsentedClone.isError, true))
+      const unconsentedJson = try Effect.try(() => readToolJson(unconsentedClone))
+      try Effect.try(() => assert.strictEqual(unconsentedJson.error, "CONSENT_REQUIRED"))
+
+      const consentedClone = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "voice_clone",
+          arguments: { name: "Studio Narrator", audioBase64, speakerConsent: true },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(consentedClone.isError, false))
+
+      const rehearsalRes = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "call_rehearse",
+          arguments: {
+            destination: "415-555-0101",
+            objective: "Check local store hours",
+            callerTurns: ["Hello, main desk speaking."],
+          },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(rehearsalRes.isError, false))
+      const rehearsalPayload = try Effect.try(() => readToolJson(rehearsalRes))
+      const rehearsalCall = rehearsalPayload.call as { readonly status: string; readonly audioRouteLeased: boolean }
+      try Effect.try(() => assert.strictEqual(rehearsalCall.status, "CallCompleted"))
+      try Effect.try(() => assert.strictEqual(rehearsalCall.audioRouteLeased, false))
+
+      const preparedRes = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "call_prepare",
+          arguments: {
+            callId: "call-live-1",
+            idempotencyKey: "idem-live-1",
+            destination: "+1 (415) 555-0101",
+            objective: "Confirm appointment time",
+            mode: "MacContinuity",
+          },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(preparedRes.isError, false))
+
+      const blockedLocalSafe = try tryPromise(() =>
+        agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
+      )
+      try Effect.try(() => assert.strictEqual(blockedLocalSafe.isError, true))
+      try Effect.try(() => assert.strictEqual(readToolJson(blockedLocalSafe).error, "POLICY_DENIED"))
+
+      try policy.send({ type: "setPosture", nextPosture: "Supervised" })
+      try policy.send({ type: "addAllowlistNumber", destination: "+14155550101" })
+
+      const blockedUnconfirmed = try tryPromise(() =>
+        agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
+      )
+      try Effect.try(() => assert.strictEqual(blockedUnconfirmed.isError, true))
+      try Effect.try(() => assert.strictEqual(readToolJson(blockedUnconfirmed).error, "HUMAN_CONFIRMATION_REQUIRED"))
+
+      const humanPair = try connectInMemoryMcpClient({
+        actorId: "local-human",
+        humanConfirmed: true,
+      })
+      const dialedRes = try tryPromise(() =>
+        humanPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
+      )
+      try Effect.try(() => assert.strictEqual(dialedRes.isError, false))
+      const liveCallState = try callMachine.get()
+      try Effect.try(() => assert.strictEqual(liveCallState.audioLeaseOwner, "call-live-1"))
+
+      const pendingTurn = try backend.enqueueRelayCallerTurn("call-live-1", "Hi, what time works for you?")
+      const pollRes = try tryPromise(() =>
+        agentPair.client.callTool({ name: "call_relay_poll", arguments: { callId: "call-live-1" } }),
+      )
+      try Effect.try(() => assert.strictEqual(readToolJson(pollRes).pending, true))
+
+      const secretReply = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "call_relay_reply",
+          arguments: { callId: "call-live-1", turnId: pendingTurn.turnId, text: "Use sk_car_1234567890abcdef" },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(secretReply.isError, true))
+      try Effect.try(() => assert.strictEqual(readToolJson(secretReply).error, "SECRET_BLOCKED"))
+
+      const cleanReply = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "call_relay_reply",
+          arguments: { callId: "call-live-1", turnId: pendingTurn.turnId, text: "Three PM works great, thank you." },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(cleanReply.isError, false))
+
+      const hangupRes = try tryPromise(() =>
+        agentPair.client.callTool({ name: "call_hangup", arguments: { callId: "call-live-1", hangupConfirmed: true } }),
+      )
+      try Effect.try(() => assert.strictEqual(hangupRes.isError, false))
+      const afterHangup = try callMachine.get()
+      try Effect.try(() => assert.strictEqual(afterHangup.audioLeaseOwner, ""))
+
+      const policyRes = try tryPromise(() =>
+        agentPair.client.callTool({ name: "policy_status", arguments: {} }),
+      )
+      const policyJson = try Effect.try(() => readToolJson(policyRes))
+      try Effect.try(() => assert.strictEqual("keyring" in policyJson, false))
+      try Effect.try(() => assert.strictEqual(policyJson.posture, "Supervised"))
+
+      const allowlistRes = try tryPromise(() =>
+        agentPair.client.callTool({ name: "allowlist_list", arguments: {} }),
+      )
+      const allowlistJson = try Effect.try(() => readToolJson(allowlistRes))
+      try Effect.try(() => assert.ok(Array.isArray(allowlistJson.allowlist) && allowlistJson.allowlist.length === 1))
+
+      try tryPromise(() => agentPair.close())
+      try tryPromise(() => humanPair.close())
+    }
+  })
+
+  it.effect('runs OAuth 2.1 PKCE S256 Streamable HTTP MCP wired to Pairing.Machine with 0o600 hashed token persistence and replay revocation (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', effect () => {
+    const tmpDir = try Effect.try(() => makeTempBlueboxDir())
+    const persistPath = `${tmpDir}/oauth-state.json`
+    try ensuring(
+      effect {
+        provide makeTestLayers(persistPath) {
+          const pairing = try Pairing.Machine
+          const oauthStore = try OAuthServerStore
+          const server = try startHttpMcpServer({ host: "127.0.0.1", port: 0 })
+
+          const health = try tryPromise(() => httpRequest(`${server.url}/health`))
+          try Effect.try(() => assert.strictEqual(health.status, 200))
+
+          const unauthMcp = try tryPromise(() => httpRequest(`${server.url}/mcp`, { method: "POST", body: "{}" }))
+          try Effect.try(() => assert.strictEqual(unauthMcp.status, 401))
+          try Effect.try(() => assert.ok((unauthMcp.headers["www-authenticate"] ?? "").includes("oauth-protected-resource")))
+
+          const wellKnownAs = try tryPromise(() => httpRequest(`${server.url}/.well-known/oauth-authorization-server`))
+          try Effect.try(() => assert.strictEqual(wellKnownAs.status, 200))
+
+          const regRes = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                client_name: "remote-mcp-agent",
+                redirect_uris: ["http://127.0.0.1:9999/callback"],
+                scope: "voice:read voice:speak policy:read",
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(regRes.status, 201))
+          const clientId = String((try Effect.try(() => parseJsonObject(regRes.text))).client_id)
+
+          const verifier = "bluebox-pkce-verifier-0123456789abcdef0123456789abcdef"
+          const challenge = base64UrlEncode(sha256Bytes(verifier))
+          const authGet = try tryPromise(() =>
+            httpRequest(
+              `${server.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9999/callback")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256&state=st-42`,
+            ),
+          )
+          try Effect.try(() => assert.strictEqual(authGet.status, 200))
+          const csrfToken = extractConsentCsrfToken(authGet.text)
+          try Effect.try(() => assert.ok(csrfToken.length >= 20))
+
+          const pendingPairing = try pairing.get()
+          try Effect.try(() => assert.strictEqual(pendingPairing.sessions.length, 1))
+          try Effect.try(() => assert.strictEqual(pendingPairing.sessions[0]?.status, "PairPending"))
+
+          const forgedPost = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/authorize`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: "csrf_token=forged-token&decision=approve",
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(forgedPost.status, 403))
+
+          const approvedPost = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/authorize`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: `csrf_token=${encodeURIComponent(csrfToken)}&decision=approve`,
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(approvedPost.status, 302))
+          const location = approvedPost.headers.location ?? ""
+          const redirectUrl = try Effect.try(() => new URL(location))
+          const code = redirectUrl.searchParams.get("code") ?? ""
+          try Effect.try(() => assert.ok(code.length >= 20))
+          try Effect.try(() => assert.strictEqual(redirectUrl.searchParams.get("state"), "st-42"))
+
+          const approvedPairing = try pairing.get()
+          try Effect.try(() => assert.strictEqual(approvedPairing.sessions[0]?.status, "PairApproved"))
+          try Effect.try(() => assert.strictEqual(approvedPairing.sessions[0]?.humanApproved, true))
+          const afterConsentState = try oauthStore.getState()
+          try Effect.try(() => assert.strictEqual(afterConsentState.consents.size, 0))
+          try Effect.try(() => assert.strictEqual(afterConsentState.authCodes.size, 1))
+
+          const tokenRes = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/token`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "authorization_code",
+                code,
+                client_id: clientId,
+                redirect_uri: "http://127.0.0.1:9999/callback",
+                code_verifier: verifier,
+              }).toString(),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(tokenRes.status, 200))
+          const afterExchangeState = try oauthStore.getState()
+          try Effect.try(() => assert.strictEqual(afterExchangeState.authCodes.size, 0))
+
+          const localIssued = try oauthStore.issueLocalBearerToken("cli-expiry-check", "policy:read")
+          const afterLocalState = try oauthStore.getState()
+          const afterLocalPairing = try pairing.get()
+          const localTokenRecord = afterLocalState.tokens.get(localIssued.tokenHash)
+          const localPairedToken = Pairing.findToken(afterLocalPairing.tokens, localIssued.tokenId)
+          try Effect.try(() => assert.strictEqual(localTokenRecord?.expiresAt, localPairedToken.expiresAt))
+          const tokens = try Effect.try(() => parseJsonObject(tokenRes.text))
+          const accessToken = String(tokens.access_token)
+          const refreshToken = String(tokens.refresh_token)
+          try Effect.try(() => assert.ok(accessToken.startsWith("bbx_")))
+
+          const collectedPairing = try pairing.get()
+          try Effect.try(() => assert.strictEqual(collectedPairing.sessions[0]?.status, "PairCollected"))
+          try Effect.try(() => assert.strictEqual(collectedPairing.tokens[0]?.status, "TokenActive"))
+          try Effect.try(() => assert.strictEqual(collectedPairing.tokens[0]?.tokenHash, sha256Hex(accessToken)))
+
+          const persisted = try Effect.try(() => inspectPersistedFile(tmpDir, "oauth-state.json"))
+          try Effect.try(() => assert.strictEqual(persisted.exists, true))
+          try Effect.try(() => assert.strictEqual(persisted.mode, 0o600))
+          try Effect.try(() => assert.strictEqual(persisted.text.includes(accessToken), false))
+          try Effect.try(() => assert.strictEqual(persisted.text.includes(refreshToken), false))
+          try Effect.try(() => assert.strictEqual(persisted.text.includes(sha256Hex(accessToken)), true))
+
+          const mcpCall = try tryPromise(() =>
+            httpRequest(`${server.url}/mcp`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: "policy_status", arguments: {} },
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(mcpCall.status, 200))
+          try Effect.try(() => assert.ok(mcpCall.text.includes("LocalSafe")))
+
+          const rotatedRes = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/token`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "refresh_token",
+                refresh_token: refreshToken,
+                client_id: clientId,
+              }).toString(),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(rotatedRes.status, 200))
+          const rotatedAccess = String((try Effect.try(() => parseJsonObject(rotatedRes.text))).access_token)
+
+          const replayRes = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/token`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "refresh_token",
+                refresh_token: refreshToken,
+                client_id: clientId,
+              }).toString(),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(replayRes.status, 400))
+
+          const revokedPairing = try pairing.get()
+          try Effect.try(() => assert.strictEqual(revokedPairing.tokens[0]?.status, "TokenRevoked"))
+
+          const afterRevokeMcp = try tryPromise(() =>
+            httpRequest(`${server.url}/mcp`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${rotatedAccess}`,
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 2,
+                method: "tools/list",
+                params: {},
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(afterRevokeMcp.status, 401))
+
+          try tryPromise(() => server.close())
+        }
+      },
+      Effect.sync(() => removeTempBlueboxDir(tmpDir)),
+    )
+  })
+
+  it.effect('prevents orphan voice clones on storage failure, guards needsHangup before side effects, honors relay endCall, and wires real store/transport backend (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', effect () => {
+    const tmpDir = try Effect.try(() => makeTempBlueboxDir())
+    const sampleWav = encodePcm16ToWav(synthesizeTestSpeechPcm16("Hello world test clip", { sampleRate: 16000 }).pcm16, 16000)
+    const sampleBase64 = base64Encode(sampleWav)
+
+    let hangupTransportCalls = 0
+    let failStoreClone = true
+    const instrumentedLayer = Layer.mergeAll(
+      Voice.machine(),
+      Policy.machine(),
+      Call.machine(),
+      Pairing.machine(),
+      Layer.effect(
+        BlueboxMcpBackend,
+        effect {
+          const base = try makeInMemoryBlueboxBackend()
+          return {
+            ...base,
+            effect storeVoiceClip() {
+              if (failStoreClone) {
+                throw new McpToolError({ code: "BACKEND_ERROR", message: "Simulated clone backend failure" })
+              }
+              return { stored: true, voiceId: "canonical-clone-99", clipPath: "memory://canonical-clone-99" }
+            },
+            effect hangupCallTransport(input) {
+              hangupTransportCalls += 1
+              return try base.hangupCallTransport(input)
+            },
+          }
+        },
+      ),
+    )
+
+    provide instrumentedLayer {
+      const voiceMachine = try Voice.Machine
+      const policyMachine = try Policy.Machine
+      const callMachine = try Call.Machine
+      const backend = try BlueboxMcpBackend
+      const humanCtx = { actorId: "local-human", humanConfirmed: true }
+
+      const beforeCount = (try voiceMachine.get()).voices.length
+      const failedClone = executeMcpTool(humanCtx, "voice_clone", {
+        name: "Orphan Guard Voice",
+        audioBase64: sampleBase64,
+        speakerConsent: true,
+      }) catch (err) => ({ failed: true as const, code: err.code })
+      const afterFailedCount = (try voiceMachine.get()).voices.length
+      try Effect.try(() => assert.strictEqual((failedClone as { readonly failed?: boolean }).failed, true))
+      try Effect.try(() => assert.strictEqual(afterFailedCount, beforeCount))
+
+      failStoreClone = false
+      const okClone = (try executeMcpTool(humanCtx, "voice_clone", {
+        name: "Canonical Voice",
+        audioBase64: sampleBase64,
+        speakerConsent: true,
+      })) as { readonly voice: { readonly voiceId: string } }
+      const afterOkVoices = (try voiceMachine.get()).voices
+      try Effect.try(() => assert.strictEqual(okClone.voice.voiceId, "canonical-clone-99"))
+      try Effect.try(() => assert.strictEqual(Voice.findVoice(afterOkVoices, "canonical-clone-99").voiceId, "canonical-clone-99"))
+
+      try policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+      try policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199" })
+      try executeMcpTool(humanCtx, "call_prepare", {
+        callId: "call-guard-mac",
+        idempotencyKey: "idem-guard-mac",
+        destination: "+14155550199",
+        objective: "Test hangup confirmation guard",
+        mode: "MacContinuity",
+      })
+      try executeMcpTool(humanCtx, "call_dial", { callId: "call-guard-mac" })
+      const macRelayTurn = try backend.enqueueRelayCallerTurn("call-guard-mac", "Still on the line?")
+
+      const unconfirmedHangup = executeMcpTool(humanCtx, "call_hangup", {
+        callId: "call-guard-mac",
+      }) catch (err) => ({ failed: true as const, code: err.code })
+      try Effect.try(() => assert.strictEqual((unconfirmedHangup as { readonly code?: string }).code, "HANGUP_CONFIRMATION_REQUIRED"))
+      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 0))
+      const stillPending = try backend.pollRelayTurn({ callId: "call-guard-mac", timeoutMs: 0 })
+      try Effect.try(() => assert.strictEqual(stillPending?.turnId, macRelayTurn.turnId))
+
+      const macRelayEnd = (try executeMcpTool(humanCtx, "call_relay_reply", {
+        callId: "call-guard-mac",
+        turnId: macRelayTurn.turnId,
+        text: "Goodbye for now.",
+        endCall: true,
+      })) as { readonly callEnded: boolean; readonly needsHangupConfirmation?: boolean }
+      try Effect.try(() => assert.strictEqual(macRelayEnd.callEnded, false))
+      try Effect.try(() => assert.strictEqual(macRelayEnd.needsHangupConfirmation, true))
+      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 0))
+
+      try executeMcpTool(humanCtx, "call_hangup", { callId: "call-guard-mac", hangupConfirmed: true })
+      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 1))
+
+      try executeMcpTool(humanCtx, "call_prepare", {
+        callId: "call-relay-rehearsal",
+        idempotencyKey: "idem-relay-rehearsal",
+        destination: "+14155550199",
+        objective: "Verify relay endCall completes rehearsal",
+        mode: "Rehearsal",
+      })
+      try executeMcpTool(humanCtx, "call_dial", { callId: "call-relay-rehearsal" })
+      const rehTurn = try backend.enqueueRelayCallerTurn("call-relay-rehearsal", "Are we done?")
+      const rehReply = (try executeMcpTool(humanCtx, "call_relay_reply", {
+        callId: "call-relay-rehearsal",
+        turnId: rehTurn.turnId,
+        text: "Yes, thank you and goodbye.",
+        endCall: true,
+      })) as { readonly delivered: boolean; readonly callEnded: boolean }
+      const afterRehCalls = (try callMachine.get()).calls
+      try Effect.try(() => assert.strictEqual(rehReply.delivered, true))
+      try Effect.try(() => assert.strictEqual(rehReply.callEnded, true))
+      try Effect.try(() => assert.strictEqual(Call.findCall(afterRehCalls, "call-relay-rehearsal").status, "CallCompleted"))
+    }
+
+    const store = try openBlueboxStore({ dataDir: tmpDir })
+    try ensuring(
+      effect {
+        let armCount = 0
+        let dialCount = 0
+        let hangupCount = 0
+        const mockMacTransport: CallTransport = {
+          mode: "MacContinuity",
+          name: "mock-mac-continuity",
+          effect arm() {
+            armCount += 1
+            return { armed: true, audioRouteLeased: true }
+          },
+          effect dial(ctx) {
+            dialCount += 1
+            return { connected: true, remoteCallId: `mac-${ctx.callId}`, telUri: `tel:${ctx.destination}` }
+          },
+          effect speak() {
+            return { audio: sampleWav, byteLength: sampleWav.byteLength }
+          },
+          effect sendDtmf() {
+            return sampleWav
+          },
+          effect hangup(ctx) {
+            hangupCount += 1
+            return { hangupConfirmed: ctx.hangupConfirmed, leaseReleased: true }
+          },
+        }
+        const voiceClient = createVoiceClient({ mode: "test", dataDir: tmpDir })
+        const relayHub = try createChatRelayHub()
+        const runtimeLayer = makeBlueboxRuntimeMcpLayer({
+          store,
+          voiceClient,
+          relayHub,
+          transports: { MacContinuity: mockMacTransport },
+        })
+        provide runtimeLayer {
+          const ctx = { actorId: "local-human", humanConfirmed: true }
+          const spoken = (try executeMcpTool(ctx, "voice_speak", {
+            text: "Testing real audio duration calculation from decoded wav.",
+            sampleRate: 24000,
+            format: "wav",
+          })) as { readonly durationMs: number; readonly byteLength: number }
+          try Effect.try(() => assert.ok(spoken.byteLength > 44 && spoken.durationMs >= 400))
+
+          const cloned = (try executeMcpTool(ctx, "voice_clone", {
+            name: "Store Canonical Voice",
+            audioBase64: sampleBase64,
+            speakerConsent: true,
+          })) as { readonly voice: { readonly voiceId: string }; readonly clipPath?: string }
+          try Effect.try(() => assert.ok(cloned.voice.voiceId.length > 0))
+          try Effect.try(() => assert.ok((cloned.clipPath ?? "").endsWith(cloned.voice.voiceId)))
+
+          try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+          try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199" })
+          try executeMcpTool(ctx, "call_prepare", {
+            callId: "call-rt-1",
+            idempotencyKey: "idem-rt-1",
+            destination: "+14155550199",
+            objective: "Verify real transport arm/dial/hangup + SQLite sync",
+            mode: "MacContinuity",
+          })
+          try executeMcpTool(ctx, "call_dial", { callId: "call-rt-1" })
+          try Effect.try(() => assert.strictEqual(armCount, 1))
+          try Effect.try(() => assert.strictEqual(dialCount, 1))
+          const liveRow = try store.getCallRecord("call-rt-1")
+          try Effect.try(() => assert.strictEqual(liveRow?.status, "CallLive"))
+          try Effect.try(() => assert.strictEqual(liveRow?.remoteCallId, "mac-call-rt-1"))
+
+          try executeMcpTool(ctx, "call_hangup", { callId: "call-rt-1", hangupConfirmed: true })
+          try Effect.try(() => assert.strictEqual(hangupCount, 1))
+          const endedRow = try store.getCallRecord("call-rt-1")
+          try Effect.try(() => assert.strictEqual(endedRow?.status, "CallEnded"))
+        }
+      },
+      effect {
+        try store.close()
+        try Effect.sync(() => removeTempBlueboxDir(tmpDir))
+      },
+    )
   })
 })

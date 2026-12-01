@@ -1,23 +1,91 @@
 import { BLUEBOX_VERSION } from "@bluebox/core"
-import { describePhoneSubsystem } from "@bluebox/phone"
-import { describeVoiceSubsystem } from "@bluebox/voice"
 
 export schema McpTransportMode = "stdio" | "streamable-http"
 
 export schema McpServerDescriptor {
   readonly serverName: "bluebox"
   readonly transport: McpTransportMode
+  readonly oauth21Required: boolean
   readonly version: string
-  readonly voiceSubsystem: string
-  readonly phoneSubsystem: string
 }
 
 export function describeMcpServer(transport: McpTransportMode): McpServerDescriptor {
   return {
     serverName: "bluebox",
     transport,
+    oauth21Required: transport === "streamable-http",
     version: BLUEBOX_VERSION,
-    voiceSubsystem: describeVoiceSubsystem().subsystem,
-    phoneSubsystem: describePhoneSubsystem().subsystem,
   }
 }
+
+export {
+  MCP_SDK_TOOLS,
+  MCP_TOOL_DEFINITIONS,
+  isMcpToolName,
+  validateToolArguments,
+  type McpToolDefinition,
+  type McpToolName,
+} from "./tools.vibe"
+
+export {
+  BlueboxMcpBackend,
+  McpToolError,
+  captureBlueboxMcpLayer,
+  ensureDefaultVoicesRegistered,
+  executeMcpTool,
+  executeMcpToolAsCallResult,
+  inMemoryBlueboxBackendLayer,
+  makeInMemoryBlueboxBackend,
+  type BlueboxMcpCoreServices,
+  type CallMetaRecord,
+  type CallTranscriptTurn,
+  type McpCallContext,
+  type McpErrorCode,
+  type PendingRelayTurn,
+  type SynthesizeResult,
+  type TranscribeResult,
+} from "./backend.vibe"
+
+export {
+  OAuthServerStore,
+  SUPPORTED_OAUTH_SCOPES,
+  authenticateBearerHeader,
+  buildAuthorizationServerMetadata,
+  buildProtectedResourceMetadata,
+  handleOAuthRequest,
+  makeOAuthServerStore,
+  oauthServerStoreLayer,
+  type HashedTokenRecord,
+  type OAuthStoreState,
+  type RegisteredOAuthClient,
+} from "./oauth.vibe"
+
+export {
+  buildScopedSdkServer,
+  connectInMemoryMcpClient,
+  startHttpMcpServer,
+  startStdioMcpServer,
+  type BlueboxMcpServices,
+  type HttpMcpServerOptions,
+} from "./server.vibe"
+
+export {
+  makeBlueboxRuntimeMcpLayer,
+  makeStoreBlueboxBackend,
+  type StoreBlueboxBackendOptions,
+} from "./runtime-adapter.vibe"
+
+export {
+  jsonResponse,
+  randomOpaqueToken,
+  randomUserCode,
+  readUtf8IfExists,
+  tryParseJsonRecord,
+  writeUtf8Atomic,
+  type HttpResponseSpec,
+  type HttpUpgradeHandler,
+  type InMemoryMcpPair,
+  type RawHttpRequest,
+  type RawPreBodyHandler,
+  type RunningHttpServer,
+} from "./platform.ts"

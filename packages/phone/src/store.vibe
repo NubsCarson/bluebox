@@ -1,0 +1,1506 @@
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+import {
+  Call,
+  DEFAULT_LOCAL_VOICES,
+  Pairing,
+  Policy,
+  Voice,
+  sha256Hex,
+  toErrorMessage,
+} from "@bluebox/core"
+import {
+  AudioLeaseConflictError,
+  HangupRequiredError,
+  SecretVaultError,
+  StorageError,
+} from "./errors.vibe"
+
+export type MachineName = "voice" | "policy" | "call" | "pairing"
+
+export interface OpenBlueboxStoreOptions {
+  readonly dataDir?: string
+  readonly seedDefaultVoices?: boolean
+}
+
+export interface CallRecord {
+  readonly callId: string
+  readonly idempotencyKey: string
+  readonly destination: string
+  readonly voiceId: string
+  readonly mode: Call.CallMode
+  readonly status: Call.CallStatus
+  readonly objective: string
+  readonly systemPrompt: string
+  readonly transport: string
+  readonly remoteCallId: string
+  readonly recordRequested: boolean
+  readonly recordingConsent: Call.ConsentStatus
+  readonly recordingSaved: boolean
+  readonly recordingPath: string
+  readonly audioRouteLeased: boolean
+  readonly needsHangup: boolean
+  readonly turnCount: number
+  readonly outcome: string
+  readonly metadataJson: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly endedAt: number | undefined
+}
+
+export interface CallTurnRecord {
+  readonly turnId: number
+  readonly callId: string
+  readonly seq: number
+  readonly speaker: Call.TurnSpeaker
+  readonly text: string
+  readonly audioBytes: number
+  readonly metadataJson: string
+  readonly createdAt: number
+}
+
+export interface SavedContextRecord {
+  readonly key: string
+  readonly value: string
+  readonly updatedAt: number
+}
+
+export interface SecretMetadata {
+  readonly secretId: string
+  readonly label: string
+  readonly createdAt: number
+  readonly rotatedAt: number
+}
+
+export interface AudioRouteLeasePayload {
+  readonly leaseId: string
+  readonly callId: string
+  readonly pid: number
+  readonly previousInput: string
+  readonly previousOutput: string
+  readonly activeInput: string
+  readonly activeOutput: string
+  readonly needsHangup: boolean
+  readonly acquiredAt: number
+}
+
+export interface AudioRouteLeaseRecord extends AudioRouteLeasePayload {
+  readonly releasedAt: number | undefined
+}
+
+export interface StaleLeaseRecoveryResult {
+  readonly recovered: boolean
+  readonly staleLease?: AudioRouteLeasePayload
+  readonly activeLease?: AudioRouteLeasePayload
+  readonly restoreSafe: boolean
+}
+
+export interface BlueboxStoreSnapshot {
+  readonly dataDir: string
+  readonly schemaVersion: number
+  readonly voice: Voice.VoiceState
+  readonly policy: Policy.PolicyState
+  readonly call: Call.CallState
+  readonly pairing: Pairing.PairingState
+  readonly calls: readonly CallRecord[]
+  readonly savedContext: readonly SavedContextRecord[]
+  readonly secrets: readonly SecretMetadata[]
+  readonly audioLease: AudioRouteLeasePayload | undefined
+}
+
+module node {
+  import * as crypto from "node:crypto"
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+  import {
+    type Call,
+    base64Decode,
+    base64Encode,
+    slugify,
+    utf8Decode,
+    utf8Encode,
+  } from "@bluebox/core"
+  import type {
+    AudioRouteLeasePayload,
+    AudioRouteLeaseRecord,
+    CallRecord,
+    CallTurnRecord,
+    MachineName,
+    SavedContextRecord,
+    SecretMetadata,
+    StaleLeaseRecoveryResult,
+  } from "./store.vibe"
+
+  export const LATEST_SCHEMA_VERSION = 1
+
+  export interface SqliteHandle {
+    readonly db: DatabaseSync
+    readonly dataDir: string
+    readonly dbPath: string
+    readonly stateDir: string
+    readonly recordingsDir: string
+    readonly keyFilePath: string
+    readonly audioLeasePath: string
+    readonly masterKeyHex: string
+    closed: boolean
+  }
+
+  interface LeaseConflictCause extends Error {
+    readonly kind: "lease_conflict"
+    readonly ownerCallId: string
+    readonly ownerPid: number
+    readonly leasePath: string
+  }
+
+  interface HangupRequiredCause extends Error {
+    readonly kind: "hangup_required"
+    readonly callId: string
+  }
+
+  function errorCode(cause: unknown): string {
+    if (typeof cause === "object" && cause !== null && "code" in cause) {
+      return String((cause as { readonly code: unknown }).code)
+    }
+    return ""
+  }
+
+  /** @throws {never} */
+  export function isLeaseConflictCause(cause: unknown): cause is LeaseConflictCause {
+    return cause instanceof Error && "kind" in cause && (cause as { readonly kind: unknown }).kind === "lease_conflict"
+  }
+
+  /** @throws {never} */
+  export function isHangupRequiredCause(cause: unknown): cause is HangupRequiredCause {
+    return cause instanceof Error && "kind" in cause && (cause as { readonly kind: unknown }).kind === "hangup_required"
+  }
+
+  function makeLeaseConflictCause(ownerCallId: string, ownerPid: number, leasePath: string): LeaseConflictCause {
+    return Object.assign(new Error(`Audio route lease held by call ${ownerCallId} (pid ${String(ownerPid)})`), {
+      kind: "lease_conflict" as const,
+      ownerCallId,
+      ownerPid,
+      leasePath,
+    })
+  }
+
+  function makeHangupRequiredCause(callId: string, detail: string): HangupRequiredCause {
+    return Object.assign(new Error(detail), {
+      kind: "hangup_required" as const,
+      callId,
+    })
+  }
+
+  /** @throws {never} */
+  export function resolveDataDir(input?: string, cwd?: string): string {
+    const envDir = process.env["BLUEBOX_DATA_DIR"]
+    const raw =
+      input !== undefined && input.trim() !== ""
+        ? input.trim()
+        : envDir !== undefined && envDir.trim() !== ""
+          ? envDir.trim()
+          : "~/.bluebox"
+    if (raw === "~") {
+      return os.homedir()
+    }
+    if (raw.startsWith("~/")) {
+      return path.join(os.homedir(), raw.slice(2))
+    }
+    return path.isAbsolute(raw) ? raw : path.resolve(cwd ?? process.cwd(), raw)
+  }
+
+  function isPidAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) {
+      return false
+    }
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (cause) {
+      return errorCode(cause) !== "ESRCH"
+    }
+  }
+
+  function ensureMasterKey(keyFilePath: string): string {
+    const generated = crypto.randomBytes(32).toString("hex")
+    try {
+      const fd = fs.openSync(keyFilePath, "wx", 0o600)
+      try {
+        fs.writeFileSync(fd, `${generated}\n`, "utf8")
+      } finally {
+        fs.closeSync(fd)
+      }
+      fs.chmodSync(keyFilePath, 0o600)
+      return generated
+    } catch (cause) {
+      if (errorCode(cause) !== "EEXIST") {
+        throw cause
+      }
+    }
+    const existing = fs.readFileSync(keyFilePath, "utf8").trim()
+    if (!/^[0-9a-fA-F]{64}$/.test(existing)) {
+      throw new Error(`Invalid master key file at ${keyFilePath}`)
+    }
+    fs.chmodSync(keyFilePath, 0o600)
+    return existing
+  }
+
+  function deriveSecretAesKey(masterKeyHex: string): Uint8Array {
+    const ikm = Buffer.from(masterKeyHex, "hex")
+    const salt = Buffer.from("bluebox-secrets-v1", "utf8")
+    const info = Buffer.from("secret-record", "utf8")
+    return new Uint8Array(crypto.hkdfSync("sha256", ikm, salt, info, 32))
+  }
+
+  function writeAtomic0600(targetPath: string, content: Uint8Array | string): void {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
+    const tmpPath = `${targetPath}.${String(process.pid)}.${crypto.randomBytes(4).toString("hex")}.tmp`
+    const fd = fs.openSync(tmpPath, "wx", 0o600)
+    try {
+      if (typeof content === "string") {
+        fs.writeFileSync(fd, content, "utf8")
+      } else {
+        fs.writeFileSync(fd, content)
+      }
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.chmodSync(tmpPath, 0o600)
+    fs.renameSync(tmpPath, targetPath)
+  }
+
+  function runMigrations(db: DatabaseSync): void {
+    const row = db.prepare("PRAGMA user_version").get() as Record<string, unknown> | undefined
+    const version = Number(row?.["user_version"] ?? 0)
+    if (version >= LATEST_SCHEMA_VERSION) {
+      return
+    }
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      if (version < 1) {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS machine_states (
+            name TEXT PRIMARY KEY,
+            state_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS calls (
+            call_id TEXT PRIMARY KEY,
+            idempotency_key TEXT NOT NULL UNIQUE,
+            destination TEXT NOT NULL,
+            voice_id TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            status TEXT NOT NULL,
+            objective TEXT NOT NULL DEFAULT '',
+            system_prompt TEXT NOT NULL DEFAULT '',
+            transport TEXT NOT NULL DEFAULT '',
+            remote_call_id TEXT NOT NULL DEFAULT '',
+            record_requested INTEGER NOT NULL DEFAULT 0,
+            recording_consent TEXT NOT NULL DEFAULT 'ConsentNone',
+            recording_saved INTEGER NOT NULL DEFAULT 0,
+            recording_path TEXT NOT NULL DEFAULT '',
+            audio_route_leased INTEGER NOT NULL DEFAULT 0,
+            needs_hangup INTEGER NOT NULL DEFAULT 0,
+            turn_count INTEGER NOT NULL DEFAULT 0,
+            outcome TEXT NOT NULL DEFAULT '',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            ended_at INTEGER
+          );
+          CREATE TABLE IF NOT EXISTS call_turns (
+            turn_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            call_id TEXT NOT NULL REFERENCES calls(call_id) ON DELETE CASCADE,
+            seq INTEGER NOT NULL,
+            speaker TEXT NOT NULL,
+            text TEXT NOT NULL,
+            audio_bytes INTEGER NOT NULL DEFAULT 0,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            UNIQUE(call_id, seq)
+          );
+          CREATE TABLE IF NOT EXISTS saved_context (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS secrets (
+            secret_id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            iv_hex TEXT NOT NULL,
+            tag_hex TEXT NOT NULL,
+            ciphertext_b64 TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            rotated_at INTEGER NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS audio_route_leases (
+            lease_id TEXT PRIMARY KEY,
+            call_id TEXT NOT NULL,
+            pid INTEGER NOT NULL,
+            previous_input TEXT NOT NULL,
+            previous_output TEXT NOT NULL,
+            active_input TEXT NOT NULL,
+            active_output TEXT NOT NULL,
+            needs_hangup INTEGER NOT NULL DEFAULT 0,
+            acquired_at INTEGER NOT NULL,
+            released_at INTEGER
+          );
+          CREATE INDEX IF NOT EXISTS idx_calls_updated ON calls(updated_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_calls_idem ON calls(idempotency_key);
+          CREATE INDEX IF NOT EXISTS idx_call_turns_call ON call_turns(call_id, seq ASC);
+          CREATE INDEX IF NOT EXISTS idx_audio_leases_call ON audio_route_leases(call_id, acquired_at DESC);
+          PRAGMA user_version = 1;
+        `)
+      }
+      db.exec("COMMIT")
+    } catch (cause) {
+      db.exec("ROLLBACK")
+      throw cause
+    }
+  }
+
+  /** @throws {Error} */
+  export function openSqlite(dataDirInput?: string): SqliteHandle {
+    const dataDir = resolveDataDir(dataDirInput)
+    const stateDir = path.join(dataDir, "state")
+    const recordingsDir = path.join(dataDir, "recordings")
+    const dbPath = path.join(dataDir, "bluebox.db")
+    const keyFilePath = path.join(stateDir, "master.key")
+    const audioLeasePath = path.join(stateDir, "audio-route-lease.json")
+
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    fs.mkdirSync(recordingsDir, { recursive: true, mode: 0o700 })
+
+    const masterKeyHex = ensureMasterKey(keyFilePath)
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.exec("PRAGMA journal_mode = WAL;")
+      db.exec("PRAGMA synchronous = NORMAL;")
+      db.exec("PRAGMA foreign_keys = ON;")
+      db.exec("PRAGMA secure_delete = ON;")
+      db.exec("PRAGMA busy_timeout = 10000;")
+      db.exec("PRAGMA temp_store = MEMORY;")
+      runMigrations(db)
+      fs.chmodSync(dbPath, 0o600)
+      return {
+        db,
+        dataDir,
+        dbPath,
+        stateDir,
+        recordingsDir,
+        keyFilePath,
+        audioLeasePath,
+        masterKeyHex,
+        closed: false,
+      }
+    } catch (cause) {
+      db.close()
+      throw cause
+    }
+  }
+
+  /** @throws {never} */
+  export function closeSqlite(handle: SqliteHandle): void {
+    if (handle.closed) {
+      return
+    }
+    handle.closed = true
+    try {
+      handle.db.close()
+    } catch {
+      void 0
+    }
+  }
+
+  /** @throws {Error} */
+  export function readSchemaVersion(handle: SqliteHandle): number {
+    const row = handle.db.prepare("PRAGMA user_version").get() as Record<string, unknown> | undefined
+    return Number(row?.["user_version"] ?? 0)
+  }
+
+  /** @throws {Error} */
+  export function loadMachineStateJson(handle: SqliteHandle, name: MachineName): string | undefined {
+    const row = handle.db.prepare("SELECT state_json FROM machine_states WHERE name = ?").get(name) as
+      | { readonly state_json: string }
+      | undefined
+    return row?.state_json
+  }
+
+  /** @throws {Error} */
+  export function saveMachineStateJson(handle: SqliteHandle, name: MachineName, stateJson: string): void {
+    handle.db
+      .prepare(
+        `INSERT INTO machine_states (name, state_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+      )
+      .run(name, stateJson, Date.now())
+  }
+
+  function rowToCallRecord(row: Record<string, unknown>): CallRecord {
+    const endedRaw = row["ended_at"]
+    return {
+      callId: String(row["call_id"]),
+      idempotencyKey: String(row["idempotency_key"]),
+      destination: String(row["destination"]),
+      voiceId: String(row["voice_id"]),
+      mode: String(row["mode"]) as Call.CallMode,
+      status: String(row["status"]) as Call.CallStatus,
+      objective: String(row["objective"]),
+      systemPrompt: String(row["system_prompt"]),
+      transport: String(row["transport"]),
+      remoteCallId: String(row["remote_call_id"]),
+      recordRequested: Number(row["record_requested"]) === 1,
+      recordingConsent: String(row["recording_consent"]) as Call.ConsentStatus,
+      recordingSaved: Number(row["recording_saved"]) === 1,
+      recordingPath: String(row["recording_path"]),
+      audioRouteLeased: Number(row["audio_route_leased"]) === 1,
+      needsHangup: Number(row["needs_hangup"]) === 1,
+      turnCount: Number(row["turn_count"]),
+      outcome: String(row["outcome"]),
+      metadataJson: String(row["metadata_json"]),
+      createdAt: Number(row["created_at"]),
+      updatedAt: Number(row["updated_at"]),
+      endedAt: endedRaw === null || endedRaw === undefined ? undefined : Number(endedRaw),
+    }
+  }
+
+  /** @throws {Error} */
+  export function upsertCallRow(handle: SqliteHandle, record: CallRecord): CallRecord {
+    handle.db
+      .prepare(
+        `INSERT INTO calls (
+           call_id, idempotency_key, destination, voice_id, mode, status,
+           objective, system_prompt, transport, remote_call_id,
+           record_requested, recording_consent, recording_saved, recording_path,
+           audio_route_leased, needs_hangup, turn_count, outcome, metadata_json,
+           created_at, updated_at, ended_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(call_id) DO UPDATE SET
+           status = excluded.status,
+           objective = excluded.objective,
+           system_prompt = excluded.system_prompt,
+           transport = excluded.transport,
+           remote_call_id = excluded.remote_call_id,
+           record_requested = excluded.record_requested,
+           recording_consent = excluded.recording_consent,
+           recording_saved = excluded.recording_saved,
+           recording_path = excluded.recording_path,
+           audio_route_leased = excluded.audio_route_leased,
+           needs_hangup = excluded.needs_hangup,
+           turn_count = excluded.turn_count,
+           outcome = excluded.outcome,
+           metadata_json = excluded.metadata_json,
+           updated_at = excluded.updated_at,
+           ended_at = excluded.ended_at`,
+      )
+      .run(
+        record.callId,
+        record.idempotencyKey,
+        record.destination,
+        record.voiceId,
+        record.mode,
+        record.status,
+        record.objective,
+        record.systemPrompt,
+        record.transport,
+        record.remoteCallId,
+        record.recordRequested ? 1 : 0,
+        record.recordingConsent,
+        record.recordingSaved ? 1 : 0,
+        record.recordingPath,
+        record.audioRouteLeased ? 1 : 0,
+        record.needsHangup ? 1 : 0,
+        record.turnCount,
+        record.outcome,
+        record.metadataJson,
+        record.createdAt,
+        record.updatedAt,
+        record.endedAt ?? null,
+      )
+    return record
+  }
+
+  /** @throws {Error} */
+  export function getCallRow(handle: SqliteHandle, callId: string): CallRecord | undefined {
+    const row = handle.db.prepare("SELECT * FROM calls WHERE call_id = ?").get(callId) as
+      | Record<string, unknown>
+      | undefined
+    return row === undefined ? undefined : rowToCallRecord(row)
+  }
+
+  /** @throws {Error} */
+  export function getCallByIdempotencyKeyRow(handle: SqliteHandle, idempotencyKey: string): CallRecord | undefined {
+    const row = handle.db.prepare("SELECT * FROM calls WHERE idempotency_key = ?").get(idempotencyKey) as
+      | Record<string, unknown>
+      | undefined
+    return row === undefined ? undefined : rowToCallRecord(row)
+  }
+
+  /** @throws {Error} */
+  export function listCallRows(handle: SqliteHandle, limit: number): readonly CallRecord[] {
+    const clamped = Math.max(1, Math.min(limit, 500))
+    const rows = handle.db.prepare("SELECT * FROM calls ORDER BY updated_at DESC LIMIT ?").all(clamped) as Record<
+      string,
+      unknown
+    >[]
+    return rows.map(rowToCallRecord)
+  }
+
+  /** @throws {Error} */
+  export function insertCallTurnRow(
+    handle: SqliteHandle,
+    callId: string,
+    speaker: Call.TurnSpeaker,
+    text: string,
+    audioBytes: number,
+    metadataJson: string,
+  ): CallTurnRecord {
+    const now = Date.now()
+    const seqRow = handle.db
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM call_turns WHERE call_id = ?")
+      .get(callId) as { readonly max_seq: number } | undefined
+    const seq = Number(seqRow?.max_seq ?? 0) + 1
+    const inserted = handle.db
+      .prepare(
+        `INSERT INTO call_turns (call_id, seq, speaker, text, audio_bytes, metadata_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(callId, seq, speaker, text, audioBytes, metadataJson, now)
+    return {
+      turnId: Number(inserted.lastInsertRowid),
+      callId,
+      seq,
+      speaker,
+      text,
+      audioBytes,
+      metadataJson,
+      createdAt: now,
+    }
+  }
+
+  /** @throws {Error} */
+  export function listCallTurnRows(handle: SqliteHandle, callId: string): readonly CallTurnRecord[] {
+    const rows = handle.db
+      .prepare("SELECT * FROM call_turns WHERE call_id = ? ORDER BY seq ASC")
+      .all(callId) as Record<string, unknown>[]
+    return rows.map((row) => ({
+      turnId: Number(row["turn_id"]),
+      callId: String(row["call_id"]),
+      seq: Number(row["seq"]),
+      speaker: String(row["speaker"]) as Call.TurnSpeaker,
+      text: String(row["text"]),
+      audioBytes: Number(row["audio_bytes"]),
+      metadataJson: String(row["metadata_json"]),
+      createdAt: Number(row["created_at"]),
+    }))
+  }
+
+  /** @throws {Error} */
+  export function upsertSavedContextRow(handle: SqliteHandle, key: string, value: string): SavedContextRecord {
+    const updatedAt = Date.now()
+    handle.db
+      .prepare(
+        `INSERT INTO saved_context (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(key, value, updatedAt)
+    return { key, value, updatedAt }
+  }
+
+  /** @throws {Error} */
+  export function getSavedContextRow(handle: SqliteHandle, key: string): SavedContextRecord | undefined {
+    const row = handle.db.prepare("SELECT key, value, updated_at FROM saved_context WHERE key = ?").get(key) as
+      | Record<string, unknown>
+      | undefined
+    if (row === undefined) {
+      return undefined
+    }
+    return {
+      key: String(row["key"]),
+      value: String(row["value"]),
+      updatedAt: Number(row["updated_at"]),
+    }
+  }
+
+  /** @throws {Error} */
+  export function listSavedContextRows(handle: SqliteHandle): readonly SavedContextRecord[] {
+    const rows = handle.db
+      .prepare("SELECT key, value, updated_at FROM saved_context ORDER BY key ASC")
+      .all() as Record<string, unknown>[]
+    return rows.map((row) => ({
+      key: String(row["key"]),
+      value: String(row["value"]),
+      updatedAt: Number(row["updated_at"]),
+    }))
+  }
+
+  /** @throws {Error} */
+  export function deleteSavedContextRow(handle: SqliteHandle, key: string): boolean {
+    const result = handle.db.prepare("DELETE FROM saved_context WHERE key = ?").run(key)
+    return Number(result.changes) > 0
+  }
+
+  /** @throws {Error} */
+  export function storeEncryptedSecretRow(
+    handle: SqliteHandle,
+    secretId: string,
+    label: string,
+    plaintext: string,
+  ): SecretMetadata {
+    const trimmedId = secretId.trim()
+    if (trimmedId === "") {
+      throw new Error("secretId must be non-empty")
+    }
+    const key = deriveSecretAesKey(handle.masterKeyHex)
+    const iv = crypto.randomBytes(12)
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+    cipher.setAAD(Buffer.from(trimmedId, "utf8"))
+    const encrypted = Buffer.concat([cipher.update(utf8Encode(plaintext)), cipher.final()])
+    const tag = cipher.getAuthTag()
+    const now = Date.now()
+    const existing = handle.db.prepare("SELECT created_at FROM secrets WHERE secret_id = ?").get(trimmedId) as
+      | { readonly created_at: number }
+      | undefined
+    const createdAt = existing !== undefined ? Number(existing.created_at) : now
+    handle.db
+      .prepare(
+        `INSERT INTO secrets (secret_id, label, iv_hex, tag_hex, ciphertext_b64, created_at, rotated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(secret_id) DO UPDATE SET
+           label = excluded.label,
+           iv_hex = excluded.iv_hex,
+           tag_hex = excluded.tag_hex,
+           ciphertext_b64 = excluded.ciphertext_b64,
+           rotated_at = excluded.rotated_at`,
+      )
+      .run(
+        trimmedId,
+        label.trim() !== "" ? label.trim() : trimmedId,
+        iv.toString("hex"),
+        tag.toString("hex"),
+        base64Encode(new Uint8Array(encrypted)),
+        createdAt,
+        now,
+      )
+    return {
+      secretId: trimmedId,
+      label: label.trim() !== "" ? label.trim() : trimmedId,
+      createdAt,
+      rotatedAt: now,
+    }
+  }
+
+  /** @throws {Error} */
+  export function readEncryptedSecretRow(handle: SqliteHandle, secretId: string): string | undefined {
+    const row = handle.db
+      .prepare("SELECT secret_id, iv_hex, tag_hex, ciphertext_b64 FROM secrets WHERE secret_id = ?")
+      .get(secretId) as Record<string, unknown> | undefined
+    if (row === undefined) {
+      return undefined
+    }
+    const key = deriveSecretAesKey(handle.masterKeyHex)
+    const iv = Buffer.from(String(row["iv_hex"]), "hex")
+    const tag = Buffer.from(String(row["tag_hex"]), "hex")
+    const ciphertext = base64Decode(String(row["ciphertext_b64"]))
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+    decipher.setAAD(Buffer.from(String(row["secret_id"]), "utf8"))
+    decipher.setAuthTag(tag)
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()])
+    return utf8Decode(new Uint8Array(decrypted))
+  }
+
+  /** @throws {Error} */
+  export function listSecretMetadataRows(handle: SqliteHandle): readonly SecretMetadata[] {
+    const rows = handle.db
+      .prepare("SELECT secret_id, label, created_at, rotated_at FROM secrets ORDER BY secret_id ASC")
+      .all() as Record<string, unknown>[]
+    return rows.map((row) => ({
+      secretId: String(row["secret_id"]),
+      label: String(row["label"]),
+      createdAt: Number(row["created_at"]),
+      rotatedAt: Number(row["rotated_at"]),
+    }))
+  }
+
+  /** @throws {Error} */
+  export function deleteSecretRow(handle: SqliteHandle, secretId: string): boolean {
+    const result = handle.db.prepare("DELETE FROM secrets WHERE secret_id = ?").run(secretId)
+    return Number(result.changes) > 0
+  }
+
+  function parseLeaseFile(raw: string): AudioRouteLeasePayload | undefined {
+    try {
+      const parsed = JSON.parse(raw) as Partial<AudioRouteLeasePayload>
+      if (
+        typeof parsed.leaseId === "string" &&
+        parsed.leaseId !== "" &&
+        typeof parsed.callId === "string" &&
+        parsed.callId !== "" &&
+        typeof parsed.pid === "number" &&
+        typeof parsed.previousInput === "string" &&
+        typeof parsed.previousOutput === "string" &&
+        typeof parsed.activeInput === "string" &&
+        typeof parsed.activeOutput === "string" &&
+        typeof parsed.needsHangup === "boolean" &&
+        typeof parsed.acquiredAt === "number"
+      ) {
+        return {
+          leaseId: parsed.leaseId,
+          callId: parsed.callId,
+          pid: parsed.pid,
+          previousInput: parsed.previousInput,
+          previousOutput: parsed.previousOutput,
+          activeInput: parsed.activeInput,
+          activeOutput: parsed.activeOutput,
+          needsHangup: parsed.needsHangup,
+          acquiredAt: parsed.acquiredAt,
+        }
+      }
+      return undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {Error} */
+  export function readAudioLeaseFile(handle: SqliteHandle): AudioRouteLeasePayload | undefined {
+    if (!fs.existsSync(handle.audioLeasePath)) {
+      return undefined
+    }
+    const raw = fs.readFileSync(handle.audioLeasePath, "utf8")
+    return parseLeaseFile(raw)
+  }
+
+  function tryWriteExclusiveLease(leasePath: string, payload: AudioRouteLeasePayload): boolean {
+    try {
+      const fd = fs.openSync(leasePath, "wx", 0o600)
+      try {
+        fs.writeFileSync(fd, `${JSON.stringify(payload)}\n`, "utf8")
+      } finally {
+        fs.closeSync(fd)
+      }
+      fs.chmodSync(leasePath, 0o600)
+      return true
+    } catch (cause) {
+      if (errorCode(cause) === "EEXIST") {
+        return false
+      }
+      throw cause
+    }
+  }
+
+  /** @throws {Error} */
+  export function acquireAudioLeaseSync(
+    handle: SqliteHandle,
+    callId: string,
+    previousInput: string,
+    previousOutput: string,
+    activeInput: string,
+    activeOutput: string,
+    pidOverride?: number,
+  ): AudioRouteLeasePayload {
+    const now = Date.now()
+    const payload: AudioRouteLeasePayload = {
+      leaseId: `lease-${crypto.randomBytes(8).toString("hex")}`,
+      callId,
+      pid: pidOverride ?? process.pid,
+      previousInput,
+      previousOutput,
+      activeInput,
+      activeOutput,
+      needsHangup: false,
+      acquiredAt: now,
+    }
+    if (!tryWriteExclusiveLease(handle.audioLeasePath, payload)) {
+      const existingRaw = fs.existsSync(handle.audioLeasePath)
+        ? fs.readFileSync(handle.audioLeasePath, "utf8")
+        : ""
+      const existing = parseLeaseFile(existingRaw)
+      if (existing !== undefined && isPidAlive(existing.pid)) {
+        throw makeLeaseConflictCause(existing.callId, existing.pid, handle.audioLeasePath)
+      }
+      try {
+        fs.unlinkSync(handle.audioLeasePath)
+      } catch (cause) {
+        if (errorCode(cause) !== "ENOENT") {
+          throw makeLeaseConflictCause(existing?.callId ?? "unknown", existing?.pid ?? 0, handle.audioLeasePath)
+        }
+      }
+      if (existing !== undefined) {
+        handle.db
+          .prepare("UPDATE audio_route_leases SET released_at = ? WHERE lease_id = ? AND released_at IS NULL")
+          .run(now, existing.leaseId)
+      }
+      if (!tryWriteExclusiveLease(handle.audioLeasePath, payload)) {
+        const winner = readAudioLeaseFile(handle)
+        throw makeLeaseConflictCause(winner?.callId ?? "unknown", winner?.pid ?? 0, handle.audioLeasePath)
+      }
+    }
+    handle.db
+      .prepare(
+        `INSERT INTO audio_route_leases (
+           lease_id, call_id, pid, previous_input, previous_output,
+           active_input, active_output, needs_hangup, acquired_at, released_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL)`,
+      )
+      .run(
+        payload.leaseId,
+        payload.callId,
+        payload.pid,
+        payload.previousInput,
+        payload.previousOutput,
+        payload.activeInput,
+        payload.activeOutput,
+        payload.acquiredAt,
+      )
+    return payload
+  }
+
+  /** @throws {Error} */
+  export function markAudioLeaseNeedsHangupSync(handle: SqliteHandle, callId: string): AudioRouteLeasePayload {
+    const existing = readAudioLeaseFile(handle)
+    if (existing === undefined) {
+      throw new Error(`No active audio route lease for call ${callId}`)
+    }
+    if (existing.callId !== callId) {
+      throw makeLeaseConflictCause(existing.callId, existing.pid, handle.audioLeasePath)
+    }
+    const updated: AudioRouteLeasePayload = { ...existing, needsHangup: true }
+    writeAtomic0600(handle.audioLeasePath, `${JSON.stringify(updated)}\n`)
+    handle.db
+      .prepare("UPDATE audio_route_leases SET needs_hangup = 1 WHERE lease_id = ?")
+      .run(existing.leaseId)
+    return updated
+  }
+
+  /** @throws {Error} */
+  export function releaseAudioLeaseSync(
+    handle: SqliteHandle,
+    callId: string,
+    hangupConfirmed: boolean,
+  ): AudioRouteLeasePayload | undefined {
+    const existing = readAudioLeaseFile(handle)
+    if (existing === undefined) {
+      return undefined
+    }
+    if (existing.callId !== callId) {
+      throw makeLeaseConflictCause(existing.callId, existing.pid, handle.audioLeasePath)
+    }
+    if (existing.needsHangup && !hangupConfirmed) {
+      throw makeHangupRequiredCause(
+        callId,
+        `Refusing to release CoreAudio route lease for live call ${callId} before hangup is confirmed`,
+      )
+    }
+    try {
+      fs.unlinkSync(handle.audioLeasePath)
+    } catch (cause) {
+      if (errorCode(cause) !== "ENOENT") {
+        throw cause
+      }
+    }
+    handle.db
+      .prepare("UPDATE audio_route_leases SET released_at = ?, needs_hangup = 0 WHERE lease_id = ?")
+      .run(Date.now(), existing.leaseId)
+    return existing
+  }
+
+  /** @throws {Error} */
+  export function recoverStaleAudioLeaseSync(handle: SqliteHandle): StaleLeaseRecoveryResult {
+    if (!fs.existsSync(handle.audioLeasePath)) {
+      return { recovered: false, restoreSafe: true }
+    }
+    const existing = readAudioLeaseFile(handle)
+    if (existing === undefined) {
+      try {
+        fs.unlinkSync(handle.audioLeasePath)
+      } catch (cause) {
+        if (errorCode(cause) !== "ENOENT") {
+          throw cause
+        }
+      }
+      return { recovered: true, restoreSafe: true }
+    }
+    if (isPidAlive(existing.pid)) {
+      return {
+        recovered: false,
+        activeLease: existing,
+        restoreSafe: false,
+      }
+    }
+    try {
+      fs.unlinkSync(handle.audioLeasePath)
+    } catch (cause) {
+      if (errorCode(cause) !== "ENOENT") {
+        throw cause
+      }
+    }
+    handle.db
+      .prepare("UPDATE audio_route_leases SET released_at = ? WHERE lease_id = ? AND released_at IS NULL")
+      .run(Date.now(), existing.leaseId)
+    return {
+      recovered: true,
+      staleLease: existing,
+      restoreSafe: !existing.needsHangup,
+    }
+  }
+
+  /** @throws {Error} */
+  export function listAudioLeaseRows(handle: SqliteHandle, limit: number): readonly AudioRouteLeaseRecord[] {
+    const clamped = Math.max(1, Math.min(limit, 200))
+    const rows = handle.db
+      .prepare("SELECT * FROM audio_route_leases ORDER BY acquired_at DESC LIMIT ?")
+      .all(clamped) as Record<string, unknown>[]
+    return rows.map((row) => ({
+      leaseId: String(row["lease_id"]),
+      callId: String(row["call_id"]),
+      pid: Number(row["pid"]),
+      previousInput: String(row["previous_input"]),
+      previousOutput: String(row["previous_output"]),
+      activeInput: String(row["active_input"]),
+      activeOutput: String(row["active_output"]),
+      needsHangup: Number(row["needs_hangup"]) === 1,
+      acquiredAt: Number(row["acquired_at"]),
+      releasedAt: row["released_at"] === null || row["released_at"] === undefined ? undefined : Number(row["released_at"]),
+    }))
+  }
+
+  /** @throws {Error} */
+  export function writeRecordingFileSync(handle: SqliteHandle, callId: string, bytes: Uint8Array): string {
+    const safeName = `${slugify(callId, "call", 96)}.wav`
+    const targetPath = path.join(handle.recordingsDir, safeName)
+    writeAtomic0600(targetPath, bytes)
+    return targetPath
+  }
+
+  /** @throws {Error} */
+  export function deleteRecordingFileSync(handle: SqliteHandle, callId: string, explicitPath?: string): boolean {
+    const targetPath =
+      explicitPath !== undefined && explicitPath !== ""
+        ? explicitPath
+        : path.join(handle.recordingsDir, `${slugify(callId, "call", 96)}.wav`)
+    let deleted = false
+    try {
+      fs.unlinkSync(targetPath)
+      deleted = true
+    } catch (cause) {
+      if (errorCode(cause) !== "ENOENT") {
+        throw cause
+      }
+    }
+    handle.db
+      .prepare("UPDATE calls SET recording_path = '', recording_saved = 0, updated_at = ? WHERE call_id = ?")
+      .run(Date.now(), callId)
+    return deleted
+  }
+}
+
+import {
+  LATEST_SCHEMA_VERSION,
+  type SqliteHandle,
+  acquireAudioLeaseSync,
+  closeSqlite,
+  deleteRecordingFileSync,
+  deleteSavedContextRow,
+  deleteSecretRow,
+  getCallByIdempotencyKeyRow,
+  getCallRow,
+  getSavedContextRow,
+  insertCallTurnRow,
+  isHangupRequiredCause,
+  isLeaseConflictCause,
+  listAudioLeaseRows,
+  listCallRows,
+  listCallTurnRows,
+  listSavedContextRows,
+  listSecretMetadataRows,
+  loadMachineStateJson,
+  markAudioLeaseNeedsHangupSync,
+  openSqlite,
+  readAudioLeaseFile,
+  readEncryptedSecretRow,
+  readSchemaVersion,
+  recoverStaleAudioLeaseSync,
+  releaseAudioLeaseSync,
+  resolveDataDir,
+  saveMachineStateJson,
+  storeEncryptedSecretRow,
+  upsertCallRow,
+  upsertSavedContextRow,
+  writeRecordingFileSync,
+} from node
+
+export { LATEST_SCHEMA_VERSION, resolveDataDir }
+
+function toStorageError(operation: string) {
+  return (cause: unknown) =>
+    new StorageError({
+      operation,
+      detail: toErrorMessage(cause),
+    })
+}
+
+function sanitizePolicyState(state: Policy.PolicyState): Policy.PolicyState {
+  return {
+    ...state,
+    keyring: Policy.emptyKeyring,
+  }
+}
+
+function sanitizePairingState(state: Pairing.PairingState): Pairing.PairingState {
+  return {
+    ...state,
+    vault: Pairing.emptyTokenVault,
+  }
+}
+
+export interface BlueboxStoreHandle {
+  readonly dataDir: string
+  readonly dbPath: string
+  readonly stateDir: string
+  readonly recordingsDir: string
+  readonly audioLeasePath: string
+  readonly voiceMachine: Voice.Machine.Shape
+  readonly policyMachine: Policy.Machine.Shape
+  readonly callMachine: Call.Machine.Shape
+  readonly pairingMachine: Pairing.Machine.Shape
+  readonly layer: Layer.Layer<
+    BlueboxStore | Voice.Machine | Policy.Machine | Call.Machine | Pairing.Machine
+  >
+  ensureDefaultVoices(): Voice.VoiceState!Voice.Rejected
+  upsertCallRecord(record: CallRecord): CallRecord!StorageError
+  getCallRecord(callId: string): (CallRecord | undefined)!StorageError
+  getCallByIdempotencyKey(idempotencyKey: string): (CallRecord | undefined)!StorageError
+  listCalls(limit?: number): readonly CallRecord[]!StorageError
+  recordCallTurn(input: {
+    readonly callId: string
+    readonly speaker: Call.TurnSpeaker
+    readonly text: string
+    readonly audioBytes?: number
+    readonly metadataJson?: string
+  }): CallTurnRecord!StorageError
+  listCallTurns(callId: string): readonly CallTurnRecord[]!StorageError
+  setSavedContext(key: string, value: string): SavedContextRecord!StorageError
+  getSavedContext(key: string): (SavedContextRecord | undefined)!StorageError
+  listSavedContext(): readonly SavedContextRecord[]!StorageError
+  deleteSavedContext(key: string): boolean!StorageError
+  storeSecret(
+    secretId: string,
+    label: string,
+    plaintext: string,
+  ): SecretMetadata!(StorageError | SecretVaultError | Policy.Rejected)
+  readSecret(secretId: string): (string | undefined)!SecretVaultError
+  listSecretMetadata(): readonly SecretMetadata[]!StorageError
+  deleteSecret(secretId: string): boolean!StorageError
+  acquireAudioRouteLease(input: {
+    readonly callId: string
+    readonly previousInput: string
+    readonly previousOutput: string
+    readonly activeInput: string
+    readonly activeOutput: string
+    readonly pidOverride?: number
+  }): AudioRouteLeasePayload!(StorageError | AudioLeaseConflictError)
+  markAudioLeaseNeedsHangup(callId: string): AudioRouteLeasePayload!(StorageError | AudioLeaseConflictError)
+  readAudioRouteLease(): (AudioRouteLeasePayload | undefined)!StorageError
+  releaseAudioRouteLease(
+    callId: string,
+    hangupConfirmed: boolean,
+  ): (AudioRouteLeasePayload | undefined)!(StorageError | AudioLeaseConflictError | HangupRequiredError)
+  recoverStaleAudioRouteLease(): StaleLeaseRecoveryResult!StorageError
+  listAudioRouteLeases(limit?: number): readonly AudioRouteLeaseRecord[]!StorageError
+  writeRecordingFile(callId: string, bytes: Uint8Array): string!StorageError
+  deleteRecordingFile(callId: string, explicitPath?: string): boolean!StorageError
+  getSnapshot(callLimit?: number): BlueboxStoreSnapshot!StorageError
+  getSchemaVersion(): number!StorageError
+  close(): void!!
+}
+
+export service BlueboxStore: BlueboxStoreHandle {
+  static readonly key = "@bluebox/phone/BlueboxStore"
+}
+
+effect function loadMachineJson(handle: SqliteHandle, name: MachineName): unknown!StorageError {
+  const raw = try Effect.try({
+    try: () => loadMachineStateJson(handle, name),
+    catch: toStorageError(`loadMachine:${name}`),
+  })
+  if (raw === undefined) {
+    return undefined
+  }
+  return try Effect.try({
+    try: () => JSON.parse(raw) as unknown,
+    catch: toStorageError(`parseMachine:${name}`),
+  })
+}
+
+effect function saveMachineJson(handle: SqliteHandle, name: MachineName, state: unknown): void!! {
+  const serialized = JSON.stringify(state)
+  try orDie(
+    Effect.try({
+      try: () => saveMachineStateJson(handle, name, serialized),
+      catch: toStorageError(`saveMachine:${name}`),
+    }),
+  )
+}
+
+effect function buildPersistedMachines(handle: SqliteHandle): {
+  readonly voiceMachine: Voice.Machine.Shape
+  readonly policyMachine: Policy.Machine.Shape
+  readonly callMachine: Call.Machine.Shape
+  readonly pairingMachine: Pairing.Machine.Shape
+}!StorageError {
+  const voiceMachine = try Voice.machineOver(
+    effect () => {
+      const parsed = try loadMachineJson(handle, "voice")
+      if (parsed === undefined) {
+        return Voice.initial
+      }
+      return Voice.decodeState(parsed) catch effect () => {
+        throw new StorageError({ operation: "decodeMachine:voice", detail: "Corrupt persisted voice state" })
+      }
+    },
+    (next) => saveMachineJson(handle, "voice", next),
+  )
+
+  const policyMachine = try Policy.machineOver(
+    effect () => {
+      const parsed = try loadMachineJson(handle, "policy")
+      if (parsed === undefined) {
+        return Policy.initial
+      }
+      return Policy.decodeState(parsed) catch effect () => {
+        throw new StorageError({ operation: "decodeMachine:policy", detail: "Corrupt persisted policy state" })
+      }
+    },
+    (next) => saveMachineJson(handle, "policy", next),
+  )
+
+  const callMachine = try Call.machineOver(
+    effect () => {
+      const parsed = try loadMachineJson(handle, "call")
+      if (parsed === undefined) {
+        return Call.initial
+      }
+      return Call.decodeState(parsed) catch effect () => {
+        throw new StorageError({ operation: "decodeMachine:call", detail: "Corrupt persisted call state" })
+      }
+    },
+    (next) => saveMachineJson(handle, "call", next),
+  )
+
+  const pairingMachine = try Pairing.machineOver(
+    effect () => {
+      const parsed = try loadMachineJson(handle, "pairing")
+      if (parsed === undefined) {
+        return Pairing.initial
+      }
+      return Pairing.decodeState(parsed) catch effect () => {
+        throw new StorageError({ operation: "decodeMachine:pairing", detail: "Corrupt persisted pairing state" })
+      }
+    },
+    (next) => saveMachineJson(handle, "pairing", next),
+  )
+
+  return { voiceMachine, policyMachine, callMachine, pairingMachine }
+}
+
+effect function readStoreSnapshot(
+  handle: SqliteHandle,
+  machines: {
+    readonly voiceMachine: Voice.Machine.Shape
+    readonly policyMachine: Policy.Machine.Shape
+    readonly callMachine: Call.Machine.Shape
+    readonly pairingMachine: Pairing.Machine.Shape
+  },
+  callLimit: number,
+): BlueboxStoreSnapshot!StorageError {
+  const voice = try machines.voiceMachine.get()
+  const policy = sanitizePolicyState(try machines.policyMachine.get())
+  const call = try machines.callMachine.get()
+  const pairing = sanitizePairingState(try machines.pairingMachine.get())
+  const schemaVersion = try Effect.try({
+    try: () => readSchemaVersion(handle),
+    catch: toStorageError("getSnapshot:schemaVersion"),
+  })
+  const calls = try Effect.try({
+    try: () => listCallRows(handle, callLimit),
+    catch: toStorageError("getSnapshot:calls"),
+  })
+  const savedContext = try Effect.try({
+    try: () => listSavedContextRows(handle),
+    catch: toStorageError("getSnapshot:savedContext"),
+  })
+  const secrets = try Effect.try({
+    try: () => listSecretMetadataRows(handle),
+    catch: toStorageError("getSnapshot:secrets"),
+  })
+  const audioLease = try Effect.try({
+    try: () => readAudioLeaseFile(handle),
+    catch: toStorageError("getSnapshot:audioLease"),
+  })
+  return {
+    dataDir: handle.dataDir,
+    schemaVersion,
+    voice,
+    policy,
+    call,
+    pairing,
+    calls,
+    savedContext,
+    secrets,
+    audioLease,
+  }
+}
+
+export effect function openBlueboxStore(
+  options?: string | OpenBlueboxStoreOptions,
+): BlueboxStoreHandle!StorageError {
+  const dataDirInput = typeof options === "string" ? options : options?.dataDir
+  const seedDefaultVoices = typeof options === "object" && options !== null ? options.seedDefaultVoices === true : false
+  const handle = try Effect.try({
+    try: () => openSqlite(dataDirInput),
+    catch: toStorageError("openBlueboxStore"),
+  })
+
+  const machines = buildPersistedMachines(handle) catch effect (err) => {
+    closeSqlite(handle)
+    throw err
+  }
+
+  effect function ensureDefaultVoices(): Voice.VoiceState!Voice.Rejected {
+    let state = try machines.voiceMachine.get()
+    for (const preset of DEFAULT_LOCAL_VOICES) {
+      if (!state.voiceIds.includes(preset.voiceId)) {
+        state = try machines.voiceMachine.send({
+          type: "registerVoice",
+          voiceId: preset.voiceId,
+          name: preset.name,
+          engine: preset.engine,
+          language: preset.language,
+          access: preset.access,
+        })
+      }
+    }
+    return state
+  }
+
+  if (seedDefaultVoices) {
+    ensureDefaultVoices() catch effect (cause) => {
+      closeSqlite(handle)
+      throw new StorageError({ operation: "seedDefaultVoices", detail: toErrorMessage(cause) })
+    }
+  }
+
+  const store: BlueboxStoreHandle = {
+    dataDir: handle.dataDir,
+    dbPath: handle.dbPath,
+    stateDir: handle.stateDir,
+    recordingsDir: handle.recordingsDir,
+    audioLeasePath: handle.audioLeasePath,
+    voiceMachine: machines.voiceMachine,
+    policyMachine: machines.policyMachine,
+    callMachine: machines.callMachine,
+    pairingMachine: machines.pairingMachine,
+    get layer() {
+      return Layer.mergeAll(
+        Layer.succeed(BlueboxStore, store),
+        Layer.succeed(Voice.Machine, machines.voiceMachine),
+        Layer.succeed(Policy.Machine, machines.policyMachine),
+        Layer.succeed(Call.Machine, machines.callMachine),
+        Layer.succeed(Pairing.Machine, machines.pairingMachine),
+      )
+    },
+    ensureDefaultVoices,
+    effect upsertCallRecord(record: CallRecord) {
+      return try Effect.try({ try: () => upsertCallRow(handle, record), catch: toStorageError("upsertCallRecord") })
+    },
+    effect getCallRecord(callId: string) {
+      return try Effect.try({ try: () => getCallRow(handle, callId), catch: toStorageError("getCallRecord") })
+    },
+    effect getCallByIdempotencyKey(idempotencyKey: string) {
+      return try Effect.try({
+        try: () => getCallByIdempotencyKeyRow(handle, idempotencyKey),
+        catch: toStorageError("getCallByIdempotencyKey"),
+      })
+    },
+    effect listCalls(limit = 50) {
+      return try Effect.try({ try: () => listCallRows(handle, limit), catch: toStorageError("listCalls") })
+    },
+    effect recordCallTurn(input) {
+      return try Effect.try({
+        try: () =>
+          insertCallTurnRow(
+            handle,
+            input.callId,
+            input.speaker,
+            input.text,
+            input.audioBytes ?? 0,
+            input.metadataJson ?? "{}",
+          ),
+        catch: toStorageError("recordCallTurn"),
+      })
+    },
+    effect listCallTurns(callId: string) {
+      return try Effect.try({ try: () => listCallTurnRows(handle, callId), catch: toStorageError("listCallTurns") })
+    },
+    effect setSavedContext(key: string, value: string) {
+      return try Effect.try({
+        try: () => upsertSavedContextRow(handle, key, value),
+        catch: toStorageError("setSavedContext"),
+      })
+    },
+    effect getSavedContext(key: string) {
+      return try Effect.try({ try: () => getSavedContextRow(handle, key), catch: toStorageError("getSavedContext") })
+    },
+    effect listSavedContext() {
+      return try Effect.try({ try: () => listSavedContextRows(handle), catch: toStorageError("listSavedContext") })
+    },
+    effect deleteSavedContext(key: string) {
+      return try Effect.try({
+        try: () => deleteSavedContextRow(handle, key),
+        catch: toStorageError("deleteSavedContext"),
+      })
+    },
+    effect storeSecret(secretId: string, label: string, plaintext: string) {
+      const trimmedId = secretId.trim()
+      const policyState = try machines.policyMachine.get()
+      const alreadyConfigured = policyState.configuredSecretIds.includes(trimmedId)
+      const sealedKey = `sealed:${sha256Hex(plaintext)}`
+      if (!alreadyConfigured && !Policy.canStoreSecret(policyState, trimmedId)) {
+        throw new Policy.Rejected({
+          event: { type: "storeSecret", secretId: trimmedId, apiKey: sealedKey },
+          state: policyState,
+        })
+      }
+      const metadata = try Effect.try({
+        try: () => storeEncryptedSecretRow(handle, trimmedId, label, plaintext),
+        catch: (cause) => new SecretVaultError({ operation: "storeSecret", detail: toErrorMessage(cause) }),
+      })
+      if (!alreadyConfigured) {
+        machines.policyMachine.send({
+          type: "storeSecret",
+          secretId: metadata.secretId,
+          apiKey: sealedKey,
+        }) catch effect (err) => {
+          Effect.try(() => deleteSecretRow(handle, metadata.secretId)) catch () => false
+          throw err
+        }
+      }
+      return metadata
+    },
+    effect readSecret(secretId: string) {
+      return try Effect.try({
+        try: () => readEncryptedSecretRow(handle, secretId),
+        catch: (cause) => new SecretVaultError({ operation: "readSecret", detail: toErrorMessage(cause) }),
+      })
+    },
+    effect listSecretMetadata() {
+      return try Effect.try({ try: () => listSecretMetadataRows(handle), catch: toStorageError("listSecretMetadata") })
+    },
+    effect deleteSecret(secretId: string) {
+      return try Effect.try({ try: () => deleteSecretRow(handle, secretId), catch: toStorageError("deleteSecret") })
+    },
+    effect acquireAudioRouteLease(input) {
+      return try Effect.try({
+        try: () =>
+          acquireAudioLeaseSync(
+            handle,
+            input.callId,
+            input.previousInput,
+            input.previousOutput,
+            input.activeInput,
+            input.activeOutput,
+            input.pidOverride,
+          ),
+        catch: (cause) =>
+          isLeaseConflictCause(cause)
+            ? new AudioLeaseConflictError({
+                ownerCallId: cause.ownerCallId,
+                ownerPid: cause.ownerPid,
+                leasePath: cause.leasePath,
+              })
+            : new StorageError({ operation: "acquireAudioRouteLease", detail: toErrorMessage(cause) }),
+      })
+    },
+    effect markAudioLeaseNeedsHangup(callId: string) {
+      return try Effect.try({
+        try: () => markAudioLeaseNeedsHangupSync(handle, callId),
+        catch: (cause) =>
+          isLeaseConflictCause(cause)
+            ? new AudioLeaseConflictError({
+                ownerCallId: cause.ownerCallId,
+                ownerPid: cause.ownerPid,
+                leasePath: cause.leasePath,
+              })
+            : new StorageError({ operation: "markAudioLeaseNeedsHangup", detail: toErrorMessage(cause) }),
+      })
+    },
+    effect readAudioRouteLease() {
+      return try Effect.try({ try: () => readAudioLeaseFile(handle), catch: toStorageError("readAudioRouteLease") })
+    },
+    effect releaseAudioRouteLease(callId: string, hangupConfirmed: boolean) {
+      return try Effect.try({
+        try: () => releaseAudioLeaseSync(handle, callId, hangupConfirmed),
+        catch: (cause) =>
+          isHangupRequiredCause(cause)
+            ? new HangupRequiredError({ callId: cause.callId, detail: cause.message })
+            : isLeaseConflictCause(cause)
+              ? new AudioLeaseConflictError({
+                  ownerCallId: cause.ownerCallId,
+                  ownerPid: cause.ownerPid,
+                  leasePath: cause.leasePath,
+                })
+              : new StorageError({ operation: "releaseAudioRouteLease", detail: toErrorMessage(cause) }),
+      })
+    },
+    effect recoverStaleAudioRouteLease() {
+      return try Effect.try({
+        try: () => recoverStaleAudioLeaseSync(handle),
+        catch: toStorageError("recoverStaleAudioRouteLease"),
+      })
+    },
+    effect listAudioRouteLeases(limit = 50) {
+      return try Effect.try({ try: () => listAudioLeaseRows(handle, limit), catch: toStorageError("listAudioRouteLeases") })
+    },
+    effect writeRecordingFile(callId: string, bytes: Uint8Array) {
+      return try Effect.try({
+        try: () => writeRecordingFileSync(handle, callId, bytes),
+        catch: toStorageError("writeRecordingFile"),
+      })
+    },
+    effect deleteRecordingFile(callId: string, explicitPath?: string) {
+      return try Effect.try({
+        try: () => deleteRecordingFileSync(handle, callId, explicitPath),
+        catch: toStorageError("deleteRecordingFile"),
+      })
+    },
+    effect getSnapshot(callLimit = 50) {
+      return try readStoreSnapshot(handle, machines, callLimit)
+    },
+    effect getSchemaVersion() {
+      return try Effect.try({ try: () => readSchemaVersion(handle), catch: toStorageError("getSchemaVersion") })
+    },
+    effect close() {
+      try sync(() => closeSqlite(handle))
+    },
+  }
+
+  return store
+}
+
+export function liveBlueboxStoreLayer(
+  options?: string | OpenBlueboxStoreOptions,
+): Layer.Layer<
+  BlueboxStore | Voice.Machine | Policy.Machine | Call.Machine | Pairing.Machine,
+  StorageError
+> {
+  return Layer.unwrap(
+    effect {
+      const store = try acquireRelease(openBlueboxStore(options), (opened) => opened.close())
+      return store.layer
+    },
+  )
+}

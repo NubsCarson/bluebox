@@ -1,14 +1,11 @@
 import { BLUEBOX_VERSION } from "@bluebox/core"
 import { describeMcpServer } from "@bluebox/mcp"
-import { describePhoneSubsystem } from "@bluebox/phone"
-import { describeVoiceSubsystem } from "@bluebox/voice"
 
 export schema BlueboxElizaPluginDescriptor {
   readonly name: "@elizaos/plugin-bluebox"
   readonly version: string
   readonly serverName: string
-  readonly voiceEngine: string
-  readonly phoneTransport: string
+  readonly modelPriority: number
 }
 
 export function describeElizaBridge(): BlueboxElizaPluginDescriptor {
@@ -16,7 +13,41 @@ export function describeElizaBridge(): BlueboxElizaPluginDescriptor {
     name: "@elizaos/plugin-bluebox",
     version: BLUEBOX_VERSION,
     serverName: describeMcpServer("stdio").serverName,
-    voiceEngine: describeVoiceSubsystem().defaultEngine,
-    phoneTransport: describePhoneSubsystem().defaultTransport,
+    modelPriority: -50,
   }
 }
+
+export {
+  BLUEBOX_MODEL_METADATA,
+  BlueboxService,
+  BlueboxTranscriptionService,
+  ElizaModelType,
+  blueboxPlugin,
+  blueboxStatusProvider,
+  createBlueboxElizaPlugin,
+  createElizaCallBrain,
+  createLocalBlueboxInvoker,
+  createRemoteBlueboxInvoker,
+  type AudioStreamResult,
+  type BlueboxBridgeInvocationResult,
+  type BlueboxBridgeInvoker,
+  type BlueboxElizaPluginOptions,
+  type BlueboxServiceClass,
+  type BlueboxServiceInstance,
+  type ElizaAction,
+  type ElizaActionParameter,
+  type ElizaActionResult,
+  type ElizaCallBrain,
+  type ElizaCallBrainTurn,
+  type ElizaHandlerCallback,
+  type ElizaMemoryLike,
+  type ElizaPlugin,
+  type ElizaProvider,
+  type ElizaProviderResult,
+  type ElizaRuntimeLike,
+  type ElizaStateLike,
+  type ModelRegistrationMetadata,
+  type RemoteHttpClientOptions,
+  type TextToSpeechParams,
+  type TranscriptionParams,
+} from "./plugin.vibe"

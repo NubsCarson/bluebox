@@ -1,0 +1,225 @@
+import CoreAudio
+import Foundation
+
+private let systemObject = AudioObjectID(kAudioObjectSystemObject)
+
+private func property(
+    _ selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(
+        mSelector: selector,
+        mScope: scope,
+        mElement: kAudioObjectPropertyElementMain
+    )
+}
+
+private func fail(_ message: String, code: Int32 = 1) -> Never {
+    fputs("\(message)\n", stderr)
+    exit(code)
+}
+
+private func checked(_ status: OSStatus, _ context: String) {
+    if status != noErr {
+        fail("CoreAudio error in \(context): \(status)", code: 1)
+    }
+}
+
+private func readStringProperty(_ deviceId: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {
+    var value: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var addr = property(selector)
+    guard AudioObjectGetPropertyData(deviceId, &addr, 0, nil, &size, &value) == noErr, let value else {
+        return nil
+    }
+    return value.takeRetainedValue() as String
+}
+
+private func channelCount(_ deviceId: AudioObjectID, scope: AudioObjectPropertyScope) -> Int {
+    var addr = property(kAudioDevicePropertyStreamConfiguration, scope: scope)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(deviceId, &addr, 0, nil, &size) == noErr, size > 0 else {
+        return 0
+    }
+    let raw = UnsafeMutableRawPointer.allocate(
+        byteCount: Int(size),
+        alignment: MemoryLayout<AudioBufferList>.alignment
+    )
+    defer { raw.deallocate() }
+    guard AudioObjectGetPropertyData(deviceId, &addr, 0, nil, &size, raw) == noErr else {
+        return 0
+    }
+    let listPointer = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+    return listPointer.reduce(0) { $0 + Int($1.mNumberChannels) }
+}
+
+private func sampleRate(_ deviceId: AudioObjectID) -> Double {
+    var rate: Float64 = 0
+    var size = UInt32(MemoryLayout<Float64>.size)
+    var addr = property(kAudioDevicePropertyNominalSampleRate)
+    guard AudioObjectGetPropertyData(deviceId, &addr, 0, nil, &size, &rate) == noErr else {
+        return 0
+    }
+    return rate
+}
+
+private func defaultDeviceId(_ selector: AudioObjectPropertySelector) -> AudioObjectID {
+    var id: AudioObjectID = 0
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    var addr = property(selector)
+    checked(AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &id), "read default device")
+    return id
+}
+
+private func setDefaultDeviceId(_ selector: AudioObjectPropertySelector, id: AudioObjectID) {
+    var mutableId = id
+    let size = UInt32(MemoryLayout<AudioObjectID>.size)
+    var addr = property(selector)
+    checked(AudioObjectSetPropertyData(systemObject, &addr, 0, nil, size, &mutableId), "set default device")
+}
+
+private struct AudioDeviceInfo {
+    let id: AudioObjectID
+    let name: String
+    let uid: String
+    let inputChannels: Int
+    let outputChannels: Int
+    let sampleRate: Double
+    let isDefaultInput: Bool
+    let isDefaultOutput: Bool
+}
+
+private func enumerateDevices() -> [AudioDeviceInfo] {
+    var addr = property(kAudioHardwarePropertyDevices)
+    var size: UInt32 = 0
+    checked(AudioObjectGetPropertyDataSize(systemObject, &addr, 0, nil, &size), "list devices size")
+    let count = Int(size) / MemoryLayout<AudioObjectID>.size
+    var ids = [AudioObjectID](repeating: 0, count: count)
+    if count > 0 {
+        checked(
+            ids.withUnsafeMutableBytes {
+                AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, $0.baseAddress!)
+            },
+            "list devices"
+        )
+    }
+
+    let currentIn = defaultDeviceId(kAudioHardwarePropertyDefaultInputDevice)
+    let currentOut = defaultDeviceId(kAudioHardwarePropertyDefaultOutputDevice)
+
+    return ids.compactMap { id in
+        guard let name = readStringProperty(id, selector: kAudioObjectPropertyName) else {
+            return nil
+        }
+        let uid = readStringProperty(id, selector: kAudioDevicePropertyDeviceUID) ?? String(id)
+        let inCh = channelCount(id, scope: kAudioDevicePropertyScopeInput)
+        let outCh = channelCount(id, scope: kAudioDevicePropertyScopeOutput)
+        return AudioDeviceInfo(
+            id: id,
+            name: name,
+            uid: uid,
+            inputChannels: inCh,
+            outputChannels: outCh,
+            sampleRate: sampleRate(id),
+            isDefaultInput: id == currentIn,
+            isDefaultOutput: id == currentOut
+        )
+    }
+}
+
+private func resolveDevice(_ query: String, devices: [AudioDeviceInfo], requireInput: Bool, requireOutput: Bool) -> AudioDeviceInfo? {
+    let matches = devices.filter { ($0.name == query || $0.uid == query) }
+    if requireInput {
+        return matches.first(where: { $0.inputChannels > 0 })
+    }
+    if requireOutput {
+        return matches.first(where: { $0.outputChannels > 0 })
+    }
+    return matches.first
+}
+
+private func printJson(_ object: Any) {
+    do {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        if let text = String(data: data, encoding: .utf8) {
+            print(text)
+        }
+    } catch {
+        fail("JSON encoding failed: \(error)")
+    }
+}
+
+private func run() {
+    let args = Array(CommandLine.arguments.dropFirst())
+    let devices = enumerateDevices()
+
+    if args.contains("--help") || args.contains("-h") {
+        let usage = """
+        Usage:
+          bluebox-audio-route              Print current default [input, output]
+          bluebox-audio-route --list       Print all CoreAudio devices as JSON
+          bluebox-audio-route --json       Print current default input/output as JSON
+          bluebox-audio-route <in> <out>   Switch default input and output devices
+        """
+        fputs("\(usage)\n", stderr)
+        exit(0)
+    }
+
+    if args == ["--list"] {
+        let payload: [[String: Any]] = devices.map { dev in
+            [
+                "id": Int(dev.id),
+                "name": dev.name,
+                "uid": dev.uid,
+                "hasInput": dev.inputChannels > 0,
+                "hasOutput": dev.outputChannels > 0,
+                "inputChannels": dev.inputChannels,
+                "outputChannels": dev.outputChannels,
+                "sampleRate": dev.sampleRate,
+                "isDefaultInput": dev.isDefaultInput,
+                "isDefaultOutput": dev.isDefaultOutput,
+            ]
+        }
+        printJson(payload)
+        return
+    }
+
+    if args == ["--json"] {
+        let inId = defaultDeviceId(kAudioHardwarePropertyDefaultInputDevice)
+        let outId = defaultDeviceId(kAudioHardwarePropertyDefaultOutputDevice)
+        let inName = devices.first(where: { $0.id == inId })?.name ?? String(inId)
+        let outName = devices.first(where: { $0.id == outId })?.name ?? String(outId)
+        printJson(["input": inName, "output": outName])
+        return
+    }
+
+    if args.isEmpty {
+        let inId = defaultDeviceId(kAudioHardwarePropertyDefaultInputDevice)
+        let outId = defaultDeviceId(kAudioHardwarePropertyDefaultOutputDevice)
+        let inName = devices.first(where: { $0.id == inId })?.name ?? String(inId)
+        let outName = devices.first(where: { $0.id == outId })?.name ?? String(outId)
+        print(inName)
+        print(outName)
+        return
+    }
+
+    if args.count == 2 {
+        guard let inDev = resolveDevice(args[0], devices: devices, requireInput: true, requireOutput: false) else {
+            fail("Input device not found: \(args[0])", code: 2)
+        }
+        guard let outDev = resolveDevice(args[1], devices: devices, requireInput: false, requireOutput: true) else {
+            fail("Output device not found: \(args[1])", code: 2)
+        }
+        setDefaultDeviceId(kAudioHardwarePropertyDefaultInputDevice, id: inDev.id)
+        setDefaultDeviceId(kAudioHardwarePropertyDefaultOutputDevice, id: outDev.id)
+        let verifyIn = defaultDeviceId(kAudioHardwarePropertyDefaultInputDevice)
+        let verifyOut = defaultDeviceId(kAudioHardwarePropertyDefaultOutputDevice)
+        print(devices.first(where: { $0.id == verifyIn })?.name ?? String(verifyIn))
+        print(devices.first(where: { $0.id == verifyOut })?.name ?? String(verifyOut))
+        return
+    }
+
+    fail("Invalid arguments. Run with --help for usage.", code: 2)
+}
+
+run()

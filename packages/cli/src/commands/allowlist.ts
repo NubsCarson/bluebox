@@ -1,0 +1,68 @@
+import { Policy, formatPhoneDisplay, normalizePhoneNumber } from "@bluebox/core";
+import { Effect } from "effect";
+import { resolveDataDir, withBlueboxStore } from "../context.ts";
+import { defineCommand } from "../runner.ts";
+
+export const allowlistCommand = defineCommand({
+  name: "allowlist",
+  summary: "List, add, or remove normalized E.164 phone numbers on the Bluebox outbound dial allowlist",
+  usage: "bluebox allowlist <list|add|remove> [<number>] [--data-dir <dir>] [--json]",
+  flags: {
+    "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
+  },
+  run: async ({ flags, positionals }, ctx) => {
+    const sub = positionals[0] ?? "list";
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+
+    return withBlueboxStore(dataDir, async (store) => {
+      let state = await Effect.runPromise(store.policyMachine.get());
+
+      if (sub === "list") {
+        const items = state.allowlist.map((e164) => ({ e164, display: formatPhoneDisplay(e164) }));
+        return {
+          ok: true,
+          data: { posture: state.posture, killSwitch: state.killSwitch, allowlist: items },
+          lines: [
+            `Allowlist (${String(items.length)}, posture=${state.posture}):`,
+            ...items.map((item) => `  ${item.e164} (${item.display})`),
+          ],
+        };
+      }
+
+      const rawNumber = positionals[1] ?? "";
+      const normalized = normalizePhoneNumber(rawNumber);
+      if (!normalized) {
+        return { ok: false, exitCode: 2, message: `Invalid phone number "${rawNumber}". Provide E.164 (+14155550101) or 10-digit NANP.` };
+      }
+
+      if (sub === "add") {
+        if (Policy.canAddAllowlistNumber(state, normalized)) {
+          state = await Effect.runPromise(
+            store.policyMachine.send({ type: "addAllowlistNumber", destination: normalized }),
+          );
+        }
+        return {
+          ok: true,
+          data: { added: normalized, display: formatPhoneDisplay(normalized), allowlist: state.allowlist },
+          lines: [`Allowlisted ${formatPhoneDisplay(normalized)} (${normalized})`],
+        };
+      }
+
+      if (sub === "remove") {
+        if (!Policy.canRemoveAllowlistNumber(state, normalized)) {
+          return { ok: false, exitCode: 1, message: `${normalized} is not currently on the allowlist.` };
+        }
+        state = await Effect.runPromise(
+          store.policyMachine.send({ type: "removeAllowlistNumber", destination: normalized }),
+        );
+        return {
+          ok: true,
+          data: { removed: normalized, allowlist: state.allowlist },
+          lines: [`Removed ${formatPhoneDisplay(normalized)} from allowlist`],
+        };
+      }
+
+      return { ok: false, exitCode: 2, message: `Unknown allowlist subcommand "${sub}". Expected list, add, or remove.` };
+    });
+  },
+});

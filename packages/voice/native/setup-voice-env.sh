@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA_DIR="${BLUEBOX_DATA_DIR:-$HOME/.bluebox}"
+VENV_DIR="${BLUEBOX_VENV_DIR:-$DATA_DIR/venv}"
+BIN_DIR="$DATA_DIR/bin"
+PYTHON_BIN="$VENV_DIR/bin/python"
+
+umask 077
+mkdir -p "$DATA_DIR" "$BIN_DIR" "$DATA_DIR/voices" "$DATA_DIR/state"
+
+if ! command -v uv >/dev/null 2>&1; then
+  printf 'Error: uv is required to provision the Bluebox voice venv (https://docs.astral.sh/uv/).\n' >&2
+  exit 1
+fi
+
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  printf '[bluebox] Creating Python 3.12 venv at %s\n' "$VENV_DIR"
+  uv venv --python 3.12 "$VENV_DIR"
+else
+  printf '[bluebox] Reusing existing venv at %s\n' "$VENV_DIR"
+fi
+
+printf '[bluebox] Installing core local voice stack (FastAPI, ONNX Runtime, Kokoro-82M, Faster-Whisper)...\n'
+uv pip install --python "$PYTHON_BIN" \
+  "fastapi>=0.115.0" \
+  "uvicorn[standard]>=0.32.0" \
+  "websockets>=13.0" \
+  "python-multipart>=0.0.12" \
+  "numpy>=1.26.0" \
+  "soundfile>=0.13.0" \
+  "onnxruntime>=1.19.0" \
+  "kokoro-onnx==0.6.1" \
+  "faster-whisper>=1.1.0"
+
+printf '[bluebox] Installing Paradee-8M-v1.3 (ONNX int8 TTS + word timestamps + misaki en_core_web_sm)...\n'
+uv pip install --python "$PYTHON_BIN" \
+  "git+https://github.com/sahilmahendrakar/paradee.git" \
+  "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+
+OS_NAME="$(uname -s)"
+ARCH_NAME="$(uname -m)"
+
+if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
+  printf '[bluebox] Apple Silicon detected — installing MLX + Phonon-2 STT stack...\n'
+  uv pip install --python "$PYTHON_BIN" --no-deps "fermion-research==0.2.15"
+  uv pip install --python "$PYTHON_BIN" \
+    "mlx>=0.30.0" \
+    "mlx-audio>=0.6.0" \
+    "mlx-lm>=0.30.0" \
+    "scipy>=1.14.0" \
+    "zstandard>=0.23.0" \
+    "huggingface-hub>=0.25.0"
+
+  if command -v swiftc >/dev/null 2>&1; then
+    printf '[bluebox] Compiling native CoreAudio helpers into %s...\n' "$BIN_DIR"
+    swiftc -O "$SCRIPT_DIR/bluebox-audio-tap.swift" -o "$BIN_DIR/bluebox-audio-tap"
+    swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
+    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route"
+  else
+    printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
+  fi
+fi
+
+printf '[bluebox] Verifying installed Python modules...\n'
+"$PYTHON_BIN" - <<'PY'
+import importlib
+for mod in ("fastapi", "uvicorn", "websockets", "numpy", "soundfile", "onnxruntime", "kokoro_onnx", "paradee", "faster_whisper"):
+    try:
+        importlib.import_module(mod)
+        print(f"  [ok] {mod}")
+    except Exception as exc:
+        print(f"  [missing] {mod}: {exc}")
+for mod in ("mlx", "fermion", "mlx_audio"):
+    try:
+        importlib.import_module(mod)
+        print(f"  [ok] {mod} (Apple Silicon MLX)")
+    except Exception:
+        pass
+PY
+
+printf '[bluebox] Setup complete! Start daemon with:\n  %s %s --host 127.0.0.1 --port 4191\n' \
+  "$PYTHON_BIN" "$SCRIPT_DIR/bluebox_voice_daemon.py"

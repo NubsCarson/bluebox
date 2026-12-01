@@ -1,0 +1,1021 @@
+import {
+  DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
+  Voice,
+  scrubSecrets,
+  slugify,
+  toErrorMessage,
+  utf8Decode,
+} from "@bluebox/core"
+import {
+  computePcm16Rms,
+  decodeWavToPcm16,
+  encodeAlaw,
+  encodeMulaw,
+  encodePcm16ToWav,
+  float32ToBytes,
+  pcm16ToBytes,
+  pcm16ToFloat32,
+  synthesizeTestSpeechPcm16,
+} from "./audio.vibe"
+import {
+  buildMultipartBody,
+  httpRequest,
+  joinPath,
+  listSubdirectories,
+  nowMs,
+  randomHex,
+  readFileTextIfExists,
+  removeDirectory,
+  writePrivateFile,
+} from "./platform.ts"
+import {
+  type AudioContainer,
+  type AudioEncoding,
+  CARTESIA_DEFAULT_VERSION,
+  type CloneVoiceRequest,
+  DEFAULT_VOICE_DAEMON_HOST,
+  DEFAULT_VOICE_DAEMON_PORT,
+  type EngineStatusInfo,
+  type SampleRate,
+  type SynthesizeRequest,
+  type SynthesizeResult,
+  type TranscribeRequest,
+  type TranscribeResult,
+  type VoiceClient,
+  type VoiceClientConfig,
+  VoiceCloneCapabilityError,
+  VoiceCloneConsentError,
+  type VoiceDaemonHealth,
+  VoiceError,
+  VoiceNotFoundError,
+  type VoiceObject,
+  VoiceStateRejectedError,
+  type WordTimestamp,
+} from "./types.vibe"
+
+interface ClientContext {
+  readonly mode: "daemon" | "cloud" | "test"
+  readonly baseUrl: string
+  readonly cartesiaBaseUrl: string
+  readonly cartesiaVersion: string
+  readonly apiKey: string | undefined
+  readonly cartesiaApiKey: string | undefined
+  readonly dataDir: string | undefined
+  readonly timeoutMs: number
+  readonly machine: Voice.Machine.Shape | undefined
+  readonly testVoices: Map<string, VoiceObject>
+}
+
+const OPENAI_VOICE_MAP: Readonly<Record<string, string>> = {
+  alloy: "af_heart",
+  echo: "am_puck",
+  fable: "bm_fable",
+  onyx: "am_puck",
+  nova: "bf_isabella",
+  shimmer: "af_heart",
+}
+
+function mapDaemonStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
+  if (status === "ready") return "DaemonReady"
+  if (status === "warming") return "DaemonWarming"
+  if (status === "degraded") return "DaemonDegraded"
+  return "DaemonCold"
+}
+
+function mapTtsEngineKind(raw: string | undefined): Voice.VoiceEngineKind {
+  const normalized = (raw ?? "").toLowerCase()
+  if (normalized.includes("kokoro")) return "EngineKokoro"
+  if (normalized.includes("qwen") || normalized.includes("clone") || normalized.includes("pocket")) {
+    return "EngineQwenClone"
+  }
+  if (normalized.includes("fluid")) return "EngineFluidAudio"
+  if (normalized.includes("cartesia") || normalized.includes("cloud")) return "EngineCartesiaCloud"
+  return "EngineParadee"
+}
+
+function mapSttEngineKind(raw: string | undefined): Voice.SttEngineKind {
+  const normalized = (raw ?? "").toLowerCase()
+  if (normalized.includes("whisper")) return "SttFasterWhisper"
+  if (normalized.includes("fluid") || normalized.includes("parakeet")) return "SttFluidAudio"
+  if (normalized.includes("cartesia") || normalized.includes("cloud")) return "SttCartesiaCloud"
+  return "SttPhonon2"
+}
+
+function defaultVoicesAsObjects(): VoiceObject[] {
+  return DEFAULT_LOCAL_VOICES.map((preset) => ({
+    id: preset.voiceId,
+    name: preset.name,
+    description: preset.description,
+    language: preset.language,
+    is_public: preset.access === "VoicePublic",
+    access: preset.access === "VoicePublic" ? "public" : "private",
+    created_at: "2026-01-01T00:00:00Z",
+    engine: preset.engine,
+    cloned: preset.cloned,
+    consent_recorded: false,
+  }))
+}
+
+function normalizeVoiceId(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim()
+  if (trimmed.length === 0) return DEFAULT_VOICE_ID
+  return OPENAI_VOICE_MAP[trimmed.toLowerCase()] ?? trimmed
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function parseJsonUnknown(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+function parseVoiceObject(raw: unknown): VoiceObject | undefined {
+  if (!isRecord(raw)) return undefined
+  const id = typeof raw.id === "string" ? raw.id.trim() : ""
+  if (!id) return undefined
+  const accessRaw = raw.access === "public" || raw.is_public === true ? "public" : "private"
+  return {
+    id,
+    name: typeof raw.name === "string" && raw.name.trim().length > 0 ? raw.name.trim() : id,
+    description: typeof raw.description === "string" ? raw.description : "",
+    language: typeof raw.language === "string" && raw.language.trim().length > 0 ? raw.language.trim() : "en-US",
+    is_public: accessRaw === "public",
+    access: accessRaw,
+    created_at: typeof raw.created_at === "string" ? raw.created_at : new Date().toISOString(),
+    engine: mapTtsEngineKind(typeof raw.engine === "string" ? raw.engine : undefined),
+    cloned: raw.cloned === true,
+    consent_recorded: raw.consent_recorded === true,
+    clone_ready: typeof raw.clone_ready === "boolean" ? raw.clone_ready : undefined,
+  }
+}
+
+function parseEngineStatuses(raw: unknown): EngineStatusInfo[] {
+  if (!Array.isArray(raw)) return []
+  const out: EngineStatusInfo[] = []
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.id !== "string") continue
+    out.push({
+      id: item.id,
+      available: item.available === true,
+      ready: item.ready === true,
+      warmupMs: typeof item.warmupMs === "number" ? item.warmupMs : undefined,
+      detail: typeof item.detail === "string" ? item.detail : undefined,
+    })
+  }
+  return out
+}
+
+function parseHealth(raw: unknown): VoiceDaemonHealth | undefined {
+  if (!isRecord(raw)) return undefined
+  const statusRaw = raw.status
+  const status: VoiceDaemonHealth["status"] =
+    statusRaw === "ready" || statusRaw === "warming" || statusRaw === "degraded" || statusRaw === "cold"
+      ? statusRaw
+      : "degraded"
+  const enginesRaw = isRecord(raw.engines) ? raw.engines : {}
+  return {
+    ok: raw.ok === true,
+    status,
+    engines: {
+      tts: parseEngineStatuses(enginesRaw.tts),
+      stt: parseEngineStatuses(enginesRaw.stt),
+    },
+    warmupMs: typeof raw.warmupMs === "number" ? raw.warmupMs : 0,
+    activeVoices: typeof raw.activeVoices === "number" ? raw.activeVoices : 0,
+    defaultTtsEngine: typeof raw.defaultTtsEngine === "string" ? raw.defaultTtsEngine : "none",
+    defaultSttEngine: typeof raw.defaultSttEngine === "string" ? raw.defaultSttEngine : "none",
+    cloneCapable: raw.cloneCapable === true,
+  }
+}
+
+function parseWordTimestamps(raw: unknown): readonly WordTimestamp[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const words: WordTimestamp[] = []
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.word !== "string") continue
+    words.push({
+      word: item.word,
+      start: typeof item.start === "number" ? item.start : 0,
+      end: typeof item.end === "number" ? item.end : 0,
+    })
+  }
+  return words.length > 0 ? words : undefined
+}
+
+function extractHttpDetail(body: Uint8Array, fallback: string): string {
+  const text = utf8Decode(body).trim()
+  if (!text) return fallback
+  const parsed = parseJsonUnknown(text)
+  if (isRecord(parsed)) {
+    if (typeof parsed.detail === "string" && parsed.detail.trim().length > 0) {
+      return scrubSecrets(parsed.detail).text
+    }
+    if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
+      return scrubSecrets(parsed.error).text
+    }
+  }
+  return scrubSecrets(text.slice(0, 300)).text
+}
+
+function encodeInProcessAudio(
+  pcm16: Int16Array,
+  sampleRate: SampleRate,
+  container: AudioContainer,
+  encoding: AudioEncoding,
+): { readonly audio: Uint8Array; readonly mimeType: string } {
+  if (container === "wav") {
+    return { audio: encodePcm16ToWav(pcm16, sampleRate, 1), mimeType: "audio/wav" }
+  }
+  if (encoding === "pcm_f32le") {
+    return { audio: float32ToBytes(pcm16ToFloat32(pcm16)), mimeType: "application/octet-stream" }
+  }
+  if (encoding === "pcm_mulaw") {
+    return { audio: encodeMulaw(pcm16), mimeType: "application/octet-stream" }
+  }
+  if (encoding === "pcm_alaw") {
+    return { audio: encodeAlaw(pcm16), mimeType: "application/octet-stream" }
+  }
+  return { audio: pcm16ToBytes(pcm16), mimeType: "application/octet-stream" }
+}
+
+function makeAuthHeaders(ctx: ClientContext, forCloud: boolean): Record<string, string> {
+  const headers: Record<string, string> = { "Cartesia-Version": ctx.cartesiaVersion }
+  const key = forCloud ? ctx.cartesiaApiKey : ctx.apiKey
+  if (key !== undefined && key.length > 0) {
+    headers["X-API-Key"] = key
+  }
+  return headers
+}
+
+effect function sendMachineEvent(ctx: ClientContext, event: Voice.Event): Voice.VoiceState!VoiceStateRejectedError {
+  if (ctx.machine === undefined) {
+    return Voice.initial
+  }
+  return ctx.machine.send(event) catch effect (err) => {
+    throw new VoiceStateRejectedError({
+      eventType: event.type,
+      reason: `Voice state machine rejected ${err.event.type} in daemonStatus=${err.state.daemonStatus}`,
+    })
+  }
+}
+
+effect function setDaemonStatusIfChanged(ctx: ClientContext, nextStatus: Voice.DaemonStatus): void!! {
+  if (ctx.machine === undefined) return
+  const current = try ctx.machine.get()
+  if (Voice.canSetDaemonStatus(current, nextStatus)) {
+    ctx.machine.send({ type: "setDaemonStatus", nextStatus }) catch () => current
+  }
+}
+
+effect function ensureVoiceRegistered(ctx: ClientContext, voice: VoiceObject): void!! {
+  if (ctx.machine === undefined) return
+  const current = try ctx.machine.get()
+  if (current.voiceIds.includes(voice.id)) return
+  const access: Voice.VoiceAccess = voice.access === "public" ? "VoicePublic" : "VoicePrivate"
+  if (voice.cloned) {
+    if (voice.consent_recorded) {
+      ctx.machine.send({
+        type: "cloneVoice",
+        voiceId: voice.id,
+        name: voice.name,
+        engine: voice.engine,
+        language: voice.language,
+        access,
+        speakerConsent: true,
+      }) catch () => current
+    }
+    return
+  }
+  ctx.machine.send({
+    type: "registerVoice",
+    voiceId: voice.id,
+    name: voice.name,
+    engine: voice.engine,
+    language: voice.language,
+    access,
+  }) catch () => current
+}
+
+effect function runHealth(ctx: ClientContext): VoiceDaemonHealth!VoiceError {
+  if (ctx.mode === "test") {
+    try setDaemonStatusIfChanged(ctx, "DaemonReady")
+    return {
+      ok: true,
+      status: "ready",
+      engines: {
+        tts: [{ id: "test-synth", available: true, ready: true, warmupMs: 0, detail: "in-process test synthesizer" }],
+        stt: [{ id: "test-stt", available: true, ready: true, warmupMs: 0, detail: "in-process test recognizer" }],
+      },
+      warmupMs: 0,
+      activeVoices: ctx.testVoices.size,
+      defaultTtsEngine: "test-synth",
+      defaultSttEngine: "test-stt",
+      cloneCapable: false,
+    }
+  }
+
+  if (ctx.mode === "cloud") {
+    const ready = ctx.cartesiaApiKey !== undefined && ctx.cartesiaApiKey.length > 0
+    const status: VoiceDaemonHealth["status"] = ready ? "ready" : "degraded"
+    try setDaemonStatusIfChanged(ctx, mapDaemonStatus(status))
+    return {
+      ok: ready,
+      status,
+      engines: {
+        tts: [{ id: "cartesia-cloud", available: ready, ready, detail: ctx.cartesiaBaseUrl }],
+        stt: [{ id: "cartesia-cloud", available: ready, ready, detail: ctx.cartesiaBaseUrl }],
+      },
+      warmupMs: 0,
+      activeVoices: DEFAULT_LOCAL_VOICES.length,
+      defaultTtsEngine: "cartesia-cloud",
+      defaultSttEngine: "cartesia-cloud",
+      cloneCapable: ready,
+    }
+  }
+
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: `${ctx.baseUrl}/health`,
+        method: "GET",
+        headers: makeAuthHeaders(ctx, false),
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Voice daemon unreachable at ${ctx.baseUrl}: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+        code: "DAEMON_UNREACHABLE",
+      }),
+  })
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    try setDaemonStatusIfChanged(ctx, "DaemonDegraded")
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `Health check failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  const parsed = parseHealth(parseJsonUnknown(utf8Decode(response.body)))
+  if (parsed === undefined) {
+    try setDaemonStatusIfChanged(ctx, "DaemonDegraded")
+    throw new VoiceError({ reason: "Malformed JSON response from voice daemon /health", statusCode: 502 })
+  }
+  try setDaemonStatusIfChanged(ctx, mapDaemonStatus(parsed.status))
+  return parsed
+}
+
+effect function runListVoices(ctx: ClientContext): readonly VoiceObject[]!VoiceError {
+  if (ctx.mode === "test") {
+    return Array.from(ctx.testVoices.values())
+  }
+  const forCloud = ctx.mode === "cloud"
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices`
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: targetUrl,
+        method: "GET",
+        headers: makeAuthHeaders(ctx, forCloud),
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Failed to list voices from ${targetUrl}: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+      }),
+  })
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `GET /voices failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  const parsed = parseJsonUnknown(utf8Decode(response.body))
+  const listRaw = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.data)
+      ? parsed.data
+      : []
+  const voices: VoiceObject[] = []
+  for (const item of listRaw) {
+    const voice = parseVoiceObject(item)
+    if (voice !== undefined) {
+      voices.push(voice)
+    }
+  }
+  return voices
+}
+
+effect function runGetVoice(ctx: ClientContext, voiceId: string): VoiceObject!(VoiceNotFoundError | VoiceError) {
+  const cleanId = voiceId.trim()
+  if (!cleanId) {
+    throw new VoiceNotFoundError({ voiceId })
+  }
+  if (ctx.mode === "test") {
+    const found = ctx.testVoices.get(cleanId)
+    if (found === undefined) {
+      throw new VoiceNotFoundError({ voiceId: cleanId })
+    }
+    return found
+  }
+
+  const forCloud = ctx.mode === "cloud"
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodeURIComponent(cleanId)}`
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: targetUrl,
+        method: "GET",
+        headers: makeAuthHeaders(ctx, forCloud),
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Failed to fetch voice ${cleanId}: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+      }),
+  })
+
+  if (response.statusCode === 404) {
+    throw new VoiceNotFoundError({ voiceId: cleanId })
+  }
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `GET /voices/${cleanId} failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  const voice = parseVoiceObject(parseJsonUnknown(utf8Decode(response.body)))
+  if (voice === undefined) {
+    throw new VoiceError({ reason: `Invalid voice payload for ${cleanId}`, statusCode: 502 })
+  }
+  return voice
+}
+
+effect function runDeleteVoice(
+  ctx: ClientContext,
+  voiceId: string,
+): void!(VoiceNotFoundError | VoiceStateRejectedError | VoiceError) {
+  const cleanId = voiceId.trim()
+  if (!cleanId) {
+    throw new VoiceNotFoundError({ voiceId })
+  }
+  if (ctx.mode === "test" && !ctx.testVoices.has(cleanId)) {
+    throw new VoiceNotFoundError({ voiceId: cleanId })
+  }
+  let shouldMutateMachine = false
+  if (ctx.machine !== undefined) {
+    const current = try ctx.machine.get()
+    if (current.voiceIds.includes(cleanId)) {
+      if (!Voice.canDeleteVoice(current, cleanId)) {
+        throw new VoiceStateRejectedError({
+          eventType: "deleteVoice",
+          reason: `Voice state machine rejected deleteVoice for ${cleanId}`,
+        })
+      }
+      shouldMutateMachine = true
+    }
+  }
+  if (ctx.mode === "test") {
+    if (shouldMutateMachine) {
+      try sendMachineEvent(ctx, { type: "deleteVoice", voiceId: cleanId })
+    }
+    const removed = ctx.testVoices.get(cleanId)
+    ctx.testVoices.delete(cleanId)
+    if (removed?.cloned && ctx.dataDir !== undefined) {
+      const targetDir = joinPath(ctx.dataDir, "voices", cleanId)
+      try Effect.try({
+        try: () => removeDirectory(targetDir),
+        catch: (cause) => new VoiceError({ reason: toErrorMessage(cause), statusCode: 500 }),
+      })
+    }
+    return
+  }
+
+  const forCloud = ctx.mode === "cloud"
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodeURIComponent(cleanId)}`
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: targetUrl,
+        method: "DELETE",
+        headers: makeAuthHeaders(ctx, forCloud),
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Failed to delete voice ${cleanId}: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+      }),
+  })
+
+  if (response.statusCode === 404) {
+    throw new VoiceNotFoundError({ voiceId: cleanId })
+  }
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `DELETE /voices/${cleanId} failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+  if (shouldMutateMachine) {
+    try sendMachineEvent(ctx, { type: "deleteVoice", voiceId: cleanId })
+  }
+}
+
+effect function runCloneVoice(
+  ctx: ClientContext,
+  request: CloneVoiceRequest,
+): VoiceObject!(VoiceCloneConsentError | VoiceStateRejectedError | VoiceError) {
+  const cleanName = request.name.trim()
+  if (!cleanName) {
+    throw new VoiceError({ reason: "Voice name must be non-empty", statusCode: 400 })
+  }
+  if (!request.speakerConsent) {
+    if (ctx.machine !== undefined) {
+      ctx.machine.send({
+        type: "cloneVoice",
+        voiceId: `clone_${slugify(cleanName, "voice")}`,
+        name: cleanName,
+        engine: "EngineQwenClone",
+        language: request.language?.trim() || "en-US",
+        access: request.access === "public" ? "VoicePublic" : "VoicePrivate",
+        speakerConsent: false,
+      }) catch () => Voice.initial
+    }
+    throw new VoiceCloneConsentError({
+      voiceId: slugify(cleanName, "voice"),
+      reason: "Explicit speaker consent is required before cloning a voice",
+    })
+  }
+  if (request.clip.byteLength < 64) {
+    throw new VoiceError({ reason: "Voice clone audio clip is empty or too short", statusCode: 400 })
+  }
+
+  const language = request.language?.trim() || "en-US"
+  const access = request.access === "public" ? "public" : "private"
+  const machineAccess: Voice.VoiceAccess = access === "public" ? "VoicePublic" : "VoicePrivate"
+
+  if (ctx.mode === "test") {
+    const voiceId = `clone_${slugify(cleanName, "voice")}_${randomHex(4)}`
+    const voiceObj: VoiceObject = {
+      id: voiceId,
+      name: cleanName,
+      description: request.description?.trim() || "Cloned local voice",
+      language,
+      is_public: access === "public",
+      access,
+      created_at: new Date().toISOString(),
+      engine: "EngineQwenClone",
+      cloned: true,
+      consent_recorded: true,
+      clone_ready: false,
+    }
+    try sendMachineEvent(ctx, {
+      type: "cloneVoice",
+      voiceId,
+      name: cleanName,
+      engine: "EngineQwenClone",
+      language,
+      access: machineAccess,
+      speakerConsent: true,
+    })
+    if (ctx.dataDir !== undefined) {
+      const targetDir = joinPath(ctx.dataDir, "voices", voiceId)
+      try Effect.try({
+        try: () => {
+          writePrivateFile(joinPath(targetDir, "clip.wav"), request.clip)
+          writePrivateFile(joinPath(targetDir, "voice.json"), JSON.stringify(voiceObj, null, 2))
+        },
+        catch: (cause) => new VoiceError({ reason: toErrorMessage(cause), statusCode: 500 }),
+      })
+    }
+    ctx.testVoices.set(voiceId, voiceObj)
+    return voiceObj
+  }
+
+  const forCloud = ctx.mode === "cloud"
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/clone`
+  const form = try Effect.try({
+    try: () =>
+      buildMultipartBody([
+        {
+          name: "clip",
+          filename: request.clipFileName ?? "clip.wav",
+          contentType: "audio/wav",
+          bytes: request.clip,
+        },
+        { name: "name", value: cleanName },
+        { name: "description", value: request.description ?? "" },
+        { name: "language", value: language },
+        { name: "access", value: access },
+        { name: "speaker_consent", value: "true" },
+      ]),
+    catch: (cause) => new VoiceError({ reason: toErrorMessage(cause), statusCode: 500 }),
+  })
+
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: targetUrl,
+        method: "POST",
+        headers: {
+          ...makeAuthHeaders(ctx, forCloud),
+          "Content-Type": form.contentType,
+        },
+        body: form.body,
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Voice clone request failed: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+      }),
+  })
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `POST /voices/clone failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  const created = parseVoiceObject(parseJsonUnknown(utf8Decode(response.body)))
+  if (created === undefined) {
+    throw new VoiceError({ reason: "Malformed response from POST /voices/clone", statusCode: 502 })
+  }
+  try sendMachineEvent(ctx, {
+    type: "cloneVoice",
+    voiceId: created.id,
+    name: created.name,
+    engine: created.engine,
+    language: created.language,
+    access: created.access === "public" ? "VoicePublic" : "VoicePrivate",
+    speakerConsent: true,
+  })
+  return created
+}
+
+effect function prepareMachineForSynthesis(
+  ctx: ClientContext,
+  voiceId: string,
+): { readonly jobId: string; readonly jobStarted: boolean }!(VoiceNotFoundError | VoiceStateRejectedError) {
+  const jobId = `job-${randomHex(8)}`
+  if (ctx.machine === undefined) {
+    return { jobId, jobStarted: false }
+  }
+  const current = try ctx.machine.get()
+  if (current.daemonStatus === "DaemonCold") {
+    try setDaemonStatusIfChanged(ctx, "DaemonReady")
+  }
+  const afterStatus = try ctx.machine.get()
+  if (!afterStatus.voiceIds.includes(voiceId)) {
+    const preset = DEFAULT_LOCAL_VOICES.find((v) => v.voiceId === voiceId)
+    if (preset !== undefined) {
+      try ensureVoiceRegistered(ctx, {
+        id: preset.voiceId,
+        name: preset.name,
+        description: preset.description,
+        language: preset.language,
+        is_public: preset.access === "VoicePublic",
+        access: preset.access === "VoicePublic" ? "public" : "private",
+        created_at: "2026-01-01T00:00:00Z",
+        engine: preset.engine,
+        cloned: false,
+        consent_recorded: false,
+      })
+    } else if (ctx.mode === "test") {
+      const existing = ctx.testVoices.get(voiceId)
+      if (existing === undefined) {
+        throw new VoiceNotFoundError({ voiceId })
+      }
+      try ensureVoiceRegistered(ctx, existing)
+    }
+  }
+  const readyState = try ctx.machine.get()
+  if (readyState.voiceIds.includes(voiceId)) {
+    try sendMachineEvent(ctx, { type: "startSynthesis", jobId, voiceId })
+    return { jobId, jobStarted: true }
+  }
+  return { jobId, jobStarted: false }
+}
+
+effect function finishMachineJob(ctx: ClientContext, jobId: string, started: boolean, ok: boolean): void!! {
+  if (!started || ctx.machine === undefined) return
+  if (ok) {
+    ctx.machine.send({ type: "completeSynthesis", jobId }) catch () => Voice.initial
+  } else {
+    ctx.machine.send({ type: "failSynthesis", jobId }) catch () => Voice.initial
+  }
+}
+
+effect function runSynthesize(
+  ctx: ClientContext,
+  request: SynthesizeRequest,
+): SynthesizeResult!(VoiceNotFoundError | VoiceCloneCapabilityError | VoiceStateRejectedError | VoiceError) {
+  const transcript = request.text.trim()
+  if (!transcript) {
+    throw new VoiceError({ reason: "Synthesis transcript must be non-empty", statusCode: 400 })
+  }
+
+  const voiceId = normalizeVoiceId(request.voiceId)
+  const container: AudioContainer = request.container ?? "wav"
+  const encoding: AudioEncoding = request.encoding ?? "pcm_s16le"
+  const sampleRate: SampleRate = request.sampleRate ?? 24000
+  const startedAt = nowMs()
+  const { jobId, jobStarted } = try prepareMachineForSynthesis(ctx, voiceId)
+
+  if (ctx.mode === "test") {
+    const found = ctx.testVoices.get(voiceId)
+    if (found === undefined) {
+      try finishMachineJob(ctx, jobId, jobStarted, false)
+      throw new VoiceNotFoundError({ voiceId })
+    }
+    if (found.cloned) {
+      try finishMachineJob(ctx, jobId, jobStarted, false)
+      throw new VoiceCloneCapabilityError({
+        voiceId,
+        reason:
+          "Cloned voice synthesis requires a local cloning model (e.g. mlx-audio Qwen3-TTS or Pocket-TTS); refusing to silently substitute another voice.",
+      })
+    }
+    const generated = synthesizeTestSpeechPcm16(transcript, { sampleRate, speed: request.speed })
+    const encoded = encodeInProcessAudio(generated.pcm16, sampleRate, container, encoding)
+    try finishMachineJob(ctx, jobId, jobStarted, true)
+    return {
+      audio: encoded.audio,
+      mimeType: encoded.mimeType,
+      sampleRate,
+      container,
+      encoding,
+      voiceId,
+      engine: found.engine,
+      latencyMs: Math.max(0, nowMs() - startedAt),
+      words: request.includeTimestamps ? generated.words : undefined,
+    }
+  }
+
+  const payload = JSON.stringify({
+    model_id: request.modelId ?? (ctx.mode === "cloud" ? "sonic-3" : "paradee-8m"),
+    transcript,
+    voice: { mode: "id", id: voiceId },
+    output_format: { container, encoding, sample_rate: sampleRate },
+    language: request.language,
+    generation_config:
+      request.speed !== undefined || request.volume !== undefined
+        ? { speed: request.speed, volume: request.volume }
+        : undefined,
+  })
+
+  const requestCloud =
+    ctx.mode === "cloud" ||
+    (request.modelId?.toLowerCase().includes("cartesia") === true &&
+      ctx.cartesiaApiKey !== undefined &&
+      ctx.cartesiaApiKey.length > 0)
+
+  let usedCloud = requestCloud
+  const primaryUrl = `${requestCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/tts/bytes`
+  const response =
+    tryPromise({
+      try: () =>
+        httpRequest({
+          url: primaryUrl,
+          method: "POST",
+          headers: { ...makeAuthHeaders(ctx, requestCloud), "Content-Type": "application/json" },
+          body: payload,
+          timeoutMs: ctx.timeoutMs,
+        }),
+      catch: (cause) =>
+        new VoiceError({
+          reason: scrubSecrets(toErrorMessage(cause)).text,
+          statusCode: 503,
+          code: "DAEMON_UNREACHABLE",
+        }),
+    }) catch effect (err) => {
+      if (!requestCloud && ctx.cartesiaApiKey !== undefined && ctx.cartesiaApiKey.length > 0) {
+        usedCloud = true
+        return (
+          tryPromise({
+            try: () =>
+              httpRequest({
+                url: `${ctx.cartesiaBaseUrl}/tts/bytes`,
+                method: "POST",
+                headers: { ...makeAuthHeaders(ctx, true), "Content-Type": "application/json" },
+                body: payload,
+                timeoutMs: ctx.timeoutMs,
+              }),
+            catch: (cloudCause) =>
+              new VoiceError({
+                reason: `Local daemon and Cartesia Cloud fallback both failed: ${scrubSecrets(toErrorMessage(cloudCause)).text}`,
+                statusCode: 503,
+              }),
+          }) catch effect (cloudErr) => {
+            try finishMachineJob(ctx, jobId, jobStarted, false)
+            throw cloudErr
+          }
+        )
+      }
+      try finishMachineJob(ctx, jobId, jobStarted, false)
+      throw err
+    }
+
+  if (response.statusCode === 404) {
+    try finishMachineJob(ctx, jobId, jobStarted, false)
+    throw new VoiceNotFoundError({ voiceId })
+  }
+  if (response.statusCode === 501) {
+    try finishMachineJob(ctx, jobId, jobStarted, false)
+    throw new VoiceCloneCapabilityError({
+      voiceId,
+      reason: extractHttpDetail(response.body, "Local voice cloning model is not loaded"),
+    })
+  }
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    try finishMachineJob(ctx, jobId, jobStarted, false)
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `POST /tts/bytes failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  try finishMachineJob(ctx, jobId, jobStarted, true)
+  const resolvedEngine: Voice.VoiceEngineKind = usedCloud
+    ? "EngineCartesiaCloud"
+    : mapTtsEngineKind(response.headers["x-bluebox-engine"])
+  return {
+    audio: response.body,
+    mimeType:
+      response.headers["content-type"] ??
+      (container === "wav" ? "audio/wav" : container === "mp3" ? "audio/mpeg" : "application/octet-stream"),
+    sampleRate,
+    container,
+    encoding,
+    voiceId,
+    engine: resolvedEngine,
+    latencyMs: Math.max(0, nowMs() - startedAt),
+  }
+}
+
+effect function runTranscribe(ctx: ClientContext, request: TranscribeRequest): TranscribeResult!VoiceError {
+  if (request.audio.byteLength === 0) {
+    throw new VoiceError({ reason: "Transcription audio payload must be non-empty", statusCode: 400 })
+  }
+  const startedAt = nowMs()
+
+  if (ctx.mode === "test") {
+    const decoded = decodeWavToPcm16(request.audio)
+    const sr = decoded?.sampleRate ?? request.sampleRate ?? 16000
+    const samples =
+      decoded?.samples ??
+      new Int16Array(request.audio.buffer, request.audio.byteOffset, Math.floor(request.audio.byteLength / 2))
+    const duration = samples.length / Math.max(sr, 1)
+    const rms = computePcm16Rms(samples)
+    return {
+      text: rms > 0.001 ? "bluebox local voice test transcript" : "",
+      duration: Math.round(duration * 10000) / 10000,
+      language: request.language ?? "en",
+      engine: "SttPhonon2",
+      latencyMs: Math.max(0, nowMs() - startedAt),
+      isFinal: true,
+    }
+  }
+
+  if (ctx.mode === "cloud") {
+    throw new VoiceError({
+      reason: "Direct HTTP transcription requires the local Bluebox voice daemon or Cartesia STT WebSocket.",
+      statusCode: 501,
+    })
+  }
+
+  const params = new URLSearchParams()
+  if (request.model) params.set("model", request.model)
+  if (request.language) params.set("language", request.language)
+  if (request.encoding) params.set("encoding", request.encoding)
+  if (request.sampleRate) params.set("sample_rate", String(request.sampleRate))
+  const query = params.toString()
+  const targetUrl = `${ctx.baseUrl}/stt/transcribe${query ? `?${query}` : ""}`
+
+  const response = try tryPromise({
+    try: () =>
+      httpRequest({
+        url: targetUrl,
+        method: "POST",
+        headers: {
+          ...makeAuthHeaders(ctx, false),
+          "Content-Type": request.mimeType ?? "application/octet-stream",
+        },
+        body: request.audio,
+        timeoutMs: ctx.timeoutMs,
+      }),
+    catch: (cause) =>
+      new VoiceError({
+        reason: `Transcription request failed: ${scrubSecrets(toErrorMessage(cause)).text}`,
+        statusCode: 503,
+      }),
+  })
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new VoiceError({
+      reason: extractHttpDetail(response.body, `POST /stt/transcribe failed (${response.statusCode})`),
+      statusCode: response.statusCode,
+    })
+  }
+
+  const parsed = parseJsonUnknown(utf8Decode(response.body))
+  if (!isRecord(parsed)) {
+    throw new VoiceError({ reason: "Malformed JSON response from /stt/transcribe", statusCode: 502 })
+  }
+  return {
+    text: typeof parsed.text === "string" ? parsed.text : "",
+    duration: typeof parsed.duration === "number" ? parsed.duration : 0,
+    language: typeof parsed.language === "string" ? parsed.language : request.language ?? "en",
+    engine: mapSttEngineKind(typeof parsed.engine === "string" ? parsed.engine : undefined),
+    latencyMs: typeof parsed.latency_ms === "number" ? parsed.latency_ms : Math.max(0, nowMs() - startedAt),
+    isFinal: true,
+    words: parseWordTimestamps(parsed.words),
+  }
+}
+
+effect function runSyncMachine(ctx: ClientContext): Voice.VoiceState!VoiceError {
+  const healthReport =
+    runHealth(ctx) catch () => ({
+      ok: false,
+      status: "degraded" as const,
+      engines: { tts: [], stt: [] },
+      warmupMs: 0,
+      activeVoices: 0,
+      defaultTtsEngine: "none",
+      defaultSttEngine: "none",
+      cloneCapable: false,
+    })
+  try setDaemonStatusIfChanged(ctx, mapDaemonStatus(healthReport.status))
+
+  const voices = runListVoices(ctx) catch () => defaultVoicesAsObjects()
+  for (const voice of voices) {
+    try ensureVoiceRegistered(ctx, voice)
+  }
+  if (ctx.machine === undefined) {
+    return Voice.initial
+  }
+  return try ctx.machine.get()
+}
+
+function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shape | undefined): VoiceClient {
+  const mode = config.mode ?? "daemon"
+  const testVoices = new Map<string, VoiceObject>()
+  for (const voice of defaultVoicesAsObjects()) {
+    testVoices.set(voice.id, voice)
+  }
+  if (mode === "test" && config.dataDir !== undefined) {
+    const voicesRoot = joinPath(config.dataDir, "voices")
+    for (const dir of listSubdirectories(voicesRoot)) {
+      const rawText = readFileTextIfExists(joinPath(voicesRoot, dir, "voice.json"))
+      if (rawText === undefined) continue
+      const parsed = parseVoiceObject(parseJsonUnknown(rawText))
+      if (parsed !== undefined && parsed.consent_recorded) {
+        testVoices.set(parsed.id, parsed)
+      }
+    }
+  }
+
+  const ctx: ClientContext = {
+    mode,
+    baseUrl: (config.baseUrl ?? `http://${DEFAULT_VOICE_DAEMON_HOST}:${DEFAULT_VOICE_DAEMON_PORT}`).replace(/\/+$/, ""),
+    cartesiaBaseUrl: (config.cartesiaBaseUrl ?? "https://api.cartesia.ai").replace(/\/+$/, ""),
+    cartesiaVersion: config.cartesiaVersion ?? CARTESIA_DEFAULT_VERSION,
+    apiKey: config.apiKey,
+    cartesiaApiKey: config.cartesiaApiKey,
+    dataDir: config.dataDir,
+    timeoutMs: config.timeoutMs ?? 15000,
+    machine,
+    testVoices,
+  }
+
+  return {
+    mode: ctx.mode,
+    baseUrl: ctx.mode === "cloud" ? ctx.cartesiaBaseUrl : ctx.baseUrl,
+    health: () => runHealth(ctx),
+    syncMachine: () => runSyncMachine(ctx),
+    listVoices: () => runListVoices(ctx),
+    getVoice: (voiceId) => runGetVoice(ctx, voiceId),
+    deleteVoice: (voiceId) => runDeleteVoice(ctx, voiceId),
+    cloneVoice: (request) => runCloneVoice(ctx, request),
+    synthesize: (request) => runSynthesize(ctx, request),
+    transcribe: (request) => runTranscribe(ctx, request),
+  }
+}
+
+export function createVoiceClient(config: VoiceClientConfig = {}): VoiceClient {
+  return buildVoiceClient(config, config.machine)
+}

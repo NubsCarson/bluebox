@@ -1,0 +1,1085 @@
+import {
+  Call,
+  CoreSpec,
+  DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
+  Pairing,
+  Policy,
+  Voice,
+  base64Decode,
+  base64Encode,
+  containsSecretText,
+  formatPhoneDisplay,
+  normalizePhoneNumber,
+  scrubSecrets,
+  slugify,
+  toErrorMessage,
+} from "@bluebox/core"
+import { encodePcm16ToWav, pcm16ToBytes, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { randomOpaqueToken } from "./platform.ts"
+import { isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
+
+export type McpErrorCode =
+  | "INVALID_INPUT"
+  | "UNKNOWN_TOOL"
+  | "SCOPE_DENIED"
+  | "CONSENT_REQUIRED"
+  | "POLICY_DENIED"
+  | "KILL_SWITCH_ENGAGED"
+  | "NOT_ALLOWLISTED"
+  | "HUMAN_CONFIRMATION_REQUIRED"
+  | "AUDIO_LEASE_BUSY"
+  | "HANGUP_CONFIRMATION_REQUIRED"
+  | "NOT_FOUND"
+  | "SECRET_BLOCKED"
+  | "STATE_REJECTED"
+  | "BACKEND_ERROR"
+
+export error McpToolError {
+  code: McpErrorCode
+  message: string
+  details?: unknown
+}
+
+export interface McpCallContext {
+  readonly actorId: string
+  readonly tokenId?: string
+  readonly humanConfirmed: boolean
+  readonly scopes?: readonly string[]
+}
+
+export interface CallTranscriptTurn {
+  readonly speaker: Call.TurnSpeaker
+  readonly text: string
+  readonly timestamp: string
+}
+
+export interface CallMetaRecord {
+  readonly callId: string
+  readonly objective: string
+  readonly turns: readonly CallTranscriptTurn[]
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface PendingRelayTurn {
+  readonly turnId: string
+  readonly callId: string
+  readonly heard: string
+  readonly createdAt: string
+}
+
+export interface SynthesizeResult {
+  readonly audioBytes: Uint8Array
+  readonly mimeType: string
+  readonly engine: Voice.VoiceEngineKind
+  readonly sampleRate: number
+  readonly durationMs: number
+}
+
+export interface TranscribeResult {
+  readonly text: string
+  readonly language: string
+  readonly durationMs: number
+  readonly engine: Voice.SttEngineKind
+  readonly words?: readonly { readonly word: string; readonly start: number; readonly end: number }[]
+}
+
+export service BlueboxMcpBackend {
+  static readonly key = "@bluebox/mcp/BlueboxMcpBackend"
+  getVoiceHealth(): {
+    readonly daemonStatus: Voice.DaemonStatus
+    readonly ttsEngines: readonly string[]
+    readonly sttEngines: readonly string[]
+    readonly warmupMs?: number
+  }!McpToolError
+  synthesize(input: {
+    readonly text: string
+    readonly voiceId: string
+    readonly modelId?: string
+    readonly format: "wav" | "raw" | "mp3"
+    readonly sampleRate: number
+    readonly speed: number
+  }): SynthesizeResult!McpToolError
+  transcribe(input: {
+    readonly audioBytes: Uint8Array
+    readonly mimeType: string
+    readonly language?: string
+    readonly model?: string
+  }): TranscribeResult!McpToolError
+  storeVoiceClip(input: {
+    readonly voiceId?: string
+    readonly name: string
+    readonly audioBytes: Uint8Array
+    readonly description?: string
+    readonly language: string
+    readonly access: Voice.VoiceAccess
+  }): { readonly stored: boolean; readonly voiceId: string; readonly clipPath?: string }!McpToolError
+  saveCallMetadata(meta: CallMetaRecord): void!!
+  getCallMetadata(callId: string): (CallMetaRecord | undefined)!!
+  listCallMetadata(): Readonly<Record<string, CallMetaRecord>>!!
+  runRehearsal(input: {
+    readonly callId: string
+    readonly destination: string
+    readonly objective: string
+    readonly voiceId: string
+    readonly callerTurns: readonly string[]
+    readonly maxTurns: number
+  }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string }!McpToolError
+  dialPreparedCall(input: {
+    readonly call: Call.CallSession
+    readonly objective: string
+  }): { readonly launched: boolean; readonly detail: string }!McpToolError
+  hangupCallTransport(input: {
+    readonly callId: string
+    readonly kill: boolean
+    readonly hangupConfirmed: boolean
+    readonly reason?: string
+  }): { readonly confirmed: boolean }!McpToolError
+  enqueueRelayCallerTurn(callId: string, heard: string): PendingRelayTurn!!
+  pollRelayTurn(input: {
+    readonly callId?: string
+    readonly timeoutMs: number
+  }): (PendingRelayTurn | undefined)!!
+  replyRelayTurn(input: {
+    readonly callId: string
+    readonly turnId?: string
+    readonly text: string
+    readonly endCall: boolean
+  }): { readonly delivered: boolean; readonly turnId?: string }!McpToolError
+}
+
+export type BlueboxMcpCoreServices =
+  | Voice.Machine
+  | Policy.Machine
+  | Call.Machine
+  | Pairing.Machine
+  | BlueboxMcpBackend
+
+export effect function makeInMemoryBlueboxBackend(): BlueboxMcpBackend.Shape!! {
+  const clips = new Map<string, Uint8Array>()
+  const metadata = new Map<string, CallMetaRecord>()
+  const relayQueue: PendingRelayTurn[] = []
+  const relayReplies = new Map<string, { readonly text: string; readonly endCall: boolean }>()
+
+  return {
+    effect getVoiceHealth() {
+      return {
+        daemonStatus: "DaemonReady",
+        ttsEngines: ["paradee-8m", "kokoro-82m"],
+        sttEngines: ["phonon-2", "faster-whisper"],
+        warmupMs: 12,
+      }
+    },
+    effect synthesize(input) {
+      const { pcm16 } = synthesizeTestSpeechPcm16(input.text, {
+        sampleRate: input.sampleRate,
+        speed: input.speed,
+      })
+      const durationMs = Math.max(100, Math.round((pcm16.length / Math.max(1, input.sampleRate)) * 1000))
+      const audioBytes = input.format === "raw" ? pcm16ToBytes(pcm16) : encodePcm16ToWav(pcm16, input.sampleRate)
+      const mimeType = input.format === "raw"
+        ? "application/octet-stream"
+        : input.format === "mp3"
+          ? "audio/mpeg"
+          : "audio/wav"
+      const engine: Voice.VoiceEngineKind = input.modelId === "kokoro-82m" ? "EngineKokoro" : "EngineParadee"
+      return { audioBytes, mimeType, engine, sampleRate: input.sampleRate, durationMs }
+    },
+    effect transcribe(input) {
+      return {
+        text: input.audioBytes.byteLength > 44 ? "Local audio transcription ready" : "",
+        language: input.language ?? "en-US",
+        durationMs: Math.max(100, Math.round(input.audioBytes.byteLength / 32)),
+        engine: "SttPhonon2",
+        words: [
+          { word: "Local", start: 0, end: 0.2 },
+          { word: "audio", start: 0.21, end: 0.45 },
+        ],
+      }
+    },
+    effect storeVoiceClip(input) {
+      const suffix = (try orDie(Effect.try(() => randomOpaqueToken(6)))).slice(0, 8).toLowerCase()
+      const voiceId = input.voiceId ?? `clone_${slugify(input.name, "voice", 32)}_${suffix}`
+      clips.set(voiceId, input.audioBytes)
+      return { stored: true, voiceId, clipPath: `memory://voices/${voiceId}.wav` }
+    },
+    effect saveCallMetadata(meta) {
+      metadata.set(meta.callId, meta)
+    },
+    effect getCallMetadata(callId) {
+      return metadata.get(callId)
+    },
+    effect listCallMetadata() {
+      return Object.fromEntries(metadata.entries())
+    },
+    effect runRehearsal(input) {
+      const now = new Date().toISOString()
+      const turns: CallTranscriptTurn[] = [
+        {
+          speaker: "TurnSystem",
+          text: `Rehearsal started for ${input.destination}: ${input.objective}`,
+          timestamp: now,
+        },
+      ]
+      const prompts = input.callerTurns.length > 0
+        ? input.callerTurns.slice(0, input.maxTurns)
+        : ["Hello, how can I help you today?"]
+      for (const heard of prompts) {
+        turns.push({ speaker: "TurnCaller", text: heard, timestamp: now })
+        turns.push({
+          speaker: "TurnAgent",
+          text: `Hello, this is an automated Bluebox assistant calling regarding: ${input.objective.slice(0, 180)}`,
+          timestamp: now,
+        })
+      }
+      return {
+        turns,
+        summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
+      }
+    },
+    effect dialPreparedCall(input) {
+      return {
+        launched: true,
+        detail: `Transport armed for ${input.call.mode} to ${input.call.destination}`,
+      }
+    },
+    effect hangupCallTransport() {
+      return { confirmed: true }
+    },
+    effect enqueueRelayCallerTurn(callId, heard) {
+      const turnId = `relay-${(try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)}`
+      const turn: PendingRelayTurn = {
+        turnId,
+        callId,
+        heard,
+        createdAt: new Date().toISOString(),
+      }
+      relayQueue.push(turn)
+      return turn
+    },
+    effect pollRelayTurn(input) {
+      const index = input.callId
+        ? relayQueue.findIndex((item) => item.callId === input.callId)
+        : relayQueue.length > 0
+          ? 0
+          : -1
+      return index >= 0 ? relayQueue[index] : undefined
+    },
+    effect replyRelayTurn(input) {
+      const index = input.turnId
+        ? relayQueue.findIndex((item) => item.turnId === input.turnId && item.callId === input.callId)
+        : relayQueue.findIndex((item) => item.callId === input.callId)
+      if (index < 0) {
+        return { delivered: false }
+      }
+      const removed = relayQueue.splice(index, 1)[0]
+      if (!removed) {
+        return { delivered: false }
+      }
+      relayReplies.set(removed.turnId, { text: input.text, endCall: input.endCall })
+      return { delivered: true, turnId: removed.turnId }
+    },
+  }
+}
+
+export function inMemoryBlueboxBackendLayer() {
+  return Layer.effect(BlueboxMcpBackend, makeInMemoryBlueboxBackend())
+}
+
+export effect function captureBlueboxMcpLayer(): Layer.Layer<BlueboxMcpCoreServices>!!BlueboxMcpCoreServices {
+  const voice = try Voice.Machine
+  const policy = try Policy.Machine
+  const call = try Call.Machine
+  const pairing = try Pairing.Machine
+  const backend = try BlueboxMcpBackend
+  return Layer.mergeAll(
+    Layer.succeed(Voice.Machine, voice),
+    Layer.succeed(Policy.Machine, policy),
+    Layer.succeed(Call.Machine, call),
+    Layer.succeed(Pairing.Machine, pairing),
+    Layer.succeed(BlueboxMcpBackend, backend),
+  )
+}
+
+function requireScope(ctx: McpCallContext, scope: string): void!McpToolError {
+  if (!ctx.scopes) {
+    return Effect.void
+  }
+  if (!ctx.scopes.includes(scope)) {
+    return Effect.fail(new McpToolError({
+      code: "SCOPE_DENIED",
+      message: `Missing required OAuth scope "${scope}"`,
+      details: { requiredScope: scope, grantedScopes: ctx.scopes },
+    }))
+  }
+  return Effect.void
+}
+
+export effect function ensureDefaultVoicesRegistered() {
+  const voice = try Voice.Machine
+  let state = try voice.get()
+  for (const preset of DEFAULT_LOCAL_VOICES) {
+    if (Voice.canRegisterVoice(state, preset.voiceId, preset.name, preset.engine, preset.language, preset.access)) {
+      state = voice.send({
+        type: "registerVoice",
+        voiceId: preset.voiceId,
+        name: preset.name,
+        engine: preset.engine,
+        language: preset.language,
+        access: preset.access,
+      }) catch () => state
+    }
+  }
+  return state
+}
+
+effect function syncDaemonReadyStatus() {
+  const voice = try Voice.Machine
+  const backend = try BlueboxMcpBackend
+  const health = try backend.getVoiceHealth()
+  let state = try voice.get()
+  if (Voice.canSetDaemonStatus(state, health.daemonStatus)) {
+    state = voice.send({ type: "setDaemonStatus", nextStatus: health.daemonStatus }) catch () => state
+  }
+  return { state, health }
+}
+
+effect function handleVoiceList(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "voice:read")
+  try ensureDefaultVoicesRegistered()
+  const { state, health } = try syncDaemonReadyStatus()
+  const includeInactive = input.includeInactive === true
+  const languageFilter = typeof input.language === "string" ? input.language.toLowerCase() : undefined
+  const voices = state.voices.filter((v) => {
+    if (!includeInactive && !v.active) return false
+    if (languageFilter && !v.language.toLowerCase().startsWith(languageFilter)) return false
+    return true
+  })
+  return {
+    daemonStatus: state.daemonStatus,
+    defaultTtsEngine: state.defaultTtsEngine,
+    defaultSttEngine: state.defaultSttEngine,
+    ttsEngines: health.ttsEngines,
+    sttEngines: health.sttEngines,
+    warmupMs: health.warmupMs,
+    voices,
+  }
+}
+
+effect function handleVoiceSpeak(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "voice:speak")
+  const voice = try Voice.Machine
+  const backend = try BlueboxMcpBackend
+  const text = String(input.text ?? "").trim()
+  if (text.length === 0) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "text must be non-empty" })
+  }
+  const voiceId = typeof input.voiceId === "string" ? input.voiceId : DEFAULT_VOICE_ID
+  const format = (typeof input.format === "string" ? input.format : "wav") as "wav" | "raw" | "mp3"
+  const sampleRate = typeof input.sampleRate === "number" ? input.sampleRate : 24000
+  const speed = typeof input.speed === "number" ? input.speed : 1.0
+  const modelId = typeof input.modelId === "string" ? input.modelId : undefined
+
+  try ensureDefaultVoicesRegistered()
+  const { state } = try syncDaemonReadyStatus()
+  const jobId = `job-${(try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)}`
+  if (!Voice.canStartSynthesis(state, jobId, voiceId)) {
+    throw new McpToolError({
+      code: "STATE_REJECTED",
+      message: `Cannot synthesize with voice "${voiceId}" while daemonStatus=${state.daemonStatus}`,
+      details: { voiceId, daemonStatus: state.daemonStatus },
+    })
+  }
+  voice.send({ type: "startSynthesis", jobId, voiceId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: `Voice machine rejected startSynthesis: ${toErrorMessage(err)}` })
+  }
+
+  const synth = backend.synthesize({
+    text,
+    voiceId,
+    ...(modelId ? { modelId } : {}),
+    format,
+    sampleRate,
+    speed,
+  }) catch effect (err) => {
+    voice.send({ type: "failSynthesis", jobId }) catch () => state
+    throw err
+  }
+
+  voice.send({ type: "completeSynthesis", jobId }) catch () => state
+  return {
+    jobId,
+    voiceId,
+    engine: synth.engine,
+    localStreaming: CoreSpec.voiceSupportsLocalStreaming(synth.engine),
+    mimeType: synth.mimeType,
+    sampleRate: synth.sampleRate,
+    durationMs: synth.durationMs,
+    byteLength: synth.audioBytes.byteLength,
+    audioBase64: base64Encode(synth.audioBytes),
+  }
+}
+
+effect function handleVoiceTranscribe(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "voice:transcribe")
+  const backend = try BlueboxMcpBackend
+  const audioBase64 = String(input.audioBase64 ?? "")
+  const audioBytes = base64Decode(audioBase64)
+  if (audioBytes.byteLength === 0) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "audioBase64 decoded to empty payload" })
+  }
+  const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/wav"
+  const language = typeof input.language === "string" ? input.language : undefined
+  const model = typeof input.model === "string" ? input.model : undefined
+  const res = try backend.transcribe({
+    audioBytes,
+    mimeType,
+    ...(language ? { language } : {}),
+    ...(model ? { model } : {}),
+  })
+  return {
+    text: res.text,
+    language: res.language,
+    durationMs: res.durationMs,
+    engine: res.engine,
+    localStt: Voice.isLocalSttEngine(res.engine),
+    ...(res.words ? { words: res.words } : {}),
+  }
+}
+
+effect function handleVoiceClone(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "voice:clone")
+  const voice = try Voice.Machine
+  const backend = try BlueboxMcpBackend
+  const name = String(input.name ?? "").trim()
+  const speakerConsent = input.speakerConsent === true
+  const language = (typeof input.language === "string" ? input.language : "en-US").trim()
+  const access = (typeof input.access === "string" ? input.access : "VoicePrivate") as Voice.VoiceAccess
+  const description = typeof input.description === "string" ? input.description : undefined
+  const audioBytes = base64Decode(String(input.audioBase64 ?? ""))
+  if (name.length === 0) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "name must be non-empty" })
+  }
+  if (language.length === 0) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "language must be non-empty" })
+  }
+  if (audioBytes.byteLength === 0) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "audioBase64 decoded to empty audio clip" })
+  }
+  if (!speakerConsent) {
+    throw new McpToolError({
+      code: "CONSENT_REQUIRED",
+      message: "Voice cloning requires explicit recorded speakerConsent=true",
+    })
+  }
+  const requestedVoiceId = typeof input.voiceId === "string" && input.voiceId.trim().length > 0 ? input.voiceId.trim() : undefined
+  if (requestedVoiceId !== undefined) {
+    const before = try voice.get()
+    if (!Voice.canCloneVoice(before, requestedVoiceId, name, "EngineQwenClone", language, access, speakerConsent)) {
+      throw new McpToolError({
+        code: "STATE_REJECTED",
+        message: `Cannot clone voice "${requestedVoiceId}" (duplicate ID or missing consent)`,
+      })
+    }
+  }
+  const stored = try backend.storeVoiceClip({
+    ...(requestedVoiceId !== undefined ? { voiceId: requestedVoiceId } : {}),
+    name,
+    audioBytes,
+    ...(description ? { description } : {}),
+    language,
+    access,
+  })
+  const canonicalVoiceId = stored.voiceId
+  const afterStore = try voice.get()
+  if (Voice.findVoice(afterStore.voices, canonicalVoiceId).voiceId === "") {
+    if (!Voice.canCloneVoice(afterStore, canonicalVoiceId, name, "EngineQwenClone", language, access, speakerConsent)) {
+      throw new McpToolError({
+        code: "STATE_REJECTED",
+        message: `Cannot clone voice "${canonicalVoiceId}" (duplicate ID or missing consent)`,
+      })
+    }
+    voice.send({
+      type: "cloneVoice",
+      voiceId: canonicalVoiceId,
+      name,
+      engine: "EngineQwenClone",
+      language,
+      access,
+      speakerConsent,
+    }) catch effect (err) => {
+      throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    }
+  }
+  const updated = try voice.get()
+  return {
+    voice: Voice.findVoice(updated.voices, canonicalVoiceId),
+    stored: stored.stored,
+    ...(stored.clipPath ? { clipPath: stored.clipPath } : {}),
+  }
+}
+
+effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:prepare")
+  const callMachine = try Call.Machine
+  const policyMachine = try Policy.Machine
+  const backend = try BlueboxMcpBackend
+
+  const normalized = normalizePhoneNumber(String(input.destination ?? ""))
+  if (!normalized) {
+    throw new McpToolError({
+      code: "INVALID_INPUT",
+      message: "destination must be a valid phone number (E.164 or 10-digit NANP)",
+    })
+  }
+  const objective = String(input.objective ?? "").trim()
+  if (containsSecretText(objective)) {
+    throw new McpToolError({
+      code: "SECRET_BLOCKED",
+      message: "Call objective must not contain raw API keys, passwords, or secrets",
+    })
+  }
+  const voiceId = typeof input.voiceId === "string" ? input.voiceId : DEFAULT_VOICE_ID
+  const mode = (typeof input.mode === "string" ? input.mode : "MacContinuity") as Call.CallMode
+  const recordRequested = input.recordRequested === true
+  const suffix = (try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)
+  const callId = typeof input.callId === "string" ? input.callId : `call-${suffix}`
+  const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : `idem-${callId}`
+
+  const current = try callMachine.get()
+  const existing = current.calls.find((c) => c.idempotencyKey === idempotencyKey || c.callId === callId)
+  if (existing) {
+    const policyState = try policyMachine.get()
+    return {
+      deduplicated: true,
+      call: existing,
+      telUri: `tel:${existing.destination}`,
+      policyPosture: policyState.posture,
+      requiresHumanApproval: mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+    }
+  }
+  if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, recordRequested)) {
+    throw new McpToolError({ code: "STATE_REJECTED", message: "Call machine rejected prepareCall" })
+  }
+  const next = callMachine.send({
+    type: "prepareCall",
+    callId,
+    idempotencyKey,
+    destination: normalized,
+    voiceId,
+    mode,
+    recordRequested,
+  }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const now = new Date().toISOString()
+  try backend.saveCallMetadata({
+    callId,
+    objective,
+    turns: [],
+    createdAt: now,
+    updatedAt: now,
+  })
+  const policyState = try policyMachine.get()
+  const session = Call.findCall(next.calls, callId)
+  return {
+    deduplicated: false,
+    call: session,
+    telUri: `tel:${session.destination}`,
+    policyPosture: policyState.posture,
+    requiresHumanApproval: mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+  }
+}
+
+effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:rehearse")
+  const callMachine = try Call.Machine
+  const backend = try BlueboxMcpBackend
+
+  const normalized = normalizePhoneNumber(String(input.destination ?? ""))
+  if (!normalized) {
+    throw new McpToolError({
+      code: "INVALID_INPUT",
+      message: "destination must be a valid phone number (E.164 or 10-digit NANP)",
+    })
+  }
+  const objective = String(input.objective ?? "").trim()
+  if (containsSecretText(objective)) {
+    throw new McpToolError({
+      code: "SECRET_BLOCKED",
+      message: "Rehearsal objective must not contain raw API keys, passwords, or secrets",
+    })
+  }
+  const voiceId = typeof input.voiceId === "string" ? input.voiceId : DEFAULT_VOICE_ID
+  const callerTurns = Array.isArray(input.callerTurns)
+    ? input.callerTurns.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    : []
+  const maxTurns = typeof input.maxTurns === "number" ? input.maxTurns : 4
+  const suffix = (try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)
+  const callId = typeof input.callId === "string" ? input.callId : `rehearsal-${suffix}`
+  const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : `idem-${callId}`
+
+  const current = try callMachine.get()
+  if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, "Rehearsal", false)) {
+    throw new McpToolError({ code: "STATE_REJECTED", message: "Duplicate callId or idempotencyKey for rehearsal" })
+  }
+  callMachine.send({
+    type: "prepareCall",
+    callId,
+    idempotencyKey,
+    destination: normalized,
+    voiceId,
+    mode: "Rehearsal",
+    recordRequested: false,
+  }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  callMachine.send({ type: "armCall", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  callMachine.send({ type: "markArmed", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  callMachine.send({ type: "startLive", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+
+  const rehearsal = backend.runRehearsal({
+    callId,
+    destination: normalized,
+    objective,
+    voiceId,
+    callerTurns,
+    maxTurns,
+  }) catch effect (err) => {
+    callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => current
+    throw err
+  }
+
+  for (const turn of rehearsal.turns) {
+    callMachine.send({ type: "appendTurn", callId, speaker: turn.speaker }) catch () => current
+  }
+  const doneState = callMachine.send({ type: "completeCall", callId, hangupConfirmed: false }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const now = new Date().toISOString()
+  try backend.saveCallMetadata({
+    callId,
+    objective,
+    turns: rehearsal.turns,
+    createdAt: now,
+    updatedAt: now,
+  })
+  return {
+    call: Call.findCall(doneState.calls, callId),
+    summary: rehearsal.summary,
+    turns: rehearsal.turns,
+  }
+}
+
+effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:dial")
+  const callMachine = try Call.Machine
+  const policyMachine = try Policy.Machine
+  const backend = try BlueboxMcpBackend
+
+  const callId = String(input.callId ?? "")
+  const callState = try callMachine.get()
+  const session = Call.findCall(callState.calls, callId)
+  if (session.callId === "") {
+    throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
+  }
+  if (session.status !== "CallPrepared") {
+    throw new McpToolError({
+      code: "STATE_REJECTED",
+      message: `Call "${callId}" cannot be dialed from status "${session.status}"`,
+    })
+  }
+
+  if (session.mode !== "Rehearsal") {
+    const policyBefore = try policyMachine.get()
+    const policyAfter = policyMachine.send({
+      type: "evaluateDial",
+      destination: session.destination,
+      humanConfirmed: ctx.humanConfirmed,
+    }) catch effect (err) => {
+      throw new McpToolError({ code: "POLICY_DENIED", message: toErrorMessage(err) })
+    }
+    const latestAudit = policyAfter.auditLog[policyAfter.auditLog.length - 1]
+    if (!latestAudit || !latestAudit.permitted) {
+      if (policyBefore.killSwitch) {
+        throw new McpToolError({
+          code: "KILL_SWITCH_ENGAGED",
+          message: "Emergency kill switch is engaged; all live outbound dialing is blocked.",
+          details: { posture: policyBefore.posture, destination: session.destination },
+        })
+      }
+      if (policyBefore.posture === "LocalSafe") {
+        throw new McpToolError({
+          code: "POLICY_DENIED",
+          message: "Live dialing is blocked under LocalSafe posture. Use call_rehearse or switch posture in the local Console/CLI.",
+          details: { posture: policyBefore.posture, destination: session.destination },
+        })
+      }
+      if (!policyBefore.allowlist.includes(session.destination)) {
+        throw new McpToolError({
+          code: "NOT_ALLOWLISTED",
+          message: `Destination ${session.destination} is not on the Bluebox allowlist.`,
+          details: { posture: policyBefore.posture, destination: session.destination },
+        })
+      }
+      throw new McpToolError({
+        code: "HUMAN_CONFIRMATION_REQUIRED",
+        message: "Supervised posture requires explicit human confirmation in the local Bluebox Console or CLI before dialing.",
+        details: { posture: policyBefore.posture, callId, telUri: `tel:${session.destination}` },
+      })
+    }
+  }
+
+  if (!Call.canArmCall(callState, callId)) {
+    throw new McpToolError({
+      code: "AUDIO_LEASE_BUSY",
+      message: `CoreAudio route lease is currently held by call "${callState.audioLeaseOwner}".`,
+      details: { audioLeaseOwner: callState.audioLeaseOwner },
+    })
+  }
+
+  callMachine.send({ type: "armCall", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const armedState = callMachine.send({ type: "markArmed", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const armedSession = Call.findCall(armedState.calls, callId)
+  const meta = try backend.getCallMetadata(callId)
+  const dialed = backend.dialPreparedCall({
+    call: armedSession,
+    objective: meta?.objective ?? "",
+  }) catch effect (err) => {
+    callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => armedState
+    const failedNow = new Date().toISOString()
+    try backend.saveCallMetadata({
+      callId,
+      objective: meta?.objective ?? "",
+      turns: meta?.turns ?? [],
+      createdAt: meta?.createdAt ?? failedNow,
+      updatedAt: failedNow,
+    })
+    throw err
+  }
+  const liveState = callMachine.send({ type: "startLive", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const liveSession = Call.findCall(liveState.calls, callId)
+  const liveNow = new Date().toISOString()
+  try backend.saveCallMetadata({
+    callId,
+    objective: meta?.objective ?? "",
+    turns: meta?.turns ?? [],
+    createdAt: meta?.createdAt ?? liveNow,
+    updatedAt: liveNow,
+  })
+  return {
+    call: liveSession,
+    telUri: `tel:${liveSession.destination}`,
+    launched: dialed.launched,
+    detail: dialed.detail,
+  }
+}
+
+effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unknown>) {
+  if (ctx.scopes && !ctx.scopes.some((s) => s === "policy:read" || s.startsWith("call:"))) {
+    throw new McpToolError({ code: "SCOPE_DENIED", message: "Missing required call or policy read scope" })
+  }
+  const callMachine = try Call.Machine
+  const policyMachine = try Policy.Machine
+  const backend = try BlueboxMcpBackend
+  const callState = try callMachine.get()
+  const policyState = try policyMachine.get()
+  const callId = typeof input.callId === "string" ? input.callId : undefined
+  if (callId) {
+    const found = Call.findCall(callState.calls, callId)
+    if (found.callId === "") {
+      throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
+    }
+    const meta = try backend.getCallMetadata(callId)
+    return {
+      call: found,
+      objective: meta?.objective ?? "",
+      turns: meta?.turns ?? [],
+      audioLeaseOwner: callState.audioLeaseOwner,
+      policyPosture: policyState.posture,
+      killSwitch: policyState.killSwitch,
+    }
+  }
+  const allMeta = try backend.listCallMetadata()
+  return {
+    audioLeaseOwner: callState.audioLeaseOwner,
+    policyPosture: policyState.posture,
+    killSwitch: policyState.killSwitch,
+    calls: callState.calls.map((c) => ({
+      ...c,
+      objective: allMeta[c.callId]?.objective ?? "",
+      transcriptCount: allMeta[c.callId]?.turns.length ?? 0,
+    })),
+  }
+}
+
+effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unknown>) {
+  if (ctx.scopes && !ctx.scopes.some((s) => s === "call:dial" || s === "call:prepare" || s === "call:rehearse")) {
+    throw new McpToolError({ code: "SCOPE_DENIED", message: "Missing required call scope" })
+  }
+  const callMachine = try Call.Machine
+  const backend = try BlueboxMcpBackend
+  const callId = String(input.callId ?? "")
+  const kill = input.kill === true
+  const reason = typeof input.reason === "string" ? input.reason : undefined
+  const current = try callMachine.get()
+  const found = Call.findCall(current.calls, callId)
+  if (found.callId === "") {
+    throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
+  }
+  if (Call.isTerminalCall(found.status)) {
+    return { call: found, alreadyTerminal: true }
+  }
+  const explicitConfirmed = typeof input.hangupConfirmed === "boolean" ? input.hangupConfirmed : undefined
+  if (found.needsHangup && explicitConfirmed !== true) {
+    throw new McpToolError({
+      code: "HANGUP_CONFIRMATION_REQUIRED",
+      message: "MacContinuity live call requires confirmed hangup before releasing the CoreAudio route lease.",
+      details: { callId, needsHangup: true },
+    })
+  }
+  const hangupConfirmed = explicitConfirmed ?? !found.needsHangup
+  const transportRes = try backend.hangupCallTransport({
+    callId,
+    kill,
+    hangupConfirmed,
+    ...(reason ? { reason } : {}),
+  })
+  const finalConfirmed = hangupConfirmed && transportRes.confirmed
+  if (found.needsHangup && !finalConfirmed) {
+    throw new McpToolError({
+      code: "HANGUP_CONFIRMATION_REQUIRED",
+      message: "Transport could not confirm hangup before releasing the CoreAudio route lease.",
+      details: { callId, needsHangup: true },
+    })
+  }
+  const next = callMachine.send(
+    kill
+      ? { type: "killCall", callId, hangupConfirmed: finalConfirmed }
+      : { type: "endCall", callId, hangupConfirmed: finalConfirmed },
+  ) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  }
+  const meta = try backend.getCallMetadata(callId)
+  const endedNow = new Date().toISOString()
+  try backend.saveCallMetadata({
+    callId,
+    objective: meta?.objective ?? "",
+    turns: meta?.turns ?? [],
+    createdAt: meta?.createdAt ?? endedNow,
+    updatedAt: endedNow,
+  })
+  return {
+    call: Call.findCall(next.calls, callId),
+    audioLeaseOwner: next.audioLeaseOwner,
+    alreadyTerminal: false,
+  }
+}
+
+effect function handleCallRelayPoll(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:relay")
+  const backend = try BlueboxMcpBackend
+  const callId = typeof input.callId === "string" ? input.callId : undefined
+  const timeoutMs = typeof input.timeoutMs === "number" ? input.timeoutMs : 0
+  const turn = try backend.pollRelayTurn({
+    ...(callId ? { callId } : {}),
+    timeoutMs,
+  })
+  return {
+    pending: turn !== undefined,
+    ...(turn ? { turn } : {}),
+  }
+}
+
+effect function handleCallRelayReply(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:relay")
+  const callMachine = try Call.Machine
+  const backend = try BlueboxMcpBackend
+  const callId = String(input.callId ?? "")
+  const turnId = typeof input.turnId === "string" ? input.turnId : undefined
+  const endCall = input.endCall === true
+  const rawText = String(input.text ?? "").trim()
+  const scrubbed = scrubSecrets(rawText)
+  if (scrubbed.redactedCount > 0) {
+    throw new McpToolError({
+      code: "SECRET_BLOCKED",
+      message: "Refusing to speak raw credentials or secrets over a phone call",
+      details: { kinds: scrubbed.kinds },
+    })
+  }
+  const spokenText = scrubbed.text.slice(0, 400)
+  const delivered = try backend.replyRelayTurn({
+    callId,
+    ...(turnId ? { turnId } : {}),
+    text: spokenText,
+    endCall,
+  })
+  let callState = try callMachine.get()
+  let latestMeta = try backend.getCallMetadata(callId)
+  if (delivered.delivered && Call.canAppendTurn(callState, callId, "TurnAgent")) {
+    callState = callMachine.send({ type: "appendTurn", callId, speaker: "TurnAgent" }) catch () => callState
+    const now = new Date().toISOString()
+    latestMeta = {
+      callId,
+      objective: latestMeta?.objective ?? "",
+      turns: [...(latestMeta?.turns ?? []), { speaker: "TurnAgent", text: spokenText, timestamp: now }],
+      createdAt: latestMeta?.createdAt ?? now,
+      updatedAt: now,
+    }
+    try backend.saveCallMetadata(latestMeta)
+  }
+  let callEnded = false
+  let needsHangupConfirmation = false
+  if (delivered.delivered && endCall) {
+    const session = Call.findCall(callState.calls, callId)
+    if (session.callId !== "" && !Call.isTerminalCall(session.status)) {
+      if (session.needsHangup) {
+        needsHangupConfirmation = true
+      } else {
+        try backend.hangupCallTransport({
+          callId,
+          kill: false,
+          hangupConfirmed: true,
+          reason: "relay_end_call",
+        })
+        callState = callMachine.send(
+          session.status === "CallLive"
+            ? { type: "completeCall", callId, hangupConfirmed: true }
+            : { type: "endCall", callId, hangupConfirmed: true },
+        ) catch () => callState
+        const endNow = new Date().toISOString()
+        try backend.saveCallMetadata({
+          callId,
+          objective: latestMeta?.objective ?? "",
+          turns: latestMeta?.turns ?? [],
+          createdAt: latestMeta?.createdAt ?? endNow,
+          updatedAt: endNow,
+        })
+        callEnded = Call.isTerminalCall(Call.findCall(callState.calls, callId).status)
+      }
+    }
+  }
+  return {
+    delivered: delivered.delivered,
+    ...(delivered.turnId ? { turnId: delivered.turnId } : {}),
+    spokenText,
+    endCall,
+    callEnded,
+    ...(needsHangupConfirmation ? { needsHangupConfirmation: true } : {}),
+  }
+}
+
+effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "policy:read")
+  const policyMachine = try Policy.Machine
+  const callMachine = try Call.Machine
+  const pairingMachine = try Pairing.Machine
+  const policyState = try policyMachine.get()
+  const callState = try callMachine.get()
+  const pairingState = try pairingMachine.get()
+  const auditLimit = typeof input.auditLimit === "number" ? input.auditLimit : 25
+  return {
+    posture: policyState.posture,
+    killSwitch: policyState.killSwitch,
+    requireDisclosure: policyState.requireDisclosure,
+    allowlistCount: policyState.allowlist.length,
+    configuredSecretIds: policyState.configuredSecretIds,
+    clock: policyState.clock,
+    audioLeaseOwner: callState.audioLeaseOwner,
+    activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+    activePairingTokens: pairingState.tokens.filter((t) => CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pairingState.clock)).length,
+    recentAudit: policyState.auditLog.slice(-auditLimit),
+  }
+}
+
+effect function handleAllowlistList(ctx: McpCallContext) {
+  try requireScope(ctx, "policy:read")
+  const policyMachine = try Policy.Machine
+  const policyState = try policyMachine.get()
+  return {
+    posture: policyState.posture,
+    killSwitch: policyState.killSwitch,
+    allowlist: policyState.allowlist.map((e164) => ({
+      e164,
+      display: formatPhoneDisplay(e164),
+    })),
+  }
+}
+
+export effect function executeMcpTool(
+  ctx: McpCallContext,
+  toolName: string,
+  rawArgs: unknown,
+): unknown!McpToolError!BlueboxMcpCoreServices {
+  if (!isMcpToolName(toolName)) {
+    throw new McpToolError({ code: "UNKNOWN_TOOL", message: `Unknown MCP tool "${toolName}"` })
+  }
+  const validation = try validateToolArguments(toolName, rawArgs ?? {})
+  if (!validation.ok) {
+    throw new McpToolError({
+      code: "INVALID_INPUT",
+      message: `Invalid arguments for ${toolName}: ${validation.errors.join("; ")}`,
+      details: { errors: validation.errors },
+    })
+  }
+  const input = (rawArgs ?? {}) as Record<string, unknown>
+  return match (toolName as McpToolName) {
+    when "voice_list": try handleVoiceList(ctx, input);
+    when "voice_speak": try handleVoiceSpeak(ctx, input);
+    when "voice_transcribe": try handleVoiceTranscribe(ctx, input);
+    when "voice_clone": try handleVoiceClone(ctx, input);
+    when "call_rehearse": try handleCallRehearse(ctx, input);
+    when "call_prepare": try handleCallPrepare(ctx, input);
+    when "call_dial": try handleCallDial(ctx, input);
+    when "call_status": try handleCallStatus(ctx, input);
+    when "call_hangup": try handleCallHangup(ctx, input);
+    when "call_relay_poll": try handleCallRelayPoll(ctx, input);
+    when "call_relay_reply": try handleCallRelayReply(ctx, input);
+    when "policy_status": try handlePolicyStatus(ctx, input);
+    when "allowlist_list": try handleAllowlistList(ctx);
+  }
+}
+
+export effect function executeMcpToolAsCallResult(
+  ctx: McpCallContext,
+  toolName: string,
+  rawArgs: unknown,
+): CallToolResult!!BlueboxMcpCoreServices {
+  return effect {
+    const data = try executeMcpTool(ctx, toolName, rawArgs)
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+      isError: false,
+    }
+  } catch (err) => ({
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(
+          {
+            error: err.code,
+            message: err.message,
+            ...(err.details !== undefined ? { details: err.details } : {}),
+          },
+          null,
+          2,
+        ),
+      },
+    ],
+    isError: true,
+  })
+}

@@ -1,21 +1,110 @@
-import { BLUEBOX_VERSION } from "@bluebox/core"
-import { describeVoiceSubsystem } from "@bluebox/voice"
+export {
+  AudioLeaseConflictError,
+  CallBrainError,
+  CallNotFoundError,
+  ChatRelayError,
+  HangupRequiredError,
+  InvalidDestinationError,
+  PhoneTransportError,
+  PolicyDeniedError,
+  RecordingConsentError,
+  SecretVaultError,
+  StorageError,
+  UnsupportedPlatformError,
+} from "./errors.vibe"
 
-export schema PhoneTransportKind = "mac-continuity" | "local-loopback" | "telnyx-sip"
+export {
+  type AudioRouteLeasePayload,
+  type AudioRouteLeaseRecord,
+  BlueboxStore,
+  type BlueboxStoreHandle,
+  type BlueboxStoreSnapshot,
+  type CallRecord,
+  type CallTurnRecord,
+  LATEST_SCHEMA_VERSION,
+  type MachineName,
+  type OpenBlueboxStoreOptions,
+  type SavedContextRecord,
+  type SecretMetadata,
+  type StaleLeaseRecoveryResult,
+  liveBlueboxStoreLayer,
+  openBlueboxStore,
+  resolveDataDir,
+} from "./store.vibe"
 
-export schema PhoneSubsystemDescriptor {
-  readonly subsystem: "phone"
-  readonly version: string
-  readonly defaultTransport: PhoneTransportKind
-  readonly voiceEngine: string
-}
+export {
+  type CallBrain,
+  type CallBrainHistoryEntry,
+  type CallBrainTurn,
+  type ChatRelayCallerResult,
+  type ChatRelayHub,
+  type ChatRelayHubOptions,
+  type ChatRelayPendingTurn,
+  type ChatRelayReplyAck,
+  DEFAULT_CALL_SYSTEM_PROMPT,
+  DEFAULT_SPOKEN_MAX_CHARS,
+  type ElizaBrainOptions,
+  type ElizaRuntimeLike,
+  type FetchLike,
+  type FetchResponseLike,
+  type OpenAiBrainOptions,
+  type RelayHttpRequest,
+  type RelayHttpResponse,
+  type ScriptedBrainOptions,
+  createChatRelayBrain,
+  createChatRelayHub,
+  createElizaRuntimeBrain,
+  createOpenAiBrain,
+  createScriptedBrain,
+  formatSpokenReply,
+} from "./brain.vibe"
 
-export function describePhoneSubsystem(): PhoneSubsystemDescriptor {
-  const voice = describeVoiceSubsystem()
-  return {
-    subsystem: "phone",
-    version: BLUEBOX_VERSION,
-    defaultTransport: "local-loopback",
-    voiceEngine: voice.defaultEngine,
-  }
-}
+export {
+  type BinaryFetchLike,
+  type BinaryFetchResponseLike,
+  CARTESIA_API_KEY_SECRET_ID,
+  CARTESIA_FROM_NUMBER_SECRET_ID,
+  type CallTransport,
+  type CartesiaCloudTransport,
+  type CartesiaCloudTransportOptions,
+  DEFAULT_TAP_PROCESSES,
+  DEFAULT_VAD_CONFIG,
+  DEFAULT_VIRTUAL_MIC_DEVICE,
+  type MacAudioDevice,
+  type MacCommandRunner,
+  type MacContinuityTransport,
+  type MacContinuityTransportOptions,
+  type TapProcessHandle,
+  type TransportArmResult,
+  type TransportCallContext,
+  type TransportDialResult,
+  type TransportHangupResult,
+  type TransportSpeakResult,
+  type VadConfig,
+  type VoiceBridge,
+  type VoiceSynthesisInput,
+  appendSilenceTailWav,
+  createCartesiaCloudTransport,
+  createDeterministicVoiceBridge,
+  createMacContinuityTransport,
+  createRehearsalTransport,
+  createVoiceClientBridge,
+  segmentVoicedFrames,
+  spawnAudioTapProcess,
+} from "./transports.vibe"
+
+export {
+  CallOrchestrator,
+  type CallOrchestratorHandle,
+  type CallOrchestratorOptions,
+  type DialCallResult,
+  type EmergencyKillAllResult,
+  type HangupCallResult,
+  type PersistRecordingResult,
+  type PrepareCallInput,
+  type PrepareCallResult,
+  type ProcessTurnResult,
+  type RehearseCallInput,
+  type RehearseCallResult,
+  createCallOrchestrator,
+} from "./orchestrator.vibe"

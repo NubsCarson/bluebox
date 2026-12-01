@@ -1,0 +1,842 @@
+import {
+  CoreSpec,
+  Pairing,
+  Policy,
+  base64UrlEncode,
+  sha256Bytes,
+  sha256Hex,
+  timingSafeEqualStrings,
+} from "@bluebox/core"
+import {
+  escapeHtml,
+  jsonResponse,
+  randomOpaqueToken,
+  randomUserCode,
+  readUtf8IfExists,
+  tryParseJsonRecord,
+  writeUtf8Atomic,
+  type HttpResponseSpec,
+  type RawHttpRequest,
+} from "./platform.ts"
+import type { McpCallContext } from "./backend.vibe"
+
+export interface RegisteredOAuthClient {
+  readonly clientId: string
+  readonly clientName: string
+  readonly redirectUris: readonly string[]
+  readonly scopes: readonly string[]
+  readonly createdAt: number
+}
+
+export interface HashedTokenRecord {
+  readonly tokenHash: string
+  readonly tokenKind: "access" | "refresh"
+  readonly tokenId: string
+  readonly sessionId: string
+  readonly clientId: string
+  readonly actorId: string
+  readonly scope: string
+  readonly familyId: string
+  readonly expiresAt: number
+  readonly revoked: boolean
+  readonly rotated: boolean
+}
+
+export interface OAuthStoreState {
+  readonly clients: Map<string, RegisteredOAuthClient>
+  readonly consents: Map<
+    string,
+    {
+      readonly csrfHash: string
+      readonly sessionId: string
+      readonly userCode: string
+      readonly clientId: string
+      readonly clientName: string
+      readonly redirectUri: string
+      readonly state: string
+      readonly scope: string
+      readonly codeChallenge: string
+      readonly codeChallengeMethod: "S256"
+      readonly expiresAt: number
+    }
+  >
+  readonly authCodes: Map<
+    string,
+    {
+      readonly codeHash: string
+      readonly sessionId: string
+      readonly clientId: string
+      readonly redirectUri: string
+      readonly codeChallenge: string
+      readonly actorId: string
+      readonly scope: string
+      readonly expiresAt: number
+    }
+  >
+  readonly tokens: Map<string, HashedTokenRecord>
+  readonly persist: () => void
+}
+
+export const SUPPORTED_OAUTH_SCOPES = [
+  "voice:read",
+  "voice:speak",
+  "voice:transcribe",
+  "voice:clone",
+  "call:rehearse",
+  "call:prepare",
+  "call:dial",
+  "call:relay",
+  "policy:read",
+] as const
+
+const DEFAULT_OAUTH_SCOPES = [
+  "voice:read",
+  "voice:speak",
+  "voice:transcribe",
+  "call:rehearse",
+  "call:prepare",
+  "call:relay",
+  "policy:read",
+] as const
+
+function loadPersistedOAuth(persistPath: string): {
+  readonly clients: Map<string, RegisteredOAuthClient>
+  readonly tokens: Map<string, HashedTokenRecord>
+} {
+  const clients = new Map<string, RegisteredOAuthClient>()
+  const tokens = new Map<string, HashedTokenRecord>()
+  const raw = readUtf8IfExists(persistPath)
+  if (!raw) {
+    return { clients, tokens }
+  }
+  const rec = tryParseJsonRecord(raw)
+  if (!rec) {
+    return { clients, tokens }
+  }
+  if (Array.isArray(rec.clients)) {
+    for (const entry of rec.clients) {
+      if (typeof entry === "object" && entry !== null && typeof (entry as { readonly clientId?: unknown }).clientId === "string") {
+        const client = entry as RegisteredOAuthClient
+        clients.set(client.clientId, client)
+      }
+    }
+  }
+  if (Array.isArray(rec.tokens)) {
+    for (const entry of rec.tokens) {
+      if (typeof entry === "object" && entry !== null && typeof (entry as { readonly tokenHash?: unknown }).tokenHash === "string") {
+        const token = entry as HashedTokenRecord
+        tokens.set(token.tokenHash, token)
+      }
+    }
+  }
+  return { clients, tokens }
+}
+
+export service OAuthServerStore {
+  static readonly key = "@bluebox/mcp/OAuthServerStore"
+  getState(): OAuthStoreState!!
+  issueLocalBearerToken(
+    actorId: string,
+    scope: string,
+  ): { readonly accessToken: string; readonly tokenHash: string; readonly tokenId: string; readonly sessionId: string }!!Pairing.Machine
+}
+
+effect function syncPairingClock(): Pairing.PairingState!!Pairing.Machine {
+  const pairing = try Pairing.Machine
+  let state = try pairing.get()
+  const now = Math.floor(Date.now() / 1000)
+  if (Pairing.canAdvanceClock(state, now)) {
+    state = pairing.send({ type: "advanceClock", nextClock: now }) catch () => state
+  }
+  return state
+}
+
+export effect function makeOAuthServerStore(persistPath?: string): OAuthServerStore.Shape!! {
+  const loaded = persistPath
+    ? (Effect.try(() => loadPersistedOAuth(persistPath)) catch () => ({
+        clients: new Map<string, RegisteredOAuthClient>(),
+        tokens: new Map<string, HashedTokenRecord>(),
+      }))
+    : {
+        clients: new Map<string, RegisteredOAuthClient>(),
+        tokens: new Map<string, HashedTokenRecord>(),
+      }
+
+  const persist = () => {
+    if (!persistPath) {
+      return
+    }
+    const serialized = JSON.stringify(
+      {
+        version: 1,
+        clients: Array.from(loaded.clients.values()),
+        tokens: Array.from(loaded.tokens.values()),
+      },
+      null,
+      2,
+    )
+    try {
+      writeUtf8Atomic(persistPath, `${serialized}\n`)
+    } catch {
+      return
+    }
+  }
+
+  const ref = try Ref.make<OAuthStoreState>({
+    clients: loaded.clients,
+    consents: new Map(),
+    authCodes: new Map(),
+    tokens: loaded.tokens,
+    persist,
+  })
+
+  return {
+    effect getState() {
+      return try Ref.get(ref)
+    },
+    effect issueLocalBearerToken(actorId, scope) {
+      const store = try Ref.get(ref)
+      const pairing = try Pairing.Machine
+      const pState = try syncPairingClock()
+      const sessionId = `pair-local-${(try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)}`
+      const userCode = try orDie(Effect.try(() => randomUserCode()))
+      const accessToken = `bbx_${try orDie(Effect.try(() => randomOpaqueToken(32)))}`
+      const tokenHash = sha256Hex(accessToken)
+      const tokenId = `tok-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
+      const familyId = try orDie(Effect.try(() => randomOpaqueToken(12)))
+      const now = pState.clock
+      const tokenExpiresAt = now + 86400 * 30
+
+      pairing.send({
+        type: "startPairing",
+        sessionId,
+        userCode,
+        clientName: actorId,
+        expiresAt: now + 600,
+      }) catch () => pState
+      pairing.send({ type: "approvePairing", sessionId, humanConfirmed: true }) catch () => pState
+      pairing.send({
+        type: "collectPairing",
+        sessionId,
+        tokenId,
+        tokenHash,
+        secretToken: `sha256:${tokenHash}`,
+        tokenExpiresAt,
+      }) catch () => pState
+
+      store.tokens.set(tokenHash, {
+        tokenHash,
+        tokenKind: "access",
+        tokenId,
+        sessionId,
+        clientId: "local-cli",
+        actorId,
+        scope,
+        familyId,
+        expiresAt: tokenExpiresAt,
+        revoked: false,
+        rotated: false,
+      })
+      Effect.try(() => store.persist()) catch () => undefined
+      return { accessToken, tokenHash, tokenId, sessionId }
+    },
+  }
+}
+
+export function oauthServerStoreLayer(persistPath?: string) {
+  return Layer.effect(OAuthServerStore, makeOAuthServerStore(persistPath))
+}
+
+export function buildProtectedResourceMetadata(issuer: string) {
+  const base = issuer.replace(/\/$/, "")
+  return {
+    resource: `${base}/mcp`,
+    authorization_servers: [base],
+    scopes_supported: [...SUPPORTED_OAUTH_SCOPES],
+    bearer_methods_supported: ["header"],
+  }
+}
+
+export function buildAuthorizationServerMetadata(issuer: string) {
+  const base = issuer.replace(/\/$/, "")
+  return {
+    issuer: base,
+    authorization_endpoint: `${base}/oauth/authorize`,
+    token_endpoint: `${base}/oauth/token`,
+    registration_endpoint: `${base}/oauth/register`,
+    revocation_endpoint: `${base}/oauth/revoke`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    scopes_supported: [...SUPPORTED_OAUTH_SCOPES],
+  }
+}
+
+function isSafeRedirectUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri)
+    const proto = parsed.protocol.toLowerCase()
+    return proto !== "javascript:" && proto !== "data:" && proto !== "vbscript:" && proto !== "file:"
+  } catch {
+    return false
+  }
+}
+
+function parseBodyFields(request: RawHttpRequest): Readonly<Record<string, string>> {
+  const contentType = (request.headers["content-type"] ?? "").toLowerCase()
+  if (contentType.includes("application/json")) {
+    const parsed = tryParseJsonRecord(request.rawBody)
+    if (!parsed) {
+      return {}
+    }
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") {
+        out[k] = v
+      } else if (typeof v === "boolean" || typeof v === "number") {
+        out[k] = String(v)
+      }
+    }
+    return out
+  }
+  return Object.fromEntries(new URLSearchParams(request.rawBody).entries())
+}
+
+function renderConsentHtml(params: {
+  readonly csrfToken: string
+  readonly userCode: string
+  readonly clientName: string
+  readonly redirectUri: string
+  readonly scope: string
+  readonly posture: Policy.SafetyPosture
+}): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bluebox — Authorize Agent</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:48px auto;padding:24px;line-height:1.5;color:#111;background:#fafafa}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:24px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:#eef2ff;color:#1d4ed8;font-size:12px;font-weight:600}
+.code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:18px;font-weight:700;letter-spacing:0.06em}
+.actions{display:flex;gap:12px;margin-top:20px}
+button{padding:10px 18px;border-radius:8px;border:1px solid #d1d5db;font-weight:600;cursor:pointer}
+.approve{background:#111827;color:#fff;border-color:#111827}
+.deny{background:#fff;color:#b91c1c;border-color:#fecaca}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Human Pairing Confirmation</h1>
+<p>Safety Posture: <span class="badge">${escapeHtml(params.posture)}</span></p>
+<p>Pairing Code: <span class="code">${escapeHtml(params.userCode)}</span></p>
+<p><strong>${escapeHtml(params.clientName)}</strong> requests scoped access to your local Bluebox Voice OS &amp; Agent Phone.</p>
+<p>Requested scopes: <code>${escapeHtml(params.scope)}</code></p>
+<p>Redirect URI: <code>${escapeHtml(params.redirectUri)}</code></p>
+<p>Agents cannot self-approve pairing or live outbound dialing. Only SHA-256 token hashes are stored locally.</p>
+<form method="POST" action="/oauth/authorize">
+<input type="hidden" name="csrf_token" value="${escapeHtml(params.csrfToken)}" />
+<div class="actions">
+<button class="approve" type="submit" name="decision" value="approve">Approve Agent</button>
+<button class="deny" type="submit" name="decision" value="deny">Deny</button>
+</div>
+</form>
+</div>
+</body>
+</html>`
+}
+
+effect function issueTokenPair(
+  store: OAuthStoreState,
+  tokenId: string,
+  sessionId: string,
+  clientId: string,
+  actorId: string,
+  scope: string,
+  familyId: string,
+  now: number,
+  collectOnPairing: boolean,
+): HttpResponseSpec!!Pairing.Machine {
+  const pairing = try Pairing.Machine
+  const accessToken = `bbx_${try orDie(Effect.try(() => randomOpaqueToken(32)))}`
+  const refreshToken = `bbx_r_${try orDie(Effect.try(() => randomOpaqueToken(32)))}`
+  const accessHash = sha256Hex(accessToken)
+  const refreshHash = sha256Hex(refreshToken)
+  const refreshExpiresAt = now + 86400 * 30
+
+  if (collectOnPairing) {
+    const pState = try syncPairingClock()
+    const collected = pairing.send({
+      type: "collectPairing",
+      sessionId,
+      tokenId,
+      tokenHash: accessHash,
+      secretToken: `sha256:${accessHash}`,
+      tokenExpiresAt: Math.max(refreshExpiresAt, pState.clock + 86400 * 30),
+    }) catch () => undefined
+    if (collected === undefined) {
+      return jsonResponse(400, {
+        error: "invalid_grant",
+        error_description: "Pairing session is not human-approved, expired, or already collected",
+      })
+    }
+  }
+
+  store.tokens.set(accessHash, {
+    tokenHash: accessHash,
+    tokenKind: "access",
+    tokenId,
+    sessionId,
+    clientId,
+    actorId,
+    scope,
+    familyId,
+    expiresAt: now + 3600,
+    revoked: false,
+    rotated: false,
+  })
+  store.tokens.set(refreshHash, {
+    tokenHash: refreshHash,
+    tokenKind: "refresh",
+    tokenId,
+    sessionId,
+    clientId,
+    actorId,
+    scope,
+    familyId,
+    expiresAt: refreshExpiresAt,
+    revoked: false,
+    rotated: false,
+  })
+  Effect.try(() => store.persist()) catch () => undefined
+  return jsonResponse(200, {
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: 3600,
+    refresh_token: refreshToken,
+    scope,
+    token_id: tokenId,
+  })
+}
+
+function pruneExpiredOAuthMaps(store: OAuthStoreState, now: number): void {
+  for (const [key, entry] of store.consents.entries()) {
+    if (entry.expiresAt <= now) {
+      store.consents.delete(key)
+    }
+  }
+  for (const [key, entry] of store.authCodes.entries()) {
+    if (entry.expiresAt <= now) {
+      store.authCodes.delete(key)
+    }
+  }
+}
+
+effect function revokeTokenFamily(store: OAuthStoreState, tokenId: string, familyId: string) {
+  const pairing = try Pairing.Machine
+  for (const [hash, record] of store.tokens.entries()) {
+    if (record.tokenId === tokenId || record.familyId === familyId) {
+      store.tokens.set(hash, { ...record, revoked: true })
+    }
+  }
+  Effect.try(() => store.persist()) catch () => undefined
+  const current = try pairing.get()
+  if (Pairing.canRevokeToken(current, tokenId)) {
+    pairing.send({ type: "revokeToken", tokenId }) catch () => current
+  }
+}
+
+effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequest): HttpResponseSpec!! {
+  const obj = tryParseJsonRecord(request.rawBody)
+  if (!obj) {
+    return jsonResponse(400, { error: "invalid_client_metadata", error_description: "Expected JSON object" })
+  }
+  const clientName = typeof obj.client_name === "string" && obj.client_name.trim().length > 0
+    ? obj.client_name.trim()
+    : "mcp-agent"
+  const rawRedirects = Array.isArray(obj.redirect_uris)
+    ? obj.redirect_uris.filter((u): u is string => typeof u === "string" && isSafeRedirectUri(u))
+    : []
+  if (rawRedirects.length === 0) {
+    return jsonResponse(400, { error: "invalid_redirect_uri", error_description: "At least one valid redirect_uri is required" })
+  }
+  const clientId = `client-${(try orDie(Effect.try(() => randomOpaqueToken(12)))).slice(0, 16)}`
+  const now = Math.floor(Date.now() / 1000)
+  const scopes = typeof obj.scope === "string" && obj.scope.trim().length > 0
+    ? obj.scope.trim().split(/\s+/)
+    : [...DEFAULT_OAUTH_SCOPES]
+  const registered: RegisteredOAuthClient = {
+    clientId,
+    clientName,
+    redirectUris: rawRedirects,
+    scopes,
+    createdAt: now,
+  }
+  store.clients.set(clientId, registered)
+  Effect.try(() => store.persist()) catch () => undefined
+  return jsonResponse(201, {
+    client_id: registered.clientId,
+    client_name: registered.clientName,
+    redirect_uris: registered.redirectUris,
+    token_endpoint_auth_method: "none",
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    scope: registered.scopes.join(" "),
+  })
+}
+
+function normalizeIntersectedScopes(rawScope: string, allowedScopes: readonly string[]): readonly string[] {
+  const supportedSet = new Set<string>(SUPPORTED_OAUTH_SCOPES)
+  const allowedSet = new Set<string>(allowedScopes)
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const token of rawScope.split(/\s+/)) {
+    if (token !== "" && supportedSet.has(token) && allowedSet.has(token) && !seen.has(token)) {
+      seen.add(token)
+      out.push(token)
+    }
+  }
+  return out
+}
+
+function redirectWithParams(
+  redirectUri: string,
+  params: Readonly<Record<string, string>>,
+  extraHeaders?: Readonly<Record<string, string>>,
+): HttpResponseSpec {
+  const qs = new URLSearchParams(params).toString()
+  const sep = redirectUri.includes("?") ? "&" : "?"
+  return {
+    status: 302,
+    headers: {
+      location: `${redirectUri}${sep}${qs}`,
+      "cache-control": "no-store",
+      ...(extraHeaders ?? {}),
+    },
+    body: "",
+  }
+}
+
+effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttpRequest) {
+  const policy = try Policy.Machine
+  const pairing = try Pairing.Machine
+  const clientId = request.searchParams.client_id ?? ""
+  const redirectUri = request.searchParams.redirect_uri ?? ""
+  const responseType = request.searchParams.response_type ?? ""
+  const codeChallenge = request.searchParams.code_challenge ?? ""
+  const codeChallengeMethod = request.searchParams.code_challenge_method ?? ""
+  const state = request.searchParams.state ?? ""
+
+  const client = store.clients.get(clientId)
+  if (!client) {
+    return jsonResponse(400, { error: "invalid_client", error_description: "Unknown client_id" })
+  }
+  if (!client.redirectUris.includes(redirectUri)) {
+    return jsonResponse(400, { error: "invalid_redirect_uri", error_description: "Unregistered redirect_uri" })
+  }
+  if (responseType !== "code") {
+    return jsonResponse(400, { error: "unsupported_response_type", error_description: "Only response_type=code is supported" })
+  }
+  if (codeChallengeMethod !== "S256" || codeChallenge.length < 32) {
+    return jsonResponse(400, { error: "invalid_request", error_description: "PKCE S256 code_challenge is required" })
+  }
+  const rawScope = request.searchParams.scope ?? client.scopes.join(" ")
+  const permittedScopes = normalizeIntersectedScopes(rawScope, client.scopes)
+  if (permittedScopes.length === 0) {
+    return jsonResponse(400, {
+      error: "invalid_scope",
+      error_description: "Requested scope contains no supported scopes registered for this client",
+    })
+  }
+  const scope = permittedScopes.join(" ")
+
+  const pState = try syncPairingClock()
+  pruneExpiredOAuthMaps(store, pState.clock)
+  const sessionId = `pair-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
+  const userCode = try orDie(Effect.try(() => randomUserCode()))
+  const csrfToken = try orDie(Effect.try(() => randomOpaqueToken(24)))
+  const csrfHash = sha256Hex(csrfToken)
+  const expiresAt = pState.clock + 600
+
+  pairing.send({
+    type: "startPairing",
+    sessionId,
+    userCode,
+    clientName: client.clientName,
+    expiresAt,
+  }) catch () => pState
+
+  store.consents.set(csrfHash, {
+    csrfHash,
+    sessionId,
+    userCode,
+    clientId,
+    clientName: client.clientName,
+    redirectUri,
+    state,
+    scope,
+    codeChallenge,
+    codeChallengeMethod: "S256",
+    expiresAt,
+  })
+
+  const policyState = try policy.get()
+  const htmlBody = renderConsentHtml({
+    csrfToken,
+    userCode,
+    clientName: client.clientName,
+    redirectUri,
+    scope,
+    posture: policyState.posture,
+  })
+  return {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-frame-options": "DENY",
+    },
+    body: htmlBody,
+  }
+}
+
+effect function handleOAuthAuthorizePost(store: OAuthStoreState, request: RawHttpRequest) {
+  const pairing = try Pairing.Machine
+  const fields = parseBodyFields(request)
+  const csrfToken = fields.csrf_token ?? ""
+  const decision = fields.decision ?? ""
+  const csrfHash = sha256Hex(csrfToken)
+  const pState = try syncPairingClock()
+  pruneExpiredOAuthMaps(store, pState.clock)
+  const pending = store.consents.get(csrfHash)
+  if (!pending || pending.expiresAt <= pState.clock) {
+    store.consents.delete(csrfHash)
+    return jsonResponse(403, {
+      error: "access_denied",
+      error_description: "Human consent session missing, expired, or already used; agents cannot self-approve pairing",
+    })
+  }
+  store.consents.delete(csrfHash)
+
+  if (decision !== "approve") {
+    if (Pairing.canRevokePairing(pState, pending.sessionId)) {
+      pairing.send({ type: "revokePairing", sessionId: pending.sessionId }) catch () => pState
+    }
+    return redirectWithParams(pending.redirectUri, {
+      error: "access_denied",
+      ...(pending.state !== "" ? { state: pending.state } : {}),
+    })
+  }
+
+  const approved = pairing.send({
+    type: "approvePairing",
+    sessionId: pending.sessionId,
+    humanConfirmed: true,
+  }) catch () => undefined
+  if (approved === undefined) {
+    return redirectWithParams(pending.redirectUri, {
+      error: "access_denied",
+      error_description: "Pairing session could not be approved",
+      ...(pending.state !== "" ? { state: pending.state } : {}),
+    })
+  }
+
+  const code = try orDie(Effect.try(() => randomOpaqueToken(24)))
+  const codeHash = sha256Hex(code)
+  store.authCodes.set(codeHash, {
+    codeHash,
+    sessionId: pending.sessionId,
+    clientId: pending.clientId,
+    redirectUri: pending.redirectUri,
+    codeChallenge: pending.codeChallenge,
+    actorId: pending.clientName,
+    scope: pending.scope,
+    expiresAt: pState.clock + 300,
+  })
+
+  return redirectWithParams(
+    pending.redirectUri,
+    {
+      code,
+      ...(pending.state !== "" ? { state: pending.state } : {}),
+    },
+    { "x-bluebox-pairing-id": pending.sessionId },
+  )
+}
+
+effect function handleOAuthToken(store: OAuthStoreState, request: RawHttpRequest) {
+  const fields = parseBodyFields(request)
+  const grantType = fields.grant_type ?? ""
+  const pState = try syncPairingClock()
+  const now = pState.clock
+  pruneExpiredOAuthMaps(store, now)
+
+  if (grantType === "authorization_code") {
+    const code = fields.code ?? ""
+    const clientId = fields.client_id ?? ""
+    const redirectUri = fields.redirect_uri ?? ""
+    const codeVerifier = fields.code_verifier ?? ""
+    const codeHash = sha256Hex(code)
+    const record = store.authCodes.get(codeHash)
+    if (!record || record.expiresAt <= now) {
+      store.authCodes.delete(codeHash)
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Authorization code invalid, expired, or already used" })
+    }
+    store.authCodes.delete(codeHash)
+    if (record.clientId !== clientId || record.redirectUri !== redirectUri) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Client or redirect_uri mismatch" })
+    }
+    const computedChallenge = base64UrlEncode(sha256Bytes(codeVerifier))
+    const challengeMatches = timingSafeEqualStrings(computedChallenge, record.codeChallenge)
+    if (codeVerifier.length < 32 || !challengeMatches) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "PKCE S256 verification failed" })
+    }
+    const tokenId = `tok-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
+    const familyId = try orDie(Effect.try(() => randomOpaqueToken(12)))
+    return try issueTokenPair(
+      store,
+      tokenId,
+      record.sessionId,
+      record.clientId,
+      record.actorId,
+      record.scope,
+      familyId,
+      now,
+      true,
+    )
+  }
+
+  if (grantType === "refresh_token") {
+    const refreshToken = fields.refresh_token ?? ""
+    const clientId = fields.client_id ?? ""
+    const refreshHash = sha256Hex(refreshToken)
+    const record = store.tokens.get(refreshHash)
+    if (!record || record.tokenKind !== "refresh") {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Unknown refresh token" })
+    }
+    if (record.rotated) {
+      try revokeTokenFamily(store, record.tokenId, record.familyId)
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Refresh token reuse detected; token revoked" })
+    }
+    if (record.revoked || record.expiresAt <= now) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Refresh token revoked or expired" })
+    }
+    if (record.clientId !== clientId) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Client mismatch" })
+    }
+    const pairedToken = Pairing.findToken(pState.tokens, record.tokenId)
+    if (!CoreSpec.pairingTokenUsable(pairedToken.status, pairedToken.expiresAt, pState.clock)) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "Paired token revoked or expired" })
+    }
+    store.tokens.set(refreshHash, { ...record, rotated: true, revoked: true })
+    return try issueTokenPair(
+      store,
+      record.tokenId,
+      record.sessionId,
+      record.clientId,
+      record.actorId,
+      record.scope,
+      record.familyId,
+      now,
+      false,
+    )
+  }
+
+  return jsonResponse(400, { error: "unsupported_grant_type", error_description: "Supported: authorization_code, refresh_token" })
+}
+
+effect function handleOAuthRevoke(store: OAuthStoreState, request: RawHttpRequest) {
+  const fields = parseBodyFields(request)
+  const rawToken = fields.token ?? ""
+  if (rawToken !== "") {
+    const tokenHash = sha256Hex(rawToken)
+    const record = store.tokens.get(tokenHash)
+    if (record) {
+      try revokeTokenFamily(store, record.tokenId, record.familyId)
+    }
+  }
+  return jsonResponse(200, { revoked: true })
+}
+
+export effect function handleOAuthRequest(
+  issuer: string,
+  request: RawHttpRequest,
+): (HttpResponseSpec | undefined)!!(OAuthServerStore | Policy.Machine | Pairing.Machine) {
+  const oauthStore = try OAuthServerStore
+  const store = try oauthStore.getState()
+
+  if (request.pathname === "/.well-known/oauth-protected-resource" && request.method === "GET") {
+    return jsonResponse(200, buildProtectedResourceMetadata(issuer))
+  }
+  if (request.pathname === "/.well-known/oauth-authorization-server" && request.method === "GET") {
+    return jsonResponse(200, buildAuthorizationServerMetadata(issuer))
+  }
+  if (request.pathname === "/oauth/register" && request.method === "POST") {
+    return try handleOAuthRegister(store, request)
+  }
+  if (request.pathname === "/oauth/authorize" && request.method === "GET") {
+    return try handleOAuthAuthorizeGet(store, request)
+  }
+  if (request.pathname === "/oauth/authorize" && request.method === "POST") {
+    return try handleOAuthAuthorizePost(store, request)
+  }
+  if (request.pathname === "/oauth/token" && request.method === "POST") {
+    return try handleOAuthToken(store, request)
+  }
+  if (request.pathname === "/oauth/revoke" && request.method === "POST") {
+    return try handleOAuthRevoke(store, request)
+  }
+  return undefined
+}
+
+export effect function authenticateBearerHeader(
+  authHeader: string | undefined,
+): (McpCallContext | undefined)!!(OAuthServerStore | Pairing.Machine) {
+  if (!authHeader) {
+    return undefined
+  }
+  const matchHeader = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
+  if (!matchHeader) {
+    return undefined
+  }
+  const rawToken = matchHeader[1]?.trim() ?? ""
+  if (rawToken === "") {
+    return undefined
+  }
+  const oauthStore = try OAuthServerStore
+  const store = try oauthStore.getState()
+  const pState = try syncPairingClock()
+  const tokenHash = sha256Hex(rawToken)
+  const record = store.tokens.get(tokenHash)
+  if (record) {
+    if (record.tokenKind !== "access" || record.revoked || record.expiresAt <= pState.clock) {
+      return undefined
+    }
+    const pairedToken = Pairing.findToken(pState.tokens, record.tokenId)
+    if (!CoreSpec.pairingTokenUsable(pairedToken.status, pairedToken.expiresAt, pState.clock)) {
+      return undefined
+    }
+    return {
+      actorId: record.actorId,
+      tokenId: record.tokenId,
+      humanConfirmed: false,
+      scopes: record.scope.split(/\s+/).filter((s) => s.length > 0),
+    }
+  }
+  const direct = pState.tokens.find(
+    (t) => t.tokenHash === tokenHash && CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pState.clock),
+  )
+  if (!direct) {
+    return undefined
+  }
+  const session = Pairing.findPairing(pState.sessions, direct.sessionId)
+  return {
+    actorId: session.clientName !== "" ? session.clientName : "paired-agent",
+    tokenId: direct.tokenId,
+    humanConfirmed: false,
+    scopes: [...SUPPORTED_OAUTH_SCOPES],
+  }
+}

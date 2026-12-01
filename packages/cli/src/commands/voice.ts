@@ -1,0 +1,190 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DEFAULT_VOICE_ID, base64Encode } from "@bluebox/core";
+import { DEFAULT_VOICE_DAEMON_PORT, type SampleRate } from "@bluebox/voice";
+import { Effect } from "effect";
+import { createCliVoiceClient, resolveDataDir, withBlueboxStore } from "../context.ts";
+import { defineCommand } from "../runner.ts";
+
+export const voiceCommand = defineCommand({
+  name: "voice",
+  summary: "List voices, inspect voice daemon health, synthesize speech, transcribe audio, or clone a consented voice",
+  usage: "bluebox voice <list|health|speak|transcribe|clone> [--data-dir <dir>] [--voice-port <port>] [--voice <id>] [--model <id>] [--out <file>] [--file <path>] [--name <name>] [--consent] [--test-voice] [--json]",
+  flags: {
+    "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
+    "voice-port": { kind: "string", description: "Voice daemon port (default 4191)" },
+    voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
+    model: { kind: "string", short: "m", description: "Model ID (paradee-8m, kokoro-82m, phonon-2)" },
+    out: { kind: "string", short: "o", description: "Output WAV file path for speak" },
+    file: { kind: "string", short: "f", description: "Input audio file path for transcribe or clone" },
+    name: { kind: "string", short: "n", description: "Cloned voice display name" },
+    language: { kind: "string", description: "BCP-47 language code (default en-US)" },
+    "sample-rate": { kind: "string", description: "Sample rate (8000|16000|22050|24000|44100|48000)" },
+    consent: { kind: "boolean", description: "Confirm explicit recorded speaker consent for voice cloning" },
+    "test-voice": { kind: "boolean", description: "Use deterministic local test synthesizer/STT" },
+  },
+  run: async ({ flags, positionals }, ctx) => {
+    const sub = positionals[0] ?? "list";
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+    const parsedPort = flags["voice-port"] !== undefined ? Number.parseInt(flags["voice-port"], 10) : DEFAULT_VOICE_DAEMON_PORT;
+    const voicePort = Number.isFinite(parsedPort) ? parsedPort : DEFAULT_VOICE_DAEMON_PORT;
+
+    return withBlueboxStore(dataDir, async (store) => {
+      const client = createCliVoiceClient({
+        dataDir,
+        voicePort,
+        testMode: flags["test-voice"],
+        machine: store.voiceMachine,
+      });
+
+      if (sub === "health") {
+        const health = await Effect.runPromise(client.health());
+        if (!health.ok) {
+          return { ok: false, message: `Voice daemon (${client.baseUrl}) is ${health.status}`, data: health };
+        }
+        return {
+          ok: true,
+          data: health,
+          lines: [
+            `Voice daemon (${client.baseUrl}): ${health.status} (mode=${client.mode}, warmup=${String(health.warmupMs)}ms)`,
+            `  TTS: ${health.engines.tts.map((e) => `${e.id}:${e.ready ? "ready" : "off"}`).join(", ") || "none"}`,
+            `  STT: ${health.engines.stt.map((e) => `${e.id}:${e.ready ? "ready" : "off"}`).join(", ") || "none"}`,
+          ],
+        };
+      }
+
+      if (sub === "list") {
+        const voices = await Effect.runPromise(
+          client.listVoices().pipe(
+            Effect.catch(() =>
+              store.voiceMachine.get().pipe(
+                Effect.map((st) =>
+                  st.voices
+                    .filter((v) => v.active)
+                    .map((v) => ({
+                      id: v.voiceId,
+                      name: v.name,
+                      description: "",
+                      language: v.language,
+                      is_public: v.access === "VoicePublic",
+                      access: v.access === "VoicePublic" ? ("public" as const) : ("private" as const),
+                      created_at: "",
+                      engine: v.engine,
+                      cloned: v.cloned,
+                      consent_recorded: v.consentRecorded,
+                    })),
+                ),
+              ),
+            ),
+          ),
+        );
+        return {
+          ok: true,
+          data: { count: voices.length, voices },
+          lines: [
+            `Voices (${String(voices.length)}):`,
+            ...voices.map((v) => `  ${v.id} — ${v.name} [${v.language}] (${v.engine}${v.cloned ? ", cloned" : ""})`),
+          ],
+        };
+      }
+
+      if (sub === "speak") {
+        const text = positionals.slice(1).join(" ").trim();
+        if (text === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox voice speak <text> [--voice <id>] [--out <file>]" };
+        }
+        const rateNum = flags["sample-rate"] ? Number.parseInt(flags["sample-rate"], 10) : 24000;
+        const sampleRate = ([8000, 16000, 22050, 24000, 44100, 48000].includes(rateNum) ? rateNum : 24000) as SampleRate;
+        const result = await Effect.runPromise(
+          client.synthesize({
+            text,
+            voiceId: flags.voice ?? DEFAULT_VOICE_ID,
+            ...(flags.model ? { modelId: flags.model } : {}),
+            container: "wav",
+            encoding: "pcm_s16le",
+            sampleRate,
+          }),
+        );
+        let outputPath: string | undefined;
+        if (flags.out) {
+          outputPath = path.isAbsolute(flags.out) ? flags.out : path.resolve(ctx.cwd, flags.out);
+          fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+          fs.writeFileSync(outputPath, result.audio);
+        }
+        return {
+          ok: true,
+          data: {
+            voiceId: result.voiceId,
+            engine: result.engine,
+            mimeType: result.mimeType,
+            sampleRate: result.sampleRate,
+            byteLength: result.audio.byteLength,
+            latencyMs: result.latencyMs,
+            ...(outputPath ? { outputPath } : { audioBase64: base64Encode(result.audio) }),
+          },
+          lines: [
+            `Synthesized ${String(result.audio.byteLength)} bytes (${result.engine}, ${String(result.latencyMs)}ms)${outputPath ? ` -> ${outputPath}` : ""}`,
+          ],
+        };
+      }
+
+      if (sub === "transcribe") {
+        const fileArg = flags.file ?? positionals[1];
+        if (!fileArg) {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox voice transcribe --file <audio.wav>" };
+        }
+        const filePath = path.isAbsolute(fileArg) ? fileArg : path.resolve(ctx.cwd, fileArg);
+        if (!fs.existsSync(filePath)) {
+          return { ok: false, exitCode: 2, message: `Audio file not found: ${filePath}` };
+        }
+        const raw = fs.readFileSync(filePath);
+        const result = await Effect.runPromise(
+          client.transcribe({
+            audio: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+            mimeType: "audio/wav",
+            ...(flags.language ? { language: flags.language } : {}),
+            ...(flags.model ? { model: flags.model } : {}),
+          }),
+        );
+        return {
+          ok: true,
+          data: result,
+          lines: [`[${result.engine}] ${result.text}`],
+        };
+      }
+
+      if (sub === "clone") {
+        const fileArg = flags.file ?? positionals[1];
+        const name = flags.name?.trim() ?? "";
+        if (!fileArg || name === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox voice clone --file <clip.wav> --name <name> --consent" };
+        }
+        if (!flags.consent) {
+          return { ok: false, exitCode: 2, message: "Refused: --consent is required to record explicit speaker consent before cloning." };
+        }
+        const filePath = path.isAbsolute(fileArg) ? fileArg : path.resolve(ctx.cwd, fileArg);
+        if (!fs.existsSync(filePath)) {
+          return { ok: false, exitCode: 2, message: `Audio clip not found: ${filePath}` };
+        }
+        const raw = fs.readFileSync(filePath);
+        const cloned = await Effect.runPromise(
+          client.cloneVoice({
+            clip: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+            clipFileName: path.basename(filePath),
+            name,
+            language: flags.language ?? "en-US",
+            access: "private",
+            speakerConsent: true,
+          }),
+        );
+        return {
+          ok: true,
+          data: cloned,
+          lines: [`Cloned voice ${cloned.id} (${cloned.name}, consent recorded)`],
+        };
+      }
+
+      return { ok: false, exitCode: 2, message: `Unknown voice subcommand "${sub}". Expected list, health, speak, transcribe, or clone.` };
+    });
+  },
+});

@@ -1,0 +1,713 @@
+import type * as http from "node:http"
+import type { Duplex } from "node:stream"
+import { base64Encode, scrubSecrets, timingSafeEqualStrings, toErrorMessage, utf8Decode } from "@bluebox/core"
+import {
+  type WebSocketSession,
+  createWebSocketUpgradeHandler,
+  parseMultipartFormData,
+  proxyWebSocket,
+  readHeader,
+  readNodeRequestBody,
+  writeNodeResponse,
+} from "./platform.ts"
+import {
+  type AudioContainer,
+  type AudioEncoding,
+  CARTESIA_DEFAULT_VERSION,
+  MAX_WS_STT_BUFFER_BYTES,
+  type SampleRate,
+  type VoiceClient,
+  type VoiceClientFailure,
+  VoiceCloneCapabilityError,
+  VoiceCloneConsentError,
+  VoiceError,
+  type VoiceHttpHandler,
+  VoiceNotFoundError,
+  VoiceStateRejectedError,
+} from "./types.vibe"
+
+export interface VoiceHttpHandlerOptions {
+  readonly client: VoiceClient
+  readonly apiKey?: string
+  readonly daemonBaseUrl?: string
+  readonly cartesiaVersion?: string
+}
+
+const VALID_SAMPLE_RATES = new Set<number>([8000, 16000, 22050, 24000, 44100, 48000])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function parseJsonBody(body: Uint8Array): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(utf8Decode(body)) as unknown
+    return isRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+function parseBoolFlag(raw: string | undefined): boolean {
+  if (raw === undefined) return false
+  const low = raw.trim().toLowerCase()
+  return low === "1" || low === "true" || low === "yes" || low === "on" || low === "granted"
+}
+
+function parseContainer(raw: unknown): AudioContainer {
+  if (raw === "raw" || raw === "mp3" || raw === "wav") return raw
+  return "wav"
+}
+
+function parseEncoding(raw: unknown): AudioEncoding {
+  if (raw === "pcm_f32le" || raw === "pcm_mulaw" || raw === "pcm_alaw" || raw === "pcm_s16le") return raw
+  return "pcm_s16le"
+}
+
+function parseSampleRate(raw: unknown, fallback: SampleRate): SampleRate {
+  if (typeof raw === "number" && VALID_SAMPLE_RATES.has(raw)) {
+    return raw as SampleRate
+  }
+  if (typeof raw === "string") {
+    const num = Number.parseInt(raw, 10)
+    if (VALID_SAMPLE_RATES.has(num)) {
+      return num as SampleRate
+    }
+  }
+  return fallback
+}
+
+function parseStrictSampleRateQuery(raw: string | null, fallback: SampleRate): SampleRate | undefined {
+  if (raw === null || raw.trim().length === 0) return fallback
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const num = Number.parseInt(trimmed, 10)
+  return VALID_SAMPLE_RATES.has(num) ? (num as SampleRate) : undefined
+}
+
+function extractVoiceId(raw: unknown): string | undefined {
+  if (typeof raw === "string" && raw.trim().length > 0) return raw.trim()
+  if (isRecord(raw) && typeof raw.id === "string" && raw.id.trim().length > 0) return raw.id.trim()
+  return undefined
+}
+
+function verifyRequestAuth(
+  expectedKey: string | undefined,
+  apiKeyHeader: string | undefined,
+  authHeader: string | undefined,
+  queryKey: string | undefined,
+): boolean {
+  if (expectedKey === undefined || expectedKey.length === 0) return true
+  let candidate = apiKeyHeader?.trim() || queryKey?.trim() || ""
+  if (!candidate && authHeader !== undefined) {
+    const trimmed = authHeader.trim()
+    if (trimmed.toLowerCase().startsWith("bearer ")) {
+      candidate = trimmed.slice(7).trim()
+    }
+  }
+  return candidate.length > 0 && timingSafeEqualStrings(candidate, expectedKey)
+}
+
+function mapFailureToHttp(error: VoiceClientFailure): { readonly statusCode: number; readonly message: string } {
+  return match (error) {
+    when VoiceNotFoundError: { statusCode: 404, message: `Voice not found: ${error.voiceId}` };
+    when VoiceCloneConsentError: { statusCode: 400, message: scrubSecrets(error.reason).text };
+    when VoiceCloneCapabilityError: { statusCode: 501, message: scrubSecrets(error.reason).text };
+    when VoiceStateRejectedError: { statusCode: 409, message: scrubSecrets(error.reason).text };
+    when VoiceError: { statusCode: error.statusCode ?? 500, message: scrubSecrets(error.reason).text };
+  }
+}
+
+function jsonReply(res: http.ServerResponse, statusCode: number, version: string, payload: unknown): void {
+  writeNodeResponse(
+    res,
+    statusCode,
+    { "Content-Type": "application/json; charset=utf-8", "Cartesia-Version": version },
+    JSON.stringify(payload),
+  )
+}
+
+function isVoiceHttpPath(pathname: string): boolean {
+  return (
+    pathname === "/voice/health" ||
+    pathname === "/v1/voice/health" ||
+    pathname === "/tts/bytes" ||
+    pathname === "/v1/tts/bytes" ||
+    pathname === "/stt/transcribe" ||
+    pathname === "/v1/stt/transcribe" ||
+    pathname === "/voices" ||
+    pathname === "/v1/voices" ||
+    pathname === "/voices/clone" ||
+    pathname === "/v1/voices/clone" ||
+    pathname.startsWith("/voices/") ||
+    pathname.startsWith("/v1/voices/") ||
+    pathname === "/v1/audio/speech" ||
+    pathname === "/v1/audio/transcriptions"
+  )
+}
+
+function isVoiceWsPath(pathname: string): boolean {
+  return (
+    pathname === "/tts/websocket" ||
+    pathname === "/v1/tts/websocket" ||
+    pathname === "/stt/websocket" ||
+    pathname === "/v1/stt/websocket"
+  )
+}
+
+effect function readBodyOrReply(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  version: string,
+): (Uint8Array | undefined)!! {
+  return (
+    tryPromise({
+      try: () => readNodeRequestBody(req),
+      catch: (cause) => new VoiceError({ reason: toErrorMessage(cause), statusCode: 400 }),
+    }) catch (err) => {
+      jsonReply(res, err.statusCode ?? 400, version, { error: scrubSecrets(err.reason).text })
+      return undefined
+    }
+  )
+}
+
+effect function handleVoicesRoute(
+  client: VoiceClient,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  method: string,
+  pathname: string,
+  version: string,
+): boolean!! {
+  if (method === "GET" && (pathname === "/voices" || pathname === "/v1/voices")) {
+    const voices =
+      client.listVoices() catch (err) => {
+        const mapped = mapFailureToHttp(err)
+        jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+        return undefined
+      }
+    if (voices !== undefined) jsonReply(res, 200, version, { data: voices })
+    return true
+  }
+
+  if (method === "POST" && (pathname === "/voices/clone" || pathname === "/v1/voices/clone")) {
+    const body = try readBodyOrReply(req, res, version)
+    if (body === undefined) return true
+    const parts = parseMultipartFormData(body, readHeader(req, "content-type") ?? "")
+    const findPart = (name: string) => parts.find((p) => p.name === name)
+    const clipPart = findPart("clip")
+    if (clipPart === undefined) {
+      jsonReply(res, 400, version, { error: "Missing multipart 'clip' audio field" })
+      return true
+    }
+    const namePart = findPart("name")
+    const descPart = findPart("description")
+    const langPart = findPart("language")
+    const accessPart = findPart("access") ?? findPart("mode")
+    const consentPart = findPart("speaker_consent") ?? findPart("consent")
+    const created =
+      client.cloneVoice({
+        clip: clipPart.data,
+        clipFileName: clipPart.filename,
+        name: namePart ? utf8Decode(namePart.data) : "",
+        description: descPart ? utf8Decode(descPart.data) : undefined,
+        language: langPart ? utf8Decode(langPart.data) : undefined,
+        access: accessPart && utf8Decode(accessPart.data).trim().toLowerCase() === "public" ? "public" : "private",
+        speakerConsent: parseBoolFlag(consentPart ? utf8Decode(consentPart.data) : undefined),
+      }) catch (err) => {
+        const mapped = mapFailureToHttp(err)
+        jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+        return undefined
+      }
+    if (created !== undefined) jsonReply(res, 201, version, created)
+    return true
+  }
+
+  if (pathname.startsWith("/voices/") || pathname.startsWith("/v1/voices/")) {
+    const prefix = pathname.startsWith("/v1/voices/") ? "/v1/voices/" : "/voices/"
+    const voiceId = safeDecodeUriComponent(pathname.slice(prefix.length))
+    if (method === "GET") {
+      const voice =
+        client.getVoice(voiceId) catch (err) => {
+          const mapped = mapFailureToHttp(err)
+          jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+          return undefined
+        }
+      if (voice !== undefined) jsonReply(res, 200, version, voice)
+      return true
+    }
+    if (method === "DELETE") {
+      const deleted =
+        effect {
+          try client.deleteVoice(voiceId)
+          return true
+        } catch (err) => {
+          const mapped = mapFailureToHttp(err)
+          jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+          return false
+        }
+      if (deleted) writeNodeResponse(res, 204, { "Cartesia-Version": version })
+      return true
+    }
+  }
+  return false
+}
+
+effect function handleTtsRoute(
+  client: VoiceClient,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  pathname: string,
+  version: string,
+): void!! {
+  const body = try readBodyOrReply(req, res, version)
+  if (body === undefined) return
+  const payload = parseJsonBody(body)
+  if (payload === undefined) {
+    jsonReply(res, 400, version, { error: "Invalid JSON body" })
+    return
+  }
+
+  const isOpenAi = pathname === "/v1/audio/speech"
+  const fmt = isRecord(payload.output_format) ? payload.output_format : {}
+  const gen = isRecord(payload.generation_config) ? payload.generation_config : {}
+  const responseFmt = typeof payload.response_format === "string" ? payload.response_format.toLowerCase() : "wav"
+  const container: AudioContainer = isOpenAi
+    ? responseFmt === "pcm"
+      ? "raw"
+      : responseFmt === "mp3"
+        ? "mp3"
+        : "wav"
+    : parseContainer(fmt.container)
+
+  const result =
+    client.synthesize({
+      text: isOpenAi
+        ? typeof payload.input === "string"
+          ? payload.input
+          : ""
+        : typeof payload.transcript === "string"
+          ? payload.transcript
+          : "",
+      voiceId: extractVoiceId(payload.voice),
+      modelId: isOpenAi
+        ? typeof payload.model === "string"
+          ? payload.model
+          : undefined
+        : typeof payload.model_id === "string"
+          ? payload.model_id
+          : undefined,
+      language: typeof payload.language === "string" ? payload.language : undefined,
+      speed: isOpenAi
+        ? typeof payload.speed === "number"
+          ? payload.speed
+          : undefined
+        : typeof gen.speed === "number"
+          ? gen.speed
+          : undefined,
+      volume: typeof gen.volume === "number" ? gen.volume : undefined,
+      container,
+      encoding: isOpenAi ? "pcm_s16le" : parseEncoding(fmt.encoding),
+      sampleRate: parseSampleRate(isOpenAi ? payload.sample_rate : fmt.sample_rate, 24000),
+    }) catch (err) => {
+      const mapped = mapFailureToHttp(err)
+      jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+      return undefined
+    }
+
+  if (result !== undefined) {
+    writeNodeResponse(
+      res,
+      200,
+      {
+        "Content-Type": result.mimeType,
+        "Cartesia-Version": version,
+        "X-Bluebox-Engine": result.engine,
+        "X-Bluebox-Voice-Id": result.voiceId,
+        "X-Bluebox-Latency-Ms": String(result.latencyMs),
+      },
+      result.audio,
+    )
+  }
+}
+
+effect function handleSttRoute(
+  client: VoiceClient,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  url: URL,
+  version: string,
+): void!! {
+  const sampleRate = parseStrictSampleRateQuery(url.searchParams.get("sample_rate"), 16000)
+  if (sampleRate === undefined) {
+    jsonReply(res, 400, version, { error: "Invalid sample_rate query parameter" })
+    return
+  }
+  const body = try readBodyOrReply(req, res, version)
+  if (body === undefined) return
+  const rawContentType = readHeader(req, "content-type") ?? ""
+  const contentType = rawContentType.toLowerCase()
+  let audioBytes = body
+  let model = url.searchParams.get("model") ?? undefined
+  let language = url.searchParams.get("language") ?? undefined
+  let responseFormat = "json"
+
+  if (contentType.includes("multipart/form-data")) {
+    const parts = parseMultipartFormData(body, rawContentType)
+    const filePart = parts.find((p) => p.name === "file" || p.name === "audio")
+    if (filePart === undefined) {
+      jsonReply(res, 400, version, { error: "Missing multipart audio 'file' field" })
+      return
+    }
+    audioBytes = filePart.data
+    const modelPart = parts.find((p) => p.name === "model")
+    const langPart = parts.find((p) => p.name === "language")
+    const fmtPart = parts.find((p) => p.name === "response_format")
+    if (modelPart) model = utf8Decode(modelPart.data).trim() || model
+    if (langPart) language = utf8Decode(langPart.data).trim() || language
+    if (fmtPart) responseFormat = utf8Decode(fmtPart.data).trim().toLowerCase() || responseFormat
+  }
+
+  const result =
+    client.transcribe({
+      audio: audioBytes,
+      mimeType: contentType || "application/octet-stream",
+      encoding: parseEncoding(url.searchParams.get("encoding")),
+      sampleRate,
+      model,
+      language,
+    }) catch (err) => {
+      const mapped = mapFailureToHttp(err)
+      jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+      return undefined
+    }
+  if (result === undefined) return
+  if (url.pathname === "/v1/audio/transcriptions") {
+    if (responseFormat === "text") {
+      writeNodeResponse(
+        res,
+        200,
+        { "Content-Type": "text/plain; charset=utf-8", "Cartesia-Version": version },
+        result.text,
+      )
+      return
+    }
+    jsonReply(res, 200, version, responseFormat === "verbose_json" ? result : { text: result.text })
+    return
+  }
+  jsonReply(res, 200, version, result)
+}
+
+function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): void {
+  let flushSeq = 0
+  session.onMessage((data, isBinary) => {
+    if (isBinary || typeof data !== "string") return
+    let payload: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(data) as unknown
+      if (!isRecord(parsed)) return
+      payload = parsed
+    } catch {
+      session.sendText(JSON.stringify({ type: "error", status_code: 400, done: true, error: "Invalid JSON frame" }))
+      return
+    }
+    const contextId = typeof payload.context_id === "string" && payload.context_id ? payload.context_id : "ctx-1"
+    if (payload.cancel === true) {
+      session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
+      return
+    }
+    const transcript = typeof payload.transcript === "string" ? payload.transcript : ""
+    const fmt = isRecord(payload.output_format) ? payload.output_format : {}
+    const gen = isRecord(payload.generation_config) ? payload.generation_config : {}
+    const flushId = payload.flush === true ? ++flushSeq : undefined
+    const isContinue = payload.continue === true
+    const wantTimestamps = payload.add_timestamps === true
+
+    void runPromise(
+      effect {
+        if (transcript.trim().length > 0) {
+          const res =
+            client.synthesize({
+              text: transcript,
+              voiceId: extractVoiceId(payload.voice),
+              modelId: typeof payload.model_id === "string" ? payload.model_id : undefined,
+              language: typeof payload.language === "string" ? payload.language : undefined,
+              speed: typeof gen.speed === "number" ? gen.speed : undefined,
+              volume: typeof gen.volume === "number" ? gen.volume : undefined,
+              container: parseContainer(fmt.container ?? "raw"),
+              encoding: parseEncoding(fmt.encoding),
+              sampleRate: parseSampleRate(fmt.sample_rate, 24000),
+              includeTimestamps: wantTimestamps,
+            }) catch (err) => {
+              const mapped = mapFailureToHttp(err)
+              session.sendText(
+                JSON.stringify({
+                  type: "error",
+                  context_id: contextId,
+                  status_code: mapped.statusCode,
+                  done: true,
+                  error: mapped.message,
+                }),
+              )
+              return undefined
+            }
+          if (res === undefined) return
+          for (let offset = 0; offset < res.audio.byteLength; offset += 8192) {
+            const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
+            session.sendText(
+              JSON.stringify({
+                type: "chunk",
+                context_id: contextId,
+                status_code: 206,
+                done: false,
+                data: base64Encode(slice),
+                step_time: offset === 0 ? res.latencyMs : 0,
+                ...(flushId !== undefined ? { flush_id: flushId } : {}),
+              }),
+            )
+          }
+          if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
+            session.sendText(
+              JSON.stringify({
+                type: "timestamps",
+                context_id: contextId,
+                status_code: 206,
+                done: false,
+                word_timestamps: {
+                  words: res.words.map((w) => w.word),
+                  start: res.words.map((w) => w.start),
+                  end: res.words.map((w) => w.end),
+                },
+              }),
+            )
+          }
+        }
+        if (flushId !== undefined) {
+          session.sendText(
+            JSON.stringify({ type: "flush_done", context_id: contextId, status_code: 200, done: false, flush_id: flushId }),
+          )
+        }
+        if (!isContinue) {
+          session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
+        }
+      },
+    )
+  })
+}
+
+function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, url: URL): void {
+  const requestId = "stt-local"
+  const sampleRate = parseStrictSampleRateQuery(url.searchParams.get("sample_rate"), 16000)
+  if (sampleRate === undefined) {
+    session.sendText(
+      JSON.stringify({
+        type: "error",
+        request_id: requestId,
+        status_code: 400,
+        error: "Invalid sample_rate query parameter",
+      }),
+    )
+    session.close(4400, "Invalid sample_rate")
+    return
+  }
+
+  const chunks: Uint8Array[] = []
+  let bufferedBytes = 0
+  let language = url.searchParams.get("language") ?? "en"
+  const encoding = parseEncoding(url.searchParams.get("encoding"))
+
+  session.onMessage((data, isBinary) => {
+    if (isBinary && data instanceof Uint8Array) {
+      if (bufferedBytes + data.byteLength > MAX_WS_STT_BUFFER_BYTES) {
+        chunks.length = 0
+        bufferedBytes = 0
+        session.sendText(
+          JSON.stringify({
+            type: "error",
+            request_id: requestId,
+            status_code: 413,
+            error: `STT audio buffer exceeded maximum size (${MAX_WS_STT_BUFFER_BYTES} bytes)`,
+          }),
+        )
+        session.close(1009, "STT buffer limit exceeded")
+        return
+      }
+      bufferedBytes += data.byteLength
+      chunks.push(data)
+      return
+    }
+    if (typeof data !== "string") return
+    let cmd = data.trim().toLowerCase()
+    if (cmd.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(data) as unknown
+        if (isRecord(parsed)) {
+          cmd = typeof parsed.type === "string" ? parsed.type.toLowerCase() : ""
+          if (cmd === "config" && Array.isArray(parsed.language_hints) && typeof parsed.language_hints[0] === "string") {
+            language = parsed.language_hints[0]
+            return
+          }
+        }
+      } catch {
+        return
+      }
+    }
+    if (cmd !== "finalize" && cmd !== "done" && cmd !== "close") return
+    const total = bufferedBytes
+    bufferedBytes = 0
+    const merged = new Uint8Array(total)
+    let pos = 0
+    for (const c of chunks.splice(0, chunks.length)) {
+      merged.set(c, pos)
+      pos += c.byteLength
+    }
+    const shouldClose = cmd === "done" || cmd === "close"
+    void runPromise(
+      effect {
+        if (merged.byteLength > 0) {
+          const res =
+            client.transcribe({ audio: merged, encoding, sampleRate, language }) catch (err) => {
+              session.sendText(
+                JSON.stringify({
+                  type: "error",
+                  request_id: requestId,
+                  status_code: err.statusCode ?? 500,
+                  error: scrubSecrets(err.reason).text,
+                }),
+              )
+              return undefined
+            }
+          if (res !== undefined) {
+            session.sendText(
+              JSON.stringify({
+                type: "transcript",
+                request_id: requestId,
+                is_final: true,
+                text: res.text,
+                duration: res.duration,
+                language: res.language,
+                words: res.words ?? [],
+              }),
+            )
+          }
+        }
+        if (shouldClose) {
+          session.sendText(JSON.stringify({ type: "done", request_id: requestId }))
+          session.close(1000)
+        }
+      },
+    )
+  })
+}
+
+export function createVoiceHttpHandler(options: VoiceHttpHandlerOptions): VoiceHttpHandler {
+  const defaultVersion = options.cartesiaVersion ?? CARTESIA_DEFAULT_VERSION
+  const upstreamHttpBase = (options.daemonBaseUrl ?? options.client.baseUrl).replace(/\/+$/, "")
+
+  effect function dispatchHttp(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+    version: string,
+  ): void!! {
+    const method = (req.method ?? "GET").toUpperCase()
+    const pathname = url.pathname
+
+    if (
+      !verifyRequestAuth(
+        options.apiKey,
+        readHeader(req, "x-api-key"),
+        readHeader(req, "authorization"),
+        url.searchParams.get("api_key") ?? undefined,
+      )
+    ) {
+      jsonReply(res, 401, version, { error: "Invalid or missing API key" })
+      return
+    }
+
+    if (method === "GET" && (pathname === "/voice/health" || pathname === "/v1/voice/health")) {
+      const result =
+        options.client.health() catch (err) => {
+          const mapped = mapFailureToHttp(err)
+          jsonReply(res, mapped.statusCode, version, { error: mapped.message })
+          return undefined
+        }
+      if (result !== undefined) jsonReply(res, 200, version, result)
+      return
+    }
+
+    if (try handleVoicesRoute(options.client, req, res, method, pathname, version)) {
+      return
+    }
+    if (method === "POST" && (pathname === "/tts/bytes" || pathname === "/v1/tts/bytes" || pathname === "/v1/audio/speech")) {
+      try handleTtsRoute(options.client, req, res, pathname, version)
+      return
+    }
+    if (
+      method === "POST" &&
+      (pathname === "/stt/transcribe" || pathname === "/v1/stt/transcribe" || pathname === "/v1/audio/transcriptions")
+    ) {
+      try handleSttRoute(options.client, req, res, url, version)
+      return
+    }
+
+    jsonReply(res, 405, version, { error: `Method ${method} not allowed on ${pathname}` })
+  }
+
+  const wsUpgrade = createWebSocketUpgradeHandler((session, req) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1")
+    const version = readHeader(req, "cartesia-version") ?? url.searchParams.get("cartesia_version") ?? defaultVersion
+    if (
+      !verifyRequestAuth(
+        options.apiKey,
+        readHeader(req, "x-api-key"),
+        readHeader(req, "authorization"),
+        url.searchParams.get("api_key") ?? undefined,
+      )
+    ) {
+      session.close(4401, "Unauthorized")
+      return
+    }
+
+    if (options.client.mode === "daemon") {
+      const wsBase = upstreamHttpBase.replace(/^http/i, "ws")
+      const upstreamHeaders: Record<string, string> = { "Cartesia-Version": version }
+      const authHeader = readHeader(req, "authorization")
+      const keyHeader = readHeader(req, "x-api-key")
+      if (authHeader) upstreamHeaders.Authorization = authHeader
+      if (keyHeader) upstreamHeaders["X-API-Key"] = keyHeader
+      proxyWebSocket(session, `${wsBase}${url.pathname}${url.search}`, upstreamHeaders)
+      return
+    }
+
+    if (url.pathname === "/tts/websocket" || url.pathname === "/v1/tts/websocket") {
+      attachInProcessTtsWs(options.client, session)
+    } else {
+      attachInProcessSttWs(options.client, session, url)
+    }
+  })
+
+  return {
+    async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      if (!isVoiceHttpPath(url.pathname)) return false
+      const version = readHeader(req, "cartesia-version") ?? defaultVersion
+      await runPromise(dispatchHttp(req, res, url, version))
+      return true
+    },
+    handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      if (!isVoiceWsPath(url.pathname)) return false
+      wsUpgrade(req, socket, head)
+      return true
+    },
+  }
+}

@@ -2,11 +2,14 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   BLUEBOX_VERSION,
+  CARTESIA_API_KEY_SECRET_ID,
   Call,
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
   Pairing,
   Policy,
+  REHEARSAL_DEFAULT_DESTINATION,
   Voice,
   base64Decode,
   base64Encode,
@@ -18,6 +21,7 @@ import {
   sha256Bytes,
   sha256Hex,
   slugify,
+  timingSafeEqualStrings,
   toErrorMessage,
   utf8Decode,
   utf8Encode,
@@ -62,6 +66,17 @@ describe('Core shared pure primitives (spec/core/index.md, "Story: Align audio l
     assert.strictEqual(slugify("abcdefghij", "item", 5), "abcde")
     assert.strictEqual(toErrorMessage(new Error("audio route busy")), "audio route busy")
     assert.strictEqual(toErrorMessage(42), "42")
+
+    assert.strictEqual(DEFAULT_VOICE_ID, "af_heart")
+    assert.strictEqual(REHEARSAL_DEFAULT_DESTINATION, "+15550100100")
+    assert.strictEqual(CARTESIA_API_KEY_SECRET_ID, "CARTESIA_API_KEY")
+    assert.strictEqual(normalizePhoneNumber(REHEARSAL_DEFAULT_DESTINATION), REHEARSAL_DEFAULT_DESTINATION)
+    assert.strictEqual(timingSafeEqualStrings("", ""), true)
+    assert.strictEqual(timingSafeEqualStrings("bbx_secret_token_1", "bbx_secret_token_1"), true)
+    assert.strictEqual(timingSafeEqualStrings("bbx_secret_token_1", "bbx_secret_token_2"), false)
+    assert.strictEqual(timingSafeEqualStrings("short", "longer-token"), false)
+    assert.strictEqual(timingSafeEqualStrings("voice · 🎙️", "voice · 🎙️"), true)
+    assert.strictEqual(timingSafeEqualStrings("voice · 🎙️", "voice · 🔇"), false)
   })
 
   it("normalizes and formats NANP and E.164 phone numbers strictly", () => {

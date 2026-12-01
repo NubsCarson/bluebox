@@ -1,6 +1,9 @@
 import type * as Voice from "../gen/voice.effect.vibe"
 
 export const BLUEBOX_VERSION = "0.1.0"
+export const DEFAULT_VOICE_ID = "af_heart"
+export const REHEARSAL_DEFAULT_DESTINATION = "+15550100100"
+export const CARTESIA_API_KEY_SECRET_ID = "CARTESIA_API_KEY"
 
 export interface LocalVoicePreset {
   readonly voiceId: string
@@ -395,6 +398,16 @@ export function sha256Hex(input: string | Uint8Array | readonly number[]): strin
     hex += (digest[i] ?? 0).toString(16).padStart(2, "0")
   }
   return hex
+}
+
+export function timingSafeEqualStrings(a: string, b: string): boolean {
+  const digestA = sha256Bytes(a)
+  const digestB = sha256Bytes(b)
+  let diff = a.length ^ b.length
+  for (let i = 0; i < 32; i++) {
+    diff |= (digestA[i] ?? 0) ^ (digestB[i] ?? 0)
+  }
+  return diff === 0
 }
 
 export function normalizePhoneNumber(input: string): string | undefined {

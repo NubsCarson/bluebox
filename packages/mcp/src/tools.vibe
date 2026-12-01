@@ -1,0 +1,242 @@
+import type { Tool } from "@modelcontextprotocol/sdk/types.js"
+import { compileStrictSchema, type ValidationOutcome } from "./platform.ts"
+
+export schema McpToolName =
+  | "voice_list"
+  | "voice_speak"
+  | "voice_transcribe"
+  | "voice_clone"
+  | "call_rehearse"
+  | "call_prepare"
+  | "call_dial"
+  | "call_status"
+  | "call_hangup"
+  | "call_relay_poll"
+  | "call_relay_reply"
+  | "policy_status"
+  | "allowlist_list"
+
+export interface McpToolDefinition {
+  readonly name: McpToolName
+  readonly description: string
+  readonly inputSchema: Record<string, unknown>
+}
+
+const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "CartesiaCloud"] as const
+const VOICE_ACCESS_ENUM = ["VoicePublic", "VoicePrivate"] as const
+const VOICE_FORMAT_ENUM = ["wav", "raw", "mp3"] as const
+
+export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+  {
+    name: "voice_list",
+    description: "List active local and cloned voices plus warm voice daemon readiness and engine telemetry.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        includeInactive: { type: "boolean" },
+        language: { type: "string", minLength: 1, maxLength: 32 },
+      },
+    },
+  },
+  {
+    name: "voice_speak",
+    description: "Synthesize speech audio using the local Bluebox voice daemon (Paradee-8M, Kokoro-82M, or Cartesia-compatible backend).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["text"],
+      properties: {
+        text: { type: "string", minLength: 1, maxLength: 4000 },
+        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        modelId: { type: "string", minLength: 1, maxLength: 64 },
+        format: { type: "string", enum: [...VOICE_FORMAT_ENUM] },
+        sampleRate: { type: "integer", enum: [8000, 16000, 22050, 24000, 44100, 48000] },
+        speed: { type: "number", minimum: 0.5, maximum: 2.0 },
+      },
+    },
+  },
+  {
+    name: "voice_transcribe",
+    description: "Transcribe base64-encoded WAV or PCM audio using local Bluebox STT (Phonon-2 MLX, Faster-Whisper, or FluidAudio).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["audioBase64"],
+      properties: {
+        audioBase64: { type: "string", minLength: 4, maxLength: 16000000 },
+        mimeType: { type: "string", minLength: 1, maxLength: 64 },
+        language: { type: "string", minLength: 1, maxLength: 32 },
+        model: { type: "string", minLength: 1, maxLength: 64 },
+      },
+    },
+  },
+  {
+    name: "voice_clone",
+    description: "Register and persist a cloned voice clip under strict recorded speaker consent enforcement.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "audioBase64", "speakerConsent"],
+      properties: {
+        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        name: { type: "string", minLength: 1, maxLength: 120 },
+        description: { type: "string", maxLength: 500 },
+        language: { type: "string", minLength: 1, maxLength: 32 },
+        access: { type: "string", enum: [...VOICE_ACCESS_ENUM] },
+        audioBase64: { type: "string", minLength: 4, maxLength: 16000000 },
+        speakerConsent: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "call_rehearse",
+    description: "Run a zero-dialing local rehearsal call through the Call state machine, voice engine, and call brain.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["destination", "objective"],
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+        idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
+        destination: { type: "string", minLength: 1, maxLength: 64 },
+        objective: { type: "string", minLength: 1, maxLength: 2000 },
+        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        callerTurns: {
+          type: "array",
+          maxItems: 16,
+          items: { type: "string", minLength: 1, maxLength: 1000 },
+        },
+        maxTurns: { type: "integer", minimum: 1, maximum: 16 },
+      },
+    },
+  },
+  {
+    name: "call_prepare",
+    description: "Create an idempotent, consent-gated CallPrepared draft without placing a live call.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["destination", "objective"],
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+        idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
+        destination: { type: "string", minLength: 1, maxLength: 64 },
+        objective: { type: "string", minLength: 1, maxLength: 2000 },
+        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        mode: { type: "string", enum: [...CALL_MODE_ENUM] },
+        recordRequested: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "call_dial",
+    description: "Evaluate Policy posture, kill switch, allowlist, and human confirmation before arming and dialing a prepared call.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["callId"],
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+      },
+    },
+  },
+  {
+    name: "call_status",
+    description: "Inspect active and historical calls, transcript turns, recording consent state, and exclusive CoreAudio route lease ownership.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+      },
+    },
+  },
+  {
+    name: "call_hangup",
+    description: "End or emergency-kill an active call, release the CoreAudio route lease after hangup confirmation, and clear unconsented recordings.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["callId"],
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+        kill: { type: "boolean" },
+        hangupConfirmed: { type: "boolean" },
+        reason: { type: "string", maxLength: 300 },
+      },
+    },
+  },
+  {
+    name: "call_relay_poll",
+    description: "Poll the next waiting caller utterance on the live Agent Chat-Relay queue.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+        timeoutMs: { type: "integer", minimum: 0, maximum: 30000 },
+      },
+    },
+  },
+  {
+    name: "call_relay_reply",
+    description: "Send a secret-scrubbed spoken reply back to a live call waiting on the Agent Chat-Relay.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["callId", "text"],
+      properties: {
+        callId: { type: "string", minLength: 1, maxLength: 128 },
+        turnId: { type: "string", minLength: 1, maxLength: 128 },
+        text: { type: "string", minLength: 1, maxLength: 1000 },
+        endCall: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "policy_status",
+    description: "Read active Bluebox safety posture, kill switch state, disclosure requirement, configured secret IDs, and recent dial audit records without exposing secrets.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        auditLimit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+    },
+  },
+  {
+    name: "allowlist_list",
+    description: "List normalized E.164 phone numbers currently permitted on the Bluebox outbound dial allowlist.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+  },
+]
+
+export const MCP_SDK_TOOLS: readonly Tool[] = MCP_TOOL_DEFINITIONS.map((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: tool.inputSchema as Tool["inputSchema"],
+}))
+
+const COMPILED_TOOL_VALIDATORS = new Map<McpToolName, (input: unknown) => ValidationOutcome>(
+  MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, compileStrictSchema(tool.inputSchema)]),
+)
+
+export function isMcpToolName(name: string): name is McpToolName {
+  return COMPILED_TOOL_VALIDATORS.has(name as McpToolName)
+}
+
+export effect function validateToolArguments(
+  name: McpToolName,
+  args: unknown,
+): ValidationOutcome!! {
+  const compiled = COMPILED_TOOL_VALIDATORS.get(name)
+  if (!compiled) {
+    return { ok: false, errors: [`Unknown tool: ${name}`] }
+  }
+  return Effect.try(() => compiled(args)) catch () => ({ ok: false, errors: ["Validation runtime error"] })
+}

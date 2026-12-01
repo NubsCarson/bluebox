@@ -1,0 +1,182 @@
+import { BLUEBOX_VERSION, Call, Pairing, Policy, Voice } from "@bluebox/core"
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import {
+  connectStdioServer,
+  createInMemoryMcpPair,
+  createMcpSdkServer,
+  handleStreamableHttpMcp,
+  jsonResponse,
+  readUtf8IfExists,
+  startNodeHttpServer,
+  tryParseJsonValue,
+  type HttpResponseSpec,
+  type HttpUpgradeHandler,
+  type InMemoryMcpPair,
+  type RawHttpRequest,
+  type RawPreBodyHandler,
+  type RunningHttpServer,
+} from "./platform.ts"
+import {
+  captureBlueboxMcpLayer,
+  executeMcpToolAsCallResult,
+  type BlueboxMcpCoreServices,
+  type McpCallContext,
+} from "./backend.vibe"
+import {
+  authenticateBearerHeader,
+  handleOAuthRequest,
+  OAuthServerStore,
+} from "./oauth.vibe"
+import { MCP_SDK_TOOLS } from "./tools.vibe"
+
+export type BlueboxMcpServices = BlueboxMcpCoreServices | OAuthServerStore
+
+export interface HttpMcpServerOptions {
+  readonly host?: string
+  readonly port?: number
+  readonly issuer?: string
+  readonly skillFilePath?: string
+  readonly rawHandler?: RawPreBodyHandler
+  readonly upgradeHandler?: HttpUpgradeHandler
+  readonly extraHandler?: (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined>
+}
+
+export effect function buildScopedSdkServer(ctx: McpCallContext) {
+  const layer = try captureBlueboxMcpLayer()
+  return try Effect.try(() =>
+    createMcpSdkServer("bluebox", BLUEBOX_VERSION, {
+      listTools: async () => MCP_SDK_TOOLS,
+      callTool: async (name: string, args: unknown): Promise<CallToolResult> =>
+        runPromise(Effect.provide(executeMcpToolAsCallResult(ctx, name, args), layer)),
+    }),
+  )
+}
+
+export effect function startStdioMcpServer(ctx: McpCallContext) {
+  const server = try buildScopedSdkServer(ctx)
+  return try tryPromise(() => connectStdioServer(server))
+}
+
+export effect function connectInMemoryMcpClient(
+  ctx: McpCallContext,
+  clientName = "bluebox-client",
+): InMemoryMcpPair!unknown!BlueboxMcpCoreServices {
+  const server = try buildScopedSdkServer(ctx)
+  return try tryPromise(() => createInMemoryMcpPair(server, clientName))
+}
+
+export effect function startHttpMcpServer(
+  options?: HttpMcpServerOptions,
+): RunningHttpServer!unknown!BlueboxMcpServices {
+  const mcpLayer = try captureBlueboxMcpLayer()
+  const oauthStore = try OAuthServerStore
+  const runtimeLayer = Layer.mergeAll(mcpLayer, Layer.succeed(OAuthServerStore, oauthStore))
+
+  const host = options?.host ?? "127.0.0.1"
+  const port = options?.port ?? 0
+  let resolvedIssuer = options?.issuer ?? ""
+
+  const running = try tryPromise(() =>
+    startNodeHttpServer(
+      host,
+      port,
+      async (request: RawHttpRequest): Promise<HttpResponseSpec> => {
+        const activeIssuer =
+          resolvedIssuer !== "" ? resolvedIssuer : `http://${request.headers.host ?? `${host}:${String(port)}`}`
+
+        if (request.pathname === "/health" && request.method === "GET") {
+          const [voiceState, policyState, callState, pairingState] = await runPromise(
+            Effect.provide(
+              effect {
+                const v = try (try Voice.Machine).get()
+                const p = try (try Policy.Machine).get()
+                const c = try (try Call.Machine).get()
+                const pa = try (try Pairing.Machine).get()
+                return [v, p, c, pa] as const
+              },
+              runtimeLayer,
+            ),
+          )
+          return jsonResponse(200, {
+            ok: true,
+            service: "bluebox",
+            version: BLUEBOX_VERSION,
+            daemonStatus: voiceState.daemonStatus,
+            posture: policyState.posture,
+            killSwitch: policyState.killSwitch,
+            activeVoices: voiceState.voices.filter((v) => v.active).length,
+            activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+            audioLeaseOwner: callState.audioLeaseOwner,
+            activePairingTokens: pairingState.tokens.filter((t) => t.status === "TokenActive").length,
+          })
+        }
+
+        if (
+          (request.pathname === "/SKILL.md" || request.pathname === "/.well-known/agent-skills/bluebox/SKILL.md") &&
+          request.method === "GET"
+        ) {
+          const content = options?.skillFilePath ? readUtf8IfExists(options.skillFilePath) : undefined
+          if (content !== undefined) {
+            return {
+              status: 200,
+              headers: { "content-type": "text/markdown; charset=utf-8" },
+              body: content,
+            }
+          }
+          return jsonResponse(404, { error: "not_found", message: "SKILL.md not configured" })
+        }
+
+        const oauthResp = await runPromise(Effect.provide(handleOAuthRequest(activeIssuer, request), runtimeLayer))
+        if (oauthResp !== undefined) {
+          return oauthResp
+        }
+
+        if (request.pathname === "/mcp") {
+          const callCtx = await runPromise(
+            Effect.provide(authenticateBearerHeader(request.headers.authorization), runtimeLayer),
+          )
+          if (!callCtx) {
+            return jsonResponse(
+              401,
+              { error: "unauthorized", message: "Valid OAuth 2.1 Bearer token required for /mcp" },
+              {
+                "www-authenticate": `Bearer realm="bluebox", resource_metadata="${activeIssuer.replace(/\/$/, "")}/.well-known/oauth-protected-resource"`,
+              },
+            )
+          }
+          if (request.method !== "POST") {
+            return jsonResponse(405, { error: "method_not_allowed" }, { allow: "POST" })
+          }
+          let parsedBody: unknown = undefined
+          if (request.rawBody.trim().length > 0) {
+            const parsed = tryParseJsonValue(request.rawBody)
+            if (!parsed.ok) {
+              return jsonResponse(400, { error: "invalid_json" })
+            }
+            parsedBody = parsed.value
+          }
+          const sdkServer = await runPromise(Effect.provide(buildScopedSdkServer(callCtx), runtimeLayer))
+          await handleStreamableHttpMcp(sdkServer, request.incoming, request.response, parsedBody)
+          return { status: 200, handled: true }
+        }
+
+        if (options?.extraHandler) {
+          const extra = await options.extraHandler(request)
+          if (extra !== undefined) {
+            return extra
+          }
+        }
+
+        return jsonResponse(404, { error: "not_found", pathname: request.pathname })
+      },
+      options?.rawHandler,
+      options?.upgradeHandler,
+    ),
+  )
+
+  if (resolvedIssuer === "") {
+    resolvedIssuer = running.url
+  }
+
+  return running
+}

@@ -1,0 +1,508 @@
+import {
+  Call,
+  CoreSpec,
+  DEFAULT_LOCAL_VOICES,
+  DEFAULT_VOICE_ID,
+  REHEARSAL_DEFAULT_DESTINATION,
+  formatPhoneDisplay,
+  normalizePhoneNumber,
+} from "@bluebox/core";
+import { Button, Card, CardTitle, Checkbox, Input, Label, Textarea, cn, focusRing } from "@repo/ui";
+import { useState, type FormEvent } from "react";
+import type { ConsoleSnapshot } from "../runtime.vibe";
+import type { ConsoleActions } from "../useConsole.ts";
+
+const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: string }[] = [
+  { mode: "Rehearsal", label: "Rehearsal" },
+  { mode: "MacContinuity", label: "Mac Continuity" },
+  { mode: "CartesiaCloud", label: "Cartesia Cloud" },
+];
+
+function callStatusTone(status: Call.CallStatus): string {
+  switch (status) {
+    case "CallLive":
+      return "bg-ok";
+    case "CallArming":
+    case "CallArmed":
+      return "bg-warn";
+    case "CallKilled":
+    case "CallFailed":
+      return "bg-destructive";
+    case "CallCompleted":
+      return "bg-primary";
+    case "CallPrepared":
+    case "CallEnded":
+      return "bg-muted-foreground";
+  }
+}
+
+function callStatusLabel(status: Call.CallStatus): string {
+  switch (status) {
+    case "CallPrepared":
+      return "Prepared";
+    case "CallArming":
+      return "Arming";
+    case "CallArmed":
+      return "Armed";
+    case "CallLive":
+      return "Live";
+    case "CallCompleted":
+      return "Completed";
+    case "CallEnded":
+      return "Ended";
+    case "CallFailed":
+      return "Failed";
+    case "CallKilled":
+      return "Killed";
+  }
+}
+
+function CallSessionItem({
+  call,
+  snapshot,
+  isSelected,
+  onSelect,
+  actions,
+}: {
+  readonly call: Call.CallSession;
+  readonly snapshot: ConsoleSnapshot;
+  readonly isSelected: boolean;
+  readonly onSelect: (callId: string) => void;
+  readonly actions: ConsoleActions;
+}) {
+  const policyPermitsLive = CoreSpec.liveDialAllowedByPolicy(
+    snapshot.policy.posture,
+    snapshot.policy.killSwitch,
+    snapshot.policy.allowlist,
+    call.destination,
+    true,
+    call.mode,
+  );
+  const canDialNow =
+    call.status === "CallPrepared" && policyPermitsLive && Call.canArmCall(snapshot.call, call.callId);
+  const canGrantConsent = Call.canGrantRecordingConsent(snapshot.call, call.callId);
+  const canDenyConsent = Call.canDenyRecordingConsent(snapshot.call, call.callId);
+  const canSaveRecording = Call.canPersistRecording(snapshot.call, call.callId);
+  const canComplete = Call.canCompleteCall(snapshot.call, call.callId, true);
+  const canKill = Call.canKillCall(snapshot.call, call.callId, true);
+
+  const blockReason =
+    call.status === "CallPrepared" && !policyPermitsLive
+      ? snapshot.policy.killSwitch
+        ? "Kill switch engaged"
+        : snapshot.policy.posture === "LocalSafe"
+          ? "Switch posture off LocalSafe"
+          : "Add number to allowlist"
+      : call.status === "CallPrepared" && !Call.canArmCall(snapshot.call, call.callId)
+        ? "CoreAudio lease busy"
+        : null;
+
+  return (
+    <li
+      className={cn(
+        "flex flex-col gap-2.5 rounded-lg border p-3.5 transition-colors",
+        isSelected ? "border-primary bg-accent/40" : "border-border bg-background",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onSelect(call.callId)}
+          className={cn("flex cursor-pointer flex-wrap items-center gap-2 rounded-sm text-left", focusRing)}
+        >
+          <span aria-hidden="true" className={cn("size-2 rounded-full", callStatusTone(call.status))} />
+          <span className="font-mono text-xs font-semibold text-foreground">{call.callId}</span>
+          <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 font-mono text-xs text-secondary-foreground">
+            {call.mode}
+          </span>
+          <span className="font-mono text-xs text-foreground">{formatPhoneDisplay(call.destination)}</span>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+          {call.audioRouteLeased ? (
+            <span className="rounded-sm border border-warn bg-warn/15 px-1.5 py-0.5 text-warn">
+              Audio Lease
+            </span>
+          ) : null}
+          <span className="text-muted-foreground">{callStatusLabel(call.status)}</span>
+          <span className="text-muted-foreground">{call.turnCount} turns</span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {call.status === "CallPrepared" ? (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canDialNow}
+              onClick={() => {
+                onSelect(call.callId);
+                actions.approveAndDial(call.callId);
+              }}
+            >
+              {call.mode === "Rehearsal" ? "Start Rehearsal" : "Approve & Dial"}
+            </Button>
+          ) : null}
+
+          {canGrantConsent ? (
+            <Button size="sm" variant="outline" onClick={() => actions.grantRecordingConsent(call.callId)}>
+              Grant Recording
+            </Button>
+          ) : null}
+
+          {canDenyConsent ? (
+            <Button size="sm" variant="ghost" onClick={() => actions.denyRecordingConsent(call.callId)}>
+              Deny Recording
+            </Button>
+          ) : null}
+
+          {canSaveRecording ? (
+            <Button size="sm" variant="secondary" onClick={() => actions.persistRecording(call.callId)}>
+              Save Recording
+            </Button>
+          ) : null}
+
+          {canComplete ? (
+            <Button size="sm" variant="outline" onClick={() => actions.completeCall(call.callId)}>
+              Complete
+            </Button>
+          ) : null}
+
+          {canKill ? (
+            <Button size="sm" variant="destructive" onClick={() => actions.killCall(call.callId)}>
+              Hang Up / Kill
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+          {blockReason ? <span className="text-warn">{blockReason}</span> : null}
+          {call.recordRequested ? (
+            <span>Rec: {call.recordingSaved ? "Saved" : call.recordingConsent.replace("Consent", "")}</span>
+          ) : null}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function ChatRelayCard({
+  activeCall,
+  snapshot,
+  actions,
+}: {
+  readonly activeCall: Call.CallSession | undefined;
+  readonly snapshot: ConsoleSnapshot;
+  readonly actions: ConsoleActions;
+}) {
+  const [relayDraft, setRelayDraft] = useState("");
+  const [callerDraft, setCallerDraft] = useState("");
+
+  const activeTranscript = activeCall ? (snapshot.metadata.transcripts[activeCall.callId] ?? []) : [];
+  const activeAwaitingReply =
+    activeCall !== undefined &&
+    activeCall.status === "CallLive" &&
+    snapshot.metadata.awaitingReplyCallIds.includes(activeCall.callId);
+
+  const handleSendReply = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!activeCall || relayDraft.trim() === "") return;
+    actions.sendRelayReply(activeCall.callId, relayDraft);
+    setRelayDraft("");
+  };
+
+  const handleSimulateCaller = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!activeCall || callerDraft.trim() === "") return;
+    actions.simulateCallerTurn(activeCall.callId, callerDraft);
+    setCallerDraft("");
+  };
+
+  return (
+    <Card className="flex flex-col justify-between gap-4 p-5 lg:col-span-5">
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle>Agent Chat-Relay</CardTitle>
+          {activeCall ? (
+            <span
+              className={cn(
+                "rounded-md border px-2 py-0.5 font-mono text-xs",
+                activeAwaitingReply
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-border bg-secondary text-secondary-foreground",
+              )}
+            >
+              {activeAwaitingReply ? "Waiting on Agent Turn" : activeCall.callId}
+            </span>
+          ) : (
+            <span className="font-mono text-xs text-muted-foreground">Standby</span>
+          )}
+        </div>
+
+        {!activeCall ? (
+          <div className="rounded-lg border border-dashed border-border bg-background px-4 py-8 text-center text-xs text-muted-foreground">
+            Select or start a live call session to view real-time caller turns and send spoken agent replies.
+          </div>
+        ) : (
+          <div className="flex max-h-72 flex-col gap-2 overflow-y-auto rounded-lg border border-border bg-background p-3">
+            {activeTranscript.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Session {activeCall.callId} ({callStatusLabel(activeCall.status)}) has no transcript turns yet.
+              </p>
+            ) : (
+              activeTranscript.map((turn) => (
+                <div
+                  key={turn.turnId}
+                  className={cn(
+                    "flex flex-col gap-0.5 rounded-md border px-3 py-2 text-xs",
+                    turn.speaker === "TurnAgent"
+                      ? "border-primary/40 bg-accent/50"
+                      : turn.speaker === "TurnCaller"
+                        ? "border-border bg-card"
+                        : "border-border bg-muted/60",
+                  )}
+                >
+                  <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
+                    <span>
+                      {turn.speaker === "TurnAgent"
+                        ? "AGENT"
+                        : turn.speaker === "TurnCaller"
+                          ? "CALLER"
+                          : "SYSTEM"}
+                    </span>
+                    <span>{turn.timestamp}</span>
+                  </div>
+                  <p className="text-foreground">{turn.text}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {activeCall && activeCall.status === "CallLive" ? (
+        <div className="flex flex-col gap-3 border-t border-border pt-3">
+          <form onSubmit={handleSendReply} className="flex flex-col gap-2">
+            <Label htmlFor="bluebox-relay-reply" className="text-xs text-muted-foreground">
+              Speak Agent Reply
+            </Label>
+            <Textarea
+              id="bluebox-relay-reply"
+              aria-label="Agent relay reply"
+              placeholder="Type what Bluebox should speak to the caller…"
+              value={relayDraft}
+              onChange={(event) => setRelayDraft(event.target.value)}
+              rows={2}
+            />
+            <Button type="submit" size="sm" disabled={relayDraft.trim() === ""}>
+              Send Agent Reply
+            </Button>
+          </form>
+
+          {activeCall.mode === "Rehearsal" ? (
+            <form onSubmit={handleSimulateCaller} className="flex items-center gap-2">
+              <Input
+                aria-label="Simulate caller utterance"
+                placeholder="Simulate caller utterance…"
+                value={callerDraft}
+                onChange={(event) => setCallerDraft(event.target.value)}
+                className="text-xs"
+              />
+              <Button type="submit" size="sm" variant="secondary" disabled={callerDraft.trim() === ""}>
+                Caller Says
+              </Button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+export function CallStagePanel({
+  snapshot,
+  actions,
+}: {
+  readonly snapshot: ConsoleSnapshot;
+  readonly actions: ConsoleActions;
+}) {
+  const activeVoices = snapshot.voice.voices.filter((v) => v.active);
+  const voiceChoices = activeVoices.length > 0 ? activeVoices : DEFAULT_LOCAL_VOICES;
+  const [destinationInput, setDestinationInput] = useState("");
+  const [selectedVoiceId, setSelectedVoiceId] = useState(voiceChoices[0]?.voiceId ?? DEFAULT_VOICE_ID);
+  const [selectedMode, setSelectedMode] = useState<Call.CallMode>("Rehearsal");
+  const [recordRequested, setRecordRequested] = useState(false);
+  const [selectedCallId, setSelectedCallId] = useState("");
+
+  const orderedCalls = snapshot.call.calls.slice().reverse();
+  const activeCall =
+    orderedCalls.find((c) => c.callId === selectedCallId) ??
+    orderedCalls.find((c) => c.status === "CallLive") ??
+    orderedCalls[0];
+
+  const normalizedDestination =
+    destinationInput.trim() === "" && selectedMode === "Rehearsal"
+      ? REHEARSAL_DEFAULT_DESTINATION
+      : normalizePhoneNumber(destinationInput);
+
+  const handlePrepare = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (normalizedDestination === undefined) return;
+    actions.prepareCall({
+      destination: normalizedDestination,
+      voiceId: selectedVoiceId,
+      mode: selectedMode,
+      recordRequested,
+    });
+  };
+
+  const handleQuickRehearsal = () => {
+    actions.prepareCall({
+      destination: normalizedDestination ?? REHEARSAL_DEFAULT_DESTINATION,
+      voiceId: selectedVoiceId,
+      mode: "Rehearsal",
+      recordRequested,
+    });
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="flex flex-col gap-4 lg:col-span-7">
+        <Card className="gap-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Prepare Session</CardTitle>
+            <span
+              aria-label="CoreAudio lease owner"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs",
+                snapshot.call.audioLeaseOwner !== ""
+                  ? "border-warn bg-warn/15 text-warn"
+                  : "border-border bg-secondary text-secondary-foreground",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 rounded-full",
+                  snapshot.call.audioLeaseOwner !== "" ? "bg-warn" : "bg-ok",
+                )}
+              />
+              CoreAudio Lease: {snapshot.call.audioLeaseOwner !== "" ? snapshot.call.audioLeaseOwner : "Free"}
+            </span>
+          </div>
+
+          <form onSubmit={handlePrepare} className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="bluebox-call-dest" className="text-xs text-muted-foreground">
+                  Destination
+                </Label>
+                <Input
+                  id="bluebox-call-dest"
+                  aria-label="Call destination"
+                  placeholder="+1 (555) 010-0199"
+                  value={destinationInput}
+                  invalid={destinationInput.trim() !== "" && normalizedDestination === undefined}
+                  onChange={(event) => setDestinationInput(event.target.value)}
+                  className="font-mono text-xs"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="bluebox-call-voice" className="text-xs text-muted-foreground">
+                  Voice
+                </Label>
+                <select
+                  id="bluebox-call-voice"
+                  aria-label="Call voice"
+                  value={selectedVoiceId}
+                  onChange={(event) => setSelectedVoiceId(event.target.value)}
+                  className={cn(
+                    "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
+                    focusRing,
+                  )}
+                >
+                  {voiceChoices.map((voice) => (
+                    <option key={voice.voiceId} value={voice.voiceId}>
+                      {voice.name} ({voice.voiceId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="radiogroup" aria-label="Call mode" className="flex flex-wrap items-center gap-1.5">
+                {CALL_MODES.map((item) => (
+                  <button
+                    key={item.mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedMode === item.mode}
+                    onClick={() => setSelectedMode(item.mode)}
+                    className={cn(
+                      "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs transition-colors",
+                      focusRing,
+                      selectedMode === item.mode
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-secondary text-secondary-foreground hover:bg-accent",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <Label htmlFor="bluebox-record-requested" className="cursor-pointer text-xs">
+                <Checkbox
+                  id="bluebox-record-requested"
+                  checked={recordRequested}
+                  onCheckedChange={(checked) => setRecordRequested(checked === true)}
+                />
+                <span>Request recording consent</span>
+              </Label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="primary" size="sm" onClick={handleQuickRehearsal}>
+                Prepare Rehearsal
+              </Button>
+              <Button type="submit" variant="outline" size="sm" disabled={normalizedDestination === undefined}>
+                Prepare {selectedMode}
+              </Button>
+            </div>
+          </form>
+        </Card>
+
+        <Card className="gap-3 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle>Call Sessions</CardTitle>
+            <span className="font-mono text-xs text-muted-foreground">{orderedCalls.length} total</span>
+          </div>
+
+          {orderedCalls.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border bg-background px-4 py-6 text-center text-xs text-muted-foreground">
+              No calls prepared yet. Use Prepare Rehearsal to test locally without touching the phone line.
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-2.5">
+              {orderedCalls.map((call) => (
+                <CallSessionItem
+                  key={call.callId}
+                  call={call}
+                  snapshot={snapshot}
+                  isSelected={activeCall?.callId === call.callId}
+                  onSelect={setSelectedCallId}
+                  actions={actions}
+                />
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <ChatRelayCard activeCall={activeCall} snapshot={snapshot} actions={actions} />
+    </div>
+  );
+}

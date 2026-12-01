@@ -7,3 +7,66 @@ body {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
+
+[data-bbx="stage"] {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--background);
+}
+
+[data-bbx="grid"] {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(color-mix(in oklch, var(--foreground) 7%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: linear-gradient(180deg, var(--foreground) 0%, transparent 65%);
+}
+
+[data-bbx="press"] {
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard);
+}
+
+[data-bbx="press"]:active {
+  transform: translateY(1px);
+}
+
+[data-bbx="agent"] {
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
+}
+
+[data-bbx="agent"]:hover {
+  border-color: var(--primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-bbx="agent"]:hover {
+    transform: translateY(-1px);
+  }
+
+  [data-bbx="agent"]:active {
+    transform: translateY(0);
+  }
+}
+
+@keyframes bbx-copy-hold {
+  from {
+    opacity: 0.99;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+[data-bbx="copy-timer"] {
+  animation: bbx-copy-hold 1.8s linear 1 forwards;
+}
