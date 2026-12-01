@@ -357,7 +357,12 @@ effect function dispatchRelayHttp(
     }
     const payload = typeof req.body === "object" && req.body !== null ? (req.body as Record<string, unknown>) : {}
     const callId = typeof payload["callId"] === "string" ? payload["callId"] : ""
-    const heard = typeof payload["heard"] === "string" ? payload["heard"] : ""
+    const heard =
+      typeof payload["heard"] === "string"
+        ? payload["heard"]
+        : typeof payload["transcript"] === "string"
+          ? payload["transcript"]
+          : ""
     const objective = typeof payload["objective"] === "string" ? payload["objective"] : undefined
     const maxChars = typeof payload["maxChars"] === "number" ? payload["maxChars"] : undefined
     const timeoutMs = typeof payload["timeoutMs"] === "number" ? payload["timeoutMs"] : undefined

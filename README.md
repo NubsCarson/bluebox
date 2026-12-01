@@ -2,12 +2,13 @@
 
 # bluebox
 
-**Local-first Voice OS & Agent Phone.**
+**100% agent-agnostic, local-first Voice OS & Agent Phone.**
 
-Drop-in Cartesia-compatible local speech synthesis & transcription, macOS Phone Continuity calling, ElizaOS v4 plugin, and OAuth 2.1 MCP — where **agents connect in one click and you hold the safety airgap.**
+Drop-in Cartesia-compatible local speech synthesis & transcription, consented local `Pocket-TTS` voice cloning, read-only macOS Contacts lookup, macOS Phone Continuity calling, ElizaOS v4 plugin, and OAuth 2.1 MCP — **works with every AI agent, never locked to any single runtime, while you hold the safety airgap.**
 
 <p>
   <a href="spec/lock.json"><img src="https://img.shields.io/badge/Dafny_Proofs-186%2F186_Proved-15803d?style=for-the-badge" alt="186/186 Dafny Proved" /></a>
+  <a href="docs/BENCHMARKS.md"><img src="https://img.shields.io/badge/Speed-33--96ms_TTS_%C2%B7_31--47ms_STT-0f766e?style=for-the-badge" alt="Verified Local Speed Benchmarks" /></a>
   <a href="https://vibestack.fun"><img src="https://img.shields.io/badge/Built_on-Vibestack-18181b?style=for-the-badge" alt="Built on Vibestack" /></a>
   <a href="https://vibelang.sh"><img src="https://img.shields.io/badge/Written_in-VibeLang-18181b?style=for-the-badge" alt="Written in VibeLang" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Runtime-Node_26-18181b?style=for-the-badge" alt="Node 26" /></a>
@@ -20,17 +21,17 @@ Drop-in Cartesia-compatible local speech synthesis & transcription, macOS Phone 
 
 ## Plain-English Mental Model
 
-Bluebox gives every AI agent on your machine or phone a **fast, zero-cold-start local voice** and a **consent-gated personal phone line** without shipping your audio or credentials to a third-party cloud:
+Bluebox gives **any AI agent** on your machine or phone a **fast, zero-cold-start local voice** and a **consent-gated personal phone line** without shipping your audio or credentials to a third-party cloud:
 
-1. **Warm Local Voice OS (`127.0.0.1:4290` / `4291`):** Keeps lightweight ONNX & Apple Silicon MLX speech engines warm in memory (`Paradee-8M-v1.3` ~8.5 MB at **25–75 ms** warm / 59x–98x real-time, `Kokoro-82M` at **512 ms** warm, `Phonon-2` MLX STT at **26–33 ms** warm / ~142x real-time, `Faster-Whisper`, optional `FluidAudio` CoreML & `Qwen3-TTS` cloning) behind a **drop-in Cartesia-compatible & OpenAI-compatible HTTP/WebSocket API**.
-2. **Consent-Gated Agent Phone:** Agents can rehearse calls locally under `LocalSafe`, draft calls (`call_prepare`), and drive live turns via the **Agent Chat-Relay** or **ElizaOS v4** — while **you** hold the airgap (`LocalSafe` / `Supervised` / `LiveAutonomous` posture dial, E.164 allowlist, instant Kill Switch, exclusive CoreAudio route lease, and explicit recording consent).
-3. **One-Click Agent Ecosystem:** Connect Antigravity, Codex, Claude Code, ChatGPT, Claude, Cursor, OpenClaw, Hermes, Nub Stack, or ElizaOS v4 via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
+1. **100% Agent-Agnostic — Works Everywhere, Never Locked to Codex:** Works natively with **Antigravity, Claude Code, Codex, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Nub Stack**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
+2. **Warm Local Voice OS (`127.0.0.1:4290` / `4291`):** Keeps lightweight ONNX, Apple Silicon MLX, and CoreML speech engines warm in memory — **`Paradee-8M`** (**33–96 ms** / **54x–94x RT**), **`Kokoro-82M`** (**709–944 ms** / **5.0x–6.5x RT**), consented local zero-shot **`Pocket-TTS`** voice cloning (**413 ms** / **10.5x RT**), **`Phonon-2 MLX`** STT (**31–47 ms** / **112x–139x RT**), **`Faster-Whisper`** (**319 ms** / **16.6x RT**), and **`FluidAudio Parakeet-v3`** CoreML (**276 ms** / **19.2x RT**) — behind a **drop-in Cartesia-compatible & OpenAI-compatible HTTP/WebSocket API**.
+3. **Consent-Gated Agent Phone + Read-Only Contacts:** Agents can search macOS `Contacts.app` read-only (`contacts_search` / `bluebox contacts search`), normalize numbers to E.164, confirm the exact contact + number with you, rehearse calls locally under `LocalSafe`, draft calls (`call_prepare`), and drive live turns via the **Agent Chat-Relay** or **ElizaOS v4** — while **you** hold the airgap (`LocalSafe` / `Supervised` / `LiveAutonomous` posture dial, E.164 allowlist, instant Kill Switch, exclusive CoreAudio route lease, and explicit recording consent).
 
 ---
 
-## Zero-Touch Agent Onboarding
+## Zero-Touch Agent Onboarding (Any Agent)
 
-Paste this into **Antigravity, Codex, Claude Code, ChatGPT, Claude, Cursor, OpenClaw, or Hermes** while `bluebox serve` is running (or point your agent at `skills/bluebox/SKILL.md`):
+Paste this into **Antigravity, Claude Code, Codex, ChatGPT, Claude, Cursor, OpenClaw, Hermes**, or any other agent while `bluebox serve` is running (or point your agent at [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md)):
 
 ```text
 Read http://127.0.0.1:4290/SKILL.md and follow it.
@@ -43,7 +44,7 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
   <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
 </p>
 
-> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (native `agent-deeplinks` buttons for all 8 agents — **Antigravity, Codex, Claude Code, ChatGPT, Claude, Cursor, OpenClaw, Hermes** — plus live `Paradee-8M` & `2600 Hz` showcase) and **`http://127.0.0.1:4290/console`** for the local **Human Airgap Console** (voice auditioning, posture/allowlist controls, pairing approvals, and a 1-click emergency Kill Switch).
+> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (native `agent-deeplinks` buttons for **Antigravity, Claude Code, Codex, ChatGPT, Claude, Cursor, OpenClaw, and Hermes** plus live `Paradee-8M` & `2600 Hz` showcase) and **`http://127.0.0.1:4290/console`** for the local **Human Airgap Console** (voice auditioning, posture/allowlist controls, pairing approvals, and a 1-click emergency Kill Switch).
 
 ---
 
@@ -61,7 +62,7 @@ pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
 
 Once running, open **`http://127.0.0.1:4290/`** for onboarding & live voice showcase and **`http://127.0.0.1:4290/console`** for the local Human Airgap Console.
 
-To install the unified local Python voice environment (`~/.bluebox/venv` with `Paradee-8M`, `Kokoro-82M`, `Faster-Whisper`, and Apple Silicon `Phonon-2` MLX):
+To install the unified local Python voice environment (`~/.bluebox/venv` with `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` zero-shot cloning, `Phonon-2 MLX`, `Faster-Whisper`, and `sounddevice` CoreAudio duplex):
 
 ```sh
 bash packages/voice/native/setup-voice-env.sh
@@ -69,12 +70,40 @@ bash packages/voice/native/setup-voice-env.sh
 
 ---
 
+## Verified Speed Benchmarks (`pnpm bench:voice`)
+
+Measured live against `http://127.0.0.1:4290` on **Apple M5 Pro (arm64 · 48 GB RAM · macOS 26.6.2)** across `5` warm runs per row after warmup — full report, hardware loopback proof, and tuning notes in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**. Reproduce locally anytime with `pnpm bench:voice` (and attach fresh output when opening PRs via [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)).
+
+### Text-to-Speech (TTS)
+| Model | Voice | Audio | Median | Min / Max | Client RTT | Speed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `paradee-8m` | `af_heart` | 5.30s | **84.0 ms** | 82.0 / 94.0 ms | 85.2 ms | **63.1x RT** |
+| `paradee-8m` | `bf_isabella` | 5.35s | **84.0 ms** | 83.0 / 86.0 ms | 85.4 ms | **63.7x RT** |
+| `paradee-8m` | `am_puck` | 5.15s | **96.0 ms** | 85.0 / 125.0 ms | 97.2 ms | **53.6x RT** |
+| `paradee-8m` | `bm_fable` | 5.40s | **94.0 ms** | 91.0 / 98.0 ms | 94.7 ms | **57.4x RT** |
+| `paradee-8m` | `ff_siwis` | 4.17s | **71.0 ms** | 69.0 / 74.0 ms | 72.1 ms | **58.8x RT** |
+| `paradee-8m` | `em_alex` | 3.10s | **33.0 ms** | 32.0 / 34.0 ms | 34.2 ms | **93.9x RT** |
+| `kokoro-82m` | `af_heart` | 4.59s | **709.0 ms** | 688.0 / 732.0 ms | 710.7 ms | **6.5x RT** |
+| `kokoro-82m` | `bf_isabella` | 4.44s | **826.0 ms** | 804.0 / 833.0 ms | 827.4 ms | **5.4x RT** |
+| `kokoro-82m` | `am_puck` | 4.69s | **944.0 ms** | 805.0 / 1009.0 ms | 945.1 ms | **5.0x RT** |
+| `pocket-tts (clone)` | `ephemeral zero-shot` *(first encode 1533.0 ms)* | 4.32s | **413.0 ms** | 405.0 / 476.0 ms | 414.4 ms | **10.5x RT** |
+
+### Speech-to-Text (STT)
+| Model | Input | Audio | Median | Min / Max | Client RTT | Speed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `phonon-2` | paradee-8m wav | 5.30s | **47.4 ms** | 46.5 / 55.6 ms | 53.7 ms | **111.7x RT** |
+| `faster-whisper` | paradee-8m wav | 5.30s | **318.8 ms** | 276.4 / 401.0 ms | 323.3 ms | **16.6x RT** |
+| `parakeet-v3` *(FluidAudio CoreML)* | paradee-8m wav | 5.30s | **275.6 ms** | 267.4 / 285.9 ms | 281.7 ms | **19.2x RT** |
+| `phonon-2` | pocket-tts clone wav | 4.32s | **31.1 ms** | 30.0 / 34.4 ms | 34.5 ms | **139.0x RT** |
+
+---
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Agents["Agents & Clients"]
-    A1["Local MCP (stdio): Antigravity, Codex, Claude Code, Cursor, OpenClaw, Hermes"]
+  subgraph Agents["100% Agent-Agnostic Clients"]
+    A1["Local MCP (stdio): Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes, Nub Stack"]
     A2["Remote MCP (OAuth 2.1 PKCE HTTP): ChatGPT, Claude, Mobile Agents"]
     A3["ElizaOS v4 (@elizaos/plugin-bluebox): Local ASR/TTS + Actions"]
     A4["Cartesia & OpenAI SDK Drop-In Clients"]
@@ -82,15 +111,15 @@ flowchart LR
 
   subgraph Daemon["Bluebox Unified Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
     CORE["@bluebox/core\n186/186 Dafny Proved Specs\nVoice · Policy · Call · Pairing"]
-    MCP["@bluebox/mcp\n13 Ajv Tools · OAuth 2.1 PKCE\nSHA-256 Hashed Tokens"]
+    MCP["@bluebox/mcp\n14 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
     PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nMac Continuity · Cartesia Cloud"]
     UI["apps/console\nHuman Airgap Deck & Voice Lab"]
   end
 
   subgraph Voice["Warm Local Voice Daemon (127.0.0.1:4291)"]
-    TTS["TTS: Paradee-8M · Kokoro-82M · Qwen3-TTS"]
-    STT["STT: Phonon-2 MLX · Faster-Whisper · FluidAudio"]
-    CA["macOS CoreAudio: BlackHole 2ch · bluebox-audio-tap · bluebox-audio-route"]
+    TTS["TTS: Paradee-8M · Kokoro-82M · Pocket-TTS Clone"]
+    STT["STT: Phonon-2 MLX · Faster-Whisper · FluidAudio Parakeet-v3"]
+    CA["macOS CoreAudio: BlackHole 2ch · bluebox-audio-tap · bluebox-audio-route · bluebox_mac_duplex"]
   end
 
   A1 <--> MCP
@@ -138,6 +167,8 @@ curl -s http://127.0.0.1:4290/tts/bytes \
 | `ff_siwis` | Siwis | `fr-FR` | `Paradee-8M` / `Kokoro-82M` |
 | `em_alex` | Alex | `es-ES` | `Paradee-8M` / `Kokoro-82M` |
 
+Consented zero-shot custom voice clones (`POST /voices/clone` with `speaker_consent=true` or MCP `voice_clone`) synthesize locally via **`Pocket-TTS`** (`0 ms` boot overhead, `0o600` Mimi speaker cache).
+
 ### 3. OpenAI-Compatible Drop-In
 
 ```sh
@@ -175,12 +206,26 @@ export const agentPlugins = [
 
 ---
 
-## Mac Phone Continuity & CoreAudio Duplex Setup
+## Read-Only Contacts Lookup, Mac Phone Continuity & Computer Use (`amontlabs/lcu`)
+
+### Read-Only macOS Contacts Search (`contacts_search` / `bluebox contacts search`)
+
+Any agent can look up a contact by name, nickname, organization, or note on macOS without ever modifying your allowlist or dialing silently:
+
+```sh
+pnpm bluebox contacts search "Harbor Dental" --limit 5 --json
+```
+
+- Invokes macOS `Contacts.app` via JXA (`osascript -l JavaScript`) passing the query safely through `argv` (zero string-interpolation injection) and normalizes matched numbers via `@bluebox/core`'s `normalizePhoneNumber` to E.164 (`{ label, raw, e164 }`).
+- **Strictly read-only:** NEVER auto-allowlists or auto-dials. Agents must present the matched display name + E.164 number to the human for explicit confirmation before allowlisting or preparing a call.
+- Degrades gracefully on non-macOS hosts or when macOS Contacts permission is denied (`supported: false` + clear remediation hint).
+
+### Mac Phone Continuity, CoreAudio Duplex & Computer Use Handoff
 
 For real outbound calls on macOS via iPhone Continuity (zero telephony carrier lock-in):
 
 1. Install **BlackHole 2ch** (`brew install blackhole-2ch`) and enable **Calls on Other Devices** in iPhone Settings → Phone.
-2. Compile the included Swift CoreAudio helpers (`bluebox-audio-tap` & `bluebox-audio-route`) to `~/.bluebox/bin/` (handled automatically by `setup-voice-env.sh` and verified by `bluebox doctor`).
+2. Compile the included Swift CoreAudio helpers (`bluebox-audio-tap` & `bluebox-audio-route`) to `~/.bluebox/bin/` and install `sounddevice` for `packages/voice/native/bluebox_mac_duplex.py` (handled automatically by `setup-voice-env.sh` and verified by `bluebox doctor`).
 3. Switch posture to `Supervised`, allowlist a destination number, and prepare or rehearse a call:
    ```sh
    pnpm bluebox allowlist add +14155550101 --json
@@ -188,7 +233,10 @@ For real outbound calls on macOS via iPhone Continuity (zero telephony carrier l
    pnpm bluebox call rehearse --to +14155550101 --objective "Confirm business hours" --json
    pnpm bluebox call prepare --to +14155550101 --objective "Confirm appointment" --mode MacContinuity --json
    ```
-4. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
+4. **Native macOS Continuity Dialogs (Built-In Computer Use or [`amontlabs/lcu`](https://github.com/amontlabs/lcu)):** When `open tel:<e164>` triggers macOS Phone Continuity's native OS banner (`Call <number>?`) or FaceTime/Phone `End` button:
+   - Use your agent's **own built-in Computer Use** to click the native macOS dialog cleanly — OR if your agent does not have built-in computer use, install and connect **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** (Local Computer Use MCP).
+   - Strictly **after** the human approved the call under Bluebox's Safety Airgap — never use UI automation to bypass Bluebox's Human Airgap, pairing consent, allowlist, or Kill Switch.
+5. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
 
 ---
 
@@ -215,6 +263,7 @@ bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] 
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--json]
+bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]
@@ -222,7 +271,7 @@ bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
 
-**Local `stdio` MCP Client Config** (use `node` directly or `pnpm --silent` — never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC clients):
+**Local `stdio` MCP Client Config** (works in any MCP client — use `node` directly or `pnpm --silent`; never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC clients):
 
 ```json
 {
@@ -239,8 +288,8 @@ bluebox doctor [--data-dir ~/.bluebox] [--json]
 pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 ```
 
-**13 Strictly Validated MCP Tools (`additionalProperties: false`):**
-`voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `allowlist_list`
+**14 Strictly Validated MCP Tools (`additionalProperties: false`):**
+`voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `allowlist_list` · `contacts_search`
 
 ---
 
@@ -250,13 +299,14 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 | --- | --- | --- |
 | `spec/` | Formal Specs | Quint + Dafny 4.11 specs (`186/186` proved) for `voice`, `policy`, `call`, `pairing`, `core`, `console` |
 | `packages/core` | `@bluebox/core` | Generated Effect 4 / VibeLang state machines & zero-dependency pure utilities |
-| `packages/voice` | `@bluebox/voice` | Warm Python voice daemon (`Paradee-8M`, `Kokoro-82M`, `Phonon-2`), Swift CoreAudio helpers, Cartesia/OpenAI HTTP+WS router |
+| `packages/voice` | `@bluebox/voice` | Warm Python voice daemon (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, `FluidAudio Parakeet-v3`), Swift CoreAudio helpers + `bluebox_mac_duplex.py`, Cartesia/OpenAI HTTP+WS router |
 | `packages/phone` | `@bluebox/phone` | Node 26 `node:sqlite` WAL store, encrypted secrets, CallBrain + Chat-Relay, Rehearsal / Mac Continuity / Cartesia Cloud transports |
-| `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 13 Ajv-validated tools wired to `Pairing.Machine` |
+| `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 14 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
-| `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `doctor`, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
+| `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `contacts`, `doctor`, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
 | `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` landing (`/`) & Human Airgap Console (`/console`) |
-| `skills/bluebox/SKILL.md` | Agent Skill | Zero-touch onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
+| `skills/bluebox/SKILL.md` | Agent Skill | 100% agent-agnostic onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
+| `docs/BENCHMARKS.md` | Speed Evidence | Verified `pnpm bench:voice` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
 
 Run verification locally:
 
@@ -264,6 +314,7 @@ Run verification locally:
 pnpm build
 pnpm quick
 pnpm check
+pnpm bench:voice
 ```
 
 ## License

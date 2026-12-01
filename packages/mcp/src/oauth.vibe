@@ -87,6 +87,7 @@ export const SUPPORTED_OAUTH_SCOPES = [
   "call:dial",
   "call:relay",
   "policy:read",
+  "contacts:read",
 ] as const
 
 const DEFAULT_OAUTH_SCOPES = [

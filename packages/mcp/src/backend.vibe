@@ -17,6 +17,11 @@ import {
 } from "@bluebox/core"
 import { encodePcm16ToWav, pcm16ToBytes, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import {
+  clampContactsLimit,
+  type ContactsSearchExecutor,
+  type ContactsSearchResult,
+} from "./contacts.ts"
 import { randomOpaqueToken } from "./platform.ts"
 import { isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
 
@@ -148,6 +153,14 @@ export service BlueboxMcpBackend {
     readonly text: string
     readonly endCall: boolean
   }): { readonly delivered: boolean; readonly turnId?: string }!McpToolError
+  searchContacts(input: {
+    readonly query: string
+    readonly limit: number
+  }): ContactsSearchResult!McpToolError
+}
+
+export interface InMemoryBlueboxBackendOptions {
+  readonly searchContacts?: ContactsSearchExecutor
 }
 
 export type BlueboxMcpCoreServices =
@@ -157,7 +170,9 @@ export type BlueboxMcpCoreServices =
   | Pairing.Machine
   | BlueboxMcpBackend
 
-export effect function makeInMemoryBlueboxBackend(): BlueboxMcpBackend.Shape!! {
+export effect function makeInMemoryBlueboxBackend(
+  options?: InMemoryBlueboxBackendOptions,
+): BlueboxMcpBackend.Shape!! {
   const clips = new Map<string, Uint8Array>()
   const metadata = new Map<string, CallMetaRecord>()
   const relayQueue: PendingRelayTurn[] = []
@@ -281,11 +296,28 @@ export effect function makeInMemoryBlueboxBackend(): BlueboxMcpBackend.Shape!! {
       relayReplies.set(removed.turnId, { text: input.text, endCall: input.endCall })
       return { delivered: true, turnId: removed.turnId }
     },
+    effect searchContacts(input) {
+      if (options?.searchContacts) {
+        const provider = options.searchContacts
+        return tryPromise(() => provider(input.query, input.limit)) catch effect (err) => {
+          throw new McpToolError({
+            code: "BACKEND_ERROR",
+            message: `Contacts search failed: ${toErrorMessage(err)}`,
+          })
+        }
+      }
+      return {
+        supported: true,
+        platform: "darwin",
+        query: input.query,
+        contacts: [],
+      }
+    },
   }
 }
 
-export function inMemoryBlueboxBackendLayer() {
-  return Layer.effect(BlueboxMcpBackend, makeInMemoryBlueboxBackend())
+export function inMemoryBlueboxBackendLayer(options?: InMemoryBlueboxBackendOptions) {
+  return Layer.effect(BlueboxMcpBackend, makeInMemoryBlueboxBackend(options))
 }
 
 export effect function captureBlueboxMcpLayer(): Layer.Layer<BlueboxMcpCoreServices>!!BlueboxMcpCoreServices {
@@ -1020,6 +1052,20 @@ effect function handleAllowlistList(ctx: McpCallContext) {
   }
 }
 
+effect function handleContactsSearch(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "contacts:read")
+  const backend = try BlueboxMcpBackend
+  const query = String(input.query ?? "").trim()
+  if (query.length === 0) {
+    throw new McpToolError({
+      code: "INVALID_INPUT",
+      message: "query must be non-empty",
+    })
+  }
+  const limit = clampContactsLimit(typeof input.limit === "number" ? input.limit : undefined)
+  return try backend.searchContacts({ query, limit })
+}
+
 export effect function executeMcpTool(
   ctx: McpCallContext,
   toolName: string,
@@ -1051,6 +1097,7 @@ export effect function executeMcpTool(
     when "call_relay_reply": try handleCallRelayReply(ctx, input);
     when "policy_status": try handlePolicyStatus(ctx, input);
     when "allowlist_list": try handleAllowlistList(ctx);
+    when "contacts_search": try handleContactsSearch(ctx, input);
   }
 }
 

@@ -1,13 +1,15 @@
 ---
 name: bluebox
-description: Connect to and operate a local-first Bluebox Voice OS and Agent Phone platform via MCP, Cartesia-compatible HTTP/WS API, ElizaOS v4, or CLI while strictly respecting the Human Airgap.
+description: 100% agent-agnostic skill to connect to and operate a local-first Bluebox Voice OS and Agent Phone platform via MCP, Cartesia/OpenAI-compatible HTTP/WS API, ElizaOS v4, or CLI while strictly respecting the Human Airgap.
 ---
 
 # Bluebox Agent Skill
 
-Bluebox is a 100% MIT-licensed, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
+Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
 
-You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, rehearse or prepare phone calls safely, and hand the user their local Airgap Console link (`http://127.0.0.1:4290/console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
+**Works Everywhere — Never Locked to Any Single Agent:** Bluebox is designed to work natively with **Antigravity, Claude Code, Codex, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Nub Stack**, or any MCP, Cartesia SDK, or OpenAI Audio client. Nothing in Bluebox depends on Codex or any proprietary agent runtime.
+
+You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and hand the user their local Airgap Console link (`http://127.0.0.1:4290/console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
 
 ---
 
@@ -17,10 +19,10 @@ When the user asks you to set up or connect Bluebox:
 
 1. **Check prerequisites with `bluebox doctor`:**
    - Ensure Node 26+ is on `PATH` (`node -v`).
-   - Run `pnpm bluebox doctor --json` (or `bluebox doctor --json`) to inspect Node 26, SQLite, `~/.bluebox/venv`, `Paradee-8M`, `Kokoro-82M`, `Phonon-2`, `BlackHole`, Swift CoreAudio helpers (`bluebox-audio-tap`, `bluebox-audio-route`), `FluidAudio`, and ElizaOS availability.
+   - Run `pnpm bluebox doctor --json` (or `bluebox doctor --json`) to inspect Node 26, SQLite, `~/.bluebox/venv`, `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` (local zero-shot voice cloning), `Phonon-2 MLX`, `Faster-Whisper`, `FluidAudio Parakeet-v3`, `BlackHole 2ch`, Swift CoreAudio helpers (`bluebox-audio-tap`, `bluebox-audio-route`), and ElizaOS availability.
 2. **Ask 2 quick plain-English setup questions:**
    - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human approval per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
-   - **Voice & Phone Mode:** Local Voice OS only (`Paradee-8M` / `Kokoro-82M` / `Phonon-2` Cartesia drop-in), or also macOS Phone Continuity (`BlackHole 2ch` + iPhone Continuity)?
+   - **Voice & Phone Mode:** Local Voice OS only (`Paradee-8M` / `Kokoro-82M` / `Pocket-TTS` / `Phonon-2 MLX` / `Faster-Whisper` / `FluidAudio Parakeet-v3` Cartesia drop-in), or also macOS Phone Continuity (`BlackHole 2ch` + iPhone Continuity)?
 3. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
@@ -37,17 +39,18 @@ When the user asks you to set up or connect Bluebox:
 ## Hard Safety Airgap Rules (NEVER Violate)
 
 1. **NEVER self-approve agent pairing or OAuth consent.** Pairing sessions (`Pairing.Machine`) require `humanConfirmed: true` via the human's local browser consent form (`/oauth/authorize`) or local CLI (`bluebox pair approve`).
-2. **NEVER self-approve live outbound calls.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents can call `call_prepare` and `call_rehearse`, then present the prepared `callId` and `tel:` URI for human approval in the Console or CLI.
-3. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
-4. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
-5. **NEVER persist call recordings without explicit consent.** Recording persistence requires both `recordRequested: true` and `ConsentGranted` on `Call.Machine`; denying or killing a call discards any unconsented audio immediately.
-6. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard).
+2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name, E.164 number, prepared `callId`, and `tel:` URI for explicit human approval in the Console or CLI.
+3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in Computer Use or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
+4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
+5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
+6. **NEVER persist call recordings without explicit consent.** Recording persistence requires both `recordRequested: true` and `ConsentGranted` on `Call.Machine`; denying or killing a call discards any unconsented audio immediately.
+7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard).
 
 ---
 
 ## 1. Connect MCP (Local `stdio` or OAuth 2.1 HTTP)
 
-### Local Agents (Antigravity, Codex, Claude Code, Cursor, OpenClaw, Hermes, Nub Stack)
+### Local Agents (Any MCP Client: Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes, Nub Stack)
 
 Configure Bluebox via `stdio` using `node` directly or `pnpm --silent` (never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC `stdio` clients):
 
@@ -68,7 +71,7 @@ Or via silent pnpm from the workspace root:
 pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 ```
 
-Inspect the 13-tool catalog without starting the stdio loop:
+Inspect the 14-tool catalog without starting the stdio loop:
 
 ```sh
 pnpm --silent bluebox mcp --describe --json
@@ -91,7 +94,7 @@ Only SHA-256 hashes of issued tokens are persisted (`0o600` atomic `<dataDir>/oa
 
 ---
 
-## 2. MCP Tool Surface (13 Strictly Validated Tools)
+## 2. MCP Tool Surface (14 Strictly Validated Tools)
 
 Every tool validates inputs with Ajv (`additionalProperties: false`) and executes through `@bluebox/core`'s formally verified `Voice`, `Policy`, `Call`, and `Pairing` state machines:
 
@@ -99,7 +102,10 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 - `voice_list` — List active built-in & cloned voices plus daemon readiness (`includeInactive`, `language`).
 - `voice_speak` — Synthesize speech audio (`text`, optional `voiceId`, `modelId`, `format`, `sampleRate`, `speed`).
 - `voice_transcribe` — Transcribe base64 WAV/PCM audio (`audioBase64`, optional `mimeType`, `language`, `model`).
-- `voice_clone` — Clone a custom voice (`name`, `audioBase64`, `speakerConsent: true`, optional `voiceId`, `description`, `language`, `access`).
+- `voice_clone` — Clone a custom voice locally via `Pocket-TTS` (`name`, `audioBase64`, `speakerConsent: true`, optional `voiceId`, `description`, `language`, `access`).
+
+### Contacts (Read-Only macOS Lookup)
+- `contacts_search` — Search local macOS `Contacts.app` read-only by name, nickname, organization, or note (`query`, optional `limit` `1..25`, default `10`). Returns matched display names and phone numbers normalized to E.164 (`{ label, raw, e164 }`). On non-macOS or when Contacts permission is denied, degrades gracefully (`supported: false` + remediation hint). **Strictly read-only:** NEVER auto-allowlists or auto-dials; always confirm the exact name and E.164 number with the human before preparing a call. Requires `contacts:read` scope on remote OAuth tokens.
 
 ### Agent Phone & Rehearsal
 - `call_rehearse` — Run a zero-dialing multi-turn local rehearsal (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). Works under `LocalSafe` with no CoreAudio lease.
@@ -118,7 +124,27 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 
 ---
 
-## 3. Cartesia & OpenAI Drop-In Local Voice API
+## 3. Read-Only Contacts Lookup & Mac Phone Continuity Computer Use (`amontlabs/lcu`)
+
+### Step A: Read-Only Contacts Resolution
+When a user asks to call someone by name (for example, *"Call Harbor Dental"* or *"Call Alex Rivera"*):
+
+1. Run `contacts_search` via MCP (or `bluebox contacts search "<name>" --json` via CLI).
+2. Inspect the matched contact names and normalized E.164 numbers (`+1...`).
+3. Present the exact **name + normalized E.164 number** to the human and ask them to confirm before allowlisting (`bluebox allowlist add <e164>`) or preparing/approving the call.
+4. Never auto-allowlist and never dial silently on a contact match.
+
+### Step B: Native macOS Phone Continuity Dialog Handoff (Built-In Computer Use or `amontlabs/lcu`)
+When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS Phone Continuity / FaceTime displays a native OS confirmation banner (`Call <number>?`) before dialing and an OS `End` button to conclude the call:
+
+1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
+2. **Use your agent's own built-in Computer Use** (if your agent runtime supports desktop/OS UI control) to click the native macOS `Call` button on the Continuity banner and the FaceTime/Phone `End` button when hanging up.
+3. **If your agent does NOT have built-in Computer Use**, install and connect **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** (Local Computer Use MCP — `https://github.com/amontlabs/lcu`) so your agent can inspect and click the native macOS `Call <number>?` banner and FaceTime/Phone `End` button cleanly over MCP.
+4. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
+
+---
+
+## 4. Cartesia & OpenAI Drop-In Local Voice API
 
 Point any Cartesia SDK or OpenAI Audio client at `http://127.0.0.1:4290`:
 
@@ -132,18 +158,26 @@ curl -s http://127.0.0.1:4290/tts/bytes \
 ```
 
 Supported routes mounted on `127.0.0.1:4290`:
-- `POST /tts/bytes` and `POST /v1/tts/bytes` — Cartesia byte synthesis (`paradee-8m` / `sonic-turbo`, `kokoro-82m` / `sonic-3`)
-- `WS /tts/websocket` and `WS /v1/tts/websocket` — Streaming audio chunks + word timestamps
-- `WS /stt/websocket` and `WS /v1/stt/websocket` — Streaming PCM transcription (`phonon-2`, `faster-whisper`, `parakeet-v3`)
+- `POST /tts/bytes` and `POST /v1/tts/bytes` — Cartesia byte synthesis (`paradee-8m` / `sonic-turbo`, `kokoro-82m` / `sonic-3`, and `pocket-tts` for consented local voice clones)
+- `WS /tts/websocket` and `WS /v1/tts/websocket` — Streaming audio chunks + word timestamps + mid-flight barge-in cancel
+- `WS /stt/websocket` and `WS /v1/stt/websocket` — Streaming PCM/G.711 transcription (`phonon-2`, `faster-whisper`, `parakeet-v3`)
 - `POST /stt/transcribe` — Direct audio transcription endpoint
 - `GET /voices`, `GET /voices/:id`, `DELETE /voices/:id`, `POST /voices/clone` (plus `/v1/voices*`)
 - `POST /v1/audio/speech` & `POST /v1/audio/transcriptions` — OpenAI-compatible aliases
 
+Reproduce live per-model and per-voice latency benchmarks locally anytime via:
+
+```sh
+pnpm bench:voice
+```
+
+See `docs/BENCHMARKS.md` for full verified Apple Silicon speed tables across `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, and `FluidAudio Parakeet-v3`.
+
 ---
 
-## 4. Live Agent Chat-Relay Protocol
+## 5. Live Agent Chat-Relay Protocol
 
-When a call uses the Chat-Relay brain, agents drive the live phone conversation turn-by-turn without holding raw audio streams:
+When a call uses the Chat-Relay brain, any agent drives the live phone conversation turn-by-turn without holding raw audio streams:
 
 1. **Via MCP:** loop on `call_relay_poll`, inspect `turn.heard`, and answer with `call_relay_reply` (`{ callId, turnId, text, endCall }`).
 2. **Via HTTP:**
@@ -154,7 +188,7 @@ Keep spoken replies concise, natural, free of markdown/code/secrets, and under 4
 
 ---
 
-## 5. ElizaOS v4 Plugin (`@elizaos/plugin-bluebox`)
+## 6. ElizaOS v4 Plugin (`@elizaos/plugin-bluebox`)
 
 Drop `blueboxPlugin` into any ElizaOS v4 (`@elizaos/core >= 4.0.0-alpha.0`) `AgentRuntime`:
 
@@ -168,13 +202,14 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 
 ---
 
-## 6. CLI Quick Reference (All Commands Support `--json`)
+## 7. CLI Quick Reference (All Commands Support `--json`)
 
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--json]
+bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]

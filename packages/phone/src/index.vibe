@@ -70,6 +70,10 @@ export {
   DEFAULT_TAP_PROCESSES,
   DEFAULT_VAD_CONFIG,
   DEFAULT_VIRTUAL_MIC_DEVICE,
+  type LiveDuplexEvent,
+  type LiveDuplexProcessHandle,
+  type LiveDuplexSession,
+  type LiveDuplexSessionOptions,
   type MacAudioDevice,
   type MacCommandRunner,
   type MacContinuityTransport,
@@ -91,6 +95,7 @@ export {
   createVoiceClientBridge,
   segmentVoicedFrames,
   spawnAudioTapProcess,
+  startLiveDuplexSession,
 } from "./transports.vibe"
 
 export {

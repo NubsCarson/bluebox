@@ -264,6 +264,7 @@ describe('Audio codecs and DTMF generator (spec/voice/index.md, "Story: Run synt
 
     const envReport = inspectVoiceEnvironment()
     assert.strictEqual(envReport.daemonScriptExists, true)
+    assert.strictEqual(envReport.duplexScriptExists, true)
     assert.strictEqual(typeof envReport.cloneModelCached, "boolean")
 
     const dtmf = generateDtmfPcm16("159*0#,", { sampleRate: 16000, toneMs: 120, pauseMs: 40 })

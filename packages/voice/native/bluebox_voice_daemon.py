@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import base64
 import concurrent.futures
+import ctypes
 import hmac
 import importlib.util
 import inspect
@@ -22,6 +23,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -212,9 +214,42 @@ def resolve_cached_hf_dir(repo_or_path: str) -> Path | None:
     return None
 
 
+def _detect_perf_core_count() -> int:
+    """Return Apple Silicon performance-core count when available, else half logical CPUs (clamped 2..8)."""
+    if sys.platform == "darwin":
+        try:
+            raw = subprocess.check_output(
+                ["sysctl", "-n", "hw.perflevel0.physicalcpu"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            ).strip()
+            pcores = int(raw)
+            if pcores > 0:
+                return min(8, max(2, pcores))
+        except Exception:
+            pass
+    return min(8, max(2, (os.cpu_count() or 4) // 2))
+
+
+def _boost_worker_thread_qos() -> None:
+    """Best-effort macOS QoS hint (QOS_CLASS_USER_INITIATED) for local voice inference threads."""
+    if sys.platform != "darwin":
+        return
+    try:
+        libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        # QOS_CLASS_USER_INITIATED = 0x19
+        libsystem.pthread_set_qos_class_self_np(ctypes.c_uint(0x19), ctypes.c_int(0))
+    except Exception:
+        pass
+
+
 def kokoro_lang_for_voice(voice_id: str, requested_lang: str | None) -> str:
+    prefix = voice_id[:1].lower()
     if requested_lang:
         low = requested_lang.strip().lower()
+        if low == "en" and prefix == "b":
+            return "en-gb"
         mapping = {
             "en": "en-us",
             "en-us": "en-us",
@@ -232,7 +267,6 @@ def kokoro_lang_for_voice(voice_id: str, requested_lang: str | None) -> str:
         }
         if low in mapping:
             return mapping[low]
-    prefix = voice_id[:1].lower()
     prefix_map = {
         "a": "en-us",
         "b": "en-gb",
@@ -582,10 +616,18 @@ class VoiceDaemonState:
     voices: dict[str, dict[str, Any]] = field(default_factory=dict)
     deleted_voice_ids: set[str] = field(default_factory=set)
     tts_executor: concurrent.futures.ThreadPoolExecutor = field(
-        default_factory=lambda: concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="bluebox-tts")
+        default_factory=lambda: concurrent.futures.ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="bluebox-tts",
+            initializer=_boost_worker_thread_qos,
+        )
     )
     stt_executor: concurrent.futures.ThreadPoolExecutor = field(
-        default_factory=lambda: concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="bluebox-stt")
+        default_factory=lambda: concurrent.futures.ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="bluebox-stt",
+            initializer=_boost_worker_thread_qos,
+        )
     )
     mlx_lock: threading.Lock = field(default_factory=threading.Lock)
     tts_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -747,19 +789,32 @@ class VoiceDaemonState:
 
                 model_path, voices_path = paths
                 sess_opts = ort.SessionOptions()
-                sess_opts.intra_op_num_threads = min(8, max(2, (os.cpu_count() or 8) // 2))
+                sess_opts.intra_op_num_threads = _detect_perf_core_count()
                 sess_opts.inter_op_num_threads = 1
+                sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                 sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                # Disable busy-spin barriers to prevent catastrophic spin-wait convoying
+                # when threads are preempted or clamped under macOS LaunchAgent QoS.
+                sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                sess_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
                 session = ort.InferenceSession(
                     str(model_path), sess_options=sess_opts, providers=["CPUExecutionProvider"]
                 )
                 kokoro = Kokoro.from_session(session, str(voices_path))
+                # Pre-warm phonemizer's thread-local EspeakBackend cache ON this persistent
+                # tts_executor thread for US/UK English (and FR/ES) so first bf_isabella /
+                # bm_fable requests never pay cold libespeak-ng initialization latency.
+                for warm_lang in ("en-us", "en-gb", "fr-fr", "es"):
+                    try:
+                        kokoro.tokenizer.phonemize("Ready.", lang=warm_lang)
+                    except Exception:
+                        pass
                 kokoro.create("Ready.", voice="af_heart", speed=1.0, lang="en-us")
                 self.kokoro = kokoro
                 kokoro_status.available = True
                 kokoro_status.ready = True
                 kokoro_status.warmup_ms = (time.perf_counter() - t0) * 1000.0
-                kokoro_status.detail = f"{model_path.name} (24kHz)"
+                kokoro_status.detail = f"{model_path.name} (24kHz, {sess_opts.intra_op_num_threads}T)"
         except (Exception, SystemExit) as exc:
             kokoro_status.detail = f"unavailable: {exc}"
         self.tts_statuses["kokoro-82m"] = kokoro_status
@@ -900,11 +955,13 @@ class VoiceDaemonState:
     async def warmup(self) -> None:
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="bluebox-warmup") as pool:
+        # Run Kokoro + espeak-ng warmup on the persistent self.tts_executor thread because
+        # phonemizer._BACKENDS_CACHE is threading.local(); other engines load in parallel.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix="bluebox-warmup") as pool:
             await asyncio.gather(
                 loop.run_in_executor(pool, self._load_paradee_sync),
-                loop.run_in_executor(pool, self._load_kokoro_and_clone_sync),
-                loop.run_in_executor(pool, self._load_phonon_sync),
+                loop.run_in_executor(self.tts_executor, self._load_kokoro_and_clone_sync),
+                loop.run_in_executor(self.stt_executor, self._load_phonon_sync),
                 loop.run_in_executor(pool, self._load_whisper_and_fluid_sync),
             )
         self.warmup_ms = round((time.perf_counter() - t0) * 1000.0, 2)

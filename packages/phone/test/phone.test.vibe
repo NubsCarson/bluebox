@@ -6,6 +6,7 @@ import {
   CARTESIA_FROM_NUMBER_SECRET_ID,
   CallBrainError,
   LATEST_SCHEMA_VERSION,
+  type LiveDuplexEvent,
   type MacCommandRunner,
   StorageError,
   appendSilenceTailWav,
@@ -24,6 +25,7 @@ import {
   resolveDataDir,
   segmentVoicedFrames,
   spawnAudioTapProcess,
+  startLiveDuplexSession,
 } from "../src/index.vibe"
 
 module node {
@@ -956,6 +958,164 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               assert.strictEqual(secondTurnOutcome.audioBytes > 44, true)
               assert.strictEqual(secondTurnOutcome.reply, "Wonderful, Friday at seven is confirmed.")
               assert.strictEqual(done.session.status, "CallCompleted")
+            })
+          },
+          store.close(),
+        )
+      },
+    ),
+  )
+})
+
+describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  it.live("plays synthesized WAV and DTMF onto BlackHole 2ch when playAudioToVirtualMic is enabled and bridges live JSONL duplex turns", () =>
+    withTempDir(
+      effect (dir) => {
+        const store = try openBlueboxStore(dir)
+        try ensuring(
+          effect {
+            const playbackCalls: {
+              readonly file: string
+              readonly args: readonly string[]
+              readonly bytes: Uint8Array
+            }[] = []
+            const transport = createMacContinuityTransport({
+              platformOverride: "darwin",
+              virtualMicName: "BlackHole 2ch",
+              monitorDeviceName: "MacBook Pro Speakers",
+              playAudioToVirtualMic: true,
+              pythonBin: "/opt/bluebox/venv/bin/python",
+              duplexScriptPath: "/opt/bluebox/bluebox_mac_duplex.py",
+              voiceBridge: createDeterministicVoiceBridge(),
+              runner: {
+                async execFile() {
+                  return { stdout: "", stderr: "" }
+                },
+                async execFileWithStdin(file, args, stdin) {
+                  playbackCalls.push({ file, args: [...args], bytes: stdin })
+                  return { stdout: '{"ok":true}\n', stderr: "" }
+                },
+                fileExists: () => true,
+              },
+            })
+
+            const ctx = {
+              callId: "duplex-play-1",
+              destination: "+14155550101",
+              voiceId: "af_heart",
+              objective: "Test virtual mic playback",
+              hangupConfirmed: false,
+              store,
+            }
+            const spoken = try transport.speak(ctx, "Hello through virtual mic")
+            const dtmfWav = try transport.sendDtmf(ctx, "15#")
+
+            const linuxDuplexErr =
+              startLiveDuplexSession({
+                callId: "duplex-linux",
+                platformOverride: "linux",
+              }) catch (err) => err._tag
+
+            const hub = try createChatRelayHub({ defaultTimeoutMs: 2000 })
+            const transcriptRelayFiber = fork hub.handleHttpRequest({
+              method: "POST",
+              path: "/api/relay/caller",
+              headers: { authorization: `Bearer ${hub.callerKey}` },
+              body: { callId: "duplex-relay-alias", transcript: "Caller via transcript key" },
+            })
+            try sleep(Duration.millis(20))
+            const pendingAlias = try hub.pollPendingTurn({ callId: "duplex-relay-alias", waitMs: 500 })
+            try hub.submitAgentReply({ turnId: pendingAlias?.turnId, reply: "Got your transcript." })
+            const transcriptRelayResp = join transcriptRelayFiber
+
+            const capturedEvents: LiveDuplexEvent[] = []
+            const writtenLines: string[] = []
+            let spawnedArgs: readonly string[] = []
+            let emitLine: ((line: string) => void) | undefined = undefined
+            let duplexStopped = false
+
+            const session = try startLiveDuplexSession({
+              callId: "duplex-live-1",
+              objective: "Confirm appointment",
+              voiceId: "bf_isabella",
+              modelId: "paradee-8m",
+              outputDevice: "BlackHole 2ch",
+              monitorDevice: "MacBook Pro Speakers",
+              platformOverride: "darwin",
+              pythonBin: "/opt/bluebox/venv/bin/python",
+              duplexScriptPath: "/opt/bluebox/bluebox_mac_duplex.py",
+              fileExists: () => true,
+              brain: createScriptedBrain({ replies: ["Confirmed for two o'clock."] }),
+              onEvent: (ev) => capturedEvents.push(ev),
+              spawnDuplex: async (_file, args, onLine) => {
+                spawnedArgs = args
+                emitLine = onLine
+                return {
+                  pid: 4242,
+                  exited: Promise.resolve(0),
+                  writeLine(line) {
+                    writtenLines.push(line)
+                  },
+                  stop() {
+                    duplexStopped = true
+                  },
+                }
+              },
+            })
+
+            try Effect.try(() => {
+              emitLine?.(
+                JSON.stringify({
+                  type: "ready",
+                  callId: "duplex-live-1",
+                  inputSource: "tap:Phone,FaceTime,avconferenced,callservicesd",
+                  outputDevice: "BlackHole 2ch",
+                  sampleRate: 48000,
+                }),
+              )
+              emitLine?.(
+                JSON.stringify({
+                  type: "heard",
+                  callId: "duplex-live-1",
+                  text: "What time is our appointment?",
+                  sttLatencyMs: 32.4,
+                  audioMs: 1450,
+                  engine: "phonon-2",
+                }),
+              )
+            })
+            try sleep(Duration.millis(40))
+            session.sendDtmf("42#")
+            session.stop()
+
+            try Effect.try(() => {
+              assert.strictEqual(playbackCalls.length, 2)
+              assert.strictEqual(playbackCalls[0]?.file, "/opt/bluebox/venv/bin/python")
+              assert.strictEqual(playbackCalls[0]?.args.includes("BlackHole 2ch"), true)
+              assert.strictEqual(playbackCalls[0]?.args.includes("MacBook Pro Speakers"), true)
+              assert.strictEqual(decodeWavToPcm16(playbackCalls[0]?.bytes ?? new Uint8Array(0))?.sampleRate, 48000)
+              assert.strictEqual(spoken.byteLength, playbackCalls[0]?.bytes.byteLength)
+              assert.strictEqual(dtmfWav.byteLength, playbackCalls[1]?.bytes.byteLength)
+              assert.strictEqual(linuxDuplexErr, "UnsupportedPlatformError")
+              assert.strictEqual(pendingAlias?.heard, "Caller via transcript key")
+              assert.strictEqual(transcriptRelayResp.status, 200)
+              assert.strictEqual(spawnedArgs.includes("duplex"), true)
+              assert.strictEqual(spawnedArgs.includes("BlackHole 2ch"), true)
+              assert.strictEqual(capturedEvents.length, 2)
+              assert.strictEqual(capturedEvents[1]?.type, "heard")
+              assert.strictEqual(
+                writtenLines.some((line) => line.includes('"type":"speak"') && line.includes("Confirmed for two o'clock.")),
+                true,
+              )
+              assert.strictEqual(
+                writtenLines.some((line) => line.includes('"type":"dtmf"') && line.includes('"digits":"42#"')),
+                true,
+              )
+              assert.strictEqual(
+                writtenLines.some((line) => line.includes('"type":"stop"')),
+                true,
+              )
+              assert.strictEqual(duplexStopped, true)
             })
           },
           store.close(),

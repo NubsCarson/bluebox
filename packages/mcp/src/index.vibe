@@ -39,12 +39,30 @@ export {
   type BlueboxMcpCoreServices,
   type CallMetaRecord,
   type CallTranscriptTurn,
+  type InMemoryBlueboxBackendOptions,
   type McpCallContext,
   type McpErrorCode,
   type PendingRelayTurn,
   type SynthesizeResult,
   type TranscribeResult,
 } from "./backend.vibe"
+
+export {
+  CONTACTS_JXA_SCRIPT,
+  DEFAULT_CONTACTS_LIMIT,
+  MAX_CONTACTS_LIMIT,
+  buildContactsOsascriptArgs,
+  clampContactsLimit,
+  searchContacts,
+  type ContactEntry,
+  type ContactPhoneEntry,
+  type ContactsSearchExecutor,
+  type ContactsSearchResult,
+  type ContactsUnavailableReason,
+  type OsascriptExecResult,
+  type OsascriptExecutor,
+  type SearchContactsOptions,
+} from "./contacts.ts"
 
 export {
   OAuthServerStore,

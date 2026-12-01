@@ -12,14 +12,19 @@ import { describe, expect, test } from "vitest";
 import {
   commands,
   createCliVoiceClient,
+  createContactsCommand,
   createLiveConsoleApiHandler,
   runCli,
   withBlueboxStore,
+  type RegisteredCommand,
 } from "../src/index.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
-async function invokeCli(argv: readonly string[]): Promise<{
+async function invokeCli(
+  argv: readonly string[],
+  customCommands: readonly RegisteredCommand[] = commands,
+): Promise<{
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -29,7 +34,7 @@ async function invokeCli(argv: readonly string[]): Promise<{
   let stderr = "";
   const code = await runCli({
     argv,
-    commands,
+    commands: customCommands,
     rootDir: REPO_ROOT,
     cwd: REPO_ROOT,
     io: {
@@ -71,7 +76,12 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
 
       const mcpDescribe = await invokeCli(["mcp", "--describe", "--json"]);
       expect(mcpDescribe.code).toBe(0);
-      expect((mcpDescribe.json?.data as { readonly toolCount: number }).toolCount).toBe(13);
+      const mcpDescribeData = mcpDescribe.json?.data as {
+        readonly toolCount: number;
+        readonly tools: readonly { readonly name: string }[];
+      };
+      expect(mcpDescribeData.toolCount).toBe(14);
+      expect(mcpDescribeData.tools.some((t) => t.name === "contacts_search")).toBe(true);
 
       const voiceList = await invokeCli(["voice", "list", "--data-dir", tmpDir, "--test-voice", "--json"]);
       expect(voiceList.code).toBe(0);
@@ -543,7 +553,8 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
 
       const listResp = await sendRpc(2, "tools/list", {});
       const listResult = (listResp.result ?? {}) as { readonly tools?: readonly { readonly name?: string }[] };
-      expect(listResult.tools?.length).toBe(13);
+      expect(listResult.tools?.length).toBe(14);
+      expect(listResult.tools?.some((t) => t.name === "contacts_search")).toBe(true);
 
       const parseTool = (resp: Record<string, unknown>): { readonly isError: boolean; readonly data: Record<string, unknown> } => {
         const result = (resp.result ?? {}) as {
@@ -715,5 +726,110 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  test('executes read-only contacts search CLI with mocked provider, --limit validation, and graceful degradation (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    const helpRes = await invokeCli(["contacts", "--help"]);
+    expect(helpRes.code).toBe(0);
+    expect(helpRes.stdout).toContain("bluebox contacts search <query> [--limit <n>] [--json]");
+
+    const globalHelp = await invokeCli(["--help", "--json"]);
+    expect(globalHelp.code).toBe(0);
+    const globalCmds = ((globalHelp.json?.data as { readonly commands?: readonly { readonly name: string }[] })?.commands ?? []);
+    expect(globalCmds.some((c) => c.name === "contacts")).toBe(true);
+
+    const mockCommands = commands.map((cmd) =>
+      cmd.name === "contacts"
+        ? createContactsCommand((query, limit) => {
+            if (query === "denied") {
+              return Promise.resolve({
+                supported: false,
+                platform: "darwin",
+                query,
+                contacts: [],
+                reason: "permission_denied",
+                hint: "Grant Contacts access in System Settings.",
+              });
+            }
+            if (query === "linux-check") {
+              return Promise.resolve({
+                supported: false,
+                platform: "linux",
+                query,
+                contacts: [],
+                reason: "unsupported_platform",
+                hint: "macOS Contacts lookup is only supported on darwin.",
+              });
+            }
+            return Promise.resolve({
+              supported: true,
+              platform: "darwin",
+              query,
+              contacts: [
+                {
+                  name: "Samira Chen",
+                  organization: "Harbor Dental",
+                  phones: [
+                    { label: "work", raw: "(415) 555-0130", e164: "+14155550130" },
+                    { label: "mobile", raw: "415-555-0131", e164: "+14155550131" },
+                  ],
+                },
+                {
+                  name: "Samira Support",
+                  phones: [{ label: "main", raw: "800-555-0199", e164: "+18005550199" }],
+                },
+              ].slice(0, limit),
+              truncated: limit < 2,
+            });
+          })
+        : cmd,
+    );
+
+    const jsonRes = await invokeCli(["contacts", "search", "Samira", "--limit", "1", "--json"], mockCommands);
+    expect(jsonRes.code).toBe(0);
+    expect(jsonRes.json?.ok).toBe(true);
+    const jsonData = jsonRes.json?.data as {
+      readonly supported: boolean;
+      readonly contacts: readonly {
+        readonly name: string;
+        readonly phones: readonly { readonly e164: string | null }[];
+      }[];
+      readonly truncated?: boolean;
+    };
+    expect(jsonData.supported).toBe(true);
+    expect(jsonData.contacts.length).toBe(1);
+    expect(jsonData.contacts[0]?.name).toBe("Samira Chen");
+    expect(jsonData.contacts[0]?.phones[0]?.e164).toBe("+14155550130");
+    expect(jsonData.truncated).toBe(true);
+
+    const textRes = await invokeCli(["contacts", "search", "Samira", "Chen"], mockCommands);
+    expect(textRes.code).toBe(0);
+    expect(textRes.stdout).toContain("Samira Chen (Harbor Dental)");
+    expect(textRes.stdout).toContain("+14155550130");
+    expect(textRes.stdout).toContain("read-only");
+
+    const deniedRes = await invokeCli(["contacts", "search", "denied", "--json"], mockCommands);
+    expect(deniedRes.code).toBe(0);
+    expect((deniedRes.json?.data as { readonly supported: boolean; readonly reason: string }).supported).toBe(false);
+    expect((deniedRes.json?.data as { readonly reason: string }).reason).toBe("permission_denied");
+
+    const linuxRes = await invokeCli(["contacts", "search", "linux-check"], mockCommands);
+    expect(linuxRes.code).toBe(0);
+    expect(linuxRes.stdout).toContain("unsupported_platform");
+
+    const missingSub = await invokeCli(["contacts"], mockCommands);
+    expect(missingSub.code).toBe(2);
+
+    const missingQuery = await invokeCli(["contacts", "search"], mockCommands);
+    expect(missingQuery.code).toBe(2);
+
+    const badLimitZero = await invokeCli(["contacts", "search", "Samira", "--limit", "0", "--json"], mockCommands);
+    expect(badLimitZero.code).toBe(2);
+
+    const badLimitHigh = await invokeCli(["contacts", "search", "Samira", "--limit", "26", "--json"], mockCommands);
+    expect(badLimitHigh.code).toBe(2);
+
+    const badLimitText = await invokeCli(["contacts", "search", "Samira", "--limit", "abc", "--json"], mockCommands);
+    expect(badLimitText.code).toBe(2);
   });
 });

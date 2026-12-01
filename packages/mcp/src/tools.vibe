@@ -15,6 +15,7 @@ export schema McpToolName =
   | "call_relay_reply"
   | "policy_status"
   | "allowlist_list"
+  | "contacts_search"
 
 export interface McpToolDefinition {
   readonly name: McpToolName
@@ -212,6 +213,20 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       type: "object",
       additionalProperties: false,
       properties: {},
+    },
+  },
+  {
+    name: "contacts_search",
+    description:
+      "Read-only macOS Contacts lookup by name, nickname, organization, or note; returns matched names and normalized E.164 phone numbers without allowlisting or dialing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["query"],
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 120 },
+        limit: { type: "integer", minimum: 1, maximum: 25 },
+      },
     },
   },
 ]

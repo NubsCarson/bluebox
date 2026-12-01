@@ -17,14 +17,14 @@ import { defineCommand } from "../runner.ts";
 
 export const mcpCommand = defineCommand({
   name: "mcp",
-  summary: "Start the local stdio MCP server or inspect the 13-tool Bluebox MCP catalog",
+  summary: "Start the local stdio MCP server or inspect the 14-tool Bluebox MCP catalog",
   usage: "bluebox mcp [--stdio|--describe] [--data-dir <dir>] [--voice-port <port>] [--actor <name>] [--human-confirmed] [--test-voice] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
     actor: { kind: "string", short: "a", description: "Local stdio client actor label (default stdio-agent)" },
     stdio: { kind: "boolean", description: "Run MCP over stdin/stdout (default mode when --describe is not set)" },
-    describe: { kind: "boolean", description: "Print MCP server descriptor and 13-tool catalog without starting stdio loop" },
+    describe: { kind: "boolean", description: "Print MCP server descriptor and 14-tool catalog without starting stdio loop" },
     "human-confirmed": { kind: "boolean", description: "Mark local stdio session as human-confirmed" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
   },

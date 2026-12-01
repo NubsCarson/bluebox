@@ -35,6 +35,7 @@ export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironm
       ? homeVenvPython
       : localVenvPython
   const daemonScript = resolveNativeFile("bluebox_voice_daemon.py")
+  const duplexScript = resolveNativeFile("bluebox_mac_duplex.py")
   const localTapBin = joinPath(dataDir, "bin", "bluebox-audio-tap")
   const homeTapBin = resolveHomePath(".bluebox", "bin", "bluebox-audio-tap")
   const audioTapBin = isExecutableFile(localTapBin)
@@ -89,6 +90,8 @@ export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironm
     venvExists: isExecutableFile(venvPython),
     daemonScript,
     daemonScriptExists: pathExists(daemonScript),
+    duplexScript,
+    duplexScriptExists: pathExists(duplexScript),
     audioTapBin,
     audioTapExists: isExecutableFile(audioTapBin),
     audioRouteBin,

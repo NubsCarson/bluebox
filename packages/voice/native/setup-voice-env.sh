@@ -29,6 +29,7 @@ uv pip install --python "$PYTHON_BIN" \
   "websockets>=13.0" \
   "python-multipart>=0.0.12" \
   "numpy>=1.26.0" \
+  "sounddevice>=0.5.0" \
   "soundfile>=0.13.0" \
   "onnxruntime>=1.19.0" \
   "kokoro-onnx==0.6.1" \

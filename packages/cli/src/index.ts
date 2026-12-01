@@ -1,3 +1,4 @@
+export { createContactsCommand } from "./commands/contacts.ts";
 export { commands } from "./commands/index.ts";
 export {
   createLiveConsoleApiHandler,

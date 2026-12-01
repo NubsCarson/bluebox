@@ -139,6 +139,8 @@ export interface VoiceEnvironmentReport {
   readonly venvExists: boolean
   readonly daemonScript: string
   readonly daemonScriptExists: boolean
+  readonly duplexScript: string
+  readonly duplexScriptExists: boolean
   readonly audioTapBin: string
   readonly audioTapExists: boolean
   readonly audioRouteBin: string

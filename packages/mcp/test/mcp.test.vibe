@@ -19,6 +19,7 @@ import {
 import { createVoiceClient, encodePcm16ToWav, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import {
   BlueboxMcpBackend,
+  CONTACTS_JXA_SCRIPT,
   MCP_TOOL_DEFINITIONS,
   McpToolError,
   OAuthServerStore,
@@ -30,6 +31,7 @@ import {
   makeBlueboxRuntimeMcpLayer,
   makeInMemoryBlueboxBackend,
   oauthServerStoreLayer,
+  searchContacts,
   startHttpMcpServer,
 } from "../src/index.vibe"
 import {
@@ -79,7 +81,8 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
 
       const listed = try tryPromise(() => agentPair.client.listTools())
       try Effect.try(() => assert.strictEqual(listed.tools.length, MCP_TOOL_DEFINITIONS.length))
-      try Effect.try(() => assert.strictEqual(listed.tools.length, 13))
+      try Effect.try(() => assert.strictEqual(listed.tools.length, 14))
+      try Effect.try(() => assert.strictEqual(listed.tools.some((t) => t.name === "contacts_search"), true))
 
       const unknownField = try tryPromise(() =>
         agentPair.client.callTool({ name: "voice_list", arguments: { extraField: true } }),
@@ -595,9 +598,29 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           voiceClient,
           relayHub,
           transports: { MacContinuity: mockMacTransport },
+          searchContacts: async (query, limit) => ({
+            supported: true,
+            platform: "darwin",
+            query,
+            contacts: [
+              {
+                name: "Taylor Brooks",
+                phones: [{ label: "mobile", raw: "(415) 555-0177", e164: "+14155550177" }],
+              },
+            ].slice(0, limit),
+          }),
         })
         provide runtimeLayer {
           const ctx = { actorId: "local-human", humanConfirmed: true }
+          const runtimeContact = (try executeMcpTool(ctx, "contacts_search", {
+            query: "Taylor",
+            limit: 5,
+          })) as {
+            readonly supported: boolean
+            readonly contacts: readonly { readonly phones: readonly { readonly e164: string | null }[] }[]
+          }
+          try Effect.try(() => assert.strictEqual(runtimeContact.supported, true))
+          try Effect.try(() => assert.strictEqual(runtimeContact.contacts[0]?.phones[0]?.e164, "+14155550177"))
           const spoken = (try executeMcpTool(ctx, "voice_speak", {
             text: "Testing real audio duration calculation from decoded wav.",
             sampleRate: 24000,
@@ -652,7 +675,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           const stdioServer = try buildScopedSdkServer({ actorId: "stdio-wire-agent", humanConfirmed: false })
           const stdioWire = try tryPromise(() => runStdioWireRoundtrip(stdioServer))
           try Effect.try(() => assert.strictEqual(stdioWire.serverName, "bluebox"))
-          try Effect.try(() => assert.strictEqual(stdioWire.toolCount, 13))
+          try Effect.try(() => assert.strictEqual(stdioWire.toolCount, 14))
           try Effect.try(() => assert.strictEqual(stdioWire.policyPosture, "Supervised"))
           try Effect.try(() => assert.ok(stdioWire.voiceCount >= 8))
           try Effect.try(() => assert.strictEqual(stdioWire.rehearsalStatus, "CallCompleted"))
@@ -671,5 +694,169 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         try Effect.sync(() => removeTempBlueboxDir(tmpDir))
       },
     )
+  })
+
+  it.effect('searches contacts read-only via argv-safe JXA normalization, enforces contacts_search schema/scopes, and degrades gracefully off macOS or without permission (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', effect () => {
+    const capturedArgs: (readonly string[])[] = []
+    const injectionQuery = '--"Alex"; process.exit(1)'
+    const darwinRes = try tryPromise(() =>
+      searchContacts(injectionQuery, {
+        limit: 2,
+        platform: "darwin",
+        execOsascript: async (args) => {
+          capturedArgs.push(args)
+          return {
+            stdout: JSON.stringify({
+              contacts: [
+                {
+                  name: "Alex Rivera",
+                  organization: "Acme Studio",
+                  phones: [
+                    { label: "_$!<Mobile>!$_", raw: "(415) 555-0142" },
+                    { label: "_$!<Mobile>!$_", raw: "+1 415-555-0142" },
+                    { label: "_$!<Work>!$_", raw: "212-555-0198" },
+                    { label: "Extension", raw: "ext 404" },
+                  ],
+                },
+                {
+                  name: "Jordan Lee",
+                  organization: "Jordan Lee",
+                  phones: [{ label: "_$!<Main>!$_", raw: "+1-650-555-0115" }],
+                },
+                {
+                  name: "Casey Kim",
+                  organization: "Northwind Lab",
+                  phones: [{ label: "_$!<Home>!$_", raw: "415-555-0188" }],
+                },
+              ],
+              truncated: false,
+            }),
+            stderr: "",
+          }
+        },
+      }),
+    )
+
+    try Effect.try(() => assert.strictEqual(capturedArgs.length, 1))
+    const firstArgs = capturedArgs[0] ?? []
+    try Effect.try(() => assert.strictEqual(firstArgs[0], "-l"))
+    try Effect.try(() => assert.strictEqual(firstArgs[1], "JavaScript"))
+    try Effect.try(() => assert.strictEqual(firstArgs[2], "-e"))
+    try Effect.try(() => assert.strictEqual(firstArgs[3], CONTACTS_JXA_SCRIPT))
+    try Effect.try(() => assert.strictEqual(firstArgs[4], "--"))
+    try Effect.try(() => assert.strictEqual(firstArgs[5], injectionQuery))
+    try Effect.try(() => assert.strictEqual(firstArgs[6], "2"))
+    try Effect.try(() => assert.strictEqual(CONTACTS_JXA_SCRIPT.includes(injectionQuery), false))
+    try Effect.try(() => assert.strictEqual(darwinRes.supported, true))
+    try Effect.try(() => assert.strictEqual(darwinRes.platform, "darwin"))
+    try Effect.try(() => assert.strictEqual(darwinRes.contacts.length, 2))
+    try Effect.try(() => assert.strictEqual(darwinRes.truncated, true))
+    try Effect.try(() => assert.strictEqual(darwinRes.contacts[0]?.name, "Alex Rivera"))
+    try Effect.try(() => assert.strictEqual(darwinRes.contacts[0]?.organization, "Acme Studio"))
+    try Effect.try(() => assert.strictEqual(darwinRes.contacts[0]?.phones.length, 3))
+    try Effect.try(() => assert.deepStrictEqual(darwinRes.contacts[0]?.phones[0], { label: "mobile", raw: "(415) 555-0142", e164: "+14155550142" }))
+    try Effect.try(() => assert.deepStrictEqual(darwinRes.contacts[0]?.phones[1], { label: "work", raw: "212-555-0198", e164: "+12125550198" }))
+    try Effect.try(() => assert.deepStrictEqual(darwinRes.contacts[0]?.phones[2], { label: "extension", raw: "ext 404", e164: null }))
+    try Effect.try(() => assert.strictEqual(darwinRes.contacts[1]?.organization, undefined))
+    try Effect.try(() => assert.deepStrictEqual(darwinRes.contacts[1]?.phones[0], { label: "main", raw: "+1-650-555-0115", e164: "+16505550115" }))
+
+    let nonDarwinCalled = false
+    const linuxRes = try tryPromise(() =>
+      searchContacts("Alex", {
+        platform: "linux",
+        execOsascript: async () => {
+          nonDarwinCalled = true
+          return { stdout: "[]", stderr: "" }
+        },
+      }),
+    )
+    try Effect.try(() => assert.strictEqual(nonDarwinCalled, false))
+    try Effect.try(() => assert.strictEqual(linuxRes.supported, false))
+    try Effect.try(() => assert.strictEqual(linuxRes.platform, "linux"))
+    try Effect.try(() => assert.strictEqual(linuxRes.reason, "unsupported_platform"))
+    try Effect.try(() => assert.strictEqual(linuxRes.contacts.length, 0))
+
+    const deniedRes = try tryPromise(() =>
+      searchContacts("Alex", {
+        platform: "darwin",
+        execOsascript: async () => {
+          throw { stderr: "execution error: Not authorized to send Apple events to Contacts. (-1743)" }
+        },
+      }),
+    )
+    try Effect.try(() => assert.strictEqual(deniedRes.supported, false))
+    try Effect.try(() => assert.strictEqual(deniedRes.reason, "permission_denied"))
+    try Effect.try(() => assert.ok((deniedRes.hint ?? "").includes("System Settings")))
+
+    const mockedLayer = Layer.mergeAll(
+      Voice.machine(),
+      Policy.machine(),
+      Call.machine(),
+      Pairing.machine(),
+      inMemoryBlueboxBackendLayer({
+        searchContacts: async (query, limit) => ({
+          supported: true,
+          platform: "darwin",
+          query,
+          contacts: [
+            {
+              name: "Morgan Patel",
+              organization: "Bluebox Demo Clinic",
+              phones: [{ label: "work", raw: "(415) 555-0123", e164: "+14155550123" }],
+            },
+          ].slice(0, limit),
+        }),
+      }),
+    )
+
+    provide mockedLayer {
+      const policyMachine = try Policy.Machine
+      const callMachine = try Call.Machine
+
+      const extraFieldErr = executeMcpTool(
+        { actorId: "agent", humanConfirmed: false },
+        "contacts_search",
+        { query: "Morgan", extra: true },
+      ) catch (err) => ({ code: err.code })
+      try Effect.try(() => assert.strictEqual((extraFieldErr as { readonly code?: string }).code, "INVALID_INPUT"))
+
+      const overLimitErr = executeMcpTool(
+        { actorId: "agent", humanConfirmed: false },
+        "contacts_search",
+        { query: "Morgan", limit: 26 },
+      ) catch (err) => ({ code: err.code })
+      try Effect.try(() => assert.strictEqual((overLimitErr as { readonly code?: string }).code, "INVALID_INPUT"))
+
+      const blankQueryErr = executeMcpTool(
+        { actorId: "agent", humanConfirmed: false },
+        "contacts_search",
+        { query: "   " },
+      ) catch (err) => ({ code: err.code })
+      try Effect.try(() => assert.strictEqual((blankQueryErr as { readonly code?: string }).code, "INVALID_INPUT"))
+
+      const deniedScopeErr = executeMcpTool(
+        { actorId: "remote-agent", humanConfirmed: false, scopes: ["voice:read"] },
+        "contacts_search",
+        { query: "Morgan" },
+      ) catch (err) => ({ code: err.code })
+      try Effect.try(() => assert.strictEqual((deniedScopeErr as { readonly code?: string }).code, "SCOPE_DENIED"))
+
+      const found = (try executeMcpTool(
+        { actorId: "remote-agent", humanConfirmed: false, scopes: ["contacts:read"] },
+        "contacts_search",
+        { query: "Morgan", limit: 5 },
+      )) as {
+        readonly supported: boolean
+        readonly contacts: readonly { readonly name: string; readonly phones: readonly { readonly e164: string | null }[] }[]
+      }
+      try Effect.try(() => assert.strictEqual(found.supported, true))
+      try Effect.try(() => assert.strictEqual(found.contacts[0]?.name, "Morgan Patel"))
+      try Effect.try(() => assert.strictEqual(found.contacts[0]?.phones[0]?.e164, "+14155550123"))
+
+      const policyAfter = try policyMachine.get()
+      const callAfter = try callMachine.get()
+      try Effect.try(() => assert.strictEqual(policyAfter.allowlist.length, 0))
+      try Effect.try(() => assert.strictEqual(callAfter.calls.length, 0))
+    }
   })
 })

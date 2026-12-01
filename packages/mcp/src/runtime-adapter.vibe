@@ -31,6 +31,7 @@ import {
   type CallTranscriptTurn,
   type PendingRelayTurn,
 } from "./backend.vibe"
+import { searchContacts, type ContactsSearchExecutor } from "./contacts.ts"
 import { oauthServerStoreLayer } from "./oauth.vibe"
 
 function mapHealthStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
@@ -182,6 +183,7 @@ export interface StoreBlueboxBackendOptions {
   readonly brain?: CallBrain
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>
   readonly oauthPersistPath?: string
+  readonly searchContacts?: ContactsSearchExecutor
 }
 
 export effect function makeStoreBlueboxBackend(
@@ -400,6 +402,16 @@ export effect function makeStoreBlueboxBackend(
         return { delivered: false }
       }
       return { delivered: true, turnId: ack.turnId }
+    },
+    effect searchContacts(input) {
+      const executor: ContactsSearchExecutor =
+        options.searchContacts ?? ((query, limit) => searchContacts(query, { limit }))
+      return tryPromise(() => executor(input.query, input.limit)) catch effect (err) => {
+        throw new McpToolError({
+          code: "BACKEND_ERROR",
+          message: `Contacts search failed: ${toErrorMessage(err)}`,
+        })
+      }
     },
   }
 }
