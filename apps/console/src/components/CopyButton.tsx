@@ -47,22 +47,14 @@ export function CopyButton({
       <button
         type="button"
         aria-label={ariaLabel}
-        data-bbx="press"
-        data-mac={variant === "primary" ? "default-btn" : undefined}
+        data-sys="btn"
         data-copied={copyState === "copied" ? "" : undefined}
         data-failed={copyState === "failed" ? "" : undefined}
         onClick={() => void handleCopy()}
         className={cn(
-          "inline-flex cursor-pointer items-center justify-center rounded-sm border border-border font-mono font-bold",
+          variant === "primary" ? "btn btn-default" : "btn",
+          "inline-flex items-center justify-center",
           focusRing,
-          variant === "primary" ? "min-h-8 min-w-22 px-4 py-1 text-xs" : "min-h-7 min-w-18 px-2.5 py-1 text-xs",
-          copyState === "copied"
-            ? "bg-ok text-primary-foreground"
-            : copyState === "failed"
-              ? "bg-destructive text-destructive-foreground"
-              : variant === "primary"
-                ? "bg-primary text-primary-foreground hover:opacity-90"
-                : "bg-card text-foreground hover:bg-foreground hover:text-background",
         )}
       >
         {copyState === "idle" ? (

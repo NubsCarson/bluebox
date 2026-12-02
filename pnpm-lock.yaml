@@ -39,6 +39,9 @@ catalogs:
     '@radix-ui/react-slot':
       specifier: ^1.5.0
       version: 1.5.0
+    '@sakun/system.css':
+      specifier: 0.1.11
+      version: 0.1.11
     '@storybook/addon-a11y':
       specifier: 10.6.7
       version: 10.6.7
@@ -178,10 +181,10 @@ importers:
         version: 26.6.11
       '@vitest/browser':
         specifier: 'catalog:'
-        version: 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+        version: 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
-        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)
@@ -217,16 +220,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   apps/console:
     dependencies:
@@ -239,6 +242,9 @@ importers:
       '@repo/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@sakun/system.css':
+        specifier: 'catalog:'
+        version: 0.1.11
       agent-deeplinks:
         specifier: 'catalog:'
         version: 0.1.80(react@19.3.1)
@@ -263,7 +269,7 @@ importers:
         version: 4.1.1(effect@4.1.1)(vitest@5.1.0)
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -275,10 +281,10 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 'catalog:'
-        version: 6.3.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 6.3.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@vitest/browser-playwright':
         specifier: 'catalog:'
-        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       happy-dom:
         specifier: 'catalog:'
         version: 21.0.4
@@ -296,16 +302,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/cli:
     dependencies:
@@ -327,19 +333,25 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.1
+      ws:
+        specifier: 'catalog:'
+        version: 8.23.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@types/ws':
+        specifier: 'catalog:'
+        version: 8.18.2
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/core:
     dependencies:
@@ -367,16 +379,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/design-system:
     devDependencies:
@@ -394,7 +406,7 @@ importers:
         version: 8.74.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3)
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
 
   packages/eliza-bridge:
     dependencies:
@@ -410,6 +422,9 @@ importers:
       '@bluebox/voice':
         specifier: workspace:*
         version: link:../voice
+      '@elizaos/core':
+        specifier: '>=2.0.0 || >=4.0.0-alpha.0'
+        version: 2.0.5
       effect:
         specifier: 'catalog:'
         version: 4.1.1
@@ -431,16 +446,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/mcp:
     dependencies:
@@ -483,16 +498,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/phone:
     dependencies:
@@ -526,16 +541,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/ui:
     dependencies:
@@ -572,13 +587,13 @@ importers:
         version: 10.6.7(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))
       '@storybook/addon-vitest':
         specifier: 'catalog:'
-        version: 10.6.7(@vitest/browser-playwright@5.1.0)(@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vitest@5.1.0)
+        version: 10.6.7(@vitest/browser-playwright@5.1.0)(@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vitest@5.1.0)
       '@storybook/react-vite':
         specifier: 'catalog:'
-        version: 10.6.7(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 10.6.7(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.3
@@ -587,7 +602,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
-        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       happy-dom:
         specifier: 'catalog:'
         version: 21.0.4
@@ -614,13 +629,13 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/voice:
     dependencies:
@@ -657,16 +672,16 @@ importers:
         version: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 'catalog:'
-        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7)
+        version: https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
-        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+        version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
 
@@ -869,6 +884,9 @@ packages:
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
 
+  '@borewit/text-codec@0.2.3':
+    resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
+
   '@boundaries/config@1.0.3':
     resolution: {integrity: sha512-T514t40kNQljLFGu++iBT99H9f12UYi/GtHT2JGgL6+PWrAeX5OM9wDFQAuBhOInLQYWCPBLLBexhXLKpLA0pw==}
     engines: {node: '>=18.18'}
@@ -1047,6 +1065,10 @@ packages:
     peerDependencies:
       effect: ^4.1.1
       vitest: '>=5.0.0 <6.0.0'
+
+  '@elizaos/core@2.0.5':
+    resolution: {integrity: sha512-DWW5vHdUbtysiPvjKfGsp15k8vernnP6LOzjF6r360qq4/GDFb2XZzbCpPb+BqmKPEX4lIlErDrYPaMtd4edRw==}
+    engines: {node: '>=24.0.0'}
 
   '@emnapi/core@1.11.0':
     resolution: {integrity: sha512-l9Oo58x0HOP5znGzVhYW9U3e5wVuA4LAZU2AGezTmkhO1CgQRFDhDg4nneHsu/t3WniXg9QrG2nIXL/ZS8ln8Q==}
@@ -2098,6 +2120,9 @@ packages:
       rollup:
         optional: true
 
+  '@sakun/system.css@0.1.11':
+    resolution: {integrity: sha512-Zpl6Uoq7J3A/77knLBqgcdAcmyeZo38O7WKJMT1KVIxCVzSDulJnSKWNXF/7EHUXCTjYuOWE9D5DkxmJe533tg==}
+
   '@smithy/abort-controller@2.2.0':
     resolution: {integrity: sha512-wRlta7GuLWpTqtFfGo+nZyOO1vEvewdNR1R4rTxpC8XU6vG/NDyrFBhwLZsqg1NUoR1noVaXJPC/7ZK47QCySw==}
     engines: {node: '>=14.0.0'}
@@ -2457,6 +2482,13 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
+  '@tokenizer/inflate@0.6.1':
+    resolution: {integrity: sha512-EuqSyHdOXN61cc5/rsW6uUn1TJZJGZr56jlkUbsLwVJ6uHgvwQyFkYfOCf+zzPFAYjftPk1WeJnEhpLVvzbm1A==}
+    engines: {node: '>=18'}
+
+  '@tokenizer/token@0.3.0':
+    resolution: {integrity: sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==}
+
   '@ts-morph/common@0.26.1':
     resolution: {integrity: sha512-Sn28TGl/4cFpcM+jwsH1wLncYq3FtN/BIpem+HOygfBWPT5pAeS5dB4VFVzV8FbnOKHpDLZmvAl4AjPEev5idA==}
 
@@ -2621,6 +2653,10 @@ packages:
     resolution: {integrity: sha512-XSZmOtMUbWCBIM+2BK134FyMFxmll1mW2mPLk/PSwYQYzGIPMgJAqL929U4qXVizLv7Xq5b7r41/o7Ombuwk0g==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
 
+  '@ungap/structured-clone@1.2.0':
+    resolution: {integrity: sha512-zuVdFrMJiuCDQUMCzQaD6KL28MjnqqN8XnAqiEq9PNm/hCPTSGfrXCOfwj1ow4LFb/tNymJPwsNbVePc1xFqrQ==}
+    deprecated: Potential CWE-502 - Update to 1.3.1 or higher
+
   '@valibot/to-json-schema@1.8.0':
     resolution: {integrity: sha512-a0M+uwCuQZEPAo65NYkFSJ14O5c213KoSZmPdoCfuFvUhfULi4T2Z6Tpjv6lTVMW9RoLm74RpRAjNEa43KcN+g==}
     peerDependencies:
@@ -2711,6 +2747,10 @@ packages:
     resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
     engines: {node: '>=14.0'}
 
+  adze@2.3.0:
+    resolution: {integrity: sha512-c5I7uXn5jZ075LbW0lhkmllq4OLQsLHbEV63MbykOQr/VPIOdTgbxGH4QoXHqakAUO3rUSEmURd5eM9GgpJB6g==}
+    engines: {node: '>=18.19.0'}
+
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
@@ -2751,6 +2791,9 @@ packages:
 
   antlr4ts@0.5.0-alpha.4:
     resolution: {integrity: sha512-WPQDt1B74OfPv/IMS2ekXAKkTZIHl88uMetg6q3OTqgFxZ/dxDXI0EWLyZid/1Pe6hTftyg5N7gel5wNAGxXyQ==}
+
+  argparse@2.0.1:
+    resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
 
   argparse@3.0.4:
     resolution: {integrity: sha512-fwWK3Zq22l4XJJjx5mcBHGikIk+hJqO+32dPm0Jur7+rtG5x1scOjSfdT9ZKeWHPpsya/l0HHK4tDImBkTrtvA==}
@@ -3020,6 +3063,9 @@ packages:
     resolution: {integrity: sha512-/ENhr1iBM1ZfDBdLRCwSuOZ6SCv6cN6Tl3xvtJDHJbFJYjiYy6AHrzPtU/FSCvEG16YTcCNqkO/xDBxaDHIh8w==}
     hasBin: true
 
+  draggabilly@3.0.0:
+    resolution: {integrity: sha512-aEs+B6prbMZQMxc9lgTpCBfyCUhRur/VFucHhIOvlvvdARTj7TcDmX/cdOUtqbjJJUh7+agyJXR5Z6IFe1MxwQ==}
+
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
     engines: {node: '>= 0.4'}
@@ -3050,6 +3096,10 @@ packages:
   enhanced-resolve@5.27.1:
     resolution: {integrity: sha512-QnT3ioXm47iCbUZ4yz+I04XStINU9hslvd0XuifFqp9VjkEP3tOAhmhfbRCn4W5uFlpP76XqzFh4eQ8wRGRWMQ==}
     engines: {node: '>=10.13.0'}
+
+  entities@4.5.0:
+    resolution: {integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==}
+    engines: {node: '>=0.12'}
 
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
@@ -3259,6 +3309,9 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
+  ev-emitter@2.1.2:
+    resolution: {integrity: sha512-jQ5Ql18hdCQ4qS+RCrbLfz1n+Pags27q5TwMKvZyhp5hh2UULUYZUy1keqj6k6SYsdqIYjnmz7xyyEY0V67B8Q==}
+
   eventsource-parser@3.1.1:
     resolution: {integrity: sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==}
     engines: {node: '>=18.0.0'}
@@ -3325,6 +3378,10 @@ packages:
   file-entry-cache@11.1.5:
     resolution: {integrity: sha512-+PFTHITI08JIGhnNpGNI8T8inUpgZfk3GNEqfT9R2zZV2iFXg3CvqzSl/uEhs7TSGujYRELEANyDvS8Fj7+S7Q==}
 
+  file-type@22.3.0:
+    resolution: {integrity: sha512-PrPedgnnWl5bWz3JHgar0QSzRvzeyFh7dZ9JpYOgcPZu4KALS9zw4MMa6qXRYyjeBsAlpaWB2boLuG991+0HIQ==}
+    engines: {node: '>=22'}
+
   fill-range@7.1.1:
     resolution: {integrity: sha512-YsGpe3WHLK8ZYi4tWDg2Jy3ebRz2rXowDxnld4bkQB00cc/1Zw9AWnC0i9ztDJitivtQvaI9KaLyKrc+hBW0yg==}
     engines: {node: '>=8'}
@@ -3390,6 +3447,9 @@ packages:
   get-proto@1.0.1:
     resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
     engines: {node: '>= 0.4'}
+
+  get-size@3.0.0:
+    resolution: {integrity: sha512-Y8aiXLq4leR7807UY0yuKEwif5s3kbVp1nTv+i4jBeoUzByTLKkLWu/HorS6/pB+7gsB0o7OTogC8AoOOeT0Hw==}
 
   glob-parent@5.1.2:
     resolution: {integrity: sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==}
@@ -3470,6 +3530,9 @@ packages:
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
     engines: {node: '>=0.10.0'}
+
+  ieee754@1.2.1:
+    resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
@@ -3701,6 +3764,9 @@ packages:
   line-column@1.0.2:
     resolution: {integrity: sha512-Ktrjk5noGYlHsVnYWh62FLVs4hTb8A3e+vucNZMgPeAOITdshMSgv4cCZQeRDjm7+goqmo6+liZwTXo+U3sVww==}
 
+  linkify-it@5.0.2:
+    resolution: {integrity: sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q==}
+
   locate-path@6.0.0:
     resolution: {integrity: sha512-iPZK6eYjbxRu3uB4/WZ3EsEIMJFMqAoopl3R+zuq0UjcAm/MO6KCweDgPfP3elTztoKP3KtnVHxTn2NHBSDVUw==}
     engines: {node: '>=10'}
@@ -3737,6 +3803,10 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
+  markdown-it@14.3.3:
+    resolution: {integrity: sha512-L//tDAkjTjJCU6pBUSBTgs3Kg4InVaZuUZog/b6V12UKhcDQ7S78877ibbCanRExwPuYP1CZD7Gd2dxSy1GXRg==}
+    hasBin: true
+
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
@@ -3746,6 +3816,9 @@ packages:
 
   mdn-data@2.38.1:
     resolution: {integrity: sha512-Szm3orFLXzfE0+i+lTqxl37von6JY7Du5PRj7Lw6ScS4NiLVK5565eWJ9JkpImJ26OWkXXgX6r4Q51SZYcLHCw==}
+
+  mdurl@2.1.0:
+    resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
 
   media-typer@1.1.1:
     resolution: {integrity: sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==}
@@ -3968,6 +4041,10 @@ packages:
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
+
+  punycode.js@2.3.1:
+    resolution: {integrity: sha512-uxFIHU0YlHYhDQtV4R9J6a52SLx28BCjT+4ieh7IGbgwVJWO+km431c4yRlREUAsAmt/uMjQUyQHNEPf0M39CA==}
+    engines: {node: '>=6'}
 
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
@@ -4208,6 +4285,10 @@ packages:
     resolution: {integrity: sha512-SlyRoSkdh1dYP0PzclLE7r0M9sgbFKKMFXpFRUMNuKhQSbC6VQIGzq3E0qsfvGJaUFJPGv6Ws1NZ/haTAjfbMA==}
     engines: {node: '>=12'}
 
+  strtok3@10.8.0:
+    resolution: {integrity: sha512-e6bW3fD6V01DPmcbLfNtn0cjsiHvTKS/hivgbzqYMfHb/nLes4QQ0H5QBxlkPQayF4xv08AvlSgptGwN86Eemw==}
+    engines: {node: '>=18'}
+
   stylelint-config-recommended@19.1.0:
     resolution: {integrity: sha512-DurXBzvz2cmVX2rM1JMDCbPIq+MRKhIPY743lFk1DjUoyx7giLfN+HR8Hilw+kE2nE5blaXhVf66edvQGnLdwA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
@@ -4295,6 +4376,10 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
+  token-types@6.2.0:
+    resolution: {integrity: sha512-s9euYHM//T3loJtbNUYdbAzsMlvKBeRS+XCLFy+UGosMQH19Hwjap5k19i4PPAEJJBsVIpMpVTxl4fIqCuNfUg==}
+    engines: {node: '>=14.16'}
+
   totalist@3.0.1:
     resolution: {integrity: sha512-sf4i37nQ2LBx4m3wB74y+ubopq6W/dIzXg0FDGjsYnZHVa1Da8FH853wlL2gtUhg+xJXjfk3kUZS3BRoQeoQBQ==}
     engines: {node: '>=6'}
@@ -4356,10 +4441,17 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
+  uc.micro@2.1.0:
+    resolution: {integrity: sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A==}
+
   uglify-js@3.19.3:
     resolution: {integrity: sha512-v3Xu+yuwBXisp6QYTcH4UbH+xYJXqnq2m/LtQVWKWzYc1iehYnLixoQDN9FH6/j9/oybfd6W9Ghwkl8+UMKTKQ==}
     engines: {node: '>=0.8.0'}
     hasBin: true
+
+  uint8array-extras@1.6.0:
+    resolution: {integrity: sha512-8iAasVS4wUx0gPLjH8Xtz2PeDzTSiy8QiLGu2DT3X5GU+egFEQhpnbtkehbAwjvDcxIERmCYcysiODFmE3Ud0Q==}
+    engines: {node: '>=18'}
 
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
@@ -4367,6 +4459,9 @@ packages:
   undici@8.14.0:
     resolution: {integrity: sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==}
     engines: {node: '>=22.19.0'}
+
+  unidragger@3.0.1:
+    resolution: {integrity: sha512-RngbGSwBFmqGBWjkaH+yB677uzR95blSQyxq6hYbrQCejH3Mx1nm8DVOuh3M9k2fQyTstWUG5qlgCnNqV/9jVw==}
 
   universal-user-agent@6.0.1:
     resolution: {integrity: sha512-yCzhz6FN2wU1NiiQRogkTQszlQSlpWaw8SvVegAc+bDxbzHgh1vX8uIe8OYyMH6DwH+sdTJsgMl36+mSMdRJIQ==}
@@ -4659,6 +4754,11 @@ packages:
   yallist@5.0.0:
     resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
     engines: {node: '>=18'}
+
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
 
   yargs-parser@21.1.1:
     resolution: {integrity: sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==}
@@ -5067,6 +5167,8 @@ snapshots:
 
   '@blazediff/core@1.10.0': {}
 
+  '@borewit/text-codec@0.2.3': {}
+
   '@boundaries/config@1.0.3':
     dependencies:
       '@boundaries/elements': 3.3.4
@@ -5205,7 +5307,18 @@ snapshots:
   '@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0)':
     dependencies:
       effect: 4.1.1
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  '@elizaos/core@2.0.5':
+    dependencies:
+      adze: 2.3.0
+      file-type: 22.3.0
+      json5: 2.2.3
+      markdown-it: 14.3.3
+      yaml: 2.9.1
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - supports-color
 
   '@emnapi/core@1.11.0':
     dependencies:
@@ -5545,11 +5658,11 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       glob: 13.0.7
       react-docgen-typescript: 2.4.0(typescript@6.0.3)
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
     optionalDependencies:
       typescript: 6.0.3
 
@@ -6075,6 +6188,10 @@ snapshots:
       estree-walker: 2.0.2
       picomatch: 4.0.7
 
+  '@sakun/system.css@0.1.11':
+    dependencies:
+      draggabilly: 3.0.0
+
   '@smithy/abort-controller@2.2.0':
     dependencies:
       '@smithy/types': 2.12.0
@@ -6319,23 +6436,23 @@ snapshots:
       axe-core: 4.14.1
       storybook: 10.6.7(@types/react@19.3.3)(react@19.3.1)
 
-  '@storybook/addon-vitest@10.6.7(@vitest/browser-playwright@5.1.0)(@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vitest@5.1.0)':
+  '@storybook/addon-vitest@10.6.7(@vitest/browser-playwright@5.1.0)(@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vitest@5.1.0)':
     dependencies:
       '@storybook/global': 5.0.0
       '@storybook/icons': 2.2.0(react@19.3.1)
       storybook: 10.6.7(@types/react@19.3.3)(react@19.3.1)
     optionalDependencies:
-      '@vitest/browser': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
-      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@vitest/browser': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
+      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - react
 
-  '@storybook/builder-vite@10.6.7(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@storybook/builder-vite@10.6.7(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       storybook: 10.6.7(@types/react@19.3.3)(react@19.3.1)
       ts-dedent: 2.3.0
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   '@storybook/global@5.0.0': {}
 
@@ -6352,11 +6469,11 @@ snapshots:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@storybook/react-vite@10.6.7(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@storybook/react-vite@10.6.7(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
-      '@joshwooding/vite-plugin-react-docgen-typescript': 0.7.0(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@joshwooding/vite-plugin-react-docgen-typescript': 0.7.0(typescript@6.0.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@rollup/pluginutils': 5.5.1
-      '@storybook/builder-vite': 10.6.7(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@storybook/builder-vite': 10.6.7(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@storybook/react': 10.6.7(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.7(@types/react@19.3.3)(react@19.3.1))(typescript@6.0.3)
       empathic: 2.1.0
       magic-string: 1.4.5
@@ -6366,7 +6483,7 @@ snapshots:
       resolve: 1.22.14
       storybook: 10.6.7(@types/react@19.3.3)(react@19.3.1)
       tsconfig-paths: 4.2.0
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -6462,12 +6579,12 @@ snapshots:
       '@tailwindcss/oxide-win32-arm64-msvc': 4.3.5
       '@tailwindcss/oxide-win32-x64-msvc': 4.3.5
 
-  '@tailwindcss/vite@4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@tailwindcss/vite@4.3.5(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -6492,6 +6609,16 @@ snapshots:
   '@testing-library/user-event@14.6.13(@testing-library/dom@10.4.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
+
+  '@tokenizer/inflate@0.6.1':
+    dependencies:
+      debug: 4.4.3
+      strtok3: 10.8.0
+      token-types: 6.2.0
+    transitivePeerDependencies:
+      - supports-color
+
+  '@tokenizer/token@0.3.0': {}
 
   '@ts-morph/common@0.26.1':
     dependencies:
@@ -6685,39 +6812,41 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       eslint-visitor-keys: 5.0.1
 
+  '@ungap/structured-clone@1.2.0': {}
+
   '@valibot/to-json-schema@1.8.0(valibot@1.5.0(typescript@6.0.3))':
     dependencies:
       valibot: 1.5.0(typescript@6.0.3)
 
-  '@vitejs/plugin-react@6.3.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@vitejs/plugin-react@6.3.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@rolldown/pluginutils': 1.1.1
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
-  '@vitest/browser-playwright@5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)':
+  '@vitest/browser-playwright@5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)':
     dependencies:
-      '@vitest/browser': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
-      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@vitest/browser': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
+      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       playwright: 1.65.0
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)':
+  '@vitest/browser@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@vitest/ui': 5.1.0(vitest@5.1.0)
       '@vitest/utils': 5.1.0
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -6733,14 +6862,14 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 2.0.0
 
-  '@vitest/mocker@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))':
+  '@vitest/mocker@5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.0
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   '@vitest/pretty-format@3.2.4':
     dependencies:
@@ -6764,7 +6893,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   '@vitest/utils@3.2.4':
     dependencies:
@@ -6792,6 +6921,11 @@ snapshots:
   acorn@8.19.0: {}
 
   adm-zip@0.6.1: {}
+
+  adze@2.3.0:
+    dependencies:
+      '@ungap/structured-clone': 1.2.0
+      picocolors: 1.1.1
 
   agent-base@7.1.4: {}
 
@@ -6826,6 +6960,8 @@ snapshots:
   ansi-styles@5.2.0: {}
 
   antlr4ts@0.5.0-alpha.4: {}
+
+  argparse@2.0.1: {}
 
   argparse@3.0.4: {}
 
@@ -7081,6 +7217,11 @@ snapshots:
       '@dprint/win32-arm64': 0.64.3
       '@dprint/win32-x64': 0.64.3
 
+  draggabilly@3.0.0:
+    dependencies:
+      get-size: 3.0.0
+      unidragger: 3.0.1
+
   dunder-proto@1.0.1:
     dependencies:
       call-bind-apply-helpers: 1.0.2
@@ -7107,6 +7248,8 @@ snapshots:
     dependencies:
       graceful-fs: 4.2.12
       tapable: 2.3.4
+
+  entities@4.5.0: {}
 
   entities@7.0.1: {}
 
@@ -7402,6 +7545,8 @@ snapshots:
 
   etag@1.8.1: {}
 
+  ev-emitter@2.1.2: {}
+
   eventsource-parser@3.1.1: {}
 
   eventsource@3.0.7:
@@ -7490,6 +7635,15 @@ snapshots:
     dependencies:
       flat-cache: 6.1.23
 
+  file-type@22.3.0:
+    dependencies:
+      '@tokenizer/inflate': 0.6.1
+      strtok3: 10.8.0
+      token-types: 6.2.0
+      uint8array-extras: 1.6.0
+    transitivePeerDependencies:
+      - supports-color
+
   fill-range@7.1.1:
     dependencies:
       to-regex-range: 5.0.1
@@ -7570,6 +7724,8 @@ snapshots:
     dependencies:
       dunder-proto: 1.0.1
       es-object-atoms: 1.1.2
+
+  get-size@3.0.0: {}
 
   glob-parent@5.1.2:
     dependencies:
@@ -7666,6 +7822,8 @@ snapshots:
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
+
+  ieee754@1.2.1: {}
 
   ignore@5.3.2: {}
 
@@ -7850,6 +8008,10 @@ snapshots:
       isarray: 1.0.0
       isobject: 2.1.0
 
+  linkify-it@5.0.2:
+    dependencies:
+      uc.micro: 2.1.0
+
   locate-path@6.0.0:
     dependencies:
       p-locate: 5.0.0
@@ -7880,11 +8042,22 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  markdown-it@14.3.3:
+    dependencies:
+      argparse: 2.0.1
+      entities: 4.5.0
+      linkify-it: 5.0.2
+      mdurl: 2.1.0
+      punycode.js: 2.3.1
+      uc.micro: 2.1.0
+
   math-intrinsics@1.1.0: {}
 
   mdn-data@2.27.1: {}
 
   mdn-data@2.38.1: {}
+
+  mdurl@2.1.0: {}
 
   media-typer@1.1.1: {}
 
@@ -8114,6 +8287,8 @@ snapshots:
     dependencies:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
+
+  punycode.js@2.3.1: {}
 
   punycode@2.3.1: {}
 
@@ -8407,6 +8582,10 @@ snapshots:
 
   strip-indent@4.1.1: {}
 
+  strtok3@10.8.0:
+    dependencies:
+      '@tokenizer/token': 0.3.0
+
   stylelint-config-recommended@19.1.0(stylelint@18.1.0):
     dependencies:
       stylelint: 18.1.0
@@ -8488,6 +8667,12 @@ snapshots:
 
   toidentifier@1.0.1: {}
 
+  token-types@6.2.0:
+    dependencies:
+      '@borewit/text-codec': 0.2.3
+      '@tokenizer/token': 0.3.0
+      ieee754: 1.2.1
+
   totalist@3.0.1: {}
 
   ts-algebra@2.0.0: {}
@@ -8555,12 +8740,20 @@ snapshots:
 
   typescript@6.0.3: {}
 
+  uc.micro@2.1.0: {}
+
   uglify-js@3.19.3:
     optional: true
+
+  uint8array-extras@1.6.0: {}
 
   undici-types@8.9.0: {}
 
   undici@8.14.0: {}
+
+  unidragger@3.0.1:
+    dependencies:
+      ev-emitter: 2.1.2
 
   universal-user-agent@6.0.1: {}
 
@@ -8621,12 +8814,12 @@ snapshots:
     optionalDependencies:
       '@effect/platform-node': 4.1.1(effect@4.1.1)(redis@6.4.0(@opentelemetry/api@1.10.0))
 
-  vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)):
+  vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       magic-string: 1.4.3
       vibelang: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3):
     dependencies:
@@ -8642,7 +8835,7 @@ snapshots:
       vibelang-linux-arm64: 0.0.13
       vibelang-linux-x64: 0.0.13
 
-  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)(zod@4.6.7):
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7):
     dependencies:
       '@antithesishq/bombadil': 0.7.10
       '@informalsystems/quint': 0.33.1
@@ -8651,17 +8844,17 @@ snapshots:
       typescript: 6.0.3
     optionalDependencies:
       '@effect/vitest': 4.1.1(effect@4.1.1)(vitest@5.1.0)
-      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       effect: 4.1.1
       vibelang: 0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3)
-      vibelang-vite: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
-      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      vibelang-vite: 0.0.13(vibelang@0.0.13(@babel/core@7.29.16)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+      vitest: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - supports-color
       - zod
 
-  vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0):
+  vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -8673,11 +8866,12 @@ snapshots:
       esbuild: 0.28.2
       fsevents: 2.3.3
       jiti: 2.7.0
+      yaml: 2.9.1
 
-  vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)):
+  vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+      '@vitest/mocker': 5.1.0(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -8688,12 +8882,12 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.4.0
       tinyglobby: 0.2.17
-      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       '@types/node': 26.6.11
-      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))(vitest@5.1.0)
+      '@vitest/browser-playwright': 5.1.0(playwright@1.65.0)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)
       '@vitest/ui': 5.1.0(vitest@5.1.0)
       happy-dom: 21.0.4
     transitivePeerDependencies:
@@ -8736,6 +8930,8 @@ snapshots:
   yallist@3.1.1: {}
 
   yallist@5.0.0: {}
+
+  yaml@2.9.1: {}
 
   yargs-parser@21.1.1: {}
 

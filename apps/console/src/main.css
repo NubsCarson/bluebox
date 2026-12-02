@@ -1,150 +1,108 @@
 @import "@repo/design-system/theme.css";
+@import "@sakun/system.css" layer(components);
 @import "@repo/ui/styles.css";
 
 :root {
-  color-scheme: light dark;
-
-  --mac-accent-light: oklch(45% 0.21 258deg);
-  --mac-accent-dark: oklch(73% 0.17 254deg);
-  --mac-scroll-track-light: oklch(92% 0.004 85deg);
-  --mac-scroll-track-dark: oklch(16% 0.006 250deg);
-  --mac-scroll-thumb-light: oklch(24% 0 0deg);
-  --mac-scroll-thumb-dark: oklch(74% 0.005 85deg);
-  --mac-stipple-dot: oklch(11% 0 0deg / 16%);
-  --mac-stipple-bg: var(--background);
-  --mac-shadow-ink: oklch(0% 0 0deg / 88%);
-  --mac-stripe-ink: oklch(11% 0 0deg / 85%);
-  --mac-accent: var(--mac-accent-light);
-  --mac-scroll-track: var(--mac-scroll-track-light);
-  --mac-scroll-thumb: var(--mac-scroll-thumb-light);
-
-  @media (prefers-color-scheme: dark) {
-    --mac-accent: var(--mac-accent-dark);
-    --mac-scroll-track: var(--mac-scroll-track-dark);
-    --mac-scroll-thumb: var(--mac-scroll-thumb-dark);
-    --mac-stipple-dot: oklch(96% 0.005 85deg / 11%);
-    --mac-shadow-ink: oklch(0% 0 0deg / 95%);
-    --mac-stripe-ink: oklch(84% 0.005 85deg / 65%);
-  }
-
-  @supports (color: light-dark(white, black)) {
-    --mac-accent: light-dark(var(--mac-accent-light), var(--mac-accent-dark));
-    --mac-scroll-track: light-dark(var(--mac-scroll-track-light), var(--mac-scroll-track-dark));
-    --mac-scroll-thumb: light-dark(var(--mac-scroll-thumb-light), var(--mac-scroll-thumb-dark));
-    --mac-stipple-dot: light-dark(oklch(11% 0 0deg / 16%), oklch(96% 0.005 85deg / 11%));
-    --mac-shadow-ink: light-dark(oklch(0% 0 0deg / 88%), oklch(0% 0 0deg / 95%));
-    --mac-stripe-ink: light-dark(oklch(11% 0 0deg / 85%), oklch(84% 0.005 85deg / 65%));
-  }
-
-  &:has(> head > meta[name="color-scheme"][content="dark"]) {
-    color-scheme: dark;
-  }
-
-  &:has(> head > meta[name="color-scheme"][content="light"]) {
-    color-scheme: light;
-  }
-
-  accent-color: var(--mac-accent);
-  scrollbar-color: var(--mac-scroll-thumb) var(--mac-scroll-track);
-}
-
-@supports not (scrollbar-color: auto) {
-  :root {
-    scrollbar-width: auto;
-  }
-
-  ::-webkit-scrollbar {
-    width: 14px;
-    height: 14px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: var(--mac-scroll-track);
-    border-left: 1px solid var(--border);
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: var(--mac-scroll-thumb);
-    border: 2px solid var(--mac-scroll-track);
-  }
+  color-scheme: light;
 }
 
 body {
-  background-color: var(--background);
+  background:
+    linear-gradient(90deg, var(--card) 21px, transparent 1%) 50%,
+    linear-gradient(var(--card) 21px, transparent 1%) 50%,
+    var(--foreground);
+  background-attachment: fixed;
+  background-size: 22px 22px;
   color: var(--foreground);
-  font-family: var(--font-sans);
+  font-family: "Chicago_12", "Geneva_9", sans-serif;
   font-variant-numeric: tabular-nums;
-  text-rendering: geometricprecision;
 }
 
-/* Classic 1984 Macintosh System 1-6 50% DeskPat 1-bit checkerboard stipple */
-[data-bbx="stage"] {
-  position: relative;
-  isolation: isolate;
-  background-color: var(--mac-stipple-bg);
+[data-sys="menubar"] {
+  border-bottom: 2px solid var(--foreground);
+  background-color: var(--card);
+  font-family: "Chicago_12", Chicago, sans-serif;
 }
 
-[data-bbx="dots"] {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(45deg, var(--mac-stipple-dot) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--mac-stipple-dot) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--mac-stipple-dot) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--mac-stipple-dot) 75%);
-  background-size: 4px 4px;
-  background-position: 0 0, 0 2px, 2px -2px, -2px 0;
-}
-
-[data-bbx="stage"][data-stipple="off"] [data-bbx="dots"] {
-  opacity: 0;
-}
-
-/* Classic Macintosh Menu Bar & Application Menus (modern-web-guidance app-menus) */
-[data-mac="menubar-shell"] {
-  border-bottom: 2px solid var(--border);
-  box-shadow: 0 2px 0 var(--mac-shadow-ink);
-}
-
-[role="menubar"] > [role="menuitem"] {
-  position: relative;
-  border-radius: 0;
-}
-
-[role="menubar"] > [role="menuitem"]:hover,
-[role="menubar"] > [role="menuitem"][aria-expanded="true"] {
-  background-color: var(--foreground);
-  color: var(--background);
-}
-
-[data-mac="menu-popover"] {
+[data-sys="window"] {
   margin: 0;
-  padding: 4px 0;
-  min-width: 13.5rem;
-  border: 2px solid var(--border);
-  background-color: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: 3px 3px 0 var(--mac-shadow-ink);
+  min-width: 0;
+  border: 2px solid var(--foreground);
+  background-color: var(--card);
+  box-shadow: 3px 3px 0 var(--foreground);
 }
 
-[data-mac="menu-popover"]:popover-open {
+[data-sys="window"] .title-bar {
+  height: 1.85rem;
+  margin: 0.15rem 0.15rem 0;
+  padding: 0.25rem 0.2rem;
+}
+
+[data-sys="window"] .title-bar .title {
+  font-family: "Chicago_12", Chicago, sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+[data-sys="window"] .window-pane {
+  height: auto;
+  overflow-y: visible;
+  font-family: "Geneva_9", "Chicago_12", sans-serif;
+  font-size: 1rem;
+  letter-spacing: 0;
+}
+
+[data-sys="chicago"] {
+  font-family: Chicago, "Chicago_12", sans-serif;
+}
+
+[data-sys="chicago-12"] {
+  font-family: "Chicago_12", Chicago, sans-serif;
+}
+
+[data-sys="monaco"] {
+  font-family: "SF Mono", Menlo, Monaco, ui-monospace, monospace;
+}
+
+[data-sys="btn"] {
+  font-family: "Chicago_12", Chicago, sans-serif;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  padding: 0.2rem 0.85rem;
+}
+
+[data-sys="btn-active"] {
+  background-color: var(--foreground);
+  color: var(--card);
+}
+
+[data-sys="menu-pop"] {
+  margin: 0;
+  padding: 2px 0;
+  min-width: 12.5rem;
+  border: 2px solid var(--foreground);
+  background-color: var(--card);
+  box-shadow: 2px 2px 0 var(--foreground);
+  font-family: "Chicago_12", Chicago, sans-serif;
+}
+
+[data-sys="menu-pop"]:popover-open {
   display: block;
 }
 
 @supports not selector(:popover-open) {
-  [data-mac="menu-popover"]:not([data-open="true"]) {
+  [data-sys="menu-pop"]:not([data-open="true"]) {
     display: none;
   }
 
-  [data-mac="menu-popover"][data-open="true"] {
+  [data-sys="menu-pop"][data-open="true"] {
     display: block;
   }
 }
 
 @supports (position-area: block-end) {
-  [data-mac="menu-popover"] {
+  [data-sys="menu-pop"] {
     position: fixed;
     inset: auto;
     position-area: block-end span-inline-end;
@@ -154,7 +112,7 @@ body {
 }
 
 @supports not (position-area: block-end) {
-  [data-mac="menu-popover"] {
+  [data-sys="menu-pop"] {
     position: fixed;
     inset: auto;
     margin: 0;
@@ -167,204 +125,70 @@ body {
   }
 }
 
-[data-mac="menu-item"]:hover,
-[data-mac="menu-item"]:focus-visible {
+[data-sys="menu-item"]:hover,
+[data-sys="menu-item"]:focus-visible,
+[role="menubar"] > [role="menuitem"]:hover,
+[role="menubar"] > [role="menuitem"][aria-expanded="true"] {
   background-color: var(--foreground);
-  color: var(--background);
+  color: var(--card);
   outline: none;
 }
 
-/* Classic 1984 Macintosh System 6 Window Chrome */
-[data-mac="window"] {
-  position: relative;
-  border: 2px solid var(--border);
-  background-color: var(--card);
-  color: var(--card-foreground);
-  box-shadow: 4px 4px 0 var(--mac-shadow-ink);
+[data-sys="hw-frame"] {
+  border: 2px solid var(--foreground);
+  box-shadow: 2px 2px 0 var(--foreground);
 }
 
-/* 6-stripe horizontal Macintosh active window title bar */
-[data-mac="titlebar"] {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-  padding: 3px 8px;
-  border-bottom: 2px solid var(--border);
-  background-color: var(--card);
-}
-
-[data-mac="stripes"] {
-  position: absolute;
-  inset: 5px 8px;
-  pointer-events: none;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--mac-stripe-ink) 0,
-    var(--mac-stripe-ink) 1px,
-    transparent 1px,
-    transparent 3px
-  );
-}
-
-[data-mac="title-pill"] {
-  position: relative;
-  z-index: 1;
-  background-color: var(--card);
-  padding: 0 10px;
-}
-
-[data-mac="win-box"] {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--border);
-  background-color: var(--card);
-  box-shadow: 0 0 0 2px var(--card);
-}
-
-[data-mac="win-box"]:hover {
-  background-color: var(--foreground);
-  color: var(--background);
-}
-
-/* Classic Macintosh double-ring default button */
-[data-mac="default-btn"] {
-  box-shadow:
-    0 0 0 2px var(--card),
-    0 0 0 4px var(--border);
-}
-
-/* Crisp recessed panel / Finder terminal box */
-[data-bbx="command"],
-[data-bbx="code"] {
-  border: 1.5px solid var(--border);
-  box-shadow: inset 1px 1px 0 oklch(0% 0 0deg / 12%);
-}
-
-[data-bbx="agent"] {
-  border: 1.5px solid var(--border);
-  box-shadow: 2px 2px 0 var(--mac-shadow-ink);
-  transition:
-    background-color 90ms ease-out,
-    color 90ms ease-out;
-}
-
-[data-bbx="agent"]:hover {
-  background-color: var(--foreground);
-  color: var(--background);
-}
-
-[data-bbx="agent"]:active {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--mac-shadow-ink);
-}
-
-[data-bbx="bento"] {
-  border: 2px solid var(--border);
-  background-color: var(--card);
-  box-shadow: 4px 4px 0 var(--mac-shadow-ink);
-}
-
-[data-bbx="hub"] {
-  position: relative;
-  border: 2px solid var(--border);
-  background-color: var(--card);
-  box-shadow: 4px 4px 0 var(--mac-shadow-ink);
-}
-
-/* 1:1 Hardware photo & authentic 1-bit Bill Atkinson bitmap frame */
-[data-mac="hw-frame"] {
-  border: 2px solid var(--border);
-  box-shadow: 3px 3px 0 var(--mac-shadow-ink);
-}
-
-[data-mac="pixelated"] {
+[data-sys="pixelated"] {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
 
-/* Interactive hotspots directly over the 1:1 Wozniak 1971 Blue Box photo */
-[data-mac="photo-key"] {
+[data-sys="photo-key"] {
   border: 1.5px solid transparent;
   background-color: transparent;
-  transition: background-color 70ms ease-out, border-color 70ms ease-out;
 }
 
-[data-mac="photo-key"]:hover {
-  border-color: oklch(100% 0 0deg / 85%);
-  background-color: oklch(45% 0.21 258deg / 18%);
+[data-sys="photo-key"]:hover {
+  border-color: var(--card);
+  background-color: oklch(44% 0.21 258deg / 20%);
 }
 
-[data-mac="photo-key"]:focus-visible {
-  outline: 2px solid var(--ring);
+[data-sys="photo-key"]:focus-visible {
+  outline: 2px solid var(--foreground);
   outline-offset: 1px;
-  background-color: oklch(45% 0.21 258deg / 22%);
+  background-color: oklch(44% 0.21 258deg / 25%);
 }
 
-[data-mac="photo-key"][data-active="true"],
-[data-mac="photo-key"]:active {
-  border-color: oklch(100% 0 0deg / 95%);
-  background-color: oklch(45% 0.21 258deg / 42%);
+[data-sys="photo-key"][data-active="true"],
+[data-sys="photo-key"]:active {
+  border-color: var(--card);
+  background-color: oklch(44% 0.21 258deg / 45%);
 }
 
-/* Classic Macintosh Desktop Icon selection invert */
-[data-mac="desktop-icon"]:hover [data-mac="desktop-label"],
-[data-mac="desktop-icon"]:focus-visible [data-mac="desktop-label"] {
+[data-sys="desktop-icon"]:hover [data-sys="desktop-label"],
+[data-sys="desktop-icon"]:focus-visible [data-sys="desktop-label"] {
   background-color: var(--foreground);
-  color: var(--background);
+  color: var(--card);
 }
 
-/* 1-bit equalizer cells in Voice Engine window */
-[data-wave] {
-  border: 1px solid var(--border);
-}
-
-[data-wave="0"] {
-  background-color: var(--background);
-}
-
-[data-wave="1"] {
-  background-color: var(--secondary);
-}
-
-[data-wave="2"] {
-  background-color: var(--info);
-}
-
-[data-wave="3"] {
-  background-color: var(--foreground);
-}
-
-/* Tactile press */
-[data-bbx="press"] {
-  transition:
-    background-color 90ms ease-out,
-    color 90ms ease-out;
-}
-
-[data-bbx="press"]:active {
-  transform: translate(1px, 1px);
-}
-
-/* Native Macintosh About <dialog> */
-dialog[data-mac="about-dialog"] {
+dialog[data-sys="about-dialog"] {
   margin: auto;
   padding: 0;
-  width: min(92vw, 29rem);
-  border: 2px solid var(--border);
-  background-color: var(--card);
-  color: var(--card-foreground);
-  box-shadow: 6px 6px 0 var(--mac-shadow-ink);
+  width: min(92vw, 26rem);
+  border: 0;
+  background: transparent;
 }
 
-dialog[data-mac="about-dialog"]::backdrop {
-  background-color: oklch(0% 0 0deg / 45%);
+dialog[data-sys="about-dialog"]::backdrop {
+  background-color: oklch(0% 0 0deg / 35%);
+}
+
+/* Keep native inputs in /console crisp & readable */
+input,
+select,
+textarea {
+  font-family: Monaco, ui-monospace, monospace;
 }
 
 @keyframes bbx-copy-hold {
@@ -379,20 +203,6 @@ dialog[data-mac="about-dialog"]::backdrop {
 
 [data-bbx="copy-timer"] {
   animation: bbx-copy-hold 1.8s linear 1 forwards;
-}
-
-@keyframes bbx-mesh-dash {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-
-[data-bbx="mesh"] {
-  stroke-dasharray: 4 4;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: bbx-mesh-dash 2s linear infinite;
-  }
 }
 
 @keyframes bbx-pulse {

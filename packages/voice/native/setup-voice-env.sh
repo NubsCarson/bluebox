@@ -55,10 +55,11 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     "huggingface-hub>=0.25.0"
 
   if command -v swiftc >/dev/null 2>&1; then
-    printf '[bluebox] Compiling native CoreAudio helpers into %s...\n' "$BIN_DIR"
+    printf '[bluebox] Compiling native CoreAudio & Phone AX helpers into %s...\n' "$BIN_DIR"
     swiftc -O "$SCRIPT_DIR/bluebox-audio-tap.swift" -o "$BIN_DIR/bluebox-audio-tap"
     swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
-    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route"
+    swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$BIN_DIR/bluebox-phone-ui"
+    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route" "$BIN_DIR/bluebox-phone-ui"
   else
     printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
   fi

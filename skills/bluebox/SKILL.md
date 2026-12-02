@@ -40,7 +40,7 @@ When the user asks you to set up or connect Bluebox:
 
 1. **NEVER self-approve agent pairing or OAuth consent.** Pairing sessions (`Pairing.Machine`) require `humanConfirmed: true` via the human's local browser consent form (`/oauth/authorize`) or local CLI (`bluebox pair approve`).
 2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name, E.164 number, prepared `callId`, and `tel:` URI for explicit human approval in the Console or CLI.
-3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in Computer Use or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
+3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
 6. **NEVER persist call recordings without explicit consent.** Recording persistence requires both `recordRequested: true` and `ConsentGranted` on `Call.Machine`; denying or killing a call discards any unconsented audio immediately.
@@ -124,7 +124,7 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 
 ---
 
-## 3. Read-Only Contacts Lookup & Mac Phone Continuity Computer Use (`amontlabs/lcu`)
+## 3. Contacts, Phone Continuity (`bluebox-phone-ui` & Open-Source CU), and Zero-Click Carrier Streams
 
 ### Step A: Read-Only Contacts Resolution
 When a user asks to call someone by name (for example, *"Call Harbor Dental"* or *"Call Alex Rivera"*):
@@ -134,13 +134,24 @@ When a user asks to call someone by name (for example, *"Call Harbor Dental"* or
 3. Present the exact **name + normalized E.164 number** to the human and ask them to confirm before allowlisting (`bluebox allowlist add <e164>`) or preparing/approving the call.
 4. Never auto-allowlist and never dial silently on a contact match.
 
-### Step B: Native macOS Phone Continuity Dialog Handoff (Built-In Computer Use or `amontlabs/lcu`)
-When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS Phone Continuity / FaceTime displays a native OS confirmation banner (`Call <number>?`) before dialing and an OS `End` button to conclude the call:
+### Step B: Native macOS Phone Continuity Dialog Handoff (Open-Source CU Ladder)
+When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS Phone Continuity / FaceTime displays a native OS confirmation banner (`Call <number>?`) before dialing and an OS `End` button to conclude the call.
 
 1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
-2. **Use your agent's own built-in Computer Use** (if your agent runtime supports desktop/OS UI control) to click the native macOS `Call` button on the Continuity banner and the FaceTime/Phone `End` button when hanging up.
-3. **If your agent does NOT have built-in Computer Use**, install and connect **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** (Local Computer Use MCP — `https://github.com/amontlabs/lcu`) so your agent can inspect and click the native macOS `Call <number>?` banner and FaceTime/Phone `End` button cleanly over MCP.
-4. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
+2. **Preferred Open-Source Handoff Ladder (strictly public APIs, zero cursor hijack):**
+   1. **Built-in MIT `bluebox-phone-ui` (`AXPress`)** — Compiled automatically at `~/.bluebox/bin/bluebox-phone-ui` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.mobilephone` and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor`). Uses native macOS `AXUIElement` `AXPress` with zero cursor movement once the user enables Accessibility for their terminal/host in *System Settings → Privacy & Security → Accessibility*. Activated by passing `--auto-ui` to `bluebox call live`.
+   2. **Agent's built-in Computer Use** — If the host agent runtime already provides desktop UI control.
+   3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`, background no-focus-steal macOS automation) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)** (native Swift Accessibility CLI + MCP server).
+   4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
+   5. **1-Click Human Fallback** — When Accessibility is not granted, `bluebox call live` opens the native `tel:` dialog cleanly and waits for the human to click **Call** once while Bluebox drives the live audio & conversation loop.
+3. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
+
+### Step C: Zero-Click Carrier Media Streams (Twilio / Telnyx / SignalWire / LiveKit SIP)
+For completely headless, zero-click PSTN calling without macOS Phone Continuity dialogs, Bluebox mounts standard bidirectional Media Streams directly on `127.0.0.1:4290` (expose over Tailscale Funnel or Cloudflare Tunnel):
+
+- `POST /api/telephony/twiml` (and `GET /api/telephony/twiml`) — Returns TwiML `<Connect><Stream url="wss://<host>/api/telephony/stream" /></Connect>` with call metadata (`callId`, `voiceId`, `objective`, `opening`).
+- `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), queries the active conversational brain (`ElizaOS v4` / `mlx_lm` / `Ollama` / `LM Studio` / `Chat-Relay`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
+- Zero cloud voice fees: carrier trunk costs ~$0.01/min while STT, TTS, voice cloning, and local LLM run 100% on your machine.
 
 ---
 
@@ -207,8 +218,9 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
+bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
-bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--json]
+bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--json]
 bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
@@ -216,5 +228,7 @@ bluebox pair <start|approve|tokens|revoke> [--json]
 bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
+
+> **Live conversational calls (`bluebox call live`):** Auto-discovers the active brain in priority order (`--llm-url` / `BLUEBOX_LLM_URL` → **ElizaOS v4** `ELIZA_API_URL`/`:3000` → Local **MLX-LM** `:4292` via `bluebox brain start` → **Ollama** `:11434` → **LM Studio** `:1234` → **Agent Chat-Relay**), resolves macOS Contacts by name (`--to "Alex Rivera"`), verifies `Policy.Machine` + allowlist + kill switch, routes `BlackHole 2ch`, optionally clicks native macOS Phone Continuity via `--auto-ui` (`bluebox-phone-ui`), logs turns to SQLite (`/console`), and always restores CoreAudio on exit.
 
 > For local `stdio` MCP clients, invoke `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` so stdout remains pure newline-delimited JSON-RPC.

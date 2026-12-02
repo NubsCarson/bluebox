@@ -1,5 +1,29 @@
+export {
+  discoverLiveBrain,
+  generateBrainReply,
+  type BrainBackendKind,
+  type BrainProbeEntry,
+  type ChatTurnMessage,
+  type DiscoverBrainOptions,
+  type DiscoveredBrain,
+} from "./commands/brain.ts";
 export { createContactsCommand } from "./commands/contacts.ts";
 export { commands } from "./commands/index.ts";
+export {
+  buildTwimlResponse,
+  createTelephonyStreamHandler,
+  decodeUlawToPcm16,
+  decodeWavToPcm16,
+  dialTwilioCall,
+  encodePcm16ToUlaw,
+  encodeWavPcm16,
+  pcm16SampleToUlaw,
+  resamplePcm16,
+  ulawByteToPcm16,
+  type DialTwilioCallInput,
+  type TelephonyStreamHandlerOptions,
+  type TwimlOptions,
+} from "./telephony-streams.ts";
 export {
   createLiveConsoleApiHandler,
   type LiveConsoleEngineStatus,

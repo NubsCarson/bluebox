@@ -16,6 +16,7 @@
     "@bluebox/core": "workspace:*",
     "@repo/design-system": "workspace:*",
     "@repo/ui": "workspace:*",
+    "@sakun/system.css": "catalog:",
     "agent-deeplinks": "catalog:",
     "effect": "catalog:",
     "react": "catalog:",

@@ -22,10 +22,12 @@
     "@bluebox/phone": "workspace:*",
     "@bluebox/voice": "workspace:*",
     "@elizaos/plugin-bluebox": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "typescript": "catalog:",
     "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz",
     "vitest": "catalog:"

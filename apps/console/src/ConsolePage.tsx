@@ -3,7 +3,7 @@ import { useState } from "react";
 import { CallStagePanel } from "./components/CallStagePanel.tsx";
 import { PairingPanel } from "./components/PairingPanel.tsx";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
-import { AppShell, MacWindow } from "./components/shared.tsx";
+import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { VoiceLabPanel } from "./components/VoiceLabPanel.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
 import type { ManagedRuntime } from "effect";
@@ -11,24 +11,14 @@ import type { ConsoleServices, ConsoleSnapshot } from "./runtime.vibe";
 
 type DeckTab = "safety" | "calls" | "voice" | "pairing";
 
-const POSTURE_DOT: Readonly<Record<"LocalSafe" | "Supervised" | "LiveAutonomous", string>> = {
-  LocalSafe: "bg-ok",
-  Supervised: "bg-warn",
-  LiveAutonomous: "bg-info",
-};
-
 function ConsoleStatusBadge({ connectionState }: { readonly connectionState: ConsoleConnectionState }) {
   return (
     <span
       aria-label="Console connection mode"
-      className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-sm border border-border px-2.5 font-mono text-[11px] font-bold",
-        connectionState === "live" ? "bg-card text-ok" : "bg-secondary text-muted-foreground",
-      )}
+      data-sys="btn"
+      className="btn inline-flex items-center gap-1.5 text-foreground"
     >
-      {connectionState === "live" ? (
-        <span aria-hidden="true" data-bbx="pulse" className="size-1.5 rounded-full bg-ok" />
-      ) : null}
+      {connectionState === "live" ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
       {connectionState === "live" ? "Live Daemon" : connectionState === "connecting" ? "Connecting" : "Offline"}
     </span>
   );
@@ -37,59 +27,36 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
 function ConsoleOfflineView({ statusBadge }: { readonly statusBadge: React.ReactNode }) {
   return (
     <AppShell onConsolePage statusSlot={statusBadge}>
-      <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-        <MacWindow
-          title="System Alert — Daemon Offline"
-          className="mx-auto mt-8 w-full max-w-xl"
-          bodyClassName="flex flex-col gap-4"
-        >
-          <div className="flex flex-col gap-1.5">
-            <h1 className="font-mono text-base font-bold tracking-tight text-foreground">
-              No Local Bluebox Daemon Connected
-            </h1>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              The human airgap console only controls your live local daemon — never static demo data. Paste{" "}
-              <code className="font-mono text-foreground">SKILL.md</code> into your agent so it starts Bluebox, or
-              launch it directly:
-            </p>
-          </div>
+      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
+        <SystemWindow title="Daemon Offline" className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
+          <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
+            No Local Bluebox Daemon Connected
+          </h1>
           <pre
             role="region"
             aria-label="Start local bluebox daemon"
             tabIndex={0}
-            data-bbx="code"
-            className="overflow-x-auto rounded-sm bg-background p-3.5 font-mono text-xs text-foreground"
+            data-sys="monaco"
+            className="overflow-x-auto border-2 border-border bg-card p-3.5 text-xs text-foreground"
           >
             <code>{`pnpm bluebox serve --spawn-voice
 # then open http://127.0.0.1:4290/console`}</code>
           </pre>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <a
-              href="/"
-              data-bbx="press"
-              className={cn(
-                "inline-flex items-center rounded-sm border border-border bg-secondary px-3 py-1.5 font-mono text-xs font-bold text-foreground transition-colors hover:bg-foreground hover:text-background",
-                focusRing,
-              )}
-            >
-              ← Back to Skill Launcher
+            <a href="/" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
+              ← Back
             </a>
-            <a
-              href="/SKILL.md"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn("font-mono text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground", focusRing)}
-            >
-              View SKILL.md →
+            <a href="/SKILL.md" target="_blank" rel="noopener noreferrer" className={focusRing}>
+              SKILL.md →
             </a>
           </div>
-        </MacWindow>
+        </SystemWindow>
       </main>
     </AppShell>
   );
 }
 
-function ConsoleTelemetryStrip({
+function ConsoleHeader({
   snapshot,
   activeTokenCount,
   actions,
@@ -99,15 +66,13 @@ function ConsoleTelemetryStrip({
   readonly actions: ConsoleActions;
 }) {
   return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="font-mono text-lg font-extrabold tracking-tight text-foreground">Local Voice Airgap</h1>
-          <output
-            aria-label="Active posture"
-            className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-secondary px-2.5 py-0.5 font-mono text-xs font-bold text-foreground"
-          >
-            <span aria-hidden="true" className={cn("size-2 rounded-full", POSTURE_DOT[snapshot.policy.posture])} />
+    <div className="flex flex-col gap-4 border-b border-border pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 data-sys="chicago" className="text-xl font-bold text-foreground">
+            Control Panel
+          </h1>
+          <output aria-label="Active posture" data-sys="monaco" className="border border-border bg-secondary px-2 py-0.5 text-xs">
             {snapshot.policy.posture} · v{snapshot.version}
           </output>
         </div>
@@ -115,7 +80,7 @@ function ConsoleTelemetryStrip({
         <button
           type="button"
           aria-pressed={snapshot.policy.killSwitch}
-          data-bbx="press"
+          data-sys={snapshot.policy.killSwitch ? "btn-active" : "btn"}
           onClick={() => {
             if (snapshot.policy.killSwitch) {
               actions.clearKillSwitch();
@@ -123,52 +88,31 @@ function ConsoleTelemetryStrip({
               actions.engageKillSwitch();
             }
           }}
-          className={cn(
-            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border-2 px-3 font-mono text-xs font-bold shadow-sm transition-colors",
-            focusRing,
-            snapshot.policy.killSwitch
-              ? "border-border bg-destructive text-destructive-foreground"
-              : "border-destructive bg-card text-destructive hover:bg-destructive hover:text-destructive-foreground",
-          )}
+          className={cn("btn", focusRing)}
         >
-          <span
-            aria-hidden="true"
-            className={cn("size-2 rounded-full", snapshot.policy.killSwitch ? "bg-destructive-foreground" : "bg-destructive")}
-          />
           {snapshot.policy.killSwitch ? "Kill Switch: ON" : "Kill Switch"}
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        <div className="flex items-center justify-between border border-border bg-background px-3 py-2">
-          <span className="font-mono text-xs text-muted-foreground">Posture</span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-foreground">
-            <span aria-hidden="true" className={cn("size-1.5 rounded-full", POSTURE_DOT[snapshot.policy.posture])} />
-            {snapshot.policy.posture}
-          </span>
+      <div data-sys="monaco" className="grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
+        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+          <span className="text-muted-foreground">Posture</span>
+          <span>{snapshot.policy.posture}</span>
         </div>
-        <div className="flex items-center justify-between border border-border bg-background px-3 py-2">
-          <span className="font-mono text-xs text-muted-foreground">Audio Lease</span>
-          <span className="font-mono text-xs font-bold text-foreground">
-            {snapshot.call.audioLeaseOwner !== "" ? snapshot.call.audioLeaseOwner : "Free"}
-          </span>
+        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+          <span className="text-muted-foreground">Lease</span>
+          <span>{snapshot.call.audioLeaseOwner !== "" ? snapshot.call.audioLeaseOwner : "Free"}</span>
         </div>
-        <div className="flex items-center justify-between border border-border bg-background px-3 py-2">
-          <span className="font-mono text-xs text-muted-foreground">Voice Daemon</span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-foreground">
-            <span
-              aria-hidden="true"
-              className={cn("size-1.5 rounded-full", snapshot.voice.daemonStatus === "DaemonReady" ? "bg-ok" : "bg-warn")}
-            />
-            {snapshot.voice.daemonStatus.replace("Daemon", "")}
-          </span>
+        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+          <span className="text-muted-foreground">Voice</span>
+          <span>{snapshot.voice.daemonStatus.replace("Daemon", "")}</span>
         </div>
-        <div className="flex items-center justify-between border border-border bg-background px-3 py-2">
-          <span className="font-mono text-xs text-muted-foreground">Agent Tokens</span>
-          <span className="font-mono text-xs font-bold text-foreground">{activeTokenCount} active</span>
+        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+          <span className="text-muted-foreground">Tokens</span>
+          <span>{activeTokenCount} active</span>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -186,13 +130,10 @@ export default function ConsolePage({
   if (connectionState === "connecting") {
     return (
       <AppShell onConsolePage statusSlot={statusBadge}>
-        <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-          <MacWindow title="Bluebox Control Panel" className="mx-auto mt-8 w-full max-w-xl" bodyClassName="text-center">
-            <h1 className="font-mono text-base font-bold text-foreground">Connecting to Local Bluebox Daemon…</h1>
-            <p className="mt-2 font-mono text-xs text-muted-foreground">
-              Checking <code className="font-mono text-foreground">/api/console/snapshot</code> on this host.
-            </p>
-          </MacWindow>
+        <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
+          <SystemWindow title="Control Panel" className="mx-auto mt-6 w-full max-w-lg" paneClassName="text-center">
+            <h1 className="text-base font-bold text-foreground">Connecting to Bluebox…</h1>
+          </SystemWindow>
         </main>
       </AppShell>
     );
@@ -218,53 +159,34 @@ export default function ConsolePage({
   return (
     <AppShell onConsolePage statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-6 pb-20 sm:px-6">
-        <MacWindow
+        <SystemWindow
           id="console"
-          title="Control Panel — Local Voice Airgap"
+          title="Control Panel"
           ariaLabel="Human Airgap Control Deck"
-          infoStrip={
+          details={
             <>
-              <span>
-                Posture: <strong className="text-foreground">{snapshot.policy.posture}</strong> · v{snapshot.version}
-              </span>
-              {snapshot.dataDir ? (
-                <span title={snapshot.dataDir} className="max-w-full truncate">
-                  {snapshot.dataDir}
-                </span>
-              ) : null}
+              <span>{snapshot.policy.posture}</span>
+              {snapshot.dataDir ? <span className="truncate">{snapshot.dataDir}</span> : null}
             </>
           }
-          bodyClassName="flex flex-col gap-5"
+          paneClassName="flex flex-col gap-5 p-5 sm:p-6"
         >
-          <ConsoleTelemetryStrip snapshot={snapshot} activeTokenCount={activeTokenCount} actions={actions} />
+          <ConsoleHeader snapshot={snapshot} activeTokenCount={activeTokenCount} actions={actions} />
 
-          <nav aria-label="Airgap control panels" className="flex flex-wrap items-center gap-1.5">
+          <nav aria-label="Airgap control panels" className="flex flex-wrap items-center gap-2">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  data-bbx="press"
                   aria-current={isActive ? "page" : undefined}
+                  data-sys={isActive ? "btn-active" : "btn"}
                   onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "inline-flex h-8 cursor-pointer items-center gap-2 rounded-sm border-2 border-border px-3 font-mono text-xs font-bold shadow-sm transition-colors",
-                    focusRing,
-                    isActive ? "bg-foreground text-background" : "bg-card text-foreground hover:bg-secondary",
-                  )}
+                  className={cn("btn inline-flex items-center gap-1.5", focusRing)}
                 >
                   <span>{tab.label}</span>
-                  {tab.count > 0 ? (
-                    <span
-                      className={cn(
-                        "rounded-sm border border-border px-1.5 font-mono text-[11px]",
-                        isActive ? "bg-background text-foreground" : "bg-secondary text-foreground",
-                      )}
-                    >
-                      {tab.count}
-                    </span>
-                  ) : null}
+                  {tab.count > 0 ? <span className="text-xs">({tab.count})</span> : null}
                 </button>
               );
             })}
@@ -289,7 +211,7 @@ export default function ConsolePage({
           {activeTab === "pairing" ? (
             <PairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
           ) : null}
-        </MacWindow>
+        </SystemWindow>
       </main>
     </AppShell>
   );

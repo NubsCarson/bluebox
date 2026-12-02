@@ -19,6 +19,7 @@ import {
 } from "@bluebox/voice";
 import { Effect, Fiber } from "effect";
 import { createLiveConsoleApiHandler } from "../console-api.ts";
+import { createTelephonyStreamHandler } from "../telephony-streams.ts";
 import {
   createCliVoiceClient,
   resolveDataDir,
@@ -47,8 +48,12 @@ function contentTypeForPath(filePath: string): string {
       return "image/webp";
     case ".ico":
       return "image/x-icon";
+    case ".woff":
+      return "font/woff";
     case ".woff2":
       return "font/woff2";
+    case ".ttf":
+      return "font/ttf";
     case ".json":
       return "application/json; charset=utf-8";
     case ".md":
@@ -58,7 +63,7 @@ function contentTypeForPath(filePath: string): string {
   }
 }
 
-const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"]);
+const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf"]);
 
 function tryServeStatic(consoleDir: string | undefined, request: RawHttpRequest): HttpResponseSpec | undefined {
   if (!consoleDir || !fs.existsSync(consoleDir)) {
@@ -193,6 +198,12 @@ export const serveCommand = defineCommand({
         relayHub,
         getBaseUrl: () => boundUrl,
       });
+      const telephonyStreams = createTelephonyStreamHandler({
+        store,
+        voiceClient: voiceClientForMcp,
+        relayHub,
+        getBaseUrl: () => boundUrl,
+      });
 
       const running = await Effect.runPromise(
         Effect.provide(
@@ -202,8 +213,13 @@ export const serveCommand = defineCommand({
             ...(flags.issuer ? { issuer: flags.issuer } : {}),
             skillFilePath,
             rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
-            upgradeHandler: (req, socket, head) => voiceHttpHandler.handleUpgrade(req, socket, head),
+            upgradeHandler: (req, socket, head) =>
+              telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
             extraHandler: async (request: RawHttpRequest) => {
+              const telephonyResp = telephonyStreams.handleHttp(request);
+              if (telephonyResp !== undefined) {
+                return telephonyResp;
+              }
               if (
                 request.pathname === "/api/relay/caller" ||
                 request.pathname === "/api/relay/next" ||
@@ -330,6 +346,7 @@ export const serveCommand = defineCommand({
       ctx.io.writeOut(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
       ctx.io.writeOut(`  Agent Skill:    ${running.url}/SKILL.md\n`);
       ctx.io.writeOut(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
+      ctx.io.writeOut(`  Telephony WS:   ${running.url}/api/telephony/{twiml,stream}\n`);
       await waitForShutdownSignal();
       await shutdown();
       return { ok: true, data: { url: running.url, stopped: true } };

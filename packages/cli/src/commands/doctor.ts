@@ -7,6 +7,33 @@ import { inspectVoiceEnvironment } from "@bluebox/voice";
 import { describeElizaBridge } from "@elizaos/plugin-bluebox";
 import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
+import { discoverLiveBrain } from "./brain.ts";
+
+function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly detail: string } {
+  if (process.platform !== "darwin") {
+    return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
+  }
+  const binPath = path.join(dataDir, "bin", "bluebox-phone-ui");
+  if (!fs.existsSync(binPath)) {
+    return { ok: false, detail: `Not compiled (${binPath}) — run packages/voice/native/setup-voice-env.sh` };
+  }
+  const raw = commandOutput(binPath, ["doctor"]);
+  if (!raw) {
+    return { ok: false, detail: `Binary present at ${binPath}, failed to run doctor` };
+  }
+  try {
+    const parsed = JSON.parse(raw) as { readonly trusted?: boolean; readonly detail?: string };
+    const trusted = Boolean(parsed.trusted);
+    return {
+      ok: trusted,
+      detail: trusted
+        ? `Accessibility granted (${binPath})`
+        : `Compiled at ${binPath}; macOS Accessibility not yet granted (enable in System Settings → Privacy & Security → Accessibility for --auto-ui)`,
+    };
+  } catch {
+    return { ok: false, detail: `Binary present at ${binPath}, unexpected doctor output` };
+  }
+}
 
 function commandOutput(command: string, args: readonly string[]): string | undefined {
   try {
@@ -55,7 +82,7 @@ export const doctorCommand = defineCommand({
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
-  run: ({ flags }, ctx) => {
+  run: async ({ flags }, ctx) => {
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const envReport = inspectVoiceEnvironment(dataDir);
     const nodeVersion = process.versions.node;
@@ -67,6 +94,8 @@ export const doctorCommand = defineCommand({
     const kokoroInstalled = checkPythonModule(venvPython, "kokoro_onnx");
     const phononInstalled = checkPythonModule(venvPython, "fermion");
     const blackHole = checkBlackHole(envReport.audioRouteBin);
+    const phoneUi = checkPhoneUiHelper(dataDir);
+    const brainDiscovery = await discoverLiveBrain({ timeoutMs: 400 });
     const fluidModelCached = fs.existsSync(
       path.join(os.homedir(), "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"),
     );
@@ -132,6 +161,20 @@ export const doctorCommand = defineCommand({
             : `Missing in ${path.dirname(envReport.audioTapBin)}`,
       },
       {
+        id: "phone-ui",
+        label: "macOS Phone Continuity AX Helper",
+        ok: phoneUi.ok,
+        optional: true,
+        detail: phoneUi.detail,
+      },
+      {
+        id: "brain",
+        label: "Conversational Call Brain",
+        ok: true,
+        optional: true,
+        detail: `${brainDiscovery.selected.label} (${brainDiscovery.selected.model} @ ${brainDiscovery.selected.baseUrl})`,
+      },
+      {
         id: "fluidaudio",
         label: "FluidAudio CoreML",
         ok: Boolean(envReport.fluidAudioBin || fluidModelCached),
@@ -147,7 +190,7 @@ export const doctorCommand = defineCommand({
     ];
 
     const requiredOk = checks.filter((c) => !c.optional).every((c) => c.ok);
-    const data = { version: BLUEBOX_VERSION, dataDir, requiredOk, checks, environment: envReport };
+    const data = { version: BLUEBOX_VERSION, dataDir, requiredOk, checks, brain: brainDiscovery, environment: envReport };
     if (!requiredOk) {
       return { ok: false, message: "One or more required prerequisites failed", data };
     }

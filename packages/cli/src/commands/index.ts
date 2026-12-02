@@ -1,5 +1,6 @@
 import type { RegisteredCommand } from "../runner.ts";
 import { allowlistCommand } from "./allowlist.ts";
+import { brainCommand } from "./brain.ts";
 import { callCommand } from "./call.ts";
 import { contactsCommand } from "./contacts.ts";
 import { doctorCommand } from "./doctor.ts";
@@ -14,6 +15,7 @@ export const commands: readonly RegisteredCommand[] = [
   initCommand,
   serveCommand,
   voiceCommand,
+  brainCommand,
   callCommand,
   contactsCommand,
   allowlistCommand,

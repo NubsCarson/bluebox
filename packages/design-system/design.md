@@ -23,43 +23,43 @@ Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal
 <!-- tokens:start -->
 | Color | Light | Dark |
 | --- | --- | --- |
-| `background` | oklch(0.945 0.005 85) | oklch(0.10 0.006 250) |
-| `foreground` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `card` | oklch(1 0 0) | oklch(0.145 0.006 250) |
-| `card-foreground` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `popover` | oklch(1 0 0) | oklch(0.145 0.006 250) |
-| `popover-foreground` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `primary` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `primary-foreground` | oklch(1 0 0) | oklch(0.10 0.006 250) |
-| `secondary` | oklch(0.915 0.005 85) | oklch(0.20 0.006 250) |
-| `secondary-foreground` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `muted` | oklch(0.935 0.004 85) | oklch(0.18 0.006 250) |
-| `muted-foreground` | oklch(0.39 0 0) | oklch(0.71 0.005 85) |
-| `accent` | oklch(0.885 0.006 85) | oklch(0.24 0.006 250) |
-| `accent-foreground` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
-| `destructive` | oklch(0.51 0.22 26) | oklch(0.66 0.19 24) |
-| `destructive-foreground` | oklch(1 0 0) | oklch(0.10 0.006 250) |
-| `border` | oklch(0.18 0 0) | oklch(0.76 0.005 85) |
-| `input` | oklch(0.24 0 0) | oklch(0.64 0.005 85) |
-| `ring` | oklch(0.11 0 0) | oklch(0.97 0.005 85) |
+| `background` | oklch(1 0 0) | oklch(0.08 0 0) |
+| `foreground` | oklch(0 0 0) | oklch(1 0 0) |
+| `card` | oklch(1 0 0) | oklch(0.12 0 0) |
+| `card-foreground` | oklch(0 0 0) | oklch(1 0 0) |
+| `popover` | oklch(1 0 0) | oklch(0.12 0 0) |
+| `popover-foreground` | oklch(0 0 0) | oklch(1 0 0) |
+| `primary` | oklch(0 0 0) | oklch(1 0 0) |
+| `primary-foreground` | oklch(1 0 0) | oklch(0.08 0 0) |
+| `secondary` | oklch(0.95 0 0) | oklch(0.18 0 0) |
+| `secondary-foreground` | oklch(0 0 0) | oklch(1 0 0) |
+| `muted` | oklch(0.95 0 0) | oklch(0.18 0 0) |
+| `muted-foreground` | oklch(0.36 0 0) | oklch(0.72 0 0) |
+| `accent` | oklch(0.92 0 0) | oklch(0.22 0 0) |
+| `accent-foreground` | oklch(0 0 0) | oklch(1 0 0) |
+| `destructive` | oklch(0.50 0.22 26) | oklch(0.66 0.19 24) |
+| `destructive-foreground` | oklch(1 0 0) | oklch(0.08 0 0) |
+| `border` | oklch(0 0 0) | oklch(0.84 0 0) |
+| `input` | oklch(0 0 0) | oklch(0.72 0 0) |
+| `ring` | oklch(0 0 0) | oklch(1 0 0) |
 | `ok` | oklch(0.45 0.15 148) | oklch(0.75 0.17 148) |
 | `warn` | oklch(0.50 0.15 62) | oklch(0.80 0.14 75) |
-| `info` | oklch(0.45 0.21 258) | oklch(0.73 0.17 254) |
+| `info` | oklch(0.44 0.21 258) | oklch(0.73 0.17 254) |
 
 | Token | Value |
 | --- | --- |
-| `radius` | 0.25rem |
-| `font.sans` | "Geneva", "Charcoal", "Chicago", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, sans-serif |
-| `font.mono` | "Monaco", "SF Mono", SFMono-Regular, Menlo, Consolas, ui-monospace, monospace |
-| `shadow.sm` | 2px 2px 0 oklch(0 0 0 / 0.85) |
-| `shadow.md` | 3px 3px 0 oklch(0 0 0 / 0.90) |
-| `shadow.lg` | 5px 5px 0 oklch(0 0 0 / 0.94) |
+| `radius` | 0.1875rem |
+| `font.sans` | "Geneva_9", "Chicago_12", "Chicago", -apple-system, sans-serif |
+| `font.mono` | "Monaco", "SF Mono", Menlo, ui-monospace, monospace |
+| `shadow.sm` | 2px 2px 0 oklch(0 0 0) |
+| `shadow.md` | 3px 3px 0 oklch(0 0 0) |
+| `shadow.lg` | 4px 4px 0 oklch(0 0 0) |
 | `breakpoint.sm` | 40rem |
 | `breakpoint.md` | 48rem |
 | `breakpoint.lg` | 64rem |
 | `breakpoint.xl` | 80rem |
-| `duration.fast` | 90ms |
-| `duration.base` | 140ms |
-| `duration.slow` | 240ms |
+| `duration.fast` | 80ms |
+| `duration.base` | 120ms |
+| `duration.slow` | 200ms |
 | `ease.standard` | cubic-bezier(0.2, 0, 0, 1) |
 <!-- tokens:end -->

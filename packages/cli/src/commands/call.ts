@@ -3,20 +3,28 @@ import { createCallOrchestrator, createScriptedBrain } from "@bluebox/phone";
 import { Effect } from "effect";
 import { resolveDataDir, withBlueboxStore } from "../context.ts";
 import { defineCommand } from "../runner.ts";
+import { runLiveCallCommand } from "./call-live.ts";
 
 export const callCommand = defineCommand({
   name: "call",
-  summary: "Rehearse, prepare, dial, inspect, hang up, or emergency-kill Bluebox phone calls",
-  usage: "bluebox call <rehearse|prepare|dial|status|hangup|kill-all> [--data-dir <dir>] [--to <number>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|CartesiaCloud] [--id <callId>] [--confirm] [--record] [--json]",
+  summary: "Rehearse, prepare, dial, live-stream, inspect, hang up, or emergency-kill Bluebox phone calls",
+  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|CartesiaCloud] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--record] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
-    to: { kind: "string", description: "Destination phone number (E.164 or 10-digit NANP)" },
+    to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
     mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | CartesiaCloud" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare)" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
+    "llm-url": { kind: "string", description: "Explicit OpenAI-compatible brain URL (for call live)" },
+    "llm-model": { kind: "string", description: "Explicit brain model ID (for call live)" },
+    "bluebox-url": { kind: "string", description: "Bluebox daemon URL (default http://127.0.0.1:4290)" },
+    monitor: { kind: "string", description: "Local monitor speaker device (default MacBook Pro Speakers)" },
+    output: { kind: "string", description: "Virtual mic device (default BlackHole 2ch)" },
+    "dry-run": { kind: "boolean", description: "Verify contact, policy, and brain latency without dialing" },
+    "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
     record: { kind: "boolean", description: "Request consent-gated recording" },
     confirm: { kind: "boolean", description: "Explicit human confirmation (for Supervised dial or hangup confirmation)" },
   },
@@ -127,6 +135,27 @@ export const callCommand = defineCommand({
           data: result,
           lines: [`Dialed ${result.session.callId} (${result.session.status}, mode=${result.session.mode})`],
         };
+      }
+
+      if (sub === "live") {
+        return runLiveCallCommand(
+          store,
+          {
+            to: flags.to ?? positionals[1] ?? "",
+            voiceId: flags.voice ?? DEFAULT_VOICE_ID,
+            objective: flags.objective ?? "Hold a natural, helpful phone conversation via Bluebox.",
+            blueboxUrl: flags["bluebox-url"] ?? process.env.BLUEBOX_URL ?? "http://127.0.0.1:4290",
+            dataDir,
+            ...(flags["llm-url"] ? { llmUrl: flags["llm-url"] } : {}),
+            ...(flags["llm-model"] ? { llmModel: flags["llm-model"] } : {}),
+            confirm: flags.confirm === true,
+            dryRun: flags["dry-run"] === true,
+            autoUi: flags["auto-ui"] === true,
+            monitorDevice: flags.monitor ?? "MacBook Pro Speakers",
+            outputDevice: flags.output ?? "BlackHole 2ch",
+          },
+          ctx,
+        );
       }
 
       if (sub === "hangup") {
