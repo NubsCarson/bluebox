@@ -306,6 +306,29 @@ def _stream_to_device(
             stream.write(buf[offset : offset + chunk_frames])
 
 
+def normalize_telephony_audio(
+    samples: np.ndarray,
+    *,
+    target_rms: float = 0.16,
+    max_peak: float = 0.88,
+    max_gain: float = 16.0,
+) -> np.ndarray:
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return arr
+    peak = float(np.max(np.abs(arr)))
+    if peak < 1e-5:
+        return arr
+    active = arr[np.abs(arr) > peak * 0.08]
+    rms = float(np.sqrt(np.mean(active * active))) if active.size > 0 else float(np.sqrt(np.mean(arr * arr)))
+    if rms < 1e-5:
+        return arr
+    gain = min(max_gain, target_rms / rms)
+    if peak * gain > max_peak:
+        gain = max_peak / peak
+    return np.clip(arr * gain, -max_peak, max_peak).astype(np.float32)
+
+
 def play_audio_samples(
     samples_mono: np.ndarray,
     src_rate: int,
@@ -317,7 +340,8 @@ def play_audio_samples(
     stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     out_idx, out_info = resolve_device(output_device, need_output=True)
-    resampled = resample_f32(samples_mono, src_rate, sample_rate)
+    normalized = normalize_telephony_audio(samples_mono)
+    resampled = resample_f32(normalized, src_rate, sample_rate)
     padded = append_silence_tail(resampled, sample_rate, tail_ms=tail_ms)
     duration_ms = round((len(padded) / float(max(sample_rate, 1))) * 1000.0, 1)
 
@@ -703,7 +727,8 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 stop_event=stop_event,
             )
 
-        resampled = resample_f32(samples_mono, src_rate, args.sample_rate)
+        normalized = normalize_telephony_audio(samples_mono)
+        resampled = resample_f32(normalized, src_rate, args.sample_rate)
         padded = append_silence_tail(resampled, args.sample_rate, tail_ms=args.tail_ms)
         duration_ms = round((len(padded) / float(max(args.sample_rate, 1))) * 1000.0, 1)
         tx_buf = _adapt_channels(np.clip(padded, -1.0, 1.0), out_channels)

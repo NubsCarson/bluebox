@@ -52,17 +52,21 @@ export function runBlueboxHelper(dataDir: string, args: readonly string[]): Reco
 
   if (fs.existsSync(appBundle)) {
     const outFile = path.join(os.tmpdir(), `bluebox-helper-${crypto.randomBytes(6).toString("hex")}.json`);
+    const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
     try {
       spawnSync("open", ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 5000,
       });
-      if (fs.existsSync(outFile)) {
-        const raw = fs.readFileSync(outFile, "utf8").trim();
-        if (raw.startsWith("{")) {
-          return JSON.parse(raw) as Record<string, unknown>;
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        if (fs.existsSync(outFile)) {
+          const raw = fs.readFileSync(outFile, "utf8").trim();
+          if (raw.startsWith("{") && raw.endsWith("}")) {
+            return JSON.parse(raw) as Record<string, unknown>;
+          }
         }
+        Atomics.wait(sleepBuf, 0, 0, 40);
       }
     } catch {
       return undefined;

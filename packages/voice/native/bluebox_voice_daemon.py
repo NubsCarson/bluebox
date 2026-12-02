@@ -1125,6 +1125,15 @@ class VoiceDaemonState:
         if not chunks:
             raise HTTPException(status_code=500, detail="Cloning model produced no audio")
         arr = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+        peak = float(np.max(np.abs(arr))) if arr.size > 0 else 0.0
+        if peak > 1e-5:
+            active = arr[np.abs(arr) > peak * 0.08]
+            rms = float(np.sqrt(np.mean(active * active))) if active.size > 0 else float(np.sqrt(np.mean(arr * arr)))
+            if rms > 1e-5:
+                gain = min(12.0, 0.14 / rms)
+                if peak * gain > 0.88:
+                    gain = 0.88 / peak
+                arr = np.clip(arr * gain, -0.88, 0.88).astype(np.float32)
         return arr, sr, []
 
     def _synthesize_sync(

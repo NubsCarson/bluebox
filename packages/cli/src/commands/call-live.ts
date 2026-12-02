@@ -38,7 +38,8 @@ export interface LiveCallCliOptions {
   readonly confirm: boolean;
   readonly dryRun: boolean;
   readonly autoUi: boolean;
-  readonly monitorDevice: string;
+  readonly audibleTap?: boolean;
+  readonly monitorDevice?: string;
   readonly outputDevice: string;
 }
 
@@ -57,14 +58,14 @@ interface DuplexEvent {
   readonly detail?: string;
 }
 
-function buildSystemPrompt(objective: string, requireDisclosure: boolean): string {
+function buildTurnSystemPrompt(objective: string, requireDisclosure: boolean, assistantTurnsSpoken: number): string {
   const parts = [
-    `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
-    requireDisclosure
-      ? "On your very first spoken reply after the callee answers, clearly disclose upfront that you are an AI voice assistant calling via Bluebox."
-      : "Be honest if asked whether you are an AI.",
-    "Speak naturally, warmly, and concisely in 1 or 2 short sentences (under 180 characters) with zero markdown, zero emojis, and zero stage directions.",
-    "When the conversation wraps up or the caller says goodbye, say a brief friendly goodbye and append [END_CALL].",
+    `You are on a live phone call. Goal: ${objective}`,
+    assistantTurnsSpoken === 0 && requireDisclosure
+      ? "For this first reply ONLY, briefly and casually say you are an AI voice assistant calling on Bluebox, then respond naturally to what they said."
+      : "You already introduced yourself. NEVER repeat that you are an AI or mention Bluebox again unless they ask. Respond directly to what they just said.",
+    "Talk like a real human on the phone: warm, casual, direct, 1 short sentence (max 18 words), zero markdown, zero robotic filler.",
+    "Only when the conversation is genuinely over and they say bye, say a short bye and append [END_CALL].",
   ];
   return parts.join(" ");
 }
@@ -136,14 +137,14 @@ async function runLiveDuplexSession(params: {
   readonly destination: string;
   readonly matchedContact?: string;
   readonly brain: DiscoveredBrain;
-  readonly systemPrompt: string;
+  readonly requireDisclosure: boolean;
   readonly pythonBin: string;
   readonly duplexScript: string;
   readonly audioTapBin: string;
   readonly audioRouteBin: string;
   readonly phoneUiBin: string;
 }): Promise<CommandResult> {
-  const { store, options, ctx, destination, matchedContact, brain, systemPrompt } = params;
+  const { store, options, ctx, destination, matchedContact, brain, requireDisclosure } = params;
   const callId = `call-live-${String(Date.now()).slice(-6)}`;
   const prevRoute = readAudioRoute(params.audioRouteBin);
   let routeSwitched = false;
@@ -186,55 +187,100 @@ async function runLiveDuplexSession(params: {
     setAudioRoute(params.audioRouteBin, options.outputDevice, prevRoute.output);
     routeSwitched = true;
     const targetLabel = matchedContact ? `${matchedContact} (${destination})` : destination;
-    ctx.io.writeOut(`[bluebox] Live call ${callId} -> ${targetLabel} [brain=${brain.label}, voice=${options.voiceId}]\n`);
+    ctx.io.writeOut(
+      `[bluebox] Live call ${callId} -> ${targetLabel} [brain=${brain.label}, voice=${options.voiceId}, silent=${String(!options.audibleTap)}]\n`,
+    );
 
-    spawn("open", [`tel:${destination}`], { stdio: "ignore", detached: true }).unref();
-    await Effect.runPromise(Effect.sleep(Duration.millis(1800)));
-
-    if (options.autoUi) {
-      const uiRes = tryPhoneUiPress(options.dataDir, "call");
-      ctx.io.writeOut(
-        uiRes?.ok === true
-          ? "[bluebox] Pressed native Phone Call button via AXPress.\n"
-          : "[bluebox] Waiting on native macOS Phone Call confirmation click (grant Accessibility to auto-press).\n",
-      );
+    const duplexArgs = [
+      params.duplexScript,
+      "duplex",
+      "--bluebox-url",
+      options.blueboxUrl,
+      "--output-device",
+      options.outputDevice,
+      "--tap-bin",
+      params.audioTapBin,
+      "--stt-model",
+      "phonon-2",
+      "--voice",
+      options.voiceId || DEFAULT_VOICE_ID,
+      "--call-id",
+      callId,
+      "--silence-hold-ms",
+      "380",
+      "--voiced-threshold",
+      "0.009",
+    ];
+    if (options.audibleTap) {
+      duplexArgs.push("--no-mute-tap");
+    }
+    if (options.monitorDevice && options.monitorDevice.trim() !== "") {
+      duplexArgs.push("--monitor-device", options.monitorDevice.trim());
     }
 
-    duplex = spawn(
-      params.pythonBin,
-      [
-        params.duplexScript,
-        "duplex",
-        "--bluebox-url",
-        options.blueboxUrl,
-        "--output-device",
-        options.outputDevice,
-        "--monitor-device",
-        options.monitorDevice,
-        "--tap-bin",
-        params.audioTapBin,
-        "--no-mute-tap",
-        "--stt-model",
-        "phonon-2",
-        "--voice",
-        options.voiceId || DEFAULT_VOICE_ID,
-        "--call-id",
-        callId,
-        "--silence-hold-ms",
-        "550",
-        "--voiced-threshold",
-        "0.008",
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    duplex = spawn(params.pythonBin, duplexArgs, { stdio: ["pipe", "pipe", "pipe"] });
+
+    spawn("open", [`tel:${destination}`], { stdio: "ignore", detached: true }).unref();
+
+    if (options.autoUi) {
+      let pressed = false;
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await Effect.runPromise(Effect.sleep(Duration.millis(attempt === 0 ? 900 : 400)));
+        const uiRes = tryPhoneUiPress(options.dataDir, "call");
+        if (uiRes?.ok === true) {
+          pressed = true;
+          ctx.io.writeOut("[bluebox] Auto-pressed native macOS Call banner via BlueboxHelper AXPress.\n");
+          break;
+        }
+      }
+      if (!pressed) {
+        ctx.io.writeOut("[bluebox] Waiting on native macOS Call confirmation click (enable BlueboxHelper in Accessibility).\n");
+      }
+    }
 
     const history: ChatTurnMessage[] = [];
     let busy = false;
+    let queuedUtterance = "";
     let turnCount = 0;
+    let assistantTurnsSpoken = 0;
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
       ctx.io.writeErr(`[duplex] ${chunk.toString("utf8")}`);
     });
+
+    const processCallerUtterance = (heard: string) => {
+      if (brain.kind === "chat-relay") return;
+      busy = true;
+      history.push({ role: "user", content: heard });
+      const turnPrompt = buildTurnSystemPrompt(options.objective, requireDisclosure, assistantTurnsSpoken);
+      void generateBrainReply(brain, turnPrompt, history.slice(-12), 42)
+        .then(({ spoken, endCall, latencyMs }) => {
+          if (spoken !== "") {
+            assistantTurnsSpoken += 1;
+            history.push({ role: "assistant", content: spoken });
+            turnCount += 1;
+            void Effect.runPromise(
+              store.recordCallTurn({ callId, speaker: "TurnAgent", text: spoken }),
+            ).catch(() => undefined);
+            ctx.io.writeOut(`[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
+            duplex?.stdin?.write(`${JSON.stringify({ type: "speak", text: spoken, voiceId: options.voiceId })}\n`);
+          }
+          if (endCall) {
+            void Effect.runPromise(Effect.sleep(Duration.millis(3500))).then(() => shutdown("caller-goodbye"));
+          }
+        })
+        .catch((err: unknown) => {
+          ctx.io.writeErr(`[bluebox] Brain error: ${String(err)}\n`);
+        })
+        .finally(() => {
+          busy = false;
+          if (queuedUtterance !== "" && !shuttingDown) {
+            const next = queuedUtterance;
+            queuedUtterance = "";
+            processCallerUtterance(next);
+          }
+        });
+    };
 
     if (duplex.stdout) {
       const rl = createInterface({ input: duplex.stdout });
@@ -256,7 +302,7 @@ async function runLiveDuplexSession(params: {
         if (evt.type === "heard" && typeof evt.text === "string") {
           const heard = evt.text.trim();
           const alnum = heard.replace(/[^a-zA-Z0-9]/g, "");
-          if (alnum.length < 2 || (typeof evt.audioMs === "number" && evt.audioMs < 200)) {
+          if (alnum.length < 2 || (typeof evt.audioMs === "number" && evt.audioMs < 220)) {
             return;
           }
           ctx.io.writeOut(`[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
@@ -265,30 +311,11 @@ async function runLiveDuplexSession(params: {
             store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
           ).catch(() => undefined);
 
-          if (busy || brain.kind === "chat-relay") return;
-          busy = true;
-          history.push({ role: "user", content: heard });
-          void generateBrainReply(brain, systemPrompt, history.slice(-14))
-            .then(({ spoken, endCall, latencyMs }) => {
-              if (spoken !== "") {
-                history.push({ role: "assistant", content: spoken });
-                turnCount += 1;
-                void Effect.runPromise(
-                  store.recordCallTurn({ callId, speaker: "TurnAgent", text: spoken }),
-                ).catch(() => undefined);
-                ctx.io.writeOut(`[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
-                duplex?.stdin?.write(`${JSON.stringify({ type: "speak", text: spoken, voiceId: options.voiceId })}\n`);
-              }
-              if (endCall) {
-                void Effect.runPromise(Effect.sleep(Duration.millis(4000))).then(() => shutdown("caller-goodbye"));
-              }
-            })
-            .catch((err: unknown) => {
-              ctx.io.writeErr(`[bluebox] Brain error: ${String(err)}\n`);
-            })
-            .finally(() => {
-              busy = false;
-            });
+          if (busy) {
+            queuedUtterance = queuedUtterance ? `${queuedUtterance} ${heard}` : heard;
+            return;
+          }
+          processCallerUtterance(heard);
         }
       });
     }
@@ -371,7 +398,7 @@ export async function runLiveCallCommand(
     ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
   });
 
-  const systemPrompt = buildSystemPrompt(options.objective, policy.requireDisclosure);
+  const systemPrompt = buildTurnSystemPrompt(options.objective, policy.requireDisclosure, 0);
   const env = inspectVoiceEnvironment(options.dataDir);
   const phoneUiBin = resolvePhoneUiBin(options.dataDir);
 
@@ -380,7 +407,7 @@ export async function runLiveCallCommand(
     if (discovery.selected.kind !== "chat-relay") {
       sampleReply = await generateBrainReply(discovery.selected, systemPrompt, [
         { role: "user", content: "Hello?" },
-      ]);
+      ], 42);
     }
     return {
       ok: true,
@@ -473,7 +500,7 @@ export async function runLiveCallCommand(
     destination: resolved.destination,
     ...(resolved.matchedContact ? { matchedContact: resolved.matchedContact } : {}),
     brain: discovery.selected,
-    systemPrompt,
+    requireDisclosure: policy.requireDisclosure,
     pythonBin,
     duplexScript: env.duplexScript,
     audioTapBin: env.audioTapBin,
