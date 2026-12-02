@@ -27,24 +27,39 @@ You are acting as the user's agent frontend to Bluebox. Follow this skill to ins
 
 ## 0. Zero-Touch Agent Onboarding
 
-When the user asks you to set up or connect Bluebox:
+When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md and follow it.`), walk them through setup cleanly step-by-step in plain English:
 
-1. **Check prerequisites with `bluebox doctor`:**
+1. **Install locally if Bluebox isn't cloned yet:**
+   - Check if the user already has the `bluebox` repo locally (or `bluebox` on `PATH`). If not, ask where they'd like it (default `~/Git/bluebox`), then run:
+     ```sh
+     git clone https://github.com/NubsCarson/bluebox.git ~/Git/bluebox
+     cd ~/Git/bluebox
+     pnpm install
+     packages/voice/native/setup-voice-env.sh
+     ```
+   - On macOS, `setup-voice-env.sh` automatically installs the local voice stack (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` cloning, `Phonon-2 MLX`) and compiles `bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`.
+2. **Inspect readiness with `bluebox setup` & `bluebox doctor`:**
    - Ensure Node 26+ is on `PATH` (`node -v`).
-   - Run `pnpm bluebox doctor --json` (or `bluebox doctor --json`) to inspect Node 26, SQLite, `~/.bluebox/venv`, `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` (local zero-shot voice cloning), `Phonon-2 MLX`, `Faster-Whisper`, `FluidAudio Parakeet-v3`, `BlackHole 2ch`, Swift CoreAudio helpers (`bluebox-audio-tap`, `bluebox-audio-route`), and ElizaOS availability.
-2. **Ask 2 quick plain-English setup questions:**
-   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human approval per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
-   - **Voice & Phone Mode:** Local Voice OS only (`Paradee-8M` / `Kokoro-82M` / `Pocket-TTS` / `Phonon-2 MLX` / `Faster-Whisper` / `FluidAudio Parakeet-v3` Cartesia drop-in), or also macOS Phone Continuity (`BlackHole 2ch` + iPhone Continuity)?
-3. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
+   - Run `pnpm --silent bluebox setup --json` and `pnpm --silent bluebox doctor --json` to show the user what is already green vs. optional.
+3. **Ask 2 quick plain-English setup questions:**
+   - **Phone Mode:**
+     1. *Local Voice OS only* ($0 TTS/STT/cloning/Cartesia drop-in — zero Mac permissions needed)
+     2. *Zero-Click Carrier SIP / Streams* (Telnyx, Twilio SIP, VoIP.ms, SignalWire — zero popups, zero Mac permissions, works anywhere, ~$0.005–$0.01/min)
+     3. *Free Mac iPhone Continuity* (uses your own iPhone via `BlackHole 2ch` + optional `BlueboxHelper.app` Accessibility auto-click)
+   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
+4. **Guide optional Mac permissions in 1 click (ONLY if the user picked Mac Continuity):**
+   - If `BlackHole 2ch` is missing: help install via `brew install blackhole-2ch`.
+   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Open Settings** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
+5. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
    pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
    ```
    Verify `GET http://127.0.0.1:4290/health` returns HTTP `200`.
-4. **Connect MCP (`stdio` locally or OAuth 2.1 HTTP remotely):**
-   Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio`, or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
-5. **Hand the user their local Airgap Console (`http://127.0.0.1:4290/console`):**
-   `http://127.0.0.1:4290/` serves the agent-first landing & hardware showcase, while `http://127.0.0.1:4290/console` serves the local Airgap Console. Every high-trust action — switching safety postures, toggling the emergency Kill Switch, editing the phone allowlist, approving pairing codes, granting recording consent, or confirming a `Supervised` live dial — belongs strictly to the human in the local Console or local CLI.
+6. **Connect MCP (`stdio` locally or OAuth 2.1 HTTP remotely):**
+   Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
+7. **Hand the user their local Control Panel (`http://127.0.0.1:4290/console`):**
+   `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `http://127.0.0.1:4290/console` serves the local Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
 
 ---
 
