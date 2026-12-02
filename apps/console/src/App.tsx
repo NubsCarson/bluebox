@@ -4,7 +4,7 @@ import { AgentLauncherBar } from "./components/AgentLauncherBar.tsx";
 import { BentoShowcase } from "./components/BentoShowcase.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
-import { AppShell } from "./components/shared.tsx";
+import { AppShell, MacWindow } from "./components/shared.tsx";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices } from "./runtime.vibe";
 
@@ -108,24 +108,33 @@ function PublicLandingMain({
   readonly liveNodeDetected: boolean;
 }) {
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-12 px-4 pt-10 pb-24 sm:px-6">
+    <main className="mx-auto flex max-w-5xl flex-col gap-8 px-4 pt-6 pb-16 sm:px-6">
       <AgentLauncherBar nodeOrigin={nodeOrigin} />
 
       <HardwareShowcase liveNodeDetected={liveNodeDetected} />
 
       <BentoShowcase />
 
-      <section aria-labelledby="quickstart-caption" className="flex flex-col gap-3 border-t border-border/70 pt-10">
+      <MacWindow
+        title="TeachText — Quickstart.sh"
+        ariaLabel="Quickstart commands"
+        collapsible
+        infoStrip={
+          <>
+            <span>Local loopback · zero cloud keys</span>
+            <span>Read-only shell snippet</span>
+          </>
+        }
+        bodyClassName="p-4 sm:p-5"
+      >
         <figure className="flex flex-col gap-3">
           <figcaption
             id="quickstart-caption"
-            className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-foreground"
+            className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs font-bold text-foreground"
           >
             <span className="flex flex-wrap items-baseline gap-2">
               <span>Or run it yourself</span>
-              <span className="font-mono text-xs font-normal text-muted-foreground">
-                (local loopback, zero cloud keys)
-              </span>
+              <span className="font-normal text-muted-foreground">(local loopback, zero cloud keys)</span>
             </span>
             <CopyButton text={QUICKSTART_SNIPPET} variant="subtle" ariaLabel="Copy quickstart commands" />
           </figcaption>
@@ -134,12 +143,12 @@ function PublicLandingMain({
             aria-labelledby="quickstart-caption"
             tabIndex={0}
             data-bbx="code"
-            className="overflow-x-auto rounded-xl border border-border bg-card p-4 font-mono text-xs leading-relaxed text-foreground"
+            className="overflow-x-auto rounded-sm bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
           >
             <code>{QUICKSTART_SNIPPET}</code>
           </pre>
         </figure>
-      </section>
+      </MacWindow>
     </main>
   );
 }
@@ -151,19 +160,19 @@ function ConsoleLoadingFallback() {
       statusSlot={
         <span
           aria-label="Console connection mode"
-          className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
+          className="inline-flex h-7 items-center rounded-sm border border-border bg-secondary px-2 font-mono text-[11px] font-bold text-muted-foreground"
         >
           Connecting
         </span>
       }
     >
-      <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-10 pb-20 sm:px-6">
-        <div className="mx-auto mt-12 flex max-w-xl flex-col gap-3 rounded-lg border border-border bg-card p-6 text-center text-card-foreground shadow-sm">
-          <h1 className="text-lg font-semibold text-foreground">Loading Bluebox Airgap Console…</h1>
-          <p className="text-xs text-muted-foreground">
+      <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
+        <MacWindow title="Bluebox Control Panel" className="mx-auto mt-8 w-full max-w-xl" bodyClassName="text-center">
+          <h1 className="font-mono text-base font-bold text-foreground">Loading Bluebox Airgap Console…</h1>
+          <p className="mt-2 font-mono text-xs text-muted-foreground">
             Connecting to <code className="font-mono text-foreground">/api/console/snapshot</code> on this host.
           </p>
-        </div>
+        </MacWindow>
       </main>
     </AppShell>
   );
@@ -198,11 +207,11 @@ export function App({
           aria-label="Open Console"
           data-bbx="press"
           className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-xs font-medium transition-colors",
+            "inline-flex h-7 items-center gap-1.5 rounded-sm border border-border px-2.5 font-mono text-[11px] font-bold transition-colors",
             focusRing,
             liveNodeDetected
-              ? "border-ok/40 bg-ok/10 text-ok hover:border-ok/70"
-              : "border-border bg-secondary text-foreground hover:border-foreground/50 hover:bg-accent",
+              ? "bg-info text-primary-foreground hover:opacity-90"
+              : "bg-secondary text-foreground hover:bg-foreground hover:text-background",
           )}
         >
           {liveNodeDetected ? (

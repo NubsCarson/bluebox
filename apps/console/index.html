@@ -1,10 +1,21 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#060606" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var saved = localStorage.getItem("color-scheme");
+        if (saved === "light" || saved === "dark") {
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute("content", saved);
+          document.documentElement.classList.add(saved);
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#ededeb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101218" media="(prefers-color-scheme: dark)" />
     <meta
       name="description"
       content="Own your voice — one link gives every AI agent sub-60ms local speech, transcription, and your personal Mac phone line. 100% MIT, built on Vibestack & written in VibeLang."

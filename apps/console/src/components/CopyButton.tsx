@@ -48,26 +48,21 @@ export function CopyButton({
         type="button"
         aria-label={ariaLabel}
         data-bbx="press"
+        data-mac={variant === "primary" ? "default-btn" : undefined}
         data-copied={copyState === "copied" ? "" : undefined}
         data-failed={copyState === "failed" ? "" : undefined}
         onClick={() => void handleCopy()}
         className={cn(
-          "inline-flex cursor-pointer items-center justify-center font-semibold",
+          "inline-flex cursor-pointer items-center justify-center rounded-sm border border-border font-mono font-bold",
           focusRing,
-          variant === "primary"
-            ? "min-h-9 min-w-24 rounded-lg px-4 py-1.5 text-xs"
-            : "min-h-7 min-w-20 rounded-md border px-2.5 py-1 font-mono text-xs",
+          variant === "primary" ? "min-h-8 min-w-22 px-4 py-1 text-xs" : "min-h-7 min-w-18 px-2.5 py-1 text-xs",
           copyState === "copied"
-            ? variant === "primary"
-              ? "bg-ok text-background"
-              : "border-ok/40 bg-ok/15 text-ok"
+            ? "bg-ok text-primary-foreground"
             : copyState === "failed"
-              ? variant === "primary"
-                ? "bg-destructive text-destructive-foreground"
-                : "border-destructive/40 bg-destructive/15 text-destructive"
+              ? "bg-destructive text-destructive-foreground"
               : variant === "primary"
-                ? "bg-foreground text-background hover:opacity-90"
-                : "border-border bg-card text-foreground transition-colors hover:border-foreground/40",
+                ? "bg-primary text-primary-foreground hover:opacity-90"
+                : "bg-card text-foreground hover:bg-foreground hover:text-background",
         )}
       >
         {copyState === "idle" ? (

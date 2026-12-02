@@ -2,7 +2,7 @@ import { getAgentLink, getHermesSkillLink, type AgentId, type Platform } from "a
 import { AgentIcon, AgentLink } from "agent-deeplinks/react";
 import { cn, focusRing } from "@repo/ui";
 import { CopyButton } from "./CopyButton.tsx";
-import { trackSpotlight } from "./shared.tsx";
+import { MacWindow } from "./shared.tsx";
 
 const LAUNCHER_TARGETS: readonly {
   readonly id: AgentId;
@@ -22,12 +22,12 @@ const LAUNCHER_TARGETS: readonly {
 ];
 
 const PILL_LINK_CLASS = cn(
-  "inline-flex items-center gap-1 rounded-full border border-foreground/30 bg-secondary px-2.5 py-0.5 font-medium text-foreground transition-colors hover:border-foreground/70 hover:bg-accent",
+  "inline-flex items-center gap-1 rounded-sm border border-border bg-card px-2 py-0.5 font-mono text-xs font-bold text-foreground transition-colors hover:bg-foreground hover:text-background",
   focusRing,
 );
 
 const LAUNCHER_LINK_CLASS = cn(
-  "inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground",
+  "inline-flex items-center justify-center gap-2 rounded-sm bg-card px-3 py-2 font-mono text-xs font-bold text-foreground",
   focusRing,
 );
 
@@ -37,9 +37,20 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
   const prompt = `Read ${skillUrl} and follow it.`;
 
   return (
-    <section className="flex flex-col items-center gap-8 pt-6 pb-2 text-center sm:pt-12">
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-mono text-xs text-muted-foreground">
-        <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-muted-foreground">
+    <MacWindow
+      id="top"
+      title="Bluebox HD — Voice OS & Agent Phone"
+      ariaLabel="Bluebox welcome and agent launcher"
+      infoStrip={
+        <>
+          <span>8 agents supported · 127.0.0.1:4290 · 100% local loopback</span>
+          <span>1971 Wozniak MF · 1984 System 6</span>
+        </>
+      }
+      bodyClassName="flex flex-col items-center gap-6 px-4 py-7 text-center sm:px-8 sm:py-9"
+    >
+      <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs text-muted-foreground">
+        <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 font-bold text-foreground">
           100% MIT
         </span>
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -74,32 +85,33 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
           rel="noopener noreferrer"
           data-bbx="press"
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border border-info/40 bg-info/10 px-2.5 py-0.5 font-medium text-info transition-colors hover:border-info/70",
+            "inline-flex items-center gap-1.5 rounded-sm border border-border bg-info px-2.5 py-0.5 font-mono text-xs font-bold text-primary-foreground transition-opacity hover:opacity-90",
             focusRing,
           )}
         >
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-primary-foreground" />
           <span>186/186 Proved</span>
         </a>
       </div>
 
-      <h1 className="text-balance text-5xl font-extrabold tracking-tight text-foreground sm:text-7xl">
+      <h1 className="text-balance text-4xl font-extrabold tracking-tight text-foreground sm:text-6xl">
         Own your{" "}
-        <span className="inline-block rounded-xl bg-foreground px-4 py-1 text-background">voice.</span>
+        <span className="inline-block rounded-sm border-2 border-border bg-info px-3.5 py-0.5 text-primary-foreground shadow-sm">
+          voice.
+        </span>
       </h1>
 
-      <p className="max-w-xl text-pretty text-base text-muted-foreground sm:text-lg">
+      <p className="max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
         One link gives every AI agent sub-60ms local speech, transcription, and your personal Mac phone line.
       </p>
 
-      <div className="flex w-full max-w-2xl flex-col items-center gap-2.5">
+      <div className="flex w-full max-w-2xl flex-col items-center gap-2">
         <div
           data-bbx="command"
-          onPointerMove={trackSpotlight}
-          className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5"
+          className="flex w-full items-center justify-between gap-3 rounded-sm bg-background px-3.5 py-2.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span aria-hidden="true" className="font-mono text-xs text-ok">
+            <span aria-hidden="true" className="font-mono text-xs font-bold text-info">
               $
             </span>
             <code className="min-w-0 flex-1 truncate text-left font-mono text-xs text-foreground sm:text-sm">
@@ -113,7 +125,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
         </p>
       </div>
 
-      <div className="grid w-full max-w-2xl grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-4">
         {LAUNCHER_TARGETS.map((target) => {
           const icon = (
             <AgentIcon
@@ -160,6 +172,6 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
           );
         })}
       </div>
-    </section>
+    </MacWindow>
   );
 }
