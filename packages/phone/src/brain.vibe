@@ -159,6 +159,7 @@ export interface ChatRelayHub {
     readonly callId?: string
     readonly waitMs?: number
   }): (ChatRelayPendingTurn | undefined)!!
+  activeAgentCount(callId?: string): number!!
   listPendingTurns(): readonly ChatRelayPendingTurn[]!!
   submitAgentReply(input: {
     readonly turnId?: string
@@ -546,6 +547,12 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     return Option.isSome(arrived) ? arrived.value : undefined
   }
 
+  effect function activeAgentCount(callId?: string): number!! {
+    const current = try Ref.get(stateRef)
+    const target = callId?.trim() || undefined
+    return current.waiters.filter((w) => target === undefined || w.callId === undefined || w.callId === target).length
+  }
+
   effect function listPendingTurns(): readonly ChatRelayPendingTurn[]!! {
     const current = try Ref.get(stateRef)
     return current.pending.map((slot) => slot.turn)
@@ -629,6 +636,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     chatKey,
     submitCallerTurn,
     pollPendingTurn,
+    activeAgentCount,
     listPendingTurns,
     submitAgentReply,
     cancelCallTurns,

@@ -8,12 +8,13 @@ import { describeElizaBridge } from "@elizaos/plugin-bluebox";
 import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
+import { resolvePhoneUiBin } from "./setup.ts";
 
 function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly detail: string } {
   if (process.platform !== "darwin") {
     return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
   }
-  const binPath = path.join(dataDir, "bin", "bluebox-phone-ui");
+  const binPath = resolvePhoneUiBin(dataDir);
   if (!fs.existsSync(binPath)) {
     return { ok: false, detail: `Not compiled (${binPath}) — run packages/voice/native/setup-voice-env.sh` };
   }

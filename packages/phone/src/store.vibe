@@ -445,7 +445,7 @@ module node {
       idempotencyKey: String(row["idempotency_key"]),
       destination: String(row["destination"]),
       voiceId: String(row["voice_id"]),
-      mode: String(row["mode"]) as Call.CallMode,
+      mode: (String(row["mode"]) === "CartesiaCloud" ? "Carrier" : String(row["mode"])) as Call.CallMode,
       status: String(row["status"]) as Call.CallStatus,
       objective: String(row["objective"]),
       systemPrompt: String(row["system_prompt"]),

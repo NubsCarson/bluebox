@@ -348,7 +348,7 @@ export const serveCommand = defineCommand({
       ctx.io.writeOut(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
       ctx.io.writeOut(`  Agent Skill:    ${running.url}/SKILL.md\n`);
       ctx.io.writeOut(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
-      ctx.io.writeOut(`  Telephony WS:   ${running.url}/api/telephony/{twiml,stream}\n`);
+      ctx.io.writeOut(`  Telephony WS:   ${running.url}/api/telephony/{twiml,texml,stream}\n`);
       await waitForShutdownSignal();
       await shutdown();
       return { ok: true, data: { url: running.url, stopped: true } };

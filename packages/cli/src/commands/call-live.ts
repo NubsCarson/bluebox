@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
 import { createInterface } from "node:readline";
 import {
   CoreSpec,
@@ -17,7 +16,10 @@ import {
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./brain.ts";
+import { resolvePhoneUiBin } from "./setup.ts";
+import { createCliVoiceClient } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
+import { dialSipCall } from "../sip-client.ts";
 
 export interface LiveCallCliOptions {
   readonly to: string;
@@ -25,6 +27,12 @@ export interface LiveCallCliOptions {
   readonly objective: string;
   readonly blueboxUrl: string;
   readonly dataDir: string;
+  readonly mode?: "MacContinuity" | "Carrier";
+  readonly sipHost?: string;
+  readonly sipPort?: number;
+  readonly sipUser?: string;
+  readonly sipPassword?: string;
+  readonly sipFrom?: string;
   readonly llmUrl?: string;
   readonly llmModel?: string;
   readonly confirm: boolean;
@@ -343,6 +351,12 @@ export async function runLiveCallCommand(
     return { ok: false, exitCode: 2, message: resolved.message };
   }
 
+  const sipHost = options.sipHost ?? process.env.BLUEBOX_SIP_HOST;
+  const sipUser = options.sipUser ?? process.env.BLUEBOX_SIP_USER ?? "";
+  const sipPassword = options.sipPassword ?? process.env.BLUEBOX_SIP_PASSWORD ?? "";
+  const sipFrom = options.sipFrom ?? process.env.BLUEBOX_SIP_FROM ?? sipUser;
+  const resolvedMode: "MacContinuity" | "Carrier" = options.mode ?? (sipHost ? "Carrier" : "MacContinuity");
+
   const policy = await Effect.runPromise(store.policyMachine.get());
   const allowed = CoreSpec.liveDialAllowedByPolicy(
     policy.posture,
@@ -350,7 +364,7 @@ export async function runLiveCallCommand(
     policy.allowlist,
     resolved.destination,
     options.confirm,
-    "MacContinuity",
+    resolvedMode,
   );
 
   if (!allowed) {
@@ -361,6 +375,7 @@ export async function runLiveCallCommand(
       message: `Live dial blocked by policy: ${reason}`,
       data: {
         dryRun: options.dryRun,
+        mode: resolvedMode,
         destination: resolved.destination,
         matchedContact: resolved.matchedContact ?? null,
         policyAllowed: false,
@@ -376,7 +391,7 @@ export async function runLiveCallCommand(
 
   const systemPrompt = buildSystemPrompt(options.objective, policy.requireDisclosure);
   const env = inspectVoiceEnvironment(options.dataDir);
-  const phoneUiBin = path.join(path.dirname(env.audioRouteBin), "bluebox-phone-ui");
+  const phoneUiBin = resolvePhoneUiBin(options.dataDir);
 
   if (options.dryRun) {
     let sampleReply: { readonly spoken: string; readonly endCall: boolean; readonly latencyMs: number } | undefined;
@@ -389,6 +404,8 @@ export async function runLiveCallCommand(
       ok: true,
       data: {
         dryRun: true,
+        mode: resolvedMode,
+        sipConfigured: Boolean(sipHost && sipUser),
         destination: resolved.destination,
         matchedContact: resolved.matchedContact ?? null,
         voiceId: options.voiceId || DEFAULT_VOICE_ID,
@@ -399,12 +416,58 @@ export async function runLiveCallCommand(
         sampleReply: sampleReply ?? null,
       },
       lines: [
-        `Dry-run ready -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
+        `Dry-run ready [${resolvedMode}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
         `  Policy: ${policy.posture} (allowed=${String(allowed)})`,
         `  Voice:  ${options.voiceId || DEFAULT_VOICE_ID}`,
         `  Brain:  ${discovery.selected.label} (${discovery.selected.model})`,
         ...(sampleReply ? [`  Sample (${String(sampleReply.latencyMs)}ms): "${sampleReply.spoken}"`] : []),
       ],
+    };
+  }
+
+  if (resolvedMode === "Carrier") {
+    if (!sipHost || !sipUser) {
+      return {
+        ok: false,
+        exitCode: 2,
+        message: "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).",
+      };
+    }
+    const voicePort = Number.parseInt(process.env.BLUEBOX_VOICE_PORT ?? "4291", 10) || 4291;
+    const voiceClient = createCliVoiceClient({
+      dataDir: options.dataDir,
+      voiceHost: "127.0.0.1",
+      voicePort,
+      testMode: false,
+    });
+    const sipRes = await dialSipCall({
+      store,
+      voiceClient,
+      sipHost,
+      ...(options.sipPort ? { sipPort: options.sipPort } : {}),
+      sipUser,
+      sipPassword,
+      fromNumber: sipFrom,
+      toNumber: resolved.destination,
+      voiceId: options.voiceId || DEFAULT_VOICE_ID,
+      objective: options.objective,
+      humanConfirmed: options.confirm,
+      ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
+      ...(options.llmModel ? { llmModel: options.llmModel } : {}),
+      onEvent: (line) => ctx.io.writeOut(`${line}\n`),
+    });
+    if (!sipRes.ok) {
+      return { ok: false, exitCode: 1, message: sipRes.message };
+    }
+    return {
+      ok: true,
+      data: {
+        mode: "Carrier",
+        callId: sipRes.callId,
+        destination: resolved.destination,
+        turns: sipRes.turns,
+      },
+      lines: [`Carrier SIP call ${sipRes.callId} finished (${String(sipRes.turns)} turns).`],
     };
   }
 

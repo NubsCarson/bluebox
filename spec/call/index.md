@@ -1,6 +1,6 @@
 # Call Session, Audio Route Lease & Recording Consent
 
-Bluebox manages outbound and rehearsal voice calls across `Rehearsal`, `MacContinuity`, and `CartesiaCloud` modes. Every call has a unique `callId` and `idempotencyKey`, at most one `MacContinuity` call may hold the exclusive CoreAudio route lease (`audioLeaseOwner`) at any time, recordings can be persisted only when requested and explicitly granted consent, live turns increase monotonically, and terminal calls remain terminal forever with no audio lease held.
+Bluebox manages outbound and rehearsal voice calls across `Rehearsal`, `MacContinuity`, and `Carrier` modes. Every call has a unique `callId` and `idempotencyKey`, at most one `MacContinuity` call may hold the exclusive CoreAudio route lease (`audioLeaseOwner`) at any time, recordings can be persisted only when requested and explicitly granted consent, live turns increase monotonically, and terminal calls remain terminal forever with no audio lease held.
 
 ## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease
 
@@ -8,10 +8,10 @@ Bluebox manages outbound and rehearsal voice calls across `Rehearsal`, `MacConti
 
 ### Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease
 
-Preparing a call requires a fresh non-empty `callId` and `idempotencyKey`, initializes `recordingConsent` to `ConsentPending` when `recordRequested` is true or `ConsentNone` otherwise, and holds no audio route lease. Arming a `MacContinuity` call acquires `audioLeaseOwner` only when `audioLeaseOwner == ""`; `Rehearsal` and `CartesiaCloud` calls never acquire the CoreAudio lease. Starting a live `MacContinuity` call sets `needsHangup == true` so the lease cannot be released until hangup is confirmed.
+Preparing a call requires a fresh non-empty `callId` and `idempotencyKey`, initializes `recordingConsent` to `ConsentPending` when `recordRequested` is true or `ConsentNone` otherwise, and holds no audio route lease. Arming a `MacContinuity` call acquires `audioLeaseOwner` only when `audioLeaseOwner == ""`; `Rehearsal` and `Carrier` calls never acquire the CoreAudio lease. Starting a live `MacContinuity` call sets `needsHangup == true` so the lease cannot be released until hangup is confirmed.
 
 ```quint
-type CallMode = Rehearsal | MacContinuity | CartesiaCloud
+type CallMode = Rehearsal | MacContinuity | Carrier
 type CallStatus = CallPrepared | CallArming | CallArmed | CallLive | CallCompleted | CallEnded | CallFailed | CallKilled
 type ConsentStatus = ConsentNone | ConsentPending | ConsentGranted | ConsentDenied
 type TurnSpeaker = TurnCaller | TurnAgent | TurnSystem

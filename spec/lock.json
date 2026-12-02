@@ -3,14 +3,14 @@
   "specs": {
     "spec/call/index.md": {
       "@document": [
-        "1f541eb82b8a"
+        "ec4615e4bff7"
       ],
       "## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease": [
         "ea7418671037"
       ],
       "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
-        "f69abbb3d718",
-        "39b1b3f3d0df"
+        "52aed037f512",
+        "9b0e58282dce"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
         "9eb508d01cfc"
@@ -18,7 +18,7 @@
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
         "4ed1a733dd66",
         "c8fbce248764",
-        "ab785facf210"
+        "06a5a8cdb4de"
       ]
     },
     "spec/console/index.md": {
@@ -86,9 +86,9 @@
         "bcd3d721370d"
       ],
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
-        "0fea123e16dd",
+        "16a49c2d3b22",
         "4836e90230e4",
-        "69dfe1cd7182"
+        "20da63c73570"
       ]
     },
     "spec/index.md": {

@@ -55,11 +55,45 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     "huggingface-hub>=0.25.0"
 
   if command -v swiftc >/dev/null 2>&1; then
-    printf '[bluebox] Compiling native CoreAudio & Phone AX helpers into %s...\n' "$BIN_DIR"
+    printf '[bluebox] Compiling native CoreAudio & BlueboxHelper.app AX helpers into %s...\n' "$BIN_DIR"
     swiftc -O "$SCRIPT_DIR/bluebox-audio-tap.swift" -o "$BIN_DIR/bluebox-audio-tap"
     swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
-    swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$BIN_DIR/bluebox-phone-ui"
-    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route" "$BIN_DIR/bluebox-phone-ui"
+
+    HELPER_APP="$DATA_DIR/BlueboxHelper.app"
+    mkdir -p "$HELPER_APP/Contents/MacOS"
+    cat >"$HELPER_APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>bluebox-phone-ui</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.bluebox.helper</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>BlueboxHelper</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+    swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
+    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route" "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --force --sign - "$HELPER_APP" >/dev/null 2>&1 || true
+    fi
+    rm -f "$BIN_DIR/bluebox-phone-ui"
+    ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
   else
     printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
   fi

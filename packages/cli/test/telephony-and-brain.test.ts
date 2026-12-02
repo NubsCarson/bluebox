@@ -6,15 +6,24 @@ import { createChatRelayHub } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import {
+  buildSdpOffer,
+  buildSipRequest,
+  buildTexmlResponse,
   buildTwimlResponse,
   commands,
+  computeSipDigestAuth,
   createCliVoiceClient,
   createTelephonyStreamHandler,
+  decodeRtpPacket,
   decodeUlawToPcm16,
   decodeWavToPcm16,
   discoverLiveBrain,
   encodePcm16ToUlaw,
+  encodeRtpPacket,
   encodeWavPcm16,
+  parseDigestChallenge,
+  parseSdpRemoteMedia,
+  parseSipMessage,
   pcm16SampleToUlaw,
   resamplePcm16,
   runCli,
@@ -208,6 +217,83 @@ describe("brain auto-discovery & call live dry-run", () => {
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
       expect(data?.destination).toBe("+14155550101");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
+  test("RFC 3261 SIP parse, Digest MD5 auth, SDP, and RTP packet roundtrip cleanly", () => {
+    const sdp = buildSdpOffer("192.168.1.50", 40000);
+    expect(sdp).toContain("c=IN IP4 192.168.1.50");
+    expect(sdp).toContain("m=audio 40000 RTP/AVP 0 101");
+    const media = parseSdpRemoteMedia(sdp);
+    expect(media).toEqual({ host: "192.168.1.50", port: 40000 });
+
+    const req = buildSipRequest({
+      method: "INVITE",
+      uri: "sip:+14155550101@sip.telnyx.com",
+      localIp: "192.168.1.50",
+      localSipPort: 5062,
+      branch: "z9hG4bK-test1",
+      fromUri: "sip:+14155550199@sip.telnyx.com",
+      fromTag: "tag1",
+      toUri: "sip:+14155550101@sip.telnyx.com",
+      callId: "call-sip-1@192.168.1.50",
+      cseq: 1,
+      body: sdp,
+    });
+    const parsedReq = parseSipMessage(req);
+    expect(parsedReq.isResponse).toBe(false);
+    expect(parsedReq.method).toBe("INVITE");
+    expect(parsedReq.headers["call-id"]).toBe("call-sip-1@192.168.1.50");
+
+    const challenge = parseDigestChallenge('Digest realm="sip.telnyx.com", nonce="abc123", qop="auth"');
+    expect(challenge?.realm).toBe("sip.telnyx.com");
+    expect(challenge?.nonce).toBe("abc123");
+    const authHeader = computeSipDigestAuth({
+      username: "alice",
+      password: "secret",
+      method: "INVITE",
+      uri: "sip:+14155550101@sip.telnyx.com",
+      challenge: challenge!,
+      nc: "00000001",
+      cnonce: "deadbeef",
+    });
+    expect(authHeader).toContain('username="alice"');
+    expect(authHeader).toContain("qop=auth");
+    expect(authHeader).toContain('response="');
+
+    const payload = new Uint8Array(160).fill(0x7f);
+    const pkt = encodeRtpPacket(payload, 42, 1600, 0x12345678, 0, true);
+    const decoded = decodeRtpPacket(pkt);
+    expect(decoded?.version).toBe(2);
+    expect(decoded?.payloadType).toBe(0);
+    expect(decoded?.seq).toBe(42);
+    expect(decoded?.timestamp).toBe(1600);
+    expect(decoded?.ssrc).toBe(0x12345678);
+    expect(decoded?.payload.length).toBe(160);
+  });
+
+  test("Telnyx TeXML response and bluebox setup --json succeed cleanly", async () => {
+    const texml = buildTexmlResponse({
+      streamUrl: "wss://bluebox.example.test/api/telephony/stream",
+      callId: "telnyx-1",
+      voiceId: "af_heart",
+    });
+    expect(texml).toContain('bidirectionalMode="rtp"');
+    expect(texml).toContain('bidirectionalCodec="PCMU"');
+    expect(texml).toContain('name="callId" value="telnyx-1"');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-setup-test-"));
+    try {
+      const res = await invokeCli(["setup", "--data-dir", tmpDir, "--json"]);
+      expect(res.code).toBe(0);
+      expect(res.json?.ok).toBe(true);
+      const data = res.json?.data as { readonly items?: readonly { readonly id: string }[] } | undefined;
+      expect(data?.items?.some((item) => item.id === "carrier-sip")).toBe(true);
+      expect(data?.items?.some((item) => item.id === "voice-local")).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

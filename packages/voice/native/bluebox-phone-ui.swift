@@ -5,10 +5,14 @@ import Foundation
 private let allowedBundleIds: Set<String> = [
     "com.apple.mobilephone",
     "com.apple.FaceTime",
+    "com.apple.notificationcenterui",
 ]
 
 private let callLabels: [String] = [
     "call",
+    "click to call",
+    "accept",
+    "answer",
     "audio",
     "facetime audio",
     "dial",
@@ -20,6 +24,22 @@ private let endLabels: [String] = [
     "hang up",
     "leave",
     "decline",
+]
+
+private let closeLabels: Set<String> = [
+    "close",
+    "cancel",
+    "dismiss",
+    "clear",
+    "x",
+]
+
+private let settingsPaneUrls: [String: String] = [
+    "accessibility": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    "contacts": "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts",
+    "microphone": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+    "audio": "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
+    "screen": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 ]
 
 private func emitJson(_ object: Any, exitCode: Int32 = 0) -> Never {
@@ -52,14 +72,9 @@ private struct ButtonCandidate {
     let appName: String
     let title: String
     let description: String
+    let help: String
     let identifier: String
-
-    var searchText: String {
-        [title, description, identifier]
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
-    }
+    let inCallBanner: Bool
 
     var json: [String: Any] {
         [
@@ -67,47 +82,61 @@ private struct ButtonCandidate {
             "appName": appName,
             "title": title,
             "description": description,
+            "help": help,
             "identifier": identifier,
+            "inCallBanner": inCallBanner,
         ]
     }
 }
 
-private func collectButtons(
+private func collectWindowButtons(
     root: AXUIElement,
     bundleId: String,
     appName: String,
-    maxNodes: Int = 400
+    maxNodes: Int = 600
 ) -> [ButtonCandidate] {
     var queue: [AXUIElement] = [root]
     var visited = 0
-    var results: [ButtonCandidate] = []
+    var staticTexts: [String] = []
+    var rawButtons: [(AXUIElement, String, String, String, String)] = []
+
     while !queue.isEmpty && visited < maxNodes {
         let current = queue.removeFirst()
         visited += 1
         let role = axString(current, kAXRoleAttribute)
-        if role == kAXButtonRole {
+        if role == kAXStaticTextRole {
+            let val = axString(current, kAXValueAttribute)
+            if !val.isEmpty { staticTexts.append(val.lowercased()) }
+        } else if role == kAXButtonRole {
             let title = axString(current, kAXTitleAttribute)
             let desc = axString(current, kAXDescriptionAttribute)
+            let help = axString(current, kAXHelpAttribute)
             let ident = axString(current, kAXIdentifierAttribute)
-            if !title.isEmpty || !desc.isEmpty || !ident.isEmpty {
-                results.append(
-                    ButtonCandidate(
-                        element: current,
-                        bundleId: bundleId,
-                        appName: appName,
-                        title: title,
-                        description: desc,
-                        identifier: ident
-                    )
-                )
-            }
+            rawButtons.append((current, title, desc, help, ident))
         }
         let children = axChildren(current)
         if !children.isEmpty {
             queue.append(contentsOf: children)
         }
     }
-    return results
+
+    let isNotificationCenter = bundleId == "com.apple.notificationcenterui"
+    let bannerMentionsCall = staticTexts.contains {
+        $0.contains("click to call") || $0.contains("incoming call") || $0.contains("facetime") || $0.contains("calling")
+    }
+
+    return rawButtons.map { (el, title, desc, help, ident) in
+        ButtonCandidate(
+            element: el,
+            bundleId: bundleId,
+            appName: appName,
+            title: title,
+            description: desc,
+            help: help,
+            identifier: ident,
+            inCallBanner: isNotificationCenter && bannerMentionsCall
+        )
+    }
 }
 
 private func runningTelephonyApps() -> [NSRunningApplication] {
@@ -129,7 +158,7 @@ private func inspectAllButtons() -> ([String: Any], [ButtonCandidate]) {
         let winErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
         let windows = (winErr == .success ? (windowsRef as? [AXUIElement]) : nil) ?? []
         for win in windows {
-            buttons.append(contentsOf: collectButtons(root: win, bundleId: bid, appName: name))
+            buttons.append(contentsOf: collectWindowButtons(root: win, bundleId: bid, appName: name))
         }
         appSummaries.append([
             "bundleId": bid,
@@ -141,6 +170,8 @@ private func inspectAllButtons() -> ([String: Any], [ButtonCandidate]) {
     return (
         [
             "trusted": AXIsProcessTrusted(),
+            "bundlePath": Bundle.main.bundlePath,
+            "bundleId": Bundle.main.bundleIdentifier ?? "",
             "apps": appSummaries,
             "buttons": buttons.map { $0.json },
         ],
@@ -148,18 +179,36 @@ private func inspectAllButtons() -> ([String: Any], [ButtonCandidate]) {
     )
 }
 
-private func matchesAction(_ candidate: ButtonCandidate, targets: [String]) -> Bool {
-    let titleLower = candidate.title.lowercased()
-    let descLower = candidate.description.lowercased()
-    for target in targets {
-        if titleLower == target || descLower == target {
-            return true
-        }
-        if titleLower.hasPrefix(target + " ") || descLower.hasPrefix(target + " ") {
-            return true
+private func isCloseLike(_ candidate: ButtonCandidate) -> Bool {
+    let fields = [candidate.title, candidate.description, candidate.help, candidate.identifier]
+        .map { $0.lowercased() }
+        .filter { !$0.isEmpty }
+    return fields.contains { f in closeLabels.contains(f) || f.contains("close") || f.contains("dismiss") || f.contains("cancel") }
+}
+
+private func matchesAction(_ candidate: ButtonCandidate, targets: [String], allowBannerFallback: Bool) -> Bool {
+    if isCloseLike(candidate) { return false }
+    let fields = [candidate.title, candidate.description, candidate.help, candidate.identifier]
+        .map { $0.lowercased() }
+        .filter { !$0.isEmpty }
+    for field in fields {
+        for target in targets {
+            if field == target || field.hasPrefix(target + " ") || field.contains(target) {
+                return true
+            }
         }
     }
+    if allowBannerFallback && candidate.inCallBanner {
+        return true
+    }
     return false
+}
+
+private func openSystemSettingsPane(_ pane: String) -> Bool {
+    guard let rawUrl = settingsPaneUrls[pane.lowercased()], let url = URL(string: rawUrl) else {
+        return false
+    }
+    return NSWorkspace.shared.open(url)
 }
 
 private func main() {
@@ -167,8 +216,34 @@ private func main() {
     let sub = args.first ?? "doctor"
 
     if sub == "--help" || sub == "-h" {
-        print("Usage: bluebox-phone-ui <doctor|status|press --action call|end>")
+        print("Usage: bluebox-phone-ui <doctor|setup|open-pane <accessibility|contacts|microphone|audio>|status|press --action call|end>")
         exit(0)
+    }
+
+    if sub == "open-pane" {
+        let pane = args.count >= 2 ? args[1] : "accessibility"
+        let opened = openSystemSettingsPane(pane)
+        emitJson([
+            "ok": opened,
+            "pane": pane,
+            "url": settingsPaneUrls[pane.lowercased()] ?? "",
+        ], exitCode: opened ? 0 : 2)
+    }
+
+    if sub == "setup" {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let trusted = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        let opened = trusted ? false : openSystemSettingsPane("accessibility")
+        emitJson([
+            "ok": true,
+            "trusted": trusted,
+            "openedSettings": opened,
+            "bundlePath": Bundle.main.bundlePath,
+            "bundleId": Bundle.main.bundleIdentifier ?? "",
+            "hint": trusted
+                ? "BlueboxHelper already has Accessibility permission."
+                : "Toggle BlueboxHelper ON in System Settings -> Privacy & Security -> Accessibility.",
+        ])
     }
 
     let trusted = AXIsProcessTrusted()
@@ -183,11 +258,13 @@ private func main() {
         emitJson([
             "ok": true,
             "trusted": trusted,
+            "bundlePath": Bundle.main.bundlePath,
+            "bundleId": Bundle.main.bundleIdentifier ?? "",
             "scopedBundleIds": Array(allowedBundleIds).sorted(),
             "runningApps": apps,
             "hint": trusted
-                ? "Accessibility granted; non-activating AXPress ready for Phone/FaceTime."
-                : "Grant Accessibility in System Settings -> Privacy & Security -> Accessibility for hands-free Call/End press.",
+                ? "Accessibility granted; non-activating AXPress ready for NotificationCenter, Phone, and FaceTime."
+                : "Run 'bluebox setup --open accessibility' to enable BlueboxHelper in System Settings -> Privacy & Security -> Accessibility.",
         ])
     }
 
@@ -197,7 +274,8 @@ private func main() {
                 "ok": false,
                 "trusted": false,
                 "error": "accessibility_not_granted",
-                "hint": "Enable Accessibility for your terminal/Bluebox in System Settings -> Privacy & Security -> Accessibility, or click Call/End manually.",
+                "bundlePath": Bundle.main.bundlePath,
+                "hint": "Run 'bluebox setup --open accessibility' to toggle BlueboxHelper ON, or click Call/End manually.",
             ],
             exitCode: 3
         )
@@ -218,16 +296,23 @@ private func main() {
             action = args[1].lowercased()
         }
         let targets: [String]
+        let allowBannerFallback: Bool
         switch action {
         case "call", "dial":
             targets = callLabels
+            allowBannerFallback = true
         case "end", "hangup":
             targets = endLabels
+            allowBannerFallback = false
         default:
             emitJson(["ok": false, "error": "invalid_action", "hint": "Use --action call or --action end"], exitCode: 2)
         }
 
-        guard let match = buttons.first(where: { matchesAction($0, targets: targets) }) else {
+        let match =
+            buttons.first(where: { matchesAction($0, targets: targets, allowBannerFallback: false) })
+            ?? (allowBannerFallback ? buttons.first(where: { matchesAction($0, targets: targets, allowBannerFallback: true) }) : nil)
+
+        guard let target = match else {
             emitJson(
                 [
                     "ok": false,
@@ -240,12 +325,12 @@ private func main() {
             )
         }
 
-        let err = AXUIElementPerformAction(match.element, kAXPressAction as CFString)
+        let err = AXUIElementPerformAction(target.element, kAXPressAction as CFString)
         if err == .success {
             emitJson([
                 "ok": true,
                 "action": action,
-                "pressed": match.json,
+                "pressed": target.json,
                 "backgroundAXPress": true,
             ])
         } else {
@@ -255,7 +340,7 @@ private func main() {
                     "action": action,
                     "error": "ax_press_failed",
                     "axError": Int(err.rawValue),
-                    "target": match.json,
+                    "target": target.json,
                 ],
                 exitCode: 5
             )

@@ -23,7 +23,7 @@ export interface McpToolDefinition {
   readonly inputSchema: Record<string, unknown>
 }
 
-const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "CartesiaCloud"] as const
+const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "Carrier"] as const
 const VOICE_ACCESS_ENUM = ["VoicePublic", "VoicePrivate"] as const
 const VOICE_FORMAT_ENUM = ["wav", "raw", "mp3"] as const
 

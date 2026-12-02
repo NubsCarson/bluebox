@@ -7,7 +7,19 @@ description: 100% agent-agnostic skill to connect to and operate a local-first B
 
 Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
 
-**Works Everywhere — Never Locked to Any Single Agent:** Bluebox is designed to work natively with **Antigravity, Claude Code, Codex, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Nub Stack**, or any MCP, Cartesia SDK, or OpenAI Audio client. Nothing in Bluebox depends on Codex or any proprietary agent runtime.
+**Works Everywhere — Never Locked to Any Single Agent:** Bluebox is designed to work natively with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Nub Stack**, or any MCP, Cartesia SDK, or OpenAI Audio client. Nothing in Bluebox depends on Codex or any proprietary agent runtime.
+
+### Clean 3-Layer Architecture (All Guarded by the Same Safety Airgap)
+1. **Phone Transport (`Rehearsal` | `Carrier` | `MacContinuity`):**
+   - `Rehearsal` — Free local dry-run, zero real dialing.
+   - `Carrier` — Zero-click PSTN calling via **Direct pure-Node SIP/RTP** (zero tunnels/webhooks — works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS) **or** **Twilio / Telnyx Media Streams WebSocket** (`/api/telephony/{twiml,texml,stream}`).
+   - `MacContinuity` — Free outbound calling through your own iPhone (`BlackHole 2ch` + CoreAudio tap + `BlueboxHelper.app` Accessibility auto-press for macOS NotificationCenter `Click to Call` banners, or 1-click manual).
+2. **Voice Engine (Local-First $0 + Optional Cloud Fallback):**
+   - Local default: `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` (local zero-shot cloning), `Phonon-2 MLX`, `Parakeet-v3`, `Faster-Whisper`.
+   - Optional Cloud fallback: `Cartesia Cloud` / `OpenAI Audio` only if the user explicitly seals a key in the Control Panel.
+3. **Call Brain (Connected Agent MCP First):**
+   - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live with zero extra local LLM needed.
+   - Standalone fallback (CLI or 24/7 inbound SIP/Streams): `--llm-url` (Grok / OpenAI / OpenRouter) → **ElizaOS v4** (`:3000`, first-class optional, never forced) → **Local MLX (`:4292`) / Ollama (`:11434`) / LM Studio (`:1234`)**.
 
 You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and hand the user their local Airgap Console link (`http://127.0.0.1:4290/console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
 
@@ -134,24 +146,31 @@ When a user asks to call someone by name (for example, *"Call Harbor Dental"* or
 3. Present the exact **name + normalized E.164 number** to the human and ask them to confirm before allowlisting (`bluebox allowlist add <e164>`) or preparing/approving the call.
 4. Never auto-allowlist and never dial silently on a contact match.
 
-### Step B: Native macOS Phone Continuity Dialog Handoff (Open-Source CU Ladder)
-When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS Phone Continuity / FaceTime displays a native OS confirmation banner (`Call <number>?`) before dialing and an OS `End` button to conclude the call.
+### Step B: Native macOS Phone Continuity Dialog Handoff (`BlueboxHelper.app` & Open-Source CU Ladder)
+When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS displays a native `NotificationCenter` confirmation banner (`Click to Call`) before dialing and an OS `End` button to conclude the call.
 
 1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
 2. **Preferred Open-Source Handoff Ladder (strictly public APIs, zero cursor hijack):**
-   1. **Built-in MIT `bluebox-phone-ui` (`AXPress`)** — Compiled automatically at `~/.bluebox/bin/bluebox-phone-ui` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.mobilephone` and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor`). Uses native macOS `AXUIElement` `AXPress` with zero cursor movement once the user enables Accessibility for their terminal/host in *System Settings → Privacy & Security → Accessibility*. Activated by passing `--auto-ui` to `bluebox call live`.
+   1. **Built-in MIT `BlueboxHelper.app` (`bluebox-phone-ui`, `AXPress`)** — Compiled automatically at `~/.bluebox/BlueboxHelper.app` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.notificationcenterui`, `com.apple.mobilephone`, and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor` / `setup`). Run `bluebox setup --open accessibility` (or click **Open Settings** in `/console` → **Setup**) once to toggle `BlueboxHelper` ON in *System Settings → Privacy & Security → Accessibility*. Activated via `--auto-ui`.
    2. **Agent's built-in Computer Use** — If the host agent runtime already provides desktop UI control.
-   3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`, background no-focus-steal macOS automation) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)** (native Swift Accessibility CLI + MCP server).
+   3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
    4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
-   5. **1-Click Human Fallback** — When Accessibility is not granted, `bluebox call live` opens the native `tel:` dialog cleanly and waits for the human to click **Call** once while Bluebox drives the live audio & conversation loop.
+   5. **1-Click Human Fallback** — When Accessibility is not granted, `bluebox call live` opens the native `tel:` banner cleanly and waits for 1 click while Bluebox drives the live audio & conversation loop.
 3. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
 
-### Step C: Zero-Click Carrier Media Streams (Twilio / Telnyx / SignalWire / LiveKit SIP)
-For completely headless, zero-click PSTN calling without macOS Phone Continuity dialogs, Bluebox mounts standard bidirectional Media Streams directly on `127.0.0.1:4290` (expose over Tailscale Funnel or Cloudflare Tunnel):
+### Step C: Zero-Click `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
+For completely headless, zero-click PSTN calling with zero macOS permissions and zero iPhone Continuity:
 
-- `POST /api/telephony/twiml` (and `GET /api/telephony/twiml`) — Returns TwiML `<Connect><Stream url="wss://<host>/api/telephony/stream" /></Connect>` with call metadata (`callId`, `voiceId`, `objective`, `opening`).
-- `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), queries the active conversational brain (`ElizaOS v4` / `mlx_lm` / `Ollama` / `LM Studio` / `Chat-Relay`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
-- Zero cloud voice fees: carrier trunk costs ~$0.01/min while STT, TTS, voice cloning, and local LLM run 100% on your machine.
+- **Direct Pure-Node SIP/RTP (Zero Tunnels, Works Behind NAT):**
+  ```sh
+  BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
+    pnpm bluebox call live --mode Carrier --to +14155550101 --confirm
+  ```
+  Works with **Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk** using RFC 3261 Digest auth + UDP G.711 μ-law RTP straight into your local Bluebox voice & brain.
+- **Bidirectional Media Streams HTTP+WS (Twilio & Telnyx):**
+  - `POST /api/telephony/twiml` (Twilio TwiML) and `POST /api/telephony/texml` (Telnyx TeXML)
+  - `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), routes to any connected MCP agent first (falling back to `--llm-url` / `ElizaOS v4` / local `MLX-LM` / `Ollama`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
+- Zero cloud voice fees: carrier trunk costs ~$0.005–$0.01/min while STT, TTS, voice cloning, and local LLM run 100% on your machine.
 
 ---
 
@@ -218,9 +237,10 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
+bluebox setup [--open accessibility|contacts|microphone|audio] [--data-dir ~/.bluebox] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
-bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--json]
+bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--mode Rehearsal|Carrier|MacContinuity] [--json]
 bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]

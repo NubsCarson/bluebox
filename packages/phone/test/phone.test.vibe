@@ -420,8 +420,8 @@ describe('Rehearsal call orchestration, idempotency, and consent-gated recording
   )
 })
 
-describe('Policy safety postures, kill switch, MacContinuity, and CartesiaCloud transports (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
-  it.live("blocks unpermitted live dials, enforces MacContinuity lease + emergencyKillAll, and dials CartesiaCloud with encrypted secrets", () =>
+describe('Policy safety postures, kill switch, MacContinuity, and Carrier transports (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+  it.live("blocks unpermitted live dials, enforces MacContinuity lease + emergencyKillAll, and dials Carrier with encrypted secrets", () =>
     withTempDir(
       effect (dir) => {
         const store = try openBlueboxStore(dir)
@@ -518,7 +518,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and CartesiaCloud 
                   runner: fakeMacRunner,
                   voiceBridge: createDeterministicVoiceBridge(),
                 }),
-                CartesiaCloud: cloudTransport,
+                Carrier: cloudTransport,
               },
             })
 
@@ -542,7 +542,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and CartesiaCloud 
               callId: "cloud-blocked-after-kill",
               idempotencyKey: "idem-cloud-after-kill",
               destination: "+14155550101",
-              mode: "CartesiaCloud",
+              mode: "Carrier",
             })
             try store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" })
             const blockedByKillSwitch =

@@ -8,18 +8,22 @@ import { runLiveCallCommand } from "./call-live.ts";
 export const callCommand = defineCommand({
   name: "call",
   summary: "Rehearse, prepare, dial, live-stream, inspect, hang up, or emergency-kill Bluebox phone calls",
-  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|CartesiaCloud] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--record] [--json]",
+  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--record] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
-    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | CartesiaCloud" },
+    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare)" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
     "llm-url": { kind: "string", description: "Explicit OpenAI-compatible brain URL (for call live)" },
     "llm-model": { kind: "string", description: "Explicit brain model ID (for call live)" },
+    "sip-host": { kind: "string", description: "Direct SIP trunk host (Telnyx, Twilio SIP, VoIP.ms, SignalWire)" },
+    "sip-port": { kind: "string", description: "Direct SIP trunk UDP port (default 5060)" },
+    "sip-user": { kind: "string", description: "Direct SIP trunk username" },
+    "sip-from": { kind: "string", description: "Direct SIP caller ID / From number" },
     "bluebox-url": { kind: "string", description: "Bluebox daemon URL (default http://127.0.0.1:4290)" },
     monitor: { kind: "string", description: "Local monitor speaker device (default MacBook Pro Speakers)" },
     output: { kind: "string", description: "Virtual mic device (default BlackHole 2ch)" },
@@ -99,8 +103,8 @@ export const callCommand = defineCommand({
           return { ok: false, exitCode: 2, message: "Usage: bluebox call prepare --to <number> --objective <text>" };
         }
         const modeRaw = flags.mode ?? "MacContinuity";
-        if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "CartesiaCloud") {
-          return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}".` };
+        if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "Carrier") {
+          return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}". Use Rehearsal, MacContinuity, or Carrier.` };
         }
         const result = await Effect.runPromise(
           orchestrator.prepareCall({
@@ -138,6 +142,9 @@ export const callCommand = defineCommand({
       }
 
       if (sub === "live") {
+        const modeChoice =
+          flags.mode === "Carrier" || flags.mode === "MacContinuity" ? flags.mode : undefined;
+        const sipPortParsed = flags["sip-port"] ? Number.parseInt(flags["sip-port"], 10) : undefined;
         return runLiveCallCommand(
           store,
           {
@@ -146,6 +153,11 @@ export const callCommand = defineCommand({
             objective: flags.objective ?? "Hold a natural, helpful phone conversation via Bluebox.",
             blueboxUrl: flags["bluebox-url"] ?? process.env.BLUEBOX_URL ?? "http://127.0.0.1:4290",
             dataDir,
+            ...(modeChoice ? { mode: modeChoice } : {}),
+            ...(flags["sip-host"] ? { sipHost: flags["sip-host"] } : {}),
+            ...(sipPortParsed && Number.isFinite(sipPortParsed) ? { sipPort: sipPortParsed } : {}),
+            ...(flags["sip-user"] ? { sipUser: flags["sip-user"] } : {}),
+            ...(flags["sip-from"] ? { sipFrom: flags["sip-from"] } : {}),
             ...(flags["llm-url"] ? { llmUrl: flags["llm-url"] } : {}),
             ...(flags["llm-model"] ? { llmModel: flags["llm-model"] } : {}),
             confirm: flags.confirm === true,

@@ -667,7 +667,7 @@ function makePrepareCallAction(
       { name: "destination", description: "Destination phone number (E.164 or NANP)", required: true, schema: { type: "string" } },
       { name: "objective", description: "Plain-English purpose of the call", required: true, schema: { type: "string" } },
       { name: "voiceId", description: "Local voice ID for the call", required: false, schema: { type: "string" } },
-      { name: "mode", description: "Rehearsal, MacContinuity, or CartesiaCloud", required: false, schema: { type: "string", enum: ["Rehearsal", "MacContinuity", "CartesiaCloud"] } },
+      { name: "mode", description: "Rehearsal, MacContinuity, or Carrier", required: false, schema: { type: "string", enum: ["Rehearsal", "MacContinuity", "Carrier"] } },
     ],
     validate: async (_runtime, message, _state, actionOptions) =>
       Boolean(

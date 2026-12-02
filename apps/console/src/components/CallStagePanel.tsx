@@ -14,8 +14,8 @@ import type { ConsoleActions } from "../useConsole.ts";
 
 const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: string }[] = [
   { mode: "Rehearsal", label: "Rehearsal" },
+  { mode: "Carrier", label: "Carrier (SIP / Streams)" },
   { mode: "MacContinuity", label: "Mac Continuity" },
-  { mode: "CartesiaCloud", label: "Cartesia Cloud" },
 ];
 
 function callStatusTone(status: Call.CallStatus): string {

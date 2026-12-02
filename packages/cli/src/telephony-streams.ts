@@ -211,7 +211,7 @@ export async function dialTwilioCall(
     policy.allowlist,
     normalized,
     humanConfirmed,
-    "CartesiaCloud",
+    "Carrier",
   );
   if (!allowed) {
     return { ok: false, message: `Twilio dial to ${normalized} denied by Bluebox policy (${policy.posture}).` };
@@ -240,13 +240,85 @@ export async function dialTwilioCall(
   return { ok: true, callSid: json.sid ?? "", status: json.status ?? "queued" };
 }
 
+export interface DialTelnyxCallInput {
+  readonly apiKey: string;
+  readonly applicationId: string;
+  readonly fromNumber: string;
+  readonly toNumber: string;
+  readonly texmlUrl: string;
+}
+
+export function buildTexmlResponse(options: TwimlOptions): string {
+  const voice = options.voiceId ?? DEFAULT_VOICE_ID;
+  const objective = options.objective ?? "Hold a helpful, natural local-voice phone conversation.";
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    "<Response>",
+    "  <Connect>",
+    `    <Stream url="${escapeXml(options.streamUrl)}" bidirectionalMode="rtp" bidirectionalCodec="PCMU">`,
+    `      <Parameter name="callId" value="${escapeXml(options.callId)}" />`,
+    `      <Parameter name="voiceId" value="${escapeXml(voice)}" />`,
+    `      <Parameter name="objective" value="${escapeXml(objective)}" />`,
+    "    </Stream>",
+    "  </Connect>",
+    "</Response>",
+  ].join("\n");
+}
+
+export async function dialTelnyxCall(
+  store: BlueboxStoreHandle,
+  input: DialTelnyxCallInput,
+  humanConfirmed: boolean,
+): Promise<{ readonly ok: true; readonly callSid: string; readonly status: string } | { readonly ok: false; readonly message: string }> {
+  const normalized = normalizePhoneNumber(input.toNumber);
+  if (!normalized) {
+    return { ok: false, message: `Invalid destination phone number: ${input.toNumber}` };
+  }
+  const policy = await Effect.runPromise(store.policyMachine.get());
+  const allowed = CoreSpec.liveDialAllowedByPolicy(
+    policy.posture,
+    policy.killSwitch,
+    policy.allowlist,
+    normalized,
+    humanConfirmed,
+    "Carrier",
+  );
+  if (!allowed) {
+    return { ok: false, message: `Telnyx dial to ${normalized} denied by Bluebox policy (${policy.posture}).` };
+  }
+  const res = await fetch(
+    `https://api.telnyx.com/v2/texml/calls/${encodeURIComponent(input.applicationId)}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${input.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        To: normalized,
+        From: input.fromNumber,
+        Url: input.texmlUrl,
+      }),
+    },
+  );
+  if (!res.ok) {
+    return { ok: false, message: `Telnyx API returned HTTP ${String(res.status)}: ${await res.text()}` };
+  }
+  const json = (await res.json()) as { readonly sid?: string; readonly status?: string; readonly data?: { readonly call_sid?: string } };
+  return { ok: true, callSid: json.sid ?? json.data?.call_sid ?? "", status: json.status ?? "queued" };
+}
+
 interface TwilioWireMessage {
   readonly event?: string;
   readonly streamSid?: string;
+  readonly stream_id?: string;
   readonly start?: {
     readonly streamSid?: string;
+    readonly stream_id?: string;
     readonly callSid?: string;
+    readonly call_control_id?: string;
     readonly customParameters?: Readonly<Record<string, string>>;
+    readonly custom_parameters?: Readonly<Record<string, string>>;
   };
   readonly media?: {
     readonly payload?: string;
@@ -258,13 +330,16 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
   const wss = new WebSocketServer({ noServer: true });
 
   const handleHttp = (request: Pick<RawHttpRequest, "pathname" | "searchParams">): HttpResponseSpec | undefined => {
-    if (request.pathname !== "/api/telephony/twiml") return undefined;
+    if (request.pathname !== "/api/telephony/twiml" && request.pathname !== "/api/telephony/texml") return undefined;
     const baseUrl = options.getBaseUrl().replace(/\/+$/, "");
     const wsUrl = baseUrl.replace(/^http/i, "ws") + "/api/telephony/stream";
-    const callId = request.searchParams.callId ?? `twilio-${String(Date.now()).slice(-6)}`;
+    const callId = request.searchParams.callId ?? `carrier-${String(Date.now()).slice(-6)}`;
     const voiceId = request.searchParams.voiceId ?? DEFAULT_VOICE_ID;
     const objective = request.searchParams.objective ?? "Handle an automated Bluebox local-voice phone call.";
-    const xml = buildTwimlResponse({ streamUrl: wsUrl, callId, voiceId, objective });
+    const xml =
+      request.pathname === "/api/telephony/texml"
+        ? buildTexmlResponse({ streamUrl: wsUrl, callId, voiceId, objective })
+        : buildTwimlResponse({ streamUrl: wsUrl, callId, voiceId, objective });
     return {
       status: 200,
       headers: { "content-type": "application/xml; charset=utf-8" },
@@ -305,14 +380,15 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
           options.store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
         ).catch(() => undefined);
 
-        const discovery = await discoverLiveBrain();
+        const activeAgents = await Effect.runPromise(options.relayHub.activeAgentCount(callId)).catch(() => 0);
+        const discovery = activeAgents > 0 ? undefined : await discoverLiveBrain();
         let replyText = "";
-        if (discovery.selected.kind === "chat-relay") {
+        if (activeAgents > 0 || discovery?.selected.kind === "chat-relay") {
           const relayRes = await Effect.runPromise(
             options.relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
           );
           if (relayRes.status === "replied") replyText = relayRes.reply;
-        } else {
+        } else if (discovery) {
           history.push({ role: "user", content: heard });
           const policy = await Effect.runPromise(options.store.policyMachine.get());
           const sys = [
@@ -376,9 +452,9 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
         return;
       }
       if (msg.event === "start") {
-        streamSid = msg.start?.streamSid ?? msg.streamSid ?? streamSid;
-        const params = msg.start?.customParameters ?? {};
-        callId = params.callId ?? msg.start?.callSid ?? callId;
+        streamSid = msg.start?.streamSid ?? msg.start?.stream_id ?? msg.streamSid ?? msg.stream_id ?? streamSid;
+        const params = msg.start?.customParameters ?? msg.start?.custom_parameters ?? {};
+        callId = params.callId ?? msg.start?.callSid ?? msg.start?.call_control_id ?? callId;
         voiceId = params.voiceId ?? voiceId;
         objective = params.objective ?? objective;
         return;

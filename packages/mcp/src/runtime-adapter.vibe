@@ -195,7 +195,7 @@ export effect function makeStoreBlueboxBackend(
   const transports: Readonly<Record<Call.CallMode, CallTransport>> = {
     Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport({ voiceBridge }),
     MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport({ voiceBridge }),
-    CartesiaCloud: options.transports?.CartesiaCloud ?? createCartesiaCloudTransport(),
+    Carrier: options.transports?.Carrier ?? createCartesiaCloudTransport(),
   }
 
   return {

@@ -3,13 +3,14 @@ import { useState } from "react";
 import { CallStagePanel } from "./components/CallStagePanel.tsx";
 import { PairingPanel } from "./components/PairingPanel.tsx";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
+import { SetupPanel } from "./components/SetupPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { VoiceLabPanel } from "./components/VoiceLabPanel.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices, ConsoleSnapshot } from "./runtime.vibe";
 
-type DeckTab = "safety" | "calls" | "voice" | "pairing";
+type DeckTab = "safety" | "calls" | "voice" | "pairing" | "setup";
 
 function ConsoleStatusBadge({ connectionState }: { readonly connectionState: ConsoleConnectionState }) {
   return (
@@ -154,6 +155,7 @@ export default function ConsolePage({
     { id: "calls", label: "Call Stage & Relay", count: liveCallCount },
     { id: "voice", label: "Local Voice Lab", count: activeVoiceCount },
     { id: "pairing", label: "Agent Pairing", count: pendingPairCount },
+    { id: "setup", label: "Setup", count: 0 },
   ];
 
   return (
@@ -211,6 +213,7 @@ export default function ConsolePage({
           {activeTab === "pairing" ? (
             <PairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
           ) : null}
+          {activeTab === "setup" ? <SetupPanel /> : null}
         </SystemWindow>
       </main>
     </AppShell>

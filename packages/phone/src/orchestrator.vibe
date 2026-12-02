@@ -734,7 +734,7 @@ export function createCallOrchestrator(options: CallOrchestratorOptions): CallOr
     transports: {
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),
       MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport(),
-      CartesiaCloud: options.transports?.CartesiaCloud ?? createCartesiaCloudTransport(),
+      Carrier: options.transports?.Carrier ?? createCartesiaCloudTransport(),
     },
   }
 

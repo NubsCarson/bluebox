@@ -25,6 +25,7 @@ import {
 import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
 import { inspectVoiceEnvironment, type VoiceClient, type VoiceDaemonHealth } from "@bluebox/voice";
 import { Effect } from "effect";
+import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
 
 export interface LiveConsoleEngineStatus {
   readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio" | "cartesia";
@@ -153,8 +154,8 @@ async function syncCallRowToStore(
           existing?.transport ??
           (session.mode === "MacContinuity"
             ? "mac-continuity"
-            : session.mode === "CartesiaCloud"
-              ? "cartesia-cloud"
+            : session.mode === "Carrier"
+              ? "carrier"
               : "rehearsal"),
         remoteCallId: existing?.remoteCallId ?? "",
         recordRequested: session.recordRequested,
@@ -746,6 +747,33 @@ export function createLiveConsoleApiHandler(options: {
   };
 
   return async (request) => {
+    if (request.pathname === "/api/console/setup" && request.method === "GET") {
+      const report = await inspectSetupStatus(options.store.dataDir);
+      return jsonResponse(200, report);
+    }
+
+    if (request.pathname === "/api/console/setup/open" && request.method === "POST") {
+      if (request.headers["x-bluebox-console"] !== "1") {
+        return jsonResponse(403, {
+          error: "forbidden",
+          message: "Missing required X-Bluebox-Console: 1 header",
+        });
+      }
+      const parsed = tryParseJsonRecord(request.rawBody);
+      const paneRaw = typeof parsed?.pane === "string" ? parsed.pane.trim().toLowerCase() : "";
+      if (
+        paneRaw !== "accessibility" &&
+        paneRaw !== "contacts" &&
+        paneRaw !== "microphone" &&
+        paneRaw !== "audio"
+      ) {
+        return jsonResponse(400, { error: "invalid_pane", message: "Use accessibility, contacts, microphone, or audio." });
+      }
+      const opened = openMacSystemSettingsPane(paneRaw, options.store.dataDir);
+      const report = await inspectSetupStatus(options.store.dataDir);
+      return jsonResponse(200, { opened, report });
+    }
+
     if (request.pathname === "/api/console/snapshot" && request.method === "GET") {
       const snapshot = await buildLiveSnapshot(
         options.store,

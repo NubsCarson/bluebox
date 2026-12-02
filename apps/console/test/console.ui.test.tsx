@@ -93,11 +93,12 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(container.textContent).toContain("186/186 Proved");
 
     const launchers = Array.from(container.querySelectorAll('a[aria-label*="with bluebox skill"]'));
-    expect(launchers).toHaveLength(8);
+    expect(launchers).toHaveLength(9);
     const hrefs = launchers.map((el) => el.getAttribute("href") ?? "");
     expect(hrefs.some((href) => href.startsWith("antigravity://"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("codex://"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("claude://"))).toBe(true);
+    expect(hrefs.some((href) => href.startsWith("grokbot://"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("https://chatgpt.com/"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("cursor://"))).toBe(true);
     expect(hrefs.some((href) => href.startsWith("openclaw://"))).toBe(true);

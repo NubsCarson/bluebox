@@ -18,8 +18,8 @@ const homeHref = extract(
 
 export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/");
 
-export const allEightAgentLaunchersStayVisible = always(
-  () => pathname.current !== "/" || launcherCount.current === 8,
+export const allNineAgentLaunchersStayVisible = always(
+  () => pathname.current !== "/" || launcherCount.current === 9,
 );
 
 export const zeroPersonalDataLeaks = always(

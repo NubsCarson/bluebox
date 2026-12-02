@@ -13,6 +13,7 @@ const LAUNCHER_TARGETS: readonly {
   { id: "antigravity", label: "Antigravity", platform: "desktop", mode: "prompt" },
   { id: "codex", label: "Codex", platform: "desktop", mode: "prompt" },
   { id: "claude-code", label: "Claude Code", platform: "desktop", mode: "prompt" },
+  { id: "grok-bot", label: "Grok Bot", platform: "desktop", mode: "prompt" },
   { id: "chatgpt", label: "ChatGPT", platform: "web", mode: "prompt" },
   { id: "claude", label: "Claude", platform: "desktop", mode: "prompt" },
   { id: "cursor", label: "Cursor", platform: "desktop", mode: "prompt" },
@@ -53,7 +54,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
         <CopyButton text={prompt} variant="primary" ariaLabel="Copy SKILL.md prompt" />
       </div>
 
-      <div className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-4">
+      <div className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-3">
         {LAUNCHER_TARGETS.map((target) => {
           const icon = <AgentIcon agent={target.id} width={15} height={15} className="shrink-0" />;
 

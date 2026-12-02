@@ -1119,8 +1119,8 @@ export function createCartesiaCloudTransport(options?: CartesiaCloudTransportOpt
   }
 
   return {
-    mode: "CartesiaCloud",
-    name: "cartesia-cloud",
+    mode: "Carrier",
+    name: "carrier",
     effect arm(context) {
       try requireCloudCredentials(context.store)
       return { armed: true, audioRouteLeased: false }

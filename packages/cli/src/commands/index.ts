@@ -9,11 +9,13 @@ import { mcpCommand } from "./mcp.ts";
 import { pairCommand } from "./pair.ts";
 import { policyCommand } from "./policy.ts";
 import { serveCommand } from "./serve.ts";
+import { setupCommand } from "./setup.ts";
 import { voiceCommand } from "./voice.ts";
 
 export const commands: readonly RegisteredCommand[] = [
   initCommand,
   serveCommand,
+  setupCommand,
   voiceCommand,
   brainCommand,
   callCommand,
