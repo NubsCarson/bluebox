@@ -765,9 +765,13 @@ export function createLiveConsoleApiHandler(options: {
         paneRaw !== "accessibility" &&
         paneRaw !== "contacts" &&
         paneRaw !== "microphone" &&
-        paneRaw !== "audio"
+        paneRaw !== "audio" &&
+        paneRaw !== "reveal-helper"
       ) {
-        return jsonResponse(400, { error: "invalid_pane", message: "Use accessibility, contacts, microphone, or audio." });
+        return jsonResponse(400, {
+          error: "invalid_pane",
+          message: "Use accessibility, contacts, microphone, audio, or reveal-helper.",
+        });
       }
       const opened = openMacSystemSettingsPane(paneRaw, options.store.dataDir);
       const report = await inspectSetupStatus(options.store.dataDir);

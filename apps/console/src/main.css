@@ -172,16 +172,75 @@ body {
   color: var(--card);
 }
 
-dialog[data-sys="about-dialog"] {
+dialog[data-sys="about-dialog"],
+dialog[data-sys="setup-dialog"] {
   margin: auto;
   padding: 0;
-  width: min(92vw, 26rem);
+  width: min(92vw, 30rem);
   border: 0;
   background: transparent;
 }
 
-dialog[data-sys="about-dialog"]::backdrop {
+dialog[data-sys="about-dialog"]:modal,
+dialog[data-sys="setup-dialog"]:modal {
+  overscroll-behavior: contain;
+}
+
+dialog[data-sys="about-dialog"]::backdrop,
+dialog[data-sys="setup-dialog"]::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background-color: oklch(0% 0 0deg / 35%);
+}
+
+@keyframes bbx-guide-arrow {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  50% {
+    transform: translateX(10px);
+  }
+}
+
+@keyframes bbx-guide-knob {
+  0%,
+  35% {
+    transform: translateX(0);
+  }
+
+  55%,
+  95% {
+    transform: translateX(18px);
+  }
+
+  100% {
+    transform: translateX(0);
+  }
+}
+
+[data-sys="guide-arrow"] {
+  display: inline-block;
+  transform: translateX(6px);
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: bbx-guide-arrow 1.6s ease-in-out infinite;
+  }
+}
+
+[data-sys="guide-knob"] {
+  display: block;
+  transform: translateX(18px);
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: bbx-guide-knob 2.4s ease-in-out infinite;
+  }
+}
+
+[data-motion="paused"] [data-sys="guide-arrow"],
+[data-motion="paused"] [data-sys="guide-knob"] {
+  animation-play-state: paused;
 }
 
 /* Keep native inputs in /console crisp & readable */

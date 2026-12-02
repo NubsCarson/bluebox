@@ -1,14 +1,16 @@
-import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { inspectVoiceEnvironment } from "@bluebox/voice";
 import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
-export type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio";
+export type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
 
-export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<SetupSettingsPane, string>> = {
+export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<Exclude<SetupSettingsPane, "reveal-helper">, string>> = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   contacts: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts",
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
@@ -42,6 +44,42 @@ export function resolvePhoneUiBin(dataDir: string): string {
   return path.join(dataDir, "bin", "bluebox-phone-ui");
 }
 
+export function runBlueboxHelper(dataDir: string, args: readonly string[]): Record<string, unknown> | undefined {
+  if (process.platform !== "darwin") return undefined;
+  const appBundle = path.join(dataDir, "BlueboxHelper.app");
+  const binPath = resolvePhoneUiBin(dataDir);
+  if (!fs.existsSync(binPath)) return undefined;
+
+  if (fs.existsSync(appBundle)) {
+    const outFile = path.join(os.tmpdir(), `bluebox-helper-${crypto.randomBytes(6).toString("hex")}.json`);
+    try {
+      spawnSync("open", ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5000,
+      });
+      if (fs.existsSync(outFile)) {
+        const raw = fs.readFileSync(outFile, "utf8").trim();
+        if (raw.startsWith("{")) {
+          return JSON.parse(raw) as Record<string, unknown>;
+        }
+      }
+    } catch {
+      return undefined;
+    } finally {
+      fs.rmSync(outFile, { force: true });
+    }
+  }
+
+  const raw = runQuickCmd(binPath, args);
+  if (!raw || !raw.startsWith("{")) return undefined;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
 export function openMacSystemSettingsPane(
   pane: SetupSettingsPane,
   dataDir: string,
@@ -49,15 +87,21 @@ export function openMacSystemSettingsPane(
   if (process.platform !== "darwin") {
     return { ok: false, detail: `System Settings deep links are macOS-only (current: ${process.platform}).` };
   }
-  const helperBin = resolvePhoneUiBin(dataDir);
-  if (pane === "accessibility" && fs.existsSync(helperBin)) {
-    const out = runQuickCmd(helperBin, ["setup"]);
-    if (out) {
-      return {
-        ok: true,
-        detail: "Opened macOS Accessibility prompt & Settings for BlueboxHelper.",
-      };
+  const appBundle = path.join(dataDir, "BlueboxHelper.app");
+  if (pane === "reveal-helper") {
+    const target = fs.existsSync(appBundle) ? appBundle : resolvePhoneUiBin(dataDir);
+    if (!fs.existsSync(target)) {
+      return { ok: false, detail: `BlueboxHelper.app not found at ${appBundle}. Run setup-voice-env.sh first.` };
     }
+    spawn("open", ["-R", target], { stdio: "ignore", detached: true }).unref();
+    return { ok: true, detail: `Revealed ${path.basename(target)} in Finder — drag it into Accessibility and toggle ON.` };
+  }
+  if (pane === "accessibility" && fs.existsSync(appBundle)) {
+    spawn("open", ["-n", "-a", appBundle, "--args", "setup"], { stdio: "ignore", detached: true }).unref();
+    return {
+      ok: true,
+      detail: "Opened macOS Accessibility for BlueboxHelper — toggle BlueboxHelper ON.",
+    };
   }
   const url = SYSTEM_SETTINGS_PANE_URLS[pane];
   spawn("open", [url], { stdio: "ignore", detached: true }).unref();
@@ -80,16 +124,9 @@ export async function inspectSetupStatus(dataDir: string): Promise<{
   const helperAppExists = fs.existsSync(helperAppPath) || fs.existsSync(helperBin);
 
   let accessibilityTrusted = false;
-  if (process.platform === "darwin" && fs.existsSync(helperBin)) {
-    const raw = runQuickCmd(helperBin, ["doctor"]);
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { readonly trusted?: boolean };
-        accessibilityTrusted = Boolean(parsed.trusted);
-      } catch {
-        accessibilityTrusted = false;
-      }
-    }
+  if (process.platform === "darwin" && helperAppExists) {
+    const parsed = runBlueboxHelper(dataDir, ["doctor"]);
+    accessibilityTrusted = Boolean(parsed?.trusted);
   }
 
   let blackHoleReady = false;
@@ -181,28 +218,73 @@ export async function inspectSetupStatus(dataDir: string): Promise<{
   };
 }
 
+function installSkillToAgentRoots(skillSourcePath: string): readonly string[] {
+  if (!fs.existsSync(skillSourcePath)) return [];
+  const home = os.homedir();
+  const roots = [
+    path.join(home, ".agents", "skills"),
+    path.join(home, ".claude", "skills"),
+    path.join(home, ".gemini", "antigravity", "skills"),
+    path.join(home, ".codex", "skills"),
+  ];
+  const installed: string[] = [];
+  for (const root of roots) {
+    const parent = path.dirname(root);
+    if (!fs.existsSync(parent)) continue;
+    const targetDir = path.join(root, "bluebox");
+    fs.mkdirSync(targetDir, { recursive: true });
+    const targetFile = path.join(targetDir, "SKILL.md");
+    fs.copyFileSync(skillSourcePath, targetFile);
+    installed.push(targetFile);
+  }
+  return installed;
+}
+
 export const setupCommand = defineCommand({
   name: "setup",
-  summary: "Inspect 3-layer readiness (Phone, Voice, Brain) and open macOS System Settings panes in 1 click",
-  usage: "bluebox setup [--open accessibility|contacts|microphone|audio] [--data-dir <dir>] [--json]",
+  summary: "Inspect 3-layer readiness (Phone, Voice, Brain), open macOS System Settings panes in 1 click, or install the Bluebox skill globally",
+  usage: "bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
-    open: { kind: "string", description: "Open macOS System Settings pane: accessibility | contacts | microphone | audio" },
+    open: { kind: "string", description: "Open macOS System Settings pane: accessibility | contacts | microphone | audio | reveal-helper" },
+    "install-skill": { kind: "boolean", description: "Install Bluebox SKILL.md into detected local agent skill roots (~/.agents, ~/.claude, ~/.gemini/antigravity, ~/.codex)" },
   },
   run: async ({ flags }, ctx) => {
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+
+    if (flags["install-skill"] === true) {
+      const skillSrc = path.join(ctx.rootDir, "skills", "bluebox", "SKILL.md");
+      const installed = installSkillToAgentRoots(skillSrc);
+      if (installed.length === 0) {
+        return {
+          ok: false,
+          exitCode: 1,
+          message: `Could not install SKILL.md (source=${skillSrc}).`,
+        };
+      }
+      return {
+        ok: true,
+        data: { installed },
+        lines: [
+          `Installed Bluebox skill into ${String(installed.length)} agent root(s):`,
+          ...installed.map((p) => `  - ${p}`),
+        ],
+      };
+    }
+
     const openPaneRaw = flags.open?.trim().toLowerCase();
     if (openPaneRaw) {
       if (
         openPaneRaw !== "accessibility" &&
         openPaneRaw !== "contacts" &&
         openPaneRaw !== "microphone" &&
-        openPaneRaw !== "audio"
+        openPaneRaw !== "audio" &&
+        openPaneRaw !== "reveal-helper"
       ) {
         return {
           ok: false,
           exitCode: 2,
-          message: `Unknown settings pane "${openPaneRaw}". Use accessibility, contacts, microphone, or audio.`,
+          message: `Unknown settings pane "${openPaneRaw}". Use accessibility, contacts, microphone, audio, or reveal-helper.`,
         };
       }
       const opened = openMacSystemSettingsPane(openPaneRaw, dataDir);

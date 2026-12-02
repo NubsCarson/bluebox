@@ -195,7 +195,7 @@ describe("brain auto-discovery & call live dry-run", () => {
         "--json",
       ]);
       expect(blocked.code).toBe(1);
-      const blockedMsg = typeof blocked.json?.message === "string" ? blocked.json.message : blocked.stderr;
+      const blockedMsg = typeof blocked.json?.error === "string" ? blocked.json.error : blocked.stderr;
       expect(blockedMsg).toContain("blocked by policy");
 
       await invokeCli(["policy", "posture", "Supervised", "--data-dir", tmpDir, "--json"]);
@@ -294,6 +294,13 @@ describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
       const data = res.json?.data as { readonly items?: readonly { readonly id: string }[] } | undefined;
       expect(data?.items?.some((item) => item.id === "carrier-sip")).toBe(true);
       expect(data?.items?.some((item) => item.id === "voice-local")).toBe(true);
+
+      const talkDry = await invokeCli(["talk", "--cmd", "claude -p", "--dry-run", "--json"]);
+      expect(talkDry.code).toBe(0);
+      expect(talkDry.json?.ok).toBe(true);
+      const talkData = talkDry.json?.data as { readonly mode?: string; readonly target?: string } | undefined;
+      expect(talkData?.mode).toBe("cli");
+      expect(talkData?.target).toContain("claude -p");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

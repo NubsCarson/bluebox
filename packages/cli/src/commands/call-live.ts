@@ -16,7 +16,7 @@ import {
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./brain.ts";
-import { resolvePhoneUiBin } from "./setup.ts";
+import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 import { createCliVoiceClient } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { dialSipCall } from "../sip-client.ts";
@@ -111,26 +111,8 @@ function setAudioRoute(routeBin: string, inputDevice: string, outputDevice: stri
   execFileSync(routeBin, [inputDevice, outputDevice], { encoding: "utf8" });
 }
 
-function tryPhoneUiPress(phoneUiBin: string, action: "call" | "end"): Record<string, unknown> | undefined {
-  if (!fs.existsSync(phoneUiBin)) return undefined;
-  try {
-    const out = execFileSync(phoneUiBin, ["press", "--action", action], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 4000,
-    });
-    return JSON.parse(out) as Record<string, unknown>;
-  } catch (err) {
-    const stdout = (err as { readonly stdout?: string }).stdout;
-    if (typeof stdout === "string" && stdout.trim().startsWith("{")) {
-      try {
-        return JSON.parse(stdout) as Record<string, unknown>;
-      } catch {
-        return undefined;
-      }
-    }
-    return undefined;
-  }
+function tryPhoneUiPress(dataDir: string, action: "call" | "end"): Record<string, unknown> | undefined {
+  return runBlueboxHelper(dataDir, ["press", "--action", action]);
 }
 
 function formatPolicyDenyReason(
@@ -191,7 +173,7 @@ async function runLiveDuplexSession(params: {
       }
     }
     if (options.autoUi) {
-      tryPhoneUiPress(params.phoneUiBin, "end");
+      tryPhoneUiPress(options.dataDir, "end");
     }
     restoreAudio();
   };
@@ -210,7 +192,7 @@ async function runLiveDuplexSession(params: {
     await Effect.runPromise(Effect.sleep(Duration.millis(1800)));
 
     if (options.autoUi) {
-      const uiRes = tryPhoneUiPress(params.phoneUiBin, "call");
+      const uiRes = tryPhoneUiPress(options.dataDir, "call");
       ctx.io.writeOut(
         uiRes?.ok === true
           ? "[bluebox] Pressed native Phone Call button via AXPress.\n"

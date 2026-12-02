@@ -56,8 +56,9 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
    ```
    Verify `GET http://127.0.0.1:4290/health` returns HTTP `200`.
-6. **Connect MCP (`stdio` locally or OAuth 2.1 HTTP remotely):**
-   Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
+6. **Persist this skill & connect MCP so future chats know Bluebox automatically:**
+   - Run `pnpm --silent bluebox setup --install-skill` to copy this `SKILL.md` into the user's detected global agent skill roots (`~/.agents/skills/bluebox`, `~/.claude/skills/bluebox`, `~/.gemini/antigravity/skills/bluebox`, `~/.codex/skills/bluebox`) so any future conversation automatically knows how to speak, listen, or place safe calls with Bluebox without re-explaining.
+   - Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
 7. **Hand the user their local Control Panel (`http://127.0.0.1:4290/console`):**
    `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `http://127.0.0.1:4290/console` serves the local Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
 
@@ -252,7 +253,8 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
-bluebox setup [--open accessibility|contacts|microphone|audio] [--data-dir ~/.bluebox] [--json]
+bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
+bluebox talk [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--mode Rehearsal|Carrier|MacContinuity] [--json]

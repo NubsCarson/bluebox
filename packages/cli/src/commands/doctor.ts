@@ -8,7 +8,7 @@ import { describeElizaBridge } from "@elizaos/plugin-bluebox";
 import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
-import { resolvePhoneUiBin } from "./setup.ts";
+import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 
 function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly detail: string } {
   if (process.platform !== "darwin") {
@@ -18,22 +18,19 @@ function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly d
   if (!fs.existsSync(binPath)) {
     return { ok: false, detail: `Not compiled (${binPath}) — run packages/voice/native/setup-voice-env.sh` };
   }
-  const raw = commandOutput(binPath, ["doctor"]);
-  if (!raw) {
+  const parsed = runBlueboxHelper(dataDir, ["doctor"]);
+  if (!parsed) {
     return { ok: false, detail: `Binary present at ${binPath}, failed to run doctor` };
   }
-  try {
-    const parsed = JSON.parse(raw) as { readonly trusted?: boolean; readonly detail?: string };
-    const trusted = Boolean(parsed.trusted);
-    return {
-      ok: trusted,
-      detail: trusted
-        ? `Accessibility granted (${binPath})`
-        : `Compiled at ${binPath}; macOS Accessibility not yet granted (enable in System Settings → Privacy & Security → Accessibility for --auto-ui)`,
-    };
-  } catch {
-    return { ok: false, detail: `Binary present at ${binPath}, unexpected doctor output` };
-  }
+  const trusted = Boolean(parsed.trusted);
+  const appPath = path.join(dataDir, "BlueboxHelper.app");
+  const displayPath = fs.existsSync(appPath) ? appPath : binPath;
+  return {
+    ok: trusted,
+    detail: trusted
+      ? `Accessibility granted (${displayPath})`
+      : `Compiled at ${displayPath}; macOS Accessibility not yet granted (run 'bluebox setup --open accessibility')`,
+  };
 }
 
 function commandOutput(command: string, args: readonly string[]): string | undefined {
