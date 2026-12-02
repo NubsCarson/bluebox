@@ -1,5 +1,5 @@
 import { cn, focusRing } from "@repo/ui";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { WOZ_1971_MF_KEYS, formatFreqs, playMfToneBurst, type MfKeySpec } from "./mfTone.ts";
 import { SystemWindow } from "./shared.tsx";
 
@@ -18,6 +18,15 @@ const QUICK_SPECS: readonly string[] = [
   "ElizaOS v4 · MCP",
 ];
 
+const AUDITION_TIMEOUT_MS = 15_000;
+
+function withTimeout(controller: AbortController, timeoutMs: number): AbortSignal {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+  }
+  return controller.signal;
+}
+
 function HardwarePhoto({
   viewMode,
   activeKeyId,
@@ -34,6 +43,13 @@ function HardwarePhoto({
         ? "/bluebox-hardware-1bit.png"
         : "/bluebox-pcb.png";
 
+  const webpSrc =
+    viewMode === "photo"
+      ? "/bluebox-hardware.webp"
+      : viewMode === "pcb"
+        ? "/bluebox-pcb.webp"
+        : null;
+
   const alt =
     viewMode === "photo"
       ? "1:1 Steve Wozniak 1971 Blue Box with 2600 Hz trunk key and 4 by 3 keypad"
@@ -43,14 +59,18 @@ function HardwarePhoto({
 
   return (
     <div data-sys="hw-frame" className="relative mx-auto aspect-square w-full max-w-sm overflow-hidden bg-secondary">
-      <img
-        src={src}
-        alt={alt}
-        width={800}
-        height={800}
-        data-sys={viewMode === "1bit" ? "pixelated" : undefined}
-        className="size-full object-cover select-none"
-      />
+      <picture className="block size-full">
+        {webpSrc !== null ? <source srcSet={webpSrc} type="image/webp" /> : null}
+        <img
+          src={src}
+          alt={alt}
+          width={800}
+          height={800}
+          decoding="async"
+          data-sys={viewMode === "1bit" ? "pixelated" : undefined}
+          className="size-full object-cover select-none"
+        />
+      </picture>
       {viewMode !== "pcb" ? (
         <div aria-label="1971 Blue Box keys" className="absolute inset-0">
           {WOZ_1971_MF_KEYS.map((key) => (
@@ -89,9 +109,13 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const speechAbortRef = useRef<AbortController | null>(null);
   const speechSeqRef = useRef(0);
+  const toneSeqRef = useRef(0);
 
-  const releaseSpeechAudio = () => {
+  const releaseSpeechAudio = useCallback(() => {
+    speechAbortRef.current?.abort();
+    speechAbortRef.current = null;
     if (audioRef.current !== null) {
       const prev = audioRef.current;
       audioRef.current = null;
@@ -104,7 +128,19 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
     }
-  };
+  }, []);
+
+  const mountCleanupRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node === null) return undefined;
+      return () => {
+        speechSeqRef.current += 1;
+        toneSeqRef.current += 1;
+        releaseSpeechAudio();
+      };
+    },
+    [releaseSpeechAudio],
+  );
 
   const playAudioUrl = async (url: string, revokeOnEnd: boolean, seq: number, playingLabel: string) => {
     if (typeof Audio === "undefined") {
@@ -135,10 +171,13 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
   };
 
   const triggerMfKey = (key: MfKeySpec) => {
+    toneSeqRef.current += 1;
+    const seq = toneSeqRef.current;
     setSpeechNote("");
     setLastKey(key);
     setActiveKeyId(key.id);
     const started = playMfToneBurst(key.freqs, key.id === "2600" ? 0.42 : 0.22, () => {
+      if (seq !== toneSeqRef.current) return;
       setToneState("idle");
       setActiveKeyId((curr) => (curr === key.id ? null : curr));
     });
@@ -175,6 +214,8 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
 
     setSpeechState("loading");
     setSpeechNote("Synthesizing live…");
+    const controller = new AbortController();
+    speechAbortRef.current = controller;
 
     try {
       const response = await fetch("/tts/bytes", {
@@ -186,6 +227,7 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
           voice: { mode: "id", id: "af_heart" },
           output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
         }),
+        signal: withTimeout(controller, AUDITION_TIMEOUT_MS),
       });
       if (seq !== speechSeqRef.current) return;
       if (!response.ok) {
@@ -220,76 +262,77 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
       title="Blue Box (1971)"
       ariaLabel="Woz 1971 hardware showcase"
       collapsible
-      paneClassName="grid grid-cols-1 items-center gap-7 p-5 sm:p-7 md:grid-cols-12"
+      paneClassName="p-5 sm:p-7"
     >
-      <div className="flex flex-col items-center gap-3 md:col-span-6">
-        <div role="tablist" aria-label="Hardware views" className="flex items-center gap-2">
-          {VIEW_MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              role="tab"
-              aria-selected={viewMode === mode.id}
-              data-sys={viewMode === mode.id ? "btn-active" : "btn"}
-              onClick={() => setViewMode(mode.id)}
-              className={cn("btn", focusRing)}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
-
-        <HardwarePhoto viewMode={viewMode} activeKeyId={activeKeyId} onTriggerKey={triggerMfKey} />
-      </div>
-
-      <div className="flex flex-col gap-5 md:col-span-6">
-        <div className="standard-dialog flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <span data-sys="chicago" className="text-2xl font-bold text-foreground">
-              {formatFreqs(lastKey.freqs)}
-            </span>
-            <span data-sys="monaco" className="text-xs text-muted-foreground">
-              Key {lastKey.label}
-            </span>
+      <div ref={mountCleanupRef} className="grid grid-cols-1 items-center gap-7 md:grid-cols-12">
+        <div className="flex flex-col items-center gap-3 md:col-span-6">
+          <div role="group" aria-label="Hardware views" className="flex items-center gap-2">
+            {VIEW_MODES.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                aria-pressed={viewMode === mode.id}
+                data-sys={viewMode === mode.id ? "btn-active" : "btn"}
+                onClick={() => setViewMode(mode.id)}
+                className={cn("btn", focusRing)}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
-          <p className="text-sm text-muted-foreground">Click any key on the box to play 1971 MF tones.</p>
+
+          <HardwarePhoto viewMode={viewMode} activeKeyId={activeKeyId} onTriggerKey={triggerMfKey} />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" data-sys="btn" onClick={play2600Hz} className={cn("btn", focusRing)}>
-            {toneState === "playing" && activeKeyId === "2600" ? "2600 Hz…" : "2600 Hz"}
-          </button>
-
-          <button
-            type="button"
-            data-sys="btn"
-            onClick={() => void auditionParadee()}
-            className={cn("btn btn-default", focusRing)}
-          >
-            {speechState === "loading"
-              ? "Synthesizing…"
-              : speechState === "playing"
-                ? "Playing…"
-                : "Hear Paradee-8M"}
-          </button>
-        </div>
-
-        <p role="status" data-sys="monaco" className="text-xs text-muted-foreground">
-          {toneState === "unavailable"
-            ? "Web Audio unavailable"
-            : speechNote !== ""
-              ? speechNote
-              : liveNodeDetected
-                ? "Live local daemon · 127.0.0.1:4290"
-                : "Browser demo · install locally to run live"}
-        </p>
-
-        <div className="grid grid-cols-2 gap-2 border-t border-border pt-4">
-          {QUICK_SPECS.map((spec) => (
-            <div key={spec} data-sys="monaco" className="border border-border bg-card px-2.5 py-1.5 text-xs">
-              {spec}
+        <div className="flex flex-col gap-5 md:col-span-6">
+          <div className="standard-dialog flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span data-sys="chicago" className="text-2xl font-bold text-foreground">
+                {formatFreqs(lastKey.freqs)}
+              </span>
+              <span data-sys="monaco" className="text-xs text-muted-foreground">
+                Key {lastKey.label}
+              </span>
             </div>
-          ))}
+            <p className="text-sm text-muted-foreground">Click any key on the box to play 1971 MF tones.</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" data-sys="btn" onClick={play2600Hz} className={cn("btn", focusRing)}>
+              {toneState === "playing" && activeKeyId === "2600" ? "2600 Hz…" : "2600 Hz"}
+            </button>
+
+            <button
+              type="button"
+              data-sys="btn"
+              onClick={() => void auditionParadee()}
+              className={cn("btn btn-default", focusRing)}
+            >
+              {speechState === "loading"
+                ? "Synthesizing…"
+                : speechState === "playing"
+                  ? "Playing…"
+                  : "Hear Paradee-8M"}
+            </button>
+          </div>
+
+          <p role="status" data-sys="monaco" className="text-xs text-muted-foreground">
+            {toneState === "unavailable"
+              ? "Web Audio unavailable"
+              : speechNote !== ""
+                ? speechNote
+                : liveNodeDetected
+                  ? "Live local daemon · 127.0.0.1:4290"
+                  : "Browser demo · install locally to run live"}
+          </p>
+
+          <div className="grid grid-cols-2 gap-2 border-t border-border pt-4">
+            {QUICK_SPECS.map((spec) => (
+              <div key={spec} data-sys="monaco" className="border border-border bg-card px-2.5 py-1.5 text-xs">
+                {spec}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </SystemWindow>

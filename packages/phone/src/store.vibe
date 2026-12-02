@@ -132,7 +132,7 @@ module node {
     StaleLeaseRecoveryResult,
   } from "./store.vibe"
 
-  export const LATEST_SCHEMA_VERSION = 1
+  export const LATEST_SCHEMA_VERSION = 2
 
   export interface SqliteHandle {
     readonly db: DatabaseSync
@@ -143,6 +143,7 @@ module node {
     readonly keyFilePath: string
     readonly audioLeasePath: string
     readonly masterKeyHex: string
+    readonly secretAesKey: Uint8Array
     closed: boolean
   }
 
@@ -346,10 +347,17 @@ module node {
             released_at INTEGER
           );
           CREATE INDEX IF NOT EXISTS idx_calls_updated ON calls(updated_at DESC);
-          CREATE INDEX IF NOT EXISTS idx_calls_idem ON calls(idempotency_key);
-          CREATE INDEX IF NOT EXISTS idx_call_turns_call ON call_turns(call_id, seq ASC);
           CREATE INDEX IF NOT EXISTS idx_audio_leases_call ON audio_route_leases(call_id, acquired_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_audio_leases_acquired ON audio_route_leases(acquired_at DESC);
           PRAGMA user_version = 1;
+        `)
+      }
+      if (version < 2) {
+        db.exec(`
+          DROP INDEX IF EXISTS idx_calls_idem;
+          DROP INDEX IF EXISTS idx_call_turns_call;
+          CREATE INDEX IF NOT EXISTS idx_audio_leases_acquired ON audio_route_leases(acquired_at DESC);
+          PRAGMA user_version = 2;
         `)
       }
       db.exec("COMMIT")
@@ -371,8 +379,16 @@ module node {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     fs.mkdirSync(recordingsDir, { recursive: true, mode: 0o700 })
+    try {
+      fs.chmodSync(dataDir, 0o700)
+      fs.chmodSync(stateDir, 0o700)
+      fs.chmodSync(recordingsDir, 0o700)
+    } catch {
+      void 0
+    }
 
     const masterKeyHex = ensureMasterKey(keyFilePath)
+    const secretAesKey = deriveSecretAesKey(masterKeyHex)
     const db = new DatabaseSync(dbPath)
     try {
       db.exec("PRAGMA journal_mode = WAL;")
@@ -392,6 +408,7 @@ module node {
         keyFilePath,
         audioLeasePath,
         masterKeyHex,
+        secretAesKey,
         closed: false,
       }
     } catch (cause) {
@@ -445,7 +462,7 @@ module node {
       idempotencyKey: String(row["idempotency_key"]),
       destination: String(row["destination"]),
       voiceId: String(row["voice_id"]),
-      mode: (String(row["mode"]) === "CartesiaCloud" ? "Carrier" : String(row["mode"])) as Call.CallMode,
+      mode: String(row["mode"]) as Call.CallMode,
       status: String(row["status"]) as Call.CallStatus,
       objective: String(row["objective"]),
       systemPrompt: String(row["system_prompt"]),
@@ -558,25 +575,39 @@ module node {
     metadataJson: string,
   ): CallTurnRecord {
     const now = Date.now()
-    const seqRow = handle.db
-      .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM call_turns WHERE call_id = ?")
-      .get(callId) as { readonly max_seq: number } | undefined
-    const seq = Number(seqRow?.max_seq ?? 0) + 1
-    const inserted = handle.db
-      .prepare(
-        `INSERT INTO call_turns (call_id, seq, speaker, text, audio_bytes, metadata_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(callId, seq, speaker, text, audioBytes, metadataJson, now)
-    return {
-      turnId: Number(inserted.lastInsertRowid),
-      callId,
-      seq,
-      speaker,
-      text,
-      audioBytes,
-      metadataJson,
-      createdAt: now,
+    handle.db.exec("BEGIN IMMEDIATE")
+    try {
+      const seqRow = handle.db
+        .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM call_turns WHERE call_id = ?")
+        .get(callId) as { readonly max_seq: number } | undefined
+      const seq = Number(seqRow?.max_seq ?? 0) + 1
+      const inserted = handle.db
+        .prepare(
+          `INSERT INTO call_turns (call_id, seq, speaker, text, audio_bytes, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(callId, seq, speaker, text, audioBytes, metadataJson, now)
+      handle.db
+        .prepare("UPDATE calls SET turn_count = MAX(turn_count, ?) WHERE call_id = ?")
+        .run(seq, callId)
+      handle.db.exec("COMMIT")
+      return {
+        turnId: Number(inserted.lastInsertRowid),
+        callId,
+        seq,
+        speaker,
+        text,
+        audioBytes,
+        metadataJson,
+        createdAt: now,
+      }
+    } catch (cause) {
+      try {
+        handle.db.exec("ROLLBACK")
+      } catch {
+        void 0
+      }
+      throw cause
     }
   }
 
@@ -654,7 +685,7 @@ module node {
     if (trimmedId === "") {
       throw new Error("secretId must be non-empty")
     }
-    const key = deriveSecretAesKey(handle.masterKeyHex)
+    const key = handle.secretAesKey
     const iv = crypto.randomBytes(12)
     const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
     cipher.setAAD(Buffer.from(trimmedId, "utf8"))
@@ -701,7 +732,7 @@ module node {
     if (row === undefined) {
       return undefined
     }
-    const key = deriveSecretAesKey(handle.masterKeyHex)
+    const key = handle.secretAesKey
     const iv = Buffer.from(String(row["iv_hex"]), "hex")
     const tag = Buffer.from(String(row["tag_hex"]), "hex")
     const ciphertext = base64Decode(String(row["ciphertext_b64"]))
@@ -775,20 +806,30 @@ module node {
   }
 
   function tryWriteExclusiveLease(leasePath: string, payload: AudioRouteLeasePayload): boolean {
+    const tmpPath = `${leasePath}.${String(process.pid)}.${crypto.randomBytes(6).toString("hex")}.tmp`
     try {
-      const fd = fs.openSync(leasePath, "wx", 0o600)
+      const fd = fs.openSync(tmpPath, "wx", 0o600)
       try {
         fs.writeFileSync(fd, `${JSON.stringify(payload)}\n`, "utf8")
       } finally {
         fs.closeSync(fd)
       }
-      fs.chmodSync(leasePath, 0o600)
-      return true
-    } catch (cause) {
-      if (errorCode(cause) === "EEXIST") {
-        return false
+      fs.chmodSync(tmpPath, 0o600)
+      try {
+        fs.linkSync(tmpPath, leasePath)
+        return true
+      } catch (cause) {
+        if (errorCode(cause) === "EEXIST") {
+          return false
+        }
+        throw cause
       }
-      throw cause
+    } finally {
+      try {
+        fs.unlinkSync(tmpPath)
+      } catch {
+        void 0
+      }
     }
   }
 
@@ -976,12 +1017,36 @@ module node {
     return targetPath
   }
 
+  function assertContainedRecordingPath(recordingsDir: string, candidatePath: string): string {
+    const rootReal = fs.realpathSync(recordingsDir)
+    const rootPrefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`
+    const resolved = path.resolve(recordingsDir, candidatePath)
+    const parentDir = path.dirname(resolved)
+    const parentReal = fs.existsSync(parentDir) ? fs.realpathSync(parentDir) : parentDir
+    const canonicalTarget = path.join(parentReal, path.basename(resolved))
+    if (!canonicalTarget.startsWith(rootPrefix)) {
+      throw new Error(`Refusing to delete recording outside recordingsDir: ${candidatePath}`)
+    }
+    try {
+      const stat = fs.lstatSync(canonicalTarget)
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error(`Refusing to delete non-regular recording path: ${candidatePath}`)
+      }
+    } catch (cause) {
+      if (errorCode(cause) !== "ENOENT") {
+        throw cause
+      }
+    }
+    return canonicalTarget
+  }
+
   /** @throws {Error} */
   export function deleteRecordingFileSync(handle: SqliteHandle, callId: string, explicitPath?: string): boolean {
-    const targetPath =
+    const rawTarget =
       explicitPath !== undefined && explicitPath !== ""
         ? explicitPath
         : path.join(handle.recordingsDir, `${slugify(callId, "call", 96)}.wav`)
+    const targetPath = assertContainedRecordingPath(handle.recordingsDir, rawTarget)
     let deleted = false
     try {
       fs.unlinkSync(targetPath)
@@ -1175,7 +1240,7 @@ effect function buildPersistedMachines(handle: SqliteHandle): {
         throw new StorageError({ operation: "decodeMachine:policy", detail: "Corrupt persisted policy state" })
       }
     },
-    (next) => saveMachineJson(handle, "policy", next),
+    (next) => saveMachineJson(handle, "policy", sanitizePolicyState(next)),
   )
 
   const callMachine = try Call.machineOver(
@@ -1201,7 +1266,7 @@ effect function buildPersistedMachines(handle: SqliteHandle): {
         throw new StorageError({ operation: "decodeMachine:pairing", detail: "Corrupt persisted pairing state" })
       }
     },
-    (next) => saveMachineJson(handle, "pairing", next),
+    (next) => saveMachineJson(handle, "pairing", sanitizePairingState(next)),
   )
 
   return { voiceMachine, policyMachine, callMachine, pairingMachine }

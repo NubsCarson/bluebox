@@ -1,5 +1,12 @@
 import { getAgentLink, getHermesSkillLink, type AgentId, type Platform } from "agent-deeplinks";
-import { AgentIcon, AgentLink } from "agent-deeplinks/react";
+import antigravityIcon from "agent-deeplinks/icons/antigravity.svg";
+import chatgptIcon from "agent-deeplinks/icons/chatgpt.svg";
+import claudeCodeIcon from "agent-deeplinks/icons/claude-code.svg";
+import claudeIcon from "agent-deeplinks/icons/claude.svg";
+import codexIcon from "agent-deeplinks/icons/codex.svg";
+import cursorIcon from "agent-deeplinks/icons/cursor.svg";
+import grokBotIcon from "agent-deeplinks/icons/grok-bot.svg";
+import openclawIcon from "agent-deeplinks/icons/openclaw.svg";
 import { cn, focusRing } from "@repo/ui";
 import { CopyButton } from "./CopyButton.tsx";
 import { SystemWindow } from "./shared.tsx";
@@ -9,15 +16,16 @@ const LAUNCHER_TARGETS: readonly {
   readonly label: string;
   readonly platform: Platform;
   readonly mode: "prompt" | "hermes-skill";
+  readonly iconSrc?: string;
 }[] = [
-  { id: "antigravity", label: "Antigravity", platform: "desktop", mode: "prompt" },
-  { id: "codex", label: "Codex", platform: "desktop", mode: "prompt" },
-  { id: "claude-code", label: "Claude Code", platform: "desktop", mode: "prompt" },
-  { id: "grok-bot", label: "Grok Bot", platform: "desktop", mode: "prompt" },
-  { id: "chatgpt", label: "ChatGPT", platform: "web", mode: "prompt" },
-  { id: "claude", label: "Claude", platform: "desktop", mode: "prompt" },
-  { id: "cursor", label: "Cursor", platform: "desktop", mode: "prompt" },
-  { id: "openclaw", label: "OpenClaw", platform: "desktop", mode: "prompt" },
+  { id: "antigravity", label: "Antigravity", platform: "desktop", mode: "prompt", iconSrc: antigravityIcon },
+  { id: "codex", label: "Codex", platform: "desktop", mode: "prompt", iconSrc: codexIcon },
+  { id: "claude-code", label: "Claude Code", platform: "desktop", mode: "prompt", iconSrc: claudeCodeIcon },
+  { id: "grok-bot", label: "Grok Bot", platform: "desktop", mode: "prompt", iconSrc: grokBotIcon },
+  { id: "chatgpt", label: "ChatGPT", platform: "web", mode: "prompt", iconSrc: chatgptIcon },
+  { id: "claude", label: "Claude", platform: "desktop", mode: "prompt", iconSrc: claudeIcon },
+  { id: "cursor", label: "Cursor", platform: "desktop", mode: "prompt", iconSrc: cursorIcon },
+  { id: "openclaw", label: "OpenClaw", platform: "desktop", mode: "prompt", iconSrc: openclawIcon },
   { id: "hermes", label: "Hermes", platform: "desktop", mode: "hermes-skill" },
 ];
 
@@ -25,6 +33,20 @@ const LAUNCHER_BTN_CLASS = cn(
   "btn inline-flex items-center justify-center gap-2 text-foreground no-underline",
   focusRing,
 );
+
+function HermesMark() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-3.75 shrink-0">
+      <path
+        d="M8 2v12M5 4.5C6.2 3.3 9.8 3.3 11 4.5M3.5 6.5c1.6-.9 3-.6 4.5.3 1.5-.9 2.9-1.2 4.5-.3M5.5 10c1-.8 4-.8 5 0"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }) {
   const cleanOrigin = nodeOrigin.replace(/\/+$/, "");
@@ -56,41 +78,30 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
 
       <div className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-3">
         {LAUNCHER_TARGETS.map((target) => {
-          const icon = <AgentIcon agent={target.id} width={15} height={15} className="shrink-0" />;
+          const href =
+            target.mode === "hermes-skill"
+              ? (getHermesSkillLink(skillUrl) ?? getAgentLink("hermes", "desktop") ?? undefined)
+              : (getAgentLink(target.id, target.platform, { prompt }) ?? undefined);
 
-          if (target.mode === "hermes-skill") {
-            const href = getHermesSkillLink(skillUrl) ?? getAgentLink("hermes", "desktop") ?? undefined;
-            return (
-              <a
-                key={target.id}
-                href={href}
-                data-sys="btn"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Launch ${target.label} with bluebox skill`}
-                className={LAUNCHER_BTN_CLASS}
-              >
-                {icon}
-                <span className="truncate">{target.label}</span>
-              </a>
-            );
-          }
+          if (href === undefined) return null;
 
           return (
-            <AgentLink
+            <a
               key={target.id}
-              agent={target.id}
-              platform={target.platform}
-              options={{ prompt }}
+              href={href}
               data-sys="btn"
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Launch ${target.label} with bluebox skill`}
               className={LAUNCHER_BTN_CLASS}
             >
-              {icon}
+              {target.iconSrc !== undefined ? (
+                <img src={target.iconSrc} alt="" width={15} height={15} decoding="async" className="shrink-0" />
+              ) : (
+                <HermesMark />
+              )}
               <span className="truncate">{target.label}</span>
-            </AgentLink>
+            </a>
           );
         })}
       </div>

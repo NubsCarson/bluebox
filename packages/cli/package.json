@@ -29,7 +29,7 @@
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "typescript": "catalog:",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.2.1/vibestack-0.2.1.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz",
     "vitest": "catalog:"
   }
 }

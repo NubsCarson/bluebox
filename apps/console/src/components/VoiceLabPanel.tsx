@@ -5,7 +5,7 @@ import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions, ConsoleConnectionState, VoiceAuditionState } from "../useConsole.ts";
 
 const CLONE_ENGINES: readonly { readonly engine: Voice.VoiceEngineKind; readonly label: string }[] = [
-  { engine: "EngineQwenClone", label: "Qwen3-TTS Local Clone" },
+  { engine: "EngineQwenClone", label: "Pocket-TTS / Qwen3-TTS Local Clone" },
   { engine: "EngineParadee", label: "Paradee-8M" },
   { engine: "EngineKokoro", label: "Kokoro-82M" },
 ];
@@ -24,7 +24,7 @@ function engineShortLabel(engine: Voice.VoiceEngineKind): string {
     case "EngineKokoro":
       return "Kokoro-82M";
     case "EngineQwenClone":
-      return "Qwen3-TTS";
+      return "Pocket-TTS / Qwen3-TTS";
     case "EngineFluidAudio":
       return "FluidAudio";
     case "EngineCartesiaCloud":

@@ -146,7 +146,11 @@ const SCRUB_RULES: readonly { readonly kind: string; readonly pattern: RegExp }[
   },
   {
     kind: "BEARER_TOKEN",
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
+    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}(?=$|[\s"',;}\])])/gi,
+  },
+  {
+    kind: "BASIC_AUTH",
+    pattern: /\bBasic\s+[A-Za-z0-9+/=]{8,}(?=$|[\s"',;}\])])/gi,
   },
   {
     kind: "URL_CREDENTIALS",
@@ -154,11 +158,15 @@ const SCRUB_RULES: readonly { readonly kind: string; readonly pattern: RegExp }[
   },
   {
     kind: "SECRET_ASSIGNMENT",
-    pattern: /"(x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)"\s*:\s*"([^"]+)"/gi,
+    pattern: /"([A-Za-z0-9_-]*(?:x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret|password|passwd|private[_-]?key))"\s*:\s*"(?!\[REDACTED:)([^"]+)"/gi,
   },
   {
     kind: "SECRET_ASSIGNMENT",
-    pattern: /\b(x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*([:=])\s*(['"]?)(?!(?:string|number|boolean|unknown|undefined|null|never|void|true|false)\b)([^\s'",;]{4,})\3/gi,
+    pattern: /\b([A-Za-z0-9_-]*(?:x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret|password|passwd|private[_-]?key))\s*([:=])\s*(['"])(?!\[REDACTED:)([^\r\n'"]{4,})\3/gi,
+  },
+  {
+    kind: "SECRET_ASSIGNMENT",
+    pattern: /\b([A-Za-z0-9_-]*(?:x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret|password|passwd|private[_-]?key))\s*([:=])\s*(?!(?:string|number|boolean|unknown|undefined|null|never|void|true|false)\b)(?!\[REDACTED:)([^\s'",;]{4,})/gi,
   },
 ]
 
@@ -166,84 +174,40 @@ function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits))
 }
 
+const SHARED_TEXT_ENCODER = new TextEncoder()
+const SHARED_TEXT_DECODER = new TextDecoder()
+
 export function utf8Encode(text: string): Uint8Array {
-  const out: number[] = []
-  for (let i = 0; i < text.length; i++) {
-    let code = text.charCodeAt(i)
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1)
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        code = ((code - 0xd800) << 10) + (next - 0xdc00) + 0x10000
-        i++
-      }
-    }
-    if (code < 0x80) {
-      out.push(code)
-    } else if (code < 0x800) {
-      out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
-    } else if (code < 0x10000) {
-      out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
-    } else {
-      out.push(
-        0xf0 | (code >> 18),
-        0x80 | ((code >> 12) & 0x3f),
-        0x80 | ((code >> 6) & 0x3f),
-        0x80 | (code & 0x3f),
-      )
-    }
-  }
-  return new Uint8Array(out)
+  return SHARED_TEXT_ENCODER.encode(text)
 }
 
 export function utf8Decode(bytes: Uint8Array): string {
-  const parts: string[] = []
-  let i = 0
-  while (i < bytes.length) {
-    const b0 = bytes[i] ?? 0
-    if (b0 < 0x80) {
-      parts.push(String.fromCharCode(b0))
-      i += 1
-    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0
-      if ((b1 & 0xc0) === 0x80) {
-        parts.push(String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f)))
-        i += 2
-      } else {
-        parts.push("\ufffd")
-        i += 1
-      }
-    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0
-      const b2 = bytes[i + 2] ?? 0
-      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
-        parts.push(String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)))
-        i += 3
-      } else {
-        parts.push("\ufffd")
-        i += 1
-      }
-    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0
-      const b2 = bytes[i + 2] ?? 0
-      const b3 = bytes[i + 3] ?? 0
-      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
-        const cp = (((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)) - 0x10000
-        parts.push(String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff)))
-        i += 4
-      } else {
-        parts.push("\ufffd")
-        i += 1
-      }
-    } else {
-      parts.push("\ufffd")
-      i += 1
-    }
-  }
-  return parts.join("")
+  return SHARED_TEXT_DECODER.decode(bytes)
 }
 
+type Base64CapableUint8Array = Uint8Array & { readonly toBase64?: () => string }
+type Base64CapableUint8ArrayCtor = Uint8ArrayConstructor & {
+  readonly fromBase64?: (input: string) => Uint8Array
+}
+
+const UINT8_ARRAY_CTOR = Uint8Array as Base64CapableUint8ArrayCtor
+
+const BASE64_DECODE_TABLE = (() => {
+  const table = new Int16Array(128).fill(-1)
+  for (let i = 0; i < BASE64_ALPHABET.length; i++) {
+    table[BASE64_ALPHABET.charCodeAt(i)] = i
+  }
+  return table
+})()
+
 export function base64Encode(bytes: Uint8Array): string {
-  const parts: string[] = []
+  const native = bytes as Base64CapableUint8Array
+  if (typeof native.toBase64 === "function") {
+    return native.toBase64()
+  }
+  const chunkCount = Math.ceil(bytes.length / 3)
+  const parts = new Array<string>(chunkCount)
+  let p = 0
   for (let i = 0; i < bytes.length; i += 3) {
     const b0 = bytes[i] ?? 0
     const has1 = i + 1 < bytes.length
@@ -251,38 +215,48 @@ export function base64Encode(bytes: Uint8Array): string {
     const b1 = has1 ? (bytes[i + 1] ?? 0) : 0
     const b2 = has2 ? (bytes[i + 2] ?? 0) : 0
     const triple = (b0 << 16) | (b1 << 8) | b2
-    parts.push(
-      BASE64_ALPHABET.charAt((triple >>> 18) & 0x3f),
-      BASE64_ALPHABET.charAt((triple >>> 12) & 0x3f),
-      has1 ? BASE64_ALPHABET.charAt((triple >>> 6) & 0x3f) : "=",
-      has2 ? BASE64_ALPHABET.charAt(triple & 0x3f) : "=",
-    )
+    parts[p++] =
+      BASE64_ALPHABET.charAt((triple >>> 18) & 0x3f) +
+      BASE64_ALPHABET.charAt((triple >>> 12) & 0x3f) +
+      (has1 ? BASE64_ALPHABET.charAt((triple >>> 6) & 0x3f) : "=") +
+      (has2 ? BASE64_ALPHABET.charAt(triple & 0x3f) : "=")
   }
   return parts.join("")
 }
 
 export function base64Decode(encoded: string): Uint8Array {
   const clean = encoded.replace(/[\r\n\s]+/g, "").replace(/-/g, "+").replace(/_/g, "/")
-  const out: number[] = []
+  if (clean.length === 0) {
+    return new Uint8Array(0)
+  }
+  if (typeof UINT8_ARRAY_CTOR.fromBase64 === "function") {
+    try {
+      return UINT8_ARRAY_CTOR.fromBase64(clean)
+    } catch {
+      return new Uint8Array(0)
+    }
+  }
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4))
+  let outIdx = 0
   let buffer = 0
   let bits = 0
   for (let i = 0; i < clean.length; i++) {
-    const ch = clean.charAt(i)
-    if (ch === "=") {
+    const code = clean.charCodeAt(i)
+    if (code === 61) {
       break
     }
-    const idx = BASE64_ALPHABET.indexOf(ch)
+    const idx = code < 128 ? (BASE64_DECODE_TABLE[code] ?? -1) : -1
     if (idx < 0) {
-      continue
+      return new Uint8Array(0)
     }
     buffer = (buffer << 6) | idx
     bits += 6
     if (bits >= 8) {
       bits -= 8
-      out.push((buffer >>> bits) & 0xff)
+      out[outIdx++] = (buffer >>> bits) & 0xff
     }
   }
-  return new Uint8Array(out)
+  return out.subarray(0, outIdx)
 }
 
 export function base64UrlEncode(input: string | Uint8Array): string {
@@ -475,10 +449,15 @@ export function scrubSecrets(input: string): {
         ruleHits += 1
         return `"${key}":"[REDACTED:SECRET_ASSIGNMENT]"`
       })
-    } else if (rule.kind === "SECRET_ASSIGNMENT") {
+    } else if (rule.kind === "SECRET_ASSIGNMENT" && rule.pattern.source.includes("(['\"])")) {
       text = text.replace(rule.pattern, (_match, key: string, sep: string, quote: string) => {
         ruleHits += 1
         return `${key}${sep}${quote}[REDACTED:SECRET_ASSIGNMENT]${quote}`
+      })
+    } else if (rule.kind === "SECRET_ASSIGNMENT") {
+      text = text.replace(rule.pattern, (_match, key: string, sep: string) => {
+        ruleHits += 1
+        return `${key}${sep}[REDACTED:SECRET_ASSIGNMENT]`
       })
     } else {
       text = text.replace(rule.pattern, () => {

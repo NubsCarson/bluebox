@@ -49,7 +49,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
 4. **Guide optional Mac permissions in 1 click (ONLY if the user picked Mac Continuity):**
    - If `BlackHole 2ch` is missing: help install via `brew install blackhole-2ch`.
-   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Open Settings** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
+   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
 5. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
@@ -167,7 +167,7 @@ When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS dis
 
 1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
 2. **Preferred Open-Source Handoff Ladder (strictly public APIs, zero cursor hijack):**
-   1. **Built-in MIT `BlueboxHelper.app` (`bluebox-phone-ui`, `AXPress`)** — Compiled automatically at `~/.bluebox/BlueboxHelper.app` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.notificationcenterui`, `com.apple.mobilephone`, and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor` / `setup`). Run `bluebox setup --open accessibility` (or click **Open Settings** in `/console` → **Setup**) once to toggle `BlueboxHelper` ON in *System Settings → Privacy & Security → Accessibility*. Activated via `--auto-ui`.
+   1. **Built-in MIT `BlueboxHelper.app` (`bluebox-phone-ui`, `AXPress`)** — Compiled automatically at `~/.bluebox/BlueboxHelper.app` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.notificationcenterui`, `com.apple.mobilephone`, and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor` / `setup`). Run `bluebox setup --open accessibility` (or click **Enable…** → **1. Open Accessibility** in `/console` → **Setup**) once to toggle `BlueboxHelper` ON in *System Settings → Privacy & Security → Accessibility*. Activated via `--auto-ui`.
    2. **Agent's built-in Computer Use** — If the host agent runtime already provides desktop UI control.
    3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
    4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
@@ -252,7 +252,7 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
-bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--spawn-voice] [--smoke] [--json]
+bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--spawn-voice] [--smoke] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
 bluebox talk [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]

@@ -1,10 +1,13 @@
-// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"
+import dgram from "node:dgram";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createChatRelayHub } from "@bluebox/phone";
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import WebSocket from "ws";
 import {
   buildSdpOffer,
   buildSipRequest,
@@ -12,22 +15,30 @@ import {
   buildTwimlResponse,
   commands,
   computeSipDigestAuth,
+  computeTwilioWebhookSignature,
   createCliVoiceClient,
+  createLiveConsoleApiHandler,
   createTelephonyStreamHandler,
   decodeRtpPacket,
   decodeUlawToPcm16,
   decodeWavToPcm16,
+  dialSipCall,
+  dialTelnyxCall,
+  dialTwilioCall,
   discoverLiveBrain,
   encodePcm16ToUlaw,
   encodeRtpPacket,
   encodeWavPcm16,
+  generateBrainReply,
   parseDigestChallenge,
   parseSdpRemoteMedia,
   parseSipMessage,
   pcm16SampleToUlaw,
   resamplePcm16,
   runCli,
+  tryServeStatic,
   ulawByteToPcm16,
+  validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
 
@@ -66,8 +77,33 @@ async function invokeCli(argv: readonly string[]): Promise<{
   return { code, stdout, stderr, ...(json ? { json } : {}) };
 }
 
-describe("telephony μ-law & WAV codecs", () => {
-  test("G.711 μ-law roundtrip preserves amplitude sign and rough magnitude", () => {
+function connectWsOutcome(
+  url: string,
+  headers?: Record<string, string>,
+): Promise<{ readonly kind: "open"; readonly ws: WebSocket } | { readonly kind: "rejected"; readonly statusCode?: number }> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url, headers ? { headers } : undefined);
+    let settled = false;
+    ws.once("open", () => {
+      if (settled) return;
+      settled = true;
+      resolve({ kind: "open", ws });
+    });
+    ws.once("unexpected-response", (_req, res) => {
+      if (settled) return;
+      settled = true;
+      resolve({ kind: "rejected", statusCode: res.statusCode });
+    });
+    ws.once("error", () => {
+      if (settled) return;
+      settled = true;
+      resolve({ kind: "rejected" });
+    });
+  });
+}
+
+describe('telephony μ-law, WAV, webhook auth, and WS stream security (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  test('G.711 μ-law roundtrip preserves amplitude sign and rough magnitude (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
     const samples = new Int16Array([0, 512, -512, 4096, -4096, 16384, -16384]);
     const encoded = encodePcm16ToUlaw(samples);
     expect(encoded.length).toBe(samples.length);
@@ -81,7 +117,7 @@ describe("telephony μ-law & WAV codecs", () => {
     expect(ulawByteToPcm16(pcm16SampleToUlaw(0))).toBe(decoded[0]);
   });
 
-  test("WAV PCM16 encode/decode and resampling roundtrip cleanly", () => {
+  test('WAV PCM16 encode/decode, bad-header guard, and resampling roundtrip cleanly (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
     const pcm = new Int16Array(800);
     for (let i = 0; i < pcm.length; i += 1) {
       pcm[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / 8000) * 12000);
@@ -92,25 +128,32 @@ describe("telephony μ-law & WAV codecs", () => {
     expect(parsed.pcm.length).toBe(pcm.length);
     expect(parsed.pcm[10]).toBe(pcm[10]);
 
+    const corrupted = new Uint8Array(wav);
+    new DataView(corrupted.buffer).setUint32(24, 1, true);
+    expect(decodeWavToPcm16(corrupted).pcm.length).toBe(0);
+    expect(decodeWavToPcm16(new Uint8Array(64)).pcm.length).toBe(0);
+
     const upsampled = resamplePcm16(pcm, 8000, 16000);
     expect(upsampled.length).toBe(1600);
     const sameRate = resamplePcm16(pcm, 8000, 8000);
     expect(sameRate).toBe(pcm);
   });
 
-  test("buildTwimlResponse XML-escapes parameters and sets wss stream URL", () => {
+  test('buildTwimlResponse XML-escapes parameters and strips illegal XML 1.0 control chars (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
     const xml = buildTwimlResponse({
       streamUrl: "wss://example.test/api/telephony/stream",
       callId: "call-1",
       voiceId: "af_heart",
-      objective: 'Check "A & B" <now>',
+      objective: 'Check "A & B"\u0000\u0007 <now>',
     });
     expect(xml).toContain('url="wss://example.test/api/telephony/stream"');
     expect(xml).toContain('name="callId" value="call-1"');
     expect(xml).toContain('value="Check &quot;A &amp; B&quot; &lt;now&gt;"');
+    expect(xml).not.toContain("\u0000");
+    expect(xml).not.toContain("\u0007");
   });
 
-  test("telephony HTTP handler returns valid TwiML XML on /api/telephony/twiml", async () => {
+  test('telephony HTTP and WS enforce webhook auth, signed stream tokens, Origin checks, and maxPayload (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-telephony-test-"));
     try {
       await withBlueboxStore(tmpDir, async (store) => {
@@ -121,28 +164,128 @@ describe("telephony μ-law & WAV codecs", () => {
           voicePort: 4291,
           testMode: true,
         });
+        const twilioToken = "twilio-test-auth-token";
+        const sharedSecret = "telephony-shared-secret-test";
         const handler = createTelephonyStreamHandler({
           store,
           voiceClient,
           relayHub,
           getBaseUrl: () => "https://bluebox.example.test",
+          webhookSecret: sharedSecret,
+          twilioAuthToken: twilioToken,
         });
 
-        const resp = handler.handleHttp({
+        const unauthResp = handler.handleHttp({
+          method: "GET",
           pathname: "/api/telephony/twiml",
           searchParams: { callId: "call-42", voiceId: "af_heart" },
         });
-        expect(resp).toBeDefined();
-        expect(resp?.status).toBe(200);
-        expect(resp?.headers?.["content-type"]).toContain("application/xml");
-        expect(resp?.body).toContain("wss://bluebox.example.test/api/telephony/stream");
-        expect(resp?.body).toContain('name="callId" value="call-42"');
+        expect(unauthResp?.status).toBe(401);
+        expect(unauthResp?.headers?.["cache-control"]).toBe("no-store");
+        expect(unauthResp?.headers?.["x-content-type-options"]).toBe("nosniff");
+
+        const badMethodResp = handler.handleHttp({
+          method: "DELETE",
+          pathname: "/api/telephony/twiml",
+          headers: { "x-bluebox-telephony-token": sharedSecret },
+          searchParams: {},
+        });
+        expect(badMethodResp?.status).toBe(405);
+
+        const postUrl = "/api/telephony/twiml?callId=call-42&voiceId=af_heart";
+        const formBody = "CallSid=CA123&From=%2B14155550101";
+        const validSig = computeTwilioWebhookSignature(
+          twilioToken,
+          `https://bluebox.example.test${postUrl}`,
+          { CallSid: "CA123", From: "+14155550101" },
+        );
+        const signedResp = handler.handleHttp({
+          method: "POST",
+          url: postUrl,
+          pathname: "/api/telephony/twiml",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "x-twilio-signature": validSig,
+          },
+          rawBody: formBody,
+          searchParams: { callId: "call-42", voiceId: "af_heart" },
+        });
+        expect(signedResp?.status).toBe(200);
+        expect(signedResp?.headers?.["content-type"]).toContain("application/xml");
+        expect(signedResp?.headers?.["cache-control"]).toBe("no-store");
+        expect(signedResp?.headers?.["x-content-type-options"]).toBe("nosniff");
+        const xmlBody = typeof signedResp?.body === "string" ? signedResp.body : "";
+        expect(xmlBody).toContain("wss://bluebox.example.test/api/telephony/stream?token=");
+        expect(xmlBody).toContain('name="callId" value="call-42"');
+
+        const badSigResp = handler.handleHttp({
+          method: "POST",
+          url: postUrl,
+          pathname: "/api/telephony/twiml",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "x-twilio-signature": "invalid-signature",
+          },
+          rawBody: formBody,
+          searchParams: { callId: "call-42" },
+        });
+        expect(badSigResp?.status).toBe(401);
 
         const unrelated = handler.handleHttp({
+          method: "GET",
           pathname: "/health",
           searchParams: {},
         });
         expect(unrelated).toBeUndefined();
+
+        const tokenMatch = /\/api\/telephony\/stream\?token=([^"&]+)/.exec(xmlBody);
+        const streamToken = tokenMatch?.[1] ? decodeURIComponent(tokenMatch[1]) : "";
+        expect(streamToken.length).toBeGreaterThan(10);
+
+        const server = http.createServer();
+        server.on("upgrade", (req, socket, head) => {
+          const handled = handler.handleUpgrade(req, socket, head);
+          if (!handled && !socket.destroyed) socket.destroy();
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+        const addr = server.address();
+        const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+
+        try {
+          const unauthWs = await connectWsOutcome(`ws://127.0.0.1:${String(port)}/api/telephony/stream`);
+          expect(unauthWs.kind).toBe("rejected");
+          if (unauthWs.kind === "rejected") expect(unauthWs.statusCode).toBe(401);
+
+          const badOriginWs = await connectWsOutcome(
+            `ws://127.0.0.1:${String(port)}/api/telephony/stream?token=${encodeURIComponent(streamToken)}`,
+            { Origin: "https://evil.example" },
+          );
+          expect(badOriginWs.kind).toBe("rejected");
+          if (badOriginWs.kind === "rejected") expect(badOriginWs.statusCode).toBe(403);
+
+          const okWs = await connectWsOutcome(
+            `ws://127.0.0.1:${String(port)}/api/telephony/stream?token=${encodeURIComponent(streamToken)}`,
+          );
+          expect(okWs.kind).toBe("open");
+
+          const replayWs = await connectWsOutcome(
+            `ws://127.0.0.1:${String(port)}/api/telephony/stream?token=${encodeURIComponent(streamToken)}`,
+          );
+          expect(replayWs.kind).toBe("rejected");
+          if (replayWs.kind === "rejected") expect(replayWs.statusCode).toBe(401);
+
+          if (okWs.kind === "open") {
+            const closeCodePromise = new Promise<number>((resolve) => {
+              okWs.ws.once("close", (code) => resolve(code));
+            });
+            okWs.ws.send("x".repeat(80 * 1024));
+            const closeCode = await closeCodePromise;
+            expect(closeCode).toBe(1009);
+          }
+        } finally {
+          await handler.close();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -150,8 +293,35 @@ describe("telephony μ-law & WAV codecs", () => {
   });
 });
 
-describe("brain auto-discovery & call live dry-run", () => {
-  test("discoverLiveBrain selects explicit URL and falls back to Chat-Relay when offline", async () => {
+describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  test('validateBrainUrl blocks non-HTTP schemes and metadata IPs, and generateBrainReply enforces timeout (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    expect(validateBrainUrl("file:///etc/passwd").ok).toBe(false);
+    expect(validateBrainUrl("http://169.254.169.254/latest/meta-data").ok).toBe(false);
+    expect(validateBrainUrl("http://metadata.google.internal/v1").ok).toBe(false);
+    expect(validateBrainUrl("http://127.0.0.1:4292/v1").ok).toBe(true);
+    expect(validateBrainUrl("https://api.example.test/v1").ok).toBe(true);
+
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      await expect(
+        generateBrainReply(
+          { kind: "custom", label: "Timeout test", baseUrl: "http://127.0.0.1:9999/v1", model: "test" },
+          "System",
+          [{ role: "user", content: "hi" }],
+          32,
+          120,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('discoverLiveBrain selects explicit URL and falls back to Chat-Relay when offline (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const originalFetch = globalThis.fetch;
     try {
       globalThis.fetch = () =>
@@ -178,7 +348,7 @@ describe("brain auto-discovery & call live dry-run", () => {
     }
   });
 
-  test("bluebox call live --dry-run enforces LocalSafe and allows Supervised allowlisted call", async () => {
+  test('bluebox call live --dry-run enforces LocalSafe, allows Supervised allowlisted call, and records policy audit trail (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-live-dryrun-"));
     try {
       const initRes = await invokeCli(["init", "--data-dir", tmpDir, "--posture", "LocalSafe", "--json"]);
@@ -217,19 +387,73 @@ describe("brain auto-discovery & call live dry-run", () => {
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
       expect(data?.destination).toBe("+14155550101");
+
+      const policyRes = await invokeCli(["policy", "status", "--data-dir", tmpDir, "--json"]);
+      const policyData = policyRes.json?.data as {
+        readonly auditCount: number;
+        readonly recentAudit: readonly { readonly destination: string; readonly permitted: boolean }[];
+      };
+      expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
+      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
+      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(true);
+
+      await withBlueboxStore(tmpDir, async (store) => {
+        const badTwilio = await dialTwilioCall(
+          store,
+          {
+            accountSid: "AC123",
+            authToken: "secret",
+            fromNumber: "+14155550199",
+            toNumber: "+14155550101",
+            twimlUrl: "http://127.0.0.1:4290/api/telephony/twiml",
+          },
+          true,
+        );
+        expect(badTwilio.ok).toBe(false);
+
+        const badTelnyx = await dialTelnyxCall(
+          store,
+          {
+            apiKey: "KEY123",
+            applicationId: "APP123",
+            fromNumber: "+14155550199",
+            toNumber: "+14155550101",
+            texmlUrl: "https://169.254.169.254/api/telephony/texml",
+          },
+          true,
+        );
+        expect(badTelnyx.ok).toBe(false);
+      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
 
-describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
-  test("RFC 3261 SIP parse, Digest MD5 auth, SDP, and RTP packet roundtrip cleanly", () => {
+describe('direct SIP/RTP security, static containment, Console Origin/Host guard, and CLI validation (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+  test('RFC 3261 SIP parse, CRLF injection rejection, SHA-256 Digest auth, SDP, and RTP roundtrip cleanly (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
     const sdp = buildSdpOffer("192.168.1.50", 40000);
     expect(sdp).toContain("c=IN IP4 192.168.1.50");
     expect(sdp).toContain("m=audio 40000 RTP/AVP 0 101");
-    const media = parseSdpRemoteMedia(sdp);
-    expect(media).toEqual({ host: "192.168.1.50", port: 40000 });
+    expect(parseSdpRemoteMedia(sdp)).toEqual({ host: "192.168.1.50", port: 40000 });
+    expect(parseSdpRemoteMedia("c=IN IP4 0.0.0.0\r\nm=audio 40000 RTP/AVP 0\r\n")).toBeUndefined();
+
+    expect(() =>
+      buildSipRequest({
+        method: "INVITE",
+        uri: "sip:+14155550101@sip.telnyx.com\r\nX-Injected: bad",
+        localIp: "192.168.1.50",
+        localSipPort: 5062,
+        branch: "z9hG4bK-test1",
+        fromUri: "sip:+14155550199@sip.telnyx.com",
+        fromTag: "tag1",
+        toUri: "sip:+14155550101@sip.telnyx.com",
+        callId: "call-sip-1@192.168.1.50",
+        cseq: 1,
+      }),
+    ).toThrow(/control characters/i);
+
+    expect(parseDigestChallenge('Digest realm="evil\nX-Bad: 1", nonce="abc"')).toBeUndefined();
 
     const req = buildSipRequest({
       method: "INVITE",
@@ -249,11 +473,11 @@ describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
     expect(parsedReq.method).toBe("INVITE");
     expect(parsedReq.headers["call-id"]).toBe("call-sip-1@192.168.1.50");
 
-    const challenge = parseDigestChallenge('Digest realm="sip.telnyx.com", nonce="abc123", qop="auth"');
+    const challenge = parseDigestChallenge('Digest realm="sip.telnyx.com", nonce="abc123", qop="auth", algorithm=SHA-256');
     expect(challenge?.realm).toBe("sip.telnyx.com");
-    expect(challenge?.nonce).toBe("abc123");
+    expect(challenge?.algorithm).toBe("SHA-256");
     const authHeader = computeSipDigestAuth({
-      username: "alice",
+      username: 'al"ice',
       password: "secret",
       method: "INVITE",
       uri: "sip:+14155550101@sip.telnyx.com",
@@ -261,9 +485,19 @@ describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
       nc: "00000001",
       cnonce: "deadbeef",
     });
-    expect(authHeader).toContain('username="alice"');
+    expect(authHeader).toContain('username="al\\"ice"');
+    expect(authHeader).toContain("algorithm=SHA-256");
     expect(authHeader).toContain("qop=auth");
-    expect(authHeader).toContain('response="');
+
+    expect(() =>
+      computeSipDigestAuth({
+        username: "alice",
+        password: "secret",
+        method: "INVITE",
+        uri: "sip:+14155550101@sip.telnyx.com",
+        challenge: { realm: "sip.telnyx.com", nonce: "abc", algorithm: "MD5-sess" },
+      }),
+    ).toThrow(/Unsupported SIP Digest algorithm/);
 
     const payload = new Uint8Array(160).fill(0x7f);
     const pkt = encodeRtpPacket(payload, 42, 1600, 0x12345678, 0, true);
@@ -276,7 +510,310 @@ describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
     expect(decoded?.payload.length).toBe(160);
   });
 
-  test("Telnyx TeXML response and bluebox setup --json succeed cleanly", async () => {
+  test('dialSipCall enforces answer timeout, ignores spoofed BYE Call-ID, returns ok:false on 4xx, and persists call/audit rows (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-sip-live-test-"));
+    const peerSock = dgram.createSocket("udp4");
+    const silentSock = dgram.createSocket("udp4");
+    try {
+      const bindPort = (sock: dgram.Socket) =>
+        new Promise<number>((resolve) => {
+          sock.bind(0, "127.0.0.1", () => {
+            const addr = sock.address();
+            resolve(typeof addr === "string" ? 0 : addr.port);
+          });
+        });
+      const [peerPort, silentPort] = await Promise.all([bindPort(peerSock), bindPort(silentSock)]);
+
+      await invokeCli(["init", "--data-dir", tmpDir, "--posture", "Supervised", "--json"]);
+      await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", tmpDir, "--json"]);
+
+      await withBlueboxStore(tmpDir, async (store) => {
+        const voiceClient = createCliVoiceClient({ dataDir: tmpDir, testMode: true });
+
+        const timedOut = await dialSipCall({
+          store,
+          voiceClient,
+          sipHost: "127.0.0.1",
+          sipPort: silentPort,
+          sipUser: "tester",
+          sipPassword: "secret",
+          fromNumber: "+14155550199",
+          toNumber: "+14155550101",
+          humanConfirmed: true,
+          answerTimeoutMs: 120,
+        });
+        expect(timedOut.ok).toBe(false);
+        if (!timedOut.ok) expect(timedOut.message).toContain("timed out");
+
+        let resolveMatchingAck!: (matched: boolean) => void;
+        const matchingAckPromise = new Promise<boolean>((resolve) => {
+          resolveMatchingAck = resolve;
+        });
+        let inviteBranch = "";
+        let inviteCallId = "";
+        let mode: "busy" | "answer" = "busy";
+        let resolveAnsweredByeAck!: (ok: boolean) => void;
+        const answeredByeAckPromise = new Promise<boolean>((resolve) => {
+          resolveAnsweredByeAck = resolve;
+        });
+        peerSock.on("message", (buf, rinfo) => {
+          const msg = parseSipMessage(buf.toString("utf8"));
+          if (msg.method === "INVITE") {
+            const via = msg.headers.via ?? "";
+            inviteBranch = /branch=([^;\s]+)/i.exec(via)?.[1] ?? "";
+            inviteCallId = msg.headers["call-id"] ?? "";
+            const spoofBye = [
+              "BYE sip:bluebox@127.0.0.1 SIP/2.0",
+              `Via: ${via}`,
+              `From: ${msg.headers.to ?? ""};tag=remote1`,
+              `To: ${msg.headers.from ?? ""}`,
+              "Call-ID: wrong-spoofed-call-id@127.0.0.1",
+              "CSeq: 1 BYE",
+              "Content-Length: 0",
+              "",
+              "",
+            ].join("\r\n");
+            peerSock.send(Buffer.from(spoofBye, "utf8"), rinfo.port, rinfo.address);
+
+            if (mode === "busy") {
+              const busyResp = [
+                "SIP/2.0 486 Busy Here",
+                `Via: ${via}`,
+                `From: ${msg.headers.from ?? ""}`,
+                `To: ${msg.headers.to ?? ""};tag=remote1`,
+                `Call-ID: ${inviteCallId}`,
+                `CSeq: ${msg.headers.cseq ?? "1 INVITE"}`,
+                "Content-Length: 0",
+                "",
+                "",
+              ].join("\r\n");
+              peerSock.send(Buffer.from(busyResp, "utf8"), rinfo.port, rinfo.address);
+            } else {
+              const sdp = buildSdpOffer("127.0.0.1", 40002);
+              const okResp = [
+                "SIP/2.0 200 OK",
+                `Via: ${via}`,
+                `From: ${msg.headers.from ?? ""}`,
+                `To: ${msg.headers.to ?? ""};tag=remote2`,
+                `Call-ID: ${inviteCallId}`,
+                `CSeq: ${msg.headers.cseq ?? "1 INVITE"}`,
+                "Content-Type: application/sdp",
+                `Content-Length: ${String(Buffer.byteLength(sdp, "utf8"))}`,
+                "",
+                sdp,
+              ].join("\r\n");
+              peerSock.send(Buffer.from(okResp, "utf8"), rinfo.port, rinfo.address);
+              const realBye = [
+                "BYE sip:bluebox@127.0.0.1 SIP/2.0",
+                `Via: ${via}`,
+                `From: ${msg.headers.to ?? ""};tag=remote2`,
+                `To: ${msg.headers.from ?? ""}`,
+                `Call-ID: ${inviteCallId}`,
+                "CSeq: 2 BYE",
+                "Content-Length: 0",
+                "",
+                "",
+              ].join("\r\n");
+              peerSock.send(Buffer.from(realBye, "utf8"), rinfo.port, rinfo.address);
+            }
+          } else if (msg.method === "ACK" && mode === "busy") {
+            const ackBranch = /branch=([^;\s]+)/i.exec(msg.headers.via ?? "")?.[1] ?? "";
+            const ackCallId = msg.headers["call-id"] ?? "";
+            if (inviteBranch !== "" && ackBranch === inviteBranch && ackCallId === inviteCallId) {
+              resolveMatchingAck(true);
+            }
+          } else if (msg.isResponse && msg.statusCode === 200 && mode === "answer") {
+            if ((msg.headers["call-id"] ?? "") === inviteCallId && (msg.headers.cseq ?? "").includes("BYE")) {
+              resolveAnsweredByeAck(true);
+            }
+          }
+        });
+
+        const busyResult = await dialSipCall({
+          store,
+          voiceClient,
+          sipHost: "127.0.0.1",
+          sipPort: peerPort,
+          sipUser: "tester",
+          sipPassword: "secret",
+          fromNumber: "+14155550199",
+          toNumber: "+14155550101",
+          humanConfirmed: true,
+          answerTimeoutMs: 2000,
+        });
+        expect(busyResult.ok).toBe(false);
+        if (!busyResult.ok) expect(busyResult.message).toContain("486 Busy Here");
+        const sawMatchingAck = await Promise.race([
+          matchingAckPromise,
+          Effect.runPromise(Effect.sleep(Duration.millis(500))).then(() => false),
+        ]);
+        expect(sawMatchingAck).toBe(true);
+
+        mode = "answer";
+        const okResult = await dialSipCall({
+          store,
+          voiceClient,
+          sipHost: "127.0.0.1",
+          sipPort: peerPort,
+          sipUser: "tester",
+          sipPassword: "secret",
+          fromNumber: "+14155550199",
+          toNumber: "+14155550101",
+          humanConfirmed: true,
+          answerTimeoutMs: 2000,
+        });
+        expect(okResult.ok).toBe(true);
+        const sawBye200 = await Promise.race([
+          answeredByeAckPromise,
+          Effect.runPromise(Effect.sleep(Duration.millis(500))).then(() => false),
+        ]);
+        expect(sawBye200).toBe(true);
+
+        const calls = await Effect.runPromise(store.listCalls(10));
+        expect(calls.length).toBeGreaterThanOrEqual(3);
+        expect(calls.some((c) => c.status === "CallCompleted")).toBe(true);
+        expect(calls.filter((c) => c.status === "CallFailed").length).toBeGreaterThanOrEqual(2);
+        const policyState = await Effect.runPromise(store.policyMachine.get());
+        expect(policyState.auditLog.filter((entry) => entry.destination === "+14155550101").length).toBeGreaterThanOrEqual(3);
+      });
+    } finally {
+      peerSock.close();
+      silentSock.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('tryServeStatic blocks symlink escapes, traversal, non-GET methods, and sets security headers (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-static-sec-"));
+    const staticDir = path.join(tmpRoot, "dist");
+    const outsideSecret = path.join(tmpRoot, "secret.txt");
+    fs.mkdirSync(staticDir, { recursive: true });
+    fs.writeFileSync(path.join(staticDir, "index.html"), "<!doctype html><html></html>", "utf8");
+    fs.writeFileSync(path.join(staticDir, "logo.svg"), "<svg></svg>", "utf8");
+    fs.writeFileSync(outsideSecret, "TOP_SECRET_LEAK", "utf8");
+    fs.symlinkSync(outsideSecret, path.join(staticDir, "escape.txt"));
+
+    try {
+      const okHtml = tryServeStatic(staticDir, { method: "GET", pathname: "/" });
+      expect(okHtml?.status).toBe(200);
+      expect(okHtml?.headers?.["x-content-type-options"]).toBe("nosniff");
+      expect(okHtml?.headers?.["x-frame-options"]).toBe("DENY");
+      expect(okHtml?.headers?.["referrer-policy"]).toBe("no-referrer");
+      expect(okHtml?.headers?.["content-security-policy"]).toContain("frame-ancestors 'none'");
+
+      const okHead = tryServeStatic(staticDir, { method: "HEAD", pathname: "/" });
+      expect(okHead?.status).toBe(200);
+      expect(okHead?.body).toBe("");
+
+      const okSvg = tryServeStatic(staticDir, { method: "GET", pathname: "/logo.svg" });
+      expect(okSvg?.headers?.["content-security-policy"]).toContain("sandbox");
+
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/escape.txt" })).toBeUndefined();
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/%2e%2e/secret.txt" })).toBeUndefined();
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/index.html%00.png" })).toBeUndefined();
+      expect(tryServeStatic(staticDir, { method: "POST", pathname: "/" })).toBeUndefined();
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/.well-known/unknown" })).toBeUndefined();
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('Console API rejects DNS rebinding Host, cross-origin Origin/Sec-Fetch-Site, invalid enums, unknown actions, and oversized bodies (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-console-sec-"));
+    try {
+      await withBlueboxStore(tmpDir, async (store) => {
+        const voiceClient = createCliVoiceClient({ dataDir: tmpDir, testMode: true });
+        const relayHub = await Effect.runPromise(createChatRelayHub());
+        const handler = createLiveConsoleApiHandler({
+          store,
+          voiceClient,
+          relayHub,
+          getBaseUrl: () => "http://127.0.0.1:4290",
+        });
+
+        const makeReq = (overrides: {
+          readonly method: string;
+          readonly pathname: string;
+          readonly headers?: Record<string, string>;
+          readonly rawBody?: string;
+        }) => ({
+          method: overrides.method,
+          url: overrides.pathname,
+          pathname: overrides.pathname,
+          searchParams: {},
+          headers: { host: "127.0.0.1:4290", ...(overrides.headers ?? {}) },
+          rawBody: overrides.rawBody ?? "",
+          incoming: {} as never,
+          response: {} as never,
+        });
+
+        const dnsRebind = await handler(
+          makeReq({
+            method: "GET",
+            pathname: "/api/console/snapshot",
+            headers: { host: "evil.example:4290" },
+          }),
+        );
+        expect(dnsRebind?.status).toBe(403);
+
+        const crossOrigin = await handler(
+          makeReq({
+            method: "POST",
+            pathname: "/api/console/action",
+            headers: { "x-bluebox-console": "1", origin: "https://evil.example" },
+            rawBody: JSON.stringify({ action: "clearKillSwitch", payload: {} }),
+          }),
+        );
+        expect(crossOrigin?.status).toBe(403);
+
+        const crossSite = await handler(
+          makeReq({
+            method: "POST",
+            pathname: "/api/console/setup/open",
+            headers: { "x-bluebox-console": "1", "sec-fetch-site": "cross-site" },
+            rawBody: JSON.stringify({ pane: "accessibility" }),
+          }),
+        );
+        expect(crossSite?.status).toBe(403);
+
+        const badAction = await handler(
+          makeReq({
+            method: "POST",
+            pathname: "/api/console/action",
+            headers: { "x-bluebox-console": "1" },
+            rawBody: JSON.stringify({ action: "doesNotExist", payload: {} }),
+          }),
+        );
+        expect(badAction?.status).toBe(400);
+        expect(badAction?.headers?.["x-content-type-options"]).toBe("nosniff");
+        expect(badAction?.headers?.["cache-control"]).toBe("no-store");
+
+        const badMode = await handler(
+          makeReq({
+            method: "POST",
+            pathname: "/api/console/action",
+            headers: { "x-bluebox-console": "1" },
+            rawBody: JSON.stringify({ action: "prepareCall", payload: { mode: "BogusMode", destination: "+14155550101" } }),
+          }),
+        );
+        expect(badMode?.status).toBe(400);
+
+        const oversized = await handler(
+          makeReq({
+            method: "POST",
+            pathname: "/api/console/action",
+            headers: { "x-bluebox-console": "1" },
+            rawBody: JSON.stringify({ action: "simulateCallerTurn", payload: { callId: "c1", text: "a".repeat(70_000) } }),
+          }),
+        );
+        expect(oversized?.status).toBe(413);
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('Telnyx TeXML response, bluebox setup --json, talk --dry-run, and strict CLI flag errors succeed cleanly (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const texml = buildTexmlResponse({
       streamUrl: "wss://bluebox.example.test/api/telephony/stream",
       callId: "telnyx-1",
@@ -301,6 +838,15 @@ describe("direct SIP/RTP, Telnyx TeXML, and bluebox setup", () => {
       const talkData = talkDry.json?.data as { readonly mode?: string; readonly target?: string } | undefined;
       expect(talkData?.mode).toBe("cli");
       expect(talkData?.target).toContain("claude -p");
+
+      expect((await invokeCli(["serve", "--port", "99999", "--json"])).code).toBe(2);
+      expect((await invokeCli(["voice", "list", "--voice-port", "0", "--json"])).code).toBe(2);
+      expect((await invokeCli(["voice", "speak", "hi", "--sample-rate", "1234", "--json"])).code).toBe(2);
+      expect((await invokeCli(["call", "live", "--to", "+14155550101", "--mode", "Bogus", "--json"])).code).toBe(2);
+      const badAllow = await invokeCli(["allowlist", "bogus", "--data-dir", tmpDir, "--json"]);
+      expect(badAllow.code).toBe(2);
+      expect(String(badAllow.json?.error)).toContain('Unknown allowlist subcommand "bogus"');
+      expect((await invokeCli(["brain", "status", "--llm-url", "http://169.254.169.254", "--json"])).code).toBe(2);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

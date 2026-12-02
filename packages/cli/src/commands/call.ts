@@ -1,9 +1,4 @@
-import { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION } from "@bluebox/core";
-import { createCallOrchestrator, createScriptedBrain } from "@bluebox/phone";
-import { Effect } from "effect";
-import { resolveDataDir, withBlueboxStore } from "../context.ts";
-import { defineCommand } from "../runner.ts";
-import { runLiveCallCommand } from "./call-live.ts";
+import { defineCommand, parsePortFlag } from "../runner.ts";
 
 export const callCommand = defineCommand({
   name: "call",
@@ -35,6 +30,34 @@ export const callCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
+    if (sub === "live") {
+      if (flags.mode !== undefined && flags.mode !== "Carrier" && flags.mode !== "MacContinuity") {
+        return {
+          ok: false,
+          exitCode: 2,
+          message: `Invalid --mode "${flags.mode}" for "call live". Use MacContinuity or Carrier.`,
+        };
+      }
+      if (flags["sip-port"] !== undefined) {
+        const sipPortCheck = parsePortFlag(flags["sip-port"], 5060, { allowZero: false, flagName: "--sip-port" });
+        if (!sipPortCheck.ok) {
+          return { ok: false, exitCode: 2, message: sipPortCheck.message };
+        }
+      }
+    }
+
+    const [
+      { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
+      { createCallOrchestrator, createScriptedBrain },
+      { Effect },
+      { resolveDataDir, withBlueboxStore },
+    ] = await Promise.all([
+      import("@bluebox/core"),
+      import("@bluebox/phone"),
+      import("effect"),
+      import("../context.ts"),
+    ]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
@@ -143,9 +166,12 @@ export const callCommand = defineCommand({
       }
 
       if (sub === "live") {
+        const { runLiveCallCommand } = await import("./call-live.ts");
         const modeChoice =
           flags.mode === "Carrier" || flags.mode === "MacContinuity" ? flags.mode : undefined;
-        const sipPortParsed = flags["sip-port"] ? Number.parseInt(flags["sip-port"], 10) : undefined;
+        const sipPortRes = flags["sip-port"]
+          ? parsePortFlag(flags["sip-port"], 5060, { allowZero: false, flagName: "--sip-port" })
+          : undefined;
         return runLiveCallCommand(
           store,
           {
@@ -156,7 +182,7 @@ export const callCommand = defineCommand({
             dataDir,
             ...(modeChoice ? { mode: modeChoice } : {}),
             ...(flags["sip-host"] ? { sipHost: flags["sip-host"] } : {}),
-            ...(sipPortParsed && Number.isFinite(sipPortParsed) ? { sipPort: sipPortParsed } : {}),
+            ...(sipPortRes?.ok ? { sipPort: sipPortRes.value } : {}),
             ...(flags["sip-user"] ? { sipUser: flags["sip-user"] } : {}),
             ...(flags["sip-from"] ? { sipFrom: flags["sip-from"] } : {}),
             ...(flags["llm-url"] ? { llmUrl: flags["llm-url"] } : {}),

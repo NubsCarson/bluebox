@@ -47,17 +47,29 @@ function getAudioContextCtor(): typeof AudioContext | null {
   return typeof legacy === "function" ? (legacy as typeof AudioContext) : null;
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function acquireAudioContext(): AudioContext | null {
+  const AudioCtx = getAudioContextCtor();
+  if (AudioCtx === null) return null;
+  if (sharedAudioCtx === null || sharedAudioCtx.state === "closed") {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === "suspended" && typeof sharedAudioCtx.resume === "function") {
+    void sharedAudioCtx.resume().catch(() => undefined);
+  }
+  return sharedAudioCtx;
+}
+
 export function playMfToneBurst(
   freqs: readonly number[],
   durationSec = 0.24,
   onDone?: () => void,
 ): boolean {
-  const AudioCtx = getAudioContextCtor();
-  if (AudioCtx === null || freqs.length === 0) {
-    return false;
-  }
+  if (freqs.length === 0) return false;
   try {
-    const ctx = new AudioCtx();
+    const ctx = acquireAudioContext();
+    if (ctx === null) return false;
     const master = ctx.createGain();
     const now = ctx.currentTime;
     const peakGain = freqs.length > 1 ? 0.085 : 0.11;
@@ -80,11 +92,11 @@ export function playMfToneBurst(
 
     if (lastOsc !== null) {
       lastOsc.onended = () => {
-        void ctx.close().catch(() => undefined);
+        master.disconnect();
         onDone?.();
       };
     } else {
-      void ctx.close().catch(() => undefined);
+      master.disconnect();
       onDone?.();
     }
     return true;

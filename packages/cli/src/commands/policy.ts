@@ -1,6 +1,3 @@
-import { Policy } from "@bluebox/core";
-import { Effect } from "effect";
-import { resolveDataDir, withBlueboxStore } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 
 export const policyCommand = defineCommand({
@@ -12,6 +9,22 @@ export const policyCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
+    if (sub !== "status" && sub !== "posture" && sub !== "kill" && sub !== "resume") {
+      return { ok: false, exitCode: 2, message: `Unknown policy subcommand "${sub}". Expected status, posture, kill, or resume.` };
+    }
+    if (sub === "posture") {
+      const nextPosture = positionals[1];
+      if (nextPosture !== "LocalSafe" && nextPosture !== "Supervised" && nextPosture !== "LiveAutonomous") {
+        return { ok: false, exitCode: 2, message: "Usage: bluebox policy posture <LocalSafe|Supervised|LiveAutonomous>" };
+      }
+    }
+
+    const [{ Policy }, { Effect }, { resolveDataDir, withBlueboxStore }] = await Promise.all([
+      import("@bluebox/core"),
+      import("effect"),
+      import("../context.ts"),
+    ]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
@@ -39,10 +52,7 @@ export const policyCommand = defineCommand({
       }
 
       if (sub === "posture") {
-        const nextPosture = positionals[1];
-        if (nextPosture !== "LocalSafe" && nextPosture !== "Supervised" && nextPosture !== "LiveAutonomous") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox policy posture <LocalSafe|Supervised|LiveAutonomous>" };
-        }
+        const nextPosture = positionals[1] as "LocalSafe" | "Supervised" | "LiveAutonomous";
         if (Policy.canSetPosture(state, nextPosture)) {
           state = await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture }));
         }
@@ -64,18 +74,14 @@ export const policyCommand = defineCommand({
         };
       }
 
-      if (sub === "resume") {
-        if (Policy.canClearKillSwitch(state)) {
-          state = await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch" }));
-        }
-        return {
-          ok: true,
-          data: { posture: state.posture, killSwitch: state.killSwitch },
-          lines: [`Emergency kill switch cleared (posture=${state.posture}).`],
-        };
+      if (Policy.canClearKillSwitch(state)) {
+        state = await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch" }));
       }
-
-      return { ok: false, exitCode: 2, message: `Unknown policy subcommand "${sub}". Expected status, posture, kill, or resume.` };
+      return {
+        ok: true,
+        data: { posture: state.posture, killSwitch: state.killSwitch },
+        lines: [`Emergency kill switch cleared (posture=${state.posture}).`],
+      };
     });
   },
 });

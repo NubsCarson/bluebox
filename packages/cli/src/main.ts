@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { commands, runCli } from "./index.ts";
+import { commands } from "./commands/index.ts";
+import { runCli } from "./runner.ts";
 
 function resolveCliRoot(dir: string): string {
   const parent = path.resolve(dir, "..");

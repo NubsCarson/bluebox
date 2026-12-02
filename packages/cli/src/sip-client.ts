@@ -1,16 +1,26 @@
 import crypto from "node:crypto";
 import dgram from "node:dgram";
+import dns from "node:dns/promises";
+import net from "node:net";
 import os from "node:os";
-import { CoreSpec, DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
+import { DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
 import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
-import { Duration, Effect } from "effect";
-import { discoverLiveBrain, generateBrainReply, type ChatTurnMessage } from "./commands/brain.ts";
+import { Duration, Effect, Fiber } from "effect";
 import {
+  discoverLiveBrain,
+  generateBrainReply,
+  type ChatTurnMessage,
+  type DiscoveredBrain,
+} from "./commands/brain.ts";
+import { ensureLiveCallRecord, evaluateLiveDialPolicy } from "./context.ts";
+import {
+  concatInt16,
   decodeUlawToPcm16,
   decodeWavToPcm16,
   encodePcm16ToUlaw,
   encodeWavPcm16,
+  pcm16Rms,
   resamplePcm16,
 } from "./telephony-streams.ts";
 
@@ -56,11 +66,51 @@ export interface SipCallOptions {
   readonly humanConfirmed: boolean;
   readonly llmUrl?: string;
   readonly llmModel?: string;
+  readonly answerTimeoutMs?: number;
+  readonly maxDurationMs?: number;
   readonly onEvent?: (line: string) => void;
 }
 
-function md5Hex(input: string): string {
-  return crypto.createHash("md5").update(input, "utf8").digest("hex");
+const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
+const DEFAULT_SIP_MAX_DURATION_MS = 30 * 60_000;
+const MAX_RTP_SPEECH_SAMPLES_8K = 8000 * 15;
+const MAX_SIP_HISTORY_TURNS = 24;
+
+function assertNoCrlf(value: string, field: string): string {
+  if (/[\r\n\0]/.test(value)) {
+    throw new Error(`Invalid SIP ${field}: control characters are not allowed.`);
+  }
+  return value;
+}
+
+function assertSafeSipHost(host: string): string {
+  const trimmed = assertNoCrlf(host.trim(), "host");
+  if (trimmed === "" || !/^[A-Za-z0-9.-]+$/.test(trimmed)) {
+    throw new Error(`Invalid SIP host "${host}".`);
+  }
+  return trimmed;
+}
+
+function assertValidPort(port: number, field: string): number {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid SIP ${field}: ${String(port)}.`);
+  }
+  return port;
+}
+
+function escapeQuotedParam(value: string, field: string): string {
+  return assertNoCrlf(value, field).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function digestHashHex(algorithm: "MD5" | "SHA-256", input: string): string {
+  return crypto.createHash(algorithm === "SHA-256" ? "sha256" : "md5").update(input, "utf8").digest("hex");
+}
+
+function resolveDigestAlgorithm(raw: string | undefined): "MD5" | "SHA-256" {
+  const normalized = (raw ?? "MD5").trim().toUpperCase();
+  if (normalized === "MD5") return "MD5";
+  if (normalized === "SHA-256" || normalized === "SHA256") return "SHA-256";
+  throw new Error(`Unsupported SIP Digest algorithm "${raw ?? ""}".`);
 }
 
 function detectLocalIpv4(): string {
@@ -76,19 +126,26 @@ function detectLocalIpv4(): string {
   return "127.0.0.1";
 }
 
+function isValidIpv4(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    return ip !== "0.0.0.0";
+  }
+  return false;
+}
+
 export function parseSipMessage(raw: string): SipParsedMessage {
-  const sepIdx = raw.indexOf("\r\n\r\n");
-  const head = sepIdx >= 0 ? raw.slice(0, sepIdx) : raw;
-  const body = sepIdx >= 0 ? raw.slice(sepIdx + 4) : "";
-  const lines = head.split("\r\n");
-  const startLine = lines[0] ?? "";
+  const sepMatch = /\r?\n\r?\n/.exec(raw);
+  const head = sepMatch ? raw.slice(0, sepMatch.index) : raw;
+  const body = sepMatch ? raw.slice(sepMatch.index + sepMatch[0].length) : "";
+  const lines = head.split(/\r?\n/);
+  const startLine = (lines[0] ?? "").replace(/[\r\n\0]/g, "");
   const headers: Record<string, string> = {};
   for (let i = 1; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
     const colon = line.indexOf(":");
     if (colon <= 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
-    const val = line.slice(colon + 1).trim();
+    const val = line.slice(colon + 1).replace(/[\r\n\0]/g, "").trim();
     headers[key] = headers[key] ? `${headers[key]}, ${val}` : val;
   }
   const parts = startLine.split(/\s+/);
@@ -99,14 +156,16 @@ export function parseSipMessage(raw: string): SipParsedMessage {
 }
 
 export function parseDigestChallenge(header: string): SipDigestChallenge | undefined {
+  if (/[\r\n\0]/.test(header)) return undefined;
   const cleaned = header.replace(/^Digest\s+/i, "");
   const params: Record<string, string> = {};
-  const regex = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^,\s]+))/g;
+  const regex = /([a-zA-Z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^,\s]+))/g;
   let match = regex.exec(cleaned);
   while (match !== null) {
     const key = (match[1] ?? "").toLowerCase();
-    const value = match[2] ?? match[3] ?? "";
-    params[key] = value;
+    const rawVal = match[2] !== undefined ? match[2].replace(/\\(.)/g, "$1") : (match[3] ?? "");
+    if (/[\r\n\0]/.test(rawVal)) return undefined;
+    params[key] = rawVal;
     match = regex.exec(cleaned);
   }
   if (!params.realm || !params.nonce) return undefined;
@@ -120,41 +179,53 @@ export function parseDigestChallenge(header: string): SipDigestChallenge | undef
 }
 
 export function computeSipDigestAuth(input: SipDigestInput): string {
-  const { username, password, method, uri, challenge } = input;
-  const ha1 = md5Hex(`${username}:${challenge.realm}:${password}`);
-  const ha2 = md5Hex(`${method}:${uri}`);
-  const useAuthQop = typeof challenge.qop === "string" && challenge.qop.split(",").some((q) => q.trim() === "auth");
+  const username = assertNoCrlf(input.username, "username");
+  const method = assertNoCrlf(input.method, "method");
+  const uri = assertNoCrlf(input.uri, "uri");
+  const realm = assertNoCrlf(input.challenge.realm, "realm");
+  const nonce = assertNoCrlf(input.challenge.nonce, "nonce");
+  const algo = resolveDigestAlgorithm(input.challenge.algorithm);
+  const ha1 = digestHashHex(algo, `${username}:${realm}:${input.password}`);
+  const ha2 = digestHashHex(algo, `${method}:${uri}`);
+  const useAuthQop =
+    typeof input.challenge.qop === "string" &&
+    input.challenge.qop.split(",").some((q) => q.trim().toLowerCase() === "auth");
   const nc = input.nc ?? "00000001";
-  const cnonce = input.cnonce ?? crypto.randomBytes(8).toString("hex");
+  if (!/^[0-9a-fA-F]{8}$/.test(nc)) {
+    throw new Error(`Invalid SIP Digest nc "${nc}".`);
+  }
+  const cnonce = assertNoCrlf(input.cnonce ?? crypto.randomBytes(8).toString("hex"), "cnonce");
   const response = useAuthQop
-    ? md5Hex(`${ha1}:${challenge.nonce}:${nc}:${cnonce}:auth:${ha2}`)
-    : md5Hex(`${ha1}:${challenge.nonce}:${ha2}`);
+    ? digestHashHex(algo, `${ha1}:${nonce}:${nc}:${cnonce}:auth:${ha2}`)
+    : digestHashHex(algo, `${ha1}:${nonce}:${ha2}`);
   const parts = [
-    `username="${username}"`,
-    `realm="${challenge.realm}"`,
-    `nonce="${challenge.nonce}"`,
-    `uri="${uri}"`,
+    `username="${escapeQuotedParam(username, "username")}"`,
+    `realm="${escapeQuotedParam(realm, "realm")}"`,
+    `nonce="${escapeQuotedParam(nonce, "nonce")}"`,
+    `uri="${escapeQuotedParam(uri, "uri")}"`,
     `response="${response}"`,
-    `algorithm=${challenge.algorithm ?? "MD5"}`,
+    `algorithm=${algo}`,
   ];
   if (useAuthQop) {
-    parts.push("qop=auth", `nc=${nc}`, `cnonce="${cnonce}"`);
+    parts.push("qop=auth", `nc=${nc}`, `cnonce="${escapeQuotedParam(cnonce, "cnonce")}"`);
   }
-  if (challenge.opaque) {
-    parts.push(`opaque="${challenge.opaque}"`);
+  if (input.challenge.opaque) {
+    parts.push(`opaque="${escapeQuotedParam(input.challenge.opaque, "opaque")}"`);
   }
   return `Digest ${parts.join(", ")}`;
 }
 
 export function buildSdpOffer(localIp: string, rtpPort: number): string {
+  const safeIp = assertSafeSipHost(localIp);
+  const safePort = assertValidPort(rtpPort, "rtpPort");
   const sessId = String(Math.floor(Date.now() / 1000));
   return [
     "v=0",
-    `o=bluebox ${sessId} ${sessId} IN IP4 ${localIp}`,
+    `o=bluebox ${sessId} ${sessId} IN IP4 ${safeIp}`,
     "s=Bluebox Voice OS",
-    `c=IN IP4 ${localIp}`,
+    `c=IN IP4 ${safeIp}`,
     "t=0 0",
-    `m=audio ${String(rtpPort)} RTP/AVP 0 101`,
+    `m=audio ${String(safePort)} RTP/AVP 0 101`,
     "a=rtpmap:0 PCMU/8000",
     "a=rtpmap:101 telephone-event/8000",
     "a=fmtp:101 0-15",
@@ -174,7 +245,7 @@ export function parseSdpRemoteMedia(sdp: string): { readonly host: string; reado
     const mMatch = /^m=audio\s+(\d+)\s+/.exec(line);
     if (mMatch?.[1]) port = Number.parseInt(mMatch[1], 10);
   }
-  return host !== "" && port > 0 ? { host, port } : undefined;
+  return isValidIpv4(host) && port >= 1 && port <= 65535 ? { host, port } : undefined;
 }
 
 export function buildSipRequest(params: {
@@ -193,21 +264,30 @@ export function buildSipRequest(params: {
   readonly authHeaderValue?: string;
   readonly body?: string;
 }): string {
-  const toLine = params.toTag ? `<${params.toUri}>;tag=${params.toTag}` : `<${params.toUri}>`;
+  const uri = assertNoCrlf(params.uri, "uri");
+  const localIp = assertSafeSipHost(params.localIp);
+  const localSipPort = assertValidPort(params.localSipPort, "localSipPort");
+  const branch = assertNoCrlf(params.branch, "branch");
+  const fromUri = assertNoCrlf(params.fromUri, "fromUri");
+  const fromTag = assertNoCrlf(params.fromTag, "fromTag");
+  const toUri = assertNoCrlf(params.toUri, "toUri");
+  const toTag = params.toTag !== undefined ? assertNoCrlf(params.toTag, "toTag") : undefined;
+  const callId = assertNoCrlf(params.callId, "callId");
+  const toLine = toTag ? `<${toUri}>;tag=${toTag}` : `<${toUri}>`;
   const body = params.body ?? "";
   const lines = [
-    `${params.method} ${params.uri} SIP/2.0`,
-    `Via: SIP/2.0/UDP ${params.localIp}:${String(params.localSipPort)};branch=${params.branch};rport`,
+    `${params.method} ${uri} SIP/2.0`,
+    `Via: SIP/2.0/UDP ${localIp}:${String(localSipPort)};branch=${branch};rport`,
     "Max-Forwards: 70",
-    `From: <${params.fromUri}>;tag=${params.fromTag}`,
+    `From: <${fromUri}>;tag=${fromTag}`,
     `To: ${toLine}`,
-    `Call-ID: ${params.callId}`,
+    `Call-ID: ${callId}`,
     `CSeq: ${String(params.cseq)} ${params.method}`,
-    `Contact: <sip:bluebox@${params.localIp}:${String(params.localSipPort)}>`,
+    `Contact: <sip:bluebox@${localIp}:${String(localSipPort)}>`,
     "User-Agent: Bluebox/0.1.0",
   ];
   if (params.authHeaderName && params.authHeaderValue) {
-    lines.push(`${params.authHeaderName}: ${params.authHeaderValue}`);
+    lines.push(`${params.authHeaderName}: ${assertNoCrlf(params.authHeaderValue, "authHeaderValue")}`);
   }
   if (body.length > 0) {
     lines.push("Content-Type: application/sdp");
@@ -267,31 +347,9 @@ export function decodeRtpPacket(packet: Uint8Array): {
   };
 }
 
-function pcmRms(pcm: Int16Array): number {
-  if (pcm.length === 0) return 0;
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i += 1) {
-    const n = (pcm[i] ?? 0) / 32768;
-    sum += n * n;
-  }
-  return Math.sqrt(sum / pcm.length);
-}
-
-function joinInt16(chunks: readonly Int16Array[]): Int16Array {
-  let len = 0;
-  for (const c of chunks) len += c.length;
-  const out = new Int16Array(len);
-  let pos = 0;
-  for (const c of chunks) {
-    out.set(c, pos);
-    pos += c.length;
-  }
-  return out;
-}
-
-function extractToTag(toHeader: string | undefined): string | undefined {
-  if (!toHeader) return undefined;
-  const match = /;tag=([^;\s]+)/i.exec(toHeader);
+function extractHeaderTag(headerValue: string | undefined): string | undefined {
+  if (!headerValue) return undefined;
+  const match = /;tag=([^;\s\r\n]+)/i.exec(headerValue);
   return match?.[1];
 }
 
@@ -306,6 +364,14 @@ function bindUdpSocket(socket: dgram.Socket): Promise<number> {
   });
 }
 
+function safeCloseUdp(socket: dgram.Socket): void {
+  try {
+    socket.close();
+  } catch {
+    return;
+  }
+}
+
 async function resolveCarrierReply(params: {
   readonly store: BlueboxStoreHandle;
   readonly relayHub?: ChatRelayHub;
@@ -313,10 +379,9 @@ async function resolveCarrierReply(params: {
   readonly heard: string;
   readonly objective: string;
   readonly history: ChatTurnMessage[];
-  readonly llmUrl?: string;
-  readonly llmModel?: string;
+  readonly brain: DiscoveredBrain;
 }): Promise<{ readonly spoken: string; readonly endCall: boolean }> {
-  const { store, relayHub, callId, heard, objective, history } = params;
+  const { store, relayHub, callId, heard, objective, history, brain } = params;
   if (relayHub) {
     const waiters = await Effect.runPromise(relayHub.activeAgentCount(callId)).catch(() => 0);
     if (waiters > 0) {
@@ -328,20 +393,19 @@ async function resolveCarrierReply(params: {
       }
     }
   }
-  const discovery = await discoverLiveBrain({
-    ...(params.llmUrl ? { explicitUrl: params.llmUrl } : {}),
-    ...(params.llmModel ? { explicitModel: params.llmModel } : {}),
-  });
-  if (discovery.selected.kind === "chat-relay" && relayHub) {
+  if (brain.kind === "chat-relay" && relayHub) {
     const relayRes = await Effect.runPromise(
       relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
     );
     return relayRes.status === "replied" ? { spoken: relayRes.reply, endCall: false } : { spoken: "", endCall: false };
   }
-  if (discovery.selected.kind === "chat-relay") {
+  if (brain.kind === "chat-relay") {
     return { spoken: "", endCall: false };
   }
   history.push({ role: "user", content: heard });
+  if (history.length > MAX_SIP_HISTORY_TURNS) {
+    history.splice(0, history.length - MAX_SIP_HISTORY_TURNS);
+  }
   const policy = await Effect.runPromise(store.policyMachine.get());
   const sys = [
     `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
@@ -350,8 +414,13 @@ async function resolveCarrierReply(params: {
   ]
     .filter(Boolean)
     .join(" ");
-  const gen = await generateBrainReply(discovery.selected, sys, history.slice(-14));
-  if (gen.spoken) history.push({ role: "assistant", content: gen.spoken });
+  const gen = await generateBrainReply(brain, sys, history.slice(-14));
+  if (gen.spoken) {
+    history.push({ role: "assistant", content: gen.spoken });
+    if (history.length > MAX_SIP_HISTORY_TURNS) {
+      history.splice(0, history.length - MAX_SIP_HISTORY_TURNS);
+    }
+  }
   return { spoken: gen.spoken, endCall: gen.endCall };
 }
 
@@ -371,24 +440,43 @@ interface SipDialogContext {
   readonly onDone: () => void;
   readonly onAnswered: (media: { readonly host: string; readonly port: number } | undefined) => void;
   cseq: number;
+  inviteCseq: number;
+  inviteBranch: string;
+  lastInviteRaw: string;
   toTag?: string;
   answered: boolean;
   ended: boolean;
   authTried: boolean;
+  failureMessage?: string;
 }
 
 function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
+  if (ctx.ended) return;
   const msg = parseSipMessage(raw);
+  const incomingCallId = msg.headers["call-id"]?.trim() ?? "";
+  if (incomingCallId !== ctx.sipCallId) {
+    return;
+  }
+
   if (!msg.isResponse && msg.method === "BYE") {
+    const byeFromTag = extractHeaderTag(msg.headers.from);
+    const byeToTag = extractHeaderTag(msg.headers.to);
+    if (byeToTag !== ctx.fromTag && byeFromTag !== ctx.fromTag) {
+      return;
+    }
     ctx.ended = true;
+    const safeVia = (msg.headers.via ?? "").replace(/[\r\n\0]/g, "");
+    const safeFrom = (msg.headers.from ?? "").replace(/[\r\n\0]/g, "");
+    const safeTo = (msg.headers.to ?? "").replace(/[\r\n\0]/g, "");
+    const safeCseq = (msg.headers.cseq ?? "1 BYE").replace(/[\r\n\0]/g, "");
     ctx.sendSip(
       [
         "SIP/2.0 200 OK",
-        `Via: ${msg.headers.via ?? ""}`,
-        `From: ${msg.headers.from ?? ""}`,
-        `To: ${msg.headers.to ?? ""}`,
-        `Call-ID: ${msg.headers["call-id"] ?? ctx.sipCallId}`,
-        `CSeq: ${msg.headers.cseq ?? "1 BYE"}`,
+        `Via: ${safeVia}`,
+        `From: ${safeFrom}`,
+        `To: ${safeTo}`,
+        `Call-ID: ${ctx.sipCallId}`,
+        `CSeq: ${safeCseq}`,
         "Content-Length: 0",
         "",
         "",
@@ -397,8 +485,13 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     ctx.onDone();
     return;
   }
+
   if (!msg.isResponse) return;
-  ctx.toTag = extractToTag(msg.headers.to) ?? ctx.toTag;
+  const respFromTag = extractHeaderTag(msg.headers.from);
+  if (respFromTag !== undefined && respFromTag !== ctx.fromTag) {
+    return;
+  }
+  ctx.toTag = extractHeaderTag(msg.headers.to) ?? ctx.toTag;
 
   if ((msg.statusCode === 401 || msg.statusCode === 407) && !ctx.authTried) {
     ctx.authTried = true;
@@ -408,47 +501,58 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
         uri: ctx.targetUri,
         localIp: ctx.localIp,
         localSipPort: ctx.localSipPort,
-        branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
+        branch: ctx.inviteBranch,
         fromUri: ctx.fromUri,
         fromTag: ctx.fromTag,
         toUri: ctx.targetUri,
         ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
         callId: ctx.sipCallId,
-        cseq: ctx.cseq,
+        cseq: ctx.inviteCseq,
       }),
     );
     const challengeHeader = msg.statusCode === 407 ? msg.headers["proxy-authenticate"] : msg.headers["www-authenticate"];
     const challenge = challengeHeader ? parseDigestChallenge(challengeHeader) : undefined;
     if (!challenge) {
+      ctx.failureMessage = `SIP authentication challenge missing or malformed (${msg.startLine})`;
+      ctx.ended = true;
+      ctx.onDone();
+      return;
+    }
+    let authVal: string;
+    try {
+      authVal = computeSipDigestAuth({
+        username: ctx.sipUser,
+        password: ctx.sipPassword,
+        method: "INVITE",
+        uri: ctx.targetUri,
+        challenge,
+      });
+    } catch (error: unknown) {
+      ctx.failureMessage = error instanceof Error ? error.message : String(error);
       ctx.ended = true;
       ctx.onDone();
       return;
     }
     ctx.cseq += 1;
-    const authVal = computeSipDigestAuth({
-      username: ctx.sipUser,
-      password: ctx.sipPassword,
+    ctx.inviteCseq = ctx.cseq;
+    ctx.inviteBranch = `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`;
+    const authInvite = buildSipRequest({
       method: "INVITE",
       uri: ctx.targetUri,
-      challenge,
+      localIp: ctx.localIp,
+      localSipPort: ctx.localSipPort,
+      branch: ctx.inviteBranch,
+      fromUri: ctx.fromUri,
+      fromTag: ctx.fromTag,
+      toUri: ctx.targetUri,
+      callId: ctx.sipCallId,
+      cseq: ctx.inviteCseq,
+      authHeaderName: msg.statusCode === 407 ? "Proxy-Authorization" : "Authorization",
+      authHeaderValue: authVal,
+      body: ctx.sdpOffer,
     });
-    ctx.sendSip(
-      buildSipRequest({
-        method: "INVITE",
-        uri: ctx.targetUri,
-        localIp: ctx.localIp,
-        localSipPort: ctx.localSipPort,
-        branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
-        fromUri: ctx.fromUri,
-        fromTag: ctx.fromTag,
-        toUri: ctx.targetUri,
-        callId: ctx.sipCallId,
-        cseq: ctx.cseq,
-        authHeaderName: msg.statusCode === 407 ? "Proxy-Authorization" : "Authorization",
-        authHeaderValue: authVal,
-        body: ctx.sdpOffer,
-      }),
-    );
+    ctx.lastInviteRaw = authInvite;
+    ctx.sendSip(authInvite);
     return;
   }
 
@@ -469,17 +573,218 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
         toUri: ctx.targetUri,
         ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
         callId: ctx.sipCallId,
-        cseq: ctx.cseq,
+        cseq: ctx.inviteCseq,
       }),
     );
     return;
   }
 
   if (msg.statusCode >= 400) {
+    ctx.sendSip(
+      buildSipRequest({
+        method: "ACK",
+        uri: ctx.targetUri,
+        localIp: ctx.localIp,
+        localSipPort: ctx.localSipPort,
+        branch: ctx.inviteBranch,
+        fromUri: ctx.fromUri,
+        fromTag: ctx.fromTag,
+        toUri: ctx.targetUri,
+        ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
+        callId: ctx.sipCallId,
+        cseq: ctx.inviteCseq,
+      }),
+    );
     ctx.log(`[bluebox] SIP rejected: ${msg.startLine}`);
+    ctx.failureMessage = `SIP rejected: ${msg.startLine}`;
     ctx.ended = true;
     ctx.onDone();
   }
+}
+
+function startSipTimerFiber(params: {
+  readonly dialog: SipDialogContext;
+  readonly answerTimeoutMs: number;
+  readonly maxDurationMs: number;
+  readonly sendSip: (raw: string) => void;
+  readonly sendTerminate: () => void;
+  readonly resolveDone: () => void;
+  readonly log: (msg: string) => void;
+}) {
+  return Effect.runFork(
+    Effect.gen(function* () {
+      const startedAt = Date.now();
+      let nextRetryDelay = 500;
+      while (!params.dialog.answered && !params.dialog.ended) {
+        const remaining = params.answerTimeoutMs - (Date.now() - startedAt);
+        if (remaining <= 0) {
+          params.dialog.failureMessage = `SIP call timed out waiting for answer after ${String(params.answerTimeoutMs)}ms`;
+          params.sendTerminate();
+          params.resolveDone();
+          return;
+        }
+        yield* Effect.sleep(Duration.millis(Math.min(nextRetryDelay, remaining)));
+        if (!params.dialog.answered && !params.dialog.ended && Date.now() - startedAt < params.answerTimeoutMs) {
+          params.sendSip(params.dialog.lastInviteRaw);
+          nextRetryDelay = Math.min(4000, nextRetryDelay * 2);
+        }
+      }
+      const remainingCall = params.maxDurationMs - (Date.now() - startedAt);
+      if (!params.dialog.ended && remainingCall > 0) {
+        yield* Effect.sleep(Duration.millis(remainingCall));
+      }
+      if (!params.dialog.ended) {
+        params.log("[bluebox] SIP call reached max duration; sending BYE.");
+        params.sendTerminate();
+        params.resolveDone();
+      }
+    }),
+  );
+}
+
+function attachSipRtpPipeline(params: {
+  readonly options: SipCallOptions;
+  readonly dialog: SipDialogContext;
+  readonly rtpSock: dgram.Socket;
+  readonly sipCallId: string;
+  readonly voiceId: string;
+  readonly objective: string;
+  readonly getRemoteMedia: () => { readonly host: string; readonly port: number } | undefined;
+  readonly onTurnIncrement: () => void;
+  readonly sendTerminate: () => void;
+  readonly resolveDone: () => void;
+  readonly log: (msg: string) => void;
+}): void {
+  const ssrc = crypto.randomBytes(4).readUInt32BE(0);
+  let rtpSeq = crypto.randomInt(0, 65535);
+  let rtpTs = crypto.randomInt(0, 0x7fffffff);
+  let cachedBrain: DiscoveredBrain | undefined;
+  const history: ChatTurnMessage[] = [];
+  let speaking = false;
+  let busy = false;
+  let voiced = false;
+  let silentMs = 0;
+  let speechSamples = 0;
+  let chunks: Int16Array[] = [];
+
+  const streamUlawOut = async (ulaw: Uint8Array) => {
+    const remoteMedia = params.getRemoteMedia();
+    if (!remoteMedia || params.dialog.ended) return;
+    speaking = true;
+    try {
+      for (let off = 0; off < ulaw.length && !params.dialog.ended; off += 160) {
+        const frame = ulaw.subarray(off, Math.min(off + 160, ulaw.length));
+        const pkt = encodeRtpPacket(frame, rtpSeq, rtpTs, ssrc, 0, off === 0);
+        rtpSeq = (rtpSeq + 1) & 0xffff;
+        rtpTs = (rtpTs + frame.length) >>> 0;
+        params.rtpSock.send(pkt, remoteMedia.port, remoteMedia.host, () => undefined);
+        await Effect.runPromise(Effect.sleep(Duration.millis(20)));
+      }
+    } finally {
+      speaking = false;
+    }
+  };
+
+  const handleUtterance = async (pcm8k: Int16Array) => {
+    if (busy || params.dialog.ended || pcm8k.length < 1600) return;
+    busy = true;
+    try {
+      const wav = encodeWavPcm16(resamplePcm16(pcm8k, 8000, 16000), 16000);
+      const stt = await Effect.runPromise(
+        params.options.voiceClient.transcribe({ audio: wav, sampleRate: 16000, language: "en" }),
+      );
+      const heard = stt.text.trim();
+      if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
+      params.onTurnIncrement();
+      params.log(`[CALLER] ${heard}`);
+      await Effect.runPromise(
+        params.options.store.recordCallTurn({ callId: params.sipCallId, speaker: "TurnCaller", text: heard }),
+      ).catch(() => undefined);
+
+      if (cachedBrain === undefined) {
+        cachedBrain = (
+          await discoverLiveBrain({
+            ...(params.options.llmUrl ? { explicitUrl: params.options.llmUrl } : {}),
+            ...(params.options.llmModel ? { explicitModel: params.options.llmModel } : {}),
+          })
+        ).selected;
+      }
+      const { spoken, endCall } = await resolveCarrierReply({
+        store: params.options.store,
+        ...(params.options.relayHub ? { relayHub: params.options.relayHub } : {}),
+        callId: params.sipCallId,
+        heard,
+        objective: params.objective,
+        history,
+        brain: cachedBrain,
+      });
+      if (!spoken || params.dialog.ended) return;
+      params.onTurnIncrement();
+      params.log(`[AI] ${spoken}`);
+      await Effect.runPromise(
+        params.options.store.recordCallTurn({ callId: params.sipCallId, speaker: "TurnAgent", text: spoken }),
+      ).catch(() => undefined);
+
+      const tts = await Effect.runPromise(
+        params.options.voiceClient.synthesize({
+          text: spoken,
+          voiceId: params.voiceId,
+          modelId: "paradee-8m",
+          sampleRate: 24000,
+          container: "wav",
+          encoding: "pcm_s16le",
+        }),
+      );
+      const decoded = decodeWavToPcm16(tts.audio);
+      await streamUlawOut(encodePcm16ToUlaw(resamplePcm16(decoded.pcm, decoded.sampleRate, 8000)));
+      if (endCall) {
+        params.sendTerminate();
+        params.resolveDone();
+      }
+    } catch (error: unknown) {
+      params.log(`[bluebox] SIP utterance error: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      busy = false;
+    }
+  };
+
+  const flushChunks = () => {
+    if (chunks.length === 0) return;
+    const captured = concatInt16(chunks);
+    chunks = [];
+    speechSamples = 0;
+    voiced = false;
+    silentMs = 0;
+    void handleUtterance(captured);
+  };
+
+  params.rtpSock.on("message", (buf, rinfo) => {
+    const remoteMedia = params.getRemoteMedia();
+    if (params.dialog.ended || speaking || !remoteMedia) return;
+    if (rinfo.address !== remoteMedia.host) return;
+    const pkt = decodeRtpPacket(buf);
+    if (!pkt || pkt.payloadType !== 0) return;
+    const pcm = decodeUlawToPcm16(pkt.payload);
+    if (pcm.length === 0) return;
+    const rms = pcm16Rms(pcm);
+    const ms = (pcm.length / 8000) * 1000;
+    if (rms >= 0.015) {
+      voiced = true;
+      silentMs = 0;
+      chunks.push(pcm);
+      speechSamples += pcm.length;
+      if (speechSamples >= MAX_RTP_SPEECH_SAMPLES_8K) {
+        flushChunks();
+      }
+    } else if (voiced) {
+      chunks.push(pcm);
+      speechSamples += pcm.length;
+      silentMs += ms;
+      if (silentMs >= 550 || speechSamples >= MAX_RTP_SPEECH_SAMPLES_8K) {
+        flushChunks();
+      }
+    }
+  });
 }
 
 export async function dialSipCall(
@@ -489,11 +794,22 @@ export async function dialSipCall(
   if (!normalized) {
     return { ok: false, message: `Invalid E.164 destination: ${options.toNumber}` };
   }
-  const policy = await Effect.runPromise(options.store.policyMachine.get());
-  const allowed = CoreSpec.liveDialAllowedByPolicy(
-    policy.posture,
-    policy.killSwitch,
-    policy.allowlist,
+  let sipHost: string;
+  let sipPort: number;
+  let sipUser: string;
+  try {
+    sipHost = assertSafeSipHost(options.sipHost);
+    sipPort = assertValidPort(options.sipPort ?? 5060, "sipPort");
+    sipUser = assertNoCrlf(options.sipUser.trim(), "sipUser");
+    if (sipUser === "") {
+      return { ok: false, message: "SIP username must be non-empty." };
+    }
+  } catch (error: unknown) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+
+  const { allowed, policy } = await evaluateLiveDialPolicy(
+    options.store,
     normalized,
     options.humanConfirmed,
     "Carrier",
@@ -502,39 +818,87 @@ export async function dialSipCall(
     return { ok: false, message: `SIP dial to ${normalized} denied by Bluebox policy (${policy.posture}).` };
   }
 
-  const sipPort = options.sipPort ?? 5060;
-  const localIp = detectLocalIpv4();
+  let resolvedSipIp: string;
+  try {
+    resolvedSipIp = net.isIPv4(sipHost)
+      ? sipHost
+      : (await dns.lookup(sipHost, { family: 4 })).address;
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      message: `Unable to resolve SIP host "${sipHost}": ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  const localIp = resolvedSipIp === "127.0.0.1" ? "127.0.0.1" : detectLocalIpv4();
   const sipSock = dgram.createSocket("udp4");
   const rtpSock = dgram.createSocket("udp4");
   const sipCallId = `bluebox-${crypto.randomBytes(6).toString("hex")}@${localIp}`;
   const fromTag = crypto.randomBytes(5).toString("hex");
-  const targetUri = `sip:${normalized}@${options.sipHost}`;
-  const fromUri = `sip:${options.fromNumber.replace(/[^+0-9a-zA-Z_-]/g, "") || options.sipUser}@${options.sipHost}`;
+  const targetUri = `sip:${normalized}@${sipHost}`;
+  const cleanFrom = options.fromNumber.replace(/[^+0-9a-zA-Z_-]/g, "");
+  const cleanUser = sipUser.replace(/[^+0-9a-zA-Z_.-]/g, "") || "bluebox";
+  const fromUri = `sip:${cleanFrom || cleanUser}@${sipHost}`;
   const voiceId = options.voiceId || DEFAULT_VOICE_ID;
   const objective = options.objective ?? "Hold a natural, helpful phone conversation via Bluebox.";
-  const ssrc = crypto.randomBytes(4).readUInt32BE(0);
-  let rtpSeq = crypto.randomInt(0, 65535);
-  let rtpTs = crypto.randomInt(0, 0x7fffffff);
+  const answerTimeoutMs = Math.max(50, options.answerTimeoutMs ?? DEFAULT_SIP_ANSWER_TIMEOUT_MS);
+  const maxDurationMs = Math.max(answerTimeoutMs, options.maxDurationMs ?? DEFAULT_SIP_MAX_DURATION_MS);
   let remoteMedia: { readonly host: string; readonly port: number } | undefined;
   let turnCount = 0;
-  const history: ChatTurnMessage[] = [];
   const log = (msg: string) => options.onEvent?.(msg);
 
   try {
     const [localSipPort, localRtpPort] = await Promise.all([bindUdpSocket(sipSock), bindUdpSocket(rtpSock)]);
     const sdpOffer = buildSdpOffer(localIp, localRtpPort);
-    const sendSip = (raw: string) => {
-      sipSock.send(Buffer.from(raw, "utf8"), sipPort, options.sipHost);
-    };
 
+    let settled = false;
     let resolveDone!: () => void;
     const donePromise = new Promise<void>((r) => {
-      resolveDone = r;
+      resolveDone = () => {
+        if (settled) return;
+        settled = true;
+        r();
+      };
     });
 
+    const initialBranch = `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`;
+    const initialInvite = buildSipRequest({
+      method: "INVITE",
+      uri: targetUri,
+      localIp,
+      localSipPort,
+      branch: initialBranch,
+      fromUri,
+      fromTag,
+      toUri: targetUri,
+      callId: sipCallId,
+      cseq: 1,
+      body: sdpOffer,
+    });
+
+    const pendingSipSends = new Set<Promise<void>>();
+    const sendSip = (raw: string) => {
+      const sendTask = new Promise<void>((resolve) => {
+        try {
+          sipSock.send(Buffer.from(raw, "utf8"), sipPort, resolvedSipIp, (err) => {
+            if (err) {
+              log(`[bluebox] SIP send error: ${err.message}`);
+            }
+            resolve();
+          });
+        } catch {
+          resolve();
+        }
+      });
+      pendingSipSends.add(sendTask);
+      void sendTask.finally(() => {
+        pendingSipSends.delete(sendTask);
+      });
+    };
+
     const dialog: SipDialogContext = {
-      sipHost: options.sipHost,
-      sipUser: options.sipUser,
+      sipHost,
+      sipUser,
       sipPassword: options.sipPassword,
       targetUri,
       fromUri,
@@ -550,163 +914,143 @@ export async function dialSipCall(
         remoteMedia = media;
       },
       cseq: 1,
+      inviteCseq: 1,
+      inviteBranch: initialBranch,
+      lastInviteRaw: initialInvite,
       answered: false,
       ended: false,
       authTried: false,
     };
 
-    const sendBye = () => {
+    sipSock.on("error", (err) => {
+      log(`[bluebox] SIP socket error: ${err.message}`);
+      dialog.failureMessage ??= `SIP socket error: ${err.message}`;
+      dialog.ended = true;
+      resolveDone();
+    });
+
+    rtpSock.on("error", (err) => {
+      log(`[bluebox] RTP socket error: ${err.message}`);
+    });
+
+    await ensureLiveCallRecord(options.store, {
+      callId: sipCallId,
+      destination: normalized,
+      voiceId,
+      mode: "Carrier",
+      objective,
+      transport: "carrier-sip",
+      status: "CallLive",
+    });
+
+    const sendTerminate = () => {
       if (dialog.ended) return;
       dialog.ended = true;
-      dialog.cseq += 1;
-      sendSip(
-        buildSipRequest({
-          method: dialog.answered ? "BYE" : "CANCEL",
-          uri: targetUri,
-          localIp,
-          localSipPort,
-          branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
-          fromUri,
-          fromTag,
-          toUri: targetUri,
-          ...(dialog.toTag ? { toTag: dialog.toTag } : {}),
-          callId: sipCallId,
-          cseq: dialog.cseq,
-        }),
-      );
+      if (dialog.answered) {
+        dialog.cseq += 1;
+        sendSip(
+          buildSipRequest({
+            method: "BYE",
+            uri: targetUri,
+            localIp,
+            localSipPort,
+            branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
+            fromUri,
+            fromTag,
+            toUri: targetUri,
+            ...(dialog.toTag ? { toTag: dialog.toTag } : {}),
+            callId: sipCallId,
+            cseq: dialog.cseq,
+          }),
+        );
+      } else {
+        sendSip(
+          buildSipRequest({
+            method: "CANCEL",
+            uri: targetUri,
+            localIp,
+            localSipPort,
+            branch: dialog.inviteBranch,
+            fromUri,
+            fromTag,
+            toUri: targetUri,
+            callId: sipCallId,
+            cseq: dialog.inviteCseq,
+          }),
+        );
+      }
     };
 
     const onSignal = () => {
-      sendBye();
+      sendTerminate();
       resolveDone();
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
 
-    let speaking = false;
-    let busy = false;
-    let voiced = false;
-    let silentMs = 0;
-    let chunks: Int16Array[] = [];
-
-    const streamUlawOut = async (ulaw: Uint8Array) => {
-      if (!remoteMedia || dialog.ended) return;
-      speaking = true;
-      try {
-        for (let off = 0; off < ulaw.length && !dialog.ended; off += 160) {
-          const frame = ulaw.subarray(off, Math.min(off + 160, ulaw.length));
-          const pkt = encodeRtpPacket(frame, rtpSeq, rtpTs, ssrc, 0, off === 0);
-          rtpSeq = (rtpSeq + 1) & 0xffff;
-          rtpTs = (rtpTs + frame.length) >>> 0;
-          rtpSock.send(pkt, remoteMedia.port, remoteMedia.host);
-          await Effect.runPromise(Effect.sleep(Duration.millis(20)));
-        }
-      } finally {
-        speaking = false;
-      }
-    };
-
-    const handleUtterance = async (pcm8k: Int16Array) => {
-      if (busy || dialog.ended || pcm8k.length < 1600) return;
-      busy = true;
-      try {
-        const wav = encodeWavPcm16(resamplePcm16(pcm8k, 8000, 16000), 16000);
-        const stt = await Effect.runPromise(options.voiceClient.transcribe({ audio: wav, sampleRate: 16000, language: "en" }));
-        const heard = stt.text.trim();
-        if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
+    attachSipRtpPipeline({
+      options,
+      dialog,
+      rtpSock,
+      sipCallId,
+      voiceId,
+      objective,
+      getRemoteMedia: () => remoteMedia,
+      onTurnIncrement: () => {
         turnCount += 1;
-        log(`[CALLER] ${heard}`);
-        await Effect.runPromise(options.store.recordCallTurn({ callId: sipCallId, speaker: "TurnCaller", text: heard })).catch(() => undefined);
-
-        const { spoken, endCall } = await resolveCarrierReply({
-          store: options.store,
-          ...(options.relayHub ? { relayHub: options.relayHub } : {}),
-          callId: sipCallId,
-          heard,
-          objective,
-          history,
-          ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
-          ...(options.llmModel ? { llmModel: options.llmModel } : {}),
-        });
-        if (!spoken || dialog.ended) return;
-        turnCount += 1;
-        log(`[AI] ${spoken}`);
-        await Effect.runPromise(options.store.recordCallTurn({ callId: sipCallId, speaker: "TurnAgent", text: spoken })).catch(() => undefined);
-
-        const tts = await Effect.runPromise(
-          options.voiceClient.synthesize({
-            text: spoken,
-            voiceId,
-            modelId: "paradee-8m",
-            sampleRate: 24000,
-            container: "wav",
-            encoding: "pcm_s16le",
-          }),
-        );
-        const decoded = decodeWavToPcm16(tts.audio);
-        await streamUlawOut(encodePcm16ToUlaw(resamplePcm16(decoded.pcm, decoded.sampleRate, 8000)));
-        if (endCall) {
-          sendBye();
-          resolveDone();
-        }
-      } finally {
-        busy = false;
-      }
-    };
-
-    rtpSock.on("message", (buf) => {
-      if (dialog.ended || speaking) return;
-      const pkt = decodeRtpPacket(buf);
-      if (!pkt || pkt.payloadType !== 0) return;
-      const pcm = decodeUlawToPcm16(pkt.payload);
-      const rms = pcmRms(pcm);
-      const ms = (pcm.length / 8000) * 1000;
-      if (rms >= 0.015) {
-        voiced = true;
-        silentMs = 0;
-        chunks.push(pcm);
-      } else if (voiced) {
-        chunks.push(pcm);
-        silentMs += ms;
-        if (silentMs >= 550) {
-          const captured = joinInt16(chunks);
-          chunks = [];
-          voiced = false;
-          silentMs = 0;
-          void handleUtterance(captured);
-        }
-      }
+      },
+      sendTerminate,
+      resolveDone,
+      log,
     });
 
-    sipSock.on("message", (buf) => handleSipDatagram(dialog, buf.toString("utf8")));
+    sipSock.on("message", (buf, rinfo) => {
+      if (rinfo.address !== resolvedSipIp) return;
+      handleSipDatagram(dialog, buf.toString("utf8"));
+    });
 
-    log(`[bluebox] Dialing SIP ${normalized} via ${options.sipHost}:${String(sipPort)}...`);
-    sendSip(
-      buildSipRequest({
-        method: "INVITE",
-        uri: targetUri,
-        localIp,
-        localSipPort,
-        branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
-        fromUri,
-        fromTag,
-        toUri: targetUri,
-        callId: sipCallId,
-        cseq: dialog.cseq,
-        body: sdpOffer,
-      }),
-    );
+    log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
+    sendSip(initialInvite);
+
+    const timerFiber = startSipTimerFiber({
+      dialog,
+      answerTimeoutMs,
+      maxDurationMs,
+      sendSip,
+      sendTerminate,
+      resolveDone,
+      log,
+    });
 
     try {
       await donePromise;
     } finally {
+      await Effect.runPromise(Fiber.interrupt(timerFiber).pipe(Effect.catch(() => Effect.void)));
+      if (pendingSipSends.size > 0) {
+        await Promise.allSettled([...pendingSipSends]);
+      }
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);
+      await ensureLiveCallRecord(options.store, {
+        callId: sipCallId,
+        destination: normalized,
+        voiceId,
+        mode: "Carrier",
+        objective,
+        transport: "carrier-sip",
+        status: dialog.failureMessage ? "CallFailed" : "CallCompleted",
+        turnCount,
+        outcome: dialog.failureMessage ?? "completed",
+        ended: true,
+      });
     }
 
+    if (dialog.failureMessage) {
+      return { ok: false, message: dialog.failureMessage };
+    }
     return { ok: true, callId: sipCallId, turns: turnCount };
   } finally {
-    sipSock.close();
-    rtpSock.close();
+    safeCloseUdp(sipSock);
+    safeCloseUdp(rtpSock);
   }
 }

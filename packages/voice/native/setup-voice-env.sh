@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+REBUILD_HELPER=0
+for arg in "$@"; do
+  case "$arg" in
+    --rebuild-helper)
+      REBUILD_HELPER=1
+      ;;
+    *)
+      printf 'Unknown argument: %s\nUsage: %s [--rebuild-helper]\n' "$arg" "$0" >&2
+      exit 2
+      ;;
+  esac
+done
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_DIR="${BLUEBOX_DATA_DIR:-$HOME/.bluebox}"
 VENV_DIR="${BLUEBOX_VENV_DIR:-$DATA_DIR/venv}"
@@ -37,7 +50,7 @@ uv pip install --python "$PYTHON_BIN" \
 
 printf '[bluebox] Installing Paradee-8M-v1.3 (ONNX int8 TTS + word timestamps + misaki en_core_web_sm)...\n'
 uv pip install --python "$PYTHON_BIN" \
-  "git+https://github.com/sahilmahendrakar/paradee.git" \
+  "git+https://github.com/sahilmahendrakar/paradee.git@2de547e45da92840a636c499eb0782e988be1e47" \
   "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
 OS_NAME="$(uname -s)"
@@ -60,8 +73,9 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
 
     HELPER_APP="$DATA_DIR/BlueboxHelper.app"
-    mkdir -p "$HELPER_APP/Contents/MacOS"
-    cat >"$HELPER_APP/Contents/Info.plist" <<'PLIST'
+    if [[ "$REBUILD_HELPER" == "1" || ! -x "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" ]]; then
+      mkdir -p "$HELPER_APP/Contents/MacOS"
+      cat >"$HELPER_APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -87,13 +101,19 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
 </dict>
 </plist>
 PLIST
-    swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
-    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route" "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
-    if command -v codesign >/dev/null 2>&1; then
-      codesign --force --sign - "$HELPER_APP" >/dev/null 2>&1 || true
+      swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
+      chmod 700 "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
+      if command -v codesign >/dev/null 2>&1; then
+        if ! codesign --force --sign - "$HELPER_APP" >/dev/null 2>&1; then
+          printf '[bluebox] Warning: ad-hoc codesign failed for %s.\n' "$HELPER_APP" >&2
+        fi
+      fi
+      rm -f "$BIN_DIR/bluebox-phone-ui"
+      ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
+    else
+      printf '[bluebox] Preserving existing %s (keeps macOS Accessibility TCC grant; pass --rebuild-helper to rebuild).\n' "$HELPER_APP"
     fi
-    rm -f "$BIN_DIR/bluebox-phone-ui"
-    ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
+    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route"
   else
     printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
   fi

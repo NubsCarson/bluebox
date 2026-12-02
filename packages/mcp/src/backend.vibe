@@ -68,6 +68,11 @@ export interface CallMetaRecord {
   readonly updatedAt: string
 }
 
+export interface CallSummaryRecord {
+  readonly objective: string
+  readonly transcriptCount: number
+}
+
 export interface PendingRelayTurn {
   readonly turnId: string
   readonly callId: string
@@ -124,6 +129,7 @@ export service BlueboxMcpBackend {
   saveCallMetadata(meta: CallMetaRecord): void!!
   getCallMetadata(callId: string): (CallMetaRecord | undefined)!!
   listCallMetadata(): Readonly<Record<string, CallMetaRecord>>!!
+  listCallSummaries?(): Readonly<Record<string, CallSummaryRecord>>!!
   runRehearsal(input: {
     readonly callId: string
     readonly destination: string
@@ -132,6 +138,10 @@ export service BlueboxMcpBackend {
     readonly callerTurns: readonly string[]
     readonly maxTurns: number
   }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string }!McpToolError
+  armPreparedCall?(input: {
+    readonly call: Call.CallSession
+    readonly objective: string
+  }): { readonly armed: boolean; readonly detail?: string }!McpToolError
   dialPreparedCall(input: {
     readonly call: Call.CallSession
     readonly objective: string
@@ -229,6 +239,13 @@ export effect function makeInMemoryBlueboxBackend(
     effect listCallMetadata() {
       return Object.fromEntries(metadata.entries())
     },
+    effect listCallSummaries() {
+      const out: Record<string, CallSummaryRecord> = {}
+      for (const [callId, rec] of metadata.entries()) {
+        out[callId] = { objective: rec.objective, transcriptCount: rec.turns.length }
+      }
+      return out
+    },
     effect runRehearsal(input) {
       const now = new Date().toISOString()
       const turns: CallTranscriptTurn[] = [
@@ -302,7 +319,7 @@ export effect function makeInMemoryBlueboxBackend(
         return tryPromise(() => provider(input.query, input.limit)) catch effect (err) => {
           throw new McpToolError({
             code: "BACKEND_ERROR",
-            message: `Contacts search failed: ${toErrorMessage(err)}`,
+            message: `Contacts search failed: ${scrubSecrets(toErrorMessage(err)).text}`,
           })
         }
       }
@@ -425,7 +442,10 @@ effect function handleVoiceSpeak(ctx: McpCallContext, input: Record<string, unkn
     })
   }
   voice.send({ type: "startSynthesis", jobId, voiceId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: `Voice machine rejected startSynthesis: ${toErrorMessage(err)}` })
+    throw new McpToolError({
+      code: "STATE_REJECTED",
+      message: `Voice machine rejected startSynthesis: ${scrubSecrets(toErrorMessage(err)).text}`,
+    })
   }
 
   const synth = backend.synthesize({
@@ -542,7 +562,7 @@ effect function handleVoiceClone(ctx: McpCallContext, input: Record<string, unkn
       access,
       speakerConsent,
     }) catch effect (err) => {
-      throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+      throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
     }
   }
   const updated = try voice.get()
@@ -589,7 +609,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
       call: existing,
       telUri: `tel:${existing.destination}`,
       policyPosture: policyState.posture,
-      requiresHumanApproval: mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+      requiresHumanApproval: existing.mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
     }
   }
   if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, recordRequested)) {
@@ -604,7 +624,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
     mode,
     recordRequested,
   }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   const now = new Date().toISOString()
   try backend.saveCallMetadata({
@@ -646,7 +666,9 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
   }
   const voiceId = typeof input.voiceId === "string" ? input.voiceId : DEFAULT_VOICE_ID
   const callerTurns = Array.isArray(input.callerTurns)
-    ? input.callerTurns.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    ? input.callerTurns
+        .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => scrubSecrets(t).text)
     : []
   const maxTurns = typeof input.maxTurns === "number" ? input.maxTurns : 4
   const suffix = (try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)
@@ -666,16 +688,16 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
     mode: "Rehearsal",
     recordRequested: false,
   }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   callMachine.send({ type: "armCall", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   callMachine.send({ type: "markArmed", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   callMachine.send({ type: "startLive", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
 
   const rehearsal = backend.runRehearsal({
@@ -694,7 +716,7 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
     callMachine.send({ type: "appendTurn", callId, speaker: turn.speaker }) catch () => current
   }
   const doneState = callMachine.send({ type: "completeCall", callId, hangupConfirmed: false }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   const now = new Date().toISOString()
   try backend.saveCallMetadata({
@@ -731,13 +753,17 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
   }
 
   if (session.mode !== "Rehearsal") {
-    const policyBefore = try policyMachine.get()
+    let policyBefore = try policyMachine.get()
+    const nextClock = Math.max(policyBefore.clock, Math.floor(Date.now() / 1000))
+    if (Policy.canAdvanceClock(policyBefore, nextClock)) {
+      policyBefore = policyMachine.send({ type: "advanceClock", nextClock }) catch () => policyBefore
+    }
     const policyAfter = policyMachine.send({
       type: "evaluateDial",
       destination: session.destination,
       humanConfirmed: ctx.humanConfirmed,
     }) catch effect (err) => {
-      throw new McpToolError({ code: "POLICY_DENIED", message: toErrorMessage(err) })
+      throw new McpToolError({ code: "POLICY_DENIED", message: scrubSecrets(toErrorMessage(err)).text })
     }
     const latestAudit = policyAfter.auditLog[policyAfter.auditLog.length - 1]
     if (!latestAudit || !latestAudit.permitted) {
@@ -778,14 +804,32 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
     })
   }
 
-  callMachine.send({ type: "armCall", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+  const armingState = callMachine.send({ type: "armCall", callId }) catch effect (err) => {
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
+  }
+  const armingSession = Call.findCall(armingState.calls, callId)
+  const meta = try backend.getCallMetadata(callId)
+  if (backend.armPreparedCall) {
+    backend.armPreparedCall({
+      call: armingSession,
+      objective: meta?.objective ?? "",
+    }) catch effect (err) => {
+      callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => armingState
+      const failedNow = new Date().toISOString()
+      try backend.saveCallMetadata({
+        callId,
+        objective: meta?.objective ?? "",
+        turns: meta?.turns ?? [],
+        createdAt: meta?.createdAt ?? failedNow,
+        updatedAt: failedNow,
+      })
+      throw err
+    }
   }
   const armedState = callMachine.send({ type: "markArmed", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   const armedSession = Call.findCall(armedState.calls, callId)
-  const meta = try backend.getCallMetadata(callId)
   const dialed = backend.dialPreparedCall({
     call: armedSession,
     objective: meta?.objective ?? "",
@@ -802,7 +846,7 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
     throw err
   }
   const liveState = callMachine.send({ type: "startLive", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   const liveSession = Call.findCall(liveState.calls, callId)
   const liveNow = new Date().toISOString()
@@ -844,6 +888,19 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
       audioLeaseOwner: callState.audioLeaseOwner,
       policyPosture: policyState.posture,
       killSwitch: policyState.killSwitch,
+    }
+  }
+  if (backend.listCallSummaries) {
+    const summaries = try backend.listCallSummaries()
+    return {
+      audioLeaseOwner: callState.audioLeaseOwner,
+      policyPosture: policyState.posture,
+      killSwitch: policyState.killSwitch,
+      calls: callState.calls.map((c) => ({
+        ...c,
+        objective: summaries[c.callId]?.objective ?? "",
+        transcriptCount: summaries[c.callId]?.transcriptCount ?? c.turnCount,
+      })),
     }
   }
   const allMeta = try backend.listCallMetadata()
@@ -904,7 +961,7 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
       ? { type: "killCall", callId, hangupConfirmed: finalConfirmed }
       : { type: "endCall", callId, hangupConfirmed: finalConfirmed },
   ) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: toErrorMessage(err) })
+    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
   const meta = try backend.getCallMetadata(callId)
   const endedNow = new Date().toISOString()

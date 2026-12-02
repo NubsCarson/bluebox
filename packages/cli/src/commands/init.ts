@@ -1,6 +1,3 @@
-import { BLUEBOX_VERSION, Policy } from "@bluebox/core";
-import { Effect } from "effect";
-import { resolveDataDir, withBlueboxStore } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 
 export const initCommand = defineCommand({
@@ -12,7 +9,6 @@ export const initCommand = defineCommand({
     posture: { kind: "string", description: "Initial safety posture: LocalSafe | Supervised | LiveAutonomous" },
   },
   run: async ({ flags }, ctx) => {
-    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const postureRaw = flags.posture;
     if (
       postureRaw !== undefined &&
@@ -26,6 +22,14 @@ export const initCommand = defineCommand({
         message: `Invalid posture "${postureRaw}". Expected LocalSafe, Supervised, or LiveAutonomous.`,
       };
     }
+
+    const [{ BLUEBOX_VERSION, Policy }, { Effect }, { resolveDataDir, withBlueboxStore }] = await Promise.all([
+      import("@bluebox/core"),
+      import("effect"),
+      import("../context.ts"),
+    ]);
+
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
       let policy = await Effect.runPromise(store.policyMachine.get());

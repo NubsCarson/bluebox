@@ -119,15 +119,10 @@ body {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  [role="menubar"]:has(> [popover]:popover-open) > [popover] {
-    transition: none;
-  }
-}
-
 [data-sys="menu-item"]:hover,
 [data-sys="menu-item"]:focus-visible,
 [role="menubar"] > [role="menuitem"]:hover,
+[role="menubar"] > [role="menuitem"]:focus-visible,
 [role="menubar"] > [role="menuitem"][aria-expanded="true"] {
   background-color: var(--foreground);
   color: var(--card);
@@ -151,19 +146,19 @@ body {
 
 [data-sys="photo-key"]:hover {
   border-color: var(--card);
-  background-color: oklch(44% 0.21 258deg / 20%);
+  background-color: color-mix(in oklch, var(--info) 20%, transparent);
 }
 
 [data-sys="photo-key"]:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 1px;
-  background-color: oklch(44% 0.21 258deg / 25%);
+  background-color: color-mix(in oklch, var(--info) 25%, transparent);
 }
 
 [data-sys="photo-key"][data-active="true"],
 [data-sys="photo-key"]:active {
   border-color: var(--card);
-  background-color: oklch(44% 0.21 258deg / 45%);
+  background-color: color-mix(in oklch, var(--info) 45%, transparent);
 }
 
 [data-sys="desktop-icon"]:hover [data-sys="desktop-label"],
@@ -190,7 +185,7 @@ dialog[data-sys="about-dialog"]::backdrop,
 dialog[data-sys="setup-dialog"]::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: oklch(0% 0 0deg / 35%);
+  background-color: color-mix(in oklch, var(--foreground) 35%, transparent);
 }
 
 @keyframes bbx-guide-arrow {
@@ -243,7 +238,6 @@ dialog[data-sys="setup-dialog"]::backdrop {
   animation-play-state: paused;
 }
 
-/* Keep native inputs in /console crisp & readable */
 input,
 select,
 textarea {

@@ -1,16 +1,29 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BLUEBOX_VERSION } from "@bluebox/core";
-import { inspectVoiceEnvironment } from "@bluebox/voice";
-import { describeElizaBridge } from "@elizaos/plugin-bluebox";
-import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 
-function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly detail: string } {
+function commandOutputAsync(command: string, args: readonly string[]): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      [...args],
+      { encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024 },
+      (err, stdout) => {
+        if (err) {
+          resolve(undefined);
+          return;
+        }
+        resolve(stdout.trim());
+      },
+    );
+  });
+}
+
+async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
     return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
   }
@@ -18,7 +31,7 @@ function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly d
   if (!fs.existsSync(binPath)) {
     return { ok: false, detail: `Not compiled (${binPath}) — run packages/voice/native/setup-voice-env.sh` };
   }
-  const parsed = runBlueboxHelper(dataDir, ["doctor"]);
+  const parsed = await runBlueboxHelper(dataDir, ["doctor"]);
   if (!parsed) {
     return { ok: false, detail: `Binary present at ${binPath}, failed to run doctor` };
   }
@@ -33,31 +46,37 @@ function checkPhoneUiHelper(dataDir: string): { readonly ok: boolean; readonly d
   };
 }
 
-function commandOutput(command: string, args: readonly string[]): string | undefined {
-  try {
-    return execFileSync(command, [...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5000,
-    }).trim();
-  } catch {
-    return undefined;
-  }
-}
-
-function checkPythonModule(pythonBin: string, modName: string): boolean {
+async function checkPythonModules(
+  pythonBin: string,
+  moduleNames: readonly string[],
+): Promise<Readonly<Record<string, boolean>>> {
+  const empty: Record<string, boolean> = {};
+  for (const name of moduleNames) empty[name] = false;
   if (!fs.existsSync(pythonBin)) {
-    return false;
+    return empty;
   }
-  return commandOutput(pythonBin, ["-c", `import ${modName}; print("ok")`]) === "ok";
+  const probeScript =
+    "import importlib.util, json, sys; print(json.dumps({m: importlib.util.find_spec(m) is not None for m in sys.argv[1:]}))";
+  const out = await commandOutputAsync(pythonBin, ["-c", probeScript, ...moduleNames]);
+  if (!out) return empty;
+  try {
+    const parsed = JSON.parse(out) as Record<string, unknown>;
+    const result: Record<string, boolean> = {};
+    for (const name of moduleNames) {
+      result[name] = parsed[name] === true;
+    }
+    return result;
+  } catch {
+    return empty;
+  }
 }
 
-function checkBlackHole(routeBin: string): { readonly ok: boolean; readonly detail: string } {
+async function checkBlackHole(routeBin: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
     return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
   }
   if (fs.existsSync(routeBin)) {
-    const out = commandOutput(routeBin, ["--list"]);
+    const out = await commandOutputAsync(routeBin, ["--list"]);
     if (out) {
       const hasBh = /blackhole/i.test(out);
       return {
@@ -66,7 +85,7 @@ function checkBlackHole(routeBin: string): { readonly ok: boolean; readonly deta
       };
     }
   }
-  const sysOut = commandOutput("system_profiler", ["SPAudioDataType"]);
+  const sysOut = await commandOutputAsync("system_profiler", ["SPAudioDataType"]);
   if (sysOut && /blackhole/i.test(sysOut)) {
     return { ok: true, detail: "BlackHole virtual audio detected via system_profiler" };
   }
@@ -81,6 +100,18 @@ export const doctorCommand = defineCommand({
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags }, ctx) => {
+    const [
+      { BLUEBOX_VERSION },
+      { inspectVoiceEnvironment },
+      { describeElizaBridge },
+      { resolveDataDir },
+    ] = await Promise.all([
+      import("@bluebox/core"),
+      import("@bluebox/voice"),
+      import("@elizaos/plugin-bluebox"),
+      import("../context.ts"),
+    ]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const envReport = inspectVoiceEnvironment(dataDir);
     const nodeVersion = process.versions.node;
@@ -88,12 +119,16 @@ export const doctorCommand = defineCommand({
     const venvPython = process.env.BLUEBOX_VOICE_PYTHON ?? envReport.venvPython;
     const venvExists = fs.existsSync(venvPython);
 
-    const paradeeReady = checkPythonModule(venvPython, "paradee");
-    const kokoroInstalled = checkPythonModule(venvPython, "kokoro_onnx");
-    const phononInstalled = checkPythonModule(venvPython, "fermion");
-    const blackHole = checkBlackHole(envReport.audioRouteBin);
-    const phoneUi = checkPhoneUiHelper(dataDir);
-    const brainDiscovery = await discoverLiveBrain({ timeoutMs: 400 });
+    const [pyMods, blackHole, phoneUi, brainDiscovery] = await Promise.all([
+      checkPythonModules(venvPython, ["paradee", "kokoro_onnx", "fermion"]),
+      checkBlackHole(envReport.audioRouteBin),
+      checkPhoneUiHelper(dataDir),
+      discoverLiveBrain({ timeoutMs: 400 }),
+    ]);
+
+    const paradeeReady = pyMods.paradee === true;
+    const kokoroInstalled = pyMods.kokoro_onnx === true;
+    const phononInstalled = pyMods.fermion === true;
     const fluidModelCached = fs.existsSync(
       path.join(os.homedir(), "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"),
     );

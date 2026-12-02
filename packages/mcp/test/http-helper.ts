@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -41,6 +42,41 @@ export async function httpRequest(
   });
   const text = await response.text();
   return { status: response.status, headers, text };
+}
+
+export async function httpRequestWithCustomHost(
+  port: number,
+  pathname: string,
+  hostHeader: string,
+): Promise<HttpTestResponse> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        method: "GET",
+        path: pathname,
+        headers: { host: hostHeader },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.headers)) {
+            headers[k.toLowerCase()] = Array.isArray(v) ? v.join(", ") : (v ?? "");
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            text: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 export function parseJsonObject(raw: string): Record<string, unknown> {

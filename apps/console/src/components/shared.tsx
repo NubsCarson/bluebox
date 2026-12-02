@@ -94,7 +94,7 @@ export function SystemWindow({
   return (
     <section id={id} aria-label={ariaLabel} data-sys="window" className={cn("window scroll-mt-14", className)}>
       <div className="title-bar">
-        <button type="button" aria-label={`Close ${title}`} className="close" tabIndex={-1} />
+        <span aria-hidden="true" className="close" />
         <span className="title">{title}</span>
         {collapsible ? (
           <button
@@ -374,8 +374,6 @@ function SystemMenuBar({
 
   return (
     <div
-      role="menubar"
-      aria-label="Macintosh menu bar"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           closeAll();
@@ -383,11 +381,12 @@ function SystemMenuBar({
       }}
       className="hidden items-center sm:flex"
     >
-      {MENU_IDS.map((menuId, index) => {
-        const isOpen = openMenu === menuId;
-        return (
-          <div key={menuId} className="relative flex items-center">
+      <div role="menubar" aria-label="Macintosh menu bar" className="flex items-center">
+        {MENU_IDS.map((menuId, index) => {
+          const isOpen = openMenu === menuId;
+          return (
             <button
+              key={menuId}
               ref={(el) => {
                 triggerMapRef.current[menuId] = el;
               }}
@@ -395,6 +394,7 @@ function SystemMenuBar({
               type="button"
               role="menuitem"
               aria-haspopup="menu"
+              aria-controls={`sys-menu-${menuId}`}
               aria-expanded={isOpen}
               tabIndex={activeIndex === index ? 0 : -1}
               onClick={() => {
@@ -417,35 +417,39 @@ function SystemMenuBar({
             >
               {MENU_LABELS[menuId]}
             </button>
+          );
+        })}
+      </div>
 
-            <div
-              ref={(el) => {
-                popoverMapRef.current[menuId] = el;
-              }}
-              id={`sys-menu-${menuId}`}
-              popover="auto"
-              data-sys="menu-pop"
-              data-open={isOpen ? "true" : undefined}
-              hidden={!isOpen}
-              onToggle={(event) => {
-                if (event.nativeEvent.newState !== "open" && openMenu === menuId) {
-                  setOpenMenu(null);
-                }
-              }}
-              onKeyDown={(event) => handleMenuKey(event, index, menuId)}
-              className={cn(!isOpen && "hidden")}
-            >
-              <div role="menu" aria-labelledby={`sys-menu-trigger-${menuId}`} {...FOCUSGROUP_MENU_ATTRS}>
-                <MenuItems
-                  menuId={menuId}
-                  onConsolePage={onConsolePage}
-                  onClose={closeAll}
-                  onOpenAbout={() => {
-                    closeAll();
-                    onOpenAbout();
-                  }}
-                />
-              </div>
+      {MENU_IDS.map((menuId, index) => {
+        const isOpen = openMenu === menuId;
+        return (
+          <div
+            key={menuId}
+            ref={(el) => {
+              popoverMapRef.current[menuId] = el;
+            }}
+            id={`sys-menu-${menuId}`}
+            popover="auto"
+            data-sys="menu-pop"
+            data-open={isOpen ? "true" : undefined}
+            onToggle={(event) => {
+              if (event.nativeEvent.newState !== "open" && openMenu === menuId) {
+                setOpenMenu(null);
+              }
+            }}
+            onKeyDown={(event) => handleMenuKey(event, index, menuId)}
+          >
+            <div role="menu" aria-labelledby={`sys-menu-trigger-${menuId}`} {...FOCUSGROUP_MENU_ATTRS}>
+              <MenuItems
+                menuId={menuId}
+                onConsolePage={onConsolePage}
+                onClose={closeAll}
+                onOpenAbout={() => {
+                  closeAll();
+                  onOpenAbout();
+                }}
+              />
             </div>
           </div>
         );
@@ -516,19 +520,17 @@ function DesktopIcons({
 
 function AboutDialog({
   dialogRef,
-  open,
   onClose,
 }: {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
-  readonly open: boolean;
   readonly onClose: () => void;
 }) {
   return (
     <dialog
       ref={dialogRef}
-      open={open}
       data-sys="about-dialog"
       aria-labelledby="about-bluebox-title"
+      {...({ closedby: "any" } as Record<string, string>)}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -567,27 +569,32 @@ export function AppShell({
   readonly statusSlot?: ReactNode;
   readonly children: ReactNode;
 }) {
-  const [aboutOpen, setAboutOpen] = useState(false);
   const aboutDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const openAbout = () => {
-    setAboutOpen(true);
     const dlg = aboutDialogRef.current;
-    if (dlg !== null && typeof dlg.showModal === "function" && !dlg.open) {
-      try {
-        dlg.showModal();
-      } catch {
-        return;
+    if (dlg === null) return;
+    if (typeof dlg.showModal === "function") {
+      if (!dlg.open) {
+        try {
+          dlg.showModal();
+        } catch {
+          return;
+        }
       }
+      return;
     }
+    dlg.setAttribute("open", "");
   };
 
   const closeAbout = () => {
     const dlg = aboutDialogRef.current;
-    if (dlg !== null && typeof dlg.close === "function" && dlg.open) {
+    if (dlg === null) return;
+    if (typeof dlg.close === "function" && dlg.open) {
       dlg.close();
+      return;
     }
-    setAboutOpen(false);
+    dlg.removeAttribute("open");
   };
 
   return (
@@ -631,7 +638,7 @@ export function AppShell({
         <DesktopIcons onConsolePage={onConsolePage} onOpenAbout={openAbout} />
       </div>
 
-      <AboutDialog dialogRef={aboutDialogRef} open={aboutOpen} onClose={closeAbout} />
+      <AboutDialog dialogRef={aboutDialogRef} onClose={closeAbout} />
 
       <footer className="mt-8 border-t-2 border-border bg-card px-4 py-3 text-center text-xs text-foreground">
         <a href="https://x.com/nubsvault" target="_blank" rel="noopener noreferrer">

@@ -1,16 +1,33 @@
 import { Alert, cn, focusRing } from "@repo/ui";
-import { useState } from "react";
-import { CallStagePanel } from "./components/CallStagePanel.tsx";
-import { PairingPanel } from "./components/PairingPanel.tsx";
+import { lazy, Suspense, useState } from "react";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
-import { SetupPanel } from "./components/SetupPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
-import { VoiceLabPanel } from "./components/VoiceLabPanel.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices, ConsoleSnapshot } from "./runtime.vibe";
 
+const LazyCallStagePanel = lazy(() =>
+  import("./components/CallStagePanel.tsx").then((module) => ({ default: module.CallStagePanel })),
+);
+const LazyVoiceLabPanel = lazy(() =>
+  import("./components/VoiceLabPanel.tsx").then((module) => ({ default: module.VoiceLabPanel })),
+);
+const LazyPairingPanel = lazy(() =>
+  import("./components/PairingPanel.tsx").then((module) => ({ default: module.PairingPanel })),
+);
+const LazySetupPanel = lazy(() =>
+  import("./components/SetupPanel.tsx").then((module) => ({ default: module.SetupPanel })),
+);
+
 type DeckTab = "safety" | "calls" | "voice" | "pairing" | "setup";
+
+function PanelLoadingFallback() {
+  return (
+    <div role="status" className="border border-border bg-card p-5 text-xs text-muted-foreground">
+      Loading panel…
+    </div>
+  );
+}
 
 function ConsoleStatusBadge({ connectionState }: { readonly connectionState: ConsoleConnectionState }) {
   return (
@@ -96,19 +113,19 @@ function ConsoleHeader({
       </div>
 
       <div data-sys="monaco" className="grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
-        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+        <div className="flex justify-between gap-2 border border-border bg-card px-2.5 py-1.5">
           <span className="text-muted-foreground">Posture</span>
           <span>{snapshot.policy.posture}</span>
         </div>
-        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+        <div className="flex justify-between gap-2 border border-border bg-card px-2.5 py-1.5">
           <span className="text-muted-foreground">Lease</span>
           <span>{snapshot.call.audioLeaseOwner !== "" ? snapshot.call.audioLeaseOwner : "Free"}</span>
         </div>
-        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+        <div className="flex justify-between gap-2 border border-border bg-card px-2.5 py-1.5">
           <span className="text-muted-foreground">Voice</span>
           <span>{snapshot.voice.daemonStatus.replace("Daemon", "")}</span>
         </div>
-        <div className="flex justify-between border border-border bg-card px-2.5 py-1.5">
+        <div className="flex justify-between gap-2 border border-border bg-card px-2.5 py-1.5">
           <span className="text-muted-foreground">Tokens</span>
           <span>{activeTokenCount} active</span>
         </div>
@@ -201,19 +218,23 @@ export default function ConsolePage({
           ) : null}
 
           {activeTab === "safety" ? <SafetyPanel snapshot={snapshot} actions={actions} /> : null}
-          {activeTab === "calls" ? <CallStagePanel snapshot={snapshot} actions={actions} /> : null}
-          {activeTab === "voice" ? (
-            <VoiceLabPanel
-              snapshot={snapshot}
-              connectionState={connectionState}
-              audition={audition}
-              actions={actions}
-            />
+          {activeTab !== "safety" ? (
+            <Suspense fallback={<PanelLoadingFallback />}>
+              {activeTab === "calls" ? <LazyCallStagePanel snapshot={snapshot} actions={actions} /> : null}
+              {activeTab === "voice" ? (
+                <LazyVoiceLabPanel
+                  snapshot={snapshot}
+                  connectionState={connectionState}
+                  audition={audition}
+                  actions={actions}
+                />
+              ) : null}
+              {activeTab === "pairing" ? (
+                <LazyPairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
+              ) : null}
+              {activeTab === "setup" ? <LazySetupPanel /> : null}
+            </Suspense>
           ) : null}
-          {activeTab === "pairing" ? (
-            <PairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
-          ) : null}
-          {activeTab === "setup" ? <SetupPanel /> : null}
         </SystemWindow>
       </main>
     </AppShell>

@@ -13,7 +13,6 @@ private let callLabels: [String] = [
     "click to call",
     "accept",
     "answer",
-    "audio",
     "facetime audio",
     "dial",
 ]
@@ -186,6 +185,13 @@ private func isCloseLike(_ candidate: ButtonCandidate) -> Bool {
     return fields.contains { f in closeLabels.contains(f) || f.contains("close") || f.contains("dismiss") || f.contains("cancel") }
 }
 
+private func matchesWordBoundary(_ field: String, target: String) -> Bool {
+    if field == target || field.hasPrefix(target + " ") || field.hasSuffix(" " + target) {
+        return true
+    }
+    return field.contains(" " + target + " ")
+}
+
 private func matchesAction(_ candidate: ButtonCandidate, targets: [String], allowBannerFallback: Bool) -> Bool {
     if isCloseLike(candidate) { return false }
     let fields = [candidate.title, candidate.description, candidate.help, candidate.identifier]
@@ -193,7 +199,7 @@ private func matchesAction(_ candidate: ButtonCandidate, targets: [String], allo
         .filter { !$0.isEmpty }
     for field in fields {
         for target in targets {
-            if field == target || field.hasPrefix(target + " ") || field.contains(target) {
+            if matchesWordBoundary(field, target: target) {
                 return true
             }
         }

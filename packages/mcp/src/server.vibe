@@ -86,8 +86,9 @@ export effect function startHttpMcpServer(
       host,
       port,
       async (request: RawHttpRequest): Promise<HttpResponseSpec> => {
+        const fallbackHost = host === "0.0.0.0" ? "127.0.0.1" : host
         const activeIssuer =
-          resolvedIssuer !== "" ? resolvedIssuer : `http://${request.headers.host ?? `${host}:${String(port)}`}`
+          resolvedIssuer !== "" ? resolvedIssuer : `http://${fallbackHost}:${String(port)}`
 
         if (request.pathname === "/health" && request.method === "GET") {
           const [voiceState, policyState, callState, pairingState] = await runPromise(
@@ -124,7 +125,10 @@ export effect function startHttpMcpServer(
           if (content !== undefined) {
             return {
               status: 200,
-              headers: { "content-type": "text/markdown; charset=utf-8" },
+              headers: {
+                "content-type": "text/markdown; charset=utf-8",
+                "x-content-type-options": "nosniff",
+              },
               body: content,
             }
           }

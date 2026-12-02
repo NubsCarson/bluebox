@@ -1,4 +1,10 @@
 import {
+  Call,
+  CoreSpec,
+  Policy,
+  sha256Hex,
+} from "@bluebox/core";
+import {
   openBlueboxStore,
   resolveDataDir,
   type BlueboxStoreHandle,
@@ -46,7 +52,89 @@ export function createCliVoiceClient(options: {
   });
 }
 
-export async function waitForShutdownSignal(watchStdinEof = false): Promise<void> {
+export async function evaluateLiveDialPolicy(
+  store: BlueboxStoreHandle,
+  destination: string,
+  humanConfirmed: boolean,
+  mode: Call.CallMode,
+): Promise<{ readonly allowed: boolean; readonly policy: Policy.PolicyState }> {
+  let policy = await Effect.runPromise(store.policyMachine.get());
+  if (mode !== "Rehearsal" && Policy.canEvaluateDial(policy, destination, humanConfirmed)) {
+    policy = await Effect.runPromise(
+      store.policyMachine.send({ type: "evaluateDial", destination, humanConfirmed }),
+    );
+  }
+  const allowed = CoreSpec.liveDialAllowedByPolicy(
+    policy.posture,
+    policy.killSwitch,
+    policy.allowlist,
+    destination,
+    humanConfirmed,
+    mode,
+  );
+  return { allowed, policy };
+}
+
+export async function ensureLiveCallRecord(
+  store: BlueboxStoreHandle,
+  input: {
+    readonly callId: string;
+    readonly destination: string;
+    readonly voiceId: string;
+    readonly mode: Call.CallMode;
+    readonly objective: string;
+    readonly transport: string;
+    readonly status?: Call.CallStatus;
+    readonly remoteCallId?: string;
+    readonly outcome?: string;
+    readonly turnCount?: number;
+    readonly ended?: boolean;
+  },
+): Promise<void> {
+  const existing = await Effect.runPromise(
+    store.getCallRecord(input.callId).pipe(Effect.catch(() => Effect.succeed(undefined))),
+  );
+  const now = Date.now();
+  const status = input.status ?? existing?.status ?? "CallLive";
+  await Effect.runPromise(
+    store
+      .upsertCallRecord({
+        callId: input.callId,
+        idempotencyKey:
+          existing?.idempotencyKey ??
+          sha256Hex(`${input.callId}:${input.destination}:${input.mode}`).slice(0, 24),
+        destination: existing?.destination || input.destination,
+        voiceId: existing?.voiceId || input.voiceId,
+        mode: existing?.mode ?? input.mode,
+        status,
+        objective: input.objective || existing?.objective || `${input.mode} call`,
+        systemPrompt: existing?.systemPrompt ?? "",
+        transport: input.transport || existing?.transport || "carrier",
+        remoteCallId: input.remoteCallId ?? existing?.remoteCallId ?? "",
+        recordRequested: existing?.recordRequested ?? false,
+        recordingConsent: existing?.recordingConsent ?? "ConsentNone",
+        recordingSaved: existing?.recordingSaved ?? false,
+        recordingPath: existing?.recordingPath ?? "",
+        audioRouteLeased: existing?.audioRouteLeased ?? false,
+        needsHangup: input.ended ? false : (existing?.needsHangup ?? false),
+        turnCount: input.turnCount ?? existing?.turnCount ?? 0,
+        outcome: input.outcome ?? existing?.outcome ?? "",
+        metadataJson: existing?.metadataJson ?? "{}",
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        endedAt: input.ended || Call.isTerminalCall(status) ? (existing?.endedAt ?? now) : existing?.endedAt,
+      })
+      .pipe(Effect.catch(() => Effect.void)),
+  );
+}
+
+export async function waitForShutdownSignal(
+  watchStdinEof = false,
+  abortSignal?: AbortSignal,
+): Promise<void> {
+  if (abortSignal?.aborted) {
+    return;
+  }
   if (watchStdinEof && (process.stdin.readableEnded || process.stdin.destroyed)) {
     return;
   }
@@ -61,6 +149,9 @@ export async function waitForShutdownSignal(watchStdinEof = false): Promise<void
         process.stdin.off("end", done);
         process.stdin.off("close", done);
       }
+      if (abortSignal) {
+        abortSignal.removeEventListener("abort", done);
+      }
       resolve();
     };
     process.on("SIGINT", done);
@@ -69,6 +160,9 @@ export async function waitForShutdownSignal(watchStdinEof = false): Promise<void
       process.stdin.on("end", done);
       process.stdin.on("close", done);
       process.stdin.resume();
+    }
+    if (abortSignal) {
+      abortSignal.addEventListener("abort", done, { once: true });
     }
   });
 }

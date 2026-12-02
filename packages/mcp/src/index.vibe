@@ -38,6 +38,7 @@ export {
   makeInMemoryBlueboxBackend,
   type BlueboxMcpCoreServices,
   type CallMetaRecord,
+  type CallSummaryRecord,
   type CallTranscriptTurn,
   type InMemoryBlueboxBackendOptions,
   type McpCallContext,

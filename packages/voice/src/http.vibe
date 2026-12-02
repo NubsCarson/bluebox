@@ -4,6 +4,7 @@ import { base64Encode, scrubSecrets, timingSafeEqualStrings, toErrorMessage, utf
 import {
   type WebSocketSession,
   createWebSocketUpgradeHandler,
+  isBodyTooLargeError,
   parseMultipartFormData,
   proxyWebSocket,
   readHeader,
@@ -135,11 +136,23 @@ function mapFailureToHttp(error: VoiceClientFailure): { readonly statusCode: num
   }
 }
 
+const MAX_TTS_JSON_BODY_BYTES = 1 * 1024 * 1024
+const MAX_UPLOAD_BODY_BYTES = 25 * 1024 * 1024
+const MAX_TTS_WS_CONTEXTS = 64
+
+function baseSecurityHeaders(version: string): Record<string, string> {
+  return {
+    "Cartesia-Version": version,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+  }
+}
+
 function jsonReply(res: http.ServerResponse, statusCode: number, version: string, payload: unknown): void {
   writeNodeResponse(
     res,
     statusCode,
-    { "Content-Type": "application/json; charset=utf-8", "Cartesia-Version": version },
+    { ...baseSecurityHeaders(version), "Content-Type": "application/json; charset=utf-8" },
     JSON.stringify(payload),
   )
 }
@@ -176,13 +189,28 @@ effect function readBodyOrReply(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   version: string,
+  maxBytes = MAX_UPLOAD_BODY_BYTES,
 ): (Uint8Array | undefined)!! {
   return (
     tryPromise({
-      try: () => readNodeRequestBody(req),
-      catch: (cause) => new VoiceError({ reason: toErrorMessage(cause), statusCode: 400 }),
+      try: () => readNodeRequestBody(req, maxBytes),
+      catch: (cause) =>
+        new VoiceError({
+          reason: toErrorMessage(cause),
+          statusCode: isBodyTooLargeError(cause) ? 413 : 400,
+        }),
     }) catch (err) => {
-      jsonReply(res, err.statusCode ?? 400, version, { error: scrubSecrets(err.reason).text })
+      const status = err.statusCode ?? 400
+      writeNodeResponse(
+        res,
+        status,
+        {
+          ...baseSecurityHeaders(version),
+          "Content-Type": "application/json; charset=utf-8",
+          ...(status === 413 ? { Connection: "close" } : {}),
+        },
+        JSON.stringify({ error: scrubSecrets(err.reason).text }),
+      )
       return undefined
     }
   )
@@ -263,7 +291,7 @@ effect function handleVoicesRoute(
           jsonReply(res, mapped.statusCode, version, { error: mapped.message })
           return false
         }
-      if (deleted) writeNodeResponse(res, 204, { "Cartesia-Version": version })
+      if (deleted) writeNodeResponse(res, 204, baseSecurityHeaders(version))
       return true
     }
   }
@@ -277,7 +305,7 @@ effect function handleTtsRoute(
   pathname: string,
   version: string,
 ): void!! {
-  const body = try readBodyOrReply(req, res, version)
+  const body = try readBodyOrReply(req, res, version, MAX_TTS_JSON_BODY_BYTES)
   if (body === undefined) return
   const payload = parseJsonBody(body)
   if (payload === undefined) {
@@ -337,8 +365,8 @@ effect function handleTtsRoute(
       res,
       200,
       {
+        ...baseSecurityHeaders(version),
         "Content-Type": result.mimeType,
-        "Cartesia-Version": version,
         "X-Bluebox-Engine": result.engine,
         "X-Bluebox-Voice-Id": result.voiceId,
         "X-Bluebox-Latency-Ms": String(result.latencyMs),
@@ -411,7 +439,7 @@ effect function handleSttRoute(
       writeNodeResponse(
         res,
         200,
-        { "Content-Type": "text/plain; charset=utf-8", "Cartesia-Version": version },
+        { ...baseSecurityHeaders(version), "Content-Type": "text/plain; charset=utf-8" },
         result.text,
       )
       return
@@ -440,9 +468,23 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
       readonly addTimestamps: boolean
     }
   >()
+  let closed = false
+
+  const clearSessionState = (): void => {
+    closed = true
+    for (const id of contextGenerations.keys()) {
+      contextGenerations.set(id, (contextGenerations.get(id) ?? 0) + 1)
+    }
+    flushCounters.clear()
+    contextDefaults.clear()
+    contextQueues.clear()
+    contextGenerations.clear()
+  }
+  session.onClose(clearSessionState)
+  session.onError(clearSessionState)
 
   session.onMessage((data, isBinary) => {
-    if (isBinary || typeof data !== "string") return
+    if (closed || isBinary || typeof data !== "string") return
     let payload: Record<string, unknown>
     try {
       const parsed = JSON.parse(data) as unknown
@@ -460,7 +502,21 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
       contextGenerations.set(contextId, (contextGenerations.get(contextId) ?? 0) + 1)
       contextDefaults.delete(contextId)
       flushCounters.delete(contextId)
+      contextQueues.delete(contextId)
       session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
+      return
+    }
+
+    if (!contextQueues.has(contextId) && !contextDefaults.has(contextId) && contextQueues.size + contextDefaults.size >= MAX_TTS_WS_CONTEXTS) {
+      session.sendText(
+        JSON.stringify({
+          type: "error",
+          context_id: contextId,
+          status_code: 429,
+          done: true,
+          error: `Too many active WebSocket TTS contexts (max ${MAX_TTS_WS_CONTEXTS})`,
+        }),
+      )
       return
     }
 
@@ -509,91 +565,100 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
     }
 
     const previousTask = contextQueues.get(contextId) ?? Promise.resolve()
-    const nextTask = previousTask.then(() =>
-      runPromise(
-        effect {
-          if ((contextGenerations.get(contextId) ?? 0) !== generation) return
-          if (transcript.trim().length > 0) {
-            const res =
-              client.synthesize({
-                text: transcript,
-                voiceId: resolvedVoiceId,
-                modelId: resolvedModelId,
-                language: resolvedLanguage,
-                speed: resolvedSpeed,
-                volume: resolvedVolume,
-                container: resolvedContainer,
-                encoding: resolvedEncoding,
-                sampleRate: resolvedSampleRate,
-                includeTimestamps: wantTimestamps,
-              }) catch (err) => {
-                if ((contextGenerations.get(contextId) ?? 0) === generation) {
-                  const mapped = mapFailureToHttp(err)
-                  session.sendText(
-                    JSON.stringify({
-                      type: "error",
-                      context_id: contextId,
-                      status_code: mapped.statusCode,
-                      done: true,
-                      error: mapped.message,
-                    }),
-                  )
+    const nextTask = previousTask
+      .then(() =>
+        runPromise(
+          effect {
+            if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
+            if (transcript.trim().length > 0) {
+              const res =
+                client.synthesize({
+                  text: transcript,
+                  voiceId: resolvedVoiceId,
+                  modelId: resolvedModelId,
+                  language: resolvedLanguage,
+                  speed: resolvedSpeed,
+                  volume: resolvedVolume,
+                  container: resolvedContainer,
+                  encoding: resolvedEncoding,
+                  sampleRate: resolvedSampleRate,
+                  includeTimestamps: wantTimestamps,
+                }) catch (err) => {
+                  if (!closed && (contextGenerations.get(contextId) ?? 0) === generation) {
+                    const mapped = mapFailureToHttp(err)
+                    session.sendText(
+                      JSON.stringify({
+                        type: "error",
+                        context_id: contextId,
+                        status_code: mapped.statusCode,
+                        done: true,
+                        error: mapped.message,
+                      }),
+                    )
+                  }
+                  return undefined
                 }
-                return undefined
+              if (closed || res === undefined || (contextGenerations.get(contextId) ?? 0) !== generation) return
+              for (let offset = 0; offset < res.audio.byteLength; offset += 8192) {
+                if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
+                const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
+                session.sendText(
+                  JSON.stringify({
+                    type: "chunk",
+                    context_id: contextId,
+                    status_code: 206,
+                    done: false,
+                    data: base64Encode(slice),
+                    step_time: offset === 0 ? res.latencyMs : 0,
+                    ...(flushId !== undefined ? { flush_id: flushId } : {}),
+                  }),
+                )
               }
-            if (res === undefined || (contextGenerations.get(contextId) ?? 0) !== generation) return
-            for (let offset = 0; offset < res.audio.byteLength; offset += 8192) {
-              if ((contextGenerations.get(contextId) ?? 0) !== generation) return
-              const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
+              if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
+                if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
+                session.sendText(
+                  JSON.stringify({
+                    type: "timestamps",
+                    context_id: contextId,
+                    status_code: 206,
+                    done: false,
+                    ...(flushId !== undefined ? { flush_id: flushId } : {}),
+                    word_timestamps: {
+                      words: res.words.map((w) => w.word),
+                      start: res.words.map((w) => w.start),
+                      end: res.words.map((w) => w.end),
+                    },
+                  }),
+                )
+              }
+            }
+            if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
+            if (flushId !== undefined) {
               session.sendText(
                 JSON.stringify({
-                  type: "chunk",
+                  type: "flush_done",
                   context_id: contextId,
-                  status_code: 206,
+                  status_code: 200,
                   done: false,
-                  data: base64Encode(slice),
-                  step_time: offset === 0 ? res.latencyMs : 0,
-                  ...(flushId !== undefined ? { flush_id: flushId } : {}),
+                  flush_id: flushId,
                 }),
               )
             }
-            if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
-              if ((contextGenerations.get(contextId) ?? 0) !== generation) return
-              session.sendText(
-                JSON.stringify({
-                  type: "timestamps",
-                  context_id: contextId,
-                  status_code: 206,
-                  done: false,
-                  ...(flushId !== undefined ? { flush_id: flushId } : {}),
-                  word_timestamps: {
-                    words: res.words.map((w) => w.word),
-                    start: res.words.map((w) => w.start),
-                    end: res.words.map((w) => w.end),
-                  },
-                }),
-              )
+            if (!isContinue) {
+              flushCounters.delete(contextId)
+              session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
             }
+          },
+        ),
+      )
+      .finally(() => {
+        if (contextQueues.get(contextId) === nextTask) {
+          contextQueues.delete(contextId)
+          if (!isContinue && !contextDefaults.has(contextId)) {
+            contextGenerations.delete(contextId)
           }
-          if ((contextGenerations.get(contextId) ?? 0) !== generation) return
-          if (flushId !== undefined) {
-            session.sendText(
-              JSON.stringify({
-                type: "flush_done",
-                context_id: contextId,
-                status_code: 200,
-                done: false,
-                flush_id: flushId,
-              }),
-            )
-          }
-          if (!isContinue) {
-            flushCounters.delete(contextId)
-            session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
-          }
-        },
-      ),
-    )
+        }
+      })
     contextQueues.set(contextId, nextTask)
   })
 }
@@ -631,8 +696,19 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
   let bufferedBytes = 0
   let language = url.searchParams.get("language") ?? "en"
   const model = url.searchParams.get("model") ?? undefined
+  let closed = false
+  let sttChain: Promise<void> = Promise.resolve()
+
+  const clearBuffer = (): void => {
+    closed = true
+    chunks.length = 0
+    bufferedBytes = 0
+  }
+  session.onClose(clearBuffer)
+  session.onError(clearBuffer)
 
   session.onMessage((data, isBinary) => {
+    if (closed) return
     if (isBinary && data instanceof Uint8Array) {
       if (bufferedBytes + data.byteLength > MAX_WS_STT_BUFFER_BYTES) {
         chunks.length = 0
@@ -678,40 +754,46 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
       pos += c.byteLength
     }
     const shouldClose = cmd === "done" || cmd === "close"
-    void runPromise(
-      effect {
-        if (merged.byteLength > 0) {
-          const res =
-            client.transcribe({ audio: merged, encoding, sampleRate, model, language }) catch (err) => {
+    const langSnapshot = language
+    sttChain = sttChain.then(() =>
+      runPromise(
+        effect {
+          if (closed) return
+          if (merged.byteLength > 0) {
+            const res =
+              client.transcribe({ audio: merged, encoding, sampleRate, model, language: langSnapshot }) catch (err) => {
+                if (!closed) {
+                  session.sendText(
+                    JSON.stringify({
+                      type: "error",
+                      request_id: requestId,
+                      status_code: err.statusCode ?? 500,
+                      error: scrubSecrets(err.reason).text,
+                    }),
+                  )
+                }
+                return undefined
+              }
+            if (!closed && res !== undefined) {
               session.sendText(
                 JSON.stringify({
-                  type: "error",
+                  type: "transcript",
                   request_id: requestId,
-                  status_code: err.statusCode ?? 500,
-                  error: scrubSecrets(err.reason).text,
+                  is_final: true,
+                  text: res.text,
+                  duration: res.duration,
+                  language: res.language,
+                  words: res.words ?? [],
                 }),
               )
-              return undefined
             }
-          if (res !== undefined) {
-            session.sendText(
-              JSON.stringify({
-                type: "transcript",
-                request_id: requestId,
-                is_final: true,
-                text: res.text,
-                duration: res.duration,
-                language: res.language,
-                words: res.words ?? [],
-              }),
-            )
           }
-        }
-        if (shouldClose) {
-          session.sendText(JSON.stringify({ type: "done", request_id: requestId }))
-          session.close(1000)
-        }
-      },
+          if (!closed && shouldClose) {
+            session.sendText(JSON.stringify({ type: "done", request_id: requestId }))
+            session.close(1000)
+          }
+        },
+      ),
     )
   })
 }

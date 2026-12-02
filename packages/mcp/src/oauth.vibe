@@ -100,6 +100,32 @@ const DEFAULT_OAUTH_SCOPES = [
   "policy:read",
 ] as const
 
+const MAX_OAUTH_CLIENTS = 256
+const MAX_OAUTH_CONSENTS = 256
+const MAX_OAUTH_AUTH_CODES = 256
+const MAX_OAUTH_CLIENT_NAME_CHARS = 120
+const MAX_OAUTH_REDIRECT_URIS = 10
+const MAX_REDIRECT_URI_CHARS = 2048
+const MAX_OAUTH_STATE_CHARS = 512
+const BLOCKED_REDIRECT_SCHEMES = new Set([
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "file:",
+  "ftp:",
+  "ftps:",
+  "blob:",
+  "about:",
+  "tel:",
+  "mailto:",
+  "smb:",
+  "ws:",
+  "wss:",
+])
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/
+const CUSTOM_SCHEME_RE = /^[a-z][a-z0-9+.-]*:$/
+
 function loadPersistedOAuth(persistPath: string): {
   readonly clients: Map<string, RegisteredOAuthClient>
   readonly tokens: Map<string, HashedTokenRecord>
@@ -176,11 +202,7 @@ export effect function makeOAuthServerStore(persistPath?: string): OAuthServerSt
       null,
       2,
     )
-    try {
-      writeUtf8Atomic(persistPath, `${serialized}\n`)
-    } catch {
-      return
-    }
+    writeUtf8Atomic(persistPath, `${serialized}\n`)
   }
 
   const ref = try Ref.make<OAuthStoreState>({
@@ -274,11 +296,48 @@ export function buildAuthorizationServerMetadata(issuer: string) {
   }
 }
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
 function isSafeRedirectUri(uri: string): boolean {
+  if (uri.length === 0 || uri.length > MAX_REDIRECT_URI_CHARS || hasControlChars(uri)) {
+    return false
+  }
   try {
     const parsed = new URL(uri)
+    if (parsed.hash !== "" || parsed.username !== "" || parsed.password !== "") {
+      return false
+    }
     const proto = parsed.protocol.toLowerCase()
-    return proto !== "javascript:" && proto !== "data:" && proto !== "vbscript:" && proto !== "file:"
+    if (proto === "https:") {
+      return parsed.hostname.length > 0
+    }
+    if (proto === "http:") {
+      const host = parsed.hostname.toLowerCase()
+      return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1"
+    }
+    if (BLOCKED_REDIRECT_SCHEMES.has(proto) || !CUSTOM_SCHEME_RE.test(proto)) {
+      return false
+    }
+    return parsed.hostname.length > 0 || parsed.pathname.length > 0
+  } catch {
+    return false
+  }
+}
+
+function isOriginAllowed(rawOrigin: string | undefined, issuer: string): boolean {
+  if (rawOrigin === undefined || rawOrigin.trim() === "") {
+    return true
+  }
+  try {
+    return new URL(rawOrigin).origin === new URL(issuer).origin
   } catch {
     return false
   }
@@ -360,13 +419,17 @@ effect function issueTokenPair(
   familyId: string,
   now: number,
   collectOnPairing: boolean,
+  maxExpiresAt?: number,
 ): HttpResponseSpec!!Pairing.Machine {
   const pairing = try Pairing.Machine
   const accessToken = `bbx_${try orDie(Effect.try(() => randomOpaqueToken(32)))}`
   const refreshToken = `bbx_r_${try orDie(Effect.try(() => randomOpaqueToken(32)))}`
   const accessHash = sha256Hex(accessToken)
   const refreshHash = sha256Hex(refreshToken)
-  const refreshExpiresAt = now + 86400 * 30
+  const rawRefreshExpiresAt = now + 86400 * 30
+  const refreshExpiresAt = maxExpiresAt !== undefined ? Math.min(rawRefreshExpiresAt, maxExpiresAt) : rawRefreshExpiresAt
+  const accessExpiresAt = maxExpiresAt !== undefined ? Math.min(now + 3600, maxExpiresAt) : now + 3600
+  const expiresIn = Math.max(1, accessExpiresAt - now)
 
   if (collectOnPairing) {
     const pState = try syncPairingClock()
@@ -395,7 +458,7 @@ effect function issueTokenPair(
     actorId,
     scope,
     familyId,
-    expiresAt: now + 3600,
+    expiresAt: accessExpiresAt,
     revoked: false,
     rotated: false,
   })
@@ -412,11 +475,29 @@ effect function issueTokenPair(
     revoked: false,
     rotated: false,
   })
-  Effect.try(() => store.persist()) catch () => undefined
+  const persisted =
+    Effect.try(() => {
+      store.persist()
+      return true
+    }) catch () => false
+  if (!persisted) {
+    store.tokens.delete(accessHash)
+    store.tokens.delete(refreshHash)
+    if (collectOnPairing) {
+      const current = try pairing.get()
+      if (Pairing.canRevokeToken(current, tokenId)) {
+        pairing.send({ type: "revokeToken", tokenId }) catch () => current
+      }
+    }
+    return jsonResponse(500, {
+      error: "server_error",
+      error_description: "Failed to persist OAuth token state",
+    })
+  }
   return jsonResponse(200, {
     access_token: accessToken,
     token_type: "Bearer",
-    expires_in: 3600,
+    expires_in: expiresIn,
     refresh_token: refreshToken,
     scope,
     token_id: tokenId,
@@ -432,6 +513,13 @@ function pruneExpiredOAuthMaps(store: OAuthStoreState, now: number): void {
   for (const [key, entry] of store.authCodes.entries()) {
     if (entry.expiresAt <= now) {
       store.authCodes.delete(key)
+    }
+  }
+  for (const [hash, record] of store.tokens.entries()) {
+    if (record.tokenKind === "access" && (record.expiresAt <= now || record.revoked)) {
+      store.tokens.delete(hash)
+    } else if (record.tokenKind === "refresh" && record.expiresAt <= now) {
+      store.tokens.delete(hash)
     }
   }
 }
@@ -455,20 +543,63 @@ effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequ
   if (!obj) {
     return jsonResponse(400, { error: "invalid_client_metadata", error_description: "Expected JSON object" })
   }
-  const clientName = typeof obj.client_name === "string" && obj.client_name.trim().length > 0
-    ? obj.client_name.trim()
-    : "mcp-agent"
-  const rawRedirects = Array.isArray(obj.redirect_uris)
-    ? obj.redirect_uris.filter((u): u is string => typeof u === "string" && isSafeRedirectUri(u))
-    : []
-  if (rawRedirects.length === 0) {
-    return jsonResponse(400, { error: "invalid_redirect_uri", error_description: "At least one valid redirect_uri is required" })
+  if (store.clients.size >= MAX_OAUTH_CLIENTS) {
+    return jsonResponse(429, {
+      error: "too_many_clients",
+      error_description: "Maximum registered OAuth clients reached",
+    })
+  }
+  const rawName = typeof obj.client_name === "string" ? obj.client_name.trim() : ""
+  if (rawName.length > MAX_OAUTH_CLIENT_NAME_CHARS) {
+    return jsonResponse(400, {
+      error: "invalid_client_metadata",
+      error_description: `client_name must be at most ${String(MAX_OAUTH_CLIENT_NAME_CHARS)} characters`,
+    })
+  }
+  const clientName = rawName.length > 0 ? rawName : "mcp-agent"
+  if (
+    !Array.isArray(obj.redirect_uris) ||
+    obj.redirect_uris.length === 0 ||
+    obj.redirect_uris.length > MAX_OAUTH_REDIRECT_URIS
+  ) {
+    return jsonResponse(400, {
+      error: "invalid_redirect_uri",
+      error_description: `Between 1 and ${String(MAX_OAUTH_REDIRECT_URIS)} valid redirect_uris are required`,
+    })
+  }
+  const rawRedirects: string[] = []
+  for (const entry of obj.redirect_uris) {
+    if (typeof entry !== "string" || !isSafeRedirectUri(entry)) {
+      return jsonResponse(400, {
+        error: "invalid_redirect_uri",
+        error_description: "Each redirect_uri must be https:, loopback http:, or a safe native app scheme without fragments",
+      })
+    }
+    rawRedirects.push(entry)
+  }
+  const supportedSet = new Set<string>(SUPPORTED_OAUTH_SCOPES)
+  let scopes: readonly string[]
+  if (typeof obj.scope === "string" && obj.scope.trim().length > 0) {
+    const seen = new Set<string>()
+    const filtered: string[] = []
+    for (const token of obj.scope.trim().split(/\s+/)) {
+      if (supportedSet.has(token) && !seen.has(token)) {
+        seen.add(token)
+        filtered.push(token)
+      }
+    }
+    if (filtered.length === 0) {
+      return jsonResponse(400, {
+        error: "invalid_scope",
+        error_description: "Requested scope contains no supported Bluebox scopes",
+      })
+    }
+    scopes = filtered
+  } else {
+    scopes = [...DEFAULT_OAUTH_SCOPES]
   }
   const clientId = `client-${(try orDie(Effect.try(() => randomOpaqueToken(12)))).slice(0, 16)}`
   const now = Math.floor(Date.now() / 1000)
-  const scopes = typeof obj.scope === "string" && obj.scope.trim().length > 0
-    ? obj.scope.trim().split(/\s+/)
-    : [...DEFAULT_OAUTH_SCOPES]
   const registered: RegisteredOAuthClient = {
     clientId,
     clientName,
@@ -477,7 +608,18 @@ effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequ
     createdAt: now,
   }
   store.clients.set(clientId, registered)
-  Effect.try(() => store.persist()) catch () => undefined
+  const persisted =
+    Effect.try(() => {
+      store.persist()
+      return true
+    }) catch () => false
+  if (!persisted) {
+    store.clients.delete(clientId)
+    return jsonResponse(500, {
+      error: "server_error",
+      error_description: "Failed to persist OAuth client registration",
+    })
+  }
   return jsonResponse(201, {
     client_id: registered.clientId,
     client_name: registered.clientName,
@@ -508,13 +650,17 @@ function redirectWithParams(
   params: Readonly<Record<string, string>>,
   extraHeaders?: Readonly<Record<string, string>>,
 ): HttpResponseSpec {
-  const qs = new URLSearchParams(params).toString()
-  const sep = redirectUri.includes("?") ? "&" : "?"
+  const target = new URL(redirectUri)
+  for (const [key, value] of Object.entries(params)) {
+    target.searchParams.set(key, value)
+  }
   return {
     status: 302,
     headers: {
-      location: `${redirectUri}${sep}${qs}`,
+      location: target.toString(),
       "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
       ...(extraHeaders ?? {}),
     },
     body: "",
@@ -535,14 +681,17 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
   if (!client) {
     return jsonResponse(400, { error: "invalid_client", error_description: "Unknown client_id" })
   }
-  if (!client.redirectUris.includes(redirectUri)) {
+  if (!client.redirectUris.includes(redirectUri) || !isSafeRedirectUri(redirectUri)) {
     return jsonResponse(400, { error: "invalid_redirect_uri", error_description: "Unregistered redirect_uri" })
   }
   if (responseType !== "code") {
     return jsonResponse(400, { error: "unsupported_response_type", error_description: "Only response_type=code is supported" })
   }
-  if (codeChallengeMethod !== "S256" || codeChallenge.length < 32) {
-    return jsonResponse(400, { error: "invalid_request", error_description: "PKCE S256 code_challenge is required" })
+  if (codeChallengeMethod !== "S256" || !PKCE_CHALLENGE_RE.test(codeChallenge)) {
+    return jsonResponse(400, { error: "invalid_request", error_description: "Valid PKCE S256 code_challenge is required" })
+  }
+  if (state.length > MAX_OAUTH_STATE_CHARS) {
+    return jsonResponse(400, { error: "invalid_request", error_description: "OAuth state parameter exceeds maximum length" })
   }
   const rawScope = request.searchParams.scope ?? client.scopes.join(" ")
   const permittedScopes = normalizeIntersectedScopes(rawScope, client.scopes)
@@ -556,7 +705,13 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
 
   const pState = try syncPairingClock()
   pruneExpiredOAuthMaps(store, pState.clock)
-  const sessionId = `pair-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
+  if (store.consents.size >= MAX_OAUTH_CONSENTS) {
+    return jsonResponse(429, {
+      error: "too_many_requests",
+      error_description: "Too many pending authorization consent sessions",
+    })
+  }
+  const sessionId = `oauth-pair-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
   const userCode = try orDie(Effect.try(() => randomUserCode()))
   const csrfToken = try orDie(Effect.try(() => randomOpaqueToken(24)))
   const csrfHash = sha256Hex(csrfToken)
@@ -599,14 +754,30 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "x-frame-options": "DENY",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
     },
     body: htmlBody,
   }
 }
 
-effect function handleOAuthAuthorizePost(store: OAuthStoreState, request: RawHttpRequest) {
+effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string, request: RawHttpRequest) {
   const pairing = try Pairing.Machine
-  const fields = parseBodyFields(request)
+  const contentType = (request.headers["content-type"] ?? "").toLowerCase()
+  if (!contentType.includes("application/x-www-form-urlencoded")) {
+    return jsonResponse(400, {
+      error: "invalid_request",
+      error_description: "Authorization consent must be submitted as application/x-www-form-urlencoded",
+    })
+  }
+  if (!isOriginAllowed(request.headers.origin, issuer)) {
+    return jsonResponse(403, {
+      error: "access_denied",
+      error_description: "Cross-origin authorization consent submission rejected",
+    })
+  }
+  const fields = Object.fromEntries(new URLSearchParams(request.rawBody).entries())
   const csrfToken = fields.csrf_token ?? ""
   const decision = fields.decision ?? ""
   const csrfHash = sha256Hex(csrfToken)
@@ -629,6 +800,13 @@ effect function handleOAuthAuthorizePost(store: OAuthStoreState, request: RawHtt
     return redirectWithParams(pending.redirectUri, {
       error: "access_denied",
       ...(pending.state !== "" ? { state: pending.state } : {}),
+    })
+  }
+
+  if (store.authCodes.size >= MAX_OAUTH_AUTH_CODES) {
+    return jsonResponse(429, {
+      error: "too_many_requests",
+      error_description: "Too many pending OAuth authorization codes",
     })
   }
 
@@ -690,12 +868,15 @@ effect function handleOAuthToken(store: OAuthStoreState, request: RawHttpRequest
     if (record.clientId !== clientId || record.redirectUri !== redirectUri) {
       return jsonResponse(400, { error: "invalid_grant", error_description: "Client or redirect_uri mismatch" })
     }
+    if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
+      return jsonResponse(400, { error: "invalid_grant", error_description: "PKCE S256 code_verifier must be 43-128 RFC 7636 characters" })
+    }
     const computedChallenge = base64UrlEncode(sha256Bytes(codeVerifier))
     const challengeMatches = timingSafeEqualStrings(computedChallenge, record.codeChallenge)
-    if (codeVerifier.length < 32 || !challengeMatches) {
+    if (!challengeMatches) {
       return jsonResponse(400, { error: "invalid_grant", error_description: "PKCE S256 verification failed" })
     }
-    const tokenId = `tok-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
+    const tokenId = `oauth-tok-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
     const familyId = try orDie(Effect.try(() => randomOpaqueToken(12)))
     return try issueTokenPair(
       store,
@@ -743,6 +924,7 @@ effect function handleOAuthToken(store: OAuthStoreState, request: RawHttpRequest
       record.familyId,
       now,
       false,
+      pairedToken.expiresAt,
     )
   }
 
@@ -782,7 +964,7 @@ export effect function handleOAuthRequest(
     return try handleOAuthAuthorizeGet(store, request)
   }
   if (request.pathname === "/oauth/authorize" && request.method === "POST") {
-    return try handleOAuthAuthorizePost(store, request)
+    return try handleOAuthAuthorizePost(store, issuer, request)
   }
   if (request.pathname === "/oauth/token" && request.method === "POST") {
     return try handleOAuthToken(store, request)
@@ -813,7 +995,12 @@ export effect function authenticateBearerHeader(
   const tokenHash = sha256Hex(rawToken)
   const record = store.tokens.get(tokenHash)
   if (record) {
-    if (record.tokenKind !== "access" || record.revoked || record.expiresAt <= pState.clock) {
+    if (
+      !timingSafeEqualStrings(record.tokenHash, tokenHash) ||
+      record.tokenKind !== "access" ||
+      record.revoked ||
+      record.expiresAt <= pState.clock
+    ) {
       return undefined
     }
     const pairedToken = Pairing.findToken(pState.tokens, record.tokenId)
@@ -828,9 +1015,9 @@ export effect function authenticateBearerHeader(
     }
   }
   const direct = pState.tokens.find(
-    (t) => t.tokenHash === tokenHash && CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pState.clock),
+    (t) => timingSafeEqualStrings(t.tokenHash, tokenHash) && CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pState.clock),
   )
-  if (!direct) {
+  if (!direct || direct.tokenId.startsWith("oauth-") || direct.sessionId.startsWith("oauth-")) {
     return undefined
   }
   const session = Pairing.findPairing(pState.sessions, direct.sessionId)
@@ -838,6 +1025,6 @@ export effect function authenticateBearerHeader(
     actorId: session.clientName !== "" ? session.clientName : "paired-agent",
     tokenId: direct.tokenId,
     humanConfirmed: false,
-    scopes: [...SUPPORTED_OAUTH_SCOPES],
+    scopes: [...DEFAULT_OAUTH_SCOPES],
   }
 }

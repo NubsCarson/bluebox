@@ -8,7 +8,7 @@ Original 1984 Apple Macintosh System 1–6 clarity meets Steve Wozniak's 1971 Bl
 - **Meaning.** `primary` is crisp 1-bit ink (`foreground` on `background`, `background` on `primary`). `info` carries Wozniak's 1971 Blue Box royal cobalt; `destructive` (vermilion), `ok` (instrument green), and `warn` (amber phosphor) indicate states, never decoration.
 - **Shape.** Crisp `radius` (`0.25rem`); three hard offset Macintosh drop shadows.
 - **Motion.** `fast` for tactile key/button press, `base` for state transitions, `slow` for window/dialog transitions.
-- **Dark.** Follows the system preference (`light dark`) with manual Classic 1984 Light / CRT Inverse Dark override reflected in `<meta name="color-scheme">` and `.light`/`.dark` root classes.
+- **Dark.** Token values define both Classic 1984 Light and CRT Inverse Dark (`.dark` / `prefers-color-scheme: dark`, previewed in `@repo/ui` Storybook), while `apps/console` currently pins Classic 1984 Light (`class="light"` and `<meta name="color-scheme" content="light">`) to pair cleanly with `@sakun/system.css`.
 
 Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal color. Where a literal color is unavoidable, explain why on the line above:
 `// eslint-disable-next-line design-system/no-literal-colors -- <reason>`.
@@ -48,7 +48,7 @@ Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal
 
 | Token | Value |
 | --- | --- |
-| `radius` | 0.1875rem |
+| `radius` | 0.25rem |
 | `font.sans` | "Geneva_9", "Chicago_12", "Chicago", -apple-system, sans-serif |
 | `font.mono` | "Monaco", "SF Mono", Menlo, ui-monospace, monospace |
 | `shadow.sm` | 2px 2px 0 oklch(0 0 0) |

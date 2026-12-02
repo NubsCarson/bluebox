@@ -44,6 +44,14 @@ VALID_SAMPLE_RATES = {8000, 16000, 22050, 24000, 44100, 48000}
 VALID_ENCODINGS = {"pcm_s16le", "pcm_f32le", "pcm_mulaw", "pcm_alaw"}
 VALID_CONTAINERS = {"wav", "raw", "mp3"}
 MAX_STT_BUFFER_BYTES = 10 * 1024 * 1024
+MAX_CLONE_CLIP_BYTES = 10 * 1024 * 1024
+MAX_TRANSCRIPT_CHARS = 16_000
+MAX_TTS_WS_FRAME_BYTES = 64 * 1024
+MAX_TTS_WS_CONTEXTS = 16
+MAX_TTS_WS_QUEUE_ITEMS = 64
+FFMPEG_TIMEOUT_SECONDS = 30
+CARTESIA_VERSION_RE = re.compile(r"^[0-9A-Za-z._-]{1,32}$")
+SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,96}$")
 DEFAULT_CLONE_MODEL = "mlx-community/pocket-tts"
 CLONE_DISABLED_VALUES = {"none", "off", "false", "0", "disabled"}
 
@@ -412,25 +420,29 @@ def decode_audio_to_float32(
                 ffmpeg_bin = shutil.which("ffmpeg")
                 if not ffmpeg_bin:
                     raise HTTPException(status_code=400, detail="Unsupported audio container and ffmpeg not found")
-                proc = subprocess.run(
-                    [
-                        ffmpeg_bin,
-                        "-v",
-                        "error",
-                        "-i",
-                        "pipe:0",
-                        "-f",
-                        "f32le",
-                        "-ac",
-                        "1",
-                        "-ar",
-                        str(target_rate),
-                        "pipe:1",
-                    ],
-                    input=raw,
-                    capture_output=True,
-                    check=False,
-                )
+                try:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-v",
+                            "error",
+                            "-i",
+                            "pipe:0",
+                            "-f",
+                            "f32le",
+                            "-ac",
+                            "1",
+                            "-ar",
+                            str(target_rate),
+                            "pipe:1",
+                        ],
+                        input=raw,
+                        capture_output=True,
+                        timeout=FFMPEG_TIMEOUT_SECONDS,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise HTTPException(status_code=504, detail="ffmpeg audio decode timed out") from exc
                 if proc.returncode != 0:
                     raise HTTPException(status_code=400, detail="Failed to decode uploaded audio")
                 samples_f32 = np.frombuffer(proc.stdout, dtype="<f4").copy()
@@ -471,29 +483,33 @@ def encode_audio_output(
         if not ffmpeg_bin:
             raise HTTPException(status_code=400, detail="MP3 encoding requires ffmpeg on PATH")
         pcm16_bytes = float32_to_pcm16(resampled).tobytes()
-        proc = subprocess.run(
-            [
-                ffmpeg_bin,
-                "-v",
-                "error",
-                "-f",
-                "s16le",
-                "-ar",
-                str(sample_rate),
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-                "-f",
-                "mp3",
-                "-b:a",
-                "128k",
-                "pipe:1",
-            ],
-            input=pcm16_bytes,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-v",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(sample_rate),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-f",
+                    "mp3",
+                    "-b:a",
+                    "128k",
+                    "pipe:1",
+                ],
+                input=pcm16_bytes,
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise HTTPException(status_code=504, detail="ffmpeg MP3 encoding timed out") from exc
         if proc.returncode != 0:
             raise HTTPException(status_code=500, detail="ffmpeg MP3 encoding failed")
         return proc.stdout, "audio/mpeg"
@@ -648,16 +664,23 @@ class VoiceDaemonState:
             os.chmod(self.voices_dir, 0o700)
         except OSError:
             pass
+        voices_root = self.voices_dir.resolve()
         for entry in sorted(self.voices_dir.iterdir()):
-            if not entry.is_dir():
+            if not entry.is_dir() or entry.is_symlink():
                 continue
             meta_file = entry / "voice.json"
-            if not meta_file.is_file():
+            if not meta_file.is_file() or meta_file.is_symlink():
                 continue
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
                 vid = str(meta.get("id", "")).strip()
-                if vid and meta.get("consent_recorded", False):
+                if (
+                    vid
+                    and vid == entry.name
+                    and SAFE_VOICE_ID_RE.fullmatch(vid)
+                    and entry.resolve().is_relative_to(voices_root)
+                    and meta.get("consent_recorded", False)
+                ):
                     self.voices[vid] = meta
             except Exception:
                 continue
@@ -1191,6 +1214,11 @@ class VoiceDaemonState:
     ) -> dict[str, Any]:
         if not transcript or not transcript.strip():
             raise HTTPException(status_code=400, detail="transcript must be non-empty")
+        if len(transcript) > MAX_TRANSCRIPT_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"transcript exceeds maximum length ({MAX_TRANSCRIPT_CHARS} chars)",
+            )
         if container not in VALID_CONTAINERS:
             raise HTTPException(status_code=400, detail=f"Unsupported container: {container}")
         if encoding not in VALID_ENCODINGS:
@@ -1213,7 +1241,8 @@ class VoiceDaemonState:
                 language,
                 want_timestamps,
             )
-        audio_bytes, mime_type = encode_audio_output(
+        audio_bytes, mime_type = await asyncio.to_thread(
+            encode_audio_output,
             samples,
             src_rate=src_rate,
             container=container,
@@ -1314,14 +1343,15 @@ class VoiceDaemonState:
             return " ".join(texts).strip(), detected, words
 
         if backend == "parakeet-v3" and self.fluidaudio_bin:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_wav, tempfile.NamedTemporaryFile(
-                suffix=".json", delete=False
-            ) as tmp_json:
-                tmp_path = tmp_wav.name
-                json_path = tmp_json.name
-                wav_bytes, _ = encode_audio_output(audio, 16000, "wav", "pcm_s16le", 16000)
-                tmp_wav.write(wav_bytes)
+            tmp_path: str | None = None
+            json_path: str | None = None
             try:
+                wav_bytes, _ = encode_audio_output(audio, 16000, "wav", "pcm_s16le", 16000)
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_wav:
+                    tmp_path = tmp_wav.name
+                    tmp_wav.write(wav_bytes)
+                with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp_json:
+                    json_path = tmp_json.name
                 cmd = [
                     self.fluidaudio_bin,
                     "transcribe",
@@ -1369,10 +1399,11 @@ class VoiceDaemonState:
                 return text_out, language or "en", words
             finally:
                 for p in (tmp_path, json_path):
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
+                    if p:
+                        try:
+                            os.unlink(p)
+                        except OSError:
+                            pass
 
         raise HTTPException(status_code=503, detail=f"Unsupported STT backend: {backend}")
 
@@ -1386,7 +1417,8 @@ class VoiceDaemonState:
         allow_container: bool = True,
     ) -> dict[str, Any]:
         validated_encoding = validate_encoding(encoding)
-        audio_16k, duration = decode_audio_to_float32(
+        audio_16k, duration = await asyncio.to_thread(
+            decode_audio_to_float32,
             raw_audio,
             encoding=validated_encoding,
             sample_rate=sample_rate,
@@ -1439,9 +1471,59 @@ def parse_float_param(raw: Any, default: float, name: str) -> float:
     return value
 
 
-async def parse_json_object(request: Request) -> dict[str, Any]:
+async def read_upload_bounded(upload: UploadFile, max_bytes: int, label: str) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(65536)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds maximum size ({max_bytes} bytes)",
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+async def read_body_bounded(request: Request, max_bytes: int, label: str) -> bytes:
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"{label} exceeds maximum size ({max_bytes} bytes)",
+                )
+        except ValueError:
+            pass
+    buf = bytearray()
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds maximum size ({max_bytes} bytes)",
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def write_bytes_0600(target: Path, data: bytes) -> None:
+    fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        parsed = await request.json()
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+
+
+async def parse_json_object(request: Request) -> dict[str, Any]:
+    raw = await read_body_bounded(request, 256 * 1024, "JSON request body")
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
     if not isinstance(parsed, dict):
@@ -1497,9 +1579,12 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 
     @app.middleware("http")
     async def cartesia_headers(request: Request, call_next):
-        version = request.headers.get("Cartesia-Version") or CARTESIA_DEFAULT_VERSION
+        raw_version = (request.headers.get("Cartesia-Version") or "").strip()
+        version = raw_version if CARTESIA_VERSION_RE.fullmatch(raw_version) else CARTESIA_DEFAULT_VERSION
         response = await call_next(request)
         response.headers["Cartesia-Version"] = version
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.get("/health")
@@ -1602,9 +1687,10 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             raise HTTPException(status_code=404, detail=f"Voice not found: {voice_id}")
         removed = state.voices.pop(voice_id)
         state.deleted_voice_ids.add(voice_id)
-        if removed.get("cloned"):
-            target_dir = state.voices_dir / voice_id
-            if target_dir.is_dir():
+        if removed.get("cloned") and SAFE_VOICE_ID_RE.fullmatch(voice_id):
+            voices_root = state.voices_dir.resolve()
+            target_dir = (state.voices_dir / voice_id).resolve()
+            if target_dir.is_dir() and target_dir != voices_root and target_dir.is_relative_to(voices_root):
                 shutil.rmtree(target_dir, ignore_errors=True)
         return Response(status_code=204)
 
@@ -1634,11 +1720,11 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         if not clean_name:
             raise HTTPException(status_code=400, detail="Voice name must be non-empty.")
 
-        raw_clip = await clip.read()
+        raw_clip = await read_upload_bounded(clip, MAX_CLONE_CLIP_BYTES, "Voice clone clip")
         if not raw_clip or len(raw_clip) < 64:
             raise HTTPException(status_code=400, detail="Voice clone clip is empty or too short.")
 
-        samples_24k, duration = decode_audio_to_float32(raw_clip, target_rate=24000)
+        samples_24k, duration = await asyncio.to_thread(decode_audio_to_float32, raw_clip, target_rate=24000)
         if duration < 0.25 or duration > 65.0:
             raise HTTPException(
                 status_code=400,
@@ -1664,16 +1750,14 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             voice_obj["ref_text"] = ref_text.strip()
 
         voice_dir = state.voices_dir / voice_id
-        voice_dir.mkdir(parents=True, exist_ok=True)
+        voice_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(voice_dir, 0o700)
 
-        wav_bytes, _ = encode_audio_output(samples_24k, 24000, "wav", "pcm_s16le", 24000)
+        wav_bytes, _ = await asyncio.to_thread(encode_audio_output, samples_24k, 24000, "wav", "pcm_s16le", 24000)
         clip_path = voice_dir / "clip.wav"
         meta_path = voice_dir / "voice.json"
-        clip_path.write_bytes(wav_bytes)
-        meta_path.write_text(json.dumps(voice_obj, indent=2), encoding="utf-8")
-        os.chmod(clip_path, 0o600)
-        os.chmod(meta_path, 0o600)
+        write_bytes_0600(clip_path, wav_bytes)
+        write_bytes_0600(meta_path, json.dumps(voice_obj, indent=2).encode("utf-8"))
 
         state.voices[voice_id] = voice_obj
         return JSONResponse(status_code=201, content=voice_obj)
@@ -1696,11 +1780,11 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             upload = form.get("file") or form.get("audio")
             if upload is None or not hasattr(upload, "read"):
                 raise HTTPException(status_code=400, detail="Missing audio file field in multipart form")
-            raw_audio = await upload.read()
+            raw_audio = await read_upload_bounded(upload, MAX_STT_BUFFER_BYTES, "STT audio upload")  # type: ignore[arg-type]
             model = str(form.get("model") or model or "") or None
             language = str(form.get("language") or language or "") or None
         else:
-            raw_audio = await request.body()
+            raw_audio = await read_body_bounded(request, MAX_STT_BUFFER_BYTES, "STT audio payload")
 
         if not raw_audio:
             raise HTTPException(status_code=400, detail="Empty audio payload")
@@ -1721,7 +1805,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         response_format: str = Form("json"),
     ) -> Response:
         verify_auth(state, request.headers.get("X-API-Key"), request.headers.get("Authorization"))
-        raw_audio = await file.read()
+        raw_audio = await read_upload_bounded(file, MAX_STT_BUFFER_BYTES, "Uploaded audio file")
         if not raw_audio:
             raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
         result = await state.transcribe(raw_audio=raw_audio, model=model, language=language)
@@ -1863,6 +1947,16 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
         try:
             while True:
                 raw_msg = await websocket.receive_text()
+                if len(raw_msg.encode("utf-8")) > MAX_TTS_WS_FRAME_BYTES:
+                    await send_frame(
+                        {
+                            "type": "error",
+                            "status_code": 413,
+                            "done": True,
+                            "error": f"WebSocket frame exceeds maximum size ({MAX_TTS_WS_FRAME_BYTES} bytes)",
+                        }
+                    )
+                    continue
                 try:
                     payload = json.loads(raw_msg)
                 except json.JSONDecodeError:
@@ -1927,6 +2021,10 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
                     continue
 
                 if is_continue:
+                    if context_id not in context_defaults and len(context_defaults) >= MAX_TTS_WS_CONTEXTS:
+                        oldest_key = next(iter(context_defaults))
+                        context_defaults.pop(oldest_key, None)
+                        flush_counters.pop(oldest_key, None)
                     context_defaults[context_id] = {
                         "voice": voice_spec,
                         "model_id": model_id,
@@ -1945,28 +2043,50 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 
                 runner = context_runners.get(context_id)
                 if runner is None or runner[2].done():
+                    if context_id not in context_runners and len(context_runners) >= MAX_TTS_WS_CONTEXTS:
+                        await send_frame(
+                            {
+                                "type": "error",
+                                "context_id": context_id,
+                                "status_code": 429,
+                                "done": True,
+                                "error": f"Too many concurrent TTS contexts (max {MAX_TTS_WS_CONTEXTS})",
+                            }
+                        )
+                        continue
                     cancel_event = asyncio.Event()
-                    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+                    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=MAX_TTS_WS_QUEUE_ITEMS)
                     task = asyncio.create_task(run_context_worker(context_id, cancel_event, queue))
                     runner = (cancel_event, queue, task)
                     context_runners[context_id] = runner
 
-                await runner[1].put(
-                    {
-                        "transcript": str(payload.get("transcript", "")),
-                        "is_continue": is_continue,
-                        "flush_id": flush_id,
-                        "want_timestamps": want_timestamps,
-                        "voice_spec": voice_spec,
-                        "model_id": model_id,
-                        "language": language,
-                        "speed": speed,
-                        "volume": volume,
-                        "container": container,
-                        "encoding": encoding,
-                        "sample_rate": sample_rate,
-                    }
-                )
+                try:
+                    runner[1].put_nowait(
+                        {
+                            "transcript": str(payload.get("transcript", "")),
+                            "is_continue": is_continue,
+                            "flush_id": flush_id,
+                            "want_timestamps": want_timestamps,
+                            "voice_spec": voice_spec,
+                            "model_id": model_id,
+                            "language": language,
+                            "speed": speed,
+                            "volume": volume,
+                            "container": container,
+                            "encoding": encoding,
+                            "sample_rate": sample_rate,
+                        }
+                    )
+                except asyncio.QueueFull:
+                    await send_frame(
+                        {
+                            "type": "error",
+                            "context_id": context_id,
+                            "status_code": 429,
+                            "done": True,
+                            "error": "TTS context queue is full",
+                        }
+                    )
         except WebSocketDisconnect:
             return
         finally:

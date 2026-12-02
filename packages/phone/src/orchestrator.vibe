@@ -3,7 +3,7 @@ import {
   Call,
   CoreSpec,
   DEFAULT_VOICE_ID,
-  type Policy,
+  Policy,
   REHEARSAL_DEFAULT_DESTINATION,
   normalizePhoneNumber,
   scrubSecrets,
@@ -34,7 +34,7 @@ import {
   type TransportCallContext,
   type TransportDialResult,
   type TransportHangupResult,
-  createCartesiaCloudTransport,
+  createCarrierTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
 } from "./transports.vibe"
@@ -455,6 +455,11 @@ effect function runDialCall(
   const humanConfirmed = input.humanConfirmed === true
 
   if (prepared.mode !== "Rehearsal") {
+    const policyBefore = try rt.store.policyMachine.get()
+    const nowSec = Math.floor((try Clock.currentTimeMillis) / 1000)
+    if (Policy.canAdvanceClock(policyBefore, nowSec)) {
+      rt.store.policyMachine.send({ type: "advanceClock", nextClock: nowSec }) catch () => policyBefore
+    }
     const evaluated = try rt.store.policyMachine.send({
       type: "evaluateDial",
       destination: prepared.destination,
@@ -608,27 +613,27 @@ effect function runRehearseCall(
   }
 
   const transport = rt.transports.Rehearsal
-  try rt.store.callMachine.send({ type: "armCall", callId })
-  try transport.arm(makeTransportContext(rt.store, prepared.session, prepared.record, false))
-  try rt.store.callMachine.send({ type: "markArmed", callId })
-  const liveState = try rt.store.callMachine.send({ type: "startLive", callId })
-  const liveSession = Call.findCall(liveState.calls, callId)
-  const dialRes = try transport.dial(makeTransportContext(rt.store, liveSession, prepared.record, false))
-  try syncCallRecord(rt.store, liveSession, { remoteCallId: dialRes.remoteCallId })
-
-  const policyState = try rt.store.policyMachine.get()
-  if (policyState.requireDisclosure) {
-    try rt.store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnSystem" })
-    try rt.store.recordCallTurn({
-      callId,
-      speaker: "TurnSystem",
-      text: "Automated assistant disclosure active for rehearsal.",
-    })
-  }
-
   let synthesizedBytes = 0
   let lastAudio: Uint8Array = new Uint8Array(0)
   effect {
+    try rt.store.callMachine.send({ type: "armCall", callId })
+    try transport.arm(makeTransportContext(rt.store, prepared.session, prepared.record, false))
+    try rt.store.callMachine.send({ type: "markArmed", callId })
+    const liveState = try rt.store.callMachine.send({ type: "startLive", callId })
+    const liveSession = Call.findCall(liveState.calls, callId)
+    const dialRes = try transport.dial(makeTransportContext(rt.store, liveSession, prepared.record, false))
+    try syncCallRecord(rt.store, liveSession, { remoteCallId: dialRes.remoteCallId })
+
+    const policyState = try rt.store.policyMachine.get()
+    if (policyState.requireDisclosure) {
+      try rt.store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnSystem" })
+      try rt.store.recordCallTurn({
+        callId,
+        speaker: "TurnSystem",
+        text: "Automated assistant disclosure active for rehearsal.",
+      })
+    }
+
     for (const heard of input.callerTurns) {
       const turn = try runProcessTurn(rt, { callId, heard, brain: input.brain, synthesize: true })
       synthesizedBytes += turn.audioBytes
@@ -645,8 +650,12 @@ effect function runRehearseCall(
       try runDenyConsent(rt, callId)
     }
   } catch effect (err) => {
-    const failedState =
-      rt.store.callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => liveState
+    const currentState = try rt.store.callMachine.get()
+    const failedState = Call.canFailCall(currentState, callId, false)
+      ? (rt.store.callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => currentState)
+      : Call.canEndCall(currentState, callId, false)
+        ? (rt.store.callMachine.send({ type: "endCall", callId, hangupConfirmed: false }) catch () => currentState)
+        : currentState
     syncCallRecord(rt.store, Call.findCall(failedState.calls, callId), {
       outcome: `rehearsal-failed:${err._tag}`,
       endedAt: try Clock.currentTimeMillis,
@@ -734,7 +743,7 @@ export function createCallOrchestrator(options: CallOrchestratorOptions): CallOr
     transports: {
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),
       MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport(),
-      Carrier: options.transports?.Carrier ?? createCartesiaCloudTransport(),
+      Carrier: options.transports?.Carrier ?? createCarrierTransport(),
     },
   }
 

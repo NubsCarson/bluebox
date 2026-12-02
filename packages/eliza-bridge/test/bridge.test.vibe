@@ -299,6 +299,85 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
           try Effect.try(() => assert.strictEqual(speakValidViaOptions, true))
           try Effect.try(() => assert.strictEqual(prepValidViaOptions, true))
           try Effect.try(() => assert.strictEqual(prepInvalidEmpty, false))
+
+          for (const blockedInput of [
+            "http://169.254.169.254/latest/meta-data",
+            "http://127.0.0.1:4290/health",
+            "https://10.0.0.1/audio.wav",
+            "https://[::ffff:127.0.0.1]/audio.wav",
+            "https://localhost/audio.wav",
+            "/etc/passwd",
+            "file:///etc/passwd",
+          ]) {
+            const blockedOutcome =
+              (tryPromise(() =>
+                configuredByInit.models.TRANSCRIPTION(emptyRuntime, {
+                  audioUrl: blockedInput,
+                  mimeType: "audio/wav",
+                }),
+              )) catch () => "__REJECTED__"
+            try Effect.try(() => assert.strictEqual(blockedOutcome, "__REJECTED__"))
+          }
+
+          const runtimeA: ElizaRuntimeLike = { agentId: "runtime-a" }
+          const runtimeB: ElizaRuntimeLike = { agentId: "runtime-b" }
+          try tryPromise(() =>
+            Promise.resolve(
+              blueboxPlugin.init?.(
+                { BLUEBOX_BASE_URL: "http://127.0.0.1:19991", BLUEBOX_VOICE_ID: "am_puck" },
+                runtimeA,
+              ),
+            ),
+          )
+          try tryPromise(() =>
+            Promise.resolve(
+              blueboxPlugin.init?.(
+                { BLUEBOX_BASE_URL: "http://127.0.0.1:19992", BLUEBOX_VOICE_ID: "bf_emma" },
+                runtimeB,
+              ),
+            ),
+          )
+          const [SingletonSvcClass] = blueboxPlugin.services!
+          const svcA = (try tryPromise(() => SingletonSvcClass!.start(runtimeA))) as BlueboxService
+          const svcB = (try tryPromise(() => SingletonSvcClass!.start(runtimeB))) as BlueboxService
+          try Effect.try(() => assert.strictEqual(svcA.invoker.baseUrl, "http://127.0.0.1:19991"))
+          try Effect.try(() => assert.strictEqual(svcB.invoker.baseUrl, "http://127.0.0.1:19992"))
+
+          let useModelAttempt = 0
+          const timeoutRuntime: ElizaRuntimeLike = {
+            agentId: "timeout-runtime",
+            useModel: () => {
+              useModelAttempt += 1
+              if (useModelAttempt === 1) {
+                return new Promise<string>(() => void 0)
+              }
+              return Promise.resolve("Recovered after timeout.")
+            },
+          }
+          const boundedBrain = createElizaCallBrain({
+            kind: "runtime",
+            runtime: timeoutRuntime,
+            timeoutMs: 60,
+          })
+          const firstReplyOutcome =
+            (tryPromise(() =>
+              boundedBrain.reply({
+                callId: "call-timeout-1",
+                objective: "Test timeout recovery",
+                history: [],
+                heard: "Hello?",
+              }),
+            )) catch () => "__TIMED_OUT__"
+          const secondReplyOutcome = try tryPromise(() =>
+            boundedBrain.reply({
+              callId: "call-timeout-1",
+              objective: "Test timeout recovery",
+              history: [],
+              heard: "Are you there?",
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(firstReplyOutcome, "__TIMED_OUT__"))
+          try Effect.try(() => assert.strictEqual(secondReplyOutcome, "Recovered after timeout."))
         },
         Effect.promise(() => server.close()),
       )

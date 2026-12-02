@@ -1,7 +1,6 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
-import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, toErrorMessage } from "@bluebox/core"
+import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, scrubSecrets, toErrorMessage } from "@bluebox/core"
 import {
-  CARTESIA_DEFAULT_VERSION,
   type SampleRate,
   type VoiceClient,
   computePcm16Rms,
@@ -29,7 +28,6 @@ import {
 import type { BlueboxStoreHandle } from "./store.vibe"
 
 export { CARTESIA_API_KEY_SECRET_ID }
-export const CARTESIA_FROM_NUMBER_SECRET_ID = "CARTESIA_FROM_NUMBER_ID"
 export const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
 export const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "Phone",
@@ -37,23 +35,6 @@ export const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "avconferenced",
   "callservicesd",
 ]
-
-export interface BinaryFetchResponseLike {
-  readonly ok: boolean
-  readonly status: number
-  arrayBuffer(): Promise<ArrayBuffer>
-  text(): Promise<string>
-}
-
-export type BinaryFetchLike = (
-  url: string,
-  init: {
-    readonly method: string
-    readonly headers: Record<string, string>
-    readonly body?: string | Uint8Array
-    readonly signal?: AbortSignal
-  },
-) => Promise<BinaryFetchResponseLike>
 
 export interface VoiceSynthesisInput {
   readonly text: string
@@ -194,6 +175,7 @@ export interface LiveDuplexSessionOptions {
     args: readonly string[],
     onLine: (line: string) => void,
     onStderr?: (line: string) => void,
+    envOverrides?: Readonly<Record<string, string>>,
   ) => Promise<LiveDuplexProcessHandle>
   readonly fileExists?: (targetPath: string) => boolean
 }
@@ -286,11 +268,13 @@ module node {
   import * as os from "node:os"
   import * as path from "node:path"
   import type {
-    BinaryFetchLike,
-    BinaryFetchResponseLike,
     LiveDuplexProcessHandle,
     TapProcessHandle,
   } from "./transports.vibe"
+
+  const DEFAULT_EXEC_TIMEOUT_MS = 30_000
+  const MAX_EXEC_OUTPUT_BYTES = 4 * 1024 * 1024
+  const MAX_DUPLEX_LINE_CHARS = 1024 * 1024
 
   /** @throws {never} */
   export function currentPlatform(): string {
@@ -318,13 +302,18 @@ module node {
     args: readonly string[],
   ): Promise<{ readonly stdout: string; readonly stderr: string }> {
     return new Promise((resolve, reject) => {
-      cpExecFile(file, [...args], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-        if (err !== null) {
-          reject(err)
-          return
-        }
-        resolve({ stdout: String(stdout), stderr: String(stderr) })
-      })
+      cpExecFile(
+        file,
+        [...args],
+        { encoding: "utf8", maxBuffer: MAX_EXEC_OUTPUT_BYTES, timeout: DEFAULT_EXEC_TIMEOUT_MS },
+        (err, stdout, stderr) => {
+          if (err !== null) {
+            reject(err)
+            return
+          }
+          resolve({ stdout: String(stdout), stderr: String(stderr) })
+        },
+      )
     })
   }
 
@@ -335,20 +324,49 @@ module node {
     stdinBytes: Uint8Array,
   ): Promise<{ readonly stdout: string; readonly stderr: string }> {
     return new Promise((resolve, reject) => {
-      const child = cpSpawn(file, [...args], { stdio: ["pipe", "pipe", "pipe"] })
+      let settled = false
+      const fail = (err: Error) => {
+        if (settled) return
+        settled = true
+        reject(err)
+      }
+      const child = cpSpawn(file, [...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+        signal: AbortSignal.timeout(DEFAULT_EXEC_TIMEOUT_MS),
+      })
       const outChunks: Buffer[] = []
       const errChunks: Buffer[] = []
+      let outBytes = 0
+      let errBytes = 0
 
       child.stdout?.on("data", (chunk: Buffer | string) => {
-        outChunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
+        if (settled) return
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+        outBytes += buf.byteLength
+        if (outBytes > MAX_EXEC_OUTPUT_BYTES) {
+          child.kill("SIGKILL")
+          fail(new Error(`Subprocess stdout exceeded ${String(MAX_EXEC_OUTPUT_BYTES)} bytes`))
+          return
+        }
+        outChunks.push(buf)
       })
       child.stderr?.on("data", (chunk: Buffer | string) => {
-        errChunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
+        if (settled) return
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+        errBytes += buf.byteLength
+        if (errBytes > MAX_EXEC_OUTPUT_BYTES) {
+          child.kill("SIGKILL")
+          fail(new Error(`Subprocess stderr exceeded ${String(MAX_EXEC_OUTPUT_BYTES)} bytes`))
+          return
+        }
+        errChunks.push(buf)
       })
       child.once("error", (err) => {
-        reject(err)
+        fail(err)
       })
       child.once("close", (code) => {
+        if (settled) return
+        settled = true
         const stdout = Buffer.concat(outChunks).toString("utf8")
         const stderr = Buffer.concat(errChunks).toString("utf8")
         if (code !== 0) {
@@ -373,10 +391,14 @@ module node {
     args: readonly string[],
     onLine: (line: string) => void,
     onStderr?: (line: string) => void,
+    envOverrides?: Readonly<Record<string, string>>,
   ): Promise<LiveDuplexProcessHandle> {
     return new Promise((resolve, reject) => {
       let settled = false
-      const child = cpSpawn(file, [...args], { stdio: ["pipe", "pipe", "pipe"] })
+      const child = cpSpawn(file, [...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: envOverrides !== undefined ? { ...process.env, ...envOverrides } : process.env,
+      })
       const exited = new Promise<number | null>((resolveExit) => {
         child.once("close", (code) => resolveExit(code))
         child.once("error", () => resolveExit(null))
@@ -389,6 +411,9 @@ module node {
         })
         child.stdout.on("data", (chunk: Buffer | string) => {
           stdoutBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+          if (stdoutBuf.length > MAX_DUPLEX_LINE_CHARS) {
+            stdoutBuf = stdoutBuf.slice(-MAX_DUPLEX_LINE_CHARS)
+          }
           let nlIdx = stdoutBuf.indexOf("\n")
           while (nlIdx >= 0) {
             const line = stdoutBuf.slice(0, nlIdx).trim()
@@ -411,6 +436,9 @@ module node {
             return
           }
           stderrBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+          if (stderrBuf.length > MAX_DUPLEX_LINE_CHARS) {
+            stderrBuf = stderrBuf.slice(-MAX_DUPLEX_LINE_CHARS)
+          }
           let nlIdx = stderrBuf.indexOf("\n")
           while (nlIdx >= 0) {
             const line = stderrBuf.slice(0, nlIdx).trim()
@@ -451,7 +479,7 @@ module node {
               if (child.stdin !== null && !child.stdin.destroyed && child.stdin.writable) {
                 child.stdin.end()
               }
-              if (!child.killed) {
+              if (child.exitCode === null && child.signalCode === null) {
                 child.kill("SIGTERM")
               }
             },
@@ -508,7 +536,7 @@ module node {
             pid: child.pid,
             exited,
             stop() {
-              if (!child.killed) {
+              if (child.exitCode === null && child.signalCode === null) {
                 child.kill("SIGTERM")
               }
             },
@@ -517,38 +545,9 @@ module node {
       })
     })
   }
-
-  /** @throws {Error} */
-  export async function binaryFetchRequest(
-    url: string,
-    method: string,
-    headers: Record<string, string>,
-    body: string | Uint8Array | undefined,
-    signal: AbortSignal,
-    fetchImpl?: BinaryFetchLike,
-  ): Promise<{ readonly ok: boolean; readonly status: number; readonly bytes: Uint8Array; readonly text: string }> {
-    const runner: BinaryFetchLike =
-      fetchImpl ??
-      ((targetUrl, init) =>
-        globalThis.fetch(targetUrl, {
-          method: init.method,
-          headers: init.headers,
-          body: init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body,
-          signal: init.signal,
-        }) as Promise<BinaryFetchResponseLike>)
-    const response = await runner(url, { method, headers, body, signal })
-    if (!response.ok) {
-      const errText = await response.text()
-      return { ok: false, status: response.status, bytes: new Uint8Array(0), text: errText }
-    }
-    const ab = await response.arrayBuffer()
-    const bytes = new Uint8Array(ab)
-    return { ok: true, status: response.status, bytes, text: Buffer.from(bytes).toString("utf8") }
-  }
 }
 
 import {
-  binaryFetchRequest,
   currentPlatform,
   defaultBlueboxBinDir,
   execFilePromise,
@@ -698,7 +697,7 @@ export function createVoiceClientBridge(client: VoiceClient): VoiceBridge {
           throw new PhoneTransportError({
             transport: "voice-client-bridge",
             operation: "synthesize",
-            detail: toErrorMessage(err),
+            detail: scrubSecrets(toErrorMessage(err)).text,
           })
         }
       return res.audio
@@ -713,7 +712,7 @@ export function createVoiceClientBridge(client: VoiceClient): VoiceBridge {
           throw new PhoneTransportError({
             transport: "voice-client-bridge",
             operation: "transcribe",
-            detail: toErrorMessage(err),
+            detail: scrubSecrets(toErrorMessage(err)).text,
           })
         }
       return res.text
@@ -981,7 +980,13 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         }
         throw err
       }
-      try context.store.markAudioLeaseNeedsHangup(context.callId)
+      context.store.markAudioLeaseNeedsHangup(context.callId) catch effect (err) => {
+        if (spawnedTap !== undefined) {
+          activeTaps.delete(context.callId)
+          try sync(() => spawnedTap.stop())
+        }
+        throw err
+      }
       return {
         connected: true,
         remoteCallId: `mac-continuity:${context.callId}`,
@@ -1026,143 +1031,74 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
   }
 }
 
-export interface CartesiaCloudTransportOptions {
-  readonly baseUrl?: string
-  readonly cartesiaVersion?: string
-  readonly timeoutMs?: number
+export interface CarrierTransportOptions {
   readonly voiceBridge?: VoiceBridge
-  readonly fetchImpl?: BinaryFetchLike
+  readonly onArm?: (context: TransportCallContext) => Promise<TransportArmResult> | TransportArmResult
+  readonly onDial?: (context: TransportCallContext) => Promise<TransportDialResult> | TransportDialResult
+  readonly onHangup?: (context: TransportCallContext) => Promise<TransportHangupResult> | TransportHangupResult
 }
 
-export interface CartesiaCloudTransport extends CallTransport {
-  pollRemoteStatus(
-    store: BlueboxStoreHandle,
-    remoteCallId: string,
-  ): { readonly remoteCallId: string; readonly status: string }!(PhoneTransportError | SecretVaultError)
-}
+export type CarrierTransport = CallTransport
 
-export function createCartesiaCloudTransport(options?: CartesiaCloudTransportOptions): CartesiaCloudTransport {
-  const baseUrl = (options?.baseUrl ?? "https://api.cartesia.ai").replace(/\/+$/, "")
-  const cartesiaVersion = options?.cartesiaVersion ?? CARTESIA_DEFAULT_VERSION
-  const timeoutMs = Math.max(100, options?.timeoutMs ?? 20000)
-  const fallbackVoiceBridge = options?.voiceBridge ?? createDeterministicVoiceBridge()
-
-  effect function requireCloudCredentials(store: BlueboxStoreHandle): {
-    readonly apiKey: string
-    readonly fromNumberId: string
-  }!(PhoneTransportError | SecretVaultError) {
-    const apiKey = try store.readSecret(CARTESIA_API_KEY_SECRET_ID)
-    const fromNumberId = try store.readSecret(CARTESIA_FROM_NUMBER_SECRET_ID)
-    if (apiKey === undefined || apiKey.trim() === "" || fromNumberId === undefined || fromNumberId.trim() === "") {
-      throw new PhoneTransportError({
-        transport: "cartesia-cloud",
-        operation: "credentials",
-        detail: "CARTESIA_API_KEY and CARTESIA_FROM_NUMBER_ID must be stored in encrypted secrets before dialing",
-      })
-    }
-    return { apiKey: apiKey.trim(), fromNumberId: fromNumberId.trim() }
-  }
-
-  effect function callCloudApi(
-    operation: string,
-    method: string,
-    endpointPath: string,
-    apiKey: string,
-    body?: string,
-  ): Record<string, unknown>!PhoneTransportError {
-    const headers: Record<string, string> = {
-      "cartesia-version": cartesiaVersion,
-      "x-api-key": apiKey,
-    }
-    if (body !== undefined) {
-      headers["content-type"] = "application/json"
-    }
-    const req = tryPromise({
-      try: (signal) =>
-        binaryFetchRequest(`${baseUrl}${endpointPath}`, method, headers, body, signal, options?.fetchImpl),
-      catch: (cause) =>
-        new PhoneTransportError({
-          transport: "cartesia-cloud",
-          operation,
-          detail: toErrorMessage(cause),
-        }),
-    })
-    const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
-    if (Option.isNone(maybeRes)) {
-      throw new PhoneTransportError({
-        transport: "cartesia-cloud",
-        operation,
-        detail: `Cartesia Cloud timed out after ${String(timeoutMs)}ms`,
-      })
-    }
-    const res = maybeRes.value
-    if (!res.ok) {
-      throw new PhoneTransportError({
-        transport: "cartesia-cloud",
-        operation,
-        detail: `Cartesia Cloud returned HTTP ${String(res.status)}`,
-        statusCode: res.status,
-      })
-    }
-    if (res.text.trim() === "") {
-      return {}
-    }
-    return try Effect.try({
-      try: () => JSON.parse(res.text) as Record<string, unknown>,
-      catch: (cause) =>
-        new PhoneTransportError({
-          transport: "cartesia-cloud",
-          operation,
-          detail: toErrorMessage(cause),
-        }),
-    })
-  }
+export function createCarrierTransport(options?: CarrierTransportOptions): CarrierTransport {
+  const voiceBridge = options?.voiceBridge ?? createDeterministicVoiceBridge()
 
   return {
     mode: "Carrier",
     name: "carrier",
     effect arm(context) {
-      try requireCloudCredentials(context.store)
+      if (options?.onArm !== undefined) {
+        const handler = options.onArm
+        return try tryPromise({
+          try: () => Promise.resolve(handler(context)),
+          catch: (cause) =>
+            new PhoneTransportError({
+              transport: "carrier",
+              operation: "arm",
+              detail: scrubSecrets(toErrorMessage(cause)).text,
+            }),
+        })
+      }
+      if (options?.onDial === undefined) {
+        throw new PhoneTransportError({
+          transport: "carrier",
+          operation: "arm",
+          detail:
+            "Carrier transport requires configured SIP or Media Streams provider credentials (run `bluebox setup` or supply a carrier handler)",
+        })
+      }
       return { armed: true, audioRouteLeased: false }
     },
     effect dial(context) {
-      const creds = try requireCloudCredentials(context.store)
       const normalized = normalizePhoneNumber(context.destination)
       if (normalized === undefined) {
         throw new PhoneTransportError({
-          transport: "cartesia-cloud",
+          transport: "carrier",
           operation: "dial",
           detail: `Invalid E.164 destination: ${context.destination}`,
         })
       }
-      const data = try callCloudApi(
-        "dial",
-        "POST",
-        "/calls",
-        creds.apiKey,
-        JSON.stringify({
-          to: normalized,
-          from_number_id: creds.fromNumberId,
-          voice_id: context.voiceId,
-          metadata: {
-            call_id: context.callId,
-            objective: context.objective,
-          },
-        }),
-      )
-      const remoteCallId = typeof data["id"] === "string" && data["id"] !== "" ? data["id"] : `cloud:${context.callId}`
-      return { connected: true, remoteCallId }
-    },
-    effect pollRemoteStatus(store, remoteCallId) {
-      const creds = try requireCloudCredentials(store)
-      const data = try callCloudApi("pollRemoteStatus", "GET", `/calls/${encodeURIComponent(remoteCallId)}`, creds.apiKey)
-      return {
-        remoteCallId,
-        status: typeof data["status"] === "string" ? data["status"] : "unknown",
+      if (options?.onDial === undefined) {
+        throw new PhoneTransportError({
+          transport: "carrier",
+          operation: "dial",
+          detail:
+            "Carrier transport requires configured SIP or Media Streams provider credentials (run `bluebox setup` or supply a carrier handler)",
+        })
       }
+      const dialHandler = options.onDial
+      return try tryPromise({
+        try: () => Promise.resolve(dialHandler({ ...context, destination: normalized })),
+        catch: (cause) =>
+          new PhoneTransportError({
+            transport: "carrier",
+            operation: "dial",
+            detail: scrubSecrets(toErrorMessage(cause)).text,
+          }),
+      })
     },
     effect speak(context, text) {
-      const audio = try fallbackVoiceBridge.synthesize({
+      const audio = try voiceBridge.synthesize({
         text,
         voiceId: context.voiceId,
         sampleRate: 16000,
@@ -1171,12 +1107,20 @@ export function createCartesiaCloudTransport(options?: CartesiaCloudTransportOpt
       return { audio, byteLength: audio.byteLength }
     },
     effect sendDtmf(_context, digits) {
-      return try encodeDtmfWav("cartesia-cloud", digits, 16000)
+      return try encodeDtmfWav("carrier", digits, 16000)
     },
     effect hangup(context) {
-      if (context.remoteCallId !== undefined && context.remoteCallId !== "") {
-        const creds = try requireCloudCredentials(context.store)
-        try callCloudApi("hangup", "POST", `/calls/${encodeURIComponent(context.remoteCallId)}/hangup`, creds.apiKey, "{}")
+      if (options?.onHangup !== undefined) {
+        const hangupHandler = options.onHangup
+        return try tryPromise({
+          try: () => Promise.resolve(hangupHandler(context)),
+          catch: (cause) =>
+            new PhoneTransportError({
+              transport: "carrier",
+              operation: "hangup",
+              detail: scrubSecrets(toErrorMessage(cause)).text,
+            }),
+        })
       }
       return { hangupConfirmed: true, leaseReleased: false }
     },
@@ -1312,8 +1256,9 @@ export effect function startLiveDuplexSession(
     options.callId,
   ]
 
+  const envOverrides: Record<string, string> = {}
   if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
-    args.push("--api-key", options.apiKey.trim())
+    envOverrides.BLUEBOX_API_KEY = options.apiKey.trim()
   }
   if (options.monitorDevice !== undefined && options.monitorDevice.trim() !== "") {
     args.push("--monitor-device", options.monitorDevice.trim())
@@ -1347,7 +1292,8 @@ export effect function startLiveDuplexSession(
     options.relayCallerKey !== undefined &&
     options.relayCallerKey.trim() !== ""
   if (useHttpRelay && options.relayUrl !== undefined && options.relayCallerKey !== undefined) {
-    args.push("--relay-url", options.relayUrl.trim(), "--caller-key", options.relayCallerKey.trim())
+    args.push("--relay-url", options.relayUrl.trim())
+    envOverrides.BLUEBOX_RELAY_CALLER_KEY = options.relayCallerKey.trim()
   }
 
   const localBrain: CallBrain | undefined =
@@ -1360,6 +1306,14 @@ export effect function startLiveDuplexSession(
   let stopped = false
   let turnGeneration = 0
   let handleRef: LiveDuplexProcessHandle | undefined = undefined
+  let activeBrainFiber: Fiber.Fiber<void, never> | undefined = undefined
+
+  const pushHistory = (entry: CallBrainHistoryEntry): void => {
+    history.push(entry)
+    if (history.length > 20) {
+      history.splice(0, history.length - 20)
+    }
+  }
 
   const handleLine = (line: string): void => {
     const event = parseLiveDuplexEvent(line, options.callId)
@@ -1378,9 +1332,15 @@ export effect function startLiveDuplexSession(
     turnGeneration += 1
     const myGen = turnGeneration
     const historySnapshot = history.slice(-20)
-    history.push({ speaker: "TurnCaller", text: event.text })
+    pushHistory({ speaker: "TurnCaller", text: event.text })
 
-    void runPromise(
+    if (activeBrainFiber !== undefined) {
+      const superseded = activeBrainFiber
+      activeBrainFiber = undefined
+      void runPromise(Effect.ignore(Fiber.interrupt(superseded)))
+    }
+
+    const fiber = runFork(
       effect {
         const reply =
           localBrain.reply({
@@ -1398,7 +1358,7 @@ export effect function startLiveDuplexSession(
         if (reply === undefined || reply.trim() === "" || stopped || myGen !== turnGeneration) {
           return
         }
-        history.push({ speaker: "TurnAgent", text: reply })
+        pushHistory({ speaker: "TurnAgent", text: reply })
         handleRef?.writeLine(
           JSON.stringify({
             type: "speak",
@@ -1409,16 +1369,17 @@ export effect function startLiveDuplexSession(
         )
       },
     )
+    activeBrainFiber = fiber
   }
 
   const spawner = options.spawnDuplex ?? spawnDuplexProcess
   const proc = try tryPromise({
-    try: () => spawner(pythonBin, args, handleLine, options.onError),
+    try: () => spawner(pythonBin, args, handleLine, options.onError, envOverrides),
     catch: (cause) =>
       new PhoneTransportError({
         transport: "mac-duplex",
         operation: "spawn",
-        detail: toErrorMessage(cause),
+        detail: scrubSecrets(toErrorMessage(cause)).text,
       }),
   })
   handleRef = proc
@@ -1451,6 +1412,14 @@ export effect function startLiveDuplexSession(
         return
       }
       stopped = true
+      if (activeBrainFiber !== undefined) {
+        const running = activeBrainFiber
+        activeBrainFiber = undefined
+        void runPromise(Effect.ignore(Fiber.interrupt(running)))
+      }
+      if (options.relayHub !== undefined) {
+        void runPromise(Effect.ignore(options.relayHub.cancelCallTurns(options.callId)))
+      }
       proc.writeLine(JSON.stringify({ type: "stop" }))
       proc.stop()
     },
