@@ -54,6 +54,8 @@ function contentTypeForPath(filePath: string): string {
       return "font/woff2";
     case ".ttf":
       return "font/ttf";
+    case ".wav":
+      return "audio/wav";
     case ".json":
       return "application/json; charset=utf-8";
     case ".md":
@@ -63,7 +65,7 @@ function contentTypeForPath(filePath: string): string {
   }
 }
 
-const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf"]);
+const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".wav"]);
 
 function tryServeStatic(consoleDir: string | undefined, request: RawHttpRequest): HttpResponseSpec | undefined {
   if (!consoleDir || !fs.existsSync(consoleDir)) {

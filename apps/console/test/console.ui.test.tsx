@@ -107,17 +107,18 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(hwImg).not.toBeNull();
     expect(container.textContent).toContain("Paradee-8M · 51ms");
     expect(container.textContent).toContain("Phonon-2 · 39ms");
-    expect(container.textContent).toContain("Start daemon to audition live");
+    expect(container.textContent).toContain("Browser demo · install locally to run live");
 
     act(() => {
       findButton(container, "2600 Hz").click();
     });
     expect(container.textContent).toContain("2600 Hz");
 
-    act(() => {
+    await act(async () => {
       findButton(container, "Hear Paradee-8M").click();
+      await flushMicrotasks();
     });
-    expect(container.textContent).toContain("Start daemon to audition live");
+    expect(container.textContent).toContain("Paradee-8M sample");
 
     const localSafeBtn = findButton(container, "LocalSafe");
     const liveAutoBtn = findButton(container, "LiveAutonomous");

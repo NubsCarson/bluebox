@@ -93,14 +93,45 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
 
   const releaseSpeechAudio = () => {
     if (audioRef.current !== null) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
+      const prev = audioRef.current;
       audioRef.current = null;
+      prev.onended = null;
+      prev.onerror = null;
+      prev.pause();
+      prev.removeAttribute("src");
     }
     if (audioUrlRef.current !== null && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
     }
+  };
+
+  const playAudioUrl = async (url: string, revokeOnEnd: boolean, seq: number, playingLabel: string) => {
+    if (typeof Audio === "undefined") {
+      setSpeechState("playing");
+      setSpeechNote(playingLabel);
+      return;
+    }
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    audioUrlRef.current = revokeOnEnd ? url : null;
+    audio.onended = () => {
+      if (seq === speechSeqRef.current && audioRef.current === audio) {
+        releaseSpeechAudio();
+        setSpeechState("idle");
+        setSpeechNote("");
+      }
+    };
+    audio.onerror = () => {
+      if (seq === speechSeqRef.current && audioRef.current === audio) {
+        releaseSpeechAudio();
+        setSpeechState("error");
+        setSpeechNote("Audio playback unavailable");
+      }
+    };
+    setSpeechState("playing");
+    setSpeechNote(playingLabel);
+    await audio.play();
   };
 
   const triggerMfKey = (key: MfKeySpec) => {
@@ -131,13 +162,19 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
     if (toneState === "unavailable") setToneState("idle");
 
     if (!liveNodeDetected) {
-      setSpeechState("offline");
-      setSpeechNote("Start daemon to audition live");
+      try {
+        await playAudioUrl("/paradee-demo.wav", false, seq, "Paradee-8M sample · install locally to run live");
+      } catch {
+        if (seq !== speechSeqRef.current) return;
+        releaseSpeechAudio();
+        setSpeechState("offline");
+        setSpeechNote("Paradee-8M sample clip");
+      }
       return;
     }
 
     setSpeechState("loading");
-    setSpeechNote("Synthesizing…");
+    setSpeechNote("Synthesizing live…");
 
     try {
       const response = await fetch("/tts/bytes", {
@@ -145,50 +182,35 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
         headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
         body: JSON.stringify({
           model_id: "paradee-8m",
-          transcript: "Bluebox online. Sub-sixty millisecond local voice, zero cloud bills.",
+          transcript: "Bluebox online. Local voice on your Mac, zero cloud bills.",
           voice: { mode: "id", id: "af_heart" },
           output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
         }),
       });
       if (seq !== speechSeqRef.current) return;
       if (!response.ok) {
-        setSpeechState("error");
-        setSpeechNote(`HTTP ${String(response.status)}`);
+        await playAudioUrl("/paradee-demo.wav", false, seq, "Paradee-8M sample clip");
         return;
       }
-      const blob = await response.blob();
+      const rawBlob = await response.blob();
+      const blob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: "audio/wav" });
       if (seq !== speechSeqRef.current) return;
-      if (typeof Audio === "undefined" || typeof URL.createObjectURL !== "function") {
+      if (typeof URL.createObjectURL !== "function") {
         setSpeechState("playing");
         setSpeechNote(`${String(blob.size)} bytes`);
         return;
       }
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audioRef.current = audio;
-      audioUrlRef.current = url;
-      audio.addEventListener("ended", () => {
-        if (seq === speechSeqRef.current) {
-          releaseSpeechAudio();
-          setSpeechState("idle");
-          setSpeechNote("");
-        }
-      });
-      audio.addEventListener("error", () => {
-        if (seq === speechSeqRef.current) {
-          releaseSpeechAudio();
-          setSpeechState("error");
-          setSpeechNote("Audio decode failed");
-        }
-      });
-      setSpeechState("playing");
-      setSpeechNote("Playing Paradee-8M");
-      await audio.play();
+      await playAudioUrl(url, true, seq, "Playing live Paradee-8M from your Mac");
     } catch {
       if (seq !== speechSeqRef.current) return;
       releaseSpeechAudio();
-      setSpeechState("error");
-      setSpeechNote("Start daemon to audition live");
+      try {
+        await playAudioUrl("/paradee-demo.wav", false, seq, "Paradee-8M sample clip");
+      } catch {
+        setSpeechState("error");
+        setSpeechNote("Audio playback unavailable");
+      }
     }
   };
 
@@ -258,8 +280,8 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
             : speechNote !== ""
               ? speechNote
               : liveNodeDetected
-                ? "Daemon ready · 127.0.0.1:4290"
-                : "Start daemon to audition live"}
+                ? "Live local daemon · 127.0.0.1:4290"
+                : "Browser demo · install locally to run live"}
         </p>
 
         <div className="grid grid-cols-2 gap-2 border-t border-border pt-4">

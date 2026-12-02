@@ -158,9 +158,12 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
 
   const releaseAudio = () => {
     if (currentAudio !== null) {
-      currentAudio.pause();
-      currentAudio.src = "";
+      const prev = currentAudio;
       currentAudio = null;
+      prev.onended = null;
+      prev.onerror = null;
+      prev.pause();
+      prev.removeAttribute("src");
     }
     if (currentAudioUrl !== null && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
       URL.revokeObjectURL(currentAudioUrl);
@@ -299,21 +302,21 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
             const audio = new Audio(url);
             currentAudio = audio;
             currentAudioUrl = url;
-            audio.addEventListener("ended", () => {
-              if (mySeq === auditionSeq) {
+            audio.onended = () => {
+              if (mySeq === auditionSeq && currentAudio === audio) {
                 releaseAudio();
                 emit({ ...state, audition: IDLE_AUDITION });
               }
-            });
-            audio.addEventListener("error", () => {
-              if (mySeq === auditionSeq) {
+            };
+            audio.onerror = () => {
+              if (mySeq === auditionSeq && currentAudio === audio) {
                 releaseAudio();
                 emit({
                   ...state,
                   audition: { status: "error", voiceId, message: "Browser could not decode audition audio." },
                 });
               }
-            });
+            };
             emit({
               ...state,
               audition: { status: "playing", voiceId, message: `Playing ${voiceId} (${String(blob.size)} bytes)` },
