@@ -76,6 +76,32 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 
 ---
 
+## In-Chat Voice Mode (Control Any Agent by Voice)
+
+Whenever the user asks to **use voice mode**, **talk by voice**, or **control this chat hands-free** in **Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes**, or any agent with shell access, run the single-turn `bluebox talk --once` loop:
+
+1. **Speak & listen in one turn:**
+   ```sh
+   pnpm --silent bluebox talk --once --say "Voice mode is on. What would you like me to do?" --listen --json
+   ```
+   (Or `node packages/cli/src/main.ts talk --once --say "..." --listen --json`.)
+   Bluebox speaks your reply locally via **Kokoro-82M** (default `--model kokoro`, `--voice af_heart`, or switch to `--model paradee-8m` / a consented voice clone), plays a soft open/close chime (omit with `--no-chime`), captures one utterance with speech-band (250–3600 Hz) adaptive VAD (`--wait-timeout 25 --silence-ms 1750`), transcribes locally via **Parakeet-v3**, and prints pure JSON on stdout (`data.heard`, `data.timedOut`, `data.ttsLatencyMs`, `data.sttLatencyMs`, `data.vad`).
+2. **Act on `data.heard` with all your agent tools:**
+   Execute code edits, searches, tests, git commands, or Bluebox tools directly in the active chat session—keeping full conversation context and tool access.
+3. **Speak the result back & keep listening:**
+   Summarize what you did in 1–2 short, natural spoken sentences (no markdown, code blocks, or secrets) and run the next `bluebox talk --once --say "<short spoken reply>" --listen --json` turn. If `data.timedOut` is `true`, pause cleanly or check in once.
+4. **Stop immediately on voice command:**
+   When `data.heard` says *"stop"* or *"exit voice mode"* (or *"end voice mode"* / *"goodbye"*), speak a short closing confirmation without `--listen` (`bluebox talk --once --say "Exiting voice mode." --json`) and stop the loop immediately.
+
+**Continuous Terminal Voice Mode (Outside Chat):**
+For standalone terminal duplex voice sessions with a CLI or HTTP LLM brain, run:
+```sh
+pnpm --silent bluebox talk --cmd "claude -p" --voice af_heart
+```
+Test configuration silently without opening audio hardware anytime using `--dry-run --json`.
+
+---
+
 ## 1. Connect MCP (Local `stdio` or OAuth 2.1 HTTP)
 
 ### Local Agents (Any MCP Client: Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes, Nub Stack)
@@ -254,7 +280,7 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--spawn-voice] [--smoke] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
-bluebox talk [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
+bluebox talk [--once] [--say <text>] [--listen] [--model <id>] [--wait-timeout <sec>] [--silence-ms <ms>] [--no-chime] [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--mode Rehearsal|Carrier|MacContinuity] [--json]

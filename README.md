@@ -70,6 +70,31 @@ bash packages/voice/native/setup-voice-env.sh
 
 ---
 
+## In-Chat Voice Mode (Control Any Agent by Voice)
+
+Control **any AI agent directly inside its own chat session** (**Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes**, or any shell-capable agent) by voice while keeping 100% of your agent's tools, memory, and workspace context:
+
+```sh
+pnpm --silent bluebox talk --once --say "Voice mode is on. What would you like me to do?" --listen --json
+```
+
+**How the In-Chat Voice Loop works:**
+1. Ask your agent in chat to **use voice mode** (once [`SKILL.md`](skills/bluebox/SKILL.md) is installed via `bluebox setup --install-skill`, it knows the loop automatically).
+2. Your agent runs `bluebox talk --once --say "<short spoken reply>" --listen --json` — speaking locally via **Kokoro-82M** (or `--model paradee-8m` / a consented voice clone via `--voice <id>`), listening with speech-band (250–3600 Hz) adaptive VAD (`--wait-timeout 25 --silence-ms 1750`, soft chimes unless `--no-chime`), transcribing locally with **Parakeet-v3**, and returning pure JSON (`data.heard`, `data.timedOut`, `data.ttsLatencyMs`, `data.sttLatencyMs`, `data.vad`).
+3. Your agent acts on `data.heard` using all of its native tools, then speaks the short result back via `--say` and keeps listening.
+4. Say **"stop"** or **"exit voice mode"** at any time — the agent confirms (`bluebox talk --once --say "Exiting voice mode." --json` without `--listen`) and exits voice mode immediately.
+
+**Continuous Terminal Voice Mode (`--cmd` / Local LLM):**
+To talk hands-free with any external CLI or local LLM directly in a terminal window (outside an active chat session):
+
+```sh
+pnpm bluebox talk --cmd "claude -p" --voice af_heart
+```
+
+Inspect resolved voice, model, script, and audio devices silently anytime with `--dry-run --json`.
+
+---
+
 ## Verified Speed Benchmarks (`pnpm bench:voice`)
 
 Measured live against `http://127.0.0.1:4290` on **Apple M5 Pro (arm64 · 48 GB RAM · macOS 26.6.2)** across `5` warm runs per row after warmup — full report, hardware loopback proof, and tuning notes in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**. Reproduce locally anytime with `pnpm bench:voice` (and attach fresh output when opening PRs via [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)).
@@ -206,7 +231,7 @@ export const agentPlugins = [
 
 ---
 
-## Read-Only Contacts Lookup, Carrier SIP/Streams, Mac Phone Continuity & Live Voice Mode
+## Read-Only Contacts Lookup, Carrier SIP/Streams & Mac Phone Continuity
 
 ### Read-Only macOS Contacts Search (`contacts_search` / `bluebox contacts search`)
 
@@ -231,14 +256,6 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 
 - **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk — zero tunnels required).
 - **Bidirectional Media Streams:** `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
-
-### Live Voice Mode for Any Agent (`bluebox talk`)
-
-Talk hands-free with any local CLI or HTTP agent using your Mac's microphone/speakers without placing a phone call:
-
-```sh
-pnpm bluebox talk --cmd "claude -p" --voice af_heart
-```
 
 ### Mac Phone Continuity, CoreAudio Duplex & `BlueboxHelper.app`
 
@@ -283,7 +300,7 @@ Every CLI command supports `--json` and `--help`:
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--spawn-voice] [--smoke] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
-bluebox talk [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
+bluebox talk [--once] [--say <text>] [--listen] [--model <id>] [--wait-timeout <sec>] [--silence-ms <ms>] [--no-chime] [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]
 bluebox voice <list|health|speak|transcribe|clone> [--json]
 bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--mode Rehearsal|Carrier|MacContinuity] [--json]

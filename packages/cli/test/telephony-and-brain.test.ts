@@ -1,4 +1,5 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"
+import { execFile } from "node:child_process";
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
@@ -43,6 +44,40 @@ import {
 } from "../src/index.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
+const CLI_MAIN = path.join(REPO_ROOT, "packages/cli/src/main.ts");
+const VOICE_TURN_SCRIPT = path.join(REPO_ROOT, "packages/voice/native/bluebox_voice_turn.py");
+
+function runRealProcess(
+  bin: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      [...args],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        timeout: 20_000,
+        maxBuffer: 2 * 1024 * 1024,
+        ...(env ? { env } : {}),
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ code: 0, stdout, stderr });
+          return;
+        }
+        const execErr = err as Error & { readonly code?: string | number };
+        resolve({
+          code: typeof execErr.code === "number" ? execErr.code : 1,
+          stdout: typeof stdout === "string" ? stdout : "",
+          stderr: typeof stderr === "string" ? stderr : "",
+        });
+      },
+    );
+  });
+}
 
 async function invokeCli(argv: readonly string[]): Promise<{
   readonly code: number;
@@ -849,6 +884,147 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
       expect((await invokeCli(["brain", "status", "--llm-url", "http://169.254.169.254", "--json"])).code).toBe(2);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('bluebox talk --once dry-run, strict numeric/URL exit code 2, env-only API key handoff, and py_compile succeed silently (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const pyCompile = await runRealProcess("python3", ["-m", "py_compile", VOICE_TURN_SCRIPT]);
+    expect(pyCompile.code).toBe(0);
+
+    const dryRun = await runRealProcess(process.execPath, [
+      CLI_MAIN,
+      "talk",
+      "--once",
+      "--say",
+      "Hello from voice mode",
+      "--listen",
+      "--voice",
+      "af_heart",
+      "--model",
+      "paradee-8m",
+      "--wait-timeout",
+      "18",
+      "--silence-ms",
+      "1500",
+      "--no-chime",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryRun.code).toBe(0);
+    expect(dryRun.stderr).toBe("");
+    const dryJson = JSON.parse(dryRun.stdout) as {
+      readonly ok?: boolean;
+      readonly command?: string;
+      readonly data?: {
+        readonly dryRun?: boolean;
+        readonly mode?: string;
+        readonly voice?: string;
+        readonly model?: string;
+        readonly say?: string;
+        readonly listen?: boolean;
+        readonly waitTimeoutSec?: number;
+        readonly silenceMs?: number;
+        readonly chime?: boolean;
+        readonly script?: string;
+        readonly scriptExists?: boolean;
+      };
+    };
+    expect(dryJson.ok).toBe(true);
+    expect(dryJson.command).toBe("talk");
+    expect(dryJson.data?.dryRun).toBe(true);
+    expect(dryJson.data?.mode).toBe("once");
+    expect(dryJson.data?.voice).toBe("af_heart");
+    expect(dryJson.data?.model).toBe("paradee-8m");
+    expect(dryJson.data?.say).toBe("Hello from voice mode");
+    expect(dryJson.data?.listen).toBe(true);
+    expect(dryJson.data?.waitTimeoutSec).toBe(18);
+    expect(dryJson.data?.silenceMs).toBe(1500);
+    expect(dryJson.data?.chime).toBe(false);
+    expect(dryJson.data?.script?.endsWith("bluebox_voice_turn.py")).toBe(true);
+    expect(dryJson.data?.scriptExists).toBe(true);
+
+    const invalidCases: readonly (readonly string[])[] = [
+      ["talk", "--once", "--wait-timeout", "0", "--dry-run", "--json"],
+      ["talk", "--once", "--wait-timeout", "bogus", "--dry-run", "--json"],
+      ["talk", "--once", "--wait-timeout", "-5", "--dry-run", "--json"],
+      ["talk", "--once", "--silence-ms", "50", "--dry-run", "--json"],
+      ["talk", "--once", "--silence-ms", "12.5", "--dry-run", "--json"],
+      ["talk", "--once", "--silence-ms", "abc", "--dry-run", "--json"],
+      ["talk", "--once", "--voice-url", "file:///etc/passwd", "--dry-run", "--json"],
+      ["talk", "--once", "--voice-url", "http://169.254.169.254", "--dry-run", "--json"],
+      ["talk", "--once", "--cmd", "claude -p", "--dry-run", "--json"],
+    ];
+    for (const argv of invalidCases) {
+      const res = await runRealProcess(process.execPath, [CLI_MAIN, ...argv]);
+      expect(res.code).toBe(2);
+      const parsed = JSON.parse(res.stdout) as { readonly ok?: boolean; readonly error?: string };
+      expect(parsed.ok).toBe(false);
+      expect(typeof parsed.error).toBe("string");
+    }
+
+    const pyBadUrl = await runRealProcess("python3", [VOICE_TURN_SCRIPT, "--voice-url", "file:///etc/passwd", "--say", "hi"]);
+    expect(pyBadUrl.code).toBe(2);
+    expect((JSON.parse(pyBadUrl.stdout) as { readonly ok?: boolean }).ok).toBe(false);
+
+    const pyMetaUrl = await runRealProcess("python3", [VOICE_TURN_SCRIPT, "--voice-url", "http://169.254.169.254", "--say", "hi"]);
+    expect(pyMetaUrl.code).toBe(2);
+    expect((JSON.parse(pyMetaUrl.stdout) as { readonly ok?: boolean }).ok).toBe(false);
+
+    let capturedPath = "";
+    let capturedApiKey = "";
+    let capturedBody = "";
+    const server = http.createServer((req, res) => {
+      capturedPath = req.url ?? "";
+      capturedApiKey = typeof req.headers["x-api-key"] === "string" ? req.headers["x-api-key"] : "";
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        capturedBody = Buffer.concat(chunks).toString("utf8");
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ detail: "mock voice offline" }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+    try {
+      const secretKey = "bb-silent-env-secret-check";
+      const turnErr = await runRealProcess(
+        process.execPath,
+        [
+          CLI_MAIN,
+          "talk",
+          "--once",
+          "--say",
+          "Silent HTTP verification",
+          "--voice",
+          "af_heart",
+          "--model",
+          "kokoro",
+          "--voice-url",
+          `http://127.0.0.1:${String(port)}`,
+          "--json",
+        ],
+        { ...process.env, BLUEBOX_API_KEY: secretKey },
+      );
+      expect(turnErr.code).toBe(1);
+      expect(turnErr.stdout).not.toContain(secretKey);
+      const errJson = JSON.parse(turnErr.stdout) as { readonly ok?: boolean; readonly command?: string; readonly error?: string };
+      expect(errJson.ok).toBe(false);
+      expect(errJson.command).toBe("talk");
+      expect(errJson.error).toContain("503");
+      expect(capturedPath).toBe("/tts/bytes");
+      expect(capturedApiKey).toBe(secretKey);
+      const sentPayload = JSON.parse(capturedBody) as {
+        readonly model_id?: string;
+        readonly transcript?: string;
+        readonly voice?: { readonly id?: string };
+      };
+      expect(sentPayload.model_id).toBe("kokoro");
+      expect(sentPayload.transcript).toBe("Silent HTTP verification");
+      expect(sentPayload.voice?.id).toBe("af_heart");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });
