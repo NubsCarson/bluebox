@@ -267,7 +267,7 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
           sessionId: "pair-1",
           humanConfirmed: true,
         })
-        const collected = try pairingMachine.send({
+        const collectEvent = try Pairing.decodeEvent({
           type: "collectPairing",
           sessionId: "pair-1",
           tokenId: "tok-1",
@@ -275,6 +275,7 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
           secretToken: rawToken,
           tokenExpiresAt: 20,
         })
+        const collected = try pairingMachine.send(collectEvent)
         try Effect.try(() => {
           assert.strictEqual(collected.sessions[0]?.status, "PairCollected")
           assert.strictEqual(collected.tokens[0]?.tokenHash, tokenHash)
