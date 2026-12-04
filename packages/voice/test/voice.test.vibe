@@ -6,6 +6,7 @@ import {
   MAX_WS_STT_BUFFER_BYTES,
   computePcm16Rms,
   createVoiceClient,
+  createVoiceDaemonSupervisor,
   createVoiceHttpHandler,
   decodeAlaw,
   decodeMulaw,
@@ -24,8 +25,9 @@ module node {
   import * as http from "node:http"
   import * as os from "node:os"
   import * as path from "node:path"
-  import WebSocket from "ws"
+  import WebSocket, { WebSocketServer } from "ws"
   import type { VoiceHttpHandler } from "../src/index.vibe"
+  import { spawnDaemonProcess } from "../src/platform.ts"
 
   export interface TestServerHandle {
     readonly baseUrl: string
@@ -242,16 +244,73 @@ module node {
       ws.on("error", reject)
     })
   }
+
+  export function startAbruptCloseWsServer(): Promise<{ readonly baseUrl: string; readonly close: () => Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const server = http.createServer()
+      const wss = new WebSocketServer({ server })
+      wss.on("connection", (ws) => {
+        ws.terminate()
+      })
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address()
+        if (addr === null || typeof addr === "string") {
+          reject(new Error("Failed to bind WS server"))
+          return
+        }
+        resolve({
+          baseUrl: `http://127.0.0.1:${addr.port}`,
+          close: () =>
+            new Promise((done) => {
+              wss.close(() => server.close(() => done()))
+            }),
+        })
+      })
+    })
+  }
+
+  export function connectWsAndAwaitClose(url: string, headers: Readonly<Record<string, string>>): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers: { ...headers } })
+      ws.on("close", (code) => resolve(code))
+      ws.on("error", reject)
+    })
+  }
+
+  export function startDaemonLifecycleProbes(): {
+    readonly aliveAfterSigterm: boolean
+    readonly isStubbornAlive: () => boolean
+    readonly isMissingAlive: () => boolean
+  } {
+    const stubborn = spawnDaemonProcess(
+      process.execPath,
+      ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
+      {},
+    )
+    stubborn.signal("SIGTERM")
+    const aliveAfterSigterm = stubborn.isAlive()
+    stubborn.signal("SIGKILL")
+    const missing = spawnDaemonProcess("/nonexistent-bluebox-binary-xyz", [], {})
+    return {
+      aliveAfterSigterm,
+      isStubbornAlive: () => stubborn.isAlive(),
+      isMissingAlive: () => missing.isAlive(),
+    }
+  }
 }
 
 import {
   buildMultipart,
+  connectWsAndAwaitClose,
   createTempDir,
   joinPaths,
   removeTempDir,
   requestHttp,
   runWsSttSession,
   runWsTtsSession,
+  startAbruptCloseWsServer,
+  startDaemonLifecycleProbes,
   startHttpServer,
   startRawServer,
   statFileMode,
@@ -404,12 +463,25 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
         const sampleWav = encodePcm16ToWav(synthesizeTestSpeechPcm16("cloud fallback").pcm16, 24000, 1)
         let allowRemoteDelete = false
         let lastUpstreamSttContentType = ""
+        let lastCloudTtsModelId = ""
 
         const mockRemote = try tryPromise(() =>
           startRawServer((req, res) => {
             if (req.method === "POST" && req.url === "/tts/bytes") {
-              res.writeHead(200, { "Content-Type": "audio/wav" })
-              res.end(sampleWav)
+              let rawText = ""
+              req.on("data", (chunk: Uint8Array | string) => {
+                rawText += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)
+              })
+              req.on("end", () => {
+                try {
+                  const parsed = JSON.parse(rawText) as { readonly model_id?: string }
+                  lastCloudTtsModelId = parsed.model_id ?? ""
+                } catch {
+                  lastCloudTtsModelId = ""
+                }
+                res.writeHead(200, { "Content-Type": "audio/wav" })
+                res.end(sampleWav)
+              })
               return
             }
             if (req.method === "POST" && (req.url ?? "").startsWith("/stt/transcribe")) {
@@ -456,6 +528,7 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
             const afterBothFailed = try voiceMachine.get()
             try Effect.try(() => {
               assert.strictEqual(fallbackErrTag, "VoiceError")
+              assert.strictEqual(afterBothFailed.daemonStatus, "DaemonDegraded")
               assert.strictEqual(afterBothFailed.jobs.some((j) => j.status === "JobActive"), false)
               assert.strictEqual(afterBothFailed.jobs[0]?.status, "JobFailed")
               assert.strictEqual(Voice.canDeleteVoice(afterBothFailed, DEFAULT_VOICE_ID), true)
@@ -476,7 +549,9 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
             const afterCloudOk = try voiceMachine.get()
             try Effect.try(() => {
               assert.strictEqual(fallbackOk.engine, "EngineCartesiaCloud")
+              assert.strictEqual(lastCloudTtsModelId, "sonic-3")
               assert.notStrictEqual(decodeWavToPcm16(fallbackOk.audio), undefined)
+              assert.strictEqual(afterCloudOk.daemonStatus, "DaemonReady")
               assert.strictEqual(afterCloudOk.jobs[1]?.status, "JobCompleted")
             })
 
@@ -813,6 +888,71 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
             try Effect.try(() => {
               assert.strictEqual(overflowWs.closeCode, 1009)
               assert.strictEqual(overflowWs.frames[0]?.status_code, 413)
+              assert.strictEqual(healthRes.headers["x-content-type-options"], "nosniff")
+              assert.strictEqual(healthRes.headers["cache-control"], "no-store")
+              assert.strictEqual(ttsRes.headers["x-content-type-options"], "nosniff")
+            })
+
+            const oddAlignedBuf = new Uint8Array(201)
+            oddAlignedBuf.fill(0x20, 1)
+            const oddTranscript = try client.transcribe({
+              audio: oddAlignedBuf.subarray(1),
+              encoding: "pcm_s16le",
+              sampleRate: 16000,
+            })
+            const mulawSilenceTranscript = try client.transcribe({
+              audio: new Uint8Array(200).fill(0x7f),
+              encoding: "pcm_mulaw",
+              sampleRate: 8000,
+            })
+            const hugeJsonTts = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/tts/bytes`,
+                "POST",
+                { ...authHeaders, "Content-Type": "application/json" },
+                JSON.stringify({ transcript: "a".repeat(1_200_000) }),
+              ),
+            )
+            const probes = try Effect.try(() => startDaemonLifecycleProbes())
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+              const stillRunning = try Effect.try(() => probes.isStubbornAlive() || probes.isMissingAlive())
+              if (!stillRunning) {
+                break
+              }
+              try sleep(Duration.millis(25))
+            }
+            const lifecycle = try Effect.try(() => ({
+              aliveAfterSigterm: probes.aliveAfterSigterm,
+              deadAfterSigkill: !probes.isStubbornAlive(),
+              missingBinDead: !probes.isMissingAlive(),
+            }))
+            const sup = createVoiceDaemonSupervisor({
+              host: "127.0.0.1",
+              port: 1,
+              pythonPath: "/nonexistent-bluebox-python-xyz",
+              startupTimeoutMs: 400,
+            })
+            const supStopRes = try sup.stop()
+            const abruptUpstream = try tryPromise(() => startAbruptCloseWsServer())
+            const proxyClient = createVoiceClient({ mode: "daemon", baseUrl: abruptUpstream.baseUrl })
+            const proxyHandler = createVoiceHttpHandler({ client: proxyClient, daemonBaseUrl: abruptUpstream.baseUrl, apiKey })
+            const proxyWsServer = try tryPromise(() => startHttpServer(proxyHandler))
+            const proxiedCloseCode = try ensuring(
+              tryPromise(() => connectWsAndAwaitClose(`${proxyWsServer.wsBaseUrl}/tts/websocket`, authHeaders)),
+              effect {
+                try Effect.promise(() => proxyWsServer.close())
+                try Effect.promise(() => abruptUpstream.close())
+              },
+            )
+            try Effect.try(() => {
+              assert.strictEqual(oddTranscript.text.length > 0, true)
+              assert.strictEqual(mulawSilenceTranscript.text, "")
+              assert.strictEqual(hugeJsonTts.status, 413)
+              assert.strictEqual(lifecycle.aliveAfterSigterm, true)
+              assert.strictEqual(lifecycle.deadAfterSigkill, true)
+              assert.strictEqual(lifecycle.missingBinDead, true)
+              assert.strictEqual(supStopRes, undefined)
+              assert.strictEqual(proxiedCloseCode, 1000)
             })
           },
           Effect.promise(() => server.close()),

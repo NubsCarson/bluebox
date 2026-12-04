@@ -49,6 +49,33 @@ export interface RegisteredCommand {
   readonly execute: (argv: readonly string[], ctx: CliContext) => Promise<CommandResult>;
 }
 
+export function parsePortFlag(
+  raw: string | undefined,
+  defaultPort: number,
+  options?: { readonly allowZero?: boolean; readonly flagName?: string },
+): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
+  if (raw === undefined) {
+    return { ok: true, value: defaultPort };
+  }
+  const minPort = options?.allowZero === true ? 0 : 1;
+  const label = options?.flagName ?? "--port";
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
+    };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(parsed) || parsed < minPort || parsed > 65535) {
+    return {
+      ok: false,
+      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
 export interface RunCliOptions {
   readonly argv: readonly string[];
   readonly commands: readonly RegisteredCommand[];

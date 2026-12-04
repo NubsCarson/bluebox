@@ -1,4 +1,4 @@
-import { cn, focusRing } from "@repo/ui";
+import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
 
 type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
@@ -29,9 +29,69 @@ interface SetupStoreState {
   readonly error: string;
 }
 
+const VALID_LAYERS = new Set<string>(["phone-carrier", "phone-mac", "voice", "brain"]);
+const VALID_STATUSES = new Set<string>(["ready", "optional", "action_needed"]);
+const VALID_PANES = new Set<string>(["accessibility", "contacts", "microphone", "audio", "reveal-helper"]);
+const SETUP_TIMEOUT_MS = 10_000;
+const INITIAL_SETUP_STATE: SetupStoreState = { loading: true, report: null, error: "" };
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSetupCheckItem(value: unknown): value is SetupCheckItem {
+  if (!isRecord(value)) return false;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.layer !== "string" ||
+    !VALID_LAYERS.has(value.layer) ||
+    typeof value.label !== "string" ||
+    typeof value.status !== "string" ||
+    !VALID_STATUSES.has(value.status) ||
+    typeof value.detail !== "string"
+  ) {
+    return false;
+  }
+  if (value.settingsPane !== undefined && (typeof value.settingsPane !== "string" || !VALID_PANES.has(value.settingsPane))) {
+    return false;
+  }
+  return true;
+}
+
+function isSetupReport(value: unknown): value is SetupReport {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.platform === "string" &&
+    typeof value.helperAppPath === "string" &&
+    typeof value.helperAppExists === "boolean" &&
+    typeof value.accessibilityTrusted === "boolean" &&
+    typeof value.blackHoleReady === "boolean" &&
+    typeof value.carrierSipReady === "boolean" &&
+    typeof value.carrierStreamsReady === "boolean" &&
+    Array.isArray(value.items) &&
+    value.items.every(isSetupCheckItem)
+  );
+}
+
+function extractSetupError(payload: unknown, fallback: string): string {
+  if (isRecord(payload)) {
+    if (typeof payload.message === "string" && payload.message.trim() !== "") return payload.message.trim();
+    if (typeof payload.error === "string" && payload.error.trim() !== "") return payload.error.trim();
+  }
+  return fallback;
+}
+
+function withTimeout(controller: AbortController, timeoutMs: number): AbortSignal {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+  }
+  return controller.signal;
+}
+
 const setupListeners = new Set<() => void>();
-let setupState: SetupStoreState = { loading: true, report: null, error: "" };
-let setupFetchedOnce = false;
+let setupState: SetupStoreState = INITIAL_SETUP_STATE;
+let setupSeq = 0;
+let setupController: AbortController | null = null;
 
 function emitSetup(next: SetupStoreState) {
   setupState = next;
@@ -40,34 +100,70 @@ function emitSetup(next: SetupStoreState) {
   }
 }
 
+function applySetupReport(report: SetupReport): void {
+  setupSeq += 1;
+  setupController?.abort();
+  setupController = null;
+  emitSetup({ loading: false, report, error: "" });
+}
+
 async function fetchSetupReport(): Promise<SetupReport | null> {
   if (typeof fetch !== "function") {
     emitSetup({ loading: false, report: null, error: "Offline" });
     return null;
   }
+  setupSeq += 1;
+  const seq = setupSeq;
+  setupController?.abort();
+  const controller = new AbortController();
+  setupController = controller;
+  emitSetup({ loading: true, report: setupState.report, error: "" });
   try {
-    const res = await fetch("/api/console/setup", { headers: { accept: "application/json" } });
+    const res = await fetch("/api/console/setup", {
+      headers: { accept: "application/json" },
+      signal: withTimeout(controller, SETUP_TIMEOUT_MS),
+    });
+    if (seq !== setupSeq) return null;
+    const payload = (await res.json().catch(() => null)) as unknown;
+    if (seq !== setupSeq) return null;
     if (!res.ok) {
-      emitSetup({ loading: false, report: null, error: `HTTP ${String(res.status)}` });
+      emitSetup({
+        loading: false,
+        report: setupState.report,
+        error: extractSetupError(payload, `HTTP ${String(res.status)}`),
+      });
       return null;
     }
-    const report = (await res.json()) as SetupReport;
-    emitSetup({ loading: false, report, error: "" });
-    return report;
+    if (!isSetupReport(payload)) {
+      emitSetup({ loading: false, report: setupState.report, error: "Daemon returned an invalid setup report." });
+      return null;
+    }
+    emitSetup({ loading: false, report: payload, error: "" });
+    return payload;
   } catch {
-    emitSetup({ loading: false, report: null, error: "Could not inspect local setup" });
+    if (seq !== setupSeq) return null;
+    emitSetup({ loading: false, report: setupState.report, error: "Could not inspect local setup" });
     return null;
+  } finally {
+    if (setupController === controller) {
+      setupController = null;
+    }
   }
 }
 
 function subscribeSetup(listener: () => void): () => void {
   setupListeners.add(listener);
-  if (!setupFetchedOnce) {
-    setupFetchedOnce = true;
+  if (setupListeners.size === 1) {
     void fetchSetupReport();
   }
   return () => {
     setupListeners.delete(listener);
+    if (setupListeners.size === 0) {
+      setupSeq += 1;
+      setupController?.abort();
+      setupController = null;
+      setupState = INITIAL_SETUP_STATE;
+    }
   };
 }
 
@@ -86,35 +182,176 @@ function isPointerOutsideDialog(dialog: HTMLDialogElement, clientX: number, clie
   return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
 }
 
+function AccessibilityGuideDialog({
+  dialogRef,
+  accessibilityGranted,
+  busyPane,
+  onOpenPane,
+  onCheckStatus,
+}: {
+  readonly dialogRef: React.RefObject<HTMLDialogElement | null>;
+  readonly accessibilityGranted: boolean;
+  readonly busyPane: string;
+  readonly onOpenPane: (pane: SetupSettingsPane) => Promise<void>;
+  readonly onCheckStatus: () => Promise<void>;
+}) {
+  const [animPaused, setAnimPaused] = useState(false);
+  const pressedOutsideRef = useRef(false);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="accessibility-guide-title"
+      data-sys="setup-dialog"
+      {...({ closedby: "any" } as Record<string, string>)}
+      onPointerDown={(e) => {
+        if (typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype) return;
+        const el = dialogRef.current;
+        pressedOutsideRef.current = el !== null && isPointerOutsideDialog(el, e.clientX, e.clientY);
+      }}
+      onPointerUp={(e) => {
+        if (typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype) return;
+        const el = dialogRef.current;
+        if (pressedOutsideRef.current && el !== null && isPointerOutsideDialog(el, e.clientX, e.clientY)) {
+          el.close();
+        }
+        pressedOutsideRef.current = false;
+      }}
+    >
+      <div className="window">
+        <div className="title-bar">
+          <form method="dialog">
+            <button type="submit" aria-label="Close Accessibility guide" className="close" />
+          </form>
+          <h2 id="accessibility-guide-title" className="title">
+            Enable BlueboxHelper
+          </h2>
+        </div>
+        <div className="separator" />
+        <div className="window-pane flex flex-col gap-4 p-4">
+          <div
+            data-motion={animPaused ? "paused" : undefined}
+            className="flex flex-col gap-2.5 border-2 border-border bg-secondary p-3"
+          >
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span data-sys="monaco">System Settings → Accessibility</span>
+              <button
+                type="button"
+                data-sys="btn"
+                onClick={() => setAnimPaused((prev) => !prev)}
+                className={cn("btn text-xs", focusRing)}
+              >
+                {animPaused ? "Play" : "Pause"}
+              </button>
+            </div>
+            <div className="flex items-center justify-between border border-border bg-card px-3 py-2">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" data-sys="monaco" className="border border-border bg-info px-1.5 py-0.5 text-xs text-card">
+                  BB
+                </span>
+                <span className="text-sm font-bold text-foreground">BlueboxHelper</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span aria-hidden="true" data-sys="guide-arrow" className="text-sm font-bold text-foreground">
+                  →
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "inline-flex h-5 w-10 items-center rounded-full border-2 border-border p-0.5",
+                    accessibilityGranted ? "bg-info" : "bg-secondary",
+                  )}
+                >
+                  <span data-sys="guide-knob" className="size-3 rounded-full border border-border bg-card" />
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {accessibilityGranted ? (
+            <div role="status" className="border-2 border-border bg-card p-3 text-sm font-bold text-foreground">
+              ✓ BlueboxHelper is enabled — hands-free Mac Continuity is ready.
+            </div>
+          ) : (
+            <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-foreground">
+              <li>Click <strong>Open Accessibility</strong> below to open Privacy &amp; Security.</li>
+              <li>Toggle <strong>BlueboxHelper</strong> ON (if not listed yet, click <strong>Reveal in Finder</strong> and drag it into the list).</li>
+              <li>Click <strong>Check Status</strong> to confirm.</li>
+            </ol>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                autoFocus
+                data-sys="btn"
+                disabled={busyPane === "accessibility"}
+                onClick={() => void onOpenPane("accessibility")}
+                className={cn("btn btn-default", focusRing)}
+              >
+                {busyPane === "accessibility" ? "Opening…" : "1. Open Accessibility"}
+              </button>
+              <button
+                type="button"
+                data-sys="btn"
+                disabled={busyPane === "reveal-helper"}
+                onClick={() => void onOpenPane("reveal-helper")}
+                className={cn("btn", focusRing)}
+              >
+                2. Reveal in Finder
+              </button>
+              <button
+                type="button"
+                data-sys="btn"
+                onClick={() => void onCheckStatus()}
+                className={cn("btn", focusRing)}
+              >
+                3. Check Status
+              </button>
+            </div>
+            <form method="dialog">
+              <button type="submit" data-sys="btn" className={cn("btn", focusRing)}>
+                Done
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function SetupPanel() {
   const { loading, report, error } = useSyncExternalStore(subscribeSetup, getSetupSnapshot, getSetupSnapshot);
   const [notice, setNotice] = useState("");
   const [busyPane, setBusyPane] = useState<string>("");
-  const [animPaused, setAnimPaused] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pressedOutsideRef = useRef(false);
 
   const openPane = async (pane: SetupSettingsPane) => {
     setBusyPane(pane);
     setNotice("");
+    const controller = new AbortController();
     try {
       const res = await fetch("/api/console/setup/open", {
         method: "POST",
         headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
         body: JSON.stringify({ pane }),
+        signal: withTimeout(controller, SETUP_TIMEOUT_MS),
       });
+      const payload = (await res.json().catch(() => null)) as unknown;
       if (!res.ok) {
-        setNotice(`Could not open ${pane} settings (HTTP ${String(res.status)})`);
+        setNotice(extractSetupError(payload, `Could not open ${pane} settings (HTTP ${String(res.status)})`));
         return;
       }
-      const data = (await res.json()) as {
-        readonly opened?: { readonly detail?: string };
-        readonly report?: SetupReport;
-      };
-      if (data.report) {
-        emitSetup({ loading: false, report: data.report, error: "" });
+      if (isRecord(payload) && isSetupReport(payload.report)) {
+        applySetupReport(payload.report);
       }
-      setNotice(data.opened?.detail ?? `Opened ${pane} settings.`);
+      const openedDetail =
+        isRecord(payload) && isRecord(payload.opened) && typeof payload.opened.detail === "string"
+          ? payload.opened.detail
+          : undefined;
+      setNotice(openedDetail ?? `Opened ${pane} settings.`);
     } catch {
       setNotice(`Could not open ${pane} settings.`);
     } finally {
@@ -123,7 +360,13 @@ export function SetupPanel() {
   };
 
   const openAccessibilityGuide = () => {
-    dialogRef.current?.showModal();
+    const dlg = dialogRef.current;
+    if (dlg === null) return;
+    if (typeof dlg.showModal === "function") {
+      if (!dlg.open) dlg.showModal();
+    } else {
+      dlg.setAttribute("open", "");
+    }
   };
 
   const checkAccessibilityStatus = async () => {
@@ -160,9 +403,11 @@ export function SetupPanel() {
       ) : null}
 
       {error !== "" ? (
-        <div className="border border-border bg-card p-3 text-sm text-foreground">{error}</div>
+        <Alert variant="destructive">{error}</Alert>
       ) : loading && report === null ? (
-        <div className="border border-border bg-card p-3 text-sm text-muted-foreground">Checking local setup…</div>
+        <div role="status" className="border border-border bg-card p-3 text-sm text-muted-foreground">
+          Checking local setup…
+        </div>
       ) : report !== null ? (
         <div className="flex flex-col gap-2.5">
           {report.items.map((item) => (
@@ -200,7 +445,11 @@ export function SetupPanel() {
                   type="button"
                   data-sys="btn"
                   disabled={busyPane === item.settingsPane}
-                  onClick={() => void openPane(item.settingsPane!)}
+                  onClick={() => {
+                    if (item.settingsPane !== undefined) {
+                      void openPane(item.settingsPane);
+                    }
+                  }}
                   className={cn("btn shrink-0", focusRing)}
                 >
                   {busyPane === item.settingsPane ? "Opening…" : "Open Settings"}
@@ -225,126 +474,13 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \\
         </pre>
       </div>
 
-      <dialog
-        ref={dialogRef}
-        aria-labelledby="accessibility-guide-title"
-        data-sys="setup-dialog"
-        {...({ closedby: "any" } as Record<string, string>)}
-        onPointerDown={(e) => {
-          if (typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype) return;
-          const el = dialogRef.current;
-          pressedOutsideRef.current = el !== null && isPointerOutsideDialog(el, e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype) return;
-          const el = dialogRef.current;
-          if (pressedOutsideRef.current && el !== null && isPointerOutsideDialog(el, e.clientX, e.clientY)) {
-            el.close();
-          }
-          pressedOutsideRef.current = false;
-        }}
-      >
-        <div className="window">
-          <div className="title-bar">
-            <form method="dialog">
-              <button type="submit" aria-label="Close Accessibility guide" className="close" />
-            </form>
-            <h1 id="accessibility-guide-title" className="title">
-              Enable BlueboxHelper
-            </h1>
-          </div>
-          <div className="separator" />
-          <div className="window-pane flex flex-col gap-4 p-4">
-            <div
-              data-motion={animPaused ? "paused" : undefined}
-              className="flex flex-col gap-2.5 border-2 border-border bg-secondary p-3"
-            >
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span data-sys="monaco">System Settings → Accessibility</span>
-                <button
-                  type="button"
-                  data-sys="btn"
-                  onClick={() => setAnimPaused((prev) => !prev)}
-                  className={cn("btn text-xs", focusRing)}
-                >
-                  {animPaused ? "Play" : "Pause"}
-                </button>
-              </div>
-              <div className="flex items-center justify-between border border-border bg-card px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <span aria-hidden="true" data-sys="monaco" className="border border-border bg-info px-1.5 py-0.5 text-xs text-card">
-                    BB
-                  </span>
-                  <span className="text-sm font-bold text-foreground">BlueboxHelper</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span aria-hidden="true" data-sys="guide-arrow" className="text-sm font-bold text-foreground">
-                    →
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "inline-flex h-5 w-10 items-center rounded-full border-2 border-border p-0.5",
-                      accessibilityGranted ? "bg-info" : "bg-secondary",
-                    )}
-                  >
-                    <span data-sys="guide-knob" className="size-3 rounded-full border border-border bg-card" />
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {accessibilityGranted ? (
-              <div role="status" className="border-2 border-border bg-card p-3 text-sm font-bold text-foreground">
-                ✓ BlueboxHelper is enabled — hands-free Mac Continuity is ready.
-              </div>
-            ) : (
-              <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-foreground">
-                <li>Click <strong>Open Accessibility</strong> below to open Privacy &amp; Security.</li>
-                <li>Toggle <strong>BlueboxHelper</strong> ON (if not listed yet, click <strong>Reveal in Finder</strong> and drag it into the list).</li>
-                <li>Click <strong>Check Status</strong> to confirm.</li>
-              </ol>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  autoFocus
-                  data-sys="btn"
-                  disabled={busyPane === "accessibility"}
-                  onClick={() => void openPane("accessibility")}
-                  className={cn("btn btn-default", focusRing)}
-                >
-                  {busyPane === "accessibility" ? "Opening…" : "1. Open Accessibility"}
-                </button>
-                <button
-                  type="button"
-                  data-sys="btn"
-                  disabled={busyPane === "reveal-helper"}
-                  onClick={() => void openPane("reveal-helper")}
-                  className={cn("btn", focusRing)}
-                >
-                  2. Reveal in Finder
-                </button>
-                <button
-                  type="button"
-                  data-sys="btn"
-                  onClick={() => void checkAccessibilityStatus()}
-                  className={cn("btn", focusRing)}
-                >
-                  3. Check Status
-                </button>
-              </div>
-              <form method="dialog">
-                <button type="submit" data-sys="btn" className={cn("btn", focusRing)}>
-                  Done
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      </dialog>
+      <AccessibilityGuideDialog
+        dialogRef={dialogRef}
+        accessibilityGranted={accessibilityGranted}
+        busyPane={busyPane}
+        onOpenPane={openPane}
+        onCheckStatus={checkAccessibilityStatus}
+      />
     </div>
   );
 }

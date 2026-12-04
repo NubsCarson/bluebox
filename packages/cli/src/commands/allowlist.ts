@@ -1,6 +1,3 @@
-import { Policy, formatPhoneDisplay, normalizePhoneNumber } from "@bluebox/core";
-import { Effect } from "effect";
-import { resolveDataDir, withBlueboxStore } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 
 export const allowlistCommand = defineCommand({
@@ -12,6 +9,13 @@ export const allowlistCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "list";
+    if (sub !== "list" && sub !== "add" && sub !== "remove") {
+      return { ok: false, exitCode: 2, message: `Unknown allowlist subcommand "${sub}". Expected list, add, or remove.` };
+    }
+
+    const [{ Policy, formatPhoneDisplay, normalizePhoneNumber }, { Effect }, { resolveDataDir, withBlueboxStore }] =
+      await Promise.all([import("@bluebox/core"), import("effect"), import("../context.ts")]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
@@ -48,21 +52,17 @@ export const allowlistCommand = defineCommand({
         };
       }
 
-      if (sub === "remove") {
-        if (!Policy.canRemoveAllowlistNumber(state, normalized)) {
-          return { ok: false, exitCode: 1, message: `${normalized} is not currently on the allowlist.` };
-        }
-        state = await Effect.runPromise(
-          store.policyMachine.send({ type: "removeAllowlistNumber", destination: normalized }),
-        );
-        return {
-          ok: true,
-          data: { removed: normalized, allowlist: state.allowlist },
-          lines: [`Removed ${formatPhoneDisplay(normalized)} from allowlist`],
-        };
+      if (!Policy.canRemoveAllowlistNumber(state, normalized)) {
+        return { ok: false, exitCode: 1, message: `${normalized} is not currently on the allowlist.` };
       }
-
-      return { ok: false, exitCode: 2, message: `Unknown allowlist subcommand "${sub}". Expected list, add, or remove.` };
+      state = await Effect.runPromise(
+        store.policyMachine.send({ type: "removeAllowlistNumber", destination: normalized }),
+      );
+      return {
+        ok: true,
+        data: { removed: normalized, allowlist: state.allowlist },
+        lines: [`Removed ${formatPhoneDisplay(normalized)} from allowlist`],
+      };
     });
   },
 });

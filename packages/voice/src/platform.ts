@@ -15,6 +15,7 @@ export interface HttpRequestOptions {
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: Uint8Array | string
   readonly timeoutMs?: number
+  readonly maxResponseBytes?: number
 }
 
 export interface HttpRawResponse {
@@ -187,11 +188,42 @@ export function removeDirectory(dirPath: string): void {
   }
 }
 
+const DEFAULT_MAX_HTTP_RESPONSE_BYTES = 50 * 1024 * 1024
+
+class VoiceBodyTooLargeError extends Error {
+  readonly statusCode = 413
+  constructor(maxBytes: number) {
+    super(`Request body exceeded ${maxBytes} bytes`)
+  }
+}
+
+/** @throws {never} */
+export function isBodyTooLargeError(cause: unknown): boolean {
+  return cause instanceof VoiceBodyTooLargeError
+}
+
+function sanitizeMultipartHeaderValue(raw: string, stripQuotes: boolean): string {
+  const withoutCrlf = raw.replace(/[\r\n]+/g, "")
+  return stripQuotes ? withoutCrlf.replace(/"/g, "") : withoutCrlf
+}
+
+/** @throws {never} */
+export function sanitizeWsCloseCode(code: number | undefined): number {
+  if (code === undefined || !Number.isInteger(code)) {
+    return 1000
+  }
+  if ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999)) {
+    return code
+  }
+  return 1000
+}
+
 export function httpRequest(options: HttpRequestOptions): Promise<HttpRawResponse> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(options.url)
     const isHttps = parsed.protocol === "https:"
     const transport = isHttps ? https : http
+    const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_HTTP_RESPONSE_BYTES
     const headers: Record<string, string> = { ...(options.headers ?? {}) }
     const bodyBuffer =
       options.body === undefined
@@ -201,6 +233,13 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpRawRespons
           : Buffer.from(options.body)
     if (bodyBuffer !== undefined && headers["content-length"] === undefined && headers["Content-Length"] === undefined) {
       headers["Content-Length"] = String(bodyBuffer.byteLength)
+    }
+
+    let settled = false
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      reject(err)
     }
 
     const req = transport.request(
@@ -215,10 +254,23 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpRawRespons
       },
       (res) => {
         const chunks: Buffer[] = []
+        let total = 0
         res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
+          if (settled) return
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+          total += buf.byteLength
+          if (total > maxResponseBytes) {
+            req.destroy()
+            res.destroy()
+            fail(new Error(`HTTP response exceeded ${maxResponseBytes} bytes`))
+            return
+          }
+          chunks.push(buf)
         })
+        res.on("error", (err) => fail(err))
         res.on("end", () => {
+          if (settled) return
+          settled = true
           const merged = Buffer.concat(chunks)
           const normalizedHeaders: Record<string, string> = {}
           for (const [k, v] of Object.entries(res.headers)) {
@@ -241,7 +293,7 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpRawRespons
       req.destroy(new Error(`HTTP request timed out after ${options.timeoutMs ?? 0}ms`))
     })
 
-    req.on("error", reject)
+    req.on("error", (err) => fail(err))
     if (bodyBuffer !== undefined) {
       req.write(bodyBuffer)
     }
@@ -261,20 +313,21 @@ export function buildMultipartBody(
   const boundary = `----BlueboxBoundary${crypto.randomBytes(12).toString("hex")}`
   const chunks: Buffer[] = []
   for (const part of parts) {
+    const safeName = sanitizeMultipartHeaderValue(part.name, true)
     chunks.push(Buffer.from(`--${boundary}\r\n`, "utf8"))
     if (part.bytes !== undefined) {
-      const fname = (part.filename ?? "audio.wav").replace(/"/g, "")
-      const ctype = part.contentType ?? "application/octet-stream"
+      const fname = sanitizeMultipartHeaderValue(part.filename ?? "audio.wav", true)
+      const ctype = sanitizeMultipartHeaderValue(part.contentType ?? "application/octet-stream", false)
       chunks.push(
         Buffer.from(
-          `Content-Disposition: form-data; name="${part.name}"; filename="${fname}"\r\nContent-Type: ${ctype}\r\n\r\n`,
+          `Content-Disposition: form-data; name="${safeName}"; filename="${fname}"\r\nContent-Type: ${ctype}\r\n\r\n`,
           "utf8",
         ),
       )
       chunks.push(Buffer.from(part.bytes))
       chunks.push(Buffer.from("\r\n", "utf8"))
     } else {
-      chunks.push(Buffer.from(`Content-Disposition: form-data; name="${part.name}"\r\n\r\n`, "utf8"))
+      chunks.push(Buffer.from(`Content-Disposition: form-data; name="${safeName}"\r\n\r\n`, "utf8"))
       chunks.push(Buffer.from(part.value ?? "", "utf8"))
       chunks.push(Buffer.from("\r\n", "utf8"))
     }
@@ -339,23 +392,48 @@ export function parseMultipartFormData(body: Uint8Array, contentType: string): r
 
 export function readNodeRequestBody(req: http.IncomingMessage, maxBytes = 25 * 1024 * 1024): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
+    const contentLengthHeader = req.headers["content-length"]
+    const declaredLength = typeof contentLengthHeader === "string" ? Number.parseInt(contentLengthHeader, 10) : Number.NaN
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      req.resume()
+      reject(new VoiceBodyTooLargeError(maxBytes))
+      return
+    }
     const chunks: Buffer[] = []
     let total = 0
+    let settled = false
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      chunks.length = 0
+      reject(err)
+    }
     req.on("data", (chunk: Buffer | string) => {
+      if (settled) return
       const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
       total += buf.byteLength
       if (total > maxBytes) {
-        req.destroy()
-        reject(new Error(`Request body exceeded ${maxBytes} bytes`))
+        req.resume()
+        fail(new VoiceBodyTooLargeError(maxBytes))
         return
       }
       chunks.push(buf)
     })
     req.on("end", () => {
+      if (settled) return
+      settled = true
       const merged = Buffer.concat(chunks)
       resolve(new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength))
     })
-    req.on("error", reject)
+    req.on("aborted", () => {
+      fail(new Error("Request aborted before body completed"))
+    })
+    req.on("close", () => {
+      if (!settled && !req.complete) {
+        fail(new Error("Request stream closed before body completed"))
+      }
+    })
+    req.on("error", (err) => fail(err))
   })
 }
 
@@ -396,6 +474,8 @@ export function spawnDaemonProcess(
     stdio: ["ignore", "pipe", "pipe"],
   })
   const logs: string[] = []
+  let exited = false
+  let errored = false
   const pushLine = (chunk: Buffer | string) => {
     const lines = chunk.toString("utf8").split(/\r?\n/)
     for (const line of lines) {
@@ -408,16 +488,31 @@ export function spawnDaemonProcess(
   }
   child.stdout?.on("data", pushLine)
   child.stderr?.on("data", pushLine)
+  child.once("exit", () => {
+    exited = true
+  })
+  child.once("close", () => {
+    exited = true
+  })
+  child.once("error", (err) => {
+    errored = true
+    exited = true
+    pushLine(err.message)
+  })
 
   return {
     pid: child.pid ?? -1,
-    exitCode: () => child.exitCode,
-    isAlive: () => child.exitCode === null && !child.killed,
+    exitCode: () => (errored ? -1 : child.exitCode),
+    isAlive: () => !exited && !errored && child.exitCode === null && child.signalCode === null,
     signal: (sig) => {
-      if (child.exitCode !== null) {
+      if (exited || errored || child.exitCode !== null) {
         return false
       }
-      return child.kill(sig)
+      try {
+        return child.kill(sig)
+      } catch {
+        return false
+      }
     },
     recentLogs: () => [...logs],
   }
@@ -429,10 +524,13 @@ function rawDataToBuffer(raw: WebSocket.RawData): Buffer {
   return Buffer.from(raw)
 }
 
+const DEFAULT_WS_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024
+
 export function createWebSocketUpgradeHandler(
   onConnection: (session: WebSocketSession, req: http.IncomingMessage) => void,
+  maxPayloadBytes = DEFAULT_WS_MAX_PAYLOAD_BYTES,
 ): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes })
   return (req, socket, head) => {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const session: WebSocketSession = {
@@ -448,7 +546,7 @@ export function createWebSocketUpgradeHandler(
         },
         close: (code, reason) => {
           if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close(code, reason)
+            ws.close(sanitizeWsCloseCode(code), reason)
           }
         },
         onMessage: (handler) => {
@@ -481,7 +579,7 @@ export function proxyWebSocket(
   upstreamUrl: string,
   headers: Readonly<Record<string, string>>,
 ): void {
-  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers } })
+  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers }, maxPayload: DEFAULT_WS_MAX_PAYLOAD_BYTES })
   const pending: { readonly data: Uint8Array | string; readonly isBinary: boolean }[] = []
   let pendingBytes = 0
 
@@ -519,17 +617,21 @@ export function proxyWebSocket(
   })
 
   upstream.on("close", (code) => {
-    clientSession.close(code >= 1000 && code <= 4999 ? code : 1000)
+    clientSession.close(sanitizeWsCloseCode(code))
   })
   upstream.on("error", () => {
     clientSession.close(1011, "Upstream voice daemon WebSocket error")
   })
   clientSession.onClose(() => {
+    pending.length = 0
+    pendingBytes = 0
     if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
       upstream.close(1000)
     }
   })
   clientSession.onError(() => {
+    pending.length = 0
+    pendingBytes = 0
     if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
       upstream.close(1011)
     }

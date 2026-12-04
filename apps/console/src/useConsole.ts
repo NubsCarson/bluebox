@@ -35,26 +35,88 @@ interface ConsoleStore {
 }
 
 const IDLE_AUDITION: VoiceAuditionState = { status: "idle", voiceId: "", message: "" };
+const SNAPSHOT_TIMEOUT_MS = 8_000;
+const ACTION_TIMEOUT_MS = 15_000;
+const KILL_SWITCH_TIMEOUT_MS = 8_000;
+const AUDITION_TIMEOUT_MS = 20_000;
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSafeHttpUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 function isLiveConsoleSnapshot(value: unknown): value is ConsoleSnapshot {
-  if (typeof value !== "object" || value === null) return false;
-  return (
-    "mode" in value &&
-    value.mode === "live" &&
-    "voice" in value &&
-    "policy" in value &&
-    "call" in value &&
-    "pairing" in value &&
-    "metadata" in value &&
-    "version" in value
-  );
+  if (!isRecord(value) || value.mode !== "live" || typeof value.version !== "string") return false;
+  if (value.dataDir !== undefined && typeof value.dataDir !== "string") return false;
+  if (value.baseUrl !== undefined && !isSafeHttpUrl(value.baseUrl)) return false;
+
+  const { voice, policy, call, pairing, metadata } = value;
+  if (!isRecord(voice) || typeof voice.daemonStatus !== "string" || !Array.isArray(voice.voices)) return false;
+  if (
+    !isRecord(policy) ||
+    typeof policy.posture !== "string" ||
+    typeof policy.killSwitch !== "boolean" ||
+    typeof policy.requireDisclosure !== "boolean" ||
+    !Array.isArray(policy.allowlist) ||
+    !Array.isArray(policy.auditLog) ||
+    !Array.isArray(policy.configuredSecretIds)
+  ) {
+    return false;
+  }
+  if (!isRecord(call) || typeof call.audioLeaseOwner !== "string" || !Array.isArray(call.calls)) return false;
+  if (
+    !isRecord(pairing) ||
+    typeof pairing.clock !== "number" ||
+    !Array.isArray(pairing.sessions) ||
+    !Array.isArray(pairing.tokens)
+  ) {
+    return false;
+  }
+  if (
+    !isRecord(metadata) ||
+    !Array.isArray(metadata.engines) ||
+    !Array.isArray(metadata.awaitingReplyCallIds) ||
+    !Array.isArray(metadata.auditEvents) ||
+    typeof metadata.lastNotice !== "string" ||
+    !isRecord(metadata.transcripts) ||
+    !isRecord(metadata.integrations)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function extractErrorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload === "object" && payload !== null && "error" in payload && typeof payload.error === "string") {
-    return payload.error;
+  if (isRecord(payload)) {
+    if (typeof payload.message === "string" && payload.message.trim() !== "") {
+      return payload.message.trim();
+    }
+    if (typeof payload.error === "string" && payload.error.trim() !== "") {
+      return payload.error.trim();
+    }
   }
   return fallback;
+}
+
+function combineSignalWithTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
+    return signal;
+  }
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (signal === undefined) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, timeoutSignal]);
+  }
+  return signal;
 }
 
 function canProbeLiveDaemon(): boolean {
@@ -65,11 +127,14 @@ function canProbeLiveDaemon(): boolean {
 
 async function postLiveAction(
   request: ConsoleActionRequest,
+  signal?: AbortSignal,
 ): Promise<{ readonly ok: true; readonly snapshot: ConsoleSnapshot } | { readonly ok: false; readonly error: string }> {
+  const timeoutMs = request.action === "engageKillSwitch" ? KILL_SWITCH_TIMEOUT_MS : ACTION_TIMEOUT_MS;
   const response = await fetch("/api/console/action", {
     method: "POST",
     headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
     body: JSON.stringify(request),
+    signal: combineSignalWithTimeout(signal, timeoutMs),
   });
   const body = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
@@ -87,7 +152,7 @@ async function postLiveAction(
   return { ok: true, snapshot: body };
 }
 
-async function fetchTtsAuditionBlob(voiceId: string, transcript: string): Promise<Blob> {
+async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch("/tts/bytes", {
     method: "POST",
     headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
@@ -97,19 +162,22 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string): Promis
       voice: { mode: "id", id: voiceId },
       output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
     }),
+    signal: combineSignalWithTimeout(signal, AUDITION_TIMEOUT_MS),
   });
   if (!response.ok) {
-    throw new Error(`TTS returned HTTP ${String(response.status)}`);
+    const payload = (await response.json().catch(() => null)) as unknown;
+    throw new Error(extractErrorMessage(payload, `TTS returned HTTP ${String(response.status)}`));
   }
   return await response.blob();
 }
 
-async function fetchLiveSnapshot(): Promise<ConsoleSnapshot | null> {
+async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | null> {
   const response = await fetch("/api/console/snapshot", {
     headers: { accept: "application/json" },
+    signal: combineSignalWithTimeout(signal, SNAPSHOT_TIMEOUT_MS),
   });
   if (!response.ok) return null;
-  const payload = (await response.json()) as unknown;
+  const payload = (await response.json().catch(() => null)) as unknown;
   return isLiveConsoleSnapshot(payload) ? payload : null;
 }
 
@@ -133,30 +201,27 @@ const watchLocalChanges = Effect.gen(function* () {
 
 const stores = new WeakMap<ConsoleRuntime, ConsoleStore>();
 
-function storeFor(runtime: ConsoleRuntime): ConsoleStore {
-  const existing = stores.get(runtime);
-  if (existing) return existing;
+function isSameStoreState(prev: ConsoleStoreState, next: ConsoleStoreState): boolean {
+  return (
+    prev.connectionState === next.connectionState &&
+    prev.actionError === next.actionError &&
+    Object.is(prev.audition, next.audition) &&
+    prev.snapshot.mode === next.snapshot.mode &&
+    prev.snapshot.dataDir === next.snapshot.dataDir &&
+    prev.snapshot.baseUrl === next.snapshot.baseUrl &&
+    Object.is(prev.snapshot.voice, next.snapshot.voice) &&
+    Object.is(prev.snapshot.policy, next.snapshot.policy) &&
+    Object.is(prev.snapshot.call, next.snapshot.call) &&
+    Object.is(prev.snapshot.pairing, next.snapshot.pairing) &&
+    Object.is(prev.snapshot.metadata, next.snapshot.metadata)
+  );
+}
 
-  const probeEnabled = canProbeLiveDaemon();
-  let state: ConsoleStoreState = {
-    snapshot: runtime.runSync(readSnapshot()),
-    connectionState: probeEnabled ? "connecting" : "disconnected",
-    audition: IDLE_AUDITION,
-    actionError: "",
-  };
-  let liveMode = false;
-  let auditionSeq = 0;
-  let dispatchGen = 0;
-  let drainingQueue = false;
-  const actionQueue: ConsoleActionRequest[] = [];
-  let stopDrain: (() => void) | undefined;
+function createAudioPlayer() {
   let currentAudio: HTMLAudioElement | null = null;
   let currentAudioUrl: string | null = null;
-  const listeners = new Set<() => void>();
-  let active: object | undefined;
-  let stop: (() => void) | undefined;
 
-  const releaseAudio = () => {
+  const release = () => {
     if (currentAudio !== null) {
       const prev = currentAudio;
       currentAudio = null;
@@ -171,22 +236,75 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
     }
   };
 
-  const emit = (next: ConsoleStoreState) => {
-    if (
-      state.connectionState === next.connectionState &&
-      state.actionError === next.actionError &&
-      Object.is(state.audition, next.audition) &&
-      state.snapshot.mode === next.snapshot.mode &&
-      state.snapshot.dataDir === next.snapshot.dataDir &&
-      state.snapshot.baseUrl === next.snapshot.baseUrl &&
-      Object.is(state.snapshot.voice, next.snapshot.voice) &&
-      Object.is(state.snapshot.policy, next.snapshot.policy) &&
-      Object.is(state.snapshot.call, next.snapshot.call) &&
-      Object.is(state.snapshot.pairing, next.snapshot.pairing) &&
-      Object.is(state.snapshot.metadata, next.snapshot.metadata)
-    ) {
+  const playBlob = (
+    blob: Blob,
+    voiceId: string,
+    isCurrent: () => boolean,
+    onUpdate: (audition: VoiceAuditionState) => void,
+  ) => {
+    if (typeof Audio === "undefined" || typeof URL.createObjectURL !== "function") {
+      onUpdate({ status: "playing", voiceId, message: `Received ${String(blob.size)} bytes from /tts/bytes` });
       return;
     }
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    currentAudio = audio;
+    currentAudioUrl = url;
+    audio.onended = () => {
+      if (isCurrent() && currentAudio === audio) {
+        release();
+        onUpdate(IDLE_AUDITION);
+      }
+    };
+    audio.onerror = () => {
+      if (isCurrent() && currentAudio === audio) {
+        release();
+        onUpdate({ status: "error", voiceId, message: "Browser could not decode audition audio." });
+      }
+    };
+    onUpdate({ status: "playing", voiceId, message: `Playing ${voiceId} (${String(blob.size)} bytes)` });
+    void audio.play().catch((cause: unknown) => {
+      if (!isCurrent()) return;
+      release();
+      onUpdate({ status: "error", voiceId, message: toErrorMessage(cause) });
+    });
+  };
+
+  return { release, playBlob };
+}
+
+function storeFor(runtime: ConsoleRuntime): ConsoleStore {
+  const existing = stores.get(runtime);
+  if (existing) return existing;
+
+  const probeEnabled = canProbeLiveDaemon();
+  let state: ConsoleStoreState = {
+    snapshot: runtime.runSync(readSnapshot()),
+    connectionState: probeEnabled ? "connecting" : "disconnected",
+    audition: IDLE_AUDITION,
+    actionError: "",
+  };
+  let liveMode = false;
+  let auditionSeq = 0;
+  let stopAudition: (() => void) | undefined;
+  let dispatchGen = 0;
+  let drainingQueue = false;
+  const actionQueue: ConsoleActionRequest[] = [];
+  let stopDrain: (() => void) | undefined;
+  const audioPlayer = createAudioPlayer();
+  const listeners = new Set<() => void>();
+  let active: object | undefined;
+  let stop: (() => void) | undefined;
+
+  const cancelAudition = () => {
+    auditionSeq += 1;
+    stopAudition?.();
+    stopAudition = undefined;
+    audioPlayer.release();
+  };
+
+  const emit = (next: ConsoleStoreState) => {
+    if (isSameStoreState(state, next)) return;
     state = next;
     for (const listener of listeners) {
       listener();
@@ -209,7 +327,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
         const nextRequest = actionQueue.shift();
         if (nextRequest === undefined) break;
         const outcome = yield* Effect.tryPromise({
-          try: () => postLiveAction(nextRequest),
+          try: (signal) => postLiveAction(nextRequest, signal),
           catch: (cause) => toErrorMessage(cause),
         }).pipe(Effect.catch((error) => Effect.succeed({ ok: false as const, error })));
 
@@ -249,6 +367,16 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
       publishLocal();
       return;
     }
+    if (request.action === "engageKillSwitch") {
+      dispatchGen += 1;
+      stopDrain?.();
+      stopDrain = undefined;
+      actionQueue.length = 0;
+      actionQueue.push(request);
+      drainingQueue = true;
+      drainLiveActionQueue(dispatchGen);
+      return;
+    }
     actionQueue.push(request);
     if (!drainingQueue) {
       drainingQueue = true;
@@ -258,9 +386,8 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
 
   const auditionVoice = (voiceId: string, transcriptRaw: string) => {
     const transcript = transcriptRaw.trim() || "Bluebox local voice check.";
-    auditionSeq += 1;
+    cancelAudition();
     const mySeq = auditionSeq;
-    releaseAudio();
 
     if (!liveMode) {
       emit({
@@ -279,9 +406,9 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
       audition: { status: "loading", voiceId, message: `Synthesizing ${voiceId}…` },
     });
 
-    runtime.runFork(
+    const fiber = runtime.runFork(
       Effect.tryPromise({
-        try: () => fetchTtsAuditionBlob(voiceId, transcript),
+        try: (signal) => fetchTtsAuditionBlob(voiceId, transcript, signal),
         catch: (cause) => toErrorMessage(cause),
       }).pipe(
         Effect.match({
@@ -291,45 +418,23 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
           },
           onSuccess: (blob) => {
             if (mySeq !== auditionSeq) return;
-            if (typeof Audio === "undefined" || typeof URL.createObjectURL !== "function") {
-              emit({
-                ...state,
-                audition: { status: "playing", voiceId, message: `Received ${String(blob.size)} bytes from /tts/bytes` },
-              });
-              return;
-            }
-            const url = URL.createObjectURL(blob);
-            const audio = new Audio(url);
-            currentAudio = audio;
-            currentAudioUrl = url;
-            audio.onended = () => {
-              if (mySeq === auditionSeq && currentAudio === audio) {
-                releaseAudio();
-                emit({ ...state, audition: IDLE_AUDITION });
-              }
-            };
-            audio.onerror = () => {
-              if (mySeq === auditionSeq && currentAudio === audio) {
-                releaseAudio();
-                emit({
-                  ...state,
-                  audition: { status: "error", voiceId, message: "Browser could not decode audition audio." },
-                });
-              }
-            };
-            emit({
-              ...state,
-              audition: { status: "playing", voiceId, message: `Playing ${voiceId} (${String(blob.size)} bytes)` },
-            });
-            void audio.play().catch((cause: unknown) => {
-              if (mySeq !== auditionSeq) return;
-              releaseAudio();
-              emit({ ...state, audition: { status: "error", voiceId, message: toErrorMessage(cause) } });
+            audioPlayer.playBlob(blob, voiceId, () => mySeq === auditionSeq, (audition) => {
+              emit({ ...state, audition });
             });
           },
         }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (mySeq === auditionSeq) {
+              stopAudition = undefined;
+            }
+          }),
+        ),
       ),
     );
+    stopAudition = () => {
+      fiber.interruptUnsafe();
+    };
   };
 
   const store: ConsoleStore = {
@@ -344,7 +449,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
         const watchProgram = Effect.gen(function* () {
           if (probeEnabled) {
             const probed = yield* Effect.tryPromise({
-              try: fetchLiveSnapshot,
+              try: (signal) => fetchLiveSnapshot(signal),
               catch: () => null,
             }).pipe(Effect.orElseSucceed(() => null));
             if (active === token && probed !== null) {
@@ -353,6 +458,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
               return;
             }
             if (active === token) {
+              liveMode = false;
               emit({ ...state, connectionState: "disconnected" });
             }
           }
@@ -372,6 +478,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
         listeners.delete(listener);
         if (listeners.size === 0) {
           active = undefined;
+          liveMode = false;
           stop?.();
           stop = undefined;
           dispatchGen += 1;
@@ -379,7 +486,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
           drainingQueue = false;
           stopDrain?.();
           stopDrain = undefined;
-          releaseAudio();
+          cancelAudition();
         }
       };
     },
@@ -389,7 +496,12 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
   return store;
 }
 
-const defaultConsoleRuntime: ConsoleRuntime = createConsoleRuntime();
+let defaultConsoleRuntime: ConsoleRuntime | undefined;
+
+function getDefaultConsoleRuntime(): ConsoleRuntime {
+  defaultConsoleRuntime ??= createConsoleRuntime();
+  return defaultConsoleRuntime;
+}
 
 export interface ConsoleActions {
   readonly setPosture: (nextPosture: Policy.SafetyPosture) => void;
@@ -429,14 +541,14 @@ export interface ConsoleActions {
   readonly revokeToken: (tokenId: string) => void;
 }
 
-export function useConsole(runtime: ConsoleRuntime = defaultConsoleRuntime): {
+export function useConsole(runtime?: ConsoleRuntime): {
   readonly snapshot: ConsoleSnapshot;
   readonly connectionState: ConsoleConnectionState;
   readonly audition: VoiceAuditionState;
   readonly actionError: string;
   readonly actions: ConsoleActions;
 } {
-  const store = storeFor(runtime);
+  const store = storeFor(runtime ?? getDefaultConsoleRuntime());
   const storeState = useSyncExternalStore(store.subscribe, store.get, store.get);
 
   const actions = useMemo<ConsoleActions>(

@@ -713,7 +713,7 @@ export effect function collectAgentPairing(sessionId: string) {
   const tokenId = `tok-${seq}`
   const rawSecret = `bbx_${sha256Hex(`pair:${sessionId}:${seq}:${current.clock}`).slice(0, 24)}`
   const tokenHash = sha256Hex(rawSecret)
-  const res = try trySend(pairingMachine, Pairing.enabled, {
+  const collectEvent = Pairing.parseEvent({
     type: "collectPairing",
     sessionId,
     tokenId,
@@ -721,13 +721,16 @@ export effect function collectAgentPairing(sessionId: string) {
     secretToken: rawSecret,
     tokenExpiresAt: current.clock + 3600,
   })
-  if (res.applied) {
-    try appendConsoleAudit(
-      "pairing",
-      `Issued single-use capability token ${tokenId} (hash ${tokenHash.slice(0, 12)})`,
-      "Pairing Vault",
-      `Token ${tokenId} active (secret sealed)`,
-    )
+  if (collectEvent !== undefined && collectEvent.type === "collectPairing") {
+    const res = try trySend(pairingMachine, Pairing.enabled, collectEvent)
+    if (res.applied) {
+      try appendConsoleAudit(
+        "pairing",
+        `Issued single-use capability token ${tokenId} (hash ${tokenHash.slice(0, 12)})`,
+        "Pairing Vault",
+        `Token ${tokenId} active (secret sealed)`,
+      )
+    }
   }
   return try readSnapshot()
 }

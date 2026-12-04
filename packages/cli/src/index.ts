@@ -1,6 +1,7 @@
 export {
   discoverLiveBrain,
   generateBrainReply,
+  validateBrainUrl,
   type BrainBackendKind,
   type BrainProbeEntry,
   type ChatTurnMessage,
@@ -9,6 +10,7 @@ export {
 } from "./commands/brain.ts";
 export { createContactsCommand } from "./commands/contacts.ts";
 export { commands } from "./commands/index.ts";
+export { tryServeStatic } from "./commands/serve.ts";
 export {
   buildSdpOffer,
   buildSipRequest,
@@ -27,6 +29,8 @@ export {
 export {
   buildTexmlResponse,
   buildTwimlResponse,
+  computeTwilioWebhookSignature,
+  concatInt16,
   createTelephonyStreamHandler,
   decodeUlawToPcm16,
   decodeWavToPcm16,
@@ -34,6 +38,7 @@ export {
   dialTwilioCall,
   encodePcm16ToUlaw,
   encodeWavPcm16,
+  pcm16Rms,
   pcm16SampleToUlaw,
   resamplePcm16,
   ulawByteToPcm16,
@@ -49,12 +54,15 @@ export {
 } from "./console-api.ts";
 export {
   createCliVoiceClient,
+  ensureLiveCallRecord,
+  evaluateLiveDialPolicy,
   resolveDataDir,
   waitForShutdownSignal,
   withBlueboxStore,
 } from "./context.ts";
 export {
   defineCommand,
+  parsePortFlag,
   runCli,
   type CliContext,
   type CliIo,

@@ -1,9 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { inspectVoiceEnvironment } from "@bluebox/voice";
-import { resolveDataDir, waitForShutdownSignal } from "../context.ts";
-import { defineCommand } from "../runner.ts";
+import { defineCommand, parsePortFlag } from "../runner.ts";
 
 export type BrainBackendKind = "custom" | "eliza" | "mlx-lm" | "ollama" | "lm-studio" | "chat-relay";
 
@@ -33,16 +31,55 @@ export interface DiscoverBrainOptions {
 export const DEFAULT_LOCAL_MLX_MODEL = "mlx-community/Llama-3.2-3B-Instruct-4bit";
 export const DEFAULT_LOCAL_MLX_PORT = 4292;
 
+const DEFAULT_BRAIN_REPLY_TIMEOUT_MS = 20_000;
+
 interface OpenAiModelList {
   readonly data?: readonly { readonly id?: string }[];
   readonly models?: readonly { readonly name?: string; readonly id?: string }[];
 }
 
+export function validateBrainUrl(
+  raw: string,
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly message: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: false, message: "Brain URL must be non-empty." };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, message: `Invalid brain URL "${raw}".` };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, message: `Brain URL must use http:// or https:// (got "${parsed.protocol}").` };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host.startsWith("169.254.") ||
+    host.startsWith("fe80:") ||
+    host === "fd00:ec2::254" ||
+    host === "metadata.google.internal" ||
+    host === "metadata.goog"
+  ) {
+    return { ok: false, message: `Brain URL host "${parsed.hostname}" is blocked (link-local/metadata range).` };
+  }
+  return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
+}
+
 async function probeJsonEndpoint(url: string, timeoutMs: number, apiKey?: string): Promise<Record<string, unknown> | undefined> {
+  const checked = validateBrainUrl(url);
+  if (!checked.ok) return undefined;
   try {
     const headers: Record<string, string> = { accept: "application/json" };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(checked.url, {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!res.ok) return undefined;
     const text = await res.text();
     const parsed = JSON.parse(text) as unknown;
@@ -62,8 +99,11 @@ function firstModelId(payload: Record<string, unknown> | undefined, fallback: st
 }
 
 function normalizeOpenAiBase(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
+  const checked = validateBrainUrl(raw);
+  if (!checked.ok) {
+    throw new Error(checked.message);
+  }
+  return checked.url.endsWith("/v1") ? checked.url : `${checked.url}/v1`;
 }
 
 export async function discoverLiveBrain(
@@ -93,21 +133,9 @@ export async function discoverLiveBrain(
     };
   }
 
-  const elizaBase = (process.env.ELIZA_API_URL ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
-  const elizaProbe = await probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, process.env.ELIZA_API_KEY);
-  probes.push({ kind: "eliza", label: "ElizaOS v4", url: elizaBase, reachable: elizaProbe !== undefined });
-  if (elizaProbe !== undefined) {
-    return {
-      selected: {
-        kind: "eliza",
-        label: "ElizaOS v4 Runtime",
-        baseUrl: elizaBase,
-        model: explicitModel ?? "eliza-runtime",
-        ...(process.env.ELIZA_API_KEY ? { apiKey: process.env.ELIZA_API_KEY } : {}),
-      },
-      probes,
-    };
-  }
+  const rawElizaBase = (process.env.ELIZA_API_URL ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
+  const elizaCheck = validateBrainUrl(rawElizaBase);
+  const elizaBase = elizaCheck.ok ? elizaCheck.url : "";
 
   const localCandidates: readonly {
     readonly kind: "mlx-lm" | "ollama" | "lm-studio";
@@ -120,12 +148,32 @@ export async function discoverLiveBrain(
     { kind: "lm-studio", label: "LM Studio (:1234)", baseUrl: "http://127.0.0.1:1234/v1", fallbackModel: "local-model" },
   ];
 
-  for (const candidate of localCandidates) {
-    const payload = await probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs);
+  const [elizaProbe, ...candidatePayloads] = await Promise.all([
+    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, process.env.ELIZA_API_KEY) : Promise.resolve(undefined),
+    ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs)),
+  ]);
+
+  probes.push({ kind: "eliza", label: "ElizaOS v4", url: rawElizaBase, reachable: elizaProbe !== undefined });
+  if (elizaProbe !== undefined && elizaBase !== "") {
+    return {
+      selected: {
+        kind: "eliza",
+        label: "ElizaOS v4 Runtime",
+        baseUrl: elizaBase,
+        model: explicitModel ?? "eliza-runtime",
+        ...(process.env.ELIZA_API_KEY ? { apiKey: process.env.ELIZA_API_KEY } : {}),
+      },
+      probes,
+    };
+  }
+
+  let selectedCandidate: DiscoveredBrain | undefined;
+  for (let i = 0; i < localCandidates.length; i += 1) {
+    const candidate = localCandidates[i];
+    if (!candidate) continue;
+    const payload = candidatePayloads[i];
     const model = explicitModel ?? firstModelId(payload, candidate.fallbackModel);
-    const hasChatModel =
-      payload !== undefined &&
-      !/embed|bge-|nomic-embed/i.test(model);
+    const hasChatModel = payload !== undefined && !/embed|bge-|nomic-embed/i.test(model);
     probes.push({
       kind: candidate.kind,
       label: candidate.label,
@@ -133,17 +181,18 @@ export async function discoverLiveBrain(
       reachable: hasChatModel,
       ...(hasChatModel ? { model } : {}),
     });
-    if (hasChatModel) {
-      return {
-        selected: {
-          kind: candidate.kind,
-          label: candidate.label,
-          baseUrl: candidate.baseUrl,
-          model,
-        },
-        probes,
+    if (hasChatModel && selectedCandidate === undefined) {
+      selectedCandidate = {
+        kind: candidate.kind,
+        label: candidate.label,
+        baseUrl: candidate.baseUrl,
+        model,
       };
     }
+  }
+
+  if (selectedCandidate !== undefined) {
+    return { selected: selectedCandidate, probes };
   }
 
   probes.push({ kind: "chat-relay", label: "Agent Chat-Relay (SKILL.md / MCP)", url: "http://127.0.0.1:4290/api/relay", reachable: true });
@@ -168,16 +217,24 @@ export async function generateBrainReply(
   systemPrompt: string,
   history: readonly ChatTurnMessage[],
   maxTokens = 64,
+  timeoutMs = DEFAULT_BRAIN_REPLY_TIMEOUT_MS,
 ): Promise<{ readonly spoken: string; readonly endCall: boolean; readonly latencyMs: number }> {
+  const checked = validateBrainUrl(brain.baseUrl);
+  if (!checked.ok) {
+    throw new Error(checked.message);
+  }
   const t0 = performance.now();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (brain.apiKey) headers.authorization = `Bearer ${brain.apiKey}`;
+  const signal = AbortSignal.timeout(Math.max(100, timeoutMs));
 
   if (brain.kind === "eliza") {
     const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
-    const res = await fetch(`${brain.baseUrl}/api/messaging/submit`, {
+    const res = await fetch(`${checked.url}/api/messaging/submit`, {
       method: "POST",
       headers,
+      redirect: "error",
+      signal,
       body: JSON.stringify({
         text: lastUser,
         system: systemPrompt,
@@ -193,9 +250,11 @@ export async function generateBrainReply(
     return formatReplyOutput(rawText, t0);
   }
 
-  const res = await fetch(`${brain.baseUrl}/chat/completions`, {
+  const res = await fetch(`${checked.url}/chat/completions`, {
     method: "POST",
     headers,
+    redirect: "error",
+    signal,
     body: JSON.stringify({
       model: brain.model,
       messages: [{ role: "system", content: systemPrompt }, ...history],
@@ -204,7 +263,9 @@ export async function generateBrainReply(
     }),
   });
   if (!res.ok) {
-    throw new Error(`Local brain HTTP ${String(res.status)}: ${await res.text()}`);
+    const { scrubSecrets } = await import("@bluebox/core");
+    const errText = scrubSecrets((await res.text()).slice(0, 300)).text;
+    throw new Error(`Local brain HTTP ${String(res.status)}: ${errText}`);
   }
   const data = (await res.json()) as {
     readonly choices?: readonly { readonly message?: { readonly content?: string } }[];
@@ -244,9 +305,14 @@ export const brainCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
-    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     if (sub === "status") {
+      if (flags["llm-url"]) {
+        const urlCheck = validateBrainUrl(flags["llm-url"]);
+        if (!urlCheck.ok) {
+          return { ok: false, exitCode: 2, message: urlCheck.message };
+        }
+      }
       const discovery = await discoverLiveBrain({
         ...(flags["llm-url"] ? { explicitUrl: flags["llm-url"] } : {}),
         ...(flags.model ? { explicitModel: flags.model } : {}),
@@ -264,6 +330,13 @@ export const brainCommand = defineCommand({
     }
 
     if (sub === "start") {
+      const portCheck = parsePortFlag(flags.port, DEFAULT_LOCAL_MLX_PORT, { allowZero: false, flagName: "--port" });
+      if (!portCheck.ok) {
+        return { ok: false, exitCode: 2, message: portCheck.message };
+      }
+      const [{ inspectVoiceEnvironment }, { resolveDataDir, waitForShutdownSignal }, { Duration, Effect }] =
+        await Promise.all([import("@bluebox/voice"), import("../context.ts"), import("effect")]);
+      const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
       const env = inspectVoiceEnvironment(dataDir);
       const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;
       if (!fs.existsSync(pythonBin)) {
@@ -274,28 +347,68 @@ export const brainCommand = defineCommand({
         };
       }
       const model = flags.model ?? DEFAULT_LOCAL_MLX_MODEL;
-      const portNum = Number.parseInt(flags.port ?? String(DEFAULT_LOCAL_MLX_PORT), 10);
-      const port = Number.isFinite(portNum) ? portNum : DEFAULT_LOCAL_MLX_PORT;
+      const port = portCheck.value;
+      const logOut = (text: string) => {
+        if (ctx.json) {
+          ctx.io.writeErr(text);
+        } else {
+          ctx.io.writeOut(text);
+        }
+      };
+
       const child = spawn(
         pythonBin,
         ["-m", "mlx_lm", "server", "--model", model, "--host", "127.0.0.1", "--port", String(port)],
         { stdio: ["ignore", "pipe", "pipe"] },
       );
-      child.stdout.on("data", (chunk: Buffer) => ctx.io.writeOut(chunk.toString("utf8")));
+      child.stdout.on("data", (chunk: Buffer) => logOut(chunk.toString("utf8")));
       child.stderr.on("data", (chunk: Buffer) => ctx.io.writeErr(chunk.toString("utf8")));
-      ctx.io.writeOut(`Starting local MLX brain (${model}) on http://127.0.0.1:${String(port)}/v1 (Ctrl-C to stop)...\n`);
+      logOut(`Starting local MLX brain (${model}) on http://127.0.0.1:${String(port)}/v1 (Ctrl-C to stop)...\n`);
+
+      let spawnErr: string | undefined;
       const exitPromise = new Promise<number>((resolve) => {
-        child.on("close", (code) => resolve(code ?? 0));
+        child.once("error", (err) => {
+          spawnErr = err.message;
+          resolve(1);
+        });
+        child.once("close", (code) => resolve(code ?? 0));
       });
-      const stopPromise = waitForShutdownSignal().then(() => {
-        if (child.exitCode === null) child.kill("SIGTERM");
+
+      const signalAbort = new AbortController();
+      let stoppedBySignal = false;
+      const stopPromise = waitForShutdownSignal(false, signalAbort.signal).then(async () => {
+        if (signalAbort.signal.aborted) {
+          return 0;
+        }
+        stoppedBySignal = true;
+        if (child.exitCode === null) {
+          child.kill("SIGTERM");
+          await Promise.race([
+            exitPromise,
+            Effect.runPromise(Effect.sleep(Duration.millis(3000))).then(() => {
+              if (child.exitCode === null) {
+                child.kill("SIGKILL");
+              }
+            }),
+          ]);
+        }
         return 0;
       });
-      const exitCode = await Promise.race([exitPromise, stopPromise]);
+
+      let exitCode: number;
+      try {
+        exitCode = await Promise.race([exitPromise, stopPromise]);
+      } finally {
+        signalAbort.abort();
+      }
+      if (stoppedBySignal) {
+        await exitPromise;
+        exitCode = 0;
+      }
       const data = { model, url: `http://127.0.0.1:${String(port)}/v1`, bin: path.basename(pythonBin), exitCode };
       return exitCode === 0
         ? { ok: true, data }
-        : { ok: false, exitCode, message: `mlx_lm server exited with code ${String(exitCode)}`, data };
+        : { ok: false, exitCode, message: spawnErr ?? `mlx_lm server exited with code ${String(exitCode)}`, data };
     }
 
     return { ok: false, exitCode: 2, message: `Unknown brain subcommand "${sub}". Use status or start.` };

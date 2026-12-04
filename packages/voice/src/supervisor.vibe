@@ -119,6 +119,21 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
   })
 
   let proc: SpawnedProcess | undefined = undefined
+  let startInFlight = false
+
+  effect function terminateProcess(target: SpawnedProcess, waitMs: number): void!! {
+    if (!target.isAlive()) {
+      return
+    }
+    target.signal("SIGTERM")
+    const deadline = nowMs() + waitMs
+    while (target.isAlive() && nowMs() < deadline) {
+      try sleep("100 millis")
+    }
+    if (target.isAlive()) {
+      target.signal("SIGKILL")
+    }
+  }
 
   function resolvePython(): string {
     if (config.pythonPath && isExecutableFile(config.pythonPath)) {
@@ -145,55 +160,89 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
       return { pid: proc?.pid ?? 0, baseUrl, health: existing }
     }
 
-    const daemonScript = resolveNativeFile("bluebox_voice_daemon.py")
-    if (!pathExists(daemonScript)) {
+    const waitLockDeadline = nowMs() + startupTimeoutMs
+    while (startInFlight && nowMs() < waitLockDeadline) {
+      try sleep("100 millis")
+      const probe = client.health() catch () => undefined
+      if (probe !== undefined && (probe.status === "warming" || probe.status === "ready")) {
+        return { pid: proc?.pid ?? 0, baseUrl, health: probe }
+      }
+    }
+    if (startInFlight) {
       throw new VoiceError({
-        reason: `Voice daemon script not found at ${daemonScript}`,
-        statusCode: 500,
+        reason: `Voice daemon start already in progress and timed out after ${startupTimeoutMs}ms`,
+        statusCode: 504,
       })
     }
 
-    const pythonBin = resolvePython()
-    const args = [daemonScript, "--host", host, "--port", String(port), "--data-dir", dataDir]
-    if (config.skipWarmup) {
-      args.push("--no-warmup")
-    }
+    startInFlight = true
+    return try ensuring(
+      effect {
+        const afterWait = client.health() catch () => undefined
+        if (afterWait !== undefined && afterWait.ok) {
+          return { pid: proc?.pid ?? 0, baseUrl, health: afterWait }
+        }
 
-    const envOverrides: Record<string, string> = {}
-    if (config.apiKey) envOverrides.BLUEBOX_API_KEY = config.apiKey
-    if (config.testSynth) envOverrides.BLUEBOX_VOICE_TEST_SYNTH = "1"
+        const daemonScript = resolveNativeFile("bluebox_voice_daemon.py")
+        if (!pathExists(daemonScript)) {
+          throw new VoiceError({
+            reason: `Voice daemon script not found at ${daemonScript}`,
+            statusCode: 500,
+          })
+        }
 
-    const spawned = try Effect.try({
-      try: () => spawnDaemonProcess(pythonBin, args, envOverrides),
-      catch: (cause) =>
-        new VoiceError({
-          reason: `Failed to spawn voice daemon (${pythonBin}): ${scrubSecrets(toErrorMessage(cause)).text}`,
-          statusCode: 500,
-        }),
-    })
-    proc = spawned
+        const pythonBin = resolvePython()
+        const args = [daemonScript, "--host", host, "--port", String(port), "--data-dir", dataDir]
+        if (config.skipWarmup) {
+          args.push("--no-warmup")
+        }
 
-    const deadline = nowMs() + startupTimeoutMs
-    while (nowMs() < deadline) {
-      if (!spawned.isAlive()) {
-        const tail = spawned.recentLogs().slice(-6).join(" | ")
-        throw new VoiceError({
-          reason: `Voice daemon exited prematurely (code=${spawned.exitCode()}): ${scrubSecrets(tail).text}`,
-          statusCode: 500,
+        const envOverrides: Record<string, string> = {}
+        if (config.apiKey) envOverrides.BLUEBOX_API_KEY = config.apiKey
+        if (config.testSynth) envOverrides.BLUEBOX_VOICE_TEST_SYNTH = "1"
+
+        const spawned = try Effect.try({
+          try: () => spawnDaemonProcess(pythonBin, args, envOverrides),
+          catch: (cause) =>
+            new VoiceError({
+              reason: `Failed to spawn voice daemon (${pythonBin}): ${scrubSecrets(toErrorMessage(cause)).text}`,
+              statusCode: 500,
+            }),
         })
-      }
-      const probe = client.health() catch () => undefined
-      if (probe !== undefined && (probe.status === "warming" || probe.status === "ready")) {
-        return { pid: spawned.pid, baseUrl, health: probe }
-      }
-      try sleep("150 millis")
-    }
+        proc = spawned
 
-    spawned.signal("SIGTERM")
-    throw new VoiceError({
-      reason: `Voice daemon failed to become healthy within ${startupTimeoutMs}ms`,
-      statusCode: 504,
-    })
+        const deadline = nowMs() + startupTimeoutMs
+        while (nowMs() < deadline) {
+          if (!spawned.isAlive()) {
+            const tail = spawned.recentLogs().slice(-6).join(" | ")
+            if (proc === spawned) {
+              proc = undefined
+            }
+            throw new VoiceError({
+              reason: `Voice daemon exited prematurely (code=${spawned.exitCode()}): ${scrubSecrets(tail).text}`,
+              statusCode: 500,
+            })
+          }
+          const probe = client.health() catch () => undefined
+          if (probe !== undefined && (probe.status === "warming" || probe.status === "ready")) {
+            return { pid: spawned.pid, baseUrl, health: probe }
+          }
+          try sleep("150 millis")
+        }
+
+        try terminateProcess(spawned, 2000)
+        if (proc === spawned) {
+          proc = undefined
+        }
+        throw new VoiceError({
+          reason: `Voice daemon failed to become healthy within ${startupTimeoutMs}ms`,
+          statusCode: 504,
+        })
+      },
+      sync(() => {
+        startInFlight = false
+      }),
+    )
   }
 
   effect function stop(): void!VoiceError {
@@ -202,16 +251,7 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
       return
     }
     proc = undefined
-    if (active.isAlive()) {
-      active.signal("SIGTERM")
-      const deadline = nowMs() + 3000
-      while (active.isAlive() && nowMs() < deadline) {
-        try sleep("100 millis")
-      }
-      if (active.isAlive()) {
-        active.signal("SIGKILL")
-      }
-    }
+    try terminateProcess(active, 3000)
     if (config.machine !== undefined) {
       const current = try config.machine.get()
       if (Voice.canSetDaemonStatus(current, "DaemonCold")) {

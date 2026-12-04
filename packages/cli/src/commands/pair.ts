@@ -1,7 +1,3 @@
-import { CoreSpec, Pairing, sha256Hex } from "@bluebox/core";
-import { randomOpaqueToken, randomUserCode } from "@bluebox/mcp";
-import { Effect } from "effect";
-import { resolveDataDir, withBlueboxStore } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 
 export const pairCommand = defineCommand({
@@ -15,6 +11,18 @@ export const pairCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "tokens";
+    if (sub !== "start" && sub !== "approve" && sub !== "tokens" && sub !== "revoke") {
+      return { ok: false, exitCode: 2, message: `Unknown pair subcommand "${sub}". Expected start, approve, tokens, or revoke.` };
+    }
+
+    const [{ CoreSpec, Pairing, sha256Hex }, { randomOpaqueToken, randomUserCode }, { Effect }, { resolveDataDir, withBlueboxStore }] =
+      await Promise.all([
+        import("@bluebox/core"),
+        import("@bluebox/mcp"),
+        import("effect"),
+        import("../context.ts"),
+      ]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
@@ -50,6 +58,9 @@ export const pairCommand = defineCommand({
 
       if (sub === "approve") {
         const target = positionals[1] ?? "";
+        if (target === "") {
+          return { ok: false, exitCode: 2, message: "Usage: bluebox pair approve <sessionId|userCode> [--collect]" };
+        }
         const match = state.sessions.find((s) => s.sessionId === target || s.userCode === target);
         if (!match) {
           return { ok: false, exitCode: 1, message: `Unknown pairing session or code "${target}".` };
@@ -109,23 +120,19 @@ export const pairCommand = defineCommand({
         };
       }
 
-      if (sub === "revoke") {
-        const target = positionals[1] ?? "";
-        if (target === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox pair revoke <tokenId|sessionId>" };
-        }
-        if (Pairing.canRevokeToken(state, target)) {
-          state = await Effect.runPromise(store.pairingMachine.send({ type: "revokeToken", tokenId: target }));
-          return { ok: true, data: { revokedTokenId: target }, lines: [`Revoked token ${target}`] };
-        }
-        if (Pairing.canRevokePairing(state, target)) {
-          state = await Effect.runPromise(store.pairingMachine.send({ type: "revokePairing", sessionId: target }));
-          return { ok: true, data: { revokedSessionId: target }, lines: [`Revoked pairing session ${target}`] };
-        }
-        return { ok: false, exitCode: 1, message: `No active token or pending pairing session matches "${target}".` };
+      const target = positionals[1] ?? "";
+      if (target === "") {
+        return { ok: false, exitCode: 2, message: "Usage: bluebox pair revoke <tokenId|sessionId>" };
       }
-
-      return { ok: false, exitCode: 2, message: `Unknown pair subcommand "${sub}". Expected start, approve, tokens, or revoke.` };
+      if (Pairing.canRevokeToken(state, target)) {
+        state = await Effect.runPromise(store.pairingMachine.send({ type: "revokeToken", tokenId: target }));
+        return { ok: true, data: { revokedTokenId: target }, lines: [`Revoked token ${target}`] };
+      }
+      if (Pairing.canRevokePairing(state, target)) {
+        state = await Effect.runPromise(store.pairingMachine.send({ type: "revokePairing", sessionId: target }));
+        return { ok: true, data: { revokedSessionId: target }, lines: [`Revoked pairing session ${target}`] };
+      }
+      return { ok: false, exitCode: 1, message: `No active token or pending pairing session matches "${target}".` };
     });
   },
 });

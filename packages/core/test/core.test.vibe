@@ -60,6 +60,7 @@ describe('Core shared pure primitives (spec/core/index.md, "Story: Align audio l
     assert.strictEqual(b64Url.includes("="), false)
     assert.deepStrictEqual(Array.from(base64Decode(b64)), Array.from(binary))
     assert.deepStrictEqual(Array.from(base64Decode(b64Url)), Array.from(binary))
+    assert.strictEqual(base64Decode("!!!invalid!!!").byteLength, 0)
 
     assert.strictEqual(slugify("  Bluebox Voice Session #1! "), "bluebox-voice-session-1")
     assert.strictEqual(slugify("!!!", "fallback-voice"), "fallback-voice")
@@ -121,6 +122,29 @@ describe('Core shared pure primitives (spec/core/index.md, "Story: Align audio l
     assert.strictEqual(containsSecretText(dirty), true)
     assert.strictEqual(containsSecretText("Local Paradee-8M voice synthesis ready."), false)
     assert.strictEqual(containsSecretText("class sk-button { password: string; }"), false)
+
+    const envAndAuthSamples = [
+      "OPENAI_API_KEY=mycustomsecret1234",
+      "TWILIO_AUTH_TOKEN=abcdef1234567890",
+      "SIP_PASSWORD=supersecretpass",
+      "CARRIER_AUTH_TOKEN=tok9876543210",
+      '{"twilio_auth_token":"abcdef1234567890"}',
+      '{"sip_password":"supersecretpass"}',
+      "Authorization: Basic dXNlcjpwYXNzMTIzNA==",
+      "Bearer abcdefg=",
+      'sip_password="my secret pass"',
+    ]
+    for (const sample of envAndAuthSamples) {
+      const res = scrubSecrets(sample)
+      assert.strictEqual(res.redactedCount, 1, `expected redaction for: ${sample}`)
+      assert.strictEqual(res.text.includes("mycustomsecret1234"), false)
+      assert.strictEqual(res.text.includes("abcdef1234567890"), false)
+      assert.strictEqual(res.text.includes("supersecretpass"), false)
+      assert.strictEqual(res.text.includes("tok9876543210"), false)
+      assert.strictEqual(res.text.includes("dXNlcjpwYXNzMTIzNA=="), false)
+      assert.strictEqual(res.text.includes("abcdefg="), false)
+      assert.strictEqual(res.text.includes("my secret pass"), false)
+    }
   })
 
   it('ships all 8 local Paradee/Kokoro voices aligned with local streaming rules (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
@@ -243,7 +267,7 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
           sessionId: "pair-1",
           humanConfirmed: true,
         })
-        const collected = try pairingMachine.send({
+        const collectEvent = try Pairing.decodeEvent({
           type: "collectPairing",
           sessionId: "pair-1",
           tokenId: "tok-1",
@@ -251,6 +275,7 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
           secretToken: rawToken,
           tokenExpiresAt: 20,
         })
+        const collected = try pairingMachine.send(collectEvent)
         try Effect.try(() => {
           assert.strictEqual(collected.sessions[0]?.status, "PairCollected")
           assert.strictEqual(collected.tokens[0]?.tokenHash, tokenHash)

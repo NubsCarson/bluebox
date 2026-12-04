@@ -91,7 +91,8 @@ export function readUtf8IfExists(filePath: string): string | undefined {
 export function writeUtf8Atomic(filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   if (dir.length > 0 && !fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
   }
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.${randomBytes(8).toString("hex")}.tmp`);
   fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
@@ -343,6 +344,7 @@ export function jsonResponse(
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...(extraHeaders ?? {}),
     },
     body: JSON.stringify(body),
@@ -357,32 +359,77 @@ export interface RunningHttpServer {
 }
 
 const MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_OAUTH_BODY_BYTES = 64 * 1024;
 
 class BodyTooLargeError extends Error {
   readonly statusCode = 413;
-  constructor() {
-    super("Request body exceeds 16 MB limit");
+  constructor(maxBytes: number) {
+    super(`Request body exceeds ${String(maxBytes)} byte limit`);
   }
 }
 
-async function readIncomingBody(req: IncomingMessage): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  for await (const chunk of req) {
-    const buf =
-      typeof chunk === "string"
-        ? Buffer.from(chunk, "utf8")
-        : chunk instanceof Uint8Array
-          ? chunk
-          : undefined;
-    if (!buf) continue;
-    totalBytes += buf.byteLength;
-    if (totalBytes > MAX_HTTP_BODY_BYTES) {
-      throw new BodyTooLargeError();
+async function readIncomingBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  const contentLengthRaw = req.headers["content-length"];
+  const contentLengthStr = typeof contentLengthRaw === "string" ? contentLengthRaw : undefined;
+  if (contentLengthStr !== undefined) {
+    const declared = Number(contentLengthStr);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      req.resume();
+      throw new BodyTooLargeError(maxBytes);
     }
-    chunks.push(buf);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    let exceeded = false;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on("data", (chunk: unknown) => {
+      if (exceeded) return;
+      const buf =
+        typeof chunk === "string"
+          ? Buffer.from(chunk, "utf8")
+          : chunk instanceof Uint8Array
+            ? chunk
+            : undefined;
+      if (!buf) return;
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        exceeded = true;
+        chunks.length = 0;
+        req.resume();
+        fail(new BodyTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.once("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
+
+    req.once("error", (err: Error) => {
+      fail(err);
+    });
+
+    req.once("aborted", () => {
+      fail(new Error("Request aborted by client"));
+    });
+
+    req.once("close", () => {
+      if (!settled && !req.complete) {
+        fail(new Error("Request stream closed prematurely"));
+      }
+    });
+  });
 }
 
 function normalizeHeaders(raw: http.IncomingHttpHeaders): Readonly<Record<string, string | undefined>> {
@@ -435,7 +482,7 @@ export async function startNodeHttpServer(
     void (async () => {
       try {
         const rawUrl = req.url ?? "/";
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host ?? `${host}:${String(port)}`}`);
+        const parsedUrl = new URL(rawUrl, "http://127.0.0.1");
         if (rawPreBodyHandler) {
           const handled = await rawPreBodyHandler(req, res, parsedUrl.pathname);
           if (handled || res.writableEnded) {
@@ -447,7 +494,10 @@ export async function startNodeHttpServer(
           searchParams[key] = value;
         });
         const method = (req.method ?? "GET").toUpperCase();
-        const rawBody = method === "GET" || method === "HEAD" ? "" : await readIncomingBody(req);
+        const maxBodyBytes = parsedUrl.pathname.startsWith("/oauth/")
+          ? MAX_OAUTH_BODY_BYTES
+          : MAX_HTTP_BODY_BYTES;
+        const rawBody = method === "GET" || method === "HEAD" ? "" : await readIncomingBody(req, maxBodyBytes);
         const result = await handler({
           method,
           url: rawUrl,
@@ -463,6 +513,7 @@ export async function startNodeHttpServer(
         }
         const outHeaders: Record<string, string> = {
           "content-type": "application/json; charset=utf-8",
+          "x-content-type-options": "nosniff",
           ...(result.headers ?? {}),
         };
         res.writeHead(result.status, outHeaders);
@@ -474,10 +525,17 @@ export async function startNodeHttpServer(
       } catch (error: unknown) {
         if (!res.writableEnded) {
           if (error instanceof BodyTooLargeError) {
-            res.writeHead(413, { "content-type": "application/json; charset=utf-8" });
+            res.writeHead(413, {
+              "content-type": "application/json; charset=utf-8",
+              "x-content-type-options": "nosniff",
+              connection: "close",
+            });
             res.end(JSON.stringify({ error: "payload_too_large", message: error.message }));
           } else {
-            res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+            res.writeHead(500, {
+              "content-type": "application/json; charset=utf-8",
+              "x-content-type-options": "nosniff",
+            });
             res.end(JSON.stringify({ error: "internal_error", message: "Internal server error" }));
           }
         }

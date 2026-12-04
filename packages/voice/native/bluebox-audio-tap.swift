@@ -8,14 +8,19 @@ private struct TapConfig {
     var listProcesses: Bool = false
 }
 
+private struct TapError: Error {
+    let message: String
+    let code: Int32
+}
+
 private func fail(_ text: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data((text + "\n").utf8))
     exit(code)
 }
 
-private func check(_ code: OSStatus, _ operation: String) {
+private func check(_ code: OSStatus, _ operation: String) throws {
     if code != noErr {
-        fail("\(operation): OSStatus \(code)")
+        throw TapError(message: "\(operation): OSStatus \(code)", code: 1)
     }
 }
 
@@ -69,10 +74,10 @@ private func parseArgs() -> TapConfig {
     return config
 }
 
-private func enumerateAudioProcesses() -> [(objectId: AudioObjectID, pid: pid_t, name: String)] {
+private func enumerateAudioProcesses() throws -> [(objectId: AudioObjectID, pid: pid_t, name: String)] {
     var address = property(kAudioHardwarePropertyProcessObjectList)
     var size: UInt32 = 0
-    check(
+    try check(
         AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size),
         "process list size"
     )
@@ -81,7 +86,7 @@ private func enumerateAudioProcesses() -> [(objectId: AudioObjectID, pid: pid_t,
         return []
     }
     var objects = [AudioObjectID](repeating: 0, count: count)
-    check(
+    try check(
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects),
         "process list"
     )
@@ -103,9 +108,25 @@ private func enumerateAudioProcesses() -> [(objectId: AudioObjectID, pid: pid_t,
     return entries
 }
 
-private func run() {
+private func writeAllAligned(_ ptr: UnsafeRawPointer, count: Int) -> Bool {
+    var offset = 0
+    while offset < count {
+        let written = Darwin.write(STDOUT_FILENO, ptr.advanced(by: offset), count - offset)
+        if written > 0 {
+            offset += written
+            continue
+        }
+        if written < 0 && errno == EINTR {
+            continue
+        }
+        return false
+    }
+    return true
+}
+
+private func run() throws {
     let config = parseArgs()
-    let allProcesses = enumerateAudioProcesses()
+    let allProcesses = try enumerateAudioProcesses()
 
     if config.listProcesses {
         let payload: [[String: Any]] = allProcesses.map { entry in
@@ -115,15 +136,11 @@ private func run() {
                 "name": entry.name,
             ]
         }
-        do {
-            let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-            if let text = String(data: data, encoding: .utf8) {
-                print(text)
-            }
-            exit(0)
-        } catch {
-            fail("Failed to encode process list: \(error)")
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        if let text = String(data: data, encoding: .utf8) {
+            print(text)
         }
+        return
     }
 
     let selected = allProcesses
@@ -132,7 +149,7 @@ private func run() {
 
     guard !selected.isEmpty else {
         let targetList = config.processNames.sorted().joined(separator: ",")
-        fail("No eligible CoreAudio processes found matching: \(targetList)", code: 3)
+        throw TapError(message: "No eligible CoreAudio processes found matching: \(targetList)", code: 3)
     }
 
     let description = CATapDescription(monoMixdownOfProcesses: selected)
@@ -140,7 +157,7 @@ private func run() {
     description.muteBehavior = config.muteWhenTapped ? .mutedWhenTapped : .unmuted
 
     var tap = AudioObjectID(kAudioObjectUnknown)
-    check(AudioHardwareCreateProcessTap(description, &tap), "create audio tap")
+    try check(AudioHardwareCreateProcessTap(description, &tap), "create audio tap")
     defer { AudioHardwareDestroyProcessTap(tap) }
 
     let uid = "bluebox.tap.\(UUID().uuidString)"
@@ -157,15 +174,18 @@ private func run() {
         ],
     ]
     var device = AudioObjectID(kAudioObjectUnknown)
-    check(AudioHardwareCreateAggregateDevice(options as CFDictionary, &device), "create aggregate device")
+    try check(AudioHardwareCreateAggregateDevice(options as CFDictionary, &device), "create aggregate device")
     defer { AudioHardwareDestroyAggregateDevice(device) }
 
     var format = AudioStreamBasicDescription()
     var formatSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
     var formatAddress = property(kAudioTapPropertyFormat)
-    check(AudioObjectGetPropertyData(tap, &formatAddress, 0, nil, &formatSize, &format), "read tap format")
+    try check(AudioObjectGetPropertyData(tap, &formatAddress, 0, nil, &formatSize, &format), "read tap format")
     guard format.mChannelsPerFrame == 1 && format.mBitsPerChannel == 32 else {
-        fail("Unexpected tap sample format: channels=\(format.mChannelsPerFrame) bits=\(format.mBitsPerChannel)")
+        throw TapError(
+            message: "Unexpected tap sample format: channels=\(format.mChannelsPerFrame) bits=\(format.mBitsPerChannel)",
+            code: 1
+        )
     }
 
     let shutdownSemaphore = DispatchSemaphore(value: 0)
@@ -188,36 +208,42 @@ private func run() {
     let sigIntSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
     sigIntSource.setEventHandler(handler: requestShutdown)
     sigIntSource.resume()
+    defer { sigIntSource.cancel() }
 
     let sigTermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
     sigTermSource.setEventHandler(handler: requestShutdown)
     sigTermSource.resume()
+    defer { sigTermSource.cancel() }
 
     var proc: AudioDeviceIOProcID?
-    check(
+    try check(
         AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, input, _, _, _ in
             let buffer = input.pointee.mBuffers
             guard let bytes = buffer.mData, buffer.mDataByteSize > 0 else { return }
-            let written = Darwin.write(STDOUT_FILENO, bytes, Int(buffer.mDataByteSize))
-            if written < 0 && errno == EPIPE {
+            let alignedCount = Int(buffer.mDataByteSize) - (Int(buffer.mDataByteSize) % 4)
+            guard alignedCount > 0 else { return }
+            if !writeAllAligned(bytes, count: alignedCount) {
                 requestShutdown()
             }
         },
         "create io proc"
     )
     guard let proc else {
-        fail("Failed to initialize CoreAudio IO callback")
+        throw TapError(message: "Failed to initialize CoreAudio IO callback", code: 1)
     }
     defer { AudioDeviceDestroyIOProcID(device, proc) }
 
-    check(AudioDeviceStart(device, proc), "start aggregate device")
+    try check(AudioDeviceStart(device, proc), "start aggregate device")
     defer { AudioDeviceStop(device, proc) }
 
     FileHandle.standardError.write(Data(("BLUEBOX_AUDIO \(Int(format.mSampleRate))\n").utf8))
     shutdownSemaphore.wait()
-
-    sigIntSource.cancel()
-    sigTermSource.cancel()
 }
 
-run()
+do {
+    try run()
+} catch let err as TapError {
+    fail(err.message, code: err.code)
+} catch {
+    fail("Unexpected CoreAudio tap failure: \(error)", code: 1)
+}

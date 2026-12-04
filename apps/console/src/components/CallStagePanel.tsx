@@ -120,7 +120,8 @@ function CallSessionItem({
 
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           {call.audioRouteLeased ? (
-            <span className="rounded-sm border border-warn bg-warn/15 px-1.5 py-0.5 text-warn">
+            <span className="inline-flex items-center gap-1.5 rounded-sm border border-warn bg-secondary px-1.5 py-0.5 text-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-warn" />
               Audio Lease
             </span>
           ) : null}
@@ -227,12 +228,13 @@ function ChatRelayCard({
           {activeCall ? (
             <span
               className={cn(
-                "rounded-md border px-2 py-0.5 font-mono text-xs",
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs",
                 activeAwaitingReply
-                  ? "border-info/50 bg-info/15 text-info"
+                  ? "border-info bg-secondary text-foreground"
                   : "border-border bg-secondary text-secondary-foreground",
               )}
             >
+              {activeAwaitingReply ? <span aria-hidden="true" className="size-1.5 rounded-full bg-info" /> : null}
               {activeAwaitingReply ? "Waiting on Agent Turn" : activeCall.callId}
             </span>
           ) : (
@@ -335,6 +337,10 @@ export function CallStagePanel({
   const [recordRequested, setRecordRequested] = useState(false);
   const [selectedCallId, setSelectedCallId] = useState("");
 
+  const effectiveVoiceId = voiceChoices.some((voice) => voice.voiceId === selectedVoiceId)
+    ? selectedVoiceId
+    : (voiceChoices[0]?.voiceId ?? DEFAULT_VOICE_ID);
+
   const orderedCalls = snapshot.call.calls.slice().reverse();
   const activeCall =
     orderedCalls.find((c) => c.callId === selectedCallId) ??
@@ -351,7 +357,7 @@ export function CallStagePanel({
     if (normalizedDestination === undefined) return;
     actions.prepareCall({
       destination: normalizedDestination,
-      voiceId: selectedVoiceId,
+      voiceId: effectiveVoiceId,
       mode: selectedMode,
       recordRequested,
     });
@@ -360,7 +366,7 @@ export function CallStagePanel({
   const handleQuickRehearsal = () => {
     actions.prepareCall({
       destination: normalizedDestination ?? REHEARSAL_DEFAULT_DESTINATION,
-      voiceId: selectedVoiceId,
+      voiceId: effectiveVoiceId,
       mode: "Rehearsal",
       recordRequested,
     });
@@ -377,7 +383,7 @@ export function CallStagePanel({
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs",
                 snapshot.call.audioLeaseOwner !== ""
-                  ? "border-warn bg-warn/15 text-warn"
+                  ? "border-warn bg-secondary text-foreground"
                   : "border-border bg-secondary text-secondary-foreground",
               )}
             >
@@ -416,7 +422,7 @@ export function CallStagePanel({
                 <select
                   id="bluebox-call-voice"
                   aria-label="Call voice"
-                  value={selectedVoiceId}
+                  value={effectiveVoiceId}
                   onChange={(event) => setSelectedVoiceId(event.target.value)}
                   className={cn(
                     "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
@@ -433,13 +439,12 @@ export function CallStagePanel({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div role="radiogroup" aria-label="Call mode" className="flex flex-wrap items-center gap-1.5">
+              <div role="group" aria-label="Call mode" className="flex flex-wrap items-center gap-1.5">
                 {CALL_MODES.map((item) => (
                   <button
                     key={item.mode}
                     type="button"
-                    role="radio"
-                    aria-checked={selectedMode === item.mode}
+                    aria-pressed={selectedMode === item.mode}
                     onClick={() => setSelectedMode(item.mode)}
                     className={cn(
                       "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs transition-colors",
@@ -465,12 +470,14 @@ export function CallStagePanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="primary" size="sm" onClick={handleQuickRehearsal}>
-                Prepare Rehearsal
-              </Button>
-              <Button type="submit" variant="outline" size="sm" disabled={normalizedDestination === undefined}>
+              <Button type="submit" variant="primary" size="sm" disabled={normalizedDestination === undefined}>
                 Prepare {selectedMode}
               </Button>
+              {selectedMode !== "Rehearsal" ? (
+                <Button type="button" variant="outline" size="sm" onClick={handleQuickRehearsal}>
+                  Quick Rehearsal
+                </Button>
+              ) : null}
             </div>
           </form>
         </Card>

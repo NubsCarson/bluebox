@@ -56,6 +56,10 @@ DEFAULT_TAIL_MS = 150.0
 DEFAULT_VOICE_ID = "af_heart"
 DEFAULT_STT_MODEL = "phonon-2"
 CARTESIA_VERSION = "2026-08-14"
+MAX_HTTP_RESPONSE_BYTES = 20 * 1024 * 1024
+MAX_HISTORY_ENTRIES = 40
+MAX_TAP_ERR_LINES = 50
+MAX_CONCURRENT_RELAY_THREADS = 4
 
 DTMF_FREQS: dict[str, tuple[float, float]] = {
     "1": (697.0, 1209.0),
@@ -385,22 +389,42 @@ def play_audio_samples(
     }
 
 
+def _validate_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Unsupported URL scheme or host: {url!r}")
+    return url.strip()
+
+
+def _read_stream_bounded(stream: Any, max_bytes: int = MAX_HTTP_RESPONSE_BYTES) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            raise RuntimeError(f"HTTP response exceeded maximum size ({max_bytes} bytes)")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _http_post(
     url: str,
     body: bytes,
     headers: dict[str, str],
     timeout: float = 45.0,
 ) -> tuple[int, dict[str, str], bytes, float]:
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    safe_url = _validate_http_url(url)
+    req = urllib.request.Request(safe_url, data=body, headers=headers, method="POST")
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+            raw = _read_stream_bounded(resp)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             hdrs = {k.lower(): v for k, v in resp.headers.items()}
             return int(resp.status), hdrs, raw, elapsed_ms
     except urllib.error.HTTPError as err:
-        raw = err.read()
+        raw = _read_stream_bounded(err, max_bytes=1024 * 1024)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         hdrs = {k.lower(): v for k, v in err.headers.items()}
         return int(err.code), hdrs, raw, elapsed_ms
@@ -678,6 +702,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
     post_speak_guard_until = [0.0]
     turn_generation = [0]
     history: list[dict[str, str]] = []
+    relay_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_RELAY_THREADS)
 
     def _on_sig(_signum: int, _frame: Any) -> None:
         stop_event.set()
@@ -822,36 +847,46 @@ def cmd_duplex(args: argparse.Namespace) -> int:
     def dispatch_relay_turn(transcript: str, generation: int) -> None:
         if not args.relay_url or not args.caller_key or not call_id:
             return
-        with state_lock:
-            hist_snapshot = list(history[-20:])
-            history.append({"speaker": "TurnCaller", "text": transcript})
+        if not relay_semaphore.acquire(blocking=False):
+            emit_event({"type": "error", "callId": call_id, "stage": "relay", "detail": "Too many concurrent relay turns"})
+            return
         try:
-            relay_res = post_relay_caller(
-                args.relay_url,
-                args.caller_key,
-                call_id=call_id,
-                transcript=transcript,
-                objective=args.objective or "",
-                history=hist_snapshot,
-            )
-        except Exception as exc:
-            emit_event({"type": "error", "callId": call_id, "stage": "relay", "detail": str(exc)})
-            return
-
-        if stop_event.is_set():
-            return
-        with state_lock:
-            if turn_generation[0] != generation:
+            with state_lock:
+                hist_snapshot = list(history[-20:])
+                history.append({"speaker": "TurnCaller", "text": transcript})
+                if len(history) > MAX_HISTORY_ENTRIES:
+                    del history[:-MAX_HISTORY_ENTRIES]
+            try:
+                relay_res = post_relay_caller(
+                    args.relay_url,
+                    args.caller_key,
+                    call_id=call_id,
+                    transcript=transcript,
+                    objective=args.objective or "",
+                    history=hist_snapshot,
+                )
+            except Exception as exc:
+                emit_event({"type": "error", "callId": call_id, "stage": "relay", "detail": str(exc)})
                 return
-        if relay_res.get("status") == "replied" and isinstance(relay_res.get("reply"), str):
-            reply_text = relay_res["reply"].strip()
-            if reply_text:
-                with state_lock:
-                    history.append({"speaker": "TurnAgent", "text": reply_text})
-                try:
-                    speak_text(reply_text)
-                except Exception as exc:
-                    emit_event({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
+
+            if stop_event.is_set():
+                return
+            with state_lock:
+                if turn_generation[0] != generation:
+                    return
+            if relay_res.get("status") == "replied" and isinstance(relay_res.get("reply"), str):
+                reply_text = relay_res["reply"].strip()
+                if reply_text:
+                    with state_lock:
+                        history.append({"speaker": "TurnAgent", "text": reply_text})
+                        if len(history) > MAX_HISTORY_ENTRIES:
+                            del history[:-MAX_HISTORY_ENTRIES]
+                    try:
+                        speak_text(reply_text)
+                    except Exception as exc:
+                        emit_event({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
+        finally:
+            relay_semaphore.release()
 
     def handle_utterance(utterance_f32: np.ndarray, capture_rate: int) -> None:
         if stop_event.is_set() or utterance_f32.size == 0:
@@ -1053,7 +1088,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 stderr=subprocess.PIPE,
             )
             tap_ready = threading.Event()
-            tap_err_lines: list[str] = []
+            tap_err_lines: deque[str] = deque(maxlen=MAX_TAP_ERR_LINES)
 
             def _tap_stderr_reader() -> None:
                 assert tap_proc is not None and tap_proc.stderr is not None
@@ -1115,8 +1150,14 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         )
 
         if args.greeting and args.greeting.strip():
+            def _run_greeting() -> None:
+                try:
+                    speak_text(args.greeting)
+                except Exception as exc:
+                    emit_event({"type": "error", "callId": call_id, "stage": "greeting", "detail": str(exc)})
+
             threading.Thread(
-                target=lambda: speak_text(args.greeting),
+                target=_run_greeting,
                 name="bluebox-greeting",
                 daemon=True,
             ).start()
@@ -1202,7 +1243,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable RX draining during playback (useful for same-device loopback self-tests)",
     )
     p_dup.add_argument("--relay-url", default=None, help="Optional Chat Relay base URL")
-    p_dup.add_argument("--caller-key", default=None, help="Bearer token for POST /api/relay/caller")
+    p_dup.add_argument(
+        "--caller-key",
+        default=os.environ.get("BLUEBOX_RELAY_CALLER_KEY"),
+        help="Bearer token for POST /api/relay/caller (defaults to BLUEBOX_RELAY_CALLER_KEY env var)",
+    )
     p_dup.add_argument("--call-id", default=None, help="Call ID for relay & JSONL events")
     p_dup.add_argument("--objective", default="", help="Call objective forwarded to Chat Relay")
     p_dup.add_argument("--greeting", default=None, help="Optional greeting spoken when duplex starts")

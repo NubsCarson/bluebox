@@ -1,6 +1,17 @@
+import dns from "node:dns/promises";
 import fs from "node:fs";
-import { DEFAULT_VOICE_ID, toErrorMessage } from "@bluebox/core";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_VOICE_ID, scrubSecrets, toErrorMessage } from "@bluebox/core";
 import { CARTESIA_DEFAULT_VERSION } from "@bluebox/voice";
+
+export const MAX_AUDIO_INPUT_BYTES = 16 * 1024 * 1024;
+
+export interface ReadAudioInputOptions {
+  readonly signal?: AbortSignal;
+  readonly allowedAudioRoots?: readonly string[];
+}
 
 export interface BlueboxBridgeInvocationResult {
   readonly ok: boolean;
@@ -68,20 +79,193 @@ function decodeDataAudioUri(uri: string): Uint8Array {
   }
   const meta = uri.slice(5, commaIdx);
   const payload = uri.slice(commaIdx + 1);
-  if (/;base64$/i.test(meta) || meta.toLowerCase().includes(";base64;")) {
-    return new Uint8Array(Buffer.from(payload, "base64"));
+  if (payload.length > Math.ceil((MAX_AUDIO_INPUT_BYTES * 4) / 3) + 64) {
+    throw new Error(`Audio data URI exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
   }
-  return new Uint8Array(Buffer.from(decodeURIComponent(payload), "utf8"));
+  const decoded =
+    /;base64$/i.test(meta) || meta.toLowerCase().includes(";base64;")
+      ? new Uint8Array(Buffer.from(payload, "base64"))
+      : new Uint8Array(Buffer.from(decodeURIComponent(payload), "utf8"));
+  if (decoded.byteLength > MAX_AUDIO_INPUT_BYTES) {
+    throw new Error(`Audio payload exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+  }
+  return decoded;
+}
+
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((segment) => Number(segment));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && c === 0) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const kind = net.isIP(clean);
+  if (kind === 4) {
+    return isPrivateIpv4(clean);
+  }
+  if (kind === 6) {
+    if (clean === "::" || clean === "::1") return true;
+    if (clean.startsWith("::ffff:")) {
+      const mapped = clean.slice(7);
+      if (net.isIP(mapped) === 4) {
+        return isPrivateIpv4(mapped);
+      }
+      const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+      if (hexMatch) {
+        const hi = Number.parseInt(hexMatch[1] ?? "0", 16);
+        const lo = Number.parseInt(hexMatch[2] ?? "0", 16);
+        return isPrivateIpv4(`${String(hi >> 8)}.${String(hi & 0xff)}.${String(lo >> 8)}.${String(lo & 0xff)}`);
+      }
+      return true;
+    }
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
+    if (/^fe[89ab]/.test(clean)) return true;
+    if (clean.startsWith("ff")) return true;
+    if (clean.startsWith("100::")) return true;
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeRemoteAudioUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("Invalid audio URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Remote audio URLs must use https:");
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error("Remote audio URLs must not contain credentials");
+  }
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (
+    hostname === "" ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname === "metadata" ||
+    hostname === "metadata.google.internal"
+  ) {
+    throw new Error("Refusing to fetch audio from private or local host");
+  }
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new Error("Refusing to fetch audio from private or reserved IP address");
+    }
+    return parsed;
+  }
+  const resolved = await dns.lookup(hostname, { all: true });
+  if (resolved.length === 0) {
+    throw new Error("Unable to resolve remote audio host");
+  }
+  for (const record of resolved) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error("Refusing to fetch audio resolving to private or reserved IP address");
+    }
+  }
+  return parsed;
+}
+
+async function readBoundedResponseBytes(res: Response): Promise<Uint8Array> {
+  const lenHeader = res.headers.get("content-length");
+  if (lenHeader !== null) {
+    const declared = Number(lenHeader);
+    if (Number.isFinite(declared) && declared > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Remote audio response exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+    }
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Remote audio response exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+    }
+    return buf;
+  }
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  for await (const chunk of res.body as AsyncIterable<unknown>) {
+    if (!(chunk instanceof Uint8Array)) continue;
+    totalBytes += chunk.byteLength;
+    if (totalBytes > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Remote audio response exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+    }
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+function readContainedLocalAudioFile(rawPath: string, allowedRoots: readonly string[] | undefined): Uint8Array {
+  if (!allowedRoots || allowedRoots.length === 0) {
+    throw new Error(
+      "Local audio file paths are disabled by default; pass Uint8Array, ArrayBuffer, data: URI, or configure allowedAudioRoots",
+    );
+  }
+  const resolvedCandidate = rawPath.startsWith("file://")
+    ? fileURLToPath(new URL(rawPath))
+    : path.resolve(rawPath);
+  const realTarget = fs.realpathSync(resolvedCandidate);
+  const allowed = allowedRoots.some((root) => {
+    try {
+      const realRoot = fs.realpathSync(root);
+      return realTarget === realRoot || realTarget.startsWith(`${realRoot}${path.sep}`);
+    } catch {
+      return false;
+    }
+  });
+  if (!allowed) {
+    throw new Error("Refusing to read audio file outside allowedAudioRoots");
+  }
+  const stat = fs.statSync(realTarget);
+  if (!stat.isFile()) {
+    throw new Error("Audio path must refer to a regular file");
+  }
+  if (stat.size > MAX_AUDIO_INPUT_BYTES) {
+    throw new Error(`Local audio file exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+  }
+  return new Uint8Array(fs.readFileSync(realTarget));
 }
 
 export async function readAudioInputBytes(
   input: string | Uint8Array | ArrayBuffer | NodeJS.ReadableStream,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | ReadAudioInputOptions,
 ): Promise<Uint8Array> {
+  const signal =
+    signalOrOptions !== undefined && "aborted" in signalOrOptions
+      ? signalOrOptions
+      : signalOrOptions?.signal;
+  const allowedAudioRoots =
+    signalOrOptions !== undefined && !("aborted" in signalOrOptions)
+      ? signalOrOptions.allowedAudioRoots
+      : undefined;
+
   if (input instanceof Uint8Array) {
+    if (input.byteLength > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Audio buffer exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+    }
     return input;
   }
   if (input instanceof ArrayBuffer) {
+    if (input.byteLength > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Audio buffer exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
+    }
     return new Uint8Array(input);
   }
   if (typeof input === "string") {
@@ -93,22 +277,33 @@ export async function readAudioInputBytes(
       return decodeDataAudioUri(trimmed);
     }
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-      const res = await fetch(trimmed, { signal: signal ?? AbortSignal.timeout(30_000) });
+      const safeUrl = await assertSafeRemoteAudioUrl(trimmed);
+      const res = await fetch(safeUrl.toString(), {
+        redirect: "error",
+        signal: signal ?? AbortSignal.timeout(30_000),
+      });
       if (!res.ok) {
         throw new Error(`Failed to fetch audio URL (${String(res.status)})`);
       }
-      return new Uint8Array(await res.arrayBuffer());
+      return readBoundedResponseBytes(res);
     }
-    const filePath = trimmed.startsWith("file://") ? new URL(trimmed) : trimmed;
-    return new Uint8Array(fs.readFileSync(filePath));
+    return readContainedLocalAudioFile(trimmed, allowedAudioRoots);
   }
   const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   for await (const chunk of input) {
-    if (typeof chunk === "string") {
-      chunks.push(Buffer.from(chunk, "utf8"));
-    } else if (chunk instanceof Uint8Array) {
-      chunks.push(chunk);
+    const buf =
+      typeof chunk === "string"
+        ? Buffer.from(chunk, "utf8")
+        : chunk instanceof Uint8Array
+          ? chunk
+          : undefined;
+    if (!buf) continue;
+    totalBytes += buf.byteLength;
+    if (totalBytes > MAX_AUDIO_INPUT_BYTES) {
+      throw new Error(`Audio stream exceeds ${String(MAX_AUDIO_INPUT_BYTES)} byte limit`);
     }
+    chunks.push(buf);
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
@@ -141,16 +336,16 @@ export async function callRemoteMcpTool(
     });
     raw = await response.text();
   } catch (cause) {
-    return { ok: false, error: `MCP request failed: ${toErrorMessage(cause)}` };
+    return { ok: false, error: `MCP request failed: ${scrubSecrets(toErrorMessage(cause)).text}` };
   }
   if (!response.ok) {
-    return { ok: false, error: `HTTP ${String(response.status)}: ${raw.slice(0, 300)}` };
+    return { ok: false, error: `HTTP ${String(response.status)}: ${scrubSecrets(raw.slice(0, 300)).text}` };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
   } catch {
-    return { ok: false, error: `Invalid JSON response from MCP endpoint: ${raw.slice(0, 120)}` };
+    return { ok: false, error: `Invalid JSON response from MCP endpoint: ${scrubSecrets(raw.slice(0, 120)).text}` };
   }
   if (typeof parsed !== "object" || parsed === null) {
     return { ok: false, error: "Invalid JSON-RPC response" };
@@ -213,7 +408,7 @@ export async function callRemoteTtsBytes(
   });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`Bluebox TTS failed (HTTP ${String(response.status)}): ${detail.slice(0, 200)}`);
+    throw new Error(`Bluebox TTS failed (HTTP ${String(response.status)}): ${scrubSecrets(detail.slice(0, 200)).text}`);
   }
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -245,13 +440,15 @@ export async function callRemoteTranscribe(
   });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`Bluebox STT failed (HTTP ${String(response.status)}): ${detail.slice(0, 200)}`);
+    throw new Error(`Bluebox STT failed (HTTP ${String(response.status)}): ${scrubSecrets(detail.slice(0, 200)).text}`);
   }
-  const json = (await response.json()) as {
-    readonly text?: unknown;
-    readonly language?: unknown;
-    readonly duration?: unknown;
-  };
+  const raw = await response.text();
+  let json: { readonly text?: unknown; readonly language?: unknown; readonly duration?: unknown };
+  try {
+    json = JSON.parse(raw) as { readonly text?: unknown; readonly language?: unknown; readonly duration?: unknown };
+  } catch {
+    throw new Error(`Bluebox STT returned invalid JSON: ${scrubSecrets(raw.slice(0, 120)).text}`);
+  }
   return {
     text: typeof json.text === "string" ? json.text : "",
     ...(typeof json.language === "string" ? { language: json.language } : {}),
@@ -271,9 +468,17 @@ export async function callRemoteVoices(
   if (!response.ok) {
     throw new Error(`Bluebox voices request failed (HTTP ${String(response.status)})`);
   }
-  const json = (await response.json()) as {
+  const raw = await response.text();
+  let json: {
     readonly data?: readonly { readonly id?: string; readonly voiceId?: string; readonly name?: string; readonly language?: string }[];
   };
+  try {
+    json = JSON.parse(raw) as {
+      readonly data?: readonly { readonly id?: string; readonly voiceId?: string; readonly name?: string; readonly language?: string }[];
+    };
+  } catch {
+    throw new Error(`Bluebox voices returned invalid JSON: ${scrubSecrets(raw.slice(0, 120)).text}`);
+  }
   return (json.data ?? []).map((entry) => ({
     id: entry.id ?? entry.voiceId ?? "",
     name: entry.name ?? entry.id ?? "",
@@ -293,5 +498,10 @@ export async function callRemoteHealth(
   if (!response.ok) {
     throw new Error(`Bluebox health check failed (HTTP ${String(response.status)})`);
   }
-  return (await response.json()) as Readonly<Record<string, unknown>>;
+  const raw = await response.text();
+  try {
+    return JSON.parse(raw) as Readonly<Record<string, unknown>>;
+  } catch {
+    throw new Error(`Bluebox health returned invalid JSON: ${scrubSecrets(raw.slice(0, 120)).text}`);
+  }
 }

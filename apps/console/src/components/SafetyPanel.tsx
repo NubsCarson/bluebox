@@ -194,7 +194,7 @@ export function SafetyPanel({
             </output>
           </div>
 
-          <div role="radiogroup" aria-label="Safety posture" className="grid grid-cols-1 gap-2">
+          <div role="group" aria-label="Safety posture" className="grid grid-cols-1 gap-2">
             {POSTURE_OPTIONS.map((option) => {
               const active = snapshot.policy.posture === option.posture;
               const allowed = Policy.enabled(snapshot.policy, {
@@ -205,8 +205,7 @@ export function SafetyPanel({
                 <button
                   key={option.posture}
                   type="button"
-                  role="radio"
-                  aria-checked={active}
+                  aria-pressed={active}
                   data-bbx="press"
                   disabled={!allowed && !active}
                   onClick={() => {

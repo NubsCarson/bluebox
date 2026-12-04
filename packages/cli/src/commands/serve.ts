@@ -1,32 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_VOICE_ID } from "@bluebox/core";
-import {
-  jsonResponse,
-  makeBlueboxRuntimeMcpLayer,
-  startHttpMcpServer,
-  tryParseJsonRecord,
-  type HttpResponseSpec,
-  type RawHttpRequest,
-} from "@bluebox/mcp";
-import { createChatRelayHub } from "@bluebox/phone";
-import {
-  CARTESIA_DEFAULT_VERSION,
-  DEFAULT_VOICE_DAEMON_PORT,
-  createVoiceDaemonSupervisor,
-  createVoiceHttpHandler,
-  type VoiceClient,
-} from "@bluebox/voice";
-import { Effect, Fiber } from "effect";
-import { createLiveConsoleApiHandler } from "../console-api.ts";
-import { createTelephonyStreamHandler } from "../telephony-streams.ts";
-import {
-  createCliVoiceClient,
-  resolveDataDir,
-  waitForShutdownSignal,
-  withBlueboxStore,
-} from "../context.ts";
-import { defineCommand } from "../runner.ts";
+import type { HttpResponseSpec, RawHttpRequest } from "@bluebox/mcp";
+import type { VoiceClient } from "@bluebox/voice";
+import { defineCommand, parsePortFlag } from "../runner.ts";
 
 function contentTypeForPath(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -66,60 +42,218 @@ function contentTypeForPath(filePath: string): string {
 }
 
 const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".wav"]);
+const SPA_HTML_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
-function tryServeStatic(consoleDir: string | undefined, request: RawHttpRequest): HttpResponseSpec | undefined {
+function staticHeadersForFile(filePath: string): Readonly<Record<string, string>> {
+  const ext = path.extname(filePath).toLowerCase();
+  const base: Record<string, string> = {
+    "content-type": contentTypeForPath(filePath),
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+  };
+  if (ext === ".html") {
+    base["content-security-policy"] = SPA_HTML_CSP;
+    base["cache-control"] = "no-cache";
+  } else if (ext === ".svg") {
+    base["content-security-policy"] = SVG_CSP;
+  }
+  return base;
+}
+
+function isContainedPath(realRoot: string, candidatePath: string): boolean {
+  return candidatePath === realRoot || candidatePath.startsWith(`${realRoot}${path.sep}`);
+}
+
+function resolveContainedFile(realRoot: string, candidate: string): string | undefined {
+  if (!fs.existsSync(candidate)) return undefined;
+  let realTarget: string;
+  try {
+    realTarget = fs.realpathSync(candidate);
+  } catch {
+    return undefined;
+  }
+  if (!isContainedPath(realRoot, realTarget)) {
+    return undefined;
+  }
+  try {
+    return fs.statSync(realTarget).isFile() ? realTarget : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function pathEntryExists(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function tryServeStatic(
+  consoleDir: string | undefined,
+  request: Pick<RawHttpRequest, "pathname" | "method">,
+): HttpResponseSpec | undefined {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    return undefined;
+  }
   if (!consoleDir || !fs.existsSync(consoleDir)) {
     return undefined;
   }
   if (
     request.pathname === "/api" ||
     request.pathname.startsWith("/api/") ||
+    request.pathname === "/oauth" ||
     request.pathname.startsWith("/oauth/") ||
-    request.pathname === "/mcp"
+    request.pathname === "/mcp" ||
+    request.pathname === "/.well-known" ||
+    request.pathname.startsWith("/.well-known/")
   ) {
     return undefined;
   }
-  const rel = request.pathname === "/" ? "index.html" : request.pathname.replace(/^\/+/, "");
-  const resolvedRoot = path.resolve(consoleDir);
-  const candidate = path.resolve(resolvedRoot, rel);
-  if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(request.pathname);
+  } catch {
     return undefined;
   }
-  const candidateIsFile = fs.existsSync(candidate) && fs.statSync(candidate).isFile();
-  if (!candidateIsFile && path.extname(rel) !== "") {
+  if (decodedPath.includes("\0")) {
     return undefined;
   }
-  const target = candidateIsFile ? candidate : path.join(resolvedRoot, "index.html");
-  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(consoleDir);
+  } catch {
     return undefined;
   }
-  const contentType = contentTypeForPath(target);
+  const rel = decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+  const candidate = path.resolve(realRoot, rel);
+  if (!isContainedPath(realRoot, candidate)) {
+    return undefined;
+  }
+  const candidateExists = pathEntryExists(candidate);
+  const containedCandidate = candidateExists ? resolveContainedFile(realRoot, candidate) : undefined;
+  if (candidateExists && !containedCandidate) {
+    return undefined;
+  }
+  if (!containedCandidate && path.extname(rel) !== "") {
+    return undefined;
+  }
+  const target = containedCandidate ?? resolveContainedFile(realRoot, path.join(realRoot, "index.html"));
+  if (!target) {
+    return undefined;
+  }
+  const headers = staticHeadersForFile(target);
+  if (method === "HEAD") {
+    return { status: 200, headers, body: "" };
+  }
   if (BINARY_EXTENSIONS.has(path.extname(target).toLowerCase())) {
     const bytes = fs.readFileSync(target);
     return {
       status: 200,
-      headers: { "content-type": contentType },
+      headers,
       body: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     };
   }
   return {
     status: 200,
-    headers: { "content-type": contentType },
+    headers,
     body: fs.readFileSync(target, "utf8"),
   };
 }
 
-function waitForVoiceWarmup(probeClient: VoiceClient, machineClient: VoiceClient): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    for (let attempt = 0; attempt < 120; attempt++) {
-      const health = yield* probeClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)));
-      if (health !== undefined && health.status !== "warming") {
-        break;
-      }
-      yield* Effect.sleep("250 millis");
-    }
-    yield* machineClient.syncMachine().pipe(Effect.catch(() => Effect.void));
+async function runServeSmokeVerification(params: {
+  readonly url: string;
+  readonly port: number;
+  readonly cartesiaVersion: string;
+  readonly defaultVoiceId: string;
+}) {
+  const healthRes = await fetch(`${params.url}/health`);
+  const skillRes = await fetch(`${params.url}/SKILL.md`);
+  const oauthRes = await fetch(`${params.url}/.well-known/oauth-authorization-server`);
+  const mcpChallengeRes = await fetch(`${params.url}/mcp`, { method: "POST", body: "{}" });
+  const snapshotRes = await fetch(`${params.url}/api/console/snapshot`, {
+    headers: { accept: "application/json" },
   });
+  const actionForbiddenRes = await fetch(`${params.url}/api/console/action`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: true } }),
+  });
+  const actionOkRes = await fetch(`${params.url}/api/console/action`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+    body: JSON.stringify({ action: "addAllowlistNumber", payload: { destination: "+14155550101" } }),
+  });
+  const ttsRes = await fetch(`${params.url}/tts/bytes`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "Cartesia-Version": params.cartesiaVersion },
+    body: JSON.stringify({
+      model_id: "paradee-8m",
+      transcript: "Bluebox smoke verification.",
+      voice: { mode: "id", id: params.defaultVoiceId },
+      output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
+    }),
+  });
+  const ttsBytes = ttsRes.ok ? new Uint8Array(await ttsRes.arrayBuffer()) : new Uint8Array();
+  const healthJson = (await healthRes.json()) as Record<string, unknown>;
+  const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
+  const ok =
+    healthRes.ok &&
+    skillRes.ok &&
+    oauthRes.ok &&
+    mcpChallengeRes.status === 401 &&
+    snapshotRes.ok &&
+    snapshotJson.mode === "live" &&
+    actionForbiddenRes.status === 403 &&
+    actionOkRes.ok &&
+    ttsRes.ok &&
+    ttsBytes.byteLength > 44;
+
+  const smokeData = {
+    url: params.url,
+    port: params.port,
+    health: healthJson,
+    skillStatus: skillRes.status,
+    oauthStatus: oauthRes.status,
+    mcpChallengeStatus: mcpChallengeRes.status,
+    consoleSnapshotMode: snapshotJson.mode,
+    consoleCsrfBlockedStatus: actionForbiddenRes.status,
+    consoleActionStatus: actionOkRes.status,
+    ttsStatus: ttsRes.status,
+    ttsByteLength: ttsBytes.byteLength,
+  };
+  return ok
+    ? {
+        ok: true as const,
+        data: smokeData,
+        lines: [
+          `Verified Bluebox daemon at ${params.url}`,
+          `  /health=${String(healthRes.status)} /SKILL.md=${String(skillRes.status)} /tts/bytes=${String(ttsRes.status)} (${String(ttsBytes.byteLength)}B) /api/console/snapshot=live /mcp=${String(mcpChallengeRes.status)}`,
+        ],
+      }
+    : { ok: false as const, message: "Bluebox serve smoke check failed", data: smokeData };
+}
+
+function validateIssuerUrl(raw: string | undefined): { readonly ok: true; readonly url?: string } | { readonly ok: false; readonly message: string } {
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return { ok: false, message: `Invalid --issuer URL "${raw}".` };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, message: `--issuer URL must use http:// or https:// (got "${parsed.protocol}").` };
+  }
+  return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
 }
 
 export const serveCommand = defineCommand({
@@ -138,12 +272,56 @@ export const serveCommand = defineCommand({
     smoke: { kind: "boolean", description: "Start server, verify /health, /SKILL.md, /tts/bytes, Console API, and /mcp, then shut down cleanly" },
   },
   run: async ({ flags }, ctx) => {
+    const portCheck = parsePortFlag(flags.port, 4290, { allowZero: true, flagName: "--port" });
+    if (!portCheck.ok) {
+      return { ok: false, exitCode: 2, message: portCheck.message };
+    }
+    const voicePortCheck = parsePortFlag(flags["voice-port"], 4291, { allowZero: false, flagName: "--voice-port" });
+    if (!voicePortCheck.ok) {
+      return { ok: false, exitCode: 2, message: voicePortCheck.message };
+    }
+    const issuerCheck = validateIssuerUrl(flags.issuer);
+    if (!issuerCheck.ok) {
+      return { ok: false, exitCode: 2, message: issuerCheck.message };
+    }
+
+    const [
+      { DEFAULT_VOICE_ID },
+      { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
+      { createChatRelayHub },
+      { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
+      { Effect, Fiber },
+      { createLiveConsoleApiHandler },
+      { createTelephonyStreamHandler },
+      { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
+    ] = await Promise.all([
+      import("@bluebox/core"),
+      import("@bluebox/mcp"),
+      import("@bluebox/phone"),
+      import("@bluebox/voice"),
+      import("effect"),
+      import("../console-api.ts"),
+      import("../telephony-streams.ts"),
+      import("../context.ts"),
+    ]);
+
+    const waitForVoiceWarmup = (probeClient: VoiceClient, machineClient: VoiceClient) =>
+      Effect.gen(function* () {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const health = yield* probeClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)));
+          if (health !== undefined && health.status !== "warming") {
+            break;
+          }
+          yield* Effect.sleep("250 millis");
+        }
+        yield* machineClient.syncMachine().pipe(Effect.catch(() => Effect.void));
+      });
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const host = flags.host ?? "127.0.0.1";
-    const parsedPort = flags.port !== undefined ? Number.parseInt(flags.port, 10) : 4290;
-    const port = Number.isFinite(parsedPort) ? parsedPort : 4290;
-    const parsedVoicePort = flags["voice-port"] !== undefined ? Number.parseInt(flags["voice-port"], 10) : DEFAULT_VOICE_DAEMON_PORT;
-    const voicePort = Number.isFinite(parsedVoicePort) ? parsedVoicePort : DEFAULT_VOICE_DAEMON_PORT;
+    const port = portCheck.value;
+    const voicePort = voicePortCheck.value;
+    const publicIssuer = issuerCheck.url;
 
     const monorepoSkill = path.join(ctx.rootDir, "skills/bluebox/SKILL.md");
     const packagedSkill = path.join(ctx.rootDir, "SKILL.md");
@@ -163,195 +341,159 @@ export const serveCommand = defineCommand({
           })
         : undefined;
 
-      if (supervisor) {
-        await Effect.runPromise(supervisor.start());
-      }
+      let warmupFiber: ReturnType<typeof Effect.runFork<void, never>> | undefined;
+      let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
+      let telephonyClose: (() => Promise<void>) | undefined;
+      let shutdownCompleted = false;
 
-      const voiceClientForHttp = createCliVoiceClient({
-        dataDir,
-        voiceHost: "127.0.0.1",
-        voicePort,
-        testMode: flags["test-voice"],
-        machine: store.voiceMachine,
-      });
-      const voiceClientForMcp = createCliVoiceClient({
-        dataDir,
-        voiceHost: "127.0.0.1",
-        voicePort,
-        testMode: flags["test-voice"],
-      });
-
-      const voiceHttpHandler = createVoiceHttpHandler({
-        client: voiceClientForHttp,
-        daemonBaseUrl: `http://127.0.0.1:${String(voicePort)}`,
-      });
-
-      const relayHub = await Effect.runPromise(createChatRelayHub());
-      const mcpLayer = makeBlueboxRuntimeMcpLayer({
-        store,
-        voiceClient: voiceClientForMcp,
-        relayHub,
-      });
-
-      let boundUrl = `http://${host}:${String(port)}`;
-      const consoleApiHandler = createLiveConsoleApiHandler({
-        store,
-        voiceClient: voiceClientForMcp,
-        relayHub,
-        getBaseUrl: () => boundUrl,
-      });
-      const telephonyStreams = createTelephonyStreamHandler({
-        store,
-        voiceClient: voiceClientForMcp,
-        relayHub,
-        getBaseUrl: () => boundUrl,
-      });
-
-      const running = await Effect.runPromise(
-        Effect.provide(
-          startHttpMcpServer({
-            host,
-            port,
-            ...(flags.issuer ? { issuer: flags.issuer } : {}),
-            skillFilePath,
-            rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
-            upgradeHandler: (req, socket, head) =>
-              telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
-            extraHandler: async (request: RawHttpRequest) => {
-              const telephonyResp = telephonyStreams.handleHttp(request);
-              if (telephonyResp !== undefined) {
-                return telephonyResp;
-              }
-              if (
-                request.pathname === "/api/relay/caller" ||
-                request.pathname === "/api/relay/next" ||
-                request.pathname === "/api/relay/reply"
-              ) {
-                const body = request.rawBody.trim().length > 0 ? tryParseJsonRecord(request.rawBody) : undefined;
-                const relayResp = await Effect.runPromise(
-                  relayHub.handleHttpRequest({
-                    method: request.method,
-                    path: request.pathname,
-                    headers: request.headers,
-                    query: request.searchParams,
-                    body,
-                  }),
-                );
-                return jsonResponse(relayResp.status, relayResp.body, relayResp.headers);
-              }
-              const consoleResp = await consoleApiHandler(request);
-              if (consoleResp !== undefined) {
-                return consoleResp;
-              }
-              return tryServeStatic(consoleDir, request);
-            },
-          }),
-          mcpLayer,
-        ),
-      );
-      boundUrl = running.url;
-
-      let warmupFiber: Fiber.Fiber<void> | undefined;
       const shutdown = async () => {
+        if (shutdownCompleted) return;
+        shutdownCompleted = true;
         if (warmupFiber) {
-          await Effect.runPromise(Fiber.interrupt(warmupFiber));
+          await Effect.runPromise(Fiber.interrupt(warmupFiber).pipe(Effect.catch(() => Effect.void)));
         }
-        await running.close();
+        if (telephonyClose) {
+          await telephonyClose().catch(() => undefined);
+        }
+        if (running) {
+          await running.close().catch(() => undefined);
+        }
         if (supervisor) {
           await Effect.runPromise(supervisor.stop().pipe(Effect.catch(() => Effect.void)));
         }
       };
 
-      if (flags.smoke) {
-        try {
+      try {
+        if (supervisor) {
+          await Effect.runPromise(supervisor.start());
+        }
+
+        const voiceClientForHttp = createCliVoiceClient({
+          dataDir,
+          voiceHost: "127.0.0.1",
+          voicePort,
+          testMode: flags["test-voice"],
+          machine: store.voiceMachine,
+        });
+        const voiceClientForMcp = createCliVoiceClient({
+          dataDir,
+          voiceHost: "127.0.0.1",
+          voicePort,
+          testMode: flags["test-voice"],
+        });
+
+        const voiceHttpHandler = createVoiceHttpHandler({
+          client: voiceClientForHttp,
+          daemonBaseUrl: `http://127.0.0.1:${String(voicePort)}`,
+        });
+
+        const relayHub = await Effect.runPromise(createChatRelayHub());
+        const mcpLayer = makeBlueboxRuntimeMcpLayer({
+          store,
+          voiceClient: voiceClientForMcp,
+          relayHub,
+        });
+
+        let boundUrl = `http://${host}:${String(port)}`;
+        const getPublicBaseUrl = () => publicIssuer ?? boundUrl;
+        const consoleApiHandler = createLiveConsoleApiHandler({
+          store,
+          voiceClient: voiceClientForMcp,
+          relayHub,
+          getBaseUrl: getPublicBaseUrl,
+        });
+        const telephonyStreams = createTelephonyStreamHandler({
+          store,
+          voiceClient: voiceClientForMcp,
+          relayHub,
+          getBaseUrl: getPublicBaseUrl,
+        });
+        telephonyClose = telephonyStreams.close;
+
+        running = await Effect.runPromise(
+          Effect.provide(
+            startHttpMcpServer({
+              host,
+              port,
+              ...(publicIssuer ? { issuer: publicIssuer } : {}),
+              skillFilePath,
+              rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
+              upgradeHandler: (req, socket, head) =>
+                telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
+              extraHandler: async (request: RawHttpRequest) => {
+                const telephonyResp = telephonyStreams.handleHttp(request);
+                if (telephonyResp !== undefined) {
+                  return telephonyResp;
+                }
+                if (
+                  request.pathname === "/api/relay/caller" ||
+                  request.pathname === "/api/relay/next" ||
+                  request.pathname === "/api/relay/reply"
+                ) {
+                  const body = request.rawBody.trim().length > 0 ? tryParseJsonRecord(request.rawBody) : undefined;
+                  const relayResp = await Effect.runPromise(
+                    relayHub.handleHttpRequest({
+                      method: request.method,
+                      path: request.pathname,
+                      headers: request.headers,
+                      query: request.searchParams,
+                      body,
+                    }),
+                  );
+                  return jsonResponse(relayResp.status, relayResp.body, {
+                    ...relayResp.headers,
+                    "x-content-type-options": "nosniff",
+                  });
+                }
+                const consoleResp = await consoleApiHandler(request);
+                if (consoleResp !== undefined) {
+                  return consoleResp;
+                }
+                return tryServeStatic(consoleDir, request);
+              },
+            }),
+            mcpLayer,
+          ),
+        );
+        boundUrl = running.url;
+
+        if (flags.smoke) {
           if (supervisor) {
             await Effect.runPromise(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
           }
-          const healthRes = await fetch(`${running.url}/health`);
-          const skillRes = await fetch(`${running.url}/SKILL.md`);
-          const oauthRes = await fetch(`${running.url}/.well-known/oauth-authorization-server`);
-          const mcpChallengeRes = await fetch(`${running.url}/mcp`, { method: "POST", body: "{}" });
-          const snapshotRes = await fetch(`${running.url}/api/console/snapshot`, {
-            headers: { accept: "application/json" },
-          });
-          const actionForbiddenRes = await fetch(`${running.url}/api/console/action`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: true } }),
-          });
-          const actionOkRes = await fetch(`${running.url}/api/console/action`, {
-            method: "POST",
-            headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
-            body: JSON.stringify({ action: "addAllowlistNumber", payload: { destination: "+14155550101" } }),
-          });
-          const ttsRes = await fetch(`${running.url}/tts/bytes`, {
-            method: "POST",
-            headers: { "content-type": "application/json", "Cartesia-Version": CARTESIA_DEFAULT_VERSION },
-            body: JSON.stringify({
-              model_id: "paradee-8m",
-              transcript: "Bluebox smoke verification.",
-              voice: { mode: "id", id: DEFAULT_VOICE_ID },
-              output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
-            }),
-          });
-          const ttsBytes = ttsRes.ok ? new Uint8Array(await ttsRes.arrayBuffer()) : new Uint8Array();
-          const healthJson = (await healthRes.json()) as Record<string, unknown>;
-          const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
-          const ok =
-            healthRes.ok &&
-            skillRes.ok &&
-            oauthRes.ok &&
-            mcpChallengeRes.status === 401 &&
-            snapshotRes.ok &&
-            snapshotJson.mode === "live" &&
-            actionForbiddenRes.status === 403 &&
-            actionOkRes.ok &&
-            ttsRes.ok &&
-            ttsBytes.byteLength > 44;
-
-          const smokeData = {
+          const smokeResult = await runServeSmokeVerification({
             url: running.url,
             port: running.port,
-            health: healthJson,
-            skillStatus: skillRes.status,
-            oauthStatus: oauthRes.status,
-            mcpChallengeStatus: mcpChallengeRes.status,
-            consoleSnapshotMode: snapshotJson.mode,
-            consoleCsrfBlockedStatus: actionForbiddenRes.status,
-            consoleActionStatus: actionOkRes.status,
-            ttsStatus: ttsRes.status,
-            ttsByteLength: ttsBytes.byteLength,
-          };
-          return ok
-            ? {
-                ok: true,
-                data: smokeData,
-                lines: [
-                  `Verified Bluebox daemon at ${running.url}`,
-                  `  /health=${String(healthRes.status)} /SKILL.md=${String(skillRes.status)} /tts/bytes=${String(ttsRes.status)} (${String(ttsBytes.byteLength)}B) /api/console/snapshot=live /mcp=${String(mcpChallengeRes.status)}`,
-                ],
-              }
-            : { ok: false, message: "Bluebox serve smoke check failed", data: smokeData };
-        } finally {
-          await shutdown();
+            cartesiaVersion: CARTESIA_DEFAULT_VERSION,
+            defaultVoiceId: DEFAULT_VOICE_ID,
+          });
+          return smokeResult;
         }
-      }
 
-      if (supervisor) {
-        warmupFiber = Effect.runFork(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
-      }
+        if (supervisor) {
+          warmupFiber = Effect.runFork(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
+        }
 
-      ctx.io.writeOut(`Bluebox daemon listening on ${running.url}\n`);
-      ctx.io.writeOut(`  Landing Page:   ${running.url}/\n`);
-      ctx.io.writeOut(`  Console Airgap: ${running.url}/console\n`);
-      ctx.io.writeOut(`  Cartesia Voice: ${running.url}/tts/bytes (WS: /tts/websocket, /stt/websocket)\n`);
-      ctx.io.writeOut(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
-      ctx.io.writeOut(`  Agent Skill:    ${running.url}/SKILL.md\n`);
-      ctx.io.writeOut(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
-      ctx.io.writeOut(`  Telephony WS:   ${running.url}/api/telephony/{twiml,texml,stream}\n`);
-      await waitForShutdownSignal();
-      await shutdown();
-      return { ok: true, data: { url: running.url, stopped: true } };
+        const logLine = (line: string) => {
+          if (ctx.json) {
+            ctx.io.writeErr(line);
+          } else {
+            ctx.io.writeOut(line);
+          }
+        };
+        logLine(`Bluebox daemon listening on ${running.url}\n`);
+        logLine(`  Landing Page:   ${running.url}/\n`);
+        logLine(`  Console Airgap: ${running.url}/console\n`);
+        logLine(`  Cartesia Voice: ${running.url}/tts/bytes (WS: /tts/websocket, /stt/websocket)\n`);
+        logLine(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
+        logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);
+        logLine(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
+        logLine(`  Telephony WS:   ${getPublicBaseUrl()}/api/telephony/{twiml,texml,stream}\n`);
+        await waitForShutdownSignal();
+        return { ok: true, data: { url: running.url, publicUrl: getPublicBaseUrl(), stopped: true } };
+      } finally {
+        await shutdown();
+      }
     });
   },
 });

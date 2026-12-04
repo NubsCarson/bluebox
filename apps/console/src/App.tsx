@@ -1,5 +1,5 @@
-import { cn, focusRing } from "@repo/ui";
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { Alert, cn, focusRing } from "@repo/ui";
+import { Component, lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { AgentLauncherBar } from "./components/AgentLauncherBar.tsx";
 import { BentoShowcase } from "./components/BentoShowcase.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
@@ -9,6 +9,8 @@ import type { ManagedRuntime } from "effect";
 import type { ConsoleServices } from "./runtime.vibe";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
+
+const LIVE_PROBE_TIMEOUT_MS = 5_000;
 
 function defaultOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
@@ -35,6 +37,13 @@ function isStaticPublicHost(): boolean {
   return host.endsWith(".github.io");
 }
 
+function buildProbeSignal(controller: AbortController): AbortSignal {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([controller.signal, AbortSignal.timeout(LIVE_PROBE_TIMEOUT_MS)]);
+  }
+  return controller.signal;
+}
+
 const liveProbeListeners = new Set<() => void>();
 let liveProbeValue = false;
 let liveProbeGen = 0;
@@ -51,7 +60,7 @@ function subscribeLiveProbe(listener: () => void): () => void {
       liveProbeController = controller;
       void fetch("/api/console/snapshot", {
         headers: { accept: "application/json" },
-        signal: controller.signal,
+        signal: buildProbeSignal(controller),
       })
         .then((res) => (gen === liveProbeGen && res.ok ? (res.json() as Promise<unknown>) : null))
         .then((data) => {
@@ -155,6 +164,56 @@ function ConsoleLoadingFallback() {
   );
 }
 
+interface ErrorBoundaryState {
+  readonly error: Error | null;
+}
+
+class ConsoleErrorBoundary extends Component<{ readonly children: ReactNode }, ErrorBoundaryState> {
+  override state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    return { error: error instanceof Error ? error : new Error("Unexpected console rendering error") };
+  }
+
+  override render() {
+    if (this.state.error !== null) {
+      return (
+        <AppShell
+          onConsolePage
+          statusSlot={
+            <span aria-label="Console connection mode" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
+              Error
+            </span>
+          }
+        >
+          <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
+            <SystemWindow title="Control Panel Error" className="mx-auto mt-6 w-full max-w-lg" paneClassName="flex flex-col gap-4">
+              <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
+                Control Panel Failed to Load
+              </h1>
+              <Alert variant="destructive">{this.state.error.message}</Alert>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-sys="btn"
+                  onClick={() => this.setState({ error: null })}
+                  className={cn("btn btn-default", focusRing)}
+                >
+                  Retry
+                </button>
+                <a href="/" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
+                  ← Back
+                </a>
+              </div>
+            </SystemWindow>
+          </main>
+        </AppShell>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App({
   runtime,
   nodeOrigin = defaultOrigin(),
@@ -169,9 +228,11 @@ export function App({
 
   if (onConsolePage) {
     return (
-      <Suspense fallback={<ConsoleLoadingFallback />}>
-        <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
-      </Suspense>
+      <ConsoleErrorBoundary>
+        <Suspense fallback={<ConsoleLoadingFallback />}>
+          <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
+        </Suspense>
+      </ConsoleErrorBoundary>
     );
   }
 

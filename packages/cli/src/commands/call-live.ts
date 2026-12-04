@@ -2,9 +2,10 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { createInterface } from "node:readline";
 import {
-  CoreSpec,
+  Call,
   DEFAULT_VOICE_ID,
   normalizePhoneNumber,
+  sha256Hex,
 } from "@bluebox/core";
 import { searchContacts } from "@bluebox/mcp";
 import { type BlueboxStoreHandle } from "@bluebox/phone";
@@ -17,7 +18,11 @@ import {
   type DiscoveredBrain,
 } from "./brain.ts";
 import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
-import { createCliVoiceClient } from "../context.ts";
+import {
+  createCliVoiceClient,
+  ensureLiveCallRecord,
+  evaluateLiveDialPolicy,
+} from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { dialSipCall } from "../sip-client.ts";
 
@@ -56,6 +61,17 @@ interface DuplexEvent {
   readonly monitorDevice?: string;
   readonly stage?: string;
   readonly detail?: string;
+}
+
+const MAX_LIVE_HISTORY_TURNS = 24;
+const MAX_QUEUED_UTTERANCE_CHARS = 1000;
+
+function writeProgress(ctx: CliContext, text: string): void {
+  if (ctx.json) {
+    ctx.io.writeErr(text);
+  } else {
+    ctx.io.writeOut(text);
+  }
 }
 
 function buildTurnSystemPrompt(objective: string, requireDisclosure: boolean, assistantTurnsSpoken: number): string {
@@ -100,7 +116,7 @@ async function resolveDestinationOrContact(
 }
 
 function readAudioRoute(routeBin: string): { readonly input: string; readonly output: string } {
-  const raw = execFileSync(routeBin, ["--json"], { encoding: "utf8" });
+  const raw = execFileSync(routeBin, ["--json"], { encoding: "utf8", timeout: 4000 });
   const parsed = JSON.parse(raw) as { readonly input?: string; readonly output?: string };
   return {
     input: parsed.input ?? "MacBook Pro Microphone",
@@ -109,10 +125,10 @@ function readAudioRoute(routeBin: string): { readonly input: string; readonly ou
 }
 
 function setAudioRoute(routeBin: string, inputDevice: string, outputDevice: string): void {
-  execFileSync(routeBin, [inputDevice, outputDevice], { encoding: "utf8" });
+  execFileSync(routeBin, [inputDevice, outputDevice], { encoding: "utf8", timeout: 4000 });
 }
 
-function tryPhoneUiPress(dataDir: string, action: "call" | "end"): Record<string, unknown> | undefined {
+function tryPhoneUiPress(dataDir: string, action: "call" | "end"): Promise<Record<string, unknown> | undefined> {
   return runBlueboxHelper(dataDir, ["press", "--action", action]);
 }
 
@@ -128,6 +144,161 @@ function formatPolicyDenyReason(
     return `Destination ${destination} is not allowlisted (run "bluebox allowlist add ${destination}").`;
   }
   return "Supervised posture requires --confirm.";
+}
+
+async function acquireLiveCallLifecycle(params: {
+  readonly store: BlueboxStoreHandle;
+  readonly callId: string;
+  readonly destination: string;
+  readonly voiceId: string;
+  readonly objective: string;
+  readonly outputDevice: string;
+  readonly prevRoute: { readonly input: string; readonly output: string };
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: CommandResult }> {
+  const { store, callId, destination, voiceId, objective, outputDevice, prevRoute } = params;
+  let callState = await Effect.runPromise(store.callMachine.get());
+  const idempotencyKey = sha256Hex(`${callId}:${destination}:MacContinuity:${voiceId}`).slice(0, 24);
+  if (
+    Call.enabled(callState, {
+      type: "prepareCall",
+      callId,
+      idempotencyKey,
+      destination,
+      voiceId,
+      mode: "MacContinuity",
+      recordRequested: false,
+    })
+  ) {
+    callState = await Effect.runPromise(
+      store.callMachine.send({
+        type: "prepareCall",
+        callId,
+        idempotencyKey,
+        destination,
+        voiceId,
+        mode: "MacContinuity",
+        recordRequested: false,
+      }),
+    );
+  }
+  if (!Call.canArmCall(callState, callId)) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        exitCode: 1,
+        message: `CoreAudio route lease is currently held by "${callState.audioLeaseOwner || "another call"}". Hang up or run "bluebox call kill-all" first.`,
+      },
+    };
+  }
+  const leaseAcquired = await Effect.runPromise(
+    store
+      .acquireAudioRouteLease({
+        callId,
+        previousInput: prevRoute.input,
+        previousOutput: prevRoute.output,
+        activeInput: outputDevice,
+        activeOutput: prevRoute.output,
+      })
+      .pipe(Effect.as(true), Effect.catch(() => Effect.succeed(false))),
+  );
+  if (!leaseAcquired) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        exitCode: 1,
+        message: "CoreAudio route lease conflict: another Bluebox process holds the audio lease.",
+      },
+    };
+  }
+  callState = await Effect.runPromise(store.callMachine.send({ type: "armCall", callId }));
+  if (Call.canMarkArmed(callState, callId)) {
+    callState = await Effect.runPromise(store.callMachine.send({ type: "markArmed", callId }));
+  }
+  if (Call.canStartLive(callState, callId)) {
+    await Effect.runPromise(store.callMachine.send({ type: "startLive", callId }));
+  }
+  await ensureLiveCallRecord(store, {
+    callId,
+    destination,
+    voiceId,
+    mode: "MacContinuity",
+    objective,
+    transport: "mac-continuity",
+    status: "CallLive",
+  });
+  return { ok: true };
+}
+
+async function releaseLiveCallLifecycle(params: {
+  readonly store: BlueboxStoreHandle;
+  readonly callId: string;
+  readonly destination: string;
+  readonly voiceId: string;
+  readonly objective: string;
+  readonly turnCount: number;
+}): Promise<void> {
+  const { store, callId, destination, voiceId, objective, turnCount } = params;
+  const latestCalls = await Effect.runPromise(store.callMachine.get().pipe(Effect.catch(() => Effect.succeed(undefined))));
+  if (latestCalls && Call.enabled(latestCalls, { type: "completeCall", callId, hangupConfirmed: true })) {
+    await Effect.runPromise(
+      store.callMachine.send({ type: "completeCall", callId, hangupConfirmed: true }).pipe(Effect.catch(() => Effect.void)),
+    );
+  } else if (latestCalls && Call.enabled(latestCalls, { type: "killCall", callId, hangupConfirmed: true })) {
+    await Effect.runPromise(
+      store.callMachine.send({ type: "killCall", callId, hangupConfirmed: true }).pipe(Effect.catch(() => Effect.void)),
+    );
+  }
+  await Effect.runPromise(store.releaseAudioRouteLease(callId, true).pipe(Effect.catch(() => Effect.void)));
+  await ensureLiveCallRecord(store, {
+    callId,
+    destination,
+    voiceId,
+    mode: "MacContinuity",
+    objective,
+    transport: "mac-continuity",
+    status: "CallCompleted",
+    turnCount,
+    outcome: "completed",
+    ended: true,
+  });
+}
+
+function buildLiveDuplexArgs(params: {
+  readonly duplexScript: string;
+  readonly options: LiveCallCliOptions;
+  readonly audioTapBin: string;
+  readonly voiceId: string;
+  readonly callId: string;
+}): string[] {
+  const duplexArgs = [
+    params.duplexScript,
+    "duplex",
+    "--bluebox-url",
+    params.options.blueboxUrl,
+    "--output-device",
+    params.options.outputDevice,
+    "--tap-bin",
+    params.audioTapBin,
+    "--stt-model",
+    "phonon-2",
+    "--voice",
+    params.voiceId,
+    "--call-id",
+    params.callId,
+    "--silence-hold-ms",
+    "380",
+    "--voiced-threshold",
+    "0.009",
+  ];
+  if (params.options.audibleTap) {
+    duplexArgs.push("--no-mute-tap");
+  }
+  if (params.options.monitorDevice && params.options.monitorDevice.trim() !== "") {
+    duplexArgs.push("--monitor-device", params.options.monitorDevice.trim());
+  }
+  return duplexArgs;
 }
 
 async function runLiveDuplexSession(params: {
@@ -146,35 +317,73 @@ async function runLiveDuplexSession(params: {
 }): Promise<CommandResult> {
   const { store, options, ctx, destination, matchedContact, brain, requireDisclosure } = params;
   const callId = `call-live-${String(Date.now()).slice(-6)}`;
+  const voiceId = options.voiceId || DEFAULT_VOICE_ID;
   const prevRoute = readAudioRoute(params.audioRouteBin);
+
+  const lifecycle = await acquireLiveCallLifecycle({
+    store,
+    callId,
+    destination,
+    voiceId,
+    objective: options.objective,
+    outputDevice: options.outputDevice,
+    prevRoute,
+  });
+  if (!lifecycle.ok) {
+    return lifecycle.result;
+  }
+
   let routeSwitched = false;
   let shuttingDown = false;
+  let turnCount = 0;
   let duplex: ReturnType<typeof spawn> | null = null;
+  let rl: ReturnType<typeof createInterface> | undefined;
 
   const restoreAudio = () => {
     if (!routeSwitched) return;
     routeSwitched = false;
     try {
       setAudioRoute(params.audioRouteBin, prevRoute.input, prevRoute.output);
-      ctx.io.writeOut(`[bluebox] Restored CoreAudio -> input="${prevRoute.input}", output="${prevRoute.output}"\n`);
+      writeProgress(ctx, `[bluebox] Restored CoreAudio -> input="${prevRoute.input}", output="${prevRoute.output}"\n`);
     } catch (err) {
       ctx.io.writeErr(`[bluebox] Failed restoring CoreAudio: ${String(err)}\n`);
+    }
+  };
+
+  const writeToDuplex = (payload: Record<string, unknown>) => {
+    if (!duplex || duplex.exitCode !== null || !duplex.stdin || duplex.stdin.destroyed || !duplex.stdin.writable) {
+      return;
+    }
+    try {
+      duplex.stdin.write(`${JSON.stringify(payload)}\n`);
+    } catch {
+      return;
     }
   };
 
   const shutdown = (reason: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    ctx.io.writeOut(`[bluebox] Stopping live call (${reason})...\n`);
+    writeProgress(ctx, `[bluebox] Stopping live call (${reason})...\n`);
     if (duplex && duplex.exitCode === null) {
-      try {
-        duplex.stdin?.write(`${JSON.stringify({ type: "stop" })}\n`);
-      } catch {
-        duplex.kill("SIGTERM");
-      }
+      writeToDuplex({ type: "stop" });
+      const activeChild = duplex;
+      void Effect.runPromise(Effect.sleep(Duration.millis(1500)))
+        .then(() => {
+          if (activeChild.exitCode === null) {
+            activeChild.kill("SIGTERM");
+          }
+          return Effect.runPromise(Effect.sleep(Duration.millis(1500)));
+        })
+        .then(() => {
+          if (activeChild.exitCode === null) {
+            activeChild.kill("SIGKILL");
+          }
+        })
+        .catch(() => undefined);
     }
     if (options.autoUi) {
-      tryPhoneUiPress(options.dataDir, "end");
+      void tryPhoneUiPress(options.dataDir, "end").catch(() => undefined);
     }
     restoreAudio();
   };
@@ -187,61 +396,51 @@ async function runLiveDuplexSession(params: {
     setAudioRoute(params.audioRouteBin, options.outputDevice, prevRoute.output);
     routeSwitched = true;
     const targetLabel = matchedContact ? `${matchedContact} (${destination})` : destination;
-    ctx.io.writeOut(
-      `[bluebox] Live call ${callId} -> ${targetLabel} [brain=${brain.label}, voice=${options.voiceId}, silent=${String(!options.audibleTap)}]\n`,
+    writeProgress(
+      ctx,
+      `[bluebox] Live call ${callId} -> ${targetLabel} [brain=${brain.label}, voice=${voiceId}, silent=${String(!options.audibleTap)}]\n`,
     );
 
-    const duplexArgs = [
-      params.duplexScript,
-      "duplex",
-      "--bluebox-url",
-      options.blueboxUrl,
-      "--output-device",
-      options.outputDevice,
-      "--tap-bin",
-      params.audioTapBin,
-      "--stt-model",
-      "phonon-2",
-      "--voice",
-      options.voiceId || DEFAULT_VOICE_ID,
-      "--call-id",
+    const duplexArgs = buildLiveDuplexArgs({
+      duplexScript: params.duplexScript,
+      options,
+      audioTapBin: params.audioTapBin,
+      voiceId,
       callId,
-      "--silence-hold-ms",
-      "380",
-      "--voiced-threshold",
-      "0.009",
-    ];
-    if (options.audibleTap) {
-      duplexArgs.push("--no-mute-tap");
-    }
-    if (options.monitorDevice && options.monitorDevice.trim() !== "") {
-      duplexArgs.push("--monitor-device", options.monitorDevice.trim());
-    }
+    });
 
     duplex = spawn(params.pythonBin, duplexArgs, { stdio: ["pipe", "pipe", "pipe"] });
+    duplex.stdin?.on("error", () => undefined);
+
+    const duplexExitPromise = new Promise<void>((resolve) => {
+      duplex?.once("error", (err) => {
+        ctx.io.writeErr(`[bluebox] Duplex process error: ${err.message}\n`);
+        resolve();
+      });
+      duplex?.once("close", () => resolve());
+    });
 
     spawn("open", [`tel:${destination}`], { stdio: "ignore", detached: true }).unref();
 
     if (options.autoUi) {
       let pressed = false;
-      for (let attempt = 0; attempt < 10; attempt += 1) {
+      for (let attempt = 0; attempt < 10 && !shuttingDown; attempt += 1) {
         await Effect.runPromise(Effect.sleep(Duration.millis(attempt === 0 ? 900 : 400)));
-        const uiRes = tryPhoneUiPress(options.dataDir, "call");
+        const uiRes = await tryPhoneUiPress(options.dataDir, "call");
         if (uiRes?.ok === true) {
           pressed = true;
-          ctx.io.writeOut("[bluebox] Auto-pressed native macOS Call banner via BlueboxHelper AXPress.\n");
+          writeProgress(ctx, "[bluebox] Auto-pressed native macOS Call banner via BlueboxHelper AXPress.\n");
           break;
         }
       }
-      if (!pressed) {
-        ctx.io.writeOut("[bluebox] Waiting on native macOS Call confirmation click (enable BlueboxHelper in Accessibility).\n");
+      if (!pressed && !shuttingDown) {
+        writeProgress(ctx, "[bluebox] Waiting on native macOS Call confirmation click (enable BlueboxHelper in Accessibility).\n");
       }
     }
 
     const history: ChatTurnMessage[] = [];
     let busy = false;
     let queuedUtterance = "";
-    let turnCount = 0;
     let assistantTurnsSpoken = 0;
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
@@ -249,24 +448,32 @@ async function runLiveDuplexSession(params: {
     });
 
     const processCallerUtterance = (heard: string) => {
-      if (brain.kind === "chat-relay") return;
+      if (brain.kind === "chat-relay" || shuttingDown) return;
       busy = true;
       history.push({ role: "user", content: heard });
+      if (history.length > MAX_LIVE_HISTORY_TURNS) {
+        history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
+      }
       const turnPrompt = buildTurnSystemPrompt(options.objective, requireDisclosure, assistantTurnsSpoken);
       void generateBrainReply(brain, turnPrompt, history.slice(-12), 42)
         .then(({ spoken, endCall, latencyMs }) => {
-          if (spoken !== "") {
+          if (spoken !== "" && !shuttingDown) {
             assistantTurnsSpoken += 1;
             history.push({ role: "assistant", content: spoken });
+            if (history.length > MAX_LIVE_HISTORY_TURNS) {
+              history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
+            }
             turnCount += 1;
             void Effect.runPromise(
               store.recordCallTurn({ callId, speaker: "TurnAgent", text: spoken }),
             ).catch(() => undefined);
-            ctx.io.writeOut(`[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
-            duplex?.stdin?.write(`${JSON.stringify({ type: "speak", text: spoken, voiceId: options.voiceId })}\n`);
+            writeProgress(ctx, `[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
+            writeToDuplex({ type: "speak", text: spoken, voiceId });
           }
-          if (endCall) {
-            void Effect.runPromise(Effect.sleep(Duration.millis(3500))).then(() => shutdown("caller-goodbye"));
+          if (endCall && !shuttingDown) {
+            void Effect.runPromise(Effect.sleep(Duration.millis(3500)))
+              .then(() => shutdown("caller-goodbye"))
+              .catch(() => undefined);
           }
         })
         .catch((err: unknown) => {
@@ -283,7 +490,7 @@ async function runLiveDuplexSession(params: {
     };
 
     if (duplex.stdout) {
-      const rl = createInterface({ input: duplex.stdout });
+      rl = createInterface({ input: duplex.stdout });
       rl.on("line", (line) => {
         let evt: DuplexEvent;
         try {
@@ -292,11 +499,11 @@ async function runLiveDuplexSession(params: {
           return;
         }
         if (evt.type === "ready") {
-          ctx.io.writeOut(`[bluebox] Duplex ready (in=${evt.inputSource ?? "tap"}, out=${evt.outputDevice ?? options.outputDevice})\n`);
+          writeProgress(ctx, `[bluebox] Duplex ready (in=${evt.inputSource ?? "tap"}, out=${evt.outputDevice ?? options.outputDevice})\n`);
           return;
         }
         if (evt.type === "spoke") {
-          ctx.io.writeOut(`[AI] (${String(evt.ttsLatencyMs ?? 0)}ms TTS) ${evt.text ?? ""}\n`);
+          writeProgress(ctx, `[AI] (${String(evt.ttsLatencyMs ?? 0)}ms TTS) ${evt.text ?? ""}\n`);
           return;
         }
         if (evt.type === "heard" && typeof evt.text === "string") {
@@ -305,14 +512,15 @@ async function runLiveDuplexSession(params: {
           if (alnum.length < 2 || (typeof evt.audioMs === "number" && evt.audioMs < 220)) {
             return;
           }
-          ctx.io.writeOut(`[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
+          writeProgress(ctx, `[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
           turnCount += 1;
           void Effect.runPromise(
             store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
           ).catch(() => undefined);
 
           if (busy) {
-            queuedUtterance = queuedUtterance ? `${queuedUtterance} ${heard}` : heard;
+            const combined = queuedUtterance ? `${queuedUtterance} ${heard}` : heard;
+            queuedUtterance = combined.slice(-MAX_QUEUED_UTTERANCE_CHARS);
             return;
           }
           processCallerUtterance(heard);
@@ -320,9 +528,7 @@ async function runLiveDuplexSession(params: {
       });
     }
 
-    await new Promise<void>((resolve) => {
-      duplex?.on("close", () => resolve());
-    });
+    await duplexExitPromise;
 
     return {
       ok: true,
@@ -336,9 +542,18 @@ async function runLiveDuplexSession(params: {
       lines: [`Live call ${callId} finished (${String(turnCount)} turns).`],
     };
   } finally {
+    rl?.close();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     restoreAudio();
+    await releaseLiveCallLifecycle({
+      store,
+      callId,
+      destination,
+      voiceId,
+      objective: options.objective,
+      turnCount,
+    });
   }
 }
 
@@ -366,11 +581,8 @@ export async function runLiveCallCommand(
   const sipFrom = options.sipFrom ?? process.env.BLUEBOX_SIP_FROM ?? sipUser;
   const resolvedMode: "MacContinuity" | "Carrier" = options.mode ?? (sipHost ? "Carrier" : "MacContinuity");
 
-  const policy = await Effect.runPromise(store.policyMachine.get());
-  const allowed = CoreSpec.liveDialAllowedByPolicy(
-    policy.posture,
-    policy.killSwitch,
-    policy.allowlist,
+  const { allowed, policy } = await evaluateLiveDialPolicy(
+    store,
     resolved.destination,
     options.confirm,
     resolvedMode,
@@ -463,7 +675,7 @@ export async function runLiveCallCommand(
       humanConfirmed: options.confirm,
       ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
       ...(options.llmModel ? { llmModel: options.llmModel } : {}),
-      onEvent: (line) => ctx.io.writeOut(`${line}\n`),
+      onEvent: (line) => writeProgress(ctx, `${line}\n`),
     });
     if (!sipRes.ok) {
       return { ok: false, exitCode: 1, message: sipRes.message };
@@ -482,6 +694,15 @@ export async function runLiveCallCommand(
 
   if (process.platform !== "darwin") {
     return { ok: false, exitCode: 1, message: "Mac Continuity live calling requires macOS." };
+  }
+
+  if (discovery.selected.kind === "chat-relay") {
+    return {
+      ok: false,
+      exitCode: 1,
+      message:
+        'No local LLM or ElizaOS brain detected for standalone Mac Continuity live call. Start one ("bluebox brain start", Ollama, LM Studio, or ElizaOS), pass --llm-url, or drive live calls via MCP/Console Chat-Relay.',
+    };
   }
 
   const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;

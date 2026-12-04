@@ -37,6 +37,7 @@ import {
 import {
   extractConsentCsrfToken,
   httpRequest,
+  httpRequestWithCustomHost,
   inspectPersistedFile,
   makeTempBlueboxDir,
   parseJsonObject,
@@ -143,7 +144,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           arguments: {
             destination: "415-555-0101",
             objective: "Check local store hours",
-            callerTurns: ["Hello, main desk speaking."],
+            callerTurns: ["Hello, main desk speaking. OPENAI_API_KEY=sk-proj-secret1234567890abcdef"],
           },
         }),
       )
@@ -152,6 +153,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       const rehearsalCall = rehearsalPayload.call as { readonly status: string; readonly audioRouteLeased: boolean }
       try Effect.try(() => assert.strictEqual(rehearsalCall.status, "CallCompleted"))
       try Effect.try(() => assert.strictEqual(rehearsalCall.audioRouteLeased, false))
+      try Effect.try(() => assert.strictEqual(JSON.stringify(rehearsalPayload.turns).includes("sk-proj-secret"), false))
 
       const preparedRes = try tryPromise(() =>
         agentPair.client.callTool({
@@ -166,6 +168,21 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         }),
       )
       try Effect.try(() => assert.strictEqual(preparedRes.isError, false))
+      const dupPrepareRes = try tryPromise(() =>
+        agentPair.client.callTool({
+          name: "call_prepare",
+          arguments: {
+            callId: "call-live-1",
+            idempotencyKey: "idem-live-1",
+            destination: "+1 (415) 555-0101",
+            objective: "Confirm appointment time",
+            mode: "Rehearsal",
+          },
+        }),
+      )
+      const dupPreparePayload = try Effect.try(() => readToolJson(dupPrepareRes))
+      try Effect.try(() => assert.strictEqual(dupPreparePayload.deduplicated, true))
+      try Effect.try(() => assert.strictEqual(dupPreparePayload.requiresHumanApproval, true))
 
       const blockedLocalSafe = try tryPromise(() =>
         agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
@@ -190,6 +207,8 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         humanPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
       )
       try Effect.try(() => assert.strictEqual(dialedRes.isError, false))
+      const policyAfterDial = try policy.get()
+      try Effect.try(() => assert.strictEqual(policyAfterDial.clock > 1, true))
       const liveCallState = try callMachine.get()
       try Effect.try(() => assert.strictEqual(liveCallState.audioLeaseOwner, "call-live-1"))
 
@@ -253,6 +272,55 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
 
           const health = try tryPromise(() => httpRequest(`${server.url}/health`))
           try Effect.try(() => assert.strictEqual(health.status, 200))
+          try Effect.try(() => assert.strictEqual(health.headers["x-content-type-options"], "nosniff"))
+
+          const badHostHealth = try tryPromise(() =>
+            httpRequestWithCustomHost(server.port, "/health", "bad host:99999"),
+          )
+          try Effect.try(() => assert.strictEqual(badHostHealth.status, 200))
+
+          const oversizeOauth = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                client_name: "oversize",
+                redirect_uris: ["http://127.0.0.1:9999/callback"],
+                padding: "a".repeat(80000),
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(oversizeOauth.status, 413))
+          try Effect.try(() => assert.strictEqual(oversizeOauth.headers["x-content-type-options"], "nosniff"))
+
+          for (const badRedirect of [
+            "http://127.0.0.1:9999/cb#fragment",
+            "http://evil.example/cb",
+            "javascript:alert(1)",
+            "ftp://evil.example/cb",
+            "http://127.0.0.1:9999/cb\r\nSet-Cookie: a=b",
+          ]) {
+            const badReg = try tryPromise(() =>
+              httpRequest(`${server.url}/oauth/register`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ client_name: "bad-redirect", redirect_uris: [badRedirect] }),
+              }),
+            )
+            try Effect.try(() => assert.strictEqual(badReg.status, 400))
+          }
+          const badScopeReg = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                client_name: "bad-scope",
+                redirect_uris: ["http://127.0.0.1:9999/callback"],
+                scope: "admin:superuser",
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(badScopeReg.status, 400))
 
           const unauthMcp = try tryPromise(() => httpRequest(`${server.url}/mcp`, { method: "POST", body: "{}" }))
           try Effect.try(() => assert.strictEqual(unauthMcp.status, 401))
@@ -281,14 +349,46 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
 
           const verifier = "bluebox-pkce-verifier-0123456789abcdef0123456789abcdef"
           const challenge = base64UrlEncode(sha256Bytes(verifier))
+          const shortChallengeGet = try tryPromise(() =>
+            httpRequest(
+              `${server.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9999/callback")}&response_type=code&code_challenge=too_short&code_challenge_method=S256`,
+            ),
+          )
+          try Effect.try(() => assert.strictEqual(shortChallengeGet.status, 400))
+
           const authGet = try tryPromise(() =>
             httpRequest(
               `${server.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9999/callback")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256&state=st-42`,
             ),
           )
           try Effect.try(() => assert.strictEqual(authGet.status, 200))
+          try Effect.try(() => assert.strictEqual(authGet.headers["x-content-type-options"], "nosniff"))
+          try Effect.try(() => assert.strictEqual(authGet.headers["x-frame-options"], "DENY"))
+          try Effect.try(() => assert.strictEqual(authGet.headers["referrer-policy"], "no-referrer"))
+          try Effect.try(() => assert.ok((authGet.headers["content-security-policy"] ?? "").includes("default-src 'none'")))
           const csrfToken = extractConsentCsrfToken(authGet.text)
           try Effect.try(() => assert.ok(csrfToken.length >= 20))
+
+          const jsonConsentPost = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/authorize`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ csrf_token: csrfToken, decision: "approve" }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(jsonConsentPost.status, 400))
+
+          const crossOriginPost = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/authorize`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/x-www-form-urlencoded",
+                origin: "https://evil.example",
+              },
+              body: `csrf_token=${encodeURIComponent(csrfToken)}&decision=approve`,
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(crossOriginPost.status, 403))
 
           const pendingPairing = try pairing.get()
           try Effect.try(() => assert.strictEqual(pendingPairing.sessions.length, 1))
@@ -383,6 +483,48 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(mcpCall.status, 200))
           try Effect.try(() => assert.ok(mcpCall.text.includes("LocalSafe")))
 
+          const escalatedScopeCall = try tryPromise(() =>
+            httpRequest(`${server.url}/mcp`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 101,
+                method: "tools/call",
+                params: { name: "call_dial", arguments: { callId: "nonexistent" } },
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(escalatedScopeCall.status, 200))
+          try Effect.try(() => assert.ok(escalatedScopeCall.text.includes("SCOPE_DENIED")))
+
+          const savedOauthRecord = afterExchangeState.tokens.get(sha256Hex(accessToken))
+          afterExchangeState.tokens.delete(sha256Hex(accessToken))
+          const missingStoreOauthCall = try tryPromise(() =>
+            httpRequest(`${server.url}/mcp`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 102,
+                method: "tools/call",
+                params: { name: "policy_status", arguments: {} },
+              }),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(missingStoreOauthCall.status, 401))
+          if (savedOauthRecord) {
+            afterExchangeState.tokens.set(savedOauthRecord.tokenHash, savedOauthRecord)
+          }
+
           const rotatedRes = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/token`, {
               method: "POST",
@@ -430,6 +572,35 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
             }),
           )
           try Effect.try(() => assert.strictEqual(afterRevokeMcp.status, 401))
+
+          const shortVerifierAuthGet = try tryPromise(() =>
+            httpRequest(
+              `${server.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9999/callback")}&response_type=code&code_challenge=${encodeURIComponent(base64UrlEncode(sha256Bytes("short_verifier_under_43_chars")))}&code_challenge_method=S256`,
+            ),
+          )
+          const shortVerifierCsrf = extractConsentCsrfToken(shortVerifierAuthGet.text)
+          const shortVerifierApprove = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/authorize`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: `csrf_token=${encodeURIComponent(shortVerifierCsrf)}&decision=approve`,
+            }),
+          )
+          const shortVerifierCode = (try Effect.try(() => new URL(shortVerifierApprove.headers.location ?? ""))).searchParams.get("code") ?? ""
+          const shortVerifierTokenRes = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/token`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "authorization_code",
+                code: shortVerifierCode,
+                client_id: clientId,
+                redirect_uri: "http://127.0.0.1:9999/callback",
+                code_verifier: "short_verifier_under_43_chars",
+              }).toString(),
+            }),
+          )
+          try Effect.try(() => assert.strictEqual(shortVerifierTokenRes.status, 400))
 
           try tryPromise(() => server.close())
         }
@@ -558,6 +729,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         let armCount = 0
         let dialCount = 0
         let hangupCount = 0
+        let failNextArm = false
         let failNextDial = false
         const hangupConfirmedArgs: boolean[] = []
         const mockMacTransport: CallTransport = {
@@ -565,6 +737,14 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           name: "mock-mac-continuity",
           effect arm() {
             armCount += 1
+            if (failNextArm) {
+              failNextArm = false
+              throw new PhoneTransportError({
+                transport: "mock-mac-continuity",
+                operation: "arm",
+                detail: "Simulated arm failure before markArmed",
+              })
+            }
             return { armed: true, audioRouteLeased: true }
           },
           effect dial(ctx) {
@@ -671,6 +851,41 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           })
           try Effect.try(() => assert.strictEqual((failedDial as { readonly code?: string }).code, "BACKEND_ERROR"))
           try Effect.try(() => assert.strictEqual(hangupConfirmedArgs[hangupConfirmedArgs.length - 1], false))
+
+          const dialCountBeforeArmFail = dialCount
+          failNextArm = true
+          try executeMcpTool(ctx, "call_prepare", {
+            callId: "call-rt-arm-fail",
+            idempotencyKey: "idem-rt-arm-fail",
+            destination: "+14155550199",
+            objective: "Verify arm failure transitions before markArmed",
+            mode: "MacContinuity",
+          })
+          const failedArm = executeMcpTool(ctx, "call_dial", { callId: "call-rt-arm-fail" }) catch (err) => ({
+            failed: true as const,
+            code: err.code,
+          })
+          const afterArmFailCall = Call.findCall((try store.callMachine.get()).calls, "call-rt-arm-fail")
+          try Effect.try(() => assert.strictEqual((failedArm as { readonly code?: string }).code, "BACKEND_ERROR"))
+          try Effect.try(() => assert.strictEqual(dialCount, dialCountBeforeArmFail))
+          try Effect.try(() => assert.strictEqual(afterArmFailCall.status, "CallFailed"))
+
+          const rtBackend = try BlueboxMcpBackend
+          const rtRelayTurn = try rtBackend.enqueueRelayCallerTurn("call-rt-1", "Immediate atomic turn check")
+          try Effect.try(() => assert.strictEqual(rtRelayTurn.turnId.startsWith("turn-"), true))
+          const rtRelayDelivered = (try executeMcpTool(ctx, "call_relay_reply", {
+            callId: "call-rt-1",
+            turnId: rtRelayTurn.turnId,
+            text: "Received atomically.",
+          })) as { readonly delivered: boolean; readonly turnId?: string }
+          try Effect.try(() => assert.strictEqual(rtRelayDelivered.delivered, true))
+          try Effect.try(() => assert.strictEqual(rtRelayDelivered.turnId, rtRelayTurn.turnId))
+
+          const summaryStatus = (try executeMcpTool(ctx, "call_status", {})) as {
+            readonly calls: readonly { readonly callId: string; readonly objective: string; readonly transcriptCount: number }[]
+          }
+          const rt1Summary = summaryStatus.calls.find((c) => c.callId === "call-rt-1")
+          try Effect.try(() => assert.strictEqual(rt1Summary?.objective, "Verify real transport arm/dial/hangup + SQLite sync"))
 
           const stdioServer = try buildScopedSdkServer({ actorId: "stdio-wire-agent", humanConfirmed: false })
           const stdioWire = try tryPromise(() => runStdioWireRoundtrip(stdioServer))

@@ -68,6 +68,7 @@ export type ElizaBrainOptions =
   | {
       readonly runtime: ElizaRuntimeLike
       readonly modelType?: string
+      readonly timeoutMs?: number
       readonly maxTokens?: number
       readonly temperature?: number
     }
@@ -147,6 +148,13 @@ export interface ChatRelayHubOptions {
 export interface ChatRelayHub {
   readonly callerKey: string
   readonly chatKey: string
+  enqueuePendingTurn(input: {
+    readonly callId: string
+    readonly heard: string
+    readonly objective?: string
+    readonly history?: readonly CallBrainHistoryEntry[]
+    readonly maxChars?: number
+  }): ChatRelayPendingTurn!ChatRelayError
   submitCallerTurn(input: {
     readonly callId: string
     readonly heard: string
@@ -204,6 +212,18 @@ module node {
 
 import { postJsonRequest, randomHex } from node
 
+const MAX_RELAY_TIMEOUT_MS = 120000
+
+function clampSpokenMaxChars(raw: number | undefined): number {
+  const value = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_SPOKEN_MAX_CHARS
+  return Math.max(16, Math.min(Math.floor(value), 2000))
+}
+
+function clampRelayTimeoutMs(raw: number | undefined, fallback: number): number {
+  const value = raw !== undefined && Number.isFinite(raw) ? raw : fallback
+  return Math.max(10, Math.min(Math.floor(value), MAX_RELAY_TIMEOUT_MS))
+}
+
 export function formatSpokenReply(raw: string, maxChars = DEFAULT_SPOKEN_MAX_CHARS): string {
   const scrubbed = scrubSecrets(raw).text
   const cleaned = scrubbed
@@ -212,7 +232,7 @@ export function formatSpokenReply(raw: string, maxChars = DEFAULT_SPOKEN_MAX_CHA
     .replace(/[`*_#]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-  const limit = Math.max(16, Math.min(maxChars, 2000))
+  const limit = clampSpokenMaxChars(maxChars)
   if (cleaned.length <= limit) {
     return cleaned
   }
@@ -324,6 +344,7 @@ function jsonResponse(status: number, body: unknown): RelayHttpResponse {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
     },
     body,
   }
@@ -416,21 +437,20 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     options?.chatKey !== undefined && options.chatKey.trim() !== ""
       ? options.chatKey.trim()
       : try sync(() => randomHex(32))
-  const defaultTimeoutMs = Math.max(50, options?.defaultTimeoutMs ?? 45000)
+  const defaultTimeoutMs = clampRelayTimeoutMs(options?.defaultTimeoutMs, 45000)
 
   const stateRef = try Ref.make<{
     readonly pending: readonly PendingTurnSlot[]
     readonly waiters: readonly WaiterSlot[]
   }>({ pending: [], waiters: [] })
 
-  effect function submitCallerTurn(input: {
+  effect function enqueueTurnSlot(input: {
     readonly callId: string
     readonly heard: string
     readonly objective?: string
     readonly history?: readonly CallBrainHistoryEntry[]
     readonly maxChars?: number
-    readonly timeoutMs?: number
-  }): ChatRelayCallerResult!ChatRelayError {
+  }): PendingTurnSlot!ChatRelayError {
     const callId = input.callId.trim()
     const heard = input.heard.trim()
     if (callId === "" || heard === "") {
@@ -446,21 +466,22 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
       objective: input.objective ?? "",
       heard,
       history: input.history ?? [],
-      maxChars: input.maxChars ?? DEFAULT_SPOKEN_MAX_CHARS,
+      maxChars: clampSpokenMaxChars(input.maxChars),
       createdAt: try Clock.currentTimeMillis,
     }
     const deferred = try Deferred.make<ChatRelayCallerResult>()
+    const slot: PendingTurnSlot = { turn, deferred }
     const transition = try Ref.modify(stateRef, (state) => {
       const interrupted: PendingTurnSlot[] = []
       const remainingPending: PendingTurnSlot[] = []
-      for (const slot of state.pending) {
-        if (slot.turn.callId === callId) {
-          interrupted.push(slot)
+      for (const existingSlot of state.pending) {
+        if (existingSlot.turn.callId === callId) {
+          interrupted.push(existingSlot)
         } else {
-          remainingPending.push(slot)
+          remainingPending.push(existingSlot)
         }
       }
-      remainingPending.push({ turn, deferred })
+      remainingPending.push(slot)
       const matchedWaiters: WaiterSlot[] = []
       const remainingWaiters: WaiterSlot[] = []
       for (const waiter of state.waiters) {
@@ -486,19 +507,42 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     for (const waiter of transition.matchedWaiters) {
       try Deferred.succeed(waiter.deferred, turn)
     }
+    return slot
+  }
 
-    const waitMs = Math.max(10, input.timeoutMs ?? defaultTimeoutMs)
+  effect function enqueuePendingTurn(input: {
+    readonly callId: string
+    readonly heard: string
+    readonly objective?: string
+    readonly history?: readonly CallBrainHistoryEntry[]
+    readonly maxChars?: number
+  }): ChatRelayPendingTurn!ChatRelayError {
+    const slot = try enqueueTurnSlot(input)
+    return slot.turn
+  }
+
+  effect function submitCallerTurn(input: {
+    readonly callId: string
+    readonly heard: string
+    readonly objective?: string
+    readonly history?: readonly CallBrainHistoryEntry[]
+    readonly maxChars?: number
+    readonly timeoutMs?: number
+  }): ChatRelayCallerResult!ChatRelayError {
+    const slot = try enqueueTurnSlot(input)
+    const { turn, deferred } = slot
+    const waitMs = clampRelayTimeoutMs(input.timeoutMs, defaultTimeoutMs)
     const outcome = try ensuring(
       timeoutOption(Deferred.await(deferred), Duration.millis(waitMs)),
       Ref.update(stateRef, (state) => ({
         ...state,
-        pending: state.pending.filter((slot) => slot.turn.turnId !== turnId),
+        pending: state.pending.filter((entry) => entry.turn.turnId !== turn.turnId),
       })),
     )
     if (Option.isSome(outcome)) {
       return outcome.value
     }
-    return { status: "timeout", turnId, callId }
+    return { status: "timeout", turnId: turn.turnId, callId: turn.callId }
   }
 
   effect function pollPendingTurn(pollOptions?: {
@@ -634,6 +678,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   return {
     callerKey,
     chatKey,
+    enqueuePendingTurn,
     submitCallerTurn,
     pollPendingTurn,
     activeAgentCount,
@@ -723,7 +768,7 @@ export function createOpenAiBrain(options: OpenAiBrainOptions): CallBrain {
         catch: (cause) =>
           new CallBrainError({
             adapter: "openai-compatible",
-            detail: toErrorMessage(cause),
+            detail: scrubSecrets(toErrorMessage(cause)).text,
           }),
       })
       const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
@@ -756,10 +801,11 @@ export function createOpenAiBrain(options: OpenAiBrainOptions): CallBrain {
 export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
   if ("runtime" in options) {
     const modelType = options.modelType ?? "RESPONSE_HANDLER"
+    const timeoutMs = clampRelayTimeoutMs(options.timeoutMs, 20000)
     return {
       kind: "eliza-runtime",
       effect reply(turn: CallBrainTurn): string!CallBrainError {
-        const raw = try tryPromise({
+        const req = tryPromise({
           try: () =>
             Promise.resolve(
               options.runtime.useModel(modelType, {
@@ -772,10 +818,17 @@ export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
           catch: (cause) =>
             new CallBrainError({
               adapter: "eliza-runtime",
-              detail: toErrorMessage(cause),
+              detail: scrubSecrets(toErrorMessage(cause)).text,
             }),
         })
-        const formatted = formatSpokenReply(raw, turn.maxChars)
+        const maybeRaw = try timeoutOption(req, Duration.millis(timeoutMs))
+        if (Option.isNone(maybeRaw)) {
+          throw new CallBrainError({
+            adapter: "eliza-runtime",
+            detail: `Eliza runtime timed out after ${String(timeoutMs)}ms`,
+          })
+        }
+        const formatted = formatSpokenReply(maybeRaw.value, turn.maxChars)
         if (formatted === "") {
           throw new CallBrainError({ adapter: "eliza-runtime", detail: "Eliza runtime returned empty response" })
         }
@@ -785,7 +838,7 @@ export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
   }
 
   const endpointUrl = options.endpointUrl.trim()
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 20000)
+  const timeoutMs = clampRelayTimeoutMs(options.timeoutMs, 20000)
   return {
     kind: "eliza-http",
     effect reply(turn: CallBrainTurn): string!CallBrainError {
@@ -816,7 +869,7 @@ export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
             signal,
             options.fetchImpl,
           ),
-        catch: (cause) => new CallBrainError({ adapter: "eliza-http", detail: toErrorMessage(cause) }),
+        catch: (cause) => new CallBrainError({ adapter: "eliza-http", detail: scrubSecrets(toErrorMessage(cause)).text }),
       })
       const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
       if (Option.isNone(maybeRes)) {

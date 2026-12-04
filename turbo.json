@@ -81,6 +81,10 @@
       "dependsOn": [
         "//#typecheck",
         "//#test",
+        "@repo/design-system#check",
+        "@repo/ui#typecheck",
+        "@repo/ui#test",
+        "@repo/ui#test:browser",
         "@bluebox/core#build",
         "@bluebox/core#typecheck",
         "@bluebox/core#test",
@@ -108,6 +112,7 @@
     "//#lint:js": {
       "dependsOn": [
         "@repo/design-system#build",
+        "@repo/ui#typecheck",
         "@bluebox/core#build",
         "@bluebox/core#typecheck",
         "@bluebox/voice#build",
@@ -126,6 +131,7 @@
         "test/**",
         "apps/**",
         "packages/**",
+        "!apps/console/public/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!**/*.{md,dfy,qnt}",
@@ -161,10 +167,15 @@
       "cache": false,
       "persistent": true
     },
-    "@repo/ui#build": {
-      "dependsOn": ["^build"],
-      "inputs": ["package.json", "src/**", "styles.css", "tsconfig.json"],
-      "outputs": []
+    "@bluebox/console#build": {
+      "dependsOn": ["gen", "//#gen", "^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "$TURBO_ROOT$/skills/bluebox/SKILL.md"
+      ],
+      "outputs": ["dist/**"]
     },
     "@repo/ui#typecheck": {
       "dependsOn": ["^build"],
@@ -172,6 +183,7 @@
     },
     "@repo/design-system#build": {
       "dependsOn": ["^build"],
+      "inputs": ["package.json", "tokens.json"],
       "outputs": ["generated/**", "design.md"]
     },
     "@bluebox/cli#typecheck": {

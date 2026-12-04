@@ -1,10 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_VOICE_ID, base64Encode } from "@bluebox/core";
-import { DEFAULT_VOICE_DAEMON_PORT, type SampleRate } from "@bluebox/voice";
-import { Effect } from "effect";
-import { createCliVoiceClient, resolveDataDir, withBlueboxStore } from "../context.ts";
-import { defineCommand } from "../runner.ts";
+import type { SampleRate } from "@bluebox/voice";
+import { defineCommand, parsePortFlag } from "../runner.ts";
+
+const VALID_SAMPLE_RATES = new Set<number>([8000, 16000, 22050, 24000, 44100, 48000]);
+const MAX_AUDIO_FILE_BYTES = 50 * 1024 * 1024;
+
+function readBoundedAudioFile(
+  filePath: string,
+  label: string,
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly message: string } {
+  if (!fs.existsSync(filePath)) {
+    return { ok: false, message: `${label} not found: ${filePath}` };
+  }
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) {
+    return { ok: false, message: `${label} is not a regular file: ${filePath}` };
+  }
+  if (stat.size > MAX_AUDIO_FILE_BYTES) {
+    return {
+      ok: false,
+      message: `${label} exceeds maximum supported size (${String(MAX_AUDIO_FILE_BYTES)} bytes): ${filePath}`,
+    };
+  }
+  const raw = fs.readFileSync(filePath);
+  return { ok: true, bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) };
+}
 
 export const voiceCommand = defineCommand({
   name: "voice",
@@ -25,9 +46,30 @@ export const voiceCommand = defineCommand({
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "list";
+    const portCheck = parsePortFlag(flags["voice-port"], 4291, { allowZero: false, flagName: "--voice-port" });
+    if (!portCheck.ok) {
+      return { ok: false, exitCode: 2, message: portCheck.message };
+    }
+    const voicePort = portCheck.value;
+
+    let sampleRate: SampleRate = 24000;
+    if (flags["sample-rate"] !== undefined) {
+      const trimmed = flags["sample-rate"].trim();
+      const parsed = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+      if (!VALID_SAMPLE_RATES.has(parsed)) {
+        return {
+          ok: false,
+          exitCode: 2,
+          message: `Invalid --sample-rate "${flags["sample-rate"]}". Expected one of 8000, 16000, 22050, 24000, 44100, 48000.`,
+        };
+      }
+      sampleRate = parsed as SampleRate;
+    }
+
+    const [{ DEFAULT_VOICE_ID, base64Encode }, { Effect }, { createCliVoiceClient, resolveDataDir, withBlueboxStore }] =
+      await Promise.all([import("@bluebox/core"), import("effect"), import("../context.ts")]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
-    const parsedPort = flags["voice-port"] !== undefined ? Number.parseInt(flags["voice-port"], 10) : DEFAULT_VOICE_DAEMON_PORT;
-    const voicePort = Number.isFinite(parsedPort) ? parsedPort : DEFAULT_VOICE_DAEMON_PORT;
 
     return withBlueboxStore(dataDir, async (store) => {
       const client = createCliVoiceClient({
@@ -93,8 +135,6 @@ export const voiceCommand = defineCommand({
         if (text === "") {
           return { ok: false, exitCode: 2, message: "Usage: bluebox voice speak <text> [--voice <id>] [--out <file>]" };
         }
-        const rateNum = flags["sample-rate"] ? Number.parseInt(flags["sample-rate"], 10) : 24000;
-        const sampleRate = ([8000, 16000, 22050, 24000, 44100, 48000].includes(rateNum) ? rateNum : 24000) as SampleRate;
         const result = await Effect.runPromise(
           client.synthesize({
             text,
@@ -134,13 +174,13 @@ export const voiceCommand = defineCommand({
           return { ok: false, exitCode: 2, message: "Usage: bluebox voice transcribe --file <audio.wav>" };
         }
         const filePath = path.isAbsolute(fileArg) ? fileArg : path.resolve(ctx.cwd, fileArg);
-        if (!fs.existsSync(filePath)) {
-          return { ok: false, exitCode: 2, message: `Audio file not found: ${filePath}` };
+        const readRes = readBoundedAudioFile(filePath, "Audio file");
+        if (!readRes.ok) {
+          return { ok: false, exitCode: 2, message: readRes.message };
         }
-        const raw = fs.readFileSync(filePath);
         const result = await Effect.runPromise(
           client.transcribe({
-            audio: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+            audio: readRes.bytes,
             mimeType: "audio/wav",
             ...(flags.language ? { language: flags.language } : {}),
             ...(flags.model ? { model: flags.model } : {}),
@@ -163,13 +203,13 @@ export const voiceCommand = defineCommand({
           return { ok: false, exitCode: 2, message: "Refused: --consent is required to record explicit speaker consent before cloning." };
         }
         const filePath = path.isAbsolute(fileArg) ? fileArg : path.resolve(ctx.cwd, fileArg);
-        if (!fs.existsSync(filePath)) {
-          return { ok: false, exitCode: 2, message: `Audio clip not found: ${filePath}` };
+        const readRes = readBoundedAudioFile(filePath, "Audio clip");
+        if (!readRes.ok) {
+          return { ok: false, exitCode: 2, message: readRes.message };
         }
-        const raw = fs.readFileSync(filePath);
         const cloned = await Effect.runPromise(
           client.cloneVoice({
-            clip: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+            clip: readRes.bytes,
             clipFileName: path.basename(filePath),
             name,
             language: flags.language ?? "en-US",

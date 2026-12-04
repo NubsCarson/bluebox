@@ -1,10 +1,7 @@
-import crypto from "node:crypto";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { inspectVoiceEnvironment } from "@bluebox/voice";
-import { resolveDataDir } from "../context.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
@@ -26,16 +23,36 @@ export interface SetupCheckItem {
   readonly settingsPane?: SetupSettingsPane;
 }
 
-function runQuickCmd(cmd: string, args: readonly string[]): string | undefined {
-  try {
-    return execFileSync(cmd, [...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 4000,
-    }).trim();
-  } catch {
-    return undefined;
-  }
+export interface SetupStatusReport {
+  readonly platform: string;
+  readonly helperAppPath: string;
+  readonly helperAppExists: boolean;
+  readonly accessibilityTrusted: boolean;
+  readonly blackHoleReady: boolean;
+  readonly carrierSipReady: boolean;
+  readonly carrierStreamsReady: boolean;
+  readonly items: readonly SetupCheckItem[];
+}
+
+const SETUP_CACHE_TTL_MS = 4_000;
+const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
+const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
+
+function runQuickCmdAsync(cmd: string, args: readonly string[], timeoutMs = 4000): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      [...args],
+      { encoding: "utf8", timeout: timeoutMs, maxBuffer: 256 * 1024 },
+      (err, stdout) => {
+        if (err) {
+          resolve(undefined);
+          return;
+        }
+        resolve(stdout.trim());
+      },
+    );
+  });
 }
 
 export function resolvePhoneUiBin(dataDir: string): string {
@@ -44,21 +61,36 @@ export function resolvePhoneUiBin(dataDir: string): string {
   return path.join(dataDir, "bin", "bluebox-phone-ui");
 }
 
-export function runBlueboxHelper(dataDir: string, args: readonly string[]): Record<string, unknown> | undefined {
+export async function runBlueboxHelper(
+  dataDir: string,
+  args: readonly string[],
+): Promise<Record<string, unknown> | undefined> {
   if (process.platform !== "darwin") return undefined;
   const appBundle = path.join(dataDir, "BlueboxHelper.app");
   const binPath = resolvePhoneUiBin(dataDir);
   if (!fs.existsSync(binPath)) return undefined;
 
   if (fs.existsSync(appBundle)) {
-    const outFile = path.join(os.tmpdir(), `bluebox-helper-${crypto.randomBytes(6).toString("hex")}.json`);
-    const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-helper-"));
     try {
-      spawnSync("open", ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5000,
+      fs.chmodSync(tmpDir, 0o700);
+      const outFile = path.join(tmpDir, "out.json");
+      const fd = fs.openSync(outFile, "wx", 0o600);
+      fs.closeSync(fd);
+
+      const { Duration, Effect } = await import("effect");
+      const launched = await new Promise<boolean>((resolve) => {
+        execFile(
+          "open",
+          ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args],
+          { encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 },
+          (err) => resolve(err === null),
+        );
       });
+      if (!launched) {
+        return undefined;
+      }
+
       for (let attempt = 0; attempt < 15; attempt += 1) {
         if (fs.existsSync(outFile)) {
           const raw = fs.readFileSync(outFile, "utf8").trim();
@@ -66,16 +98,17 @@ export function runBlueboxHelper(dataDir: string, args: readonly string[]): Reco
             return JSON.parse(raw) as Record<string, unknown>;
           }
         }
-        Atomics.wait(sleepBuf, 0, 0, 40);
+        await Effect.runPromise(Effect.sleep(Duration.millis(40)));
       }
+      return undefined;
     } catch {
       return undefined;
     } finally {
-      fs.rmSync(outFile, { force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
 
-  const raw = runQuickCmd(binPath, args);
+  const raw = await runQuickCmdAsync(binPath, args, 4000);
   if (!raw || !raw.startsWith("{")) return undefined;
   try {
     return JSON.parse(raw) as Record<string, unknown>;
@@ -112,38 +145,29 @@ export function openMacSystemSettingsPane(
   return { ok: true, detail: `Opened macOS System Settings (${url}).` };
 }
 
-export async function inspectSetupStatus(dataDir: string): Promise<{
-  readonly platform: string;
-  readonly helperAppPath: string;
-  readonly helperAppExists: boolean;
-  readonly accessibilityTrusted: boolean;
-  readonly blackHoleReady: boolean;
-  readonly carrierSipReady: boolean;
-  readonly carrierStreamsReady: boolean;
-  readonly items: readonly SetupCheckItem[];
-}> {
+async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
+  const { inspectVoiceEnvironment } = await import("@bluebox/voice");
   const env = inspectVoiceEnvironment(dataDir);
   const helperAppPath = path.join(dataDir, "BlueboxHelper.app");
   const helperBin = resolvePhoneUiBin(dataDir);
   const helperAppExists = fs.existsSync(helperAppPath) || fs.existsSync(helperBin);
 
-  let accessibilityTrusted = false;
-  if (process.platform === "darwin" && helperAppExists) {
-    const parsed = runBlueboxHelper(dataDir, ["doctor"]);
-    accessibilityTrusted = Boolean(parsed?.trusted);
-  }
+  const [helperParsed, routeListOut, brain] = await Promise.all([
+    process.platform === "darwin" && helperAppExists
+      ? runBlueboxHelper(dataDir, ["doctor"])
+      : Promise.resolve(undefined),
+    process.platform === "darwin" && fs.existsSync(env.audioRouteBin)
+      ? runQuickCmdAsync(env.audioRouteBin, ["--list"], 4000)
+      : Promise.resolve(undefined),
+    discoverLiveBrain({ timeoutMs: 400 }),
+  ]);
 
-  let blackHoleReady = false;
-  if (process.platform === "darwin" && fs.existsSync(env.audioRouteBin)) {
-    const listOut = runQuickCmd(env.audioRouteBin, ["--list"]);
-    blackHoleReady = Boolean(listOut && /blackhole/i.test(listOut));
-  }
-
+  const accessibilityTrusted = Boolean(helperParsed?.trusted);
+  const blackHoleReady = Boolean(routeListOut && /blackhole/i.test(routeListOut));
   const sipHost = process.env.BLUEBOX_SIP_HOST?.trim() ?? "";
   const sipUser = process.env.BLUEBOX_SIP_USER?.trim() ?? "";
   const carrierSipReady = sipHost !== "" && sipUser !== "";
   const carrierStreamsReady = Boolean(process.env.TWILIO_ACCOUNT_SID || process.env.TELNYX_API_KEY);
-  const brain = await discoverLiveBrain({ timeoutMs: 400 });
   const venvReady = fs.existsSync(process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython);
 
   const items: SetupCheckItem[] = [
@@ -222,6 +246,33 @@ export async function inspectSetupStatus(dataDir: string): Promise<{
   };
 }
 
+export async function inspectSetupStatus(
+  dataDir: string,
+  options?: { readonly bypassCache?: boolean },
+): Promise<SetupStatusReport> {
+  const now = Date.now();
+  if (!options?.bypassCache) {
+    const cached = setupReportCache.get(dataDir);
+    if (cached && cached.expiresAt > now) {
+      return cached.report;
+    }
+    const pending = setupInFlight.get(dataDir);
+    if (pending) {
+      return pending;
+    }
+  }
+  const task = computeSetupStatus(dataDir)
+    .then((report) => {
+      setupReportCache.set(dataDir, { report, expiresAt: Date.now() + SETUP_CACHE_TTL_MS });
+      return report;
+    })
+    .finally(() => {
+      setupInFlight.delete(dataDir);
+    });
+  setupInFlight.set(dataDir, task);
+  return task;
+}
+
 function installSkillToAgentRoots(skillSourcePath: string): readonly string[] {
   if (!fs.existsSync(skillSourcePath)) return [];
   const home = os.homedir();
@@ -254,10 +305,13 @@ export const setupCommand = defineCommand({
     "install-skill": { kind: "boolean", description: "Install Bluebox SKILL.md into detected local agent skill roots (~/.agents, ~/.claude, ~/.gemini/antigravity, ~/.codex)" },
   },
   run: async ({ flags }, ctx) => {
+    const { resolveDataDir } = await import("../context.ts");
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     if (flags["install-skill"] === true) {
-      const skillSrc = path.join(ctx.rootDir, "skills", "bluebox", "SKILL.md");
+      const monorepoSkill = path.join(ctx.rootDir, "skills", "bluebox", "SKILL.md");
+      const packagedSkill = path.join(ctx.rootDir, "SKILL.md");
+      const skillSrc = fs.existsSync(monorepoSkill) ? monorepoSkill : packagedSkill;
       const installed = installSkillToAgentRoots(skillSrc);
       if (installed.length === 0) {
         return {
@@ -307,7 +361,7 @@ export const setupCommand = defineCommand({
       };
     }
 
-    const report = await inspectSetupStatus(dataDir);
+    const report = await inspectSetupStatus(dataDir, { bypassCache: true });
     return {
       ok: true,
       data: report,

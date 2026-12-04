@@ -9,11 +9,14 @@ import {
 } from "@bluebox/core"
 import {
   computePcm16Rms,
+  decodeAlaw,
+  decodeMulaw,
   decodeWavToPcm16,
   encodeAlaw,
   encodeMulaw,
   encodePcm16ToWav,
   float32ToBytes,
+  float32ToPcm16,
   pcm16ToBytes,
   pcm16ToFloat32,
   synthesizeTestSpeechPcm16,
@@ -221,6 +224,46 @@ function extractHttpDetail(body: Uint8Array, fallback: string): string {
     }
   }
   return scrubSecrets(text.slice(0, 300)).text
+}
+
+function isSafeVoiceDirName(voiceId: string): boolean {
+  return /^[A-Za-z0-9_-]{1,128}$/.test(voiceId)
+}
+
+function decodeRawAudioToPcm16(bytes: Uint8Array, encoding: AudioEncoding | undefined): Int16Array {
+  if (encoding === "pcm_mulaw") {
+    return decodeMulaw(bytes)
+  }
+  if (encoding === "pcm_alaw") {
+    return decodeAlaw(bytes)
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (encoding === "pcm_f32le") {
+    const count = Math.floor(bytes.byteLength / 4)
+    const floats = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      floats[i] = view.getFloat32(i * 4, true)
+    }
+    return float32ToPcm16(floats)
+  }
+  const count = Math.floor(bytes.byteLength / 2)
+  const samples = new Int16Array(count)
+  for (let i = 0; i < count; i++) {
+    samples[i] = view.getInt16(i * 2, true)
+  }
+  return samples
+}
+
+function resolveCloudModelId(requestedModelId: string | undefined): string {
+  const trimmed = requestedModelId?.trim() ?? ""
+  if (trimmed.length === 0) {
+    return "sonic-3"
+  }
+  const lower = trimmed.toLowerCase()
+  if (lower.includes("sonic") || lower.includes("cartesia")) {
+    return trimmed
+  }
+  return "sonic-3"
 }
 
 function encodeInProcessAudio(
@@ -493,7 +536,7 @@ effect function runDeleteVoice(
     }
     const removed = ctx.testVoices.get(cleanId)
     ctx.testVoices.delete(cleanId)
-    if (removed?.cloned && ctx.dataDir !== undefined) {
+    if (removed?.cloned && ctx.dataDir !== undefined && isSafeVoiceDirName(cleanId)) {
       const targetDir = joinPath(ctx.dataDir, "voices", cleanId)
       try Effect.try({
         try: () => removeDirectory(targetDir),
@@ -676,8 +719,9 @@ effect function prepareMachineForSynthesis(
     return { jobId, jobStarted: false }
   }
   const current = try ctx.machine.get()
-  if (current.daemonStatus === "DaemonCold") {
-    try setDaemonStatusIfChanged(ctx, "DaemonReady")
+  const hasCloudFallback = ctx.cartesiaApiKey !== undefined && ctx.cartesiaApiKey.length > 0
+  if (current.daemonStatus === "DaemonCold" || (current.daemonStatus === "DaemonDegraded" && hasCloudFallback)) {
+    try setDaemonStatusIfChanged(ctx, ctx.mode === "test" ? "DaemonReady" : "DaemonWarming")
   }
   const afterStatus = try ctx.machine.get()
   if (!afterStatus.voiceIds.includes(voiceId)) {
@@ -766,17 +810,18 @@ effect function runSynthesize(
     }
   }
 
-  const payload = JSON.stringify({
-    model_id: request.modelId ?? (ctx.mode === "cloud" ? "sonic-3" : "paradee-8m"),
-    transcript,
-    voice: { mode: "id", id: voiceId },
-    output_format: { container, encoding, sample_rate: sampleRate },
-    language: request.language,
-    generation_config:
-      request.speed !== undefined || request.volume !== undefined
-        ? { speed: request.speed, volume: request.volume }
-        : undefined,
-  })
+  const buildTtsPayload = (forCloud: boolean) =>
+    JSON.stringify({
+      model_id: forCloud ? resolveCloudModelId(request.modelId) : (request.modelId ?? "paradee-8m"),
+      transcript,
+      voice: { mode: "id", id: voiceId },
+      output_format: { container, encoding, sample_rate: sampleRate },
+      language: request.language,
+      generation_config:
+        request.speed !== undefined || request.volume !== undefined
+          ? { speed: request.speed, volume: request.volume }
+          : undefined,
+    })
 
   const requestCloud =
     ctx.mode === "cloud" ||
@@ -786,6 +831,7 @@ effect function runSynthesize(
 
   let usedCloud = requestCloud
   const primaryUrl = `${requestCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/tts/bytes`
+  const primaryPayload = buildTtsPayload(requestCloud)
   const response =
     tryPromise({
       try: () =>
@@ -793,7 +839,7 @@ effect function runSynthesize(
           url: primaryUrl,
           method: "POST",
           headers: { ...makeAuthHeaders(ctx, requestCloud), "Content-Type": "application/json" },
-          body: payload,
+          body: primaryPayload,
           timeoutMs: ctx.timeoutMs,
         }),
       catch: (cause) =>
@@ -812,7 +858,7 @@ effect function runSynthesize(
                 url: `${ctx.cartesiaBaseUrl}/tts/bytes`,
                 method: "POST",
                 headers: { ...makeAuthHeaders(ctx, true), "Content-Type": "application/json" },
-                body: payload,
+                body: buildTtsPayload(true),
                 timeoutMs: ctx.timeoutMs,
               }),
             catch: (cloudCause) =>
@@ -822,11 +868,15 @@ effect function runSynthesize(
               }),
           }) catch effect (cloudErr) => {
             try finishMachineJob(ctx, jobId, jobStarted, false)
+            try setDaemonStatusIfChanged(ctx, "DaemonDegraded")
             throw cloudErr
           }
         )
       }
       try finishMachineJob(ctx, jobId, jobStarted, false)
+      if (!requestCloud) {
+        try setDaemonStatusIfChanged(ctx, "DaemonDegraded")
+      }
       throw err
     }
 
@@ -850,6 +900,7 @@ effect function runSynthesize(
   }
 
   try finishMachineJob(ctx, jobId, jobStarted, true)
+  try setDaemonStatusIfChanged(ctx, "DaemonReady")
   const resolvedEngine: Voice.VoiceEngineKind = usedCloud
     ? "EngineCartesiaCloud"
     : mapTtsEngineKind(response.headers["x-bluebox-engine"])
@@ -876,9 +927,7 @@ effect function runTranscribe(ctx: ClientContext, request: TranscribeRequest): T
   if (ctx.mode === "test") {
     const decoded = decodeWavToPcm16(request.audio)
     const sr = decoded?.sampleRate ?? request.sampleRate ?? 16000
-    const samples =
-      decoded?.samples ??
-      new Int16Array(request.audio.buffer, request.audio.byteOffset, Math.floor(request.audio.byteLength / 2))
+    const samples = decoded?.samples ?? decodeRawAudioToPcm16(request.audio, request.encoding)
     const duration = samples.length / Math.max(sr, 1)
     const rms = computePcm16Rms(samples)
     return {
@@ -983,10 +1032,11 @@ function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shap
   if (mode === "test" && config.dataDir !== undefined) {
     const voicesRoot = joinPath(config.dataDir, "voices")
     for (const dir of listSubdirectories(voicesRoot)) {
+      if (!isSafeVoiceDirName(dir)) continue
       const rawText = readFileTextIfExists(joinPath(voicesRoot, dir, "voice.json"))
       if (rawText === undefined) continue
       const parsed = parseVoiceObject(parseJsonUnknown(rawText))
-      if (parsed !== undefined && parsed.consent_recorded) {
+      if (parsed !== undefined && parsed.consent_recorded && parsed.id === dir) {
         testVoices.set(parsed.id, parsed)
       }
     }

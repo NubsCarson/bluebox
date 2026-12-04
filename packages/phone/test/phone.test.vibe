@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest"
 import { CARTESIA_API_KEY_SECRET_ID, containsSecretText, sha256Hex } from "@bluebox/core"
 import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16 } from "@bluebox/voice"
 import {
-  CARTESIA_FROM_NUMBER_SECRET_ID,
   CallBrainError,
   LATEST_SCHEMA_VERSION,
   type LiveDuplexEvent,
@@ -11,7 +10,7 @@ import {
   StorageError,
   appendSilenceTailWav,
   createCallOrchestrator,
-  createCartesiaCloudTransport,
+  createCarrierTransport,
   createChatRelayBrain,
   createChatRelayHub,
   createDeterministicVoiceBridge,
@@ -81,6 +80,118 @@ module node {
     }
   }
 
+  /** @throws {Error} */
+  export function readRawMachineStateJson(dbPath: string, name: string): string {
+    const db = new DatabaseSync(dbPath)
+    try {
+      const row = db.prepare("SELECT state_json FROM machine_states WHERE name = ?").get(name) as
+        | { readonly state_json: string }
+        | undefined
+      return row?.state_json ?? ""
+    } finally {
+      db.close()
+    }
+  }
+
+  /** @throws {Error} */
+  export function inspectIndexesAndLeaseQueryPlan(dbPath: string): {
+    readonly indexes: readonly string[]
+    readonly leasePlan: string
+  } {
+    const db = new DatabaseSync(dbPath)
+    try {
+      const idxRows = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC")
+        .all() as { readonly name: string }[]
+      const planRows = db
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT call_id, pid, previous_input, previous_output, active_input, active_output, needs_hangup, acquired_at, released_at FROM audio_route_leases ORDER BY acquired_at DESC LIMIT 1",
+        )
+        .all() as { readonly detail: string }[]
+      return {
+        indexes: idxRows.map((r) => r.name),
+        leasePlan: planRows.map((r) => r.detail).join(" | "),
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  /** @throws {Error} */
+  export function seedLegacyV1Database(dbPath: string): void {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.exec(`
+        CREATE TABLE machine_states (name TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE calls (
+          call_id TEXT PRIMARY KEY,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          destination TEXT NOT NULL,
+          voice_id TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          objective TEXT NOT NULL DEFAULT '',
+          system_prompt TEXT NOT NULL DEFAULT '',
+          transport TEXT NOT NULL DEFAULT '',
+          remote_call_id TEXT NOT NULL DEFAULT '',
+          record_requested INTEGER NOT NULL DEFAULT 0,
+          recording_consent TEXT NOT NULL DEFAULT 'ConsentNone',
+          recording_saved INTEGER NOT NULL DEFAULT 0,
+          recording_path TEXT NOT NULL DEFAULT '',
+          audio_route_leased INTEGER NOT NULL DEFAULT 0,
+          needs_hangup INTEGER NOT NULL DEFAULT 0,
+          turn_count INTEGER NOT NULL DEFAULT 0,
+          outcome TEXT NOT NULL DEFAULT '',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          ended_at INTEGER
+        );
+        CREATE INDEX idx_calls_idem ON calls(idempotency_key);
+        CREATE INDEX idx_calls_updated ON calls(updated_at DESC);
+        CREATE TABLE call_turns (
+          turn_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          call_id TEXT NOT NULL REFERENCES calls(call_id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          speaker TEXT NOT NULL,
+          text TEXT NOT NULL,
+          audio_bytes INTEGER NOT NULL DEFAULT 0,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL,
+          UNIQUE(call_id, seq)
+        );
+        CREATE INDEX idx_call_turns_call ON call_turns(call_id, seq);
+        CREATE TABLE saved_context (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+        INSERT INTO saved_context (key, value, updated_at) VALUES ('v1_key', 'preserved_across_v2', 1700000000000);
+        CREATE TABLE secrets (
+          secret_id TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          iv_hex TEXT NOT NULL,
+          tag_hex TEXT NOT NULL,
+          ciphertext_b64 TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          rotated_at INTEGER NOT NULL
+        );
+        CREATE TABLE audio_route_leases (
+          lease_id TEXT PRIMARY KEY,
+          call_id TEXT NOT NULL,
+          pid INTEGER NOT NULL,
+          previous_input TEXT NOT NULL,
+          previous_output TEXT NOT NULL,
+          active_input TEXT NOT NULL,
+          active_output TEXT NOT NULL,
+          needs_hangup INTEGER NOT NULL DEFAULT 0,
+          acquired_at INTEGER NOT NULL,
+          released_at INTEGER
+        );
+        CREATE INDEX idx_audio_leases_call ON audio_route_leases(call_id, acquired_at DESC);
+        PRAGMA user_version = 1;
+      `)
+    } finally {
+      db.close()
+    }
+  }
+
   /** @throws {never} */
   export function nodeExecutable(): string {
     return process.execPath
@@ -126,10 +237,13 @@ import {
   fileExists,
   fileMode,
   findDeadPid,
+  inspectIndexesAndLeaseQueryPlan,
   makeTempDir,
   nodeExecutable,
+  readRawMachineStateJson,
   readRawSecretCiphertext,
   removeDir,
+  seedLegacyV1Database,
   withBlueboxEnvDir,
 } from node
 
@@ -193,12 +307,70 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               const rawCipher = try Effect.try(() =>
                 readRawSecretCiphertext(store1.dbPath, CARTESIA_API_KEY_SECRET_ID),
               )
+              const rawPolicyJson = try Effect.try(() => readRawMachineStateJson(store1.dbPath, "policy"))
+              const rawPairingJson = try Effect.try(() => readRawMachineStateJson(store1.dbPath, "pairing"))
+              const schemaAudit = try Effect.try(() => inspectIndexesAndLeaseQueryPlan(store1.dbPath))
+              const traversalErr =
+                store1.deleteRecordingFile("call-traversal", "../state/master.key") catch (err) => err._tag
+              const masterKeyStillThere = fileExists(`${store1.stateDir}/master.key`)
+
+              try store1.upsertCallRecord({
+                callId: "call-turns-atomic",
+                idempotencyKey: "idem-turns-atomic",
+                destination: "+14155550101",
+                voiceId: "af_heart",
+                mode: "Rehearsal",
+                status: "CallLive",
+                objective: "Test atomic seq",
+                systemPrompt: "",
+                transport: "rehearsal",
+                remoteCallId: "",
+                recordRequested: false,
+                recordingConsent: "ConsentNone",
+                recordingSaved: false,
+                recordingPath: "",
+                audioRouteLeased: false,
+                needsHangup: false,
+                turnCount: 0,
+                outcome: "",
+                metadataJson: "{}",
+                createdAt: 1,
+                updatedAt: 1,
+                endedAt: undefined,
+              })
+              const turnFibers = [
+                fork store1.recordCallTurn({ callId: "call-turns-atomic", speaker: "TurnCaller", text: "one" }),
+                fork store1.recordCallTurn({ callId: "call-turns-atomic", speaker: "TurnAgent", text: "two" }),
+                fork store1.recordCallTurn({ callId: "call-turns-atomic", speaker: "TurnCaller", text: "three" }),
+                fork store1.recordCallTurn({ callId: "call-turns-atomic", speaker: "TurnAgent", text: "four" }),
+              ]
+              for (const f of turnFibers) {
+                join f
+              }
+              const recordedTurns = try store1.listCallTurns("call-turns-atomic")
+
               const snapshot = try store1.getSnapshot()
               const serializedSnapshot = JSON.stringify(snapshot)
 
               try Effect.try(() => {
+                assert.strictEqual(LATEST_SCHEMA_VERSION, 2)
                 assert.strictEqual(decrypted, rawApiKey)
                 assert.strictEqual(rawCipher.includes(rawApiKey), false)
+                assert.strictEqual(rawPolicyJson.includes(rawApiKey), false)
+                assert.strictEqual(rawPairingJson.includes(rawPairToken), false)
+                assert.strictEqual(containsSecretText(rawPolicyJson), false)
+                assert.strictEqual(containsSecretText(rawPairingJson), false)
+                assert.strictEqual(schemaAudit.indexes.includes("idx_calls_idem"), false)
+                assert.strictEqual(schemaAudit.indexes.includes("idx_call_turns_call"), false)
+                assert.strictEqual(schemaAudit.indexes.includes("idx_audio_leases_acquired"), true)
+                assert.strictEqual(schemaAudit.leasePlan.includes("idx_audio_leases_acquired"), true)
+                assert.strictEqual(schemaAudit.leasePlan.includes("TEMP B-TREE"), false)
+                assert.strictEqual(traversalErr, "StorageError")
+                assert.strictEqual(masterKeyStillThere, true)
+                assert.deepStrictEqual(
+                  recordedTurns.map((t) => t.seq),
+                  [1, 2, 3, 4],
+                )
                 assert.strictEqual(serializedSnapshot.includes(rawApiKey), false)
                 assert.strictEqual(serializedSnapshot.includes(rawPairToken), false)
                 assert.strictEqual(containsSecretText(serializedSnapshot), false)
@@ -209,6 +381,28 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               })
             },
             store1.close(),
+          )
+
+          try withTempDir(
+            effect (v1Dir) => {
+              try Effect.try(() => seedLegacyV1Database(`${v1Dir}/bluebox.db`))
+              const migrated = try openBlueboxStore(v1Dir)
+              try ensuring(
+                effect {
+                  const v = try migrated.getSchemaVersion()
+                  const preserved = try migrated.getSavedContext("v1_key")
+                  const audit = try Effect.try(() => inspectIndexesAndLeaseQueryPlan(migrated.dbPath))
+                  try Effect.try(() => {
+                    assert.strictEqual(v, 2)
+                    assert.strictEqual(preserved?.value, "preserved_across_v2")
+                    assert.strictEqual(audit.indexes.includes("idx_calls_idem"), false)
+                    assert.strictEqual(audit.indexes.includes("idx_call_turns_call"), false)
+                    assert.strictEqual(audit.indexes.includes("idx_audio_leases_acquired"), true)
+                  })
+                },
+                migrated.close(),
+              )
+            },
           )
 
           const store2 = try openBlueboxStore(dir)
@@ -448,28 +642,18 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
               fileExists: () => true,
             }
 
-            const cloudRequests: { readonly url: string; readonly method: string; readonly apiKey: string }[] = []
-            const cloudTransport = createCartesiaCloudTransport({
-              baseUrl: "https://cloud.example.test",
-              fetchImpl: async (url, init) => {
-                cloudRequests.push({
-                  url,
-                  method: init.method,
-                  apiKey: init.headers["x-api-key"] ?? "",
-                })
-                const body =
-                  init.method === "POST" && url.endsWith("/calls")
-                    ? JSON.stringify({ id: "car_call_77", status: "dialing" })
-                    : JSON.stringify({ id: "car_call_77", status: "in_progress" })
-                const bytes = new TextEncoder().encode(body)
-                return {
-                  ok: true,
-                  status: 200,
-                  arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-                  text: async () => body,
-                }
+            const carrierEvents: { readonly op: string; readonly destination: string }[] = []
+            const carrierTransport = createCarrierTransport({
+              onDial: async (ctx) => {
+                carrierEvents.push({ op: "dial", destination: ctx.destination })
+                return { connected: true, remoteCallId: "carrier_call_77", statusNote: "carrier-dialed" }
+              },
+              onHangup: async (ctx) => {
+                carrierEvents.push({ op: "hangup", destination: ctx.destination })
+                return { hangupConfirmed: true, leaseReleased: false }
               },
             })
+            const unconfiguredCarrier = createCarrierTransport()
 
             const macLinuxOrchestrator = createCallOrchestrator({
               store,
@@ -518,7 +702,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                   runner: fakeMacRunner,
                   voiceBridge: createDeterministicVoiceBridge(),
                 }),
-                Carrier: cloudTransport,
+                Carrier: carrierTransport,
               },
             })
 
@@ -550,11 +734,18 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                 err._tag
 
             try store.policyMachine.send({ type: "clearKillSwitch" })
-            try store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Key", "sk_car_test_cloud_secret_001")
-            try store.storeSecret(CARTESIA_FROM_NUMBER_SECRET_ID, "From Number", "num_bluebox_01")
-            const cloudDial = try macOrchestrator.dialCall({ callId: afterKillPrep.session.callId })
-            const cloudStatus = try cloudTransport.pollRemoteStatus(store, cloudDial.dialResult.remoteCallId)
-            const cloudDone = try macOrchestrator.hangupCall({
+            const unconfiguredErr =
+              unconfiguredCarrier.arm({
+                callId: afterKillPrep.session.callId,
+                destination: "+14155550101",
+                voiceId: "af_heart",
+                objective: "Unconfigured check",
+                hangupConfirmed: false,
+                store,
+              }) catch (err) => err._tag
+            const carrierDial = try macOrchestrator.dialCall({ callId: afterKillPrep.session.callId })
+            const policyClockAfterDial = (try store.getSnapshot()).policy.clock
+            const carrierDone = try macOrchestrator.hangupCall({
               callId: afterKillPrep.session.callId,
               complete: true,
             })
@@ -579,11 +770,14 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                 true,
               )
               assert.strictEqual(blockedByKillSwitch, "PolicyDeniedError")
-              assert.strictEqual(cloudDial.dialResult.remoteCallId, "car_call_77")
-              assert.strictEqual(cloudStatus.status, "in_progress")
-              assert.strictEqual(cloudDone.session.status, "CallCompleted")
-              assert.strictEqual(cloudRequests.length, 3)
-              assert.strictEqual(cloudRequests[0]?.apiKey, "sk_car_test_cloud_secret_001")
+              assert.strictEqual(unconfiguredErr, "PhoneTransportError")
+              assert.strictEqual(policyClockAfterDial > 1, true)
+              assert.strictEqual(carrierDial.dialResult.remoteCallId, "carrier_call_77")
+              assert.strictEqual(carrierDone.session.status, "CallCompleted")
+              assert.deepStrictEqual(carrierEvents, [
+                { op: "dial", destination: "+14155550101" },
+                { op: "hangup", destination: "+14155550101" },
+              ])
             })
           },
           store.close(),
@@ -698,6 +892,34 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
         history: [{ speaker: "TurnAgent", text: "Hello!" }],
         heard: "What time?",
       })
+      const hangingElizaBrain = createElizaRuntimeBrain({
+        runtime: {
+          useModel: () => new Promise<string>(() => void 0),
+        },
+        timeoutMs: 60,
+      })
+      const elizaTimeoutErr =
+        (effect {
+          const text = try hangingElizaBrain.reply({
+            callId: "call-eliza-timeout",
+            objective: "Timeout test",
+            history: [],
+            heard: "Hello?",
+          })
+          return { tag: "ok", detail: text }
+        }) catch (err) => ({ tag: err._tag, detail: err.detail })
+
+      const nanHub = try createChatRelayHub({ defaultTimeoutMs: Number.NaN })
+      const enqueued = try nanHub.enqueuePendingTurn({
+        callId: "call-enqueued",
+        heard: "Direct non-blocking enqueue",
+        objective: "Test atomic enqueue",
+        maxChars: Number.NaN,
+      })
+      const replyForEnqueued = try nanHub.submitAgentReply({
+        turnId: enqueued.turnId,
+        reply: "Acknowledged cleanly.",
+      })
 
       const silent = new Int16Array(480)
       const voiced = new Int16Array(480).fill(5000)
@@ -712,11 +934,18 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
         assert.strictEqual((firstResp.body as { readonly status: string }).status, "interrupted")
         assert.strictEqual(pendingTurn?.heard, "Actually make it Tuesday")
         assert.strictEqual(replyResp.status, 200)
+        assert.strictEqual(replyResp.headers["x-content-type-options"], "nosniff")
         assert.strictEqual((secondResp.body as { readonly status: string }).status, "replied")
         assert.strictEqual((secondResp.body as { readonly reply: string }).reply.includes("sk_car_"), false)
         assert.strictEqual(relayBrainReply, "Yes, ready now.")
         assert.strictEqual(openAiReply.includes("hidden_secret_1234"), false)
         assert.strictEqual(elizaReply.startsWith("Received:"), true)
+        assert.strictEqual(elizaTimeoutErr.tag, "CallBrainError")
+        assert.strictEqual(elizaTimeoutErr.detail.toLowerCase().includes("timed out"), true)
+        assert.strictEqual(enqueued.turnId.startsWith("turn-"), true)
+        assert.strictEqual(enqueued.maxChars, 400)
+        assert.strictEqual(replyForEnqueued.ok, true)
+        assert.strictEqual(replyForEnqueued.reply, "Acknowledged cleanly.")
         assert.strictEqual(segments.length, 1)
         assert.strictEqual(computePcm16Rms(dtmf) > 0.05, true)
       })
@@ -1031,14 +1260,20 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
             const capturedEvents: LiveDuplexEvent[] = []
             const writtenLines: string[] = []
             let spawnedArgs: readonly string[] = []
+            let spawnedEnv: Readonly<Record<string, string>> | undefined = undefined
             let emitLine: ((line: string) => void) | undefined = undefined
             let duplexStopped = false
+            const duplexApiKey = "bbx_duplex_secret_api_key_12345"
+            const duplexRelayCallerKey = "bbx_duplex_secret_caller_key_67890"
 
             const session = try startLiveDuplexSession({
               callId: "duplex-live-1",
               objective: "Confirm appointment",
               voiceId: "bf_isabella",
               modelId: "paradee-8m",
+              apiKey: duplexApiKey,
+              relayUrl: "http://127.0.0.1:4299",
+              relayCallerKey: duplexRelayCallerKey,
               outputDevice: "BlackHole 2ch",
               monitorDevice: "MacBook Pro Speakers",
               platformOverride: "darwin",
@@ -1047,8 +1282,9 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
               fileExists: () => true,
               brain: createScriptedBrain({ replies: ["Confirmed for two o'clock."] }),
               onEvent: (ev) => capturedEvents.push(ev),
-              spawnDuplex: async (_file, args, onLine) => {
+              spawnDuplex: async (_file, args, onLine, _onError, envOverrides) => {
                 spawnedArgs = args
+                spawnedEnv = envOverrides
                 emitLine = onLine
                 return {
                   pid: 4242,
@@ -1101,6 +1337,12 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
               assert.strictEqual(transcriptRelayResp.status, 200)
               assert.strictEqual(spawnedArgs.includes("duplex"), true)
               assert.strictEqual(spawnedArgs.includes("BlackHole 2ch"), true)
+              assert.strictEqual(spawnedArgs.includes("--api-key"), false)
+              assert.strictEqual(spawnedArgs.includes("--caller-key"), false)
+              assert.strictEqual(spawnedArgs.includes(duplexApiKey), false)
+              assert.strictEqual(spawnedArgs.includes(duplexRelayCallerKey), false)
+              assert.strictEqual(spawnedEnv?.["BLUEBOX_API_KEY"], duplexApiKey)
+              assert.strictEqual(spawnedEnv?.["BLUEBOX_RELAY_CALLER_KEY"], duplexRelayCallerKey)
               assert.strictEqual(capturedEvents.length, 2)
               assert.strictEqual(capturedEvents[1]?.type, "heard")
               assert.strictEqual(

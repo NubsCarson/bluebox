@@ -1,19 +1,4 @@
-import {
-  MCP_TOOL_DEFINITIONS,
-  describeMcpServer,
-  makeBlueboxRuntimeMcpLayer,
-  startStdioMcpServer,
-} from "@bluebox/mcp";
-import { createChatRelayHub } from "@bluebox/phone";
-import { DEFAULT_VOICE_DAEMON_PORT } from "@bluebox/voice";
-import { Effect } from "effect";
-import {
-  createCliVoiceClient,
-  resolveDataDir,
-  waitForShutdownSignal,
-  withBlueboxStore,
-} from "../context.ts";
-import { defineCommand } from "../runner.ts";
+import { defineCommand, parsePortFlag } from "../runner.ts";
 
 export const mcpCommand = defineCommand({
   name: "mcp",
@@ -29,6 +14,10 @@ export const mcpCommand = defineCommand({
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
   },
   run: async ({ flags }, ctx) => {
+    const [
+      { MCP_TOOL_DEFINITIONS, describeMcpServer, makeBlueboxRuntimeMcpLayer, startStdioMcpServer },
+    ] = await Promise.all([import("@bluebox/mcp")]);
+
     if (flags.describe) {
       const descriptor = describeMcpServer("stdio");
       const tools = MCP_TOOL_DEFINITIONS.map((t) => ({ name: t.name, description: t.description }));
@@ -42,9 +31,16 @@ export const mcpCommand = defineCommand({
       };
     }
 
+    const voicePortCheck = parsePortFlag(flags["voice-port"], 4291, { allowZero: false, flagName: "--voice-port" });
+    if (!voicePortCheck.ok) {
+      return { ok: false, exitCode: 2, message: voicePortCheck.message };
+    }
+
+    const [{ createChatRelayHub }, { Effect }, { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore }] =
+      await Promise.all([import("@bluebox/phone"), import("effect"), import("../context.ts")]);
+
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
-    const parsedVoicePort = flags["voice-port"] !== undefined ? Number.parseInt(flags["voice-port"], 10) : DEFAULT_VOICE_DAEMON_PORT;
-    const voicePort = Number.isFinite(parsedVoicePort) ? parsedVoicePort : DEFAULT_VOICE_DAEMON_PORT;
+    const voicePort = voicePortCheck.value;
 
     await withBlueboxStore(dataDir, async (store) => {
       const voiceClient = createCliVoiceClient({
