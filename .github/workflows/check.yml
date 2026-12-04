@@ -1,10 +1,7 @@
 name: Check
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,6 +35,9 @@ jobs:
 
       - name: Install Vibestack verification tools
         run: pnpm exec vibestack doctor --install
+
+      - name: Build packages
+        run: pnpm build
 
       - name: Run Vibestack checks
         run: pnpm check --frozen

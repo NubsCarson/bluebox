@@ -1434,9 +1434,13 @@ export effect function openBlueboxStore(
       const policyState = try machines.policyMachine.get()
       const alreadyConfigured = policyState.configuredSecretIds.includes(trimmedId)
       const sealedKey = `sealed:${sha256Hex(plaintext)}`
+      const parsedEvent = Policy.parseEvent({ type: "storeSecret", secretId: trimmedId, apiKey: sealedKey })
+      if (parsedEvent === undefined || parsedEvent.type !== "storeSecret") {
+        throw new SecretVaultError({ operation: "storeSecret", detail: "Failed to encode secret API key event." })
+      }
       if (!alreadyConfigured && !Policy.canStoreSecret(policyState, trimmedId)) {
         throw new Policy.Rejected({
-          event: { type: "storeSecret", secretId: trimmedId, apiKey: sealedKey },
+          event: parsedEvent,
           state: policyState,
         })
       }
@@ -1448,7 +1452,7 @@ export effect function openBlueboxStore(
         machines.policyMachine.send({
           type: "storeSecret",
           secretId: metadata.secretId,
-          apiKey: sealedKey,
+          apiKey: parsedEvent.apiKey,
         }) catch effect (err) => {
           Effect.try(() => deleteSecretRow(handle, metadata.secretId)) catch () => false
           throw err

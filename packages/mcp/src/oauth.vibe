@@ -238,14 +238,17 @@ export effect function makeOAuthServerStore(persistPath?: string): OAuthServerSt
         expiresAt: now + 600,
       }) catch () => pState
       pairing.send({ type: "approvePairing", sessionId, humanConfirmed: true }) catch () => pState
-      pairing.send({
+      const collectEvent = Pairing.parseEvent({
         type: "collectPairing",
         sessionId,
         tokenId,
         tokenHash,
         secretToken: `sha256:${tokenHash}`,
         tokenExpiresAt,
-      }) catch () => pState
+      })
+      if (collectEvent !== undefined && collectEvent.type === "collectPairing") {
+        pairing.send(collectEvent) catch () => pState
+      }
 
       store.tokens.set(tokenHash, {
         tokenHash,
@@ -433,14 +436,18 @@ effect function issueTokenPair(
 
   if (collectOnPairing) {
     const pState = try syncPairingClock()
-    const collected = pairing.send({
+    const collectEvent = Pairing.parseEvent({
       type: "collectPairing",
       sessionId,
       tokenId,
       tokenHash: accessHash,
       secretToken: `sha256:${accessHash}`,
       tokenExpiresAt: Math.max(refreshExpiresAt, pState.clock + 86400 * 30),
-    }) catch () => undefined
+    })
+    const collected =
+      collectEvent !== undefined && collectEvent.type === "collectPairing"
+        ? (pairing.send(collectEvent) catch () => undefined)
+        : undefined
     if (collected === undefined) {
       return jsonResponse(400, {
         error: "invalid_grant",

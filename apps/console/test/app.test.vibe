@@ -101,12 +101,20 @@ it.effect(
       try Effect.try(() => assert.strictEqual(removed.policy.allowlist.length, 0))
 
       const policyMachine = try Policy.Machine
-      try policyMachine.send({ type: "storeSecret", secretId: CARTESIA_API_KEY_SECRET_ID, apiKey: "sk_car_secret_value_123456" })
+      const storeSecretEvent = Policy.parseEvent({
+        type: "storeSecret",
+        secretId: CARTESIA_API_KEY_SECRET_ID,
+        apiKey: "sk_car_secret_value_123456",
+      })
+      if (storeSecretEvent === undefined || storeSecretEvent.type !== "storeSecret") {
+        throw new Error("Expected valid storeSecret event")
+      }
+      try policyMachine.send(storeSecretEvent)
       const safeSnap = try readSnapshot()
       try Effect.try(() => {
         assert.deepStrictEqual(safeSnap.policy.configuredSecretIds, [CARTESIA_API_KEY_SECRET_ID])
         assert.strictEqual(safeSnap.metadata.engines.find((e) => e.id === "cartesia")?.ready, true)
-        assert.strictEqual(safeSnap.policy.keyring.keys.length, 0)
+        assert.deepStrictEqual(safeSnap.policy.keyring, Policy.emptyKeyring)
         assert.strictEqual(JSON.stringify(safeSnap).includes("sk_car_secret_value_123456"), false)
       })
     }
@@ -221,7 +229,7 @@ it.effect(
         assert.strictEqual(approved.pairing.sessions[0]?.status, "PairApproved")
         assert.strictEqual(collected.pairing.sessions[0]?.status, "PairCollected")
         assert.strictEqual(collected.pairing.tokens[0]?.status, "TokenActive")
-        assert.strictEqual(collected.pairing.vault.tokens.length, 0)
+        assert.deepStrictEqual(collected.pairing.vault, Pairing.initial.vault)
         assert.strictEqual(JSON.stringify(collected).includes("bbx_"), false)
       })
 
