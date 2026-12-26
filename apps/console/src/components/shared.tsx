@@ -238,7 +238,7 @@ function MenuItems({
         <span>About Bluebox…</span>
       </button>
       <a
-        href="https://x.com/nubsvault"
+        href="https://github.com/NubsCarson/bluebox#formal-verification"
         target="_blank"
         rel="noopener noreferrer"
         role="menuitem"
@@ -246,7 +246,8 @@ function MenuItems({
         onClick={onClose}
         className={MENU_ITEM_CLASS}
       >
-        <span>@nubsvault</span>
+        <span>Formal Proofs</span>
+        <span className="text-xs opacity-60">186/186</span>
       </a>
     </>
   );
@@ -641,8 +642,8 @@ export function AppShell({
       <AboutDialog dialogRef={aboutDialogRef} onClose={closeAbout} />
 
       <footer className="mt-8 border-t-2 border-border bg-card px-4 py-3 text-center text-xs text-foreground">
-        <a href="https://x.com/nubsvault" target="_blank" rel="noopener noreferrer">
-          Nubs
+        <a href="https://github.com/NubsCarson/bluebox" target="_blank" rel="noopener noreferrer">
+          Bluebox
         </a>
         {" · 100% MIT · "}
         <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">

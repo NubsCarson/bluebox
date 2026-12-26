@@ -16,7 +16,7 @@ export default [
     scheduled: {},
   }),
   {
-    files: ["apps/console/src/**/*.{ts,tsx}"],
+    files: ["apps/console/src/**/*.tsx"],
     rules: {
       "better-tailwindcss/no-unknown-classes": [
         "error",

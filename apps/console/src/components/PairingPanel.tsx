@@ -220,11 +220,11 @@ export function PairingPanel({
 
           <div className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-foreground">Nub Stack</span>
+              <span className="text-sm font-semibold text-foreground">Agent Skill</span>
               <span
                 className={cn(
                   "inline-flex items-center gap-1.5 font-mono text-xs",
-                  snapshot.metadata.integrations.nubstackCompanion === "connected"
+                  snapshot.metadata.integrations.agentSkill === "connected"
                     ? "text-ok"
                     : "text-muted-foreground",
                 )}
@@ -233,15 +233,15 @@ export function PairingPanel({
                   aria-hidden="true"
                   className={cn(
                     "size-1.5 rounded-full",
-                    snapshot.metadata.integrations.nubstackCompanion === "connected"
+                    snapshot.metadata.integrations.agentSkill === "connected"
                       ? "bg-ok"
                       : "bg-muted-foreground",
                   )}
                 />
-                {snapshot.metadata.integrations.nubstackCompanion}
+                {snapshot.metadata.integrations.agentSkill}
               </span>
             </div>
-            <span className="font-mono text-xs text-muted-foreground">Companion memory &amp; voice skill</span>
+            <span className="font-mono text-xs text-muted-foreground">/SKILL.md · CRM &amp; agent workflows</span>
           </div>
         </div>
       </Card>

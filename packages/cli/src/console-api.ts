@@ -75,7 +75,7 @@ export interface LiveConsoleSnapshot {
     readonly integrations: {
       readonly elizaPlugin: "ready" | "detected" | "available";
       readonly mcpTransport: "stdio+http" | "stdio";
-      readonly nubstackCompanion: "connected" | "available";
+      readonly agentSkill: "connected" | "available";
     };
     readonly lastNotice: string;
     readonly counter: number;
@@ -521,7 +521,7 @@ async function buildLiveSnapshot(
       integrations: {
         elizaPlugin: "ready",
         mcpTransport: "stdio+http",
-        nubstackCompanion: "available",
+        agentSkill: "available",
       },
       lastNotice: session.lastNotice,
       counter: Math.max(session.counter, snap.policy.auditLog.length),
@@ -1046,15 +1046,15 @@ async function handleVoiceAndPairingAction(
       const tokenId = `tok-${randomOpaqueToken(8).slice(0, 10)}`;
       const rawToken = `bbx_${randomOpaqueToken(32)}`;
       const tokenHash = sha256Hex(rawToken);
-      const ev: Pairing.Event = {
+      const ev = Pairing.parseEvent({
         type: "collectPairing",
         sessionId,
         tokenId,
         tokenHash,
         secretToken: `sha256:${tokenHash}`,
         tokenExpiresAt: cur.clock + 86400 * 30,
-      };
-      if (!Pairing.enabled(cur, ev)) {
+      });
+      if (ev === undefined || ev.type !== "collectPairing" || !Pairing.enabled(cur, ev)) {
         return { ok: false, status: 409, error: "action_rejected", message: `Cannot collect token for pairing session ${sessionId}.` };
       }
       await Effect.runPromise(store.pairingMachine.send(ev));

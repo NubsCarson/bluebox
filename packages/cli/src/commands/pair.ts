@@ -75,16 +75,18 @@ export const pairCommand = defineCommand({
           const tokenId = `tok-${randomOpaqueToken(8).slice(0, 12)}`;
           const rawToken = `bbx_${randomOpaqueToken(32)}`;
           const tokenHash = sha256Hex(rawToken);
-          state = await Effect.runPromise(
-            store.pairingMachine.send({
-              type: "collectPairing",
-              sessionId: match.sessionId,
-              tokenId,
-              tokenHash,
-              secretToken: `sha256:${tokenHash}`,
-              tokenExpiresAt: state.clock + 86400 * 30,
-            }),
-          );
+          const collectEvent = Pairing.parseEvent({
+            type: "collectPairing",
+            sessionId: match.sessionId,
+            tokenId,
+            tokenHash,
+            secretToken: `sha256:${tokenHash}`,
+            tokenExpiresAt: state.clock + 86400 * 30,
+          });
+          if (collectEvent === undefined || collectEvent.type !== "collectPairing") {
+            return { ok: false, exitCode: 1, message: `Failed to construct collectPairing event for "${match.sessionId}".` };
+          }
+          state = await Effect.runPromise(store.pairingMachine.send(collectEvent));
           return {
             ok: true,
             data: {

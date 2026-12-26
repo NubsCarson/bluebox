@@ -23,7 +23,7 @@ Drop-in Cartesia-compatible local speech synthesis & transcription, consented lo
 
 Bluebox gives **any AI agent** on your machine or phone a **fast, zero-cold-start local voice** and a **consent-gated personal phone line** without shipping your audio or credentials to a third-party cloud:
 
-1. **100% Agent-Agnostic — Works Everywhere, Never Locked to Codex:** Works natively with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Nub Stack**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
+1. **100% Agent-Agnostic — Works Everywhere, Never Locked to Codex:** Works natively with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Warm Local Voice OS (`127.0.0.1:4290` / `4291`):** Keeps lightweight ONNX, Apple Silicon MLX, and CoreML speech engines warm in memory — **`Paradee-8M`** (**33–96 ms** / **54x–94x RT**), **`Kokoro-82M`** (**709–944 ms** / **5.0x–6.5x RT**), consented local zero-shot **`Pocket-TTS`** voice cloning (**413 ms** / **10.5x RT**), **`Phonon-2 MLX`** STT (**31–47 ms** / **112x–139x RT**), **`Faster-Whisper`** (**319 ms** / **16.6x RT**), and **`FluidAudio Parakeet-v3`** CoreML (**276 ms** / **19.2x RT**) — behind a **drop-in Cartesia-compatible & OpenAI-compatible HTTP/WebSocket API**.
 3. **Consent-Gated Agent Phone + Read-Only Contacts:** Supports **Zero-Click Carrier SIP / Media Streams** (`Carrier`), free **Mac Phone Continuity** (`MacContinuity` with `BlueboxHelper.app`), and free local **`Rehearsal`** dry-runs — plus `bluebox talk` live voice mode for any CLI agent. Agents can search macOS `Contacts.app` read-only (`contacts_search` / `bluebox contacts search`), normalize numbers to E.164, confirm the exact contact + number with you, rehearse calls locally under `LocalSafe`, draft calls (`call_prepare`), and drive live turns via the **Agent Chat-Relay** or **ElizaOS v4** — while **you** hold the airgap (`LocalSafe` / `Supervised` / `LiveAutonomous` posture dial, E.164 allowlist, instant Kill Switch, exclusive CoreAudio route lease, and explicit recording consent).
 
@@ -128,7 +128,7 @@ Measured live against `http://127.0.0.1:4290` on **Apple M5 Pro (arm64 · 48 GB 
 ```mermaid
 flowchart LR
   subgraph Agents["100% Agent-Agnostic Clients"]
-    A1["Local MCP (stdio): Antigravity, Claude Code, Codex, Grok Bot, Cursor, OpenClaw, Hermes, Nub Stack"]
+    A1["Local MCP (stdio): Antigravity, Claude Code, Codex, Grok Bot, Cursor, OpenClaw, Hermes, Homou CRM, AutoGTM"]
     A2["Remote MCP (OAuth 2.1 PKCE HTTP): ChatGPT, Claude, Mobile Agents"]
     A3["ElizaOS v4 (@elizaos/plugin-bluebox): Local ASR/TTS + Actions"]
     A4["Cartesia & OpenAI SDK Drop-In Clients"]
@@ -261,7 +261,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 
 For real outbound calls on macOS via iPhone Continuity (zero telephony carrier fees):
 
-1. Install **BlackHole 2ch** (`brew install blackhole-2ch`) and enable **Calls on Other Devices** in iPhone Settings → Phone.
+1. Install **BlackHole 2ch** separately (`brew install blackhole-2ch` — optional external GPL-3.0 virtual audio driver, never bundled or vendored by Bluebox) and enable **Calls on Other Devices** in iPhone Settings → Phone.
 2. Compile the included Swift helpers (`bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`) and install `sounddevice` for `packages/voice/native/bluebox_mac_duplex.py` (handled automatically by `setup-voice-env.sh` and verified by `bluebox setup` / `bluebox doctor`).
 3. Switch posture to `Supervised`, allowlist a destination number, and prepare, rehearse, or place a live call:
    ```sh
@@ -275,6 +275,39 @@ For real outbound calls on macOS via iPhone Continuity (zero telephony carrier f
    - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`, OR your agent's built-in Computer Use / [`trycua/cua`](https://github.com/trycua/cua) / [`steipete/Peekaboo`](https://github.com/steipete/Peekaboo) / [`amontlabs/lcu`](https://github.com/amontlabs/lcu).
    - Strictly **after** the human approved the call under Bluebox's Safety Airgap — never use UI automation to bypass Bluebox's Human Airgap, pairing consent, allowlist, or Kill Switch.
 5. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
+
+---
+
+## Human-Airgap Guarantee
+
+Bluebox enforces a strict, formally verified boundary between what an AI agent or connected CRM can request and what only the human operator can authorize locally:
+
+- **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is mathematically blocked (`call_rehearse` dry-runs and local TTS/STT remain available with zero dialing and zero CoreAudio lease).
+- **Explicit Local Human Confirmation (`Supervised`):** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`), and draft calls (`call_prepare`), but cannot dial until the destination is on the E.164 allowlist and the human confirms in the local Airgap Console (`http://127.0.0.1:4290/console`, guarded by `Host`/`Origin`/`Sec-Fetch-Site` + `X-Bluebox-Console: 1`) or local CLI (`bluebox call live --confirm`).
+- **Kill Switch & Exclusive Audio Lease:** Engaging the Kill Switch blocks all live dialing immediately and terminates active calls. At most one `MacContinuity` call may hold `audioLeaseOwner`, and the user's real microphone is never restored prematurely (`needsHangup` guard).
+- **Explicit Consent for Voice Cloning & Recordings:** `voice_clone` requires `speakerConsent: true`; call recording persistence requires both `recordRequested: true` and `ConsentGranted` (denying or killing a call discards unconsented audio immediately).
+- **Zero Self-Approval & Zero Secret Declassification:** Pairing and OAuth 2.1 PKCE consent require `humanConfirmed: true` via `/oauth/authorize` or `bluebox pair approve`, store only SHA-256 token hashes (`0o600`), and keep sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
+
+---
+
+## Connecting Bluebox (`:4290` / `:4291` / MCP) to Homou CRM & AutoGTM Skills
+
+Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs and agent skill packs can add local voice and consent-gated calling without bypassing the Human Airgap:
+
+| Surface | Default Endpoint / Command | Role |
+| --- | --- | --- |
+| **Unified Daemon** | `http://127.0.0.1:4290` (`bluebox serve --spawn-voice`) | Health (`/health`), Cartesia/OpenAI voice API (`/tts/bytes`, `/stt/transcribe`, `/v1/audio/*`, WS `/tts/websocket`, `/stt/websocket`), Live Console API (`/api/console/{snapshot,action,setup,setup/open}`), Chat-Relay (`/api/relay/{caller,next,reply}`), Telephony Media Streams (`/api/telephony/{twiml,texml,stream}`), OAuth 2.1 PKCE HTTP MCP (`/mcp`), and `/SKILL.md`. |
+| **Warm Voice Worker** | `http://127.0.0.1:4291` (loopback-only, supervised by `:4290`) | Dedicated Python FastAPI worker keeping `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, and `Parakeet-v3` warm in memory. External clients should talk to `:4290` rather than `:4291` directly. |
+| **Local `stdio` MCP** | `node packages/cli/src/main.ts mcp --stdio --data-dir ~/.bluebox` | 14 Ajv-validated tools (`additionalProperties: false`) for local MCP runtimes (or `pnpm --silent bluebox mcp --stdio`). |
+
+### Homou CRM Integration
+- Point Homou's local Bluebox calling provider at `BLUEBOX_BASE_URL=http://127.0.0.1:4290` (verified via `GET /health`).
+- **Call lifecycle & airgap:** Homou prepares calls and checks call/policy state (`call_prepare`, `call_status`, `policy_status`, `allowlist_list` via MCP or `/api/console/snapshot` + `POST /api/console/action` with `X-Bluebox-Console: 1` for local operator-initiated actions). Bluebox remains the source of truth for posture, allowlist, Kill Switch, CoreAudio lease, and human approval.
+- **Zero-cloud-cost transcripts & voice:** Homou can sync completed Bluebox call turns and consented recordings into its call log, and optionally point local transcription at `POST /stt/transcribe` (or OpenAI-compatible `POST /v1/audio/transcriptions`) and voice synthesis at `POST /tts/bytes` (or `POST /v1/audio/speech`).
+
+### AutoGTM & Agent Skills Integration
+- Serve Bluebox locally (`pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice`) and install the Bluebox skill across agent skill roots with `pnpm --silent bluebox setup --install-skill`, or hand any agent `Read http://127.0.0.1:4290/SKILL.md and follow it.`
+- Register Bluebox's `stdio` MCP server (or pair over OAuth 2.1 PKCE `POST /mcp`) alongside AutoGTM / Homou MCP so agents can look up contacts read-only (`contacts_search`), run zero-dial rehearsals (`call_rehearse`), draft consent-gated calls (`call_prepare`), and drive live human-approved turns via `call_relay_poll` / `call_relay_reply` — with zero autonomous cold dialing.
 
 ---
 
@@ -358,6 +391,22 @@ pnpm check
 pnpm bench:voice
 ```
 
-## License
+## License, External Dependencies & Model Attribution
 
-100% MIT — see [LICENSE](LICENSE).
+Bluebox source code is **100% MIT** — see [LICENSE](LICENSE).
+
+### Optional External System Tools (Not Bundled)
+- **[BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (GPL-3.0):** Optional macOS virtual CoreAudio loopback driver used only for `MacContinuity` calling. BlackHole is **never vendored or redistributed** by Bluebox; users who want Mac Phone Continuity install it separately (for example via `brew install blackhole-2ch`).
+
+### External Local Model Weights (Downloaded On Demand / User-Cached)
+Bluebox does not bundle model weights in this repository. Running `packages/voice/native/setup-voice-env.sh` or starting local speech/LLM engines downloads or reads cached third-party models under their respective upstream licenses:
+
+| Engine / Role | Upstream Model / Repo | License |
+| --- | --- | --- |
+| `paradee-8m` (default streaming TTS) | [`sahilmahendrakar/paradee`](https://github.com/sahilmahendrakar/paradee) | Apache-2.0 |
+| `kokoro-82m` (high-fidelity local TTS) | [`hexgrad/Kokoro-82M`](https://huggingface.co/hexgrad/Kokoro-82M) (`kokoro-onnx`) | Apache-2.0 |
+| `pocket-tts` (optional zero-shot voice cloning) | [`mlx-community/pocket-tts`](https://huggingface.co/mlx-community/pocket-tts) (from [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts)) | CC-BY-4.0 (attribution required) |
+| `phonon-2` (Apple Silicon MLX STT) | [`FermionResearch/Phonon-2`](https://huggingface.co/FermionResearch/Phonon-2) (`fermion-research`) | CC-BY-4.0 (attribution required) |
+| `faster-whisper` (CPU int8 STT) | [`Systran/faster-whisper-tiny.en`](https://huggingface.co/Systran/faster-whisper-tiny.en) | MIT |
+| `parakeet-v3` (Apple Neural Engine CoreML STT) | [`FluidInference/parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) (NVIDIA Parakeet TDT 0.6B v3) | CC-BY-4.0 (attribution required) |
+| Local standalone LLM brain default (`bluebox brain start`) | [`mlx-community/Llama-3.2-3B-Instruct-4bit`](https://huggingface.co/mlx-community/Llama-3.2-3B-Instruct-4bit) (overridable via `--model`) | Llama 3.2 Community License |

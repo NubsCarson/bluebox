@@ -1,6 +1,6 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
 import { assert, describe, it } from "@effect/vitest"
-import { CARTESIA_API_KEY_SECRET_ID, containsSecretText, sha256Hex } from "@bluebox/core"
+import { CARTESIA_API_KEY_SECRET_ID, Pairing, Policy, containsSecretText, sha256Hex } from "@bluebox/core"
 import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16 } from "@bluebox/voice"
 import {
   CallBrainError,
@@ -294,7 +294,7 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
                 sessionId: "pair-1",
                 humanConfirmed: true,
               })
-              try store1.pairingMachine.send({
+              const collectEvent = Pairing.parseEvent({
                 type: "collectPairing",
                 sessionId: "pair-1",
                 tokenId: "tok-1",
@@ -302,6 +302,9 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
                 secretToken: rawPairToken,
                 tokenExpiresAt: 200,
               })
+              if (collectEvent !== undefined && collectEvent.type === "collectPairing") {
+                try store1.pairingMachine.send(collectEvent)
+              }
 
               const decrypted = try store1.readSecret(CARTESIA_API_KEY_SECRET_ID)
               const rawCipher = try Effect.try(() =>
@@ -374,8 +377,9 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
                 assert.strictEqual(serializedSnapshot.includes(rawApiKey), false)
                 assert.strictEqual(serializedSnapshot.includes(rawPairToken), false)
                 assert.strictEqual(containsSecretText(serializedSnapshot), false)
-                assert.deepStrictEqual(snapshot.policy.keyring.keys, [])
-                assert.deepStrictEqual(snapshot.pairing.vault.tokens, [])
+                assert.ok(collectEvent !== undefined && collectEvent.type === "collectPairing")
+                assert.deepStrictEqual(snapshot.policy.keyring, Policy.emptyKeyring)
+                assert.deepStrictEqual(snapshot.pairing.vault, Pairing.initial.vault)
                 assert.strictEqual(snapshot.secrets.length, 1)
                 assert.strictEqual(snapshot.secrets[0]?.secretId, CARTESIA_API_KEY_SECRET_ID)
               })

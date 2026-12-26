@@ -49,7 +49,7 @@ export interface ConsoleMetadata {
   readonly integrations: {
     readonly elizaPlugin: "ready" | "detected" | "available"
     readonly mcpTransport: "stdio+http" | "stdio"
-    readonly nubstackCompanion: "connected" | "available"
+    readonly agentSkill: "connected" | "available"
   }
   readonly lastNotice: string
   readonly counter: number
@@ -191,7 +191,7 @@ function emptyMetadata(): ConsoleMetadata {
     integrations: {
       elizaPlugin: "ready",
       mcpTransport: "stdio+http",
-      nubstackCompanion: "available",
+      agentSkill: "available",
     },
     lastNotice: "",
     counter: 0,
