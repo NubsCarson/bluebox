@@ -474,7 +474,7 @@ describe("A link to a Bluebox at home", () => {
         case "connect": {
           const allowed = permissions.filter(() => pick([true, false]));
           computer = new FakeComputer(linked.socket, linked.key);
-          await computer.hello(allowed);
+          expect(await computer.hello(allowed), String(turn)).toBe(101);
           follow({ type: "connect" });
           for (const each of permissions) follow({ type: allowed.includes(each) ? "allow" : "disallow", permission: each });
           break;

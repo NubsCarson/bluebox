@@ -10,6 +10,7 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   Voice,
   formatPhoneDisplay,
+  isLocalRequest,
   isRecord,
   isSameOriginRequest,
   normalizePhoneNumber,
@@ -133,6 +134,14 @@ export function loadConsoleKey(dataDir: string): string {
 
 // spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
 function refuseConsoleRequest(request: RawHttpRequest, consoleKey: string): HttpResponseSpec | undefined {
+  if (!isLocalRequest(request.headers)) {
+    return consoleJson(403, {
+      ok: false,
+      error: "forbidden_host",
+      message: "The Control Panel only answers on the computer Bluebox runs on.",
+    });
+  }
+
   const fetchSite = request.headers["sec-fetch-site"]?.trim().toLowerCase();
   if ((fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") || !isSameOriginRequest(request.headers)) {
     return consoleJson(403, {
