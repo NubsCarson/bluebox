@@ -9,10 +9,12 @@ import {
   pathExists,
   probeCommandOnPath,
   readEnv,
-  resolveDefaultDataDir,
+  readTextIfExists,
+  resolveDataDir,
   resolveHomePath,
   resolveNativeFile,
   spawnDaemonProcess,
+  writePrivateFile,
 } from "./platform.ts"
 import {
   DEFAULT_VOICE_DAEMON_HOST,
@@ -24,9 +26,26 @@ import {
   VoiceError,
 } from "./types.vibe"
 
+const WATCH_EVERY = "1 second"
+const FIRST_RESTART_PAUSE_MS = 1000
+const MAX_RESTARTS_IN_A_ROW = 5
+const STEADY_AFTER_MS = 60000
+
+function workerProblemPath(dataDir: string): string {
+  return joinPath(dataDir, "voice-worker-problem.txt")
+}
+
+function readWorkerProblem(dataDir: string): string | undefined {
+  try {
+    return readTextIfExists(workerProblemPath(dataDir)) || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironmentReport {
   const plat = currentPlatform()
-  const dataDir = resolveDefaultDataDir(dataDirOverride)
+  const dataDir = resolveDataDir(dataDirOverride)
   const localVenvPython = joinPath(dataDir, "venv", "bin", "python")
   const homeVenvPython = resolveHomePath(".bluebox", "venv", "bin", "python")
   const venvPython = isExecutableFile(localVenvPython)
@@ -101,13 +120,14 @@ export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironm
     fasterWhisperCached,
     cloneModelCached,
     fluidAudioBin,
+    workerProblem: readWorkerProblem(dataDir),
   }
 }
 
 export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig = {}): VoiceDaemonSupervisor {
   const host = config.host ?? DEFAULT_VOICE_DAEMON_HOST
   const port = config.port ?? DEFAULT_VOICE_DAEMON_PORT
-  const dataDir = resolveDefaultDataDir(config.dataDir)
+  const dataDir = resolveDataDir(config.dataDir)
   const baseUrl = `http://${host}:${port}`
   const startupTimeoutMs = config.startupTimeoutMs ?? 30000
   const client = createVoiceClient({
@@ -225,6 +245,7 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
           }
           const probe = client.health() catch () => undefined
           if (probe !== undefined && (probe.status === "warming" || probe.status === "ready")) {
+            try noteProblem("")
             return { pid: spawned.pid, baseUrl, health: probe }
           }
           try sleep("150 millis")
@@ -245,6 +266,51 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
     )
   }
 
+  effect function noteProblem(problem: string): void!! {
+    Effect.try(() => writePrivateFile(workerProblemPath(dataDir), problem)) catch () => undefined
+  }
+
+  effect function keepRunning(onEvent: (line: string) => void): void!! {
+    let restarts = 0
+    let startedAt = nowMs()
+    while (true) {
+      try sleep(WATCH_EVERY)
+      const watched = proc
+      if (watched === undefined || watched.isAlive()) {
+        if (nowMs() - startedAt > STEADY_AFTER_MS) restarts = 0
+        continue
+      }
+      const lastWords = scrubSecrets(watched.recentLogs().slice(-6).join(" | ")).text
+      try noteProblem(lastWords)
+      try setDaemonStatus("DaemonDegraded")
+      if (restarts === MAX_RESTARTS_IN_A_ROW) {
+        onEvent(`[bluebox] The voice worker keeps stopping, so it stays off: ${lastWords || "no output"}. See "bluebox doctor", then start the server again.`)
+        return
+      }
+      const pauseMs = FIRST_RESTART_PAUSE_MS * 2 ** restarts
+      restarts += 1
+      onEvent(`[bluebox] The voice worker stopped: ${lastWords || "no output"}. Restart ${restarts} of ${MAX_RESTARTS_IN_A_ROW} in ${pauseMs / 1000}s.`)
+      try sleep(Duration.millis(pauseMs))
+      const again = start() catch (err) => {
+        onEvent(`[bluebox] ${err.reason}`)
+        return undefined
+      }
+      proc ??= watched
+      startedAt = nowMs()
+      if (again !== undefined) {
+        onEvent("[bluebox] The voice worker is running again.")
+      }
+    }
+  }
+
+  effect function setDaemonStatus(nextStatus: Voice.DaemonStatus): void!! {
+    if (config.machine === undefined) return
+    const current = try config.machine.get()
+    if (Voice.canSetDaemonStatus(current, nextStatus)) {
+      config.machine.send({ type: "setDaemonStatus", nextStatus }) catch () => current
+    }
+  }
+
   effect function stop(): void!VoiceError {
     const active = proc
     if (active === undefined) {
@@ -252,17 +318,13 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
     }
     proc = undefined
     try terminateProcess(active, 3000)
-    if (config.machine !== undefined) {
-      const current = try config.machine.get()
-      if (Voice.canSetDaemonStatus(current, "DaemonCold")) {
-        config.machine.send({ type: "setDaemonStatus", nextStatus: "DaemonCold" }) catch () => current
-      }
-    }
+    try setDaemonStatus("DaemonCold")
   }
 
   return {
     baseUrl,
     start,
+    keepRunning,
     stop,
     status: () => ({
       running: proc?.isAlive() === true,

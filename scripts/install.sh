@@ -109,6 +109,7 @@ main() {
   app=$HOME_DIR/app-$(date +%Y%m%d%H%M%S)
   mkdir "$app"
   tar -xzf "$work/bluebox.tar.gz" -C "$app" --strip-components 1
+  if [ -f "$HOME_DIR/current/.env" ]; then cp -p "$HOME_DIR/current/.env" "$app/.env"; fi
   npm install --silent --no-fund --no-audit --prefix "$HOME_DIR/tools" "pnpm@$PNPM_VERSION"
 
   say "Building it. This takes a few minutes."
@@ -136,7 +137,8 @@ END
   say ""
   say "Bluebox is installed. Start it with:"
   say "  $BIN_DIR/bluebox $start"
-  say "Then open http://127.0.0.1:4290/console"
+  say "Then open the Control Panel with:"
+  say "  $BIN_DIR/bluebox console"
   case ":$given_path:" in
     *":$BIN_DIR:"*) ;;
     *) say "To write only bluebox, add this line to your ~/.zshrc or ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

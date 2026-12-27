@@ -1,0 +1,176 @@
+// spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
+import type { Call } from "@bluebox/core"
+import type { StorageError } from "./errors.vibe"
+import type { BlueboxStoreHandle, CallRecord } from "./store.vibe"
+
+export interface StopAsk {
+  readonly state: "no-owner" | "ended" | "still-running"
+  readonly detail: string
+}
+export type MacLine = "gone" | "still-there" | "cannot-see"
+export type PhoneUi = (args: readonly string[]) => Promise<Readonly<Record<string, unknown>> | undefined>
+
+export interface CallStopSignal {
+  readonly reason: string
+  readonly hungUpByHand: boolean
+}
+
+export interface MacLineWatch {
+  readonly mustSeeEnd?: boolean
+  readonly justDialed?: boolean
+}
+
+export const STILL_ON_THE_LINE = "STILL ON THE LINE"
+export const MAY_STILL_BE_ON_THE_LINE = "MAY STILL BE ON THE LINE"
+export const MAC_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: Bluebox stopped talking but could not hang up. End the call in the Phone window or on the iPhone now. Your microphone stays disconnected until the line is closed.`
+export const CARRIER_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off, but the phone company has not confirmed the hang-up. Check the other phone or your carrier's page.`
+
+const STOP_POLL_MS = 150
+const OWNER_WAIT_MS = 5000
+const OWNER_POLL_MS = 100
+const MAC_LINE_PAUSE_MS = 150
+const MAC_LINE_LOOKS = 8
+const CLEAR_LOOKS_WITHOUT_PRESS = 3
+const JUST_DIALED_CLEAR_MS = 2200
+const JUST_DIALED_MS = 10_000
+const END_LABEL = /(^|\s)(end|hang up|leave|decline)(\s|$)/i
+
+export function sessionFromRecord(record: CallRecord): Call.CallSession {
+  return {
+    callId: record.callId,
+    idempotencyKey: record.idempotencyKey,
+    destination: record.destination,
+    voiceId: record.voiceId,
+    mode: record.mode,
+    status: record.status,
+    recordRequested: record.recordRequested,
+    recordingConsent: record.recordingConsent,
+    recordingSaved: record.recordingSaved,
+    audioRouteLeased: record.audioRouteLeased,
+    needsHangup: record.needsHangup,
+    turnCount: record.turnCount,
+  }
+}
+
+export function ownerWaitEndsAt(): number {
+  return Date.now() + OWNER_WAIT_MS
+}
+
+export function describeStrandedCall(record: CallRecord): string {
+  const why = record.outcome.startsWith(STILL_ON_THE_LINE)
+    ? "the hang-up was never confirmed"
+    : "the program that ran this call is gone, so Bluebox cannot hang up"
+  return `${MAY_STILL_BE_ON_THE_LINE}: ${why}. Check the call with ${record.destination} on the phone or your carrier's page. Once it is over, clear it with: bluebox call hangup ${record.callId} --confirm`
+}
+
+export function wasJustDialed(dialedAt: number): boolean {
+  return Date.now() - dialedAt < JUST_DIALED_MS
+}
+
+export effect function askOwnerToStop(
+  store: BlueboxStoreHandle,
+  callId: string,
+  hungUpByHand: boolean,
+  waitUntil = ownerWaitEndsAt(),
+): StopAsk!StorageError {
+  const ownerAlive = try store.requestCallStop(callId, hungUpByHand)
+  const before = try store.getCallRecord(callId)
+  if (!ownerAlive && before?.endedAt === undefined) {
+    return { state: "no-owner", detail: "" }
+  }
+  for (let waiting = true; waiting; waiting = Date.now() < waitUntil) {
+    const record = try store.getCallRecord(callId)
+    const detail = record?.outcome ?? ""
+    if (detail.startsWith(STILL_ON_THE_LINE)) {
+      return { state: "still-running", detail }
+    }
+    if (record === undefined || record.endedAt !== undefined) {
+      return { state: "ended", detail }
+    }
+    try sleep(Duration.millis(OWNER_POLL_MS))
+  }
+  const running = try store.getCallRecord(callId)
+  return {
+    state: "still-running",
+    detail: running?.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
+  }
+}
+
+export effect function untilCallStop(
+  store: BlueboxStoreHandle,
+  callId: () => string,
+): CallStopSignal!StorageError {
+  const stopsAtStart = store.lastStop()
+  while (true) {
+    const record = try store.getCallRecord(callId())
+    if (record?.outcome === "hung-up-by-hand") {
+      return { reason: "hung up by hand", hungUpByHand: true }
+    }
+    if (store.lastStop() !== stopsAtStart || (try store.policyMachine.get()).killSwitch) {
+      return { reason: "stop all", hungUpByHand: false }
+    }
+    if (record?.outcome === "stop-requested") {
+      return { reason: "stop button", hungUpByHand: false }
+    }
+    try sleep(Duration.millis(STOP_POLL_MS))
+  }
+}
+
+function showsEndButton(seen: Readonly<Record<string, unknown>>): boolean {
+  const buttons = Array.isArray(seen.buttons) ? (seen.buttons as readonly Readonly<Record<string, unknown>>[]) : []
+  return buttons.some((button) =>
+    [button.title, button.description, button.help, button.identifier].some(
+      (label) => typeof label === "string" && END_LABEL.test(label),
+    ),
+  )
+}
+
+export effect function canHangUpMacLine(phoneUi: PhoneUi | undefined): boolean {
+  if (phoneUi === undefined) {
+    return false
+  }
+  const seen = tryPromise(() => phoneUi(["doctor"])) catch () => undefined
+  return seen?.trusted === true
+}
+
+export effect function seesEndButton(phoneUi: PhoneUi): boolean {
+  const seen = tryPromise(() => phoneUi(["status"])) catch () => undefined
+  return seen !== undefined && showsEndButton(seen)
+}
+
+export effect function hangUpMacLine(phoneUi: PhoneUi | undefined, watch?: MacLineWatch): MacLine {
+  if (phoneUi === undefined) {
+    return "cannot-see"
+  }
+  const quietAt = Date.now() + (watch?.justDialed === true ? JUST_DIALED_CLEAR_MS : 0)
+  let press = true
+  let pressed = false
+  let seenEnd = false
+  let clearLooks = 0
+  let enoughLooks = false
+  for (let look = 0; !enoughLooks; look += 1) {
+    enoughLooks = look >= MAC_LINE_LOOKS && Date.now() >= quietAt
+    const seen = tryPromise(() => phoneUi(press ? ["press", "--action", "end"] : ["status"])) catch () => undefined
+    if (seen === undefined || seen.trusted === false) {
+      return "cannot-see"
+    }
+    if (press && seen.ok === true) {
+      seenEnd = true
+      pressed = true
+      press = false
+    } else if (press ? seen.error !== "button_not_found" : showsEndButton(seen)) {
+      seenEnd = true
+      clearLooks = 0
+      press = true
+    } else {
+      clearLooks += 1
+      press = false
+      const noLine = seenEnd || (watch?.mustSeeEnd !== true && Date.now() >= quietAt)
+      if (pressed || (noLine && clearLooks >= CLEAR_LOOKS_WITHOUT_PRESS)) {
+        return "gone"
+      }
+    }
+    try sleep(Duration.millis(MAC_LINE_PAUSE_MS))
+  }
+  return seenEnd ? "still-there" : "cannot-see"
+}

@@ -1,3 +1,4 @@
+import type { ApprovalDesk, StopLog } from "@bluebox/phone";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 export type FlagKind = "boolean" | "string";
@@ -19,11 +20,14 @@ export interface CliIo {
   readonly writeErr: (text: string) => void;
 }
 
+export type MakeApprovalDesk = (stops: StopLog) => ApprovalDesk;
+
 export interface CliContext {
   readonly rootDir: string;
   readonly cwd: string;
   readonly json: boolean;
   readonly io: CliIo;
+  readonly makeApprovalDesk?: MakeApprovalDesk;
 }
 
 export type CommandResult =
@@ -49,31 +53,38 @@ export interface RegisteredCommand {
   readonly execute: (argv: readonly string[], ctx: CliContext) => Promise<CommandResult>;
 }
 
+export function parseNumericFlag(
+  raw: string | undefined,
+  defaultValue: number,
+  options: { readonly flagName: string; readonly min: number; readonly max: number; readonly integer?: boolean },
+): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
+  if (raw === undefined) {
+    return { ok: true, value: defaultValue };
+  }
+  const trimmed = raw.trim();
+  const pattern = options.integer === true ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
+  const expectedKind = options.integer === true ? "an integer" : "a number";
+  const parsed = pattern.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!(parsed >= options.min && parsed <= options.max)) {
+    return {
+      ok: false,
+      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
 export function parsePortFlag(
   raw: string | undefined,
   defaultPort: number,
   options?: { readonly allowZero?: boolean; readonly flagName?: string },
-): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) {
-    return { ok: true, value: defaultPort };
-  }
-  const minPort = options?.allowZero === true ? 0 : 1;
-  const label = options?.flagName ?? "--port";
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
-    };
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isInteger(parsed) || parsed < minPort || parsed > 65535) {
-    return {
-      ok: false,
-      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
-    };
-  }
-  return { ok: true, value: parsed };
+): ReturnType<typeof parseNumericFlag> {
+  return parseNumericFlag(raw, defaultPort, {
+    flagName: options?.flagName ?? "--port",
+    min: options?.allowZero === true ? 0 : 1,
+    max: 65535,
+    integer: true,
+  });
 }
 
 export interface RunCliOptions {
@@ -122,49 +133,6 @@ function extractFlags<F extends FlagSpecs>(
   return parsed as FlagValues<F>;
 }
 
-function formatCaughtError(error: unknown): string {
-  if (error instanceof Error) {
-    const tagged = error as Error & {
-      readonly _tag?: unknown;
-      readonly detail?: unknown;
-      readonly reason?: unknown;
-      readonly code?: unknown;
-      readonly port?: unknown;
-    };
-    if (tagged._tag === "UnknownError" && error.cause instanceof Error) {
-      return formatCaughtError(error.cause);
-    }
-    if (tagged.code === "EADDRINUSE") {
-      return `Port ${String(tagged.port)} is already in use. Is Bluebox already running?`;
-    }
-    if (error.message.trim().length > 0) {
-      return error.message;
-    }
-    if (typeof tagged.reason === "string" && tagged.reason.trim().length > 0) {
-      return tagged.reason;
-    }
-    const tag = typeof tagged._tag === "string" && tagged._tag.length > 0 ? tagged._tag : error.name;
-    if (typeof tagged.detail === "string" && tagged.detail.trim().length > 0) {
-      return `${tag}: ${tagged.detail}`;
-    }
-    if (error.cause instanceof Error && error.cause.message.trim().length > 0) {
-      return `${tag}: ${error.cause.message}`;
-    }
-    return tag || "Unknown error";
-  }
-  if (typeof error === "object" && error !== null) {
-    const obj = error as { readonly _tag?: unknown; readonly message?: unknown; readonly detail?: unknown };
-    if (typeof obj.message === "string" && obj.message.trim().length > 0) {
-      return obj.message;
-    }
-    if (typeof obj.detail === "string" && obj.detail.trim().length > 0) {
-      const tag = typeof obj._tag === "string" ? `${obj._tag}: ` : "";
-      return `${tag}${obj.detail}`;
-    }
-  }
-  return String(error);
-}
-
 export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
   spec: CommandSpec<F>,
 ): RegisteredCommand {
@@ -180,18 +148,15 @@ export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
     ...(spec.usage !== undefined ? { usage: spec.usage } : {}),
     flags,
     execute: async (argv, ctx) => {
-      let parsed: ReturnType<typeof parseArgs>;
+      let exitCode = 2;
       try {
-        parsed = parseArgs({
+        const parsed = parseArgs({
           args: [...argv],
           options: parseConfig,
           allowPositionals: true,
           strict: true,
         });
-      } catch (error: unknown) {
-        return { ok: false, message: formatCaughtError(error), exitCode: 2 };
-      }
-      try {
+        exitCode = 1;
         return await spec.run(
           {
             flags: extractFlags(flags, parsed.values),
@@ -200,7 +165,8 @@ export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
           ctx,
         );
       } catch (error: unknown) {
-        return { ok: false, message: formatCaughtError(error), exitCode: 1 };
+        const { toErrorMessage } = await import("@bluebox/core");
+        return { ok: false, message: toErrorMessage(error), exitCode };
       }
     },
   };
@@ -346,7 +312,11 @@ function detectCommandGlobalFlags(
   };
 }
 
-export async function runCli(options: RunCliOptions): Promise<number> {
+export function runCli(options: RunCliOptions): Promise<number> {
+  return runCliWithDesk(options);
+}
+
+export async function runCliWithDesk(options: RunCliOptions, makeApprovalDesk?: MakeApprovalDesk): Promise<number> {
   const byName = indexCommands(options.commands);
   const leading = extractLeadingGlobalFlags(options.argv);
   const [first, ...tail] = leading.rest;
@@ -397,6 +367,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     cwd: options.cwd,
     json,
     io: options.io,
+    ...(makeApprovalDesk ? { makeApprovalDesk } : {}),
   };
   const result = await command.execute(tail, ctx);
   if (!result.ok) {

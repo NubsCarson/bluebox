@@ -8,7 +8,7 @@ Bluebox manages outbound and rehearsal voice calls across `Rehearsal`, `MacConti
 
 ### Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease
 
-Preparing a call requires a fresh non-empty `callId` and `idempotencyKey`, initializes `recordingConsent` to `ConsentPending` when `recordRequested` is true or `ConsentNone` otherwise, and holds no audio route lease. Arming a `MacContinuity` call acquires `audioLeaseOwner` only when `audioLeaseOwner == ""`; `Rehearsal` and `Carrier` calls never acquire the CoreAudio lease. Starting a live `MacContinuity` call sets `needsHangup == true` so the lease cannot be released until hangup is confirmed.
+Preparing a call requires a fresh non-empty `callId` and `idempotencyKey`, initializes `recordingConsent` to `ConsentPending` when `recordRequested` is true or `ConsentNone` otherwise, and holds no audio route lease. Arming a `MacContinuity` call acquires `audioLeaseOwner` only when `audioLeaseOwner == ""`; `Rehearsal` and `Carrier` calls never acquire the CoreAudio lease. Starting a live `MacContinuity` call sets `needsHangup == true` so the lease cannot be released until hangup is confirmed. A call is running, and counts as active, only while it is `CallArming`, `CallArmed` or `CallLive`; a prepared call is a plan and never counts as active.
 
 ```quint
 type CallMode = Rehearsal | MacContinuity | Carrier
@@ -70,6 +70,9 @@ pure def findCall(calls: List[CallSession], callId: str): CallSession =
 
 pure def isTerminalCall(status: CallStatus): bool =
   status == CallCompleted or status == CallEnded or status == CallFailed or status == CallKilled
+
+pure def isRunningCall(status: CallStatus): bool =
+  status == CallArming or status == CallArmed or status == CallLive
 
 pure def modeUsesAudioLease(mode: CallMode): bool =
   mode == MacContinuity
@@ -202,11 +205,11 @@ pure def lawOnlyMacContinuityUsesAudioLease(mode: CallMode): bool =
 
 ## Story: Gate recording persistence on consent and terminate or kill calls safely
 
-> As a Bluebox operator, I want live turns counted monotonically, recordings persisted only after explicit recording consent is granted, and emergency stop (`killCall`) or normal termination to release audio leases safely after hangup confirmation while keeping terminal calls frozen forever.
+> As a Bluebox operator, I want live turns counted monotonically, recordings persisted only after explicit recording consent is granted, and emergency stop (`killCall`) or normal termination to end every running phone call within one second, stop the voice, really hang up, and only then release audio leases, while keeping terminal calls frozen forever.
 
 ### Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease
 
-Turns append only to `CallLive` calls and increment `turnCount` strictly. Recording consent can be granted during a live call when pending, or denied/revoked on any non-terminal call (immediately clearing `recordingSaved`). `persistRecording` is enabled only when `recordRequested` is true and `recordingConsent == ConsentGranted`. Terminating a call (`completeCall`, `endCall`, `failCall`, `killCall`) requires `hangupConfirmed == true` whenever `needsHangup == true`, releases `audioLeaseOwner`, clears `audioRouteLeased` and `needsHangup`, and for `killCall` clears any unconsented recording and forces `CallKilled`. Terminal calls never change status, turn count, or lease ownership.
+Turns append only to `CallLive` calls and increment `turnCount` strictly. Recording consent can be granted during a live call when pending, or denied/revoked on any non-terminal call (immediately clearing `recordingSaved`). `persistRecording` is enabled only when `recordRequested` is true and `recordingConsent == ConsentGranted`. Terminating a call (`completeCall`, `endCall`, `failCall`, `killCall`) requires `hangupConfirmed == true` whenever `needsHangup == true`, releases `audioLeaseOwner`, clears `audioRouteLeased` and `needsHangup`, and for `killCall` clears any unconsented recording and forces `CallKilled`. `hangupConfirmed` is true only once the phone line is seen to be closed. Bluebox always tries to hang up first; that a person closed the line by hand counts only when the person says so on this computer and Bluebox cannot see the line itself, and never when an agent claims it. Until then the call stays live, the microphone and sound stay away from it, and Bluebox says so and tries again. A call whose hang-up was never confirmed, or whose program is gone, stays on the list of calls that may still be on the line, and stop-all names it and reports no success, until a person clears it. Terminal calls never change status, turn count, or lease ownership.
 
 ```quint
 pure def canAppendTurn(s: CallState, callId: str, speaker: TurnSpeaker): bool =

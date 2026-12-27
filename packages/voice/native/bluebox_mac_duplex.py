@@ -10,8 +10,8 @@ virtual-cable routing (e.g. BlackHole 2ch + Apple Continuity / FaceTime):
   - `duplex`: Full live bidirectional bridge that captures caller audio via
     `bluebox-audio-tap` (or a CoreAudio `--input-device` for loopback tests),
     runs 30 ms RMS VAD with automatic RX drain while speaking, transcribes
-    utterances via Bluebox STT (`phonon-2`), forwards turns to Chat Relay or
-    JSONL stdout/stdin, and synthesizes replies onto the virtual mic.
+    utterances via Bluebox STT (`phonon-2`), writes them as JSON lines to
+    stdout, and synthesizes the replies it reads from stdin onto the virtual mic.
   - `devices`: List available CoreAudio devices as JSON.
 """
 
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-import io
 import json
 import math
 import os
@@ -32,21 +31,19 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import wave
 from typing import Any
 
 import numpy as np
 
-try:
-    import sounddevice as sd
-except ImportError as exc:  # pragma: no cover - runtime guard
-    sd = None  # type: ignore[assignment]
-    _SD_IMPORT_ERROR: Exception | None = exc
-else:
-    _SD_IMPORT_ERROR = None
+from bluebox_client import (
+    decode_wav,
+    emit_json,
+    isolate_json_output,
+    require_sounddevice,
+    resolve_device,
+    synthesize,
+    transcribe,
+)
 
 DEFAULT_BLUEBOX_URL = os.environ.get("BLUEBOX_URL", "http://127.0.0.1:4290")
 DEFAULT_OUTPUT_DEVICE = "BlackHole 2ch"
@@ -55,11 +52,7 @@ DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_TAIL_MS = 150.0
 DEFAULT_VOICE_ID = "af_heart"
 DEFAULT_STT_MODEL = "phonon-2"
-CARTESIA_VERSION = "2026-08-14"
-MAX_HTTP_RESPONSE_BYTES = 20 * 1024 * 1024
-MAX_HISTORY_ENTRIES = 40
 MAX_TAP_ERR_LINES = 50
-MAX_CONCURRENT_RELAY_THREADS = 4
 
 DTMF_FREQS: dict[str, tuple[float, float]] = {
     "1": (697.0, 1209.0),
@@ -75,82 +68,6 @@ DTMF_FREQS: dict[str, tuple[float, float]] = {
     "0": (941.0, 1336.0),
     "#": (941.0, 1477.0),
 }
-
-_STDOUT_LOCK = threading.Lock()
-_JSONL_STREAM: Any = None
-
-
-def _isolate_jsonl_stdout() -> None:
-    """Duplicate fd 1 for JSONL events and route stray C-library stdout (e.g. PortAudio) to stderr."""
-    global _JSONL_STREAM
-    if _JSONL_STREAM is not None:
-        return
-    try:
-        dup_fd = os.dup(1)
-        os.dup2(2, 1)
-        _JSONL_STREAM = os.fdopen(dup_fd, "w", encoding="utf-8", buffering=1)
-    except OSError:
-        _JSONL_STREAM = sys.stdout
-
-
-def emit_event(payload: dict[str, Any]) -> None:
-    line = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-    target = _JSONL_STREAM if _JSONL_STREAM is not None else sys.stdout
-    with _STDOUT_LOCK:
-        target.write(line + "\n")
-        target.flush()
-
-
-def require_sounddevice() -> Any:
-    if sd is None:
-        raise RuntimeError(
-            f"sounddevice is required for CoreAudio playback/capture ({_SD_IMPORT_ERROR}). "
-            "Run with Bluebox's Python venv (~/.bluebox/venv/bin/python)."
-        )
-    return sd
-
-
-def resolve_device(query: str, *, need_input: bool = False, need_output: bool = False) -> tuple[int, dict[str, Any]]:
-    audio = require_sounddevice()
-    devices = list(audio.query_devices())
-    target = query.strip()
-
-    def matches_direction(dev: dict[str, Any]) -> bool:
-        if need_input and int(dev.get("max_input_channels", 0)) <= 0:
-            return False
-        if need_output and int(dev.get("max_output_channels", 0)) <= 0:
-            return False
-        return True
-
-    if target.isdigit():
-        idx = int(target)
-        if 0 <= idx < len(devices) and matches_direction(devices[idx]):
-            return idx, devices[idx]
-
-    # Exact case-sensitive match
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and str(dev.get("name", "")) == target:
-            return idx, dev
-
-    # Exact case-insensitive match
-    low = target.lower()
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and str(dev.get("name", "")).lower() == low:
-            return idx, dev
-
-    # Substring fallback
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and low in str(dev.get("name", "")).lower():
-            return idx, dev
-
-    avail = [
-        f"{i}:{d.get('name')} (in={d.get('max_input_channels')},out={d.get('max_output_channels')})"
-        for i, d in enumerate(devices)
-        if matches_direction(d)
-    ]
-    kind = "input" if need_input else "output" if need_output else "audio"
-    raise RuntimeError(f"CoreAudio {kind} device not found: {query!r}. Available: {', '.join(avail) or 'none'}")
-
 
 def resample_f32(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     arr = np.asarray(samples, dtype=np.float32).reshape(-1)
@@ -168,40 +85,6 @@ def resample_f32(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarra
         x_old = np.linspace(0.0, 1.0, num=arr.size, endpoint=False, dtype=np.float64)
         x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False, dtype=np.float64)
         return np.interp(x_new, x_old, arr.astype(np.float64)).astype(np.float32)
-
-
-def decode_wav_bytes(raw: bytes) -> tuple[np.ndarray, int]:
-    if not raw:
-        return np.zeros(0, dtype=np.float32), DEFAULT_SAMPLE_RATE
-    if raw[:4] == b"RIFF":
-        try:
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                sr = int(wf.getframerate())
-                channels = int(wf.getnchannels())
-                width = int(wf.getsampwidth())
-                frames = wf.readframes(wf.getnframes())
-            if width == 2:
-                arr = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-            elif width == 4:
-                arr = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
-            elif width == 1:
-                arr = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
-            else:
-                raise ValueError(f"Unsupported WAV sample width: {width}")
-            if channels > 1:
-                arr = arr.reshape(-1, channels).mean(axis=1)
-            return np.asarray(arr, dtype=np.float32), sr
-        except Exception:
-            pass
-    try:
-        import soundfile as sf
-
-        arr, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=False)
-        if arr.ndim > 1:
-            arr = arr.mean(axis=1)
-        return np.asarray(arr, dtype=np.float32), int(sr)
-    except Exception as exc:
-        raise RuntimeError(f"Failed to decode audio WAV bytes: {exc}") from exc
 
 
 def encode_wav_pcm16(samples: np.ndarray, sample_rate: int) -> bytes:
@@ -389,154 +272,6 @@ def play_audio_samples(
     }
 
 
-def _validate_http_url(url: str) -> str:
-    parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"Unsupported URL scheme or host: {url!r}")
-    return url.strip()
-
-
-def _read_stream_bounded(stream: Any, max_bytes: int = MAX_HTTP_RESPONSE_BYTES) -> bytes:
-    buf = bytearray()
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            break
-        if len(buf) + len(chunk) > max_bytes:
-            raise RuntimeError(f"HTTP response exceeded maximum size ({max_bytes} bytes)")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def _http_post(
-    url: str,
-    body: bytes,
-    headers: dict[str, str],
-    timeout: float = 45.0,
-) -> tuple[int, dict[str, str], bytes, float]:
-    safe_url = _validate_http_url(url)
-    req = urllib.request.Request(safe_url, data=body, headers=headers, method="POST")
-    t0 = time.perf_counter()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = _read_stream_bounded(resp)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            hdrs = {k.lower(): v for k, v in resp.headers.items()}
-            return int(resp.status), hdrs, raw, elapsed_ms
-    except urllib.error.HTTPError as err:
-        raw = _read_stream_bounded(err, max_bytes=1024 * 1024)
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        hdrs = {k.lower(): v for k, v in err.headers.items()}
-        return int(err.code), hdrs, raw, elapsed_ms
-
-
-def synthesize_tts(
-    base_url: str,
-    text: str,
-    *,
-    voice_id: str = DEFAULT_VOICE_ID,
-    model_id: str | None = None,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
-    api_key: str | None = None,
-    timeout: float = 45.0,
-) -> tuple[bytes, float, str]:
-    payload: dict[str, Any] = {
-        "transcript": text,
-        "voice": {"mode": "id", "id": voice_id},
-        "output_format": {
-            "container": "wav",
-            "encoding": "pcm_s16le",
-            "sample_rate": sample_rate,
-        },
-    }
-    if model_id and model_id.strip():
-        payload["model_id"] = model_id.strip()
-
-    headers: dict[str, str] = {
-        "Content-Type": "application/json",
-        "Cartesia-Version": CARTESIA_VERSION,
-    }
-    if api_key and api_key.strip():
-        headers["X-API-Key"] = api_key.strip()
-
-    status, hdrs, raw, client_ms = _http_post(
-        f"{base_url.rstrip('/')}/tts/bytes",
-        json.dumps(payload).encode("utf-8"),
-        headers,
-        timeout=timeout,
-    )
-    if status != 200:
-        detail = raw[:300].decode("utf-8", errors="replace")
-        raise RuntimeError(f"TTS request failed HTTP {status}: {detail}")
-    latency_ms = float(hdrs.get("x-bluebox-latency-ms", client_ms))
-    engine = hdrs.get("x-bluebox-engine", "unknown")
-    return raw, round(latency_ms, 1), engine
-
-
-def transcribe_stt(
-    base_url: str,
-    wav_bytes: bytes,
-    *,
-    model: str = DEFAULT_STT_MODEL,
-    language: str = "en",
-    api_key: str | None = None,
-    timeout: float = 30.0,
-) -> tuple[str, float, str]:
-    query = urllib.parse.urlencode({"model": model, "language": language})
-    headers: dict[str, str] = {"Content-Type": "audio/wav"}
-    if api_key and api_key.strip():
-        headers["X-API-Key"] = api_key.strip()
-
-    status, _hdrs, raw, client_ms = _http_post(
-        f"{base_url.rstrip('/')}/stt/transcribe?{query}",
-        wav_bytes,
-        headers,
-        timeout=timeout,
-    )
-    if status != 200:
-        detail = raw[:300].decode("utf-8", errors="replace")
-        raise RuntimeError(f"STT request failed HTTP {status}: {detail}")
-    data = json.loads(raw.decode("utf-8"))
-    text = str(data.get("text", "")).strip()
-    latency_ms = float(data.get("latencyMs", data.get("latency_ms", client_ms)))
-    engine = str(data.get("engine", model))
-    return text, round(latency_ms, 1), engine
-
-
-def post_relay_caller(
-    relay_url: str,
-    caller_key: str,
-    *,
-    call_id: str,
-    transcript: str,
-    objective: str = "",
-    history: list[dict[str, str]] | None = None,
-    timeout: float = 50.0,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "callId": call_id,
-        "heard": transcript,
-        "transcript": transcript,
-        "objective": objective,
-        "history": history or [],
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {caller_key}",
-    }
-    status, _hdrs, raw, _client_ms = _http_post(
-        f"{relay_url.rstrip('/')}/api/relay/caller",
-        json.dumps(payload).encode("utf-8"),
-        headers,
-        timeout=timeout,
-    )
-    if status not in (200, 202):
-        detail = raw[:300].decode("utf-8", errors="replace")
-        raise RuntimeError(f"Relay /api/relay/caller failed HTTP {status}: {detail}")
-    parsed = json.loads(raw.decode("utf-8"))
-    return parsed if isinstance(parsed, dict) else {}
-
-
 class RmsVadSegmenter:
     """30 ms RMS voice activity detector with pre-roll, silence hold, and max turn length."""
 
@@ -641,7 +376,7 @@ def cmd_devices() -> int:
 
 def cmd_play(args: argparse.Namespace) -> int:
     if args.json:
-        _isolate_jsonl_stdout()
+        isolate_json_output()
     stop_event = threading.Event()
 
     def _on_sig(_signum: int, _frame: Any) -> None:
@@ -653,7 +388,7 @@ def cmd_play(args: argparse.Namespace) -> int:
     tts_ms: float | None = None
     engine: str | None = None
     if args.text is not None:
-        wav_bytes, tts_ms, engine = synthesize_tts(
+        speech = synthesize(
             args.bluebox_url,
             args.text,
             voice_id=args.voice,
@@ -661,18 +396,19 @@ def cmd_play(args: argparse.Namespace) -> int:
             sample_rate=args.sample_rate,
             api_key=args.api_key,
         )
-        samples, src_rate = decode_wav_bytes(wav_bytes)
+        tts_ms, engine = round(speech.server_ms, 1), speech.engine
+        samples, src_rate = decode_wav(speech.wav)
     elif args.dtmf is not None:
         samples = generate_dtmf_f32(args.dtmf, sample_rate=args.sample_rate)
         src_rate = args.sample_rate
     elif args.wav and args.wav != "-":
         raw = Path(args.wav).expanduser().read_bytes()
-        samples, src_rate = decode_wav_bytes(raw)
+        samples, src_rate = decode_wav(raw)
     else:
         raw = sys.stdin.buffer.read()
         if not raw:
             raise RuntimeError("No audio input provided: pass --wav <file>, --text <text>, --dtmf <digits>, or pipe WAV on stdin")
-        samples, src_rate = decode_wav_bytes(raw)
+        samples, src_rate = decode_wav(raw)
 
     result = play_audio_samples(
         samples,
@@ -689,20 +425,16 @@ def cmd_play(args: argparse.Namespace) -> int:
             summary["ttsLatencyMs"] = tts_ms
         if engine is not None:
             summary["engine"] = engine
-        emit_event(summary)
+        emit_json(summary)
     return 0
 
 
 def cmd_duplex(args: argparse.Namespace) -> int:
-    _isolate_jsonl_stdout()
+    isolate_json_output()
     stop_event = threading.Event()
     speaking_event = threading.Event()
     playback_lock = threading.Lock()
-    state_lock = threading.Lock()
     post_speak_guard_until = [0.0]
-    turn_generation = [0]
-    history: list[dict[str, str]] = []
-    relay_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_RELAY_THREADS)
 
     def _on_sig(_signum: int, _frame: Any) -> None:
         stop_event.set()
@@ -792,7 +524,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         use_voice = (voice_id or args.voice).strip() or DEFAULT_VOICE_ID
         use_model = model_id if model_id is not None else args.model
         t_start = time.perf_counter()
-        wav_bytes, tts_ms, engine = synthesize_tts(
+        speech = synthesize(
             args.bluebox_url,
             clean,
             voice_id=use_voice,
@@ -800,7 +532,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
             sample_rate=args.sample_rate,
             api_key=args.api_key,
         )
-        samples, src_rate = decode_wav_bytes(wav_bytes)
+        samples, src_rate = decode_wav(speech.wav)
         with playback_lock:
             if stop_event.is_set():
                 return
@@ -813,14 +545,14 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                     post_speak_guard_until[0] = time.monotonic() + 0.12
                     speaking_event.clear()
         total_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
-        emit_event(
+        emit_json(
             {
                 "type": "spoke",
                 "callId": call_id,
                 "text": clean,
                 "voiceId": use_voice,
-                "modelId": use_model or engine,
-                "ttsLatencyMs": tts_ms,
+                "modelId": use_model or speech.engine,
+                "ttsLatencyMs": round(speech.server_ms, 1),
                 "latencyMs": total_ms,
                 "durationMs": play_res["durationMs"],
             }
@@ -842,51 +574,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 if drain_while_speaking:
                     post_speak_guard_until[0] = time.monotonic() + 0.12
                     speaking_event.clear()
-        emit_event({"type": "dtmf", "callId": call_id, "digits": clean, "durationMs": play_res["durationMs"]})
-
-    def dispatch_relay_turn(transcript: str, generation: int) -> None:
-        if not args.relay_url or not args.caller_key or not call_id:
-            return
-        if not relay_semaphore.acquire(blocking=False):
-            emit_event({"type": "error", "callId": call_id, "stage": "relay", "detail": "Too many concurrent relay turns"})
-            return
-        try:
-            with state_lock:
-                hist_snapshot = list(history[-20:])
-                history.append({"speaker": "TurnCaller", "text": transcript})
-                if len(history) > MAX_HISTORY_ENTRIES:
-                    del history[:-MAX_HISTORY_ENTRIES]
-            try:
-                relay_res = post_relay_caller(
-                    args.relay_url,
-                    args.caller_key,
-                    call_id=call_id,
-                    transcript=transcript,
-                    objective=args.objective or "",
-                    history=hist_snapshot,
-                )
-            except Exception as exc:
-                emit_event({"type": "error", "callId": call_id, "stage": "relay", "detail": str(exc)})
-                return
-
-            if stop_event.is_set():
-                return
-            with state_lock:
-                if turn_generation[0] != generation:
-                    return
-            if relay_res.get("status") == "replied" and isinstance(relay_res.get("reply"), str):
-                reply_text = relay_res["reply"].strip()
-                if reply_text:
-                    with state_lock:
-                        history.append({"speaker": "TurnAgent", "text": reply_text})
-                        if len(history) > MAX_HISTORY_ENTRIES:
-                            del history[:-MAX_HISTORY_ENTRIES]
-                    try:
-                        speak_text(reply_text)
-                    except Exception as exc:
-                        emit_event({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
-        finally:
-            relay_semaphore.release()
+        emit_json({"type": "dtmf", "callId": call_id, "digits": clean, "durationMs": play_res["durationMs"]})
 
     def handle_utterance(utterance_f32: np.ndarray, capture_rate: int) -> None:
         if stop_event.is_set() or utterance_f32.size == 0:
@@ -895,7 +583,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         resampled_16k = resample_f32(utterance_f32, capture_rate, 16000)
         wav_16k = encode_wav_pcm16(resampled_16k, 16000)
         try:
-            text, stt_ms, engine = transcribe_stt(
+            heard = transcribe(
                 args.bluebox_url,
                 wav_16k,
                 model=args.stt_model,
@@ -903,31 +591,21 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 api_key=args.api_key,
             )
         except Exception as exc:
-            emit_event({"type": "error", "callId": call_id, "stage": "stt", "detail": str(exc)})
+            emit_json({"type": "error", "callId": call_id, "stage": "stt", "detail": str(exc)})
             return
 
-        if not text:
+        if not heard.text:
             return
-        emit_event(
+        emit_json(
             {
                 "type": "heard",
                 "callId": call_id,
-                "text": text,
-                "sttLatencyMs": stt_ms,
+                "text": heard.text,
+                "sttLatencyMs": round(heard.server_ms, 1),
                 "audioMs": audio_ms,
-                "engine": engine,
+                "engine": heard.engine,
             }
         )
-        if args.relay_url and args.caller_key and call_id:
-            with state_lock:
-                turn_generation[0] += 1
-                gen = turn_generation[0]
-            threading.Thread(
-                target=dispatch_relay_turn,
-                args=(text, gen),
-                name=f"bluebox-relay-{gen}",
-                daemon=True,
-            ).start()
 
     # Stdin JSONL command reader thread
     def stdin_loop() -> None:
@@ -943,7 +621,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 try:
                     cmd = json.loads(line)
                 except json.JSONDecodeError as exc:
-                    emit_event({"type": "error", "callId": call_id, "stage": "stdin", "detail": f"Invalid JSON: {exc}"})
+                    emit_json({"type": "error", "callId": call_id, "stage": "stdin", "detail": f"Invalid JSON: {exc}"})
                     continue
                 if not isinstance(cmd, dict):
                     continue
@@ -962,13 +640,13 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                             model_id=str(m_id) if isinstance(m_id, str) else None,
                         )
                     except Exception as exc:
-                        emit_event({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
+                        emit_json({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
                 elif ctype == "dtmf":
                     digits = str(cmd.get("digits", ""))
                     try:
                         send_dtmf(digits)
                     except Exception as exc:
-                        emit_event({"type": "error", "callId": call_id, "stage": "dtmf", "detail": str(exc)})
+                        emit_json({"type": "error", "callId": call_id, "stage": "dtmf", "detail": str(exc)})
         except Exception:
             pass
         finally:
@@ -1138,7 +816,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
             threading.Thread(target=_tap_stdout_reader, name="bluebox-tap-stdout", daemon=True).start()
             input_source_label = f"tap:{args.processes}"
 
-        emit_event(
+        emit_json(
             {
                 "type": "ready",
                 "callId": call_id,
@@ -1148,19 +826,6 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 "sampleRate": capture_rate[0],
             }
         )
-
-        if args.greeting and args.greeting.strip():
-            def _run_greeting() -> None:
-                try:
-                    speak_text(args.greeting)
-                except Exception as exc:
-                    emit_event({"type": "error", "callId": call_id, "stage": "greeting", "detail": str(exc)})
-
-            threading.Thread(
-                target=_run_greeting,
-                name="bluebox-greeting",
-                daemon=True,
-            ).start()
 
         while not stop_event.is_set():
             try:
@@ -1192,7 +857,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                     tap_proc.kill()
                 except Exception:
                     pass
-        emit_event({"type": "stopped", "callId": call_id})
+        emit_json({"type": "stopped", "callId": call_id})
 
     return 0
 
@@ -1242,15 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable RX draining during playback (useful for same-device loopback self-tests)",
     )
-    p_dup.add_argument("--relay-url", default=None, help="Optional Chat Relay base URL")
-    p_dup.add_argument(
-        "--caller-key",
-        default=os.environ.get("BLUEBOX_RELAY_CALLER_KEY"),
-        help="Bearer token for POST /api/relay/caller (defaults to BLUEBOX_RELAY_CALLER_KEY env var)",
-    )
-    p_dup.add_argument("--call-id", default=None, help="Call ID for relay & JSONL events")
-    p_dup.add_argument("--objective", default="", help="Call objective forwarded to Chat Relay")
-    p_dup.add_argument("--greeting", default=None, help="Optional greeting spoken when duplex starts")
+    p_dup.add_argument("--call-id", default=None, help="Call ID for JSONL events")
     p_dup.add_argument("--exit-on-stdin-eof", action="store_true", help="Exit cleanly when stdin closes")
 
     return parser

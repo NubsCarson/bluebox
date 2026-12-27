@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type { CallBrain } from "@bluebox/phone";
 import { defineCommand, parsePortFlag } from "../runner.ts";
 
 export type BrainBackendKind = "custom" | "eliza" | "mlx-lm" | "ollama" | "lm-studio" | "chat-relay";
@@ -10,7 +11,7 @@ export interface DiscoveredBrain {
   readonly label: string;
   readonly baseUrl: string;
   readonly model: string;
-  readonly apiKey?: string;
+  readonly hasApiKey?: boolean;
 }
 
 export interface BrainProbeEntry {
@@ -24,7 +25,6 @@ export interface BrainProbeEntry {
 export interface DiscoverBrainOptions {
   readonly explicitUrl?: string;
   readonly explicitModel?: string;
-  readonly explicitApiKey?: string;
   readonly timeoutMs?: number;
 }
 
@@ -69,14 +69,18 @@ export function validateBrainUrl(
   return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
 }
 
-async function probeJsonEndpoint(url: string, timeoutMs: number, apiKey?: string): Promise<Record<string, unknown> | undefined> {
+function readBrainKey(kind: BrainBackendKind): string | undefined {
+  if (kind === "custom") return process.env.BLUEBOX_LLM_API_KEY?.trim();
+  return kind === "eliza" ? process.env.ELIZA_API_KEY?.trim() : undefined;
+}
+
+async function probeJsonEndpoint(url: string, timeoutMs: number, kind: BrainBackendKind): Promise<Record<string, unknown> | undefined> {
   const checked = validateBrainUrl(url);
   if (!checked.ok) return undefined;
+  const apiKey = readBrainKey(kind);
   try {
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (apiKey) headers.authorization = `Bearer ${apiKey}`;
     const res = await fetch(checked.url, {
-      headers,
+      headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -106,6 +110,11 @@ function normalizeOpenAiBase(raw: string): string {
   return checked.url.endsWith("/v1") ? checked.url : `${checked.url}/v1`;
 }
 
+export function chosenBrainUrl(explicitUrl?: string): string | undefined {
+  const chosen = [explicitUrl ?? process.env.BLUEBOX_LLM_URL, process.env.ELIZA_API_URL].find((url) => url && url.trim() !== "");
+  return chosen?.trim();
+}
+
 export async function discoverLiveBrain(
   options: DiscoverBrainOptions = {},
 ): Promise<{ readonly selected: DiscoveredBrain; readonly probes: readonly BrainProbeEntry[] }> {
@@ -114,11 +123,10 @@ export async function discoverLiveBrain(
 
   const explicitUrl = options.explicitUrl ?? process.env.BLUEBOX_LLM_URL;
   const explicitModel = options.explicitModel ?? process.env.BLUEBOX_LLM_MODEL;
-  const explicitApiKey = options.explicitApiKey ?? process.env.BLUEBOX_LLM_API_KEY;
 
   if (explicitUrl && explicitUrl.trim() !== "") {
     const baseUrl = normalizeOpenAiBase(explicitUrl);
-    const payload = await probeJsonEndpoint(`${baseUrl}/models`, timeoutMs, explicitApiKey);
+    const payload = await probeJsonEndpoint(`${baseUrl}/models`, timeoutMs, "custom");
     const model = explicitModel && explicitModel.trim() !== "" ? explicitModel.trim() : firstModelId(payload, DEFAULT_LOCAL_MLX_MODEL);
     probes.push({ kind: "custom", label: "Custom LLM", url: baseUrl, reachable: payload !== undefined, model });
     return {
@@ -127,7 +135,7 @@ export async function discoverLiveBrain(
         label: "Custom OpenAI-compatible LLM",
         baseUrl,
         model,
-        ...(explicitApiKey ? { apiKey: explicitApiKey } : {}),
+        hasApiKey: Boolean(readBrainKey("custom")),
       },
       probes,
     };
@@ -149,8 +157,8 @@ export async function discoverLiveBrain(
   ];
 
   const [elizaProbe, ...candidatePayloads] = await Promise.all([
-    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, process.env.ELIZA_API_KEY) : Promise.resolve(undefined),
-    ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs)),
+    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, "eliza") : Promise.resolve(undefined),
+    ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs, candidate.kind)),
   ]);
 
   probes.push({ kind: "eliza", label: "ElizaOS v4", url: rawElizaBase, reachable: elizaProbe !== undefined });
@@ -161,7 +169,7 @@ export async function discoverLiveBrain(
         label: "ElizaOS v4 Runtime",
         baseUrl: elizaBase,
         model: explicitModel ?? "eliza-runtime",
-        ...(process.env.ELIZA_API_KEY ? { apiKey: process.env.ELIZA_API_KEY } : {}),
+        hasApiKey: Boolean(readBrainKey("eliza")),
       },
       probes,
     };
@@ -224,53 +232,34 @@ export async function generateBrainReply(
     throw new Error(checked.message);
   }
   const t0 = performance.now();
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (brain.apiKey) headers.authorization = `Bearer ${brain.apiKey}`;
+  const { askModel } = await import("@bluebox/phone");
+  const apiKey = readBrainKey(brain.kind);
   const signal = AbortSignal.timeout(Math.max(100, timeoutMs));
-
-  if (brain.kind === "eliza") {
-    const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
-    const res = await fetch(`${checked.url}/api/messaging/submit`, {
-      method: "POST",
-      headers,
-      redirect: "error",
-      signal,
-      body: JSON.stringify({
-        text: lastUser,
-        system: systemPrompt,
-        source: "bluebox",
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`ElizaOS brain HTTP ${String(res.status)}`);
-    }
-    const payload = (await res.json()) as Record<string, unknown>;
-    const candidate = payload.text ?? payload.reply ?? payload.content;
-    const rawText = typeof candidate === "string" ? candidate.trim() : "";
-    return formatReplyOutput(rawText, t0);
-  }
-
-  const res = await fetch(`${checked.url}/chat/completions`, {
-    method: "POST",
-    headers,
-    redirect: "error",
-    signal,
-    body: JSON.stringify({
-      model: brain.model,
-      messages: [{ role: "system", content: systemPrompt }, ...history],
-      max_tokens: maxTokens,
-      temperature: 0.72,
-    }),
-  });
-  if (!res.ok) {
-    const { scrubSecrets } = await import("@bluebox/core");
-    const errText = scrubSecrets((await res.text()).slice(0, 300)).text;
-    throw new Error(`Local brain HTTP ${String(res.status)}: ${errText}`);
-  }
-  const data = (await res.json()) as {
-    readonly choices?: readonly { readonly message?: { readonly content?: string } }[];
-  };
-  const raw = String(data.choices?.[0]?.message?.content ?? "").trim();
+  const raw =
+    brain.kind === "eliza"
+      ? await askModel({
+          name: "ElizaOS brain",
+          url: `${checked.url}/api/messaging/submit`,
+          apiKey,
+          signal,
+          body: {
+            text: history.findLast((turn) => turn.role === "user")?.content ?? "",
+            system: systemPrompt,
+            source: "bluebox",
+          },
+        })
+      : await askModel({
+          name: "Local brain",
+          url: `${checked.url}/chat/completions`,
+          apiKey,
+          signal,
+          body: {
+            model: brain.model,
+            messages: [{ role: "system", content: systemPrompt }, ...history],
+            max_tokens: maxTokens,
+            temperature: 0.72,
+          },
+        });
   return formatReplyOutput(raw, t0);
 }
 
@@ -290,6 +279,39 @@ function formatReplyOutput(
     spoken,
     endCall,
     latencyMs: Math.round(performance.now() - startedAt),
+  };
+}
+
+export async function createLiveCallBrain(options: DiscoverBrainOptions = {}): Promise<CallBrain> {
+  const [{ toErrorMessage }, { CallBrainError, NO_BRAIN_MESSAGE }, { Effect }] = await Promise.all([
+    import("@bluebox/core"),
+    import("@bluebox/phone"),
+    import("effect"),
+  ]);
+  return {
+    kind: "live",
+    reply: (turn) =>
+      Effect.tryPromise({
+        try: async () => {
+          const { selected } = await discoverLiveBrain(options);
+          if (selected.kind === "chat-relay") throw new Error(NO_BRAIN_MESSAGE);
+          const { spoken } = await generateBrainReply(
+            selected,
+            `You are an AI voice assistant practising a phone call. Objective: ${turn.objective} Reply naturally in 1-2 short sentences, zero markdown.`,
+            [
+              ...turn.history.flatMap((entry): ChatTurnMessage[] =>
+                entry.speaker === "TurnSystem"
+                  ? []
+                  : [{ role: entry.speaker === "TurnAgent" ? "assistant" : "user", content: entry.text }],
+              ),
+              { role: "user", content: turn.heard },
+            ],
+          );
+          if (spoken === "") throw new Error(`${selected.label} gave an empty answer.`);
+          return spoken;
+        },
+        catch: (cause) => new CallBrainError({ adapter: "live", detail: toErrorMessage(cause) }),
+      }),
   };
 }
 

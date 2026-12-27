@@ -1,12 +1,12 @@
 FROM ghcr.io/astral-sh/uv:0.12.3 AS uv
 
 FROM node:26.13.0-bookworm-slim AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git && rm -rf /var/lib/apt/lists/*
 
 FROM tools AS voice
 COPY --from=uv /uv /usr/local/bin/uv
-ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy UV_NO_CACHE=1 BLUEBOX_VENV_DIR=/opt/voice BLUEBOX_DATA_DIR=/tmp/bluebox
-COPY packages/voice/native/setup-voice-env.sh /tmp/setup-voice-env.sh
+ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy UV_NO_CACHE=1 BLUEBOX_VENV_DIR=/opt/voice BLUEBOX_KOKORO_DIR=/opt/kokoro BLUEBOX_DATA_DIR=/tmp/bluebox
+COPY packages/voice/native/setup-voice-env.sh packages/voice/native/fetch-kokoro.sh /tmp/
 RUN bash /tmp/setup-voice-env.sh
 
 FROM tools AS build
@@ -19,7 +19,7 @@ RUN find . -name node_modules -prune -exec rm -rf {} + \
   && rm -rf .turbo .cache .spec-cache apps/cloud spec gen
 
 FROM node:26.13.0-bookworm-slim
-ENV NODE_ENV=production BLUEBOX_DATA_DIR=/data HF_HOME=/data/voices BLUEBOX_VOICE_PYTHON=/opt/voice/bin/python
+ENV NODE_ENV=production BLUEBOX_DATA_DIR=/data HF_HOME=/data/voices BLUEBOX_VOICE_PYTHON=/opt/voice/bin/python BLUEBOX_KOKORO_DIR=/opt/kokoro
 COPY --from=voice --chown=node:node /opt /opt
 COPY --from=build /bluebox /bluebox
 RUN ln -s /bluebox/packages/cli/src/main.ts /usr/local/bin/bluebox \

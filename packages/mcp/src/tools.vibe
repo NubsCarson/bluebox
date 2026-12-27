@@ -42,7 +42,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "voice_speak",
-    description: "Synthesize speech audio using the local Bluebox voice daemon (Paradee-8M, Kokoro-82M, or Cartesia-compatible backend).",
+    description: "Synthesize speech audio using the local Bluebox voice daemon (Paradee-8M or Kokoro-82M, or Pocket-TTS for a cloned voice).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -80,7 +80,6 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       required: ["name", "audioBase64", "speakerConsent"],
       properties: {
-        voiceId: { type: "string", minLength: 1, maxLength: 128 },
         name: { type: "string", minLength: 1, maxLength: 120 },
         description: { type: "string", maxLength: 500 },
         language: { type: "string", minLength: 1, maxLength: 32 },
@@ -92,7 +91,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_rehearse",
-    description: "Run a zero-dialing local rehearsal call through the Call state machine, voice engine, and call brain.",
+    description: "Practice a call without dialing: the running language model answers each callerTurns line and the local voice speaks it. Without callerTurns the caller only says \"Hello, how can I help you today?\". Fails when no model or voice is running.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -126,13 +125,12 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         objective: { type: "string", minLength: 1, maxLength: 2000 },
         voiceId: { type: "string", minLength: 1, maxLength: 128 },
         mode: { type: "string", enum: [...CALL_MODE_ENUM] },
-        recordRequested: { type: "boolean" },
       },
     },
   },
   {
     name: "call_dial",
-    description: "Evaluate Policy posture, kill switch, allowlist, and human confirmation before arming and dialing a prepared call.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'bluebox call live' command can place the call so far. That command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -144,7 +142,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_status",
-    description: "Inspect active and historical calls, transcript turns, recording consent state, and exclusive CoreAudio route lease ownership.",
+    description: "Inspect active and historical calls, transcript turns, and exclusive CoreAudio route lease ownership.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -155,7 +153,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_hangup",
-    description: "End or emergency-kill an active call, release the CoreAudio route lease after hangup confirmation, and clear unconsented recordings.",
+    description: "Hang up a running call for real, give the microphone back only once the line is closed, and clear unconsented recordings. hangupConfirmed has no effect: an agent cannot vouch that a call is over. If it answers STILL ON THE LINE, tell the person at once to end the call by hand.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

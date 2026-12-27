@@ -53,6 +53,12 @@ uv pip install --python "$PYTHON_BIN" \
   "git+https://github.com/sahilmahendrakar/paradee.git@2de547e45da92840a636c499eb0782e988be1e47" \
   "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
+KOKORO_DIR="${BLUEBOX_KOKORO_DIR:-$DATA_DIR/models/kokoro}"
+if [[ -z "${BLUEBOX_KOKORO_DIR:-}" && -f "$HOME/.cache/kokoro-onnx/voices-v1.0.bin" ]]; then
+  KOKORO_DIR="$HOME/.cache/kokoro-onnx"
+fi
+"$SCRIPT_DIR/fetch-kokoro.sh" "$KOKORO_DIR"
+
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 
@@ -155,5 +161,9 @@ except Exception:
     pass
 PY
 
-printf '[bluebox] Setup complete! Start daemon with:\n  %s %s --host 127.0.0.1 --port 4291\n' \
-  "$PYTHON_BIN" "$SCRIPT_DIR/bluebox_voice_daemon.py"
+if ! command -v fluidaudiocli >/dev/null 2>&1 && [[ ! -x "$BIN_DIR/fluidaudiocli" ]]; then
+  printf '[bluebox] Parakeet-v3 is not installed (it needs the separate fluidaudiocli program from https://github.com/FluidInference/FluidAudio).\n'
+  printf '          Bluebox listens with Phonon-2 on Apple Silicon and with Faster-Whisper elsewhere.\n'
+fi
+
+printf '[bluebox] Setup complete. Start Bluebox with its voice worker:\n  pnpm bluebox serve --spawn-voice\n'

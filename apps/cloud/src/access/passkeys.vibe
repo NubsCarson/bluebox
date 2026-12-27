@@ -1,6 +1,5 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
-import { base64Decode, base64UrlEncode, sha256Bytes, sha256Hex, utf8Decode } from "@bluebox/core"
-import { tryParseJsonRecord } from "@bluebox/mcp"
+import { base64Decode, base64UrlEncode, sha256Bytes, sha256Hex, tryParseJsonRecord, utf8Decode } from "@bluebox/core"
 import { one, sql, together } from "../db.vibe"
 import { Refused, readFields, textField, type Asked, type Person } from "../http.vibe"
 import { readPerson } from "../session.vibe"

@@ -68,7 +68,7 @@ describe("A message that is too large", () => {
         if (sent >= 90_000_000) line.close();
       },
     });
-    return { request: new Request(PUBLIC_URL, { method: "POST", body, duplex: "half" } as RequestInit), sent: () => sent };
+    return { request: new Request(PUBLIC_URL, { method: "POST", body, duplex: "half" }), sent: () => sent };
   }
 
   test("is refused at the limit, not after all of it was read", async () => {

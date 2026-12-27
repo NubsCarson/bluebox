@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -903,13 +904,10 @@ class VoiceDaemonState:
                         detail=f"{self.clone_model_id} (cached, lazy-load on first clone synthesis)",
                     )
 
-        if self.allow_test_synth:
-            self.tts_statuses["test-synth"] = EngineStatus(
-                id="test-synth",
-                available=True,
-                ready=True,
-                warmup_ms=0.1,
-                detail="explicit BLUEBOX_VOICE_TEST_SYNTH=1 mode",
+    def add_test_engines(self) -> None:
+        for engine_id, statuses in (("test-synth", self.tts_statuses), ("test-stt", self.stt_statuses)):
+            statuses[engine_id] = EngineStatus(
+                id=engine_id, available=True, ready=True, detail="explicit BLUEBOX_VOICE_TEST_SYNTH=1 mode"
             )
 
     def _load_phonon_sync(self) -> None:
@@ -1011,6 +1009,8 @@ class VoiceDaemonState:
             return "faster-whisper"
         if self.fluidaudio_bin is not None:
             return "parakeet-v3"
+        if self.allow_test_synth:
+            return "test-stt"
         return "none"
 
     def resolve_voice(self, voice_spec: Any) -> dict[str, Any]:
@@ -1287,6 +1287,8 @@ class VoiceDaemonState:
                 return "faster-whisper"
             if self.fluidaudio_bin is not None:
                 return "parakeet-v3"
+        if self.allow_test_synth:
+            return "test-stt"
         raise HTTPException(status_code=503, detail="No local STT engine is loaded and ready.")
 
     def _transcribe_sync(
@@ -1298,6 +1300,8 @@ class VoiceDaemonState:
         if len(audio_16k) == 0:
             return "", language or "en", []
         peak = float(np.max(np.abs(audio_16k), initial=0.0))
+        if backend == "test-stt":
+            return "bluebox local voice test transcript" if peak > 0.001 else "", language or "en", []
         audio = audio_16k
         if 0.0 < peak < 0.25:
             audio = audio * min(4.0, 0.25 / peak)
@@ -1541,6 +1545,34 @@ def verify_auth(state: VoiceDaemonState, api_key_header: str | None, auth_header
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
+def is_loopback_url(url: str) -> bool:
+    try:
+        return urlsplit(url).hostname in {"127.0.0.1", "localhost", "::1"}
+    except ValueError:
+        return False
+
+
+class LocalCallersOnly:
+    """Refuses websites and other computers; the Bluebox server is the only public door."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope["headers"]}
+            origin = headers.get("origin")
+            if not is_loopback_url(f"//{headers.get('host', '')}") or (origin is not None and not is_loopback_url(origin)):
+                if scope["type"] == "websocket":
+                    await receive()
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await send({"type": "http.response.start", "status": 403, "headers": [(b"content-type", b"application/json")]})
+                    await send({"type": "http.response.body", "body": b'{"detail":"This voice worker only answers programs on this computer"}'})
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = False) -> FastAPI:
     allow_test_synth = parse_bool_flag(os.environ.get("BLUEBOX_VOICE_TEST_SYNTH", "0"))
     state = VoiceDaemonState(
@@ -1559,12 +1591,10 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if allow_test_synth:
+            state.add_test_engines()
         if skip_warmup:
             state.status = "ready" if allow_test_synth else "degraded"
-            if allow_test_synth:
-                state.tts_statuses["test-synth"] = EngineStatus(
-                    id="test-synth", available=True, ready=True, warmup_ms=0.0, detail="test synth"
-                )
         else:
             state.warmup_task = asyncio.create_task(state.warmup())
         try:
@@ -1576,6 +1606,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             state.stt_executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="Bluebox Local Voice Daemon", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(LocalCallersOnly)
 
     @app.middleware("http")
     async def cartesia_headers(request: Request, call_next):

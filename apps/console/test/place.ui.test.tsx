@@ -73,7 +73,7 @@ describe("Where the pages are", () => {
       for (const page of PAGES) {
         const { links, asked } = await look(`${origin}${page}`);
         expect(links.filter((href) => href.startsWith(HOSTED) || href.includes("/billing")), page).toEqual([]);
-        expect(asked.every((href) => href.startsWith(`${origin}/api/`)), page).toBe(true);
+        expect(asked.every((href) => href === `${origin}/health` || href.startsWith(`${origin}/api/`)), page).toBe(true);
       }
     }
   });

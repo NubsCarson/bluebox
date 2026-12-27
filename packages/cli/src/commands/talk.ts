@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { defineCommand, type CliContext, type CommandResult } from "../runner.ts";
+import { defineCommand, parseNumericFlag, type CliContext, type CommandResult } from "../runner.ts";
 import { discoverLiveBrain, generateBrainReply, validateBrainUrl, type ChatTurnMessage } from "./brain.ts";
 
 interface DuplexEvent {
@@ -20,6 +20,7 @@ interface VoiceTurnPayload {
   readonly voice?: string;
   readonly model?: string;
   readonly ttsLatencyMs?: number;
+  readonly ttsEngine?: string;
   readonly speechMs?: number;
   readonly timedOut?: boolean;
   readonly heard?: string;
@@ -64,49 +65,11 @@ const DEFAULT_WAIT_TIMEOUT_SEC = 25;
 const DEFAULT_SILENCE_MS = 1750;
 const DEFAULT_MAX_SPEECH_SEC = 20;
 
-function parseNumericFlag(
-  raw: string | undefined,
-  defaultValue: number,
-  options: { readonly flagName: string; readonly min: number; readonly max: number; readonly integer?: boolean },
-): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) {
-    return { ok: true, value: defaultValue };
-  }
-  const trimmed = raw.trim();
-  const pattern = options.integer === true ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
-  const expectedKind = options.integer === true ? "an integer" : "a number";
-  if (!pattern.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
-    };
-  }
-  const parsed = options.integer === true ? Number.parseInt(trimmed, 10) : Number.parseFloat(trimmed);
-  if (!Number.isFinite(parsed) || parsed < options.min || parsed > options.max) {
-    return {
-      ok: false,
-      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
-    };
-  }
-  return { ok: true, value: parsed };
-}
-
-function parseLastJsonObject(stdout: string): VoiceTurnPayload | undefined {
-  const lines = stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    if (!line || !line.startsWith("{")) continue;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        return parsed;
-      }
-    } catch {
-      continue;
-    }
+async function parseLastJsonObject(stdout: string): Promise<VoiceTurnPayload | undefined> {
+  const { tryParseJsonRecord } = await import("@bluebox/core");
+  for (const line of stdout.split("\n").reverse()) {
+    const parsed = tryParseJsonRecord(line);
+    if (parsed !== undefined) return parsed;
   }
   return undefined;
 }
@@ -367,7 +330,7 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
   const apiKey = process.env.BLUEBOX_API_KEY?.trim();
   const scrub = (raw: string): string =>
     apiKey && apiKey !== "" ? raw.replaceAll(apiKey, "[REDACTED]") : raw;
-  const parsed = parseLastJsonObject(execResult.stdout);
+  const parsed = await parseLastJsonObject(execResult.stdout);
 
   if (!execResult.ok) {
     if (parsed && typeof parsed.error === "string" && parsed.error.trim() !== "") {
@@ -408,8 +371,11 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
   const lines: string[] = [];
   if (typeof parsed.ttsLatencyMs === "number") {
     lines.push(
-      `Spoke (${String(parsed.ttsLatencyMs)}ms, voice=${parsed.voice ?? options.voiceId}, model=${parsed.model ?? options.modelId}).`,
+      `Spoke (${String(parsed.ttsLatencyMs)}ms, voice=${parsed.voice ?? options.voiceId}, model=${parsed.ttsEngine ?? options.modelId}).`,
     );
+    if (options.modelId.startsWith("kokoro") && parsed.ttsEngine?.startsWith("paradee")) {
+      lines.push('Kokoro is not installed here, so Paradee-8M spoke. Run "bluebox doctor" to see what is missing.');
+    }
   }
   if (options.shouldListen) {
     if (parsed.timedOut === true) {
@@ -674,8 +640,8 @@ export const talkCommand = defineCommand({
     "llm-url": { kind: "string", description: "Explicit OpenAI-compatible LLM URL" },
     "llm-model": { kind: "string", description: "Explicit LLM model ID" },
     "bluebox-url": { kind: "string", description: "Bluebox daemon URL (default http://127.0.0.1:4290)" },
-    input: { kind: "string", description: "CoreAudio mic device (default MacBook Pro Microphone in duplex, system default in --once)" },
-    output: { kind: "string", description: "CoreAudio speaker device (default MacBook Pro Speakers in duplex, system default in --once)" },
+    input: { kind: "string", description: "CoreAudio mic device (default: the one the Mac uses now)" },
+    output: { kind: "string", description: "CoreAudio speaker device (default: the one the Mac uses now)" },
     "dry-run": { kind: "boolean", description: "Inspect resolved voice & target without opening microphone" },
   },
   run: async ({ flags }, ctx) => {
@@ -767,8 +733,8 @@ export const talkCommand = defineCommand({
         ...(flags["llm-url"] !== undefined ? { llmUrl: flags["llm-url"] } : {}),
         ...(flags["llm-model"] !== undefined ? { llmModel: flags["llm-model"] } : {}),
         blueboxUrl: blueboxUrlCheck.url,
-        inputDevice: flags.input ?? "MacBook Pro Microphone",
-        outputDevice: flags.output ?? "MacBook Pro Speakers",
+        inputDevice: flags.input ?? "default",
+        outputDevice: flags.output ?? "default",
         dryRun: flags["dry-run"] === true,
       },
       ctx,

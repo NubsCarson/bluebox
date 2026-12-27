@@ -14,19 +14,6 @@ export function randomUserCode(): string {
   return out;
 }
 
-/** @throws {never} */
-export function tryParseJsonRecord(raw: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return undefined;
-    }
-    return parsed as Readonly<Record<string, unknown>>;
-  } catch {
-    return undefined;
-  }
-}
-
 export interface HttpResponseSpec {
   readonly status: number;
   readonly headers?: Readonly<Record<string, string>>;

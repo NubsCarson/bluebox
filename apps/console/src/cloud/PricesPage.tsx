@@ -65,7 +65,7 @@ function WhereYouAre({ here }: { readonly here: Surroundings }) {
     return here.linked ? (
       <p>You are looking at your own copy. It sells nothing. It is linked to the hosted service, because you set that up.</p>
     ) : (
-      <p>You are looking at your own copy. It sells nothing and never calls us.</p>
+      <p>You are looking at your own copy. It sells nothing, and it never calls us unless you link it.</p>
     );
   }
   if (here.place === "PublicSite") {

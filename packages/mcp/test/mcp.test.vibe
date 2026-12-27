@@ -11,15 +11,19 @@ import {
   sha256Hex,
 } from "@bluebox/core"
 import {
+  type ApprovalDesk,
+  type CallBrain,
   type CallTransport,
   PhoneTransportError,
   createChatRelayHub,
+  createTestApprovalDesk,
   openBlueboxStore,
 } from "@bluebox/phone"
 import { createVoiceClient, encodePcm16ToWav, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import {
   BlueboxMcpBackend,
   CONTACTS_JXA_SCRIPT,
+  type ContactsSearchExecutor,
   MCP_TOOL_DEFINITIONS,
   McpToolError,
   OAuthServerStore,
@@ -27,11 +31,8 @@ import {
   connectInMemoryMcpClient,
   describeMcpServer,
   executeMcpTool,
-  inMemoryBlueboxBackendLayer,
   makeBlueboxRuntimeMcpLayer,
-  makeInMemoryBlueboxBackend,
-  fileStorage,
-  oauthServerStoreLayer,
+  makeStoreBlueboxBackend,
   searchContacts,
   startHttpMcpServer,
 } from "../src/index.vibe"
@@ -47,14 +48,62 @@ import {
   runStdioWireRoundtrip,
 } from "./http-helper.ts"
 
-function makeTestLayers(persistPath?: string) {
-  return Layer.mergeAll(
-    Voice.machine(),
-    Policy.machine(),
-    Call.machine(),
-    Pairing.machine(),
-    inMemoryBlueboxBackendLayer(),
-    oauthServerStoreLayer(persistPath === undefined ? undefined : fileStorage(persistPath)),
+const politeBrain: CallBrain = {
+  kind: "test",
+  effect reply() {
+    return "Thank you for the update. Goodbye."
+  },
+}
+
+const quietMacLine: CallTransport = {
+  mode: "MacContinuity",
+  name: "quiet-mac-line",
+  effect arm() {
+    return { armed: true, audioRouteLeased: true }
+  },
+  effect dial(context) {
+    return { connected: true, remoteCallId: `mac-${context.callId}` }
+  },
+  effect speak() {
+    return { audio: new Uint8Array(0), byteLength: 0 }
+  },
+  effect sendDtmf() {
+    return new Uint8Array(0)
+  },
+  effect hangup() {
+    return { hangupConfirmed: true, leaseReleased: true }
+  },
+}
+
+const personSaysYes = createTestApprovalDesk(async () => ({ approved: true, detail: "test person" }))
+
+effect function openTestRuntime(): Parameters<typeof makeBlueboxRuntimeMcpLayer>[0]!!Scope.Scope {
+  const dir = try acquireRelease(
+    Effect.sync(() => makeTempBlueboxDir()),
+    (made) => Effect.sync(() => removeTempBlueboxDir(made)),
+  )
+  const store = try acquireRelease(orDie(openBlueboxStore({ dataDir: dir })), (opened) => opened.close())
+  return {
+    store,
+    voiceClient: createVoiceClient({ mode: "test", dataDir: dir }),
+    relayHub: try createChatRelayHub(),
+    transports: { MacContinuity: quietMacLine },
+    brain: politeBrain,
+    approvals: personSaysYes,
+  }
+}
+
+function makeTestLayers(
+  options: {
+    readonly oauthPersistPath?: string
+    readonly searchContacts?: ContactsSearchExecutor
+    readonly approvals?: ApprovalDesk
+  } = {},
+) {
+  return Layer.unwrap(
+    effect {
+      return makeBlueboxRuntimeMcpLayer({ ...(try openTestRuntime()), ...options })
+    },
   )
 }
 
@@ -67,7 +116,13 @@ function readToolJson(res: unknown): Record<string, unknown> {
 
 describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
   it.effect('enforces voice consent, rehearsal, policy dial gating, audio lease exclusivity, and chat-relay over MCP tools (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', effect () => {
-    provide makeTestLayers() {
+    let personAnswer = false
+    const askedPerson: string[] = []
+    const approvals = createTestApprovalDesk(async (question) => {
+      askedPerson.push(question)
+      return { approved: personAnswer, detail: "cancelled" }
+    })
+    provide makeTestLayers({ approvals }) {
       const policy = try Policy.Machine
       const callMachine = try Call.Machine
       const backend = try BlueboxMcpBackend
@@ -78,7 +133,6 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
 
       const agentPair = try connectInMemoryMcpClient({
         actorId: "mcp-agent",
-        humanConfirmed: false,
       })
 
       const listed = try tryPromise(() => agentPair.client.listTools())
@@ -192,20 +246,26 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(readToolJson(blockedLocalSafe).error, "POLICY_DENIED"))
 
       try policy.send({ type: "setPosture", nextPosture: "Supervised" })
-      try policy.send({ type: "addAllowlistNumber", destination: "+14155550101" })
+      try policy.send({ type: "addAllowlistNumber", destination: "+14155550101", humanConfirmed: true })
 
       const blockedUnconfirmed = try tryPromise(() =>
         agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
       )
       try Effect.try(() => assert.strictEqual(blockedUnconfirmed.isError, true))
       try Effect.try(() => assert.strictEqual(readToolJson(blockedUnconfirmed).error, "HUMAN_CONFIRMATION_REQUIRED"))
+      try Effect.try(() => assert.strictEqual(askedPerson.length, 1))
+      try Effect.try(() => assert.ok(askedPerson[0]?.includes("+14155550101") && askedPerson[0].includes("Confirm appointment time")))
 
-      const humanPair = try connectInMemoryMcpClient({
-        actorId: "local-human",
-        humanConfirmed: true,
-      })
+      try policy.send({ type: "setPosture", nextPosture: "LiveAutonomous" })
+      const blockedAutonomous = try tryPromise(() =>
+        agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
+      )
+      try Effect.try(() => assert.strictEqual(readToolJson(blockedAutonomous).error, "HUMAN_CONFIRMATION_REQUIRED"))
+      try policy.send({ type: "setPosture", nextPosture: "Supervised" })
+
+      personAnswer = true
       const dialedRes = try tryPromise(() =>
-        humanPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
+        agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
       )
       try Effect.try(() => assert.strictEqual(dialedRes.isError, false))
       const policyAfterDial = try policy.get()
@@ -237,7 +297,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(cleanReply.isError, false))
 
       const hangupRes = try tryPromise(() =>
-        agentPair.client.callTool({ name: "call_hangup", arguments: { callId: "call-live-1", hangupConfirmed: true } }),
+        agentPair.client.callTool({ name: "call_hangup", arguments: { callId: "call-live-1" } }),
       )
       try Effect.try(() => assert.strictEqual(hangupRes.isError, false))
       const afterHangup = try callMachine.get()
@@ -257,7 +317,6 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.ok(Array.isArray(allowlistJson.allowlist) && allowlistJson.allowlist.length === 1))
 
       try tryPromise(() => agentPair.close())
-      try tryPromise(() => humanPair.close())
     }
   })
 
@@ -266,7 +325,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
     const persistPath = `${tmpDir}/oauth-state.json`
     try ensuring(
       effect {
-        provide makeTestLayers(persistPath) {
+        provide makeTestLayers({ oauthPersistPath: persistPath }) {
           const pairing = try Pairing.Machine
           const oauthStore = try OAuthServerStore
           const server = try startHttpMcpServer({ host: "127.0.0.1", port: 0 })
@@ -399,19 +458,34 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           const forgedPost = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/authorize`, {
               method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
+              headers: { "content-type": "application/x-www-form-urlencoded", origin: server.url },
               body: "csrf_token=forged-token&decision=approve",
             }),
           )
           try Effect.try(() => assert.strictEqual(forgedPost.status, 403))
 
-          const approvedPost = try tryPromise(() =>
+          const postConsent = (consentToken: string, headers: Readonly<Record<string, string>>) =>
             httpRequest(`${server.url}/oauth/authorize`, {
               method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: `csrf_token=${encodeURIComponent(csrfToken)}&decision=approve`,
-            }),
-          )
+              headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+              body: new URLSearchParams({ csrf_token: consentToken, decision: "approve" }).toString(),
+            })
+          const noOriginPost = try tryPromise(() => postConsent(csrfToken, {}))
+          try Effect.try(() => assert.strictEqual(noOriginPost.status, 403))
+          const selfApproved = try tryPromise(() => postConsent(csrfToken, { origin: server.url }))
+          try Effect.try(() => {
+            assert.strictEqual(selfApproved.status, 403)
+            assert.strictEqual(selfApproved.headers.location, undefined)
+            assert.ok(selfApproved.text.includes(`Nobody has approved ${pendingPairing.sessions[0]?.userCode ?? ""} yet.`))
+          })
+          const beforeApproval = try oauthStore.getState()
+          try Effect.try(() => assert.strictEqual(beforeApproval.authCodes.size, 0))
+
+          const humanApproves = effect (sessionId: string) => {
+            try pairing.send({ type: "approvePairing", sessionId, humanConfirmed: true })
+          }
+          try humanApproves(pendingPairing.sessions[0]?.sessionId ?? "")
+          const approvedPost = try tryPromise(() => postConsent(csrfToken, { origin: server.url }))
           try Effect.try(() => assert.strictEqual(approvedPost.status, 302))
           const location = approvedPost.headers.location ?? ""
           const redirectUrl = try Effect.try(() => new URL(location))
@@ -581,13 +655,9 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
             ),
           )
           const shortVerifierCsrf = extractConsentCsrfToken(shortVerifierAuthGet.text)
-          const shortVerifierApprove = try tryPromise(() =>
-            httpRequest(`${server.url}/oauth/authorize`, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: `csrf_token=${encodeURIComponent(shortVerifierCsrf)}&decision=approve`,
-            }),
-          )
+          const shortVerifierPairing = (try pairing.get()).sessions.find((s) => s.status === "PairPending")
+          try humanApproves(shortVerifierPairing?.sessionId ?? "")
+          const shortVerifierApprove = try tryPromise(() => postConsent(shortVerifierCsrf, { origin: server.url }))
           const shortVerifierCode = (try Effect.try(() => new URL(shortVerifierApprove.headers.location ?? ""))).searchParams.get("code") ?? ""
           const shortVerifierTokenRes = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/token`, {
@@ -604,6 +674,31 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           )
           try Effect.try(() => assert.strictEqual(shortVerifierTokenRes.status, 400))
 
+          const clients = (try oauthStore.getState()).clients
+          const stale = {
+            clientName: "never-paired",
+            redirectUris: ["http://127.0.0.1:9999/callback"],
+            scopes: ["voice:read"],
+          }
+          const nowSec = Math.floor(Date.now() / 1000)
+          clients.set("two-days-old", { ...stale, clientId: "two-days-old", createdAt: nowSec - 2 * 86400 })
+          for (let i = 0; i < 300; i += 1) {
+            clients.set(`flood-${i}`, { ...stale, clientId: `flood-${i}`, createdAt: nowSec })
+          }
+          const afterFlood = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ client_name: "real-agent", redirect_uris: ["http://127.0.0.1:9999/callback"] }),
+            }),
+          )
+          try Effect.try(() => {
+            assert.strictEqual(afterFlood.status, 201)
+            assert.strictEqual(clients.size, 101)
+            assert.strictEqual(clients.has("two-days-old"), false)
+            assert.strictEqual(clients.has(clientId), true)
+          })
+
           try tryPromise(() => server.close())
         }
       },
@@ -616,17 +711,15 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
     const sampleWav = encodePcm16ToWav(synthesizeTestSpeechPcm16("Hello world test clip", { sampleRate: 16000 }).pcm16, 16000)
     const sampleBase64 = base64Encode(sampleWav)
 
-    let hangupTransportCalls = 0
+    const hangupRequests: Record<string, unknown>[] = []
     let failStoreClone = true
+    const runtime = try openTestRuntime()
     const instrumentedLayer = Layer.mergeAll(
-      Voice.machine(),
-      Policy.machine(),
-      Call.machine(),
-      Pairing.machine(),
+      makeBlueboxRuntimeMcpLayer(runtime),
       Layer.effect(
         BlueboxMcpBackend,
         effect {
-          const base = try makeInMemoryBlueboxBackend()
+          const base = try makeStoreBlueboxBackend(runtime)
           return {
             ...base,
             effect storeVoiceClip() {
@@ -636,7 +729,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
               return { stored: true, voiceId: "canonical-clone-99", clipPath: "memory://canonical-clone-99" }
             },
             effect hangupCallTransport(input) {
-              hangupTransportCalls += 1
+              hangupRequests.push({ ...input })
               return try base.hangupCallTransport(input)
             },
           }
@@ -649,7 +742,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       const policyMachine = try Policy.Machine
       const callMachine = try Call.Machine
       const backend = try BlueboxMcpBackend
-      const humanCtx = { actorId: "local-human", humanConfirmed: true }
+      const humanCtx = { actorId: "local-human" }
 
       const beforeCount = (try voiceMachine.get()).voices.length
       const failedClone = executeMcpTool(humanCtx, "voice_clone", {
@@ -672,7 +765,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(Voice.findVoice(afterOkVoices, "canonical-clone-99").voiceId, "canonical-clone-99"))
 
       try policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
-      try policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199" })
+      try policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199", humanConfirmed: true })
       try executeMcpTool(humanCtx, "call_prepare", {
         callId: "call-guard-mac",
         idempotencyKey: "idem-guard-mac",
@@ -683,11 +776,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try executeMcpTool(humanCtx, "call_dial", { callId: "call-guard-mac" })
       const macRelayTurn = try backend.enqueueRelayCallerTurn("call-guard-mac", "Still on the line?")
 
-      const unconfirmedHangup = executeMcpTool(humanCtx, "call_hangup", {
-        callId: "call-guard-mac",
-      }) catch (err) => ({ failed: true as const, code: err.code })
-      try Effect.try(() => assert.strictEqual((unconfirmedHangup as { readonly code?: string }).code, "HANGUP_CONFIRMATION_REQUIRED"))
-      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 0))
+      try Effect.try(() => assert.deepStrictEqual(hangupRequests, []))
       const stillPending = try backend.pollRelayTurn({ callId: "call-guard-mac", timeoutMs: 0 })
       try Effect.try(() => assert.strictEqual(stillPending?.turnId, macRelayTurn.turnId))
 
@@ -699,10 +788,14 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       })) as { readonly callEnded: boolean; readonly needsHangupConfirmation?: boolean }
       try Effect.try(() => assert.strictEqual(macRelayEnd.callEnded, false))
       try Effect.try(() => assert.strictEqual(macRelayEnd.needsHangupConfirmation, true))
-      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 0))
+      try Effect.try(() => assert.deepStrictEqual(hangupRequests, []))
 
-      try executeMcpTool(humanCtx, "call_hangup", { callId: "call-guard-mac", hangupConfirmed: true })
-      try Effect.try(() => assert.strictEqual(hangupTransportCalls, 1))
+      const hungUp = (try executeMcpTool(humanCtx, "call_hangup", {
+        callId: "call-guard-mac",
+        hangupConfirmed: false,
+      })) as { readonly call: { readonly status: string } }
+      try Effect.try(() => assert.strictEqual(hungUp.call.status, "CallEnded"))
+      try Effect.try(() => assert.deepStrictEqual(hangupRequests, [{ callId: "call-guard-mac", kill: false }]))
 
       try executeMcpTool(humanCtx, "call_prepare", {
         callId: "call-relay-rehearsal",
@@ -733,6 +826,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
         let hangupCount = 0
         let failNextArm = false
         let failNextDial = false
+        let endButtonWorks = true
         const hangupConfirmedArgs: boolean[] = []
         const mockMacTransport: CallTransport = {
           mode: "MacContinuity",
@@ -770,7 +864,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           effect hangup(ctx) {
             hangupCount += 1
             hangupConfirmedArgs.push(ctx.hangupConfirmed)
-            return { hangupConfirmed: ctx.hangupConfirmed, leaseReleased: true }
+            return { hangupConfirmed: endButtonWorks || ctx.hangupConfirmed, leaseReleased: true }
           },
         }
         const voiceClient = createVoiceClient({ mode: "test", dataDir: tmpDir })
@@ -779,7 +873,9 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           store,
           voiceClient,
           relayHub,
+          approvals: personSaysYes,
           transports: { MacContinuity: mockMacTransport },
+          brain: politeBrain,
           searchContacts: async (query, limit) => ({
             supported: true,
             platform: "darwin",
@@ -793,7 +889,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           }),
         })
         provide runtimeLayer {
-          const ctx = { actorId: "local-human", humanConfirmed: true }
+          const ctx = { actorId: "local-human" }
           const runtimeContact = (try executeMcpTool(ctx, "contacts_search", {
             query: "Taylor",
             limit: 5,
@@ -819,7 +915,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.ok((cloned.clipPath ?? "").endsWith(cloned.voice.voiceId)))
 
           try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
-          try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199" })
+          try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199", humanConfirmed: true })
           try executeMcpTool(ctx, "call_prepare", {
             callId: "call-rt-1",
             idempotencyKey: "idem-rt-1",
@@ -834,8 +930,19 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(liveRow?.status, "CallLive"))
           try Effect.try(() => assert.strictEqual(liveRow?.remoteCallId, "mac-call-rt-1"))
 
-          try executeMcpTool(ctx, "call_hangup", { callId: "call-rt-1", hangupConfirmed: true })
-          try Effect.try(() => assert.strictEqual(hangupCount, 1))
+          endButtonWorks = false
+          for (const claim of [{ kill: true }, { hangupConfirmed: true }, { kill: true, hangupConfirmed: true }]) {
+            const notClosed = executeMcpTool(ctx, "call_hangup", { callId: "call-rt-1", ...claim }) catch (err) => ({
+              code: err.code,
+            })
+            try Effect.try(() => assert.strictEqual((notClosed as { readonly code?: string }).code, "STILL_ON_THE_LINE"))
+          }
+          endButtonWorks = true
+          const stillLiveRow = try store.getCallRecord("call-rt-1")
+          try Effect.try(() => assert.strictEqual(stillLiveRow?.status, "CallLive"))
+
+          try executeMcpTool(ctx, "call_hangup", { callId: "call-rt-1" })
+          try Effect.try(() => assert.strictEqual(hangupCount, 4))
           const endedRow = try store.getCallRecord("call-rt-1")
           try Effect.try(() => assert.strictEqual(endedRow?.status, "CallEnded"))
 
@@ -889,7 +996,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           const rt1Summary = summaryStatus.calls.find((c) => c.callId === "call-rt-1")
           try Effect.try(() => assert.strictEqual(rt1Summary?.objective, "Verify real transport arm/dial/hangup + SQLite sync"))
 
-          const stdioServer = try buildScopedSdkServer({ actorId: "stdio-wire-agent", humanConfirmed: false })
+          const stdioServer = try buildScopedSdkServer({ actorId: "stdio-wire-agent" })
           const stdioWire = try tryPromise(() => runStdioWireRoundtrip(stdioServer))
           try Effect.try(() => assert.strictEqual(stdioWire.serverName, "bluebox"))
           try Effect.try(() => assert.strictEqual(stdioWire.toolCount, 14))
@@ -898,7 +1005,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(stdioWire.rehearsalStatus, "CallCompleted"))
           try Effect.try(() => assert.strictEqual(stdioWire.nonJsonLines.length, 0))
 
-          const drainServer = try buildScopedSdkServer({ actorId: "stdio-eof-agent", humanConfirmed: false })
+          const drainServer = try buildScopedSdkServer({ actorId: "stdio-eof-agent" })
           const drained = try tryPromise(() => runStdioEofDrainRoundtrip(drainServer))
           try Effect.try(() => assert.deepStrictEqual(drained.responseIds, [1, 2, 3]))
           try Effect.try(() => assert.ok(drained.voiceByteLength > 44))
@@ -1005,61 +1112,53 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
     try Effect.try(() => assert.strictEqual(deniedRes.reason, "permission_denied"))
     try Effect.try(() => assert.ok((deniedRes.hint ?? "").includes("System Settings")))
 
-    const mockedLayer = Layer.mergeAll(
-      Voice.machine(),
-      Policy.machine(),
-      Call.machine(),
-      Pairing.machine(),
-      inMemoryBlueboxBackendLayer({
-        searchContacts: async (query, limit) => ({
-          supported: true,
-          platform: "darwin",
-          query,
-          contacts: [
-            {
-              name: "Morgan Patel",
-              organization: "Bluebox Demo Clinic",
-              phones: [{ label: "work", raw: "(415) 555-0123", e164: "+14155550123" }],
-            },
-          ].slice(0, limit),
-        }),
-      }),
-    )
+    const clinicContacts: ContactsSearchExecutor = async (query, limit) => ({
+      supported: true,
+      platform: "darwin",
+      query,
+      contacts: [
+        {
+          name: "Morgan Patel",
+          organization: "Bluebox Demo Clinic",
+          phones: [{ label: "work", raw: "(415) 555-0123", e164: "+14155550123" }],
+        },
+      ].slice(0, limit),
+    })
 
-    provide mockedLayer {
+    provide makeTestLayers({ searchContacts: clinicContacts }) {
       const policyMachine = try Policy.Machine
       const callMachine = try Call.Machine
 
       const extraFieldErr = executeMcpTool(
-        { actorId: "agent", humanConfirmed: false },
+        { actorId: "agent" },
         "contacts_search",
         { query: "Morgan", extra: true },
       ) catch (err) => ({ code: err.code })
       try Effect.try(() => assert.strictEqual((extraFieldErr as { readonly code?: string }).code, "INVALID_INPUT"))
 
       const overLimitErr = executeMcpTool(
-        { actorId: "agent", humanConfirmed: false },
+        { actorId: "agent" },
         "contacts_search",
         { query: "Morgan", limit: 26 },
       ) catch (err) => ({ code: err.code })
       try Effect.try(() => assert.strictEqual((overLimitErr as { readonly code?: string }).code, "INVALID_INPUT"))
 
       const blankQueryErr = executeMcpTool(
-        { actorId: "agent", humanConfirmed: false },
+        { actorId: "agent" },
         "contacts_search",
         { query: "   " },
       ) catch (err) => ({ code: err.code })
       try Effect.try(() => assert.strictEqual((blankQueryErr as { readonly code?: string }).code, "INVALID_INPUT"))
 
       const deniedScopeErr = executeMcpTool(
-        { actorId: "remote-agent", humanConfirmed: false, scopes: ["voice:read"] },
+        { actorId: "remote-agent", scopes: ["voice:read"] },
         "contacts_search",
         { query: "Morgan" },
       ) catch (err) => ({ code: err.code })
       try Effect.try(() => assert.strictEqual((deniedScopeErr as { readonly code?: string }).code, "SCOPE_DENIED"))
 
       const found = (try executeMcpTool(
-        { actorId: "remote-agent", humanConfirmed: false, scopes: ["contacts:read"] },
+        { actorId: "remote-agent", scopes: ["contacts:read"] },
         "contacts_search",
         { query: "Morgan", limit: 5 },
       )) as {

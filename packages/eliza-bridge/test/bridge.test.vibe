@@ -1,12 +1,12 @@
 // spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
 import { assert, describe, it } from "@effect/vitest"
-import { Call, Pairing, Policy, Voice, base64Encode } from "@bluebox/core"
+import { base64Encode, toErrorMessage } from "@bluebox/core"
 import {
   OAuthServerStore,
-  inMemoryBlueboxBackendLayer,
-  oauthServerStoreLayer,
+  makeBlueboxRuntimeMcpLayer,
   startHttpMcpServer,
 } from "@bluebox/mcp"
+import { createChatRelayHub, openBlueboxStore } from "@bluebox/phone"
 import { createVoiceClient, createVoiceHttpHandler } from "@bluebox/voice"
 import defaultPlugin, {
   BlueboxService,
@@ -24,14 +24,35 @@ import defaultPlugin, {
   type ModelRegistrationMetadata,
 } from "../src/index.vibe"
 
+module node {
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-eliza-test-"))
+  }
+
+  /** @throws {never} */
+  export function removeDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+import { makeTempDir, removeDir } from node
+
 function makeBridgeLayers() {
-  return Layer.mergeAll(
-    Voice.machine(),
-    Policy.machine(),
-    Call.machine(),
-    Pairing.machine(),
-    inMemoryBlueboxBackendLayer(),
-    oauthServerStoreLayer(),
+  return Layer.unwrap(
+    effect {
+      const dir = try acquireRelease(sync(() => makeTempDir()), (made) => sync(() => removeDir(made)))
+      const store = try acquireRelease(orDie(openBlueboxStore({ dataDir: dir })), (opened) => opened.close())
+      return makeBlueboxRuntimeMcpLayer({
+        store,
+        voiceClient: createVoiceClient({ mode: "test", dataDir: dir }),
+        relayHub: try createChatRelayHub(),
+      })
+    },
   )
 }
 
@@ -47,7 +68,6 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
 
       const localInvoker = try createLocalBlueboxInvoker({
         actorId: "eliza-v4-agent",
-        humanConfirmed: false,
       })
       const plugin = createBlueboxElizaPlugin({ invoker: localInvoker })
 
@@ -107,7 +127,7 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       try Effect.try(() => assert.strictEqual(discoveredAsr?.provider, "@elizaos/plugin-bluebox"))
       try Effect.try(() => assert.strictEqual(discoveredAsr?.priority, -50))
       try Effect.try(() => assert.strictEqual(discoveredTts?.provider, "@elizaos/plugin-bluebox"))
-      try Effect.try(() => assert.strictEqual(discoveredTts?.metadata?.streamable, true))
+      try Effect.try(() => assert.deepStrictEqual(discoveredTts?.metadata, { local: true, displayModel: "bluebox-local-tts" }))
       try Effect.try(() => assert.strictEqual(defaultPlugin, blueboxPlugin))
       try Effect.try(() => assert.strictEqual(namedPlugin, blueboxPlugin))
       try Effect.try(() => assert.strictEqual(blueboxPlugin.packageName, "@elizaos/plugin-bluebox"))
@@ -141,6 +161,12 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       const statusProvider = plugin.providers.find((p) => p.name === "BLUEBOX_STATUS")!
       const statusOut = try tryPromise(() => statusProvider.get(fakeRuntime, { content: { text: "" } }))
       try Effect.try(() => assert.ok(statusOut.text.includes("Bluebox Local Voice OS")))
+      const offline = createBlueboxElizaPlugin({ baseUrl: "http://127.0.0.1:9" }).providers.find((p) => p.name === "BLUEBOX_STATUS")!
+      const offlineOut = try tryPromise(() => offline.get(fakeRuntime, { content: { text: "" } }))
+      try Effect.try(() => {
+        assert.ok(offlineOut.text.startsWith("Bluebox is offline, so its posture, kill switch and calls are unknown"))
+        assert.deepStrictEqual(offlineOut.values, { blueboxAvailable: false })
+      })
 
       const speakAction = plugin.actions.find((a) => a.name === "BLUEBOX_SPEAK")!
       const listAction = plugin.actions.find((a) => a.name === "BLUEBOX_LIST_VOICES")!
@@ -166,6 +192,7 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       try Effect.try(() => assert.strictEqual(listRes.success, true))
       try Effect.try(() => assert.strictEqual(prepRes.success, true))
       try Effect.try(() => assert.ok(prepRes.text.includes("tel:+14155550199")))
+      try Effect.try(() => assert.ok(prepRes.text.endsWith("/console).") || prepRes.text.endsWith("/console.")))
       try Effect.try(() => assert.strictEqual(callStatusRes.success, true))
 
       const brain = createElizaCallBrain({ kind: "runtime", runtime: fakeRuntime })
@@ -179,6 +206,24 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
       )
       try Effect.try(() => assert.strictEqual(reply.includes("sk_car_secret1234567890"), false))
       try Effect.try(() => assert.ok(reply.includes("[REDACTED:CARTESIA")))
+
+      const turn = { callId: "call-brain-2", objective: "book a table", history: [], heard: "Hi" }
+      const noModel =
+        tryPromise({
+          try: () => createElizaCallBrain({ kind: "runtime", runtime: {} }).reply(turn),
+          catch: toErrorMessage,
+        }) catch (reason) => reason
+      const slowBrain = createElizaCallBrain({
+        kind: "runtime",
+        runtime: { useModel: () => new Promise<string>(() => undefined) },
+        timeoutMs: 60,
+      })
+      const [, nextWords] = try tryPromise(() => Promise.allSettled([slowBrain.reply(turn), slowBrain.reply(turn)]))
+      try Effect.try(() => {
+        assert.strictEqual(noModel, "This ElizaOS runtime has no useModel, so it cannot answer a call.")
+        assert.strictEqual(nextWords?.status, "rejected")
+        assert.ok(nextWords?.status === "rejected" && toErrorMessage(nextWords.reason).startsWith("The previous words of this call"))
+      })
 
       const testVoiceHttp = createVoiceHttpHandler({ client: createVoiceClient({ mode: "test" }) })
       const server = try startHttpMcpServer({
@@ -273,7 +318,7 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
           try Effect.try(() => assert.ok(arrayBufferTranscript.length > 0))
 
           let capturedVoiceId = ""
-          const localInvoker = try createLocalBlueboxInvoker({ actorId: "voice-default-check", humanConfirmed: false })
+          const localInvoker = try createLocalBlueboxInvoker({ actorId: "voice-default-check" })
           const defaultVoicePlugin = createBlueboxElizaPlugin({
             defaultVoiceId: "bf_isabella",
             invoker: {

@@ -304,6 +304,14 @@ export class Box extends DurableObject<Env> {
     if (allow && !this.#book.approve(sessionId, clientName, clientId, seconds())) {
       return null
     }
+    if (allow) {
+      this.#signIn(
+        effect {
+          const pairing = try Pairing.Machine
+          pairing.send({ type: "approvePairing", sessionId, humanConfirmed: true }) catch () => undefined
+        },
+      )
+    }
     const answer = await this.signIn(at, {
       method: "POST",
       pathname: "/oauth/authorize",

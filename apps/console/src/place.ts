@@ -1,7 +1,8 @@
 // spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
-import type { OfferView } from "@bluebox/core";
+import { isRecord, type OfferView } from "@bluebox/core";
 import { placeOf, type Place } from "../gen/console.ts";
 import { callCloud } from "./cloud/client.ts";
+import { consoleHeaders } from "./consoleKey.ts";
 import { createResource } from "./resource.ts";
 import { withTimeout } from "./timeout.ts";
 
@@ -26,18 +27,23 @@ function isKnownPublicAddress(host: string): boolean {
   );
 }
 
-async function askBluebox(signal: AbortSignal): Promise<Pick<Surroundings, "live" | "linked">> {
+async function ask(path: string, signal: AbortSignal, headers: Readonly<Record<string, string>> = {}): Promise<Readonly<Record<string, unknown>>> {
   try {
-    const response = await fetch("/api/console/snapshot", {
-      headers: { accept: "application/json" },
+    const response = await fetch(path, {
+      headers: { accept: "application/json", ...headers },
       signal: withTimeout(signal, PROBE_TIMEOUT_MS) ?? null,
     });
     const body = response.ok ? ((await response.json()) as unknown) : null;
-    const live = typeof body === "object" && body !== null && "mode" in body && body.mode === "live";
-    return { live, linked: live && "link" in body && body.link !== null };
+    return isRecord(body) ? body : {};
   } catch {
-    return { live: false, linked: false };
+    return {};
   }
+}
+
+async function askBluebox(signal: AbortSignal): Promise<Pick<Surroundings, "live" | "linked">> {
+  const live = (await ask("/health", signal)).service === "bluebox";
+  const { link } = live ? await ask("/api/console/snapshot", signal, consoleHeaders()) : {};
+  return { live, linked: isRecord(link) };
 }
 
 async function lookAround(signal: AbortSignal): Promise<Surroundings> {

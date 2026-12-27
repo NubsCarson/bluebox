@@ -1,7 +1,6 @@
-import { CoreSpec, Pairing } from "@bluebox/core";
-import { Button, Card, CardTitle, Input, cn } from "@repo/ui";
+import { CoreSpec, Pairing, type ConsoleSnapshot, type IssuedToken } from "@bluebox/core";
+import { Alert, Button, Card, CardTitle, Input, cn } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
 import { CopyButton } from "./CopyButton.tsx";
 
@@ -23,10 +22,12 @@ function pairingStatusLabel(status: Pairing.PairingStatus): string {
 export function PairingPanel({
   snapshot,
   nodeOrigin,
+  issuedToken,
   actions,
 }: {
   readonly snapshot: ConsoleSnapshot;
   readonly nodeOrigin: string;
+  readonly issuedToken: IssuedToken | undefined;
   readonly actions: ConsoleActions;
 }) {
   const [clientName, setClientName] = useState("");
@@ -140,10 +141,24 @@ export function PairingPanel({
             </span>
           </div>
 
+          {issuedToken ? (
+            <Alert variant="ok">
+              <span className="flex flex-col gap-2">
+                <span>Token {issuedToken.tokenId}, shown once. Copy it to your agent now:</span>
+                <code className="font-mono text-xs break-all">{issuedToken.bearerToken}</code>
+                <span className="flex items-center gap-2">
+                  <CopyButton text={issuedToken.bearerToken} ariaLabel="Copy bearer token" variant="primary" />
+                  <Button size="sm" variant="ghost" onClick={actions.hideIssuedToken}>
+                    Done
+                  </Button>
+                </span>
+              </span>
+            </Alert>
+          ) : null}
+
           {orderedTokens.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-background px-4 py-6 text-center text-xs text-muted-foreground">
-              No capability tokens issued. Raw bearer secrets stay sealed in the local vault; only SHA-256 hashes are
-              visible here.
+              No capability tokens issued. Bluebox shows a token once when it is issued and keeps only its SHA-256 hash.
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -197,8 +212,7 @@ export function PairingPanel({
           <div className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-foreground">ElizaOS v4</span>
-              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-ok">
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-ok" />
+              <span className="font-mono text-xs text-muted-foreground">
                 {snapshot.metadata.integrations.elizaPlugin}
               </span>
             </div>

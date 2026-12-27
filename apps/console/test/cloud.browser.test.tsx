@@ -6,7 +6,7 @@ import type { OwnLinkView } from "@bluebox/core";
 import { cdp, page } from "vitest/browser";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
-import { createConsoleRuntime, readSnapshot } from "../src/runtime.vibe";
+import { LIVE_SNAPSHOT } from "./live-snapshot.ts";
 import { NEW_KEY, OWNER, RIGHT_CODE, SUPPORT, StandIn } from "./stand-in.ts";
 
 const SIZES = [
@@ -556,7 +556,6 @@ describe("On a person's own computer", () => {
   // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
   test("the console shows the link on every tab, and switches it off after one question", async () => {
     await page.viewport(390, 844);
-    const own = createConsoleRuntime();
     let link: OwnLinkView | null = {
       address: "https://cloud.example.com/mcp/lnk_1",
       connected: true,
@@ -566,10 +565,10 @@ describe("On a person's own computer", () => {
     vi.mocked(fetch).mockImplementation((input, init) => {
       const path = new URL(input instanceof Request ? input.url : input, window.location.origin).pathname;
       if (path === "/api/console/action") {
-        sent.push(String(init?.body));
+        sent.push(typeof init?.body === "string" ? init.body : "");
         link = null;
       }
-      return Promise.resolve(Response.json({ ...own.runSync(readSnapshot()), mode: "live", link }));
+      return Promise.resolve(Response.json({ ...LIVE_SNAPSHOT, link }));
     });
     open("/console");
     const status = page.getByRole("region", { name: "Link to online agents" });
@@ -589,26 +588,25 @@ describe("On a person's own computer", () => {
     link = { address: "https://cloud.example.com/mcp/lnk_1", connected: false, allowed: ["VoiceRead"] };
     open("/console");
     await says("set up, but not connected right now");
-    await own.dispose();
   });
 
   test("a running Bluebox is never asked what is for sale, and nothing is sold", async () => {
     const asked: string[] = [];
     let link: OwnLinkView | null = null;
     vi.mocked(fetch).mockImplementation((input) => {
-      asked.push(new URL(input instanceof Request ? input.url : input, window.location.origin).href);
-      return Promise.resolve(Response.json({ mode: "live", link }));
+      asked.push(new URL(input instanceof Request ? input.url : input, window.location.origin).pathname);
+      return Promise.resolve(Response.json({ service: "bluebox", link }));
     });
     vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", "https://cloud.example.com");
     open("/prices");
-    await expect.element(words("It sells nothing and never calls us.")).toBeVisible();
+    await expect.element(words("It sells nothing, and it never calls us unless you link it.")).toBeVisible();
     link = { address: "https://cloud.example.com/mcp/lnk_1", connected: true, allowed: ["VoiceRead"] };
     open("/prices");
     await expect.element(words("It is linked to the hosted service, because you set that up.")).toBeVisible();
     expect(page.getByRole("link", { name: /^Get |hosted service/ }).elements()).toHaveLength(0);
     open("/account");
     await expect.element(words("There are no accounts here")).toBeVisible();
-    expect(new Set(asked)).toEqual(new Set([`${window.location.origin}/api/console/snapshot`]));
+    expect(new Set(asked)).toEqual(new Set(["/health", "/api/console/snapshot"]));
     vi.unstubAllEnvs();
   });
 });

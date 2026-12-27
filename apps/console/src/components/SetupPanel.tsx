@@ -1,6 +1,9 @@
+import { isRecord } from "@bluebox/core";
 import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { consoleHeaders } from "../consoleKey.ts";
 import { withTimeout } from "../timeout.ts";
+import { extractErrorMessage } from "../useConsole.ts";
 
 type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
 
@@ -36,10 +39,6 @@ const VALID_PANES = new Set<string>(["accessibility", "contacts", "microphone", 
 const SETUP_TIMEOUT_MS = 10_000;
 const INITIAL_SETUP_STATE: SetupStoreState = { loading: true, report: null, error: "" };
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSetupCheckItem(value: unknown): value is SetupCheckItem {
   if (!isRecord(value)) return false;
   if (
@@ -74,14 +73,6 @@ function isSetupReport(value: unknown): value is SetupReport {
   );
 }
 
-function extractSetupError(payload: unknown, fallback: string): string {
-  if (isRecord(payload)) {
-    if (typeof payload.message === "string" && payload.message.trim() !== "") return payload.message.trim();
-    if (typeof payload.error === "string" && payload.error.trim() !== "") return payload.error.trim();
-  }
-  return fallback;
-}
-
 const setupListeners = new Set<() => void>();
 let setupState: SetupStoreState = INITIAL_SETUP_STATE;
 let setupSeq = 0;
@@ -114,7 +105,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
   emitSetup({ loading: true, report: setupState.report, error: "" });
   try {
     const res = await fetch("/api/console/setup", {
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...consoleHeaders() },
       signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
     });
     if (seq !== setupSeq) return null;
@@ -124,7 +115,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
       emitSetup({
         loading: false,
         report: setupState.report,
-        error: extractSetupError(payload, `HTTP ${String(res.status)}`),
+        error: extractErrorMessage(payload, `HTTP ${String(res.status)}`),
       });
       return null;
     }
@@ -329,13 +320,13 @@ export function SetupPanel() {
     try {
       const res = await fetch("/api/console/setup/open", {
         method: "POST",
-        headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+        headers: { "content-type": "application/json", ...consoleHeaders() },
         body: JSON.stringify({ pane }),
         signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
       });
       const payload = (await res.json().catch(() => null)) as unknown;
       if (!res.ok) {
-        setNotice(extractSetupError(payload, `Could not open ${pane} settings (HTTP ${String(res.status)})`));
+        setNotice(extractErrorMessage(payload, `Could not open ${pane} settings (HTTP ${String(res.status)})`));
         return;
       }
       if (isRecord(payload) && isSetupReport(payload.report)) {
@@ -378,7 +369,7 @@ export function SetupPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Local voice needs zero permissions. Carrier SIP works zero-click anywhere; Mac Continuity uses optional macOS toggles below.
+          Local voice needs zero permissions. Carrier SIP needs none either. Calls from this Mac need the toggles below, so Bluebox can also hang up for you.
         </p>
         <button
           type="button"
@@ -462,9 +453,9 @@ export function SetupPanel() {
           <code>{`# Live Voice Mode for ANY agent or CLI (zero phone call)
 pnpm bluebox talk --cmd "claude -p" --voice af_heart
 
-# Zero-click Carrier SIP (Telnyx, Twilio SIP, VoIP.ms, SignalWire)
+# Carrier SIP (Telnyx, Twilio SIP, VoIP.ms, SignalWire)
 BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \\
-  pnpm bluebox call live --mode Carrier --to +14155550101 --confirm`}</code>
+  pnpm bluebox call live --mode Carrier --to +14155550101`}</code>
         </pre>
       </div>
 

@@ -1,22 +1,21 @@
 export {
   type WavAudio,
   computePcm16Rms,
+  concatPcm16,
   decodeAlaw,
   decodeMulaw,
   decodeWavToPcm16,
   encodeAlaw,
   encodeMulaw,
   encodePcm16ToWav,
-  float32ToBytes,
-  float32ToPcm16,
   generateDtmfPcm16,
   pcm16ToBytes,
-  pcm16ToFloat32,
   resamplePcm16,
   synthesizeTestSpeechPcm16,
 } from "./audio.vibe"
-export { createVoiceClient } from "./client.vibe"
+export { createVoiceClient, mapDaemonStatus } from "./client.vibe"
 export { type VoiceHttpHandlerOptions, createVoiceHttpHandler } from "./http.vibe"
+export { BodyTooLargeError, isFromThisComputer, readRequestBody, readTextIfExists, resolveDataDir, writePrivateFile } from "./platform.ts"
 export { createVoiceDaemonSupervisor, inspectVoiceEnvironment } from "./supervisor.vibe"
 export {
   type AudioContainer,
@@ -26,7 +25,7 @@ export {
   DEFAULT_VOICE_DAEMON_HOST,
   DEFAULT_VOICE_DAEMON_PORT,
   type EngineStatusInfo,
-  MAX_WS_STT_BUFFER_BYTES,
+  type PairedTokenCheck,
   type SampleRate,
   type SynthesizeRequest,
   type SynthesizeResult,

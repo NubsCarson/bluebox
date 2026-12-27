@@ -1,62 +1,33 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { CARTESIA_API_KEY_SECRET_ID, base64UrlEncode, sha256Bytes } from "@bluebox/core";
-import { makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
-import { createChatRelayHub } from "@bluebox/phone";
-import { createVoiceHttpHandler } from "@bluebox/voice";
+import { promisify } from "node:util";
+import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer } from "@bluebox/mcp";
+import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   commands,
   createCliVoiceClient,
   createContactsCommand,
   createLiveConsoleApiHandler,
-  runCli,
+  loadConsoleKey,
   withBlueboxStore,
-  type RegisteredCommand,
 } from "../src/index.ts";
+import { REPO_ROOT, invokeCli, knock, startModel, withServe, withTmpDir } from "./harness.ts";
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
-
-async function invokeCli(
-  argv: readonly string[],
-  customCommands: readonly RegisteredCommand[] = commands,
-): Promise<{
-  readonly code: number;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly json?: Record<string, unknown>;
-}> {
-  let stdout = "";
-  let stderr = "";
-  const code = await runCli({
-    argv,
-    commands: customCommands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
-      },
-    },
-  });
-  let json: Record<string, unknown> | undefined;
-  try {
-    const parsed: unknown = JSON.parse(stdout);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      json = parsed as Record<string, unknown>;
-    }
-  } catch {
-    json = undefined;
-  }
-  return { code, stdout, stderr, ...(json ? { json } : {}) };
-}
+const model = await startModel();
+afterAll(model.stop);
+beforeEach(() => {
+  vi.stubEnv("BLUEBOX_LLM_URL", model.url);
+  vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+  vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
+});
 
 describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
   test('executes init, doctor, voice, allowlist, policy, call, pair, and mcp commands with --json (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
@@ -175,6 +146,13 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
         "--json",
       ]);
       expect(rehearseRes.code).toBe(0);
+      const rehearsed = rehearseRes.json?.data as { readonly synthesizedBytes: number; readonly turns: readonly { readonly text: string }[] };
+      expect(rehearsed.turns.map((turn) => turn.text)).toEqual([
+        AI_DISCLOSURE_LINE,
+        "Hello, how can I help you today?",
+        expect.stringMatching(/^Reply \d+\.$/) as string,
+      ]);
+      expect(rehearsed.synthesizedBytes).toBeGreaterThan(44);
 
       const prepRes = await invokeCli([
         "call",
@@ -241,244 +219,191 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       expect(smokeRes.json?.ok).toBe(true);
       const smokeData = smokeRes.json?.data as Record<string, unknown>;
       expect(smokeData.consoleSnapshotMode).toBe("live");
-      expect(smokeData.consoleCsrfBlockedStatus).toBe(403);
+      expect(smokeData.consoleLockedStatus).toBe(401);
       expect(smokeData.consoleActionStatus).toBe(200);
       expect(smokeData.ttsStatus).toBe(200);
       expect(smokeData.mcpChallengeStatus).toBe(401);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 
-      await withBlueboxStore(tmpDir, async (store) => {
-        const voiceHttpClient = createCliVoiceClient({
-          dataDir: tmpDir,
-          testMode: true,
-          machine: store.voiceMachine,
+    await withServe(["--test-voice"], ({ url, dir }) =>
+      withBlueboxStore(dir, async (store) => {
+        const relay = JSON.parse(fs.readFileSync(path.join(dir, "relay.json"), "utf8")) as Record<string, string>;
+        const wellKnownSkill = await fetch(`${url}/.well-known/agent-skills/bluebox/SKILL.md`);
+        expect(wellKnownSkill.status).toBe(200);
+        expect(await wellKnownSkill.text()).toContain("Bluebox Agent Skill");
+
+        const voicesRes = await fetch(`${url}/voices`);
+        expect(voicesRes.status).toBe(200);
+
+        const consoleHeaders = { "X-Bluebox-Console": loadConsoleKey(dir) };
+        const snapRes = await fetch(`${url}/api/console/snapshot`, { headers: consoleHeaders });
+        const snapJson = (await snapRes.json()) as {
+          readonly mode: string;
+          readonly policy: { readonly keyring: { readonly keys: unknown[] } };
+          readonly pairing: { readonly vault: { readonly tokens: unknown[] } };
+        };
+        expect(snapJson.mode).toBe("live");
+        expect(snapJson.policy.keyring.keys.length).toBe(0);
+        expect(snapJson.pairing.vault.tokens.length).toBe(0);
+
+        const callerTurnPromise = fetch(`${url}/api/relay/caller`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${String(relay.callerKey)}`,
+          },
+          body: JSON.stringify({ callId: "relay-e2e-1", heard: "Are you open on Sunday?" }),
         });
-        const voiceMcpClient = createCliVoiceClient({
-          dataDir: tmpDir,
-          testMode: true,
+        const nextRes = await fetch(`${url}/api/relay/next?callId=relay-e2e-1&waitMs=2000`, {
+          headers: { authorization: `Bearer ${String(relay.chatKey)}` },
         });
-        const voiceHttp = createVoiceHttpHandler({ client: voiceHttpClient });
-        const relayHub = await Effect.runPromise(createChatRelayHub());
-        const mcpLayer = makeBlueboxRuntimeMcpLayer({
-          store,
-          voiceClient: voiceMcpClient,
-          relayHub,
+        const nextJson = (await nextRes.json()) as { readonly pending: { readonly turnId: string } | null };
+        expect(nextJson.pending?.turnId).toBeTruthy();
+
+        const replyRes = await fetch(`${url}/api/relay/reply`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${String(relay.chatKey)}`,
+          },
+          body: JSON.stringify({
+            callId: "relay-e2e-1",
+            turnId: nextJson.pending?.turnId,
+            reply: "Yes, we are open from 9 AM to 5 PM.",
+          }),
         });
-        let baseUrl = "";
-        const consoleApi = createLiveConsoleApiHandler({
-          store,
-          voiceClient: voiceMcpClient,
-          relayHub,
-          getBaseUrl: () => baseUrl,
+        expect(replyRes.status).toBe(200);
+        const callerFinal = (await (await callerTurnPromise).json()) as { readonly status: string; readonly reply: string };
+        expect(callerFinal.status).toBe("replied");
+        expect(callerFinal.reply).toContain("9 AM to 5 PM");
+
+        const regRes = await fetch(`${url}/oauth/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_name: "e2e-agent",
+            redirect_uris: ["http://127.0.0.1:9998/cb"],
+            scope: "voice:read voice:clone policy:read",
+          }),
         });
-
-        const running = await Effect.runPromise(
-          Effect.provide(
-            startHttpMcpServer({
-              host: "127.0.0.1",
-              port: 0,
-              skillFilePath: path.join(REPO_ROOT, "skills/bluebox/SKILL.md"),
-              rawHandler: (req, res) => voiceHttp.handleHttp(req, res),
-              upgradeHandler: (req, socket, head) => voiceHttp.handleUpgrade(req, socket, head),
-              extraHandler: async (req) => {
-                if (req.pathname.startsWith("/api/relay/")) {
-                  const parsed = req.rawBody ? (JSON.parse(req.rawBody) as unknown) : undefined;
-                  const out = await Effect.runPromise(
-                    relayHub.handleHttpRequest({
-                      method: req.method,
-                      path: req.pathname,
-                      headers: req.headers,
-                      query: req.searchParams,
-                      body: parsed,
-                    }),
-                  );
-                  return {
-                    status: out.status,
-                    headers: { "content-type": "application/json; charset=utf-8", ...out.headers },
-                    body: JSON.stringify(out.body),
-                  };
-                }
-                return consoleApi(req);
-              },
-            }),
-            mcpLayer,
-          ),
-        );
-        baseUrl = running.url;
-
-        try {
-          const wellKnownSkill = await fetch(`${running.url}/.well-known/agent-skills/bluebox/SKILL.md`);
-          expect(wellKnownSkill.status).toBe(200);
-          expect(await wellKnownSkill.text()).toContain("Bluebox Agent Skill");
-
-          const voicesRes = await fetch(`${running.url}/voices`);
-          expect(voicesRes.status).toBe(200);
-
-          const snapRes = await fetch(`${running.url}/api/console/snapshot`);
-          const snapJson = (await snapRes.json()) as {
-            readonly mode: string;
-            readonly policy: { readonly keyring: { readonly keys: unknown[] } };
-            readonly pairing: { readonly vault: { readonly tokens: unknown[] } };
-          };
-          expect(snapJson.mode).toBe("live");
-          expect(snapJson.policy.keyring.keys.length).toBe(0);
-          expect(snapJson.pairing.vault.tokens.length).toBe(0);
-
-          const callerTurnPromise = fetch(`${running.url}/api/relay/caller`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${relayHub.callerKey}`,
-            },
-            body: JSON.stringify({ callId: "relay-e2e-1", heard: "Are you open on Sunday?" }),
-          });
-          const nextRes = await fetch(`${running.url}/api/relay/next?callId=relay-e2e-1&waitMs=2000`, {
-            headers: { authorization: `Bearer ${relayHub.chatKey}` },
-          });
-          const nextJson = (await nextRes.json()) as { readonly pending: { readonly turnId: string } | null };
-          expect(nextJson.pending?.turnId).toBeTruthy();
-
-          const replyRes = await fetch(`${running.url}/api/relay/reply`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${relayHub.chatKey}`,
-            },
-            body: JSON.stringify({
-              callId: "relay-e2e-1",
-              turnId: nextJson.pending?.turnId,
-              reply: "Yes, we are open from 9 AM to 5 PM.",
-            }),
-          });
-          expect(replyRes.status).toBe(200);
-          const callerFinal = (await (await callerTurnPromise).json()) as { readonly status: string; readonly reply: string };
-          expect(callerFinal.status).toBe("replied");
-          expect(callerFinal.reply).toContain("9 AM to 5 PM");
-
-          const regRes = await fetch(`${running.url}/oauth/register`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              client_name: "e2e-agent",
-              redirect_uris: ["http://127.0.0.1:9998/cb"],
-              scope: "voice:read policy:read",
-            }),
-          });
-          const clientId = String(((await regRes.json()) as { readonly client_id: string }).client_id);
-          const verifier = "bluebox-serve-e2e-verifier-0123456789abcdef0123456789";
-          const challenge = base64UrlEncode(sha256Bytes(verifier));
-          const consentHtml = await (
-            await fetch(
-              `${running.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9998/cb")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
-            )
-          ).text();
-          const csrf = /name="csrf_token"\s+value="([^"]+)"/i.exec(consentHtml)?.[1] ?? "";
-          const approveRes = await fetch(`${running.url}/oauth/authorize`, {
+        const clientId = String(((await regRes.json()) as { readonly client_id: string }).client_id);
+        const verifier = "bluebox-serve-e2e-verifier-0123456789abcdef0123456789";
+        const challenge = base64UrlEncode(sha256Bytes(verifier));
+        const consentHtml = await (
+          await fetch(
+            `${url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9998/cb")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+          )
+        ).text();
+        const csrf = /name="csrf_token"\s+value="([^"]+)"/i.exec(consentHtml)?.[1] ?? "";
+        const submitConsent = () =>
+          fetch(`${url}/oauth/authorize`, {
             method: "POST",
             redirect: "manual",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
+            headers: { "content-type": "application/x-www-form-urlencoded", origin: url },
             body: `csrf_token=${encodeURIComponent(csrf)}&decision=approve`,
           });
-          const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
-          const tokenJson = (await (
-            await fetch(`${running.url}/oauth/token`, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: new URLSearchParams({
-                grant_type: "authorization_code",
-                code,
-                client_id: clientId,
-                redirect_uri: "http://127.0.0.1:9998/cb",
-                code_verifier: verifier,
-              }).toString(),
-            })
-          ).json()) as { readonly access_token: string };
+        const selfApproved = await submitConsent();
+        expect(selfApproved.status).toBe(403);
+        expect(selfApproved.headers.get("location")).toBeNull();
+        const userCode = /BLUE-[A-Z0-9]+/.exec(consentHtml)?.[0] ?? "";
+        expect((await invokeCli(["pair", "approve", userCode, "--data-dir", dir])).code).toBe(0);
+        const approveRes = await submitConsent();
+        const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
+        const tokenJson = (await (
+          await fetch(`${url}/oauth/token`, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              client_id: clientId,
+              redirect_uri: "http://127.0.0.1:9998/cb",
+              code_verifier: verifier,
+            }).toString(),
+          })
+        ).json()) as { readonly access_token: string };
 
-          const mcpRes = await fetch(`${running.url}/mcp`, {
+        const callTool = async (name: string, args: Record<string, unknown>) => {
+          const res = await fetch(`${url}/mcp`, {
             method: "POST",
             headers: {
               "content-type": "application/json",
               accept: "application/json, text/event-stream",
               authorization: `Bearer ${tokenJson.access_token}`,
             },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 7,
-              method: "tools/call",
-              params: { name: "voice_list", arguments: {} },
-            }),
+            body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } }),
           });
-          expect(mcpRes.status).toBe(200);
-          expect(await mcpRes.text()).toContain("af_heart");
+          expect(res.status).toBe(200);
+          const answer = (await res.json()) as { readonly result: { readonly content: readonly { readonly text: string }[] } };
+          return answer.result.content[0]?.text ?? "";
+        };
+        expect(await callTool("voice_list", {})).toContain("af_heart");
 
-          await Effect.runPromise(store.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonWarming" }));
-          await Effect.runPromise(
-            store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", "sk_car_test_console_check"),
-          );
-          const syncedSnap = (await (await fetch(`${running.url}/api/console/snapshot`)).json()) as {
-            readonly voice: { readonly daemonStatus: string };
-            readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
-          };
-          expect(syncedSnap.voice.daemonStatus).toBe("DaemonReady");
-          expect(syncedSnap.metadata.engines.find((e) => e.id === "cartesia")?.ready).toBe(true);
+        await Effect.runPromise(store.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonWarming" }));
+        await Effect.runPromise(
+          store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", "sk_car_test_console_check"),
+        );
+        const syncedSnap = (await (await fetch(`${url}/api/console/snapshot`, { headers: consoleHeaders })).json()) as {
+          readonly voice: { readonly daemonStatus: string };
+          readonly policy: { readonly configuredSecretIds: readonly string[] };
+          readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
+        };
+        expect(syncedSnap.voice.daemonStatus).toBe("DaemonReady");
+        expect(syncedSnap.policy.configuredSecretIds).toEqual([CARTESIA_API_KEY_SECRET_ID]);
+        expect(JSON.stringify(syncedSnap)).not.toContain("sk_car_test_console_check");
+        expect(syncedSnap.metadata.engines).toMatchObject([
+          { id: "paradee", ready: false },
+          { id: "kokoro", ready: false },
+          { id: "phonon2", ready: false },
+          { id: "fluidaudio", ready: false },
+        ]);
 
-          const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
-            const res = await fetch(`${running.url}/api/console/action`, {
-              method: "POST",
-              headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
-              body: JSON.stringify({ action, payload }),
-            });
-            expect(res.status).toBe(200);
-            return (await res.json()) as {
-              readonly call: { readonly calls: readonly { readonly callId: string; readonly status: string }[] };
-            };
-          };
-          const afterPrep = await postConsoleAction("prepareCall", {
-            mode: "Rehearsal",
-            destination: "+14155550101",
-            voiceId: "af_heart",
+        const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
+          const res = await fetch(`${url}/api/console/action`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...consoleHeaders },
+            body: JSON.stringify({ action, payload }),
           });
-          const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
-          expect(createdCallId.length).toBeGreaterThan(0);
-          await postConsoleAction("approveAndDial", { callId: createdCallId });
-          await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
-          await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
-          await postConsoleAction("completeCall", { callId: createdCallId });
-          const sqliteRow = await Effect.runPromise(store.getCallRecord(createdCallId));
-          expect(sqliteRow?.status).toBe("CallCompleted");
-          expect(sqliteRow?.turnCount).toBeGreaterThanOrEqual(3);
-          expect(sqliteRow?.endedAt).toBeDefined();
+          expect(res.status).toBe(200);
+          return (await res.json()) as {
+            readonly call: { readonly calls: readonly { readonly callId: string; readonly status: string }[] };
+          };
+        };
+        const afterPrep = await postConsoleAction("prepareCall", {
+          mode: "Rehearsal",
+          destination: "+14155550101",
+          voiceId: "af_heart",
+        });
+        const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
+        expect(createdCallId.length).toBeGreaterThan(0);
+        const activeCalls = async () =>
+          ((await (await fetch(`${url}/health`)).json()) as { readonly activeCalls: number }).activeCalls;
+        expect(await activeCalls()).toBe(0);
+        await postConsoleAction("approveAndDial", { callId: createdCallId });
+        expect(await activeCalls()).toBe(1);
+        await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
+        await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
+        await postConsoleAction("completeCall", { callId: createdCallId });
+        const sqliteRow = await Effect.runPromise(store.getCallRecord(createdCallId));
+        expect(sqliteRow?.status).toBe("CallCompleted");
+        expect(sqliteRow?.turnCount).toBeGreaterThanOrEqual(3);
+        expect(sqliteRow?.endedAt).toBeDefined();
 
-          const clonedVoice = await Effect.runPromise(
-            voiceMcpClient.cloneVoice({
-              clip: new Uint8Array(128),
-              name: "Console Delete Check",
-              language: "en-US",
-              access: "private",
-              speakerConsent: true,
-            }),
-          );
-          await Effect.runPromise(
-            store.voiceMachine.send({
-              type: "cloneVoice",
-              voiceId: clonedVoice.id,
-              name: clonedVoice.name,
-              engine: "EngineQwenClone",
-              language: "en-US",
-              access: "VoicePrivate",
-              speakerConsent: true,
-            }),
-          );
-          await postConsoleAction("deleteVoice", { voiceId: clonedVoice.id });
-          const remainingVoices = await Effect.runPromise(voiceMcpClient.listVoices());
-          expect(remainingVoices.some((v) => v.id === clonedVoice.id)).toBe(false);
-        } finally {
-          await running.close();
-        }
-      });
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
+        const cloned = JSON.parse(
+          await callTool("voice_clone", {
+            name: "Console Delete Check",
+            audioBase64: Buffer.alloc(128).toString("base64"),
+            speakerConsent: true,
+          }),
+        ) as { readonly voice: { readonly voiceId: string } };
+        expect(fs.readdirSync(path.join(dir, "voices"))).toEqual([cloned.voice.voiceId]);
+        await postConsoleAction("deleteVoice", { voiceId: cloned.voice.voiceId });
+        expect(fs.readdirSync(path.join(dir, "voices"))).toEqual([]);
+      }),
+    );
+  }, 60_000);
 
   test('spawns bluebox mcp --stdio as a child process and completes JSON-RPC initialize, tools/list, tools/call, and clean EOF shutdown (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-stdio-e2e-"));
@@ -587,6 +512,8 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       );
       expect(rehearsal.isError).toBe(false);
       expect((rehearsal.data.call as { readonly status?: string }).status).toBe("CallCompleted");
+      expect(rehearsal.data.synthesizedBytes).toBeGreaterThan(44);
+      expect(JSON.stringify(rehearsal.data.turns)).toMatch(/Hello from stdio pipe.*Reply \d+\./);
 
       child.stdin.end();
       const exitSignal = AbortSignal.timeout(8_000);
@@ -831,5 +758,496 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
 
     const badLimitText = await invokeCli(["contacts", "search", "Samira", "--limit", "abc", "--json"], mockCommands);
     expect(badLimitText.code).toBe(2);
+  });
+});
+
+async function callTool(store: BlueboxStoreHandle, name: string, args: Record<string, unknown>) {
+  const layer = makeBlueboxRuntimeMcpLayer({
+    store,
+    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, voicePort: 9 }),
+    relayHub: await Effect.runPromise(createChatRelayHub()),
+  });
+  return Effect.runPromise(
+    Effect.provide(executeMcpToolAsCallResult({ actorId: "agent" }, name, args), layer),
+  );
+}
+
+async function consoleActions(
+  store: BlueboxStoreHandle,
+  transports?: Parameters<typeof createLiveConsoleApiHandler>[0]["transports"],
+) {
+  const handler = createLiveConsoleApiHandler({
+    store,
+    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, testMode: true }),
+    relayHub: await Effect.runPromise(createChatRelayHub()),
+    ...(transports ? { transports } : {}),
+    getBaseUrl: () => "http://127.0.0.1:4290",
+  });
+  return async (action: string, payload: Record<string, unknown>) => {
+    const res = await handler({
+      method: "POST",
+      url: "/api/console/action",
+      pathname: "/api/console/action",
+      searchParams: {},
+      headers: { host: "127.0.0.1:4290", "x-bluebox-console": loadConsoleKey(store.dataDir) },
+      rawBody: JSON.stringify({ action, payload }),
+      incoming: {} as never,
+      response: {} as never,
+    });
+    return { status: res?.status, body: String(res?.body) };
+  };
+}
+
+describe('results say what really happened (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  test('a refused dial, a voice worker that is off and a failed MCP tool all give their reason (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+    await withTmpDir(async (dir) => {
+      await invokeCli(["call", "prepare", "--to", "+14155550101", "--id", "refused-1", "--data-dir", dir]);
+      const dial = await invokeCli(["call", "dial", "refused-1", "--data-dir", dir]);
+      expect(dial).toMatchObject({ code: 1, stderr: "error: LocalSafe safety posture prohibits live outbound dialing\n" });
+
+      const speak = await invokeCli(["voice", "speak", "hi", "--voice-port", "9", "--data-dir", dir]);
+      expect(speak.code).toBe(1);
+      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: bluebox serve --spawn-voice");
+
+      await withBlueboxStore(dir, async (store) => {
+        const heard = await callTool(store, "voice_transcribe", { audioBase64: Buffer.from("RIFF").toString("base64") });
+        expect(heard.isError).toBe(true);
+        expect(JSON.stringify(heard.content)).toContain("Voice transcription failed: Transcription request failed: The voices are not running.");
+      });
+    });
+  });
+
+  test('no command prints the language model key, and the model still gets it (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    const seenAuth: (string | undefined)[] = [];
+    const llm = http.createServer((req, res) => {
+      seenAuth.push(req.headers.authorization);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(req.url === "/v1/models" ? { data: [{ id: "tiny" }] } : { choices: [{ message: { content: "Hello there." } }] }));
+    });
+    await new Promise<void>((resolve) => llm.listen(0, "127.0.0.1", resolve));
+    const { port } = llm.address() as AddressInfo;
+    vi.stubEnv("BLUEBOX_LLM_URL", `http://127.0.0.1:${String(port)}`);
+    vi.stubEnv("BLUEBOX_LLM_API_KEY", "fixture-llm-key-123456");
+    try {
+      await withTmpDir(async (dir) => {
+        await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", dir]);
+        await invokeCli(["policy", "posture", "LiveAutonomous", "--data-dir", dir]);
+        const outputs = await Promise.all([
+          invokeCli(["brain", "status", "--json"]),
+          invokeCli(["doctor", "--data-dir", dir, "--json"]),
+          invokeCli(["setup", "--data-dir", dir, "--json"]),
+          invokeCli(["call", "live", "--to", "+14155550101", "--dry-run", "--data-dir", dir, "--json"]),
+        ]);
+        for (const { stdout, stderr } of outputs) {
+          expect(stdout + stderr).not.toContain("fixture-llm-key");
+        }
+        expect(outputs[0].json).toMatchObject({ data: { selected: { model: "tiny", hasApiKey: true } } });
+        expect(outputs[3].json).toMatchObject({ data: { sampleReply: { spoken: "Hello there." } } });
+        expect(new Set(seenAuth)).toEqual(new Set(["Bearer fixture-llm-key-123456"]));
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      llm.closeAllConnections();
+      llm.close();
+    }
+  });
+
+  test('a rehearsal without a model or a voice stops and says what is missing (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const gone = await startModel();
+    gone.stop();
+    vi.stubEnv("BLUEBOX_LLM_URL", gone.url);
+    await withTmpDir(async (dir) => {
+      const rehearse = () => invokeCli(["call", "rehearse", "--caller-turn", "We only have 3pm.", "--data-dir", dir]);
+      const noModel = await rehearse();
+      expect(noModel).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("connect ECONNREFUSED") as string });
+      vi.stubEnv("BLUEBOX_LLM_URL", model.url);
+      vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+      await withBlueboxStore(dir, async (store) => {
+        const noVoice = await callTool(store, "call_rehearse", { destination: "+14155550101", objective: "Practise", callerTurns: ["Hi"] });
+        expect(noVoice.isError).toBe(true);
+        expect(JSON.stringify(noVoice.content)).toContain("could not speak");
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+        const absent = await callTool(store, "call_rehearse", { destination: "+14155550101", objective: "Practise", callerTurns: ["Hi"] });
+        expect(JSON.stringify(absent.content)).toContain("No language model is running");
+      });
+    });
+  });
+
+  test('settings come from the .env file of the Bluebox folder, and from no other folder (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (root) => {
+      const src = path.join(root, "packages/cli/src");
+      const elsewhere = path.join(root, "elsewhere");
+      fs.mkdirSync(path.dirname(src), { recursive: true });
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(path.join(REPO_ROOT, "packages/cli/src"), src);
+      const chosenFolder = async (env: Record<string, string> = {}) => {
+        const { stdout } = await promisify(execFile)(
+          process.execPath,
+          ["--preserve-symlinks-main", path.join(src, "main.ts"), "init", "--json"],
+          { cwd: elsewhere, env: { PATH: process.env.PATH ?? "", HOME: root, ...env } },
+        );
+        return path.relative(root, (JSON.parse(stdout) as { readonly data: { readonly dataDir: string } }).data.dataDir);
+      };
+      fs.writeFileSync(path.join(elsewhere, ".env"), `BLUEBOX_DATA_DIR=${path.join(root, "wrong")}\n`);
+      expect(await chosenFolder()).toBe(".bluebox");
+      const example = fs.readFileSync(path.join(REPO_ROOT, ".env.example"), "utf8");
+      fs.writeFileSync(path.join(root, ".env"), example);
+      expect(await chosenFolder()).toBe(".bluebox");
+      fs.writeFileSync(path.join(root, ".env"), example.replace("BLUEBOX_DATA_DIR=", `BLUEBOX_DATA_DIR=${path.join(root, "mine")}`));
+      expect(await chosenFolder()).toBe("mine");
+      expect(await chosenFolder({ BLUEBOX_DATA_DIR: path.join(root, "shell") })).toBe("shell");
+    });
+  }, 30_000);
+
+  test('setup reports only what was measured (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const items = async () => {
+        const { json } = await invokeCli(["setup", "--data-dir", dir, "--json"]);
+        const found = (json?.data as { readonly items: readonly { readonly id: string; readonly status: string; readonly detail: string }[] }).items;
+        return Object.fromEntries(found.map((item) => [item.id, item]));
+      };
+      vi.stubEnv("TELNYX_API_KEY", "x");
+      vi.stubEnv("TWILIO_ACCOUNT_SID", "x");
+      const running = await items();
+      expect(running["voice-local"]).toMatchObject({ status: "ready", detail: "Loaded and answering: test-synth, test-stt." });
+      expect(running["call-brain"]).toMatchObject({ status: "ready", detail: expect.stringContaining("tiny") as string });
+      expect(running["carrier-sip"]?.status).toBe("optional");
+
+      vi.stubEnv("BLUEBOX_TELEPHONY_SECRET", "x");
+      vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", process.execPath);
+      vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+      const nothing = await items();
+      vi.unstubAllGlobals();
+      expect(nothing["voice-local"]).toMatchObject({ status: "optional", detail: expect.stringContaining("no engine is running") as string });
+      expect(nothing["carrier-sip"]?.status).toBe("ready");
+      expect(nothing["call-brain"]).toMatchObject({ status: "optional", detail: expect.stringContaining("No language model is running") as string });
+    });
+  });
+
+  test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withTmpDir(async (dir) => {
+      await withBlueboxStore(dir, async (store) => {
+        await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" }));
+        await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", dir]);
+        const post = await consoleActions(store);
+        const statusOf = async (callId: string) =>
+          Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId).status;
+
+        for (const [mode, dial] of [
+          ["Carrier", (id: string) => post("approveAndDial", { callId: id })],
+          ["MacContinuity", (id: string) => post("approveAndDial", { callId: id })],
+          ["Carrier", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--data-dir", dir])).stderr })],
+          ["Carrier", async (id: string) => ({ body: JSON.stringify(await callTool(store, "call_dial", { callId: id })) })],
+        ] as const) {
+          const callId = `real-${String(Math.random()).slice(2)}`;
+          await invokeCli(["call", "prepare", "--to", "+14155550101", "--mode", mode, "--id", callId, "--data-dir", dir]);
+          expect((await dial(callId)).body).toContain("Nothing was dialed.");
+          expect(await statusOf(callId)).toBe("CallPrepared");
+          expect(await Effect.runPromise(store.listCallTurns(callId))).toEqual([]);
+        }
+
+        await invokeCli(["call", "prepare", "--to", "+14155550101", "--mode", "Rehearsal", "--id", "practice", "--data-dir", dir]);
+        expect((await post("approveAndDial", { callId: "practice" })).status).toBe(200);
+        expect(await statusOf("practice")).toBe("CallLive");
+        expect((await Effect.runPromise(store.listCallTurns("practice"))).map((turn) => turn.text)).toEqual([
+          "Rehearsal started. Nobody is being called.",
+        ]);
+      });
+    });
+  });
+
+  test('hanging up in the Control Panel gives the microphone back, or says that it could not (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    for (const [action, status] of [
+      ["killCall", "CallKilled"],
+      ["completeCall", "CallCompleted"],
+      ["engageKillSwitch", "CallKilled"],
+    ] as const) {
+      await withTmpDir(async (dir) => {
+        await withBlueboxStore(dir, async (store) => {
+          const routes: string[] = [];
+          let helperBroken = true;
+          const post = await consoleActions(store, {
+            MacContinuity: createMacContinuityTransport({
+              binDir: dir,
+              platformOverride: "darwin",
+              runner: {
+                execFile: (_file, args) => {
+                  if (helperBroken) return Promise.reject(new Error("route helper crashed"));
+                  routes.push(args.join(" -> "));
+                  return Promise.resolve({ stdout: "", stderr: "" });
+                },
+              },
+            }),
+          });
+          const callId = "mac-1";
+          const send = (event: Call.Event) => Effect.runPromise(store.callMachine.send(event));
+          await send({ type: "prepareCall", callId, idempotencyKey: callId, destination: "+14155550101", voiceId: "af_heart", mode: "MacContinuity", recordRequested: false });
+          await send({ type: "armCall", callId });
+          await Effect.runPromise(
+            store.acquireAudioRouteLease({ callId, previousInput: "Room Mic", previousOutput: "Room Speakers", activeInput: "BlackHole 2ch", activeOutput: "Room Speakers" }),
+          );
+          await send({ type: "markArmed", callId });
+          await send({ type: "startLive", callId });
+
+          const failed = await post(action, { callId });
+          expect(failed).toMatchObject({ status: 409, body: expect.stringContaining("route helper crashed") as string });
+          expect(await Effect.runPromise(store.readAudioRouteLease())).toMatchObject({ previousInput: "Room Mic" });
+          helperBroken = false;
+          expect((await post(action, { callId })).status).toBe(200);
+          expect(routes).toEqual(["Room Mic -> Room Speakers"]);
+          expect(await Effect.runPromise(store.readAudioRouteLease())).toBeUndefined();
+          expect(Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId).status).toBe(status);
+        });
+      });
+    }
+  });
+});
+
+async function streamingStatus(url: string, headers: Record<string, string>): Promise<number> {
+  const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  return (await knock(`${url}/tts/websocket`, { headers: { ...upgrade, ...headers } })).status;
+}
+
+async function pairAgent(dir: string): Promise<string> {
+  const started = await invokeCli(["pair", "start", "--client", "phone-agent", "--data-dir", dir, "--json"]);
+  const { sessionId } = (started.json?.data as { readonly session: { readonly sessionId: string } }).session;
+  const approved = await invokeCli(["pair", "approve", sessionId, "--collect", "--data-dir", dir, "--json"]);
+  return `Bearer ${(approved.json?.data as { readonly bearerToken: string }).bearerToken}`;
+}
+
+describe('only the owner on this computer controls Bluebox (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  test('a published server refuses strangers and websites, and still serves this computer and paired agents (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withServe(["--test-voice", "--issuer", "https://bluebox.example.test"], async ({ url, dir, output }) => {
+      const key = loadConsoleKey(dir);
+      expect(fs.statSync(path.join(dir, "console-key")).mode & 0o777).toBe(0o600);
+      expect(output()).not.toContain(key);
+
+      const tunnel = { host: "bluebox.example.test" };
+      const post = (route: string, headers: Record<string, string>, body: unknown) =>
+        knock(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+      const action = { action: "setPosture", payload: { nextPosture: "LiveAutonomous" } };
+      const speech = { transcript: "hello", voice: "af_heart" };
+
+      expect((await knock(`${url}/api/console/snapshot`, { headers: { ...tunnel, "x-bluebox-console": key } })).status).toBe(403);
+      expect((await post("/api/console/action", { "x-forwarded-for": "203.0.113.9", "x-bluebox-console": key }, action)).status).toBe(403);
+      expect((await knock(`${url}/api/console/snapshot`, {})).status).toBe(401);
+      expect((await post("/api/console/action", { "x-bluebox-console": "1" }, action)).status).toBe(401);
+      const own = await knock(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": key } });
+      expect(own.status).toBe(200);
+      expect((JSON.parse(own.body) as { readonly policy: { readonly posture: string } }).policy.posture).toBe("LocalSafe");
+
+      expect((await post("/tts/bytes", tunnel, speech)).status).toBe(401);
+      expect((await post("/tts/bytes", { origin: "https://evil.example" }, speech)).status).toBe(403);
+      expect((await post("/tts/bytes", { "content-type": "text/plain" }, speech)).status).toBe(415);
+      expect((await knock(`${url}/voices/af_heart`, { method: "DELETE", headers: tunnel })).status).toBe(401);
+      expect((await post("/tts/bytes", {}, speech)).status).toBe(200);
+      expect((await post("/tts/bytes", { origin: "http://localhost:3000" }, speech)).status).toBe(200);
+      expect(await streamingStatus(url, tunnel)).toBe(401);
+      expect(await streamingStatus(url, {})).toBe(501);
+
+      const authorization = await pairAgent(dir);
+      expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
+      expect((await knock(`${url}/voices/af_heart`, { method: "DELETE", headers: { ...tunnel, authorization } })).status).toBe(401);
+    });
+    vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+    await withServe(["--voice-port", "9", "--issuer", "https://bluebox.example.test"], async ({ url, dir }) => {
+      const tunnel = { host: "bluebox.example.test" };
+      expect(await streamingStatus(url, { origin: "https://evil.example" })).toBe(403);
+      expect(await streamingStatus(url, tunnel)).toBe(401);
+      expect(await streamingStatus(url, {})).toBe(101);
+      expect(await streamingStatus(url, { ...tunnel, authorization: await pairAgent(dir) })).toBe(101);
+    });
+  }, 60_000);
+
+  test('the Control Panel hands out a new token exactly once, and it works (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const headers = { "content-type": "application/json", "x-bluebox-console": loadConsoleKey(dir) };
+      const act = async (action: string, payload: Record<string, unknown>) =>
+        JSON.parse((await knock(`${url}/api/console/action`, { method: "POST", headers, body: JSON.stringify({ action, payload }) })).body) as {
+          readonly pairing: { readonly sessions: readonly { readonly sessionId: string }[] };
+          readonly issuedToken?: { readonly tokenId: string; readonly bearerToken: string };
+        };
+      const { pairing } = await act("startPairing", { clientName: "claude-code" });
+      const sessionId = pairing.sessions[0]?.sessionId;
+      expect((await act("approvePairing", { sessionId })).issuedToken).toBeUndefined();
+      const { issuedToken } = await act("collectPairing", { sessionId });
+      expect(issuedToken?.bearerToken).toMatch(/^bbx_/);
+      expect((await knock(`${url}/api/console/snapshot`, { headers })).body).not.toContain("bbx_");
+
+      const mcp = await knock(`${url}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${String(issuedToken?.bearerToken)}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "policy_status", arguments: {} } }),
+      });
+      expect(mcp.status).toBe(200);
+      expect(mcp.body).toContain("LocalSafe");
+    });
+  });
+
+  test('finished speech jobs are not sent to the Control Panel (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const spoken = await knock(`${url}/tts/bytes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transcript: "Hello", voice: "af_heart" }),
+      });
+      expect(spoken.status).toBe(200);
+      const { body } = await knock(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": loadConsoleKey(dir) } });
+      expect(JSON.parse(body)).toMatchObject({ voice: { jobs: [], jobIds: [] } });
+      const kept = await withBlueboxStore(dir, (store) => Effect.runPromise(store.voiceMachine.get()));
+      expect(kept.jobs).toMatchObject([{ voiceId: "af_heart", status: "JobCompleted" }]);
+    });
+  });
+
+  test('bluebox console opens the unlocked Control Panel without printing its key (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const opened = path.join(dir, "opened.txt");
+      fs.writeFileSync(path.join(dir, "open"), `#!/bin/sh\nprintf %s "$1" > ${opened}\n`, { mode: 0o755 });
+      vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
+      try {
+        const { port } = new URL(url);
+        const res = await invokeCli(["console", "--port", port, "--data-dir", dir]);
+        expect(res.code).toBe(0);
+        const link = process.platform === "darwin" ? fs.readFileSync(opened, "utf8") : (res.stdout.split(": ")[1] ?? "").trim();
+        expect(link).toBe(`${url}/console#key=${loadConsoleKey(dir)}`);
+        if (process.platform === "darwin") expect(res.stdout).not.toContain(loadConsoleKey(dir));
+
+        await withTmpDir(async (otherDir) => {
+          const wrongFolder = await invokeCli(["console", "--port", port, "--data-dir", otherDir]);
+          expect(wrongFolder).toMatchObject({ code: 1, stderr: expect.stringContaining("--data-dir") as string });
+        });
+        const notRunning = await invokeCli(["console", "--port", "9", "--data-dir", dir]);
+        expect(notRunning).toMatchObject({ code: 1, stderr: expect.stringContaining("bluebox serve") as string });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
+  test('serve --smoke checks the server without changing a setting (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (dir) => {
+      const smoke = await invokeCli(["serve", "--port", "0", "--test-voice", "--smoke", "--data-dir", dir, "--json"]);
+      expect(smoke.json).toMatchObject({ ok: true, data: { consoleActionStatus: 200, consoleLockedStatus: 401 } });
+      const list = await invokeCli(["allowlist", "list", "--data-dir", dir, "--json"]);
+      expect(list.json).toMatchObject({ data: { allowlist: [] } });
+      const init = await invokeCli(["init", "--data-dir", dir, "--json"]);
+      expect(init.json).toMatchObject({ data: { posture: "LocalSafe", requireDisclosure: true } });
+    });
+  });
+});
+
+describe('the server and its voice worker (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  const freePort = () =>
+    new Promise<number>((resolve) => {
+      const probe = http.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+
+  test('a worker that dies is started again, and doctor keeps its last words (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (tools) => {
+      const worker = path.join(tools, "python");
+      fs.writeFileSync(
+        worker,
+        `#!${process.execPath}
+         const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+         require("http").createServer((req, res) => {
+           if (req.url === "/die") { console.error("out of memory while loading"); process.exit(3); }
+           res.end(JSON.stringify({ ok: true, status: "ready", pid: process.pid, engines: { tts: [], stt: [] } }));
+         }).listen(port, "127.0.0.1");\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", worker);
+      const voicePort = await freePort();
+      const pid = async () => ((await (await fetch(`http://127.0.0.1:${String(voicePort)}/health`)).json()) as { readonly pid: number }).pid;
+      await withServe(["--spawn-voice", "--voice-port", String(voicePort)], async ({ dir, output }) => {
+        const before = await pid();
+        await fetch(`http://127.0.0.1:${String(voicePort)}/die`).catch(() => undefined);
+        await vi.waitFor(() => expect(output()).toContain("The voice worker stopped: out of memory while loading. Restart 1 of 5 in 1s."), { timeout: 5000 });
+        const doctor = await invokeCli(["doctor", "--data-dir", dir]);
+        expect(doctor.stdout).toContain("the voice worker last stopped with: out of memory while loading");
+        await vi.waitFor(async () => expect(await pid()).not.toBe(before), { timeout: 10_000 });
+        await vi.waitFor(() => expect(output()).toContain("The voice worker is running again."), { timeout: 5000 });
+        expect((await invokeCli(["doctor", "--data-dir", dir])).stdout).not.toContain("out of memory");
+      });
+    });
+  }, 40_000);
+
+  test('without an installed voice the server still starts and says how to add it (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (tools) => {
+      const python = path.join(tools, "python");
+      fs.writeFileSync(python, "#!/bin/sh\necho \"No module named 'fastapi'\" >&2\nexit 1\n", { mode: 0o755 });
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", python);
+      await withServe(["--spawn-voice", "--voice-port", String(await freePort())], async ({ url, output }) => {
+        expect(output()).toContain("Voice is off: Voice daemon exited prematurely (code=1): No module named 'fastapi'");
+        expect(output()).toContain("Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh.");
+        expect((await fetch(`${url}/health`)).status).toBe(200);
+      });
+    });
+  }, 30_000);
+
+  test('the worker itself refuses websites and other computers (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
+    await withTmpDir(async (dir) => {
+      fs.mkdirSync(path.join(dir, "fastapi"));
+      fs.writeFileSync(path.join(dir, "numpy.py"), "");
+      fs.writeFileSync(
+        path.join(dir, "fastapi", "__init__.py"),
+        ["FastAPI", "File", "Form", "HTTPException", "Request", "Response", "UploadFile", "WebSocket", "WebSocketDisconnect"]
+          .map((name) => `class ${name}(Exception): pass`)
+          .join("\n"),
+      );
+      fs.writeFileSync(path.join(dir, "fastapi", "responses.py"), "class JSONResponse: pass\nclass PlainTextResponse: pass\n");
+      const script = `
+import asyncio, json, sys
+from bluebox_voice_daemon import LocalCallersOnly
+
+async def inner(scope, receive, send):
+    await send({"answered": True})
+
+def ask(kind, **headers):
+    sent = []
+    async def send(message): sent.append(message)
+    async def receive(): return {"type": "websocket.connect"}
+    raw = [(key.encode(), value.encode()) for key, value in headers.items()]
+    asyncio.run(LocalCallersOnly(inner)({"type": kind, "headers": raw}, receive, send))
+    return sent[0].get("answered") or sent[0].get("status") or sent[0]["type"]
+
+here = {"host": "127.0.0.1:4291"}
+print(json.dumps([
+    ask("http", **here), ask("http", **here, origin="http://localhost:3000"), ask("websocket", **here),
+    ask("http", **here, origin="https://evil.example"), ask("http", host="voice.example.test"),
+    ask("websocket", **here, origin="https://evil.example"),
+]))
+`;
+      const { stdout } = await promisify(execFile)("python3", ["-c", script], {
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: `${dir}:${path.join(REPO_ROOT, "packages/voice/native")}` },
+      });
+      expect(JSON.parse(stdout)).toEqual([true, true, true, 403, 403, "websocket.close"]);
+    });
+  });
+
+  test('voice setup keeps a model file only when its checksum is right, and talk says when another engine spoke (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const models = path.join(dir, "kokoro");
+      const fetchKokoro = path.join(REPO_ROOT, "packages/voice/native/fetch-kokoro.sh");
+      fs.writeFileSync(path.join(dir, "curl"), `#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf 'not the model' > "$2"\n`, { mode: 0o755 });
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` };
+      await expect(promisify(execFile)("bash", [fetchKokoro, models], { env })).rejects.toMatchObject({
+        stderr: expect.stringContaining("kokoro-v1.0.onnx does not match its expected SHA-256") as string,
+      });
+      expect(fs.readdirSync(models)).toEqual([]);
+      for (const file of ["kokoro-v1.0.onnx", "voices-v1.0.bin"]) fs.writeFileSync(path.join(models, file), "already here");
+      expect((await promisify(execFile)("bash", [fetchKokoro, models], { env })).stdout).toContain("Kokoro-82M model files are in");
+
+      const python = path.join(dir, "python");
+      fs.writeFileSync(python, `#!/bin/sh\necho '{"ok": true, "voice": "af_heart", "model": "kokoro", "ttsLatencyMs": 9, "ttsEngine": "paradee-8m"}'\n`, { mode: 0o755 });
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", python);
+      const spoke = await invokeCli(["talk", "--once", "--say", "Hi", "--data-dir", dir]);
+      expect(spoke.stdout).toContain("model=paradee-8m");
+      expect(spoke.stdout).toContain("Kokoro is not installed here, so Paradee-8M spoke.");
+    });
   });
 });

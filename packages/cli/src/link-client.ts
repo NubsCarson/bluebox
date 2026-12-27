@@ -9,6 +9,7 @@ import {
   isPermission,
   isLoopbackUrl,
   parseLinkMessage,
+  tryParseJsonRecord,
   type LinkMessage,
   type OwnLinkView,
   type RefusalCode,
@@ -16,11 +17,9 @@ import {
 import {
   answerLinkedAgent,
   permissionOfMessage,
-  readUtf8IfExists,
-  tryParseJsonRecord,
-  writeUtf8Atomic,
   type BlueboxMcpCoreServices,
 } from "@bluebox/mcp";
+import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Duration, Effect, Fiber, type Layer } from "effect";
 import { WebSocket } from "ws";
 
@@ -52,7 +51,7 @@ export function isSafeCloudAddress(address: string): boolean {
 }
 
 export function readLink(dataDir: string): SavedLink | undefined {
-  const saved = tryParseJsonRecord(readUtf8IfExists(path.join(dataDir, LINK_FILE)) ?? "");
+  const saved = tryParseJsonRecord(readTextIfExists(path.join(dataDir, LINK_FILE)) ?? "");
   if (
     typeof saved?.cloud !== "string" ||
     typeof saved.linkId !== "string" ||
@@ -74,10 +73,10 @@ export function readLink(dataDir: string): SavedLink | undefined {
 }
 
 export function saveLink(dataDir: string, link: SavedLink): void {
-  writeUtf8Atomic(path.join(dataDir, LINK_FILE), `${JSON.stringify(link, undefined, 2)}\n`);
+  writePrivateFile(path.join(dataDir, LINK_FILE), `${JSON.stringify(link, undefined, 2)}\n`);
 }
 
-export function forgetLink(dataDir: string): void {
+function forgetLink(dataDir: string): void {
   fs.rmSync(path.join(dataDir, LINK_FILE), { force: true });
 }
 

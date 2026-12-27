@@ -1,21 +1,7 @@
-import { CoreSpec, Voice } from "@bluebox/core";
+import { CoreSpec, Voice, type ConsoleSnapshot } from "@bluebox/core";
 import { Alert, Button, Card, CardTitle, Checkbox, Input, Label, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
-import type { ConsoleActions, ConsoleConnectionState, VoiceAuditionState } from "../useConsole.ts";
-
-const CLONE_ENGINES: readonly { readonly engine: Voice.VoiceEngineKind; readonly label: string }[] = [
-  { engine: "EngineQwenClone", label: "Pocket-TTS / Qwen3-TTS Local Clone" },
-  { engine: "EngineParadee", label: "Paradee-8M" },
-  { engine: "EngineKokoro", label: "Kokoro-82M" },
-];
-
-const DAEMON_STATES: readonly Voice.DaemonStatus[] = [
-  "DaemonCold",
-  "DaemonWarming",
-  "DaemonReady",
-  "DaemonDegraded",
-];
+import type { ConsoleActions, VoiceAuditionState } from "../useConsole.ts";
 
 function engineShortLabel(engine: Voice.VoiceEngineKind): string {
   switch (engine) {
@@ -41,11 +27,12 @@ function VoiceCloneCard({
 }) {
   const [cloneName, setCloneName] = useState("");
   const [cloneLang, setCloneLang] = useState("en-US");
-  const [cloneEngine, setCloneEngine] = useState<Voice.VoiceEngineKind>("EngineQwenClone");
+  const [clip, setClip] = useState<File | null>(null);
   const [cloneAccess, setCloneAccess] = useState<Voice.VoiceAccess>("VoicePrivate");
   const [speakerConsent, setSpeakerConsent] = useState(false);
 
   const canCloneNow =
+    clip !== null &&
     cloneName.trim() !== "" &&
     cloneLang.trim() !== "" &&
     speakerConsent &&
@@ -53,7 +40,7 @@ function VoiceCloneCard({
       snapshot.voice,
       `clone_preview_${String(snapshot.voice.voices.length + 1)}`,
       cloneName.trim(),
-      cloneEngine,
+      "EngineQwenClone",
       cloneLang.trim(),
       cloneAccess,
       speakerConsent,
@@ -63,14 +50,15 @@ function VoiceCloneCard({
     event.preventDefault();
     if (!canCloneNow) return;
     actions.cloneVoice({
+      clip,
       name: cloneName.trim(),
-      engine: cloneEngine,
       language: cloneLang.trim(),
       access: cloneAccess,
-      speakerConsent,
     });
     setCloneName("");
+    setClip(null);
     setSpeakerConsent(false);
+    event.currentTarget.reset();
   };
 
   return (
@@ -112,24 +100,13 @@ function VoiceCloneCard({
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <select
-            aria-label="Clone engine"
-            value={cloneEngine}
-            onChange={(event) => {
-              const found = CLONE_ENGINES.find((item) => item.engine === event.target.value);
-              if (found) setCloneEngine(found.engine);
-            }}
-            className={cn(
-              "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
-              focusRing,
-            )}
-          >
-            {CLONE_ENGINES.map((item) => (
-              <option key={item.engine} value={item.engine}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+          <Input
+            type="file"
+            accept="audio/*"
+            aria-label="Voice sample audio file"
+            onChange={(event) => setClip(event.target.files?.[0] ?? null)}
+            className="text-xs"
+          />
 
           <select
             aria-label="Clone access visibility"
@@ -153,11 +130,11 @@ function VoiceCloneCard({
             checked={speakerConsent}
             onCheckedChange={(checked) => setSpeakerConsent(checked === true)}
           />
-          <span>Explicit speaker consent recorded for this voice sample</span>
+          <span>The speaker agreed to this copy of their voice</span>
         </Label>
 
         <Button type="submit" size="sm" disabled={!canCloneNow}>
-          Register Cloned Voice
+          Clone Voice
         </Button>
       </form>
     </Card>
@@ -166,16 +143,14 @@ function VoiceCloneCard({
 
 export function VoiceLabPanel({
   snapshot,
-  connectionState,
   audition,
   actions,
 }: {
   readonly snapshot: ConsoleSnapshot;
-  readonly connectionState: ConsoleConnectionState;
   readonly audition: VoiceAuditionState;
   readonly actions: ConsoleActions;
 }) {
-  const [auditionText, setAuditionText] = useState("Bluebox local Cartesia voice check.");
+  const [auditionText, setAuditionText] = useState("Bluebox local voice check.");
   const activeVoices = snapshot.voice.voices.filter((v) => v.active);
 
   return (
@@ -188,28 +163,6 @@ export function VoiceLabPanel({
               {snapshot.voice.daemonStatus.replace("Daemon", "")}
             </span>
           </div>
-
-          {connectionState !== "live" ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {DAEMON_STATES.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={!Voice.canSetDaemonStatus(snapshot.voice, status)}
-                  onClick={() => actions.setDaemonStatus(status)}
-                  className={cn(
-                    "cursor-pointer rounded-md border px-2 py-1 font-mono text-xs transition-colors disabled:cursor-default",
-                    focusRing,
-                    snapshot.voice.daemonStatus === status
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:bg-secondary",
-                  )}
-                >
-                  {status.replace("Daemon", "")}
-                </button>
-              ))}
-            </div>
-          ) : null}
 
           <ul className="flex flex-col gap-2">
             {snapshot.metadata.engines.map((engine) => (
@@ -230,9 +183,6 @@ export function VoiceLabPanel({
                 <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs">
                   <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-secondary-foreground">
                     {engine.role.toUpperCase()}
-                  </span>
-                  <span className={engine.local ? "text-ok" : "text-info"}>
-                    {engine.local ? "Local" : "Cloud"}
                   </span>
                 </div>
               </li>
@@ -267,11 +217,9 @@ export function VoiceLabPanel({
             variant={
               audition.status === "error"
                 ? "destructive"
-                : audition.status === "disconnected"
-                  ? "warn"
-                  : audition.status === "playing"
-                    ? "ok"
-                    : "info"
+                : audition.status === "playing"
+                  ? "ok"
+                  : "info"
             }
           >
             {audition.message}

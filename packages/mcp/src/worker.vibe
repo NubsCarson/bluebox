@@ -9,4 +9,4 @@ export {
   revokeSession,
 } from "./oauth.vibe"
 export { permissionOfMessage, permissionsIn, scopesOf } from "./permissions.vibe"
-export { randomOpaqueToken, tryParseJsonRecord } from "./web.ts"
+export { randomOpaqueToken } from "./web.ts"

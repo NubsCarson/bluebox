@@ -15,11 +15,11 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 | Where sound goes | Stays on your computer, unless you set up a cloud voice | Passes through our service and Cloudflare. We do not store it |
 | Fast local voices and copying your own voice | Yes, on an Apple Silicon Mac | No. Hosted speech uses a different English voice |
 | Practice calls | Yes | Through a link to your own Bluebox |
-| Real calls | Yes, after your yes, on your own computer | No |
+| Real calls | Yes, after your yes in your Mac's own window | No |
 | An address your online agents can reach | You set up your own tunnel | Yes, a link |
 | Has to be awake | Your computer | Your computer for a link. Not for hosted speech |
 
-`bluebox serve` is for one person on their own computer. The console has no password. Instead the console, speech, the relay and the approval page answer only that computer, also when a tunnel is in front of it. Agents outside reach only `/mcp`, after you approved them. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
+`bluebox serve` is for one person on their own computer. `bluebox console` opens the Control Panel and hands your browser its key. The Control Panel, the relay and the page that approves an agent answer only that computer, also when a tunnel is in front of it. From outside, an agent reaches `/mcp` and the speech addresses, and only with the token of an agent you approved. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
 Two ways to start, both in the [README](../README.md#run-it-yourself): the one-line install in [`scripts/install.sh`](../scripts/install.sh) for a Mac or Linux, and a container with [`compose.yaml`](../compose.yaml). The container publishes its port to `127.0.0.1` only. It has no iPhone calls, no voices that need an Apple chip, no voice copying, no microphone or loudspeaker and no Mac contacts.
 
@@ -58,7 +58,7 @@ Each of these is written in `spec/` and proved by `pnpm check`.
 - **One switch stops everything.** The next job after it is refused, and nobody new can open an account.
 - **A hold stays.** Somebody who deletes an account that is on hold or owes money finds the hold again under the same email.
 - **A private voice stays at home.** An agent on a link does not see it and cannot speak with it.
-- **Dialing, copying a voice and reading contacts never pass a link.** A real call still needs your yes on your own computer.
+- **Dialing, copying a voice and reading contacts never pass a link.** A real call still needs your yes in your Mac's own window.
 - **Sign-ups start closed.** Only the owner can sign in until sign-ups are opened.
 
 ### How it is built
@@ -125,7 +125,7 @@ To see all of them without a service, a database or Stripe, run `pnpm --filter @
 
 ### Settings
 
-All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets are set with `wrangler secret put` by the owner and never written to a file. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
+All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets go to Cloudflare as secrets. To try real Stripe pages on your own computer, `node scripts/setup-stripe.mjs --local` saves a test key and the price ids in `apps/cloud/.dev.vars`, which git ignores. It never saves a live key there. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
 
 ### Try all of it on your own computer
 
@@ -173,16 +173,15 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 
 **To sell.** Try it with Stripe's test keys first. While a test key is in, only you can buy and sign-ups cannot open, so nobody gets real speech for a test card. The owner page says "Payments are tests". Before you change to the live keys, delete the test database with `npx wrangler d1 delete bluebox-cloud` and publish again, which makes an empty one. Stripe's test customers do not exist with live keys.
 
-1. In Stripe, make one product with one price for each thing you sell: Link $5 a month, Pro $20 a month, top-ups $10 and $25 once. The price must be the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy it.
-2. In Stripe, add a webhook to `https://cloud.blueboxphone.com/stripe/webhook` with these messages: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `refund.updated`, `refund.failed`, and all of `charge.dispute`.
-3. Put the two secrets in yourself. Each command asks for the value and shows nothing:
+1. Run this and paste your Stripe test key. The key stays hidden:
 
    ```sh
-   cd apps/cloud
-   npx wrangler secret put STRIPE_SECRET_KEY
-   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+   node scripts/setup-stripe.mjs --webhook https://cloud.blueboxphone.com --put
    ```
 
+   [This script](../scripts/setup-stripe.mjs) makes what is missing in Stripe: one product with one price for each thing you sell (Link $5 a month, Pro $20 a month, top-ups $10 and $25 once) and the webhook with the messages the service listens to. Run it again and it changes nothing. `--put` hands the two secrets to Cloudflare. It takes only a test key, until you add `--live`.
+2. It prints the price ids. The prices must stay the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy them.
+3. Stripe shows the secret of a webhook only once. If you lost it, delete the webhook in Stripe and run the script again.
 4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. People who already have that plan keep it. To change a price id, write the new one first and keep the old one after a comma. Add `CLOUD_SUPPORT_EMAIL` with the address customers can write to. A later publish keeps all of them.
 5. Buy a Link with your own card and give the money back in Stripe. That is the first real proof. For this, open links on `/desk`.
 6. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.

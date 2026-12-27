@@ -13,8 +13,8 @@ const VIEW_MODES: readonly { readonly id: HardwareViewMode; readonly label: stri
 ];
 
 const QUICK_SPECS: readonly string[] = [
-  "Paradee-8M 33-96ms",
-  "Phonon-2 31-47ms",
+  "Paradee-8M · 84 ms",
+  "Phonon-2 · 47 ms",
   "Mac Continuity",
   "ElizaOS v4 · MCP",
 ];
@@ -214,7 +214,7 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
     try {
       const response = await fetch("/tts/bytes", {
         method: "POST",
-        headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           model_id: "paradee-8m",
           transcript: "Bluebox online. Local voice on your Mac, zero cloud bills.",
@@ -326,8 +326,15 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
                 {spec}
               </div>
             ))}
-            <p className="col-span-2 text-xs text-muted-foreground">Times measured on a Mac with an M5 Pro chip.</p>
           </div>
+          <a
+            href="https://github.com/NubsCarson/bluebox/blob/main/docs/BENCHMARKS.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn("text-xs underline", focusRing)}
+          >
+            Measured on an Apple M5 Pro
+          </a>
         </div>
       </div>
     </SystemWindow>

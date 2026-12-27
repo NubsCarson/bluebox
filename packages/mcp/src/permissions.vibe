@@ -1,7 +1,6 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
-import { LINK_SCOPES, type Links } from "@bluebox/core"
+import { LINK_SCOPES, tryParseJsonRecord, type Links } from "@bluebox/core"
 import type { McpToolName } from "./tools.vibe"
-import { tryParseJsonRecord } from "./web.ts"
 
 const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
   voice_list: "VoiceRead",

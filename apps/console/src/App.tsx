@@ -9,8 +9,6 @@ import { INSTALL_LINE, START_LINE } from "./commands.ts";
 import { pageAt } from "./pages.ts";
 import { hostedAddress, surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
-import type { ManagedRuntime } from "effect";
-import type { ConsoleServices } from "./runtime.vibe";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
 
@@ -80,7 +78,7 @@ function PublicLandingMain({
       <SystemWindow title="Quickstart" ariaLabel="Quickstart commands" collapsible paneClassName="p-5 sm:p-6">
         <figure className="flex flex-col gap-3">
           <figcaption id="quickstart-caption" className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span>Run locally</span>
+            <span>Run locally (needs Node 26, pnpm 10 and uv)</span>
             <CopyButton text={QUICKSTART_SNIPPET} variant="subtle" ariaLabel="Copy quickstart commands" />
           </figcaption>
           <pre
@@ -168,11 +166,9 @@ class PageErrorBoundary extends Component<{ readonly children: ReactNode }, Erro
 }
 
 export function App({
-  runtime,
   nodeOrigin = defaultOrigin(),
   initialPath,
 }: {
-  readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
   readonly nodeOrigin?: string;
   readonly initialPath?: string;
 }) {
@@ -181,7 +177,7 @@ export function App({
     return (
       <PageErrorBoundary>
         <Suspense fallback={<LoadingFallback title="Control Panel" what="Loading Bluebox Control Panel…" />}>
-          <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
+          <LazyConsolePage />
         </Suspense>
       </PageErrorBoundary>
     );

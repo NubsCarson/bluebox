@@ -3,6 +3,7 @@ import type * as Voice from "../gen/voice.effect.vibe"
 export const BLUEBOX_VERSION = "0.1.0"
 export const DEFAULT_VOICE_ID = "af_heart"
 export const REHEARSAL_DEFAULT_DESTINATION = "+15550100100"
+export const AI_DISCLOSURE_LINE = "Hello. Just so you know, you are talking with an AI voice assistant."
 export const CARTESIA_API_KEY_SECRET_ID = "CARTESIA_API_KEY"
 
 export interface LocalVoicePreset {
@@ -488,11 +489,27 @@ export function containsSecretText(input: string): boolean {
 }
 
 export function toErrorMessage(cause: unknown): string {
-  if (!(cause instanceof Error)) {
+  if (typeof cause !== "object" || cause === null) {
     return String(cause)
   }
-  const { reason } = cause as Error & { readonly reason?: unknown }
-  return cause.message === "" && typeof reason === "string" ? reason : cause.message
+  const fields = cause as Readonly<Record<string, unknown>>
+  if ((fields._tag === "UnknownError" || fields.message === "fetch failed") && fields.cause !== undefined) {
+    return toErrorMessage(fields.cause)
+  }
+  for (const text of [fields.message, fields.reason, fields.detail]) {
+    if (typeof text === "string" && text.trim() !== "") {
+      return text
+    }
+  }
+  if (fields.cause !== undefined) {
+    return toErrorMessage(fields.cause)
+  }
+  const name = fields._tag ?? fields.name
+  const facts = Object.entries(fields).filter(
+    ([key, value]) => key !== "_tag" && key !== "name" && ["string", "number", "boolean"].includes(typeof value),
+  )
+  const known = facts.map(([key, value]) => `${key}=${String(value)}`)
+  return (typeof name === "string" ? [name, ...known] : known).join(" ") || String(cause)
 }
 
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"])
@@ -519,6 +536,23 @@ export function isSameOriginRequest(headers: Readonly<Record<string, unknown>>):
   } catch {
     return false
   }
+}
+
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+export function tryParseJsonRecord(text: string): Readonly<Record<string, unknown>> | undefined {
+  const parsed = tryParseJson(text)
+  return isRecord(parsed) ? parsed : undefined
 }
 
 export function safeJsonStringify(value: unknown, space?: number): string {

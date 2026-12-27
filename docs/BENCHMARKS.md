@@ -20,7 +20,7 @@ python3 packages/voice/native/bench_voice.py --url http://127.0.0.1:4290 --runs 
 
 ### Voice Benchmark Evidence (`2026-12-01T23:11:50Z`)
 - **Hardware:** Apple M5 Pro (arm64) · 48 GB RAM · macOS 26.6.2
-- **Endpoint:** `http://127.0.0.1:4290` (`5` warm runs per row after warmup, `ProcessType=Interactive` LaunchAgent)
+- **Endpoint:** `http://127.0.0.1:4290` (`5` warm runs per row after warmup, at most `3` for `parakeet-v3`, `ProcessType=Interactive` LaunchAgent)
 
 #### Text-to-Speech (TTS)
 | Model | Voice | Audio | Median | Min / Max | Client RTT | Speed |

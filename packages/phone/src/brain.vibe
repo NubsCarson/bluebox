@@ -2,9 +2,9 @@
 import { type Call, scrubSecrets, timingSafeEqualStrings, toErrorMessage } from "@bluebox/core"
 import { CallBrainError, ChatRelayError } from "./errors.vibe"
 
-export const DEFAULT_SPOKEN_MAX_CHARS = 400
+const DEFAULT_SPOKEN_MAX_CHARS = 400
 
-export const DEFAULT_CALL_SYSTEM_PROMPT =
+const DEFAULT_CALL_SYSTEM_PROMPT =
   "You are a concise, polite automated phone assistant. Speak naturally in short sentences suitable for voice synthesis, stay strictly focused on the call objective, never disclose secrets or API keys, and keep every reply under 400 characters."
 
 export interface CallBrainHistoryEntry {
@@ -26,32 +26,6 @@ export interface CallBrain {
   reply(turn: CallBrainTurn): string!CallBrainError
 }
 
-export interface FetchResponseLike {
-  readonly ok: boolean
-  readonly status: number
-  text(): Promise<string>
-}
-
-export type FetchLike = (
-  url: string,
-  init: {
-    readonly method: string
-    readonly headers: Record<string, string>
-    readonly body?: string
-    readonly signal?: AbortSignal
-  },
-) => Promise<FetchResponseLike>
-
-export interface OpenAiBrainOptions {
-  readonly baseUrl?: string
-  readonly model: string
-  readonly apiKey?: string
-  readonly timeoutMs?: number
-  readonly maxTokens?: number
-  readonly temperature?: number
-  readonly fetchImpl?: FetchLike
-}
-
 export interface ElizaRuntimeLike {
   useModel(
     modelType: string,
@@ -67,28 +41,14 @@ export interface ElizaRuntimeLike {
 export type ElizaBrainOptions =
   | {
       readonly runtime: ElizaRuntimeLike
-      readonly modelType?: string
       readonly timeoutMs?: number
-      readonly maxTokens?: number
-      readonly temperature?: number
     }
   | {
       readonly endpointUrl: string
       readonly apiKey?: string
       readonly model?: string
-      readonly roomId?: string
-      readonly agentId?: string
       readonly timeoutMs?: number
-      readonly maxTokens?: number
-      readonly temperature?: number
-      readonly fetchImpl?: FetchLike
     }
-
-export interface ScriptedBrainOptions {
-  readonly replies?: readonly string[]
-  readonly responder?: (turn: CallBrainTurn, turnIndex: number) => string
-  readonly fallbackReply?: string
-}
 
 export interface ChatRelayPendingTurn {
   readonly turnId: string
@@ -166,7 +126,7 @@ export interface ChatRelayHub {
   pollPendingTurn(options?: {
     readonly callId?: string
     readonly waitMs?: number
-  }): (ChatRelayPendingTurn | undefined)!!
+  }): (ChatRelayPendingTurn | undefined)!ChatRelayError
   activeAgentCount(callId?: string): number!!
   listPendingTurns(): readonly ChatRelayPendingTurn[]!!
   submitAgentReply(input: {
@@ -180,39 +140,54 @@ export interface ChatRelayHub {
 
 module node {
   import * as crypto from "node:crypto"
-  import type { FetchLike, FetchResponseLike } from "./brain.vibe"
+  import { isRecord, scrubSecrets, tryParseJsonRecord } from "@bluebox/core"
 
   /** @throws {never} */
   export function randomHex(byteCount: number): string {
     return crypto.randomBytes(byteCount).toString("hex")
   }
 
+  function readModelReply(body: string): string {
+    const answer = tryParseJsonRecord(body) ?? {}
+    const choice: unknown = Array.isArray(answer.choices) ? answer.choices[0] : undefined
+    const { message, text } = isRecord(choice) ? choice : {}
+    const candidates = [answer.text, answer.reply, answer.content, isRecord(message) ? message.content : undefined, text]
+    return candidates.find((candidate): candidate is string => typeof candidate === "string") ?? ""
+  }
+
   /** @throws {Error} */
-  export async function postJsonRequest(
-    url: string,
-    headers: Record<string, string>,
-    payload: unknown,
-    signal: AbortSignal,
-    fetchImpl?: FetchLike,
-  ): Promise<{ readonly status: number; readonly ok: boolean; readonly text: string }> {
-    const runner: FetchLike =
-      fetchImpl ??
-      ((targetUrl, init) =>
-        globalThis.fetch(targetUrl, init) as Promise<FetchResponseLike>)
-    const response = await runner(url, {
+  export async function askModel(question: {
+    readonly name: string
+    readonly url: string
+    readonly apiKey?: string
+    readonly body: Readonly<Record<string, unknown>>
+    readonly signal: AbortSignal
+  }): Promise<string> {
+    const response = await fetch(question.url, {
       method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      signal,
+      headers: {
+        "content-type": "application/json",
+        ...(question.apiKey ? { authorization: `Bearer ${question.apiKey}` } : {}),
+      },
+      body: JSON.stringify(question.body),
+      redirect: "error",
+      signal: question.signal,
     })
     const text = await response.text()
-    return { status: response.status, ok: response.ok, text }
+    if (!response.ok) {
+      throw new Error(`${question.name} HTTP ${String(response.status)}: ${scrubSecrets(text.slice(0, 300)).text}`)
+    }
+    return readModelReply(text)
   }
 }
 
-import { postJsonRequest, randomHex } from node
+import { askModel, randomHex } from node
+
+export { askModel }
 
 const MAX_RELAY_TIMEOUT_MS = 120000
+const MAX_REPLY_TOKENS = 160
+const REPLY_TEMPERATURE = 0.3
 
 function clampSpokenMaxChars(raw: number | undefined): number {
   const value = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_SPOKEN_MAX_CHARS
@@ -268,37 +243,6 @@ function buildElizaPrompt(turn: CallBrainTurn): string {
   lines.push(`Caller: ${turn.heard}`)
   lines.push("Assistant (concise spoken reply):")
   return lines.join("\n")
-}
-
-function extractChatCompletionText(rawText: string): string | undefined {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawText) as unknown
-  } catch {
-    return undefined
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return undefined
-  }
-  const obj = parsed as Record<string, unknown>
-  if (typeof obj["reply"] === "string") {
-    return obj["reply"]
-  }
-  if (typeof obj["text"] === "string") {
-    return obj["text"]
-  }
-  const choices = obj["choices"]
-  if (Array.isArray(choices) && choices.length > 0) {
-    const first = choices[0] as Record<string, unknown> | undefined
-    const message = first?.["message"] as Record<string, unknown> | undefined
-    if (typeof message?.["content"] === "string") {
-      return message["content"]
-    }
-    if (typeof first?.["text"] === "string") {
-      return first["text"]
-    }
-  }
-  return undefined
 }
 
 function readBearerToken(headers: Readonly<Record<string, string | readonly string[] | undefined>>): string {
@@ -368,6 +312,8 @@ effect function dispatchRelayHttp(
   submitCallerTurn: ChatRelayHub["submitCallerTurn"],
   pollPendingTurn: ChatRelayHub["pollPendingTurn"],
   submitAgentReply: ChatRelayHub["submitAgentReply"],
+  activeAgentCount: ChatRelayHub["activeAgentCount"],
+  cancelCallTurns: ChatRelayHub["cancelCallTurns"],
 ): RelayHttpResponse!! {
   const method = req.method.toUpperCase()
   const cleanPath = req.path.split("?")[0] ?? req.path
@@ -397,6 +343,19 @@ effect function dispatchRelayHttp(
     )
   }
 
+  if (
+    (cleanPath === "/api/relay/agents" && method === "GET") ||
+    (cleanPath === "/api/relay/cancel" && method === "POST")
+  ) {
+    if (token === "" || !timingSafeEqualStrings(token, callerKey)) {
+      return jsonResponse(401, { error: "unauthorized" })
+    }
+    const callId = req.query?.["callId"] ?? ""
+    return jsonResponse(200, {
+      count: method === "GET" ? try activeAgentCount(callId) : try cancelCallTurns(callId),
+    })
+  }
+
   if ((cleanPath === "/api/relay/next" || cleanPath === "/next") && method === "GET") {
     if (token === "" || !timingSafeEqualStrings(token, chatKey)) {
       return jsonResponse(401, { error: "unauthorized" })
@@ -404,8 +363,12 @@ effect function dispatchRelayHttp(
     const callId = req.query?.["callId"]
     const waitRaw = req.query?.["waitMs"]
     const waitMs = waitRaw !== undefined && /^\d+$/.test(waitRaw) ? Number(waitRaw) : 0
-    const pending = try pollPendingTurn({ callId, waitMs: Math.min(waitMs, 30000) })
-    return jsonResponse(200, { pending: pending ?? null })
+    return (
+      effect {
+        const pending = try pollPendingTurn({ callId, waitMs: Math.min(waitMs, 30000) })
+        return jsonResponse(200, { pending: pending ?? null })
+      } catch (err) => jsonResponse(400, { error: err.code, detail: err.detail })
+    )
   }
 
   if ((cleanPath === "/api/relay/reply" || cleanPath === "/reply") && method === "POST") {
@@ -649,18 +612,10 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   }
 
   effect function cancelCallTurns(callId: string): number!! {
-    const removed = try Ref.modify(stateRef, (state) => {
-      const cancelled: PendingTurnSlot[] = []
-      const kept: PendingTurnSlot[] = []
-      for (const slot of state.pending) {
-        if (slot.turn.callId === callId) {
-          cancelled.push(slot)
-        } else {
-          kept.push(slot)
-        }
-      }
-      return [cancelled, { ...state, pending: kept }] as const
-    })
+    const removed = try Ref.modify(stateRef, (state) => [
+      state.pending.filter((slot) => slot.turn.callId === callId),
+      { ...state, pending: state.pending.filter((slot) => slot.turn.callId !== callId) },
+    ] as const)
     for (const slot of removed) {
       try Deferred.succeed(slot.deferred, {
         status: "interrupted",
@@ -672,7 +627,16 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   }
 
   effect function handleHttpRequest(req: RelayHttpRequest): RelayHttpResponse!! {
-    return try dispatchRelayHttp(req, callerKey, chatKey, submitCallerTurn, pollPendingTurn, submitAgentReply)
+    return try dispatchRelayHttp(
+      req,
+      callerKey,
+      chatKey,
+      submitCallerTurn,
+      pollPendingTurn,
+      submitAgentReply,
+      activeAgentCount,
+      cancelCallTurns,
+    )
   }
 
   return {
@@ -689,230 +653,69 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   }
 }
 
-export function createChatRelayBrain(
-  hub: ChatRelayHub,
-  options?: { readonly timeoutMs?: number; readonly fallbackReply?: string },
-): CallBrain {
-  return {
-    kind: "chat-relay",
-    effect reply(turn: CallBrainTurn): string!CallBrainError {
-      const result =
-        hub.submitCallerTurn({
-          callId: turn.callId,
-          heard: turn.heard,
-          objective: turn.objective,
-          history: turn.history,
-          maxChars: turn.maxChars,
-          timeoutMs: options?.timeoutMs,
-        }) catch effect (err) => {
-          throw new CallBrainError({ adapter: "chat-relay", detail: err.detail })
-        }
-      if (result.status === "replied") {
-        return formatSpokenReply(result.reply, turn.maxChars)
-      }
-      if (result.status === "interrupted") {
-        throw new CallBrainError({
-          adapter: "chat-relay",
-          detail: `Turn ${result.turnId} interrupted by caller barge-in`,
-          interrupted: true,
-        })
-      }
-      if (options?.fallbackReply !== undefined && options.fallbackReply.trim() !== "") {
-        return formatSpokenReply(options.fallbackReply, turn.maxChars)
-      }
-      throw new CallBrainError({
-        adapter: "chat-relay",
-        detail: `Relay reply timed out for turn ${result.turnId}`,
-      })
-    },
-  }
-}
-
-export function createOpenAiBrain(options: OpenAiBrainOptions): CallBrain {
-  const baseUrl = (options.baseUrl ?? "http://127.0.0.1:11434/v1").replace(/\/+$/, "")
-  const endpoint = `${baseUrl}/chat/completions`
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 20000)
-
-  return {
-    kind: "openai-compatible",
-    effect reply(turn: CallBrainTurn): string!CallBrainError {
-      const messages: { readonly role: "system" | "user" | "assistant"; readonly content: string }[] = [
-        { role: "system", content: buildSystemInstruction(turn) },
-      ]
-      for (const entry of turn.history) {
-        messages.push({
-          role: entry.speaker === "TurnAgent" ? "assistant" : entry.speaker === "TurnSystem" ? "system" : "user",
-          content: entry.text,
-        })
-      }
-      messages.push({ role: "user", content: turn.heard })
-      const headers: Record<string, string> = { "content-type": "application/json" }
-      if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
-        headers["authorization"] = `Bearer ${options.apiKey.trim()}`
-      }
-      const req = tryPromise({
-        try: (signal) =>
-          postJsonRequest(
-            endpoint,
-            headers,
-            {
-              model: options.model,
-              messages,
-              max_tokens: options.maxTokens ?? 180,
-              temperature: options.temperature ?? 0.3,
-              stream: false,
-            },
-            signal,
-            options.fetchImpl,
-          ),
-        catch: (cause) =>
-          new CallBrainError({
-            adapter: "openai-compatible",
-            detail: scrubSecrets(toErrorMessage(cause)).text,
-          }),
-      })
-      const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
-      if (Option.isNone(maybeRes)) {
-        throw new CallBrainError({
-          adapter: "openai-compatible",
-          detail: `Request timed out after ${String(timeoutMs)}ms`,
-        })
-      }
-      const res = maybeRes.value
-      if (!res.ok) {
-        throw new CallBrainError({
-          adapter: "openai-compatible",
-          detail: `Upstream returned HTTP ${String(res.status)}`,
-          statusCode: res.status,
-        })
-      }
-      const extracted = extractChatCompletionText(res.text)
-      if (extracted === undefined || extracted.trim() === "") {
-        throw new CallBrainError({
-          adapter: "openai-compatible",
-          detail: "Empty completion payload",
-        })
-      }
-      return formatSpokenReply(extracted, turn.maxChars)
-    },
-  }
-}
-
 export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
-  if ("runtime" in options) {
-    const modelType = options.modelType ?? "RESPONSE_HANDLER"
-    const timeoutMs = clampRelayTimeoutMs(options.timeoutMs, 20000)
-    return {
-      kind: "eliza-runtime",
-      effect reply(turn: CallBrainTurn): string!CallBrainError {
-        const req = tryPromise({
-          try: () =>
-            Promise.resolve(
-              options.runtime.useModel(modelType, {
-                prompt: buildElizaPrompt(turn),
-                system: buildSystemInstruction(turn),
-                maxTokens: options.maxTokens ?? 180,
-                temperature: options.temperature ?? 0.3,
-              }),
-            ),
-          catch: (cause) =>
-            new CallBrainError({
-              adapter: "eliza-runtime",
-              detail: scrubSecrets(toErrorMessage(cause)).text,
-            }),
-        })
-        const maybeRaw = try timeoutOption(req, Duration.millis(timeoutMs))
-        if (Option.isNone(maybeRaw)) {
-          throw new CallBrainError({
-            adapter: "eliza-runtime",
-            detail: `Eliza runtime timed out after ${String(timeoutMs)}ms`,
-          })
-        }
-        const formatted = formatSpokenReply(maybeRaw.value, turn.maxChars)
-        if (formatted === "") {
-          throw new CallBrainError({ adapter: "eliza-runtime", detail: "Eliza runtime returned empty response" })
-        }
-        return formatted
-      },
+  const adapter = "runtime" in options ? "eliza-runtime" : "eliza-http"
+  const timeoutMs = clampRelayTimeoutMs(options.timeoutMs, 20000)
+
+  async function ask(turn: CallBrainTurn, signal: AbortSignal): Promise<string> {
+    if ("runtime" in options) {
+      return options.runtime.useModel("RESPONSE_HANDLER", {
+        prompt: buildElizaPrompt(turn),
+        system: buildSystemInstruction(turn),
+        maxTokens: MAX_REPLY_TOKENS,
+        temperature: REPLY_TEMPERATURE,
+      })
     }
+    return askModel({
+      name: "ElizaOS",
+      url: options.endpointUrl.trim(),
+      apiKey: options.apiKey?.trim(),
+      signal,
+      body: {
+        model: options.model ?? "eliza-response-handler",
+        roomId: turn.callId,
+        messages: [
+          { role: "system", content: buildSystemInstruction(turn) },
+          ...turn.history.map((entry) => ({
+            role: entry.speaker === "TurnAgent" ? "assistant" : "user",
+            content: entry.text,
+          })),
+          { role: "user", content: turn.heard },
+        ],
+        max_tokens: MAX_REPLY_TOKENS,
+        temperature: REPLY_TEMPERATURE,
+      },
+    })
   }
 
-  const endpointUrl = options.endpointUrl.trim()
-  const timeoutMs = clampRelayTimeoutMs(options.timeoutMs, 20000)
   return {
-    kind: "eliza-http",
+    kind: adapter,
     effect reply(turn: CallBrainTurn): string!CallBrainError {
-      const headers: Record<string, string> = { "content-type": "application/json" }
-      if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
-        headers["authorization"] = `Bearer ${options.apiKey.trim()}`
-      }
-      const req = tryPromise({
-        try: (signal) =>
-          postJsonRequest(
-            endpointUrl,
-            headers,
-            {
-              model: options.model ?? "eliza-response-handler",
-              roomId: options.roomId ?? turn.callId,
-              agentId: options.agentId,
-              messages: [
-                { role: "system", content: buildSystemInstruction(turn) },
-                ...turn.history.map((entry) => ({
-                  role: entry.speaker === "TurnAgent" ? "assistant" : "user",
-                  content: entry.text,
-                })),
-                { role: "user", content: turn.heard },
-              ],
-              max_tokens: options.maxTokens ?? 180,
-              temperature: options.temperature ?? 0.3,
-            },
-            signal,
-            options.fetchImpl,
-          ),
-        catch: (cause) => new CallBrainError({ adapter: "eliza-http", detail: scrubSecrets(toErrorMessage(cause)).text }),
+      const answer = tryPromise({
+        try: (signal) => ask(turn, signal),
+        catch: (cause) => new CallBrainError({ adapter, detail: scrubSecrets(toErrorMessage(cause)).text }),
       })
-      const maybeRes = try timeoutOption(req, Duration.millis(timeoutMs))
-      if (Option.isNone(maybeRes)) {
-        throw new CallBrainError({
-          adapter: "eliza-http",
-          detail: `Eliza HTTP endpoint timed out after ${String(timeoutMs)}ms`,
-        })
+      const inTime = try timeoutOption(answer, Duration.millis(timeoutMs))
+      if (Option.isNone(inTime)) {
+        throw new CallBrainError({ adapter, detail: `ElizaOS timed out after ${String(timeoutMs)}ms` })
       }
-      const res = maybeRes.value
-      if (!res.ok) {
-        throw new CallBrainError({
-          adapter: "eliza-http",
-          detail: `Eliza HTTP endpoint returned ${String(res.status)}`,
-          statusCode: res.status,
-        })
+      const spoken = formatSpokenReply(inTime.value, turn.maxChars)
+      if (spoken === "") {
+        throw new CallBrainError({ adapter, detail: "ElizaOS gave an empty answer" })
       }
-      const extracted = extractChatCompletionText(res.text)
-      if (extracted === undefined || extracted.trim() === "") {
-        throw new CallBrainError({ adapter: "eliza-http", detail: "Empty response from Eliza HTTP endpoint" })
-      }
-      return formatSpokenReply(extracted, turn.maxChars)
+      return spoken
     },
   }
 }
 
-export function createScriptedBrain(options?: ScriptedBrainOptions): CallBrain {
-  const counts = new Map<string, number>()
-  const replies = options?.replies ?? []
-  const fallbackReply = options?.fallbackReply ?? "Thank you for the update. Goodbye."
+export const NO_BRAIN_MESSAGE =
+  'No language model is running, so nobody could answer. Start one with "bluebox brain start", Ollama or LM Studio, or set BLUEBOX_LLM_URL.'
 
+export function createAbsentBrain(): CallBrain {
   return {
-    kind: "scripted",
-    effect reply(turn: CallBrainTurn): string!CallBrainError {
-      const index = try sync(() => {
-        const nextIndex = counts.get(turn.callId) ?? 0
-        counts.set(turn.callId, nextIndex + 1)
-        return nextIndex
-      })
-      const raw =
-        options?.responder !== undefined
-          ? options.responder(turn, index)
-          : (replies[index] ?? fallbackReply)
-      return formatSpokenReply(raw, turn.maxChars)
+    kind: "absent",
+    effect reply() {
+      throw new CallBrainError({ adapter: "absent", detail: NO_BRAIN_MESSAGE })
     },
   }
 }

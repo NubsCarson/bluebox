@@ -5,15 +5,14 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createChatRelayHub } from "@bluebox/phone";
+import { createChatRelayHub, createTestApprovalDesk } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import {
   buildSdpOffer,
   buildSipRequest,
-  buildTexmlResponse,
-  buildTwimlResponse,
+  buildStreamXml,
   commands,
   computeSipDigestAuth,
   computeTwilioWebhookSignature,
@@ -21,27 +20,21 @@ import {
   createLiveConsoleApiHandler,
   createTelephonyStreamHandler,
   decodeRtpPacket,
-  decodeUlawToPcm16,
-  decodeWavToPcm16,
   dialSipCall,
-  dialTelnyxCall,
-  dialTwilioCall,
   discoverLiveBrain,
-  encodePcm16ToUlaw,
   encodeRtpPacket,
-  encodeWavPcm16,
   generateBrainReply,
   parseDigestChallenge,
   parseSdpRemoteMedia,
+  loadConsoleKey,
   parseSipMessage,
-  pcm16SampleToUlaw,
-  resamplePcm16,
-  runCli,
   tryServeStatic,
-  ulawByteToPcm16,
   validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
+import { runCliAsTestPerson } from "../src/testing.ts";
+
+vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const CLI_MAIN = path.join(REPO_ROOT, "packages/cli/src/main.ts");
@@ -79,6 +72,8 @@ function runRealProcess(
   });
 }
 
+const personSaysYes = () => Promise.resolve({ approved: true, detail: "test person" });
+
 async function invokeCli(argv: readonly string[]): Promise<{
   readonly code: number;
   readonly stdout: string;
@@ -87,20 +82,23 @@ async function invokeCli(argv: readonly string[]): Promise<{
 }> {
   let stdout = "";
   let stderr = "";
-  const code = await runCli({
-    argv,
-    commands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
+  const code = await runCliAsTestPerson(
+    {
+      argv,
+      commands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: {
+        writeOut: (text) => {
+          stdout += text;
+        },
+        writeErr: (text) => {
+          stderr += text;
+        },
       },
     },
-  });
+    personSaysYes,
+  );
   let json: Record<string, unknown> | undefined;
   if (stdout.trim().startsWith("{")) {
     try {
@@ -138,44 +136,8 @@ function connectWsOutcome(
 }
 
 describe('telephony μ-law, WAV, webhook auth, and WS stream security (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-  test('G.711 μ-law roundtrip preserves amplitude sign and rough magnitude (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-    const samples = new Int16Array([0, 512, -512, 4096, -4096, 16384, -16384]);
-    const encoded = encodePcm16ToUlaw(samples);
-    expect(encoded.length).toBe(samples.length);
-    const decoded = decodeUlawToPcm16(encoded);
-    expect(decoded.length).toBe(samples.length);
-    expect(Math.abs(decoded[0] ?? 0)).toBeLessThan(64);
-    expect((decoded[1] ?? 0) > 0).toBe(true);
-    expect((decoded[2] ?? 0) < 0).toBe(true);
-    expect(Math.abs((decoded[5] ?? 0) - 16384)).toBeLessThan(800);
-    expect(Math.abs((decoded[6] ?? 0) + 16384)).toBeLessThan(800);
-    expect(ulawByteToPcm16(pcm16SampleToUlaw(0))).toBe(decoded[0]);
-  });
-
-  test('WAV PCM16 encode/decode, bad-header guard, and resampling roundtrip cleanly (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-    const pcm = new Int16Array(800);
-    for (let i = 0; i < pcm.length; i += 1) {
-      pcm[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / 8000) * 12000);
-    }
-    const wav = encodeWavPcm16(pcm, 8000);
-    const parsed = decodeWavToPcm16(wav);
-    expect(parsed.sampleRate).toBe(8000);
-    expect(parsed.pcm.length).toBe(pcm.length);
-    expect(parsed.pcm[10]).toBe(pcm[10]);
-
-    const corrupted = new Uint8Array(wav);
-    new DataView(corrupted.buffer).setUint32(24, 1, true);
-    expect(decodeWavToPcm16(corrupted).pcm.length).toBe(0);
-    expect(decodeWavToPcm16(new Uint8Array(64)).pcm.length).toBe(0);
-
-    const upsampled = resamplePcm16(pcm, 8000, 16000);
-    expect(upsampled.length).toBe(1600);
-    const sameRate = resamplePcm16(pcm, 8000, 8000);
-    expect(sameRate).toBe(pcm);
-  });
-
-  test('buildTwimlResponse XML-escapes parameters and strips illegal XML 1.0 control chars (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
-    const xml = buildTwimlResponse({
+  test('buildStreamXml XML-escapes parameters and strips illegal XML 1.0 control chars (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+    const xml = buildStreamXml("twiml", {
       streamUrl: "wss://example.test/api/telephony/stream",
       callId: "call-1",
       voiceId: "af_heart",
@@ -186,6 +148,7 @@ describe('telephony μ-law, WAV, webhook auth, and WS stream security (spec/call
     expect(xml).toContain('value="Check &quot;A &amp; B&quot; &lt;now&gt;"');
     expect(xml).not.toContain("\u0000");
     expect(xml).not.toContain("\u0007");
+    expect(xml).not.toContain("bidirectionalMode");
   });
 
   test('telephony HTTP and WS enforce webhook auth, signed stream tokens, Origin checks, and maxPayload (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
@@ -421,6 +384,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(allowed.json?.ok).toBe(true);
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
+      expect(data?.needsPerson).toBe(true);
       expect(data?.destination).toBe("+14155550101");
 
       const policyRes = await invokeCli(["policy", "status", "--data-dir", tmpDir, "--json"]);
@@ -430,35 +394,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       };
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
-      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(true);
-
-      await withBlueboxStore(tmpDir, async (store) => {
-        const badTwilio = await dialTwilioCall(
-          store,
-          {
-            accountSid: "AC123",
-            authToken: "secret",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            twimlUrl: "http://127.0.0.1:4290/api/telephony/twiml",
-          },
-          true,
-        );
-        expect(badTwilio.ok).toBe(false);
-
-        const badTelnyx = await dialTelnyxCall(
-          store,
-          {
-            apiKey: "KEY123",
-            applicationId: "APP123",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            texmlUrl: "https://169.254.169.254/api/telephony/texml",
-          },
-          true,
-        );
-        expect(badTelnyx.ok).toBe(false);
-      });
+      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -574,8 +510,9 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 120,
+          finalAnswerTimeoutMs: 300,
         });
         expect(timedOut.ok).toBe(false);
         if (!timedOut.ok) expect(timedOut.message).toContain("timed out");
@@ -673,7 +610,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(busyResult.ok).toBe(false);
@@ -694,7 +631,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(okResult.ok).toBe(true);
@@ -766,6 +703,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           getBaseUrl: () => "http://127.0.0.1:4290",
         });
 
+        const consoleKey = loadConsoleKey(tmpDir);
         const makeReq = (overrides: {
           readonly method: string;
           readonly pathname: string;
@@ -795,7 +733,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1", origin: "https://evil.example" },
+            headers: { "x-bluebox-console": consoleKey, origin: "https://evil.example" },
             rawBody: JSON.stringify({ action: "clearKillSwitch", payload: {} }),
           }),
         );
@@ -805,7 +743,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/setup/open",
-            headers: { "x-bluebox-console": "1", "sec-fetch-site": "cross-site" },
+            headers: { "x-bluebox-console": consoleKey, "sec-fetch-site": "cross-site" },
             rawBody: JSON.stringify({ pane: "accessibility" }),
           }),
         );
@@ -815,7 +753,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "doesNotExist", payload: {} }),
           }),
         );
@@ -827,7 +765,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "prepareCall", payload: { mode: "BogusMode", destination: "+14155550101" } }),
           }),
         );
@@ -837,7 +775,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "simulateCallerTurn", payload: { callId: "c1", text: "a".repeat(70_000) } }),
           }),
         );
@@ -849,7 +787,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
   });
 
   test('Telnyx TeXML response, bluebox setup --json, talk --dry-run, and strict CLI flag errors succeed cleanly (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
-    const texml = buildTexmlResponse({
+    const texml = buildStreamXml("texml", {
       streamUrl: "wss://bluebox.example.test/api/telephony/stream",
       callId: "telnyx-1",
       voiceId: "af_heart",

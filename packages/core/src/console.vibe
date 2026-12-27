@@ -1,0 +1,88 @@
+import type * as Call from "../gen/call.effect.vibe"
+import type * as Pairing from "../gen/pairing.effect.vibe"
+import type * as Policy from "../gen/policy.effect.vibe"
+import type * as Voice from "../gen/voice.effect.vibe"
+import type { OwnLinkView } from "./cloud.vibe"
+
+export interface ConsoleEngineStatus {
+  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio"
+  readonly label: string
+  readonly role: "tts" | "stt"
+  readonly ready: boolean
+  readonly detail: string
+}
+
+export interface ConsoleTranscriptTurn {
+  readonly turnId: string
+  readonly callId: string
+  readonly speaker: Call.TurnSpeaker
+  readonly text: string
+  readonly timestamp: string
+}
+
+export interface ConsoleAuditEvent {
+  readonly id: string
+  readonly category: "policy" | "call" | "voice" | "pairing"
+  readonly summary: string
+  readonly actor: string
+  readonly timestamp: string
+}
+
+export interface IssuedToken {
+  readonly tokenId: string
+  readonly bearerToken: string
+}
+
+export interface ConsoleSnapshot {
+  readonly mode: "live"
+  readonly version: string
+  readonly dataDir: string
+  readonly baseUrl: string
+  readonly link: OwnLinkView | null
+  readonly voice: Voice.VoiceState
+  readonly policy: Policy.PolicyState
+  readonly call: Call.CallState
+  readonly pairing: Pairing.PairingState
+  readonly metadata: {
+    readonly engines: readonly ConsoleEngineStatus[]
+    readonly transcripts: Readonly<Record<string, readonly ConsoleTranscriptTurn[]>>
+    readonly awaitingReplyCallIds: readonly string[]
+    readonly auditEvents: readonly ConsoleAuditEvent[]
+    readonly integrations: {
+      readonly elizaPlugin: "available"
+      readonly mcpTransport: "stdio+http" | "stdio"
+      readonly agentSkill: "connected" | "available"
+    }
+    readonly lastNotice: string
+    readonly counter: number
+  }
+  readonly issuedToken?: IssuedToken
+}
+
+export type ConsoleActionRequest =
+  | { readonly action: "setPosture"; readonly payload: { readonly nextPosture: Policy.SafetyPosture } }
+  | { readonly action: "engageKillSwitch" }
+  | { readonly action: "clearKillSwitch" }
+  | { readonly action: "setRequireDisclosure"; readonly payload: { readonly required: boolean } }
+  | { readonly action: "addAllowlistNumber"; readonly payload: { readonly destination: string } }
+  | { readonly action: "removeAllowlistNumber"; readonly payload: { readonly destination: string } }
+  | {
+      readonly action: "prepareCall"
+      readonly payload: {
+        readonly destination: string
+        readonly voiceId: string
+        readonly mode: Call.CallMode
+      }
+    }
+  | { readonly action: "approveAndDial"; readonly payload: { readonly callId: string } }
+  | { readonly action: "sendRelayReply"; readonly payload: { readonly callId: string; readonly text: string } }
+  | { readonly action: "simulateCallerTurn"; readonly payload: { readonly callId: string; readonly text: string } }
+  | { readonly action: "completeCall"; readonly payload: { readonly callId: string } }
+  | { readonly action: "killCall"; readonly payload: { readonly callId: string } }
+  | { readonly action: "deleteVoice"; readonly payload: { readonly voiceId: string } }
+  | { readonly action: "startPairing"; readonly payload: { readonly clientName: string } }
+  | { readonly action: "approvePairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "collectPairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "revokePairing"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "revokeToken"; readonly payload: { readonly tokenId: string } }
+  | { readonly action: "switchOffLink" }

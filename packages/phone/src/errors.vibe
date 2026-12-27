@@ -1,4 +1,4 @@
-import type { Call, Policy } from "@bluebox/core"
+import { type Call, type Policy, toErrorMessage } from "@bluebox/core"
 
 export error StorageError {
   operation: string
@@ -24,12 +24,10 @@ export error HangupRequiredError {
 export error CallBrainError {
   adapter: string
   detail: string
-  statusCode?: number
-  interrupted?: boolean
 }
 
 export error ChatRelayError {
-  code: "unauthorized" | "not_found" | "bad_request" | "interrupted"
+  code: "unauthorized" | "not_found" | "bad_request" | "interrupted" | "unreachable"
   detail: string
 }
 
@@ -43,7 +41,6 @@ export error PhoneTransportError {
   transport: string
   operation: string
   detail: string
-  statusCode?: number
 }
 
 export error InvalidDestinationError {
@@ -57,6 +54,12 @@ export error PolicyDeniedError {
   reason: string
 }
 
+export error CallNotPlacedError {
+  callId: string
+  reason: "stopped" | "changed"
+  detail: string
+}
+
 export error CallNotFoundError {
   callId: string
 }
@@ -65,4 +68,15 @@ export error RecordingConsentError {
   callId: string
   recordRequested: boolean
   recordingConsent: Call.ConsentStatus
+}
+
+export function describeFailure(error: { readonly _tag: string }): string {
+  const { detail, reason } = error as { readonly detail?: unknown; readonly reason?: unknown }
+  if (typeof detail === "string" && detail !== "") {
+    return detail
+  }
+  if (typeof reason === "string" && reason !== "") {
+    return reason
+  }
+  return toErrorMessage(error) || error._tag
 }

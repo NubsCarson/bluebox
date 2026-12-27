@@ -1,3 +1,4 @@
+import { BLUEBOX_VERSION } from "@bluebox/core";
 import { cn, focusRing } from "@repo/ui";
 import {
   useRef,
@@ -173,7 +174,6 @@ function MenuItems({
       <>
         <a href="/console" role="menuitem" data-sys="menu-item" onClick={onClose} className={MENU_ITEM_CLASS}>
           <span>Control Panel</span>
-          <span className="text-xs opacity-60">⌘O</span>
         </a>
         <a
           href="/SKILL.md"
@@ -551,7 +551,7 @@ function AboutDialog({
         <div className="inner-border flex flex-col items-center gap-3 p-5 text-center">
           <BlueboxMark className="size-11" />
           <h2 id="about-bluebox-title" data-sys="chicago" className="text-xl font-bold text-foreground">
-            Bluebox 1.0
+            Bluebox {BLUEBOX_VERSION}
           </h2>
           <p className="text-sm text-foreground">&ldquo;He&apos;s got the whole world in his hands.&rdquo;</p>
           <p data-sys="monaco" className="text-xs text-muted-foreground">

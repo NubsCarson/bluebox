@@ -4,6 +4,7 @@ import { billingCommand } from "./billing.ts";
 import { brainCommand } from "./brain.ts";
 import { callCommand } from "./call.ts";
 import { connectCommand } from "./connect.ts";
+import { consoleCommand } from "./console.ts";
 import { contactsCommand } from "./contacts.ts";
 import { doctorCommand } from "./doctor.ts";
 import { initCommand } from "./init.ts";
@@ -18,6 +19,7 @@ import { voiceCommand } from "./voice.ts";
 export const commands: readonly RegisteredCommand[] = [
   initCommand,
   serveCommand,
+  consoleCommand,
   setupCommand,
   talkCommand,
   voiceCommand,

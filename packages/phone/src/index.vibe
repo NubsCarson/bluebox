@@ -2,6 +2,7 @@ export {
   AudioLeaseConflictError,
   CallBrainError,
   CallNotFoundError,
+  CallNotPlacedError,
   ChatRelayError,
   HangupRequiredError,
   InvalidDestinationError,
@@ -11,11 +12,56 @@ export {
   SecretVaultError,
   StorageError,
   UnsupportedPlatformError,
+  describeFailure,
 } from "./errors.vibe"
 
 export {
+  type ApprovalDesk,
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  NOT_APPROVED_MESSAGE,
+  type PersonAnswer,
+  type PersonApproval,
+  type PersonPrompt,
+  type StopLog,
+  createApprovalDesk,
+  spendApproval,
+  takeApprovalToDial,
+} from "./approval.vibe"
+
+export { createTestApprovalDesk } from "./testing.vibe"
+
+export {
+  type CallPlan,
+  type DialDecision,
+  type PlacedCall,
+  approvedText,
+  askToDial,
+  placeCall,
+  planCall,
+  planMatches,
+} from "./dial.vibe"
+
+export {
+  CARRIER_STILL_ON_THE_LINE,
+  type CallStopSignal,
+  MAC_STILL_ON_THE_LINE,
+  type MacLine,
+  type MacLineWatch,
+  type PhoneUi,
+  type StopAsk,
+  askOwnerToStop,
+  canHangUpMacLine,
+  describeStrandedCall,
+  hangUpMacLine,
+  seesEndButton,
+  sessionFromRecord,
+  untilCallStop,
+  wasJustDialed,
+} from "./stop.vibe"
+
+export {
   type AudioRouteLeasePayload,
-  type AudioRouteLeaseRecord,
   BlueboxStore,
   type BlueboxStoreHandle,
   type BlueboxStoreSnapshot,
@@ -24,12 +70,9 @@ export {
   LATEST_SCHEMA_VERSION,
   type MachineName,
   type OpenBlueboxStoreOptions,
-  type SavedContextRecord,
   type SecretMetadata,
   type StaleLeaseRecoveryResult,
-  liveBlueboxStoreLayer,
   openBlueboxStore,
-  resolveDataDir,
 } from "./store.vibe"
 
 export {
@@ -41,36 +84,23 @@ export {
   type ChatRelayHubOptions,
   type ChatRelayPendingTurn,
   type ChatRelayReplyAck,
-  DEFAULT_CALL_SYSTEM_PROMPT,
-  DEFAULT_SPOKEN_MAX_CHARS,
   type ElizaBrainOptions,
   type ElizaRuntimeLike,
-  type FetchLike,
-  type FetchResponseLike,
-  type OpenAiBrainOptions,
   type RelayHttpRequest,
   type RelayHttpResponse,
-  type ScriptedBrainOptions,
-  createChatRelayBrain,
+  askModel,
   createChatRelayHub,
   createElizaRuntimeBrain,
-  createOpenAiBrain,
-  createScriptedBrain,
+  NO_BRAIN_MESSAGE,
+  createAbsentBrain,
   formatSpokenReply,
 } from "./brain.vibe"
 
 export {
-  CARTESIA_API_KEY_SECRET_ID,
+  CANNOT_HANG_UP_MESSAGE,
   type CallTransport,
   type CarrierTransport,
   type CarrierTransportOptions,
-  DEFAULT_TAP_PROCESSES,
-  DEFAULT_VAD_CONFIG,
-  DEFAULT_VIRTUAL_MIC_DEVICE,
-  type LiveDuplexEvent,
-  type LiveDuplexProcessHandle,
-  type LiveDuplexSession,
-  type LiveDuplexSessionOptions,
   type MacAudioDevice,
   type MacCommandRunner,
   type MacContinuityTransport,
@@ -81,22 +111,19 @@ export {
   type TransportDialResult,
   type TransportHangupResult,
   type TransportSpeakResult,
-  type VadConfig,
   type VoiceBridge,
   type VoiceSynthesisInput,
+  NOBODY_WOULD_TALK_MESSAGE,
   appendSilenceTailWav,
   createCarrierTransport,
   createDeterministicVoiceBridge,
   createMacContinuityTransport,
   createRehearsalTransport,
   createVoiceClientBridge,
-  segmentVoicedFrames,
   spawnAudioTapProcess,
-  startLiveDuplexSession,
 } from "./transports.vibe"
 
 export {
-  CallOrchestrator,
   type CallOrchestratorHandle,
   type CallOrchestratorOptions,
   type DialCallResult,

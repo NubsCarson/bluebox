@@ -3,12 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
-import {
-  createConsoleRuntime,
-  dispatchConsoleAction,
-  readSnapshot,
-  type ConsoleActionRequest,
-} from "../src/runtime.vibe";
+import { LIVE_SNAPSHOT } from "./live-snapshot.ts";
 
 function findButton(container: HTMLElement, label: string): HTMLButtonElement {
   const buttons = Array.from(container.querySelectorAll("button"));
@@ -29,7 +24,7 @@ describe("Console browser", () => {
     vi.restoreAllMocks();
   });
 
-  function mountRoot(onCleanup?: () => void) {
+  function mountRoot() {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -39,7 +34,6 @@ describe("Console browser", () => {
       active = false;
       root.unmount();
       container.remove();
-      onCleanup?.();
     };
     cleanups.push(unmount);
     return { container, root };
@@ -110,14 +104,6 @@ describe("Console browser", () => {
   });
 
   test("live console renders single Prepare Rehearsal and modal Setup guide", async () => {
-    const serverRuntime = createConsoleRuntime();
-    const toLiveSnapshot = () => ({
-      ...serverRuntime.runSync(readSnapshot()),
-      mode: "live" as const,
-      dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4290",
-    });
-
     const setupReport = {
       platform: "darwin",
       helperAppPath: "/Users/test/.bluebox/BlueboxHelper.app",
@@ -152,16 +138,7 @@ describe("Console browser", () => {
       const body = typeof init?.body === "string" ? init.body : "";
       if (url.endsWith("/api/console/snapshot")) {
         return Promise.resolve(
-          new Response(JSON.stringify(toLiveSnapshot()), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (url.endsWith("/api/console/action")) {
-        serverRuntime.runSync(dispatchConsoleAction(JSON.parse(body) as ConsoleActionRequest));
-        return Promise.resolve(
-          new Response(JSON.stringify(toLiveSnapshot()), {
+          new Response(JSON.stringify(LIVE_SNAPSHOT), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -190,13 +167,10 @@ describe("Console browser", () => {
       return Promise.resolve(new Response("{}", { status: 404 }));
     });
 
-    const uiRuntime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void uiRuntime.dispose();
-      void serverRuntime.dispose();
-    });
+    const { container, root } = mountRoot();
 
-    root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#key=key-from-terminal`);
+    root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
 
     await vi.waitFor(
       () => {
@@ -204,6 +178,7 @@ describe("Console browser", () => {
       },
       { timeout: 5_000 },
     );
+    expect(window.location.href).not.toContain("key-from-terminal");
 
     findButton(container, "Call Stage & Relay").click();
     await vi.waitFor(() => {
@@ -234,7 +209,7 @@ describe("Console browser", () => {
     findButton(container, "1. Open Accessibility").click();
     await vi.waitFor(() => {
       expect(openCalls).toHaveLength(1);
-      expect(openCalls[0]?.header).toBe("1");
+      expect(openCalls[0]?.header).toBe("key-from-terminal");
       expect(openCalls[0]?.body).toContain('"accessibility"');
     });
 

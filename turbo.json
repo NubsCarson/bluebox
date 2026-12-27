@@ -26,6 +26,7 @@
     },
     "test": {
       "dependsOn": ["gen", "//#gen", "^build"],
+      "env": ["BLUEBOX_VOICE_PYTHON"],
       "outputs": [".cache/test-result-*.json"]
     },
     "test:browser": {

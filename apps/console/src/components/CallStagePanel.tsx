@@ -6,11 +6,12 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   formatPhoneDisplay,
   normalizePhoneNumber,
+  type ConsoleSnapshot,
 } from "@bluebox/core";
-import { Button, Card, CardTitle, Checkbox, Input, Label, Textarea, cn, focusRing } from "@repo/ui";
+import { Button, Card, CardTitle, Input, Label, Textarea, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
+import { CopyButton } from "./CopyButton.tsx";
 
 const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: string }[] = [
   { mode: "Rehearsal", label: "Rehearsal" },
@@ -80,9 +81,6 @@ function CallSessionItem({
   );
   const canDialNow =
     call.status === "CallPrepared" && policyPermitsLive && Call.canArmCall(snapshot.call, call.callId);
-  const canGrantConsent = Call.canGrantRecordingConsent(snapshot.call, call.callId);
-  const canDenyConsent = Call.canDenyRecordingConsent(snapshot.call, call.callId);
-  const canSaveRecording = Call.canPersistRecording(snapshot.call, call.callId);
   const canComplete = Call.canCompleteCall(snapshot.call, call.callId, true);
   const canKill = Call.canKillCall(snapshot.call, call.callId, true);
 
@@ -132,7 +130,17 @@ function CallSessionItem({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {call.status === "CallPrepared" ? (
+          {call.status === "CallPrepared" && call.mode !== "Rehearsal" && policyPermitsLive ? (
+            <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+              Start it in your terminal:
+              <CopyButton
+                text={`pnpm bluebox call live --mode ${call.mode} --to ${call.destination} --voice ${call.voiceId}`}
+                ariaLabel="Copy call command"
+                variant="subtle"
+              />
+            </span>
+          ) : null}
+          {call.status === "CallPrepared" && call.mode === "Rehearsal" ? (
             <Button
               size="sm"
               variant="primary"
@@ -142,25 +150,7 @@ function CallSessionItem({
                 actions.approveAndDial(call.callId);
               }}
             >
-              {call.mode === "Rehearsal" ? "Start Rehearsal" : "Approve & Dial"}
-            </Button>
-          ) : null}
-
-          {canGrantConsent ? (
-            <Button size="sm" variant="outline" onClick={() => actions.grantRecordingConsent(call.callId)}>
-              Grant Recording
-            </Button>
-          ) : null}
-
-          {canDenyConsent ? (
-            <Button size="sm" variant="ghost" onClick={() => actions.denyRecordingConsent(call.callId)}>
-              Deny Recording
-            </Button>
-          ) : null}
-
-          {canSaveRecording ? (
-            <Button size="sm" variant="secondary" onClick={() => actions.persistRecording(call.callId)}>
-              Save Recording
+              Start Rehearsal
             </Button>
           ) : null}
 
@@ -179,9 +169,6 @@ function CallSessionItem({
 
         <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
           {blockReason ? <span className="text-warn">{blockReason}</span> : null}
-          {call.recordRequested ? (
-            <span>Rec: {call.recordingSaved ? "Saved" : call.recordingConsent.replace("Consent", "")}</span>
-          ) : null}
         </div>
       </div>
     </li>
@@ -334,7 +321,6 @@ export function CallStagePanel({
   const [destinationInput, setDestinationInput] = useState("");
   const [selectedVoiceId, setSelectedVoiceId] = useState(voiceChoices[0]?.voiceId ?? DEFAULT_VOICE_ID);
   const [selectedMode, setSelectedMode] = useState<Call.CallMode>("Rehearsal");
-  const [recordRequested, setRecordRequested] = useState(false);
   const [selectedCallId, setSelectedCallId] = useState("");
 
   const effectiveVoiceId = voiceChoices.some((voice) => voice.voiceId === selectedVoiceId)
@@ -359,7 +345,6 @@ export function CallStagePanel({
       destination: normalizedDestination,
       voiceId: effectiveVoiceId,
       mode: selectedMode,
-      recordRequested,
     });
   };
 
@@ -368,7 +353,6 @@ export function CallStagePanel({
       destination: normalizedDestination ?? REHEARSAL_DEFAULT_DESTINATION,
       voiceId: effectiveVoiceId,
       mode: "Rehearsal",
-      recordRequested,
     });
   };
 
@@ -458,15 +442,6 @@ export function CallStagePanel({
                   </button>
                 ))}
               </div>
-
-              <Label htmlFor="bluebox-record-requested" className="cursor-pointer text-xs">
-                <Checkbox
-                  id="bluebox-record-requested"
-                  checked={recordRequested}
-                  onCheckedChange={(checked) => setRecordRequested(checked === true)}
-                />
-                <span>Request recording consent</span>
-              </Label>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

@@ -1,4 +1,5 @@
-import { BLUEBOX_VERSION, Call, Pairing, Policy, Voice, type Links } from "@bluebox/core"
+import { BLUEBOX_VERSION, Call, Pairing, Policy, Voice, tryParseJson, type Links } from "@bluebox/core"
+import { readTextIfExists } from "@bluebox/voice"
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js"
 import {
   answerOnce,
@@ -7,9 +8,7 @@ import {
   createMcpSdkServer,
   handleStreamableHttpMcp,
   readMcpMessage,
-  readUtf8IfExists,
   startNodeHttpServer,
-  tryParseJsonValue,
   type HttpUpgradeHandler,
   type InMemoryMcpPair,
   type RawHttpRequest,
@@ -20,6 +19,7 @@ import {
 } from "./platform.ts"
 import {
   captureBlueboxMcpLayer,
+  countRunningCalls,
   executeMcpToolAsCallResult,
   type BlueboxMcpCoreServices,
   type McpCallContext,
@@ -84,7 +84,7 @@ export effect function answerLinkedAgent(
     return { status: 400, body: "" }
   }
   const tools = MCP_SDK_TOOLS.filter((tool) => permissions.some((allowed) => allowed === permissionOfTool(tool.name)))
-  const ctx = { actorId: agent, humanConfirmed: false, scopes: scopesOf(permissions), overLink: true }
+  const ctx = { actorId: agent, scopes: scopesOf(permissions), overLink: true }
   const server = try buildScopedSdkServer(ctx, tools)
   const answer = try tryPromise(() => answerOnce(server, message))
   return answer === undefined ? { status: 202, body: "" } : { status: 200, body: try Effect.try(() => JSON.stringify(answer)) }
@@ -111,14 +111,14 @@ export effect function startHttpMcpServer(
           resolvedIssuer !== "" ? resolvedIssuer : `http://${fallbackHost}:${String(port)}`
 
         if (request.pathname === "/health" && request.method === "GET") {
-          const [voiceState, policyState, callState, pairingState] = await runPromise(
+          const [voiceState, policyState, callState, pairingState, runningCalls] = await runPromise(
             Effect.provide(
               effect {
                 const v = try (try Voice.Machine).get()
                 const p = try (try Policy.Machine).get()
                 const c = try (try Call.Machine).get()
                 const pa = try (try Pairing.Machine).get()
-                return [v, p, c, pa] as const
+                return [v, p, c, pa, try countRunningCalls(c)] as const
               },
               runtimeLayer,
             ),
@@ -131,7 +131,7 @@ export effect function startHttpMcpServer(
             posture: policyState.posture,
             killSwitch: policyState.killSwitch,
             activeVoices: voiceState.voices.filter((v) => v.active).length,
-            activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+            activeCalls: runningCalls,
             audioLeaseOwner: callState.audioLeaseOwner,
             activePairingTokens: pairingState.tokens.filter((t) => t.status === "TokenActive").length,
           })
@@ -141,7 +141,7 @@ export effect function startHttpMcpServer(
           (request.pathname === "/SKILL.md" || request.pathname === "/.well-known/agent-skills/bluebox/SKILL.md") &&
           request.method === "GET"
         ) {
-          const content = options?.skillFilePath ? readUtf8IfExists(options.skillFilePath) : undefined
+          const content = options?.skillFilePath ? readTextIfExists(options.skillFilePath) : undefined
           if (content !== undefined) {
             return {
               status: 200,
@@ -178,11 +178,10 @@ export effect function startHttpMcpServer(
           }
           let parsedBody: unknown = undefined
           if (request.rawBody.trim().length > 0) {
-            const parsed = tryParseJsonValue(request.rawBody)
-            if (!parsed.ok) {
+            parsedBody = tryParseJson(request.rawBody)
+            if (parsedBody === undefined) {
               return jsonResponse(400, { error: "invalid_json" })
             }
-            parsedBody = parsed.value
           }
           const sdkServer = await runPromise(Effect.provide(buildScopedSdkServer(callCtx), runtimeLayer))
           await handleStreamableHttpMcp(sdkServer, request.incoming, request.response, parsedBody)
@@ -197,6 +196,10 @@ export effect function startHttpMcpServer(
         }
 
         return jsonResponse(404, { error: "not_found", pathname: request.pathname })
+      },
+      async (token, scope) => {
+        const caller = await runPromise(Effect.provide(authenticateBearerHeader(`Bearer ${token}`), runtimeLayer))
+        return caller?.scopes?.includes(scope) === true
       },
       options?.rawHandler,
       options?.upgradeHandler,

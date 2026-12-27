@@ -7,7 +7,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { Duplex } from "node:stream"
 import { fileURLToPath } from "node:url"
-import { isLoopbackUrl } from "@bluebox/core"
+import { isLocalRequest, isLoopbackUrl } from "@bluebox/core"
 import WebSocket, { WebSocketServer } from "ws"
 
 const VOICES_NOT_RUNNING = "The voices are not running. Start Bluebox with: bluebox serve --spawn-voice"
@@ -46,21 +46,6 @@ export interface SpawnedProcess {
   recentLogs(): readonly string[]
 }
 
-export interface WebSocketSession {
-  /** @throws {never} */
-  sendText(text: string): void
-  /** @throws {never} */
-  sendBinary(data: Uint8Array): void
-  /** @throws {never} */
-  close(code?: number, reason?: string): void
-  /** @throws {never} */
-  onMessage(handler: (data: Uint8Array | string, isBinary: boolean) => void): void
-  /** @throws {never} */
-  onClose(handler: (code: number) => void): void
-  /** @throws {never} */
-  onError(handler: (err: Error) => void): void
-}
-
 /** @throws {never} */
 export function nowMs(): number {
   return Date.now()
@@ -83,10 +68,20 @@ export function currentPlatform(): { readonly os: string; readonly arch: string 
 }
 
 /** @throws {never} */
-export function resolveDefaultDataDir(override?: string, cwd?: string): string {
-  const raw = override?.trim() || readEnv("BLUEBOX_DATA_DIR") || path.join(os.homedir(), ".bluebox")
-  const expanded = raw === "~" ? os.homedir() : raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw
-  return path.resolve(cwd ?? process.cwd(), expanded)
+export function resolveDataDir(input?: string, cwd = process.cwd()): string {
+  const raw = input?.trim() || process.env.BLUEBOX_DATA_DIR?.trim() || "~/.bluebox"
+  return path.resolve(cwd, raw.replace(/^~(?=$|\/)/, () => os.homedir()))
+}
+
+export function readTextIfExists(filePath: string): string | undefined {
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : undefined
+}
+
+export function writePrivateFile(filePath: string, data: Uint8Array | string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString("hex")}.tmp`
+  fs.writeFileSync(tmpPath, data, { flag: "wx", mode: 0o600 })
+  fs.renameSync(tmpPath, filePath)
 }
 
 /** @throws {never} */
@@ -147,34 +142,6 @@ export function probeCommandOnPath(command: string): string | undefined {
   return undefined
 }
 
-export function ensurePrivateDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 })
-  try {
-    fs.chmodSync(dirPath, 0o700)
-  } catch {
-    return
-  }
-}
-
-export function writePrivateFile(filePath: string, data: Uint8Array | string): void {
-  ensurePrivateDir(path.dirname(filePath))
-  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString("hex")}.tmp`
-  fs.writeFileSync(tmpPath, data, { mode: 0o600 })
-  fs.renameSync(tmpPath, filePath)
-  try {
-    fs.chmodSync(filePath, 0o600)
-  } catch {
-    return
-  }
-}
-
-export function readFileTextIfExists(filePath: string): string | undefined {
-  if (!fs.existsSync(filePath)) {
-    return undefined
-  }
-  return fs.readFileSync(filePath, "utf8")
-}
-
 export function listSubdirectories(dirPath: string): readonly string[] {
   if (!fs.existsSync(dirPath)) {
     return []
@@ -193,28 +160,12 @@ export function removeDirectory(dirPath: string): void {
 
 const DEFAULT_MAX_HTTP_RESPONSE_BYTES = 50 * 1024 * 1024
 
-class VoiceBodyTooLargeError extends Error {
-  readonly statusCode = 413
-  constructor(maxBytes: number) {
-    super(`Request body exceeded ${maxBytes} bytes`)
-  }
-}
-
-/** @throws {never} */
-export function isBodyTooLargeError(cause: unknown): boolean {
-  return cause instanceof VoiceBodyTooLargeError
-}
-
 function sanitizeMultipartHeaderValue(raw: string, stripQuotes: boolean): string {
   const withoutCrlf = raw.replace(/[\r\n]+/g, "")
   return stripQuotes ? withoutCrlf.replace(/"/g, "") : withoutCrlf
 }
 
-/** @throws {never} */
-export function sanitizeWsCloseCode(code: number | undefined): number {
-  if (code === undefined || !Number.isInteger(code)) {
-    return 1000
-  }
+function sanitizeWsCloseCode(code: number): number {
   if ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999)) {
     return code
   }
@@ -395,50 +346,39 @@ export function parseMultipartFormData(body: Uint8Array, contentType: string): r
   return fields
 }
 
-export function readNodeRequestBody(req: http.IncomingMessage, maxBytes = 25 * 1024 * 1024): Promise<Uint8Array> {
+export class BodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Request body exceeds ${String(maxBytes)} byte limit`)
+  }
+}
+
+export function readRequestBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const contentLengthHeader = req.headers["content-length"]
-    const declaredLength = typeof contentLengthHeader === "string" ? Number.parseInt(contentLengthHeader, 10) : Number.NaN
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    const refuse = () => {
       req.resume()
-      reject(new VoiceBodyTooLargeError(maxBytes))
+      reject(new BodyTooLargeError(maxBytes))
+    }
+    if (Number(req.headers["content-length"]) > maxBytes) {
+      refuse()
       return
     }
-    const chunks: Buffer[] = []
+    let chunks: Uint8Array[] = []
     let total = 0
-    let settled = false
-    const fail = (err: Error) => {
-      if (settled) return
-      settled = true
-      chunks.length = 0
-      reject(err)
-    }
-    req.on("data", (chunk: Buffer | string) => {
-      if (settled) return
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
-      total += buf.byteLength
+    req.on("data", (chunk: Uint8Array | string) => {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+      total += bytes.byteLength
       if (total > maxBytes) {
-        req.resume()
-        fail(new VoiceBodyTooLargeError(maxBytes))
-        return
-      }
-      chunks.push(buf)
-    })
-    req.on("end", () => {
-      if (settled) return
-      settled = true
-      const merged = Buffer.concat(chunks)
-      resolve(new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength))
-    })
-    req.on("aborted", () => {
-      fail(new Error("Request aborted before body completed"))
-    })
-    req.on("close", () => {
-      if (!settled && !req.complete) {
-        fail(new Error("Request stream closed before body completed"))
+        chunks = []
+        refuse()
+      } else {
+        chunks.push(bytes)
       }
     })
-    req.on("error", (err) => fail(err))
+    req.once("end", () => resolve(Buffer.concat(chunks)))
+    req.once("error", reject)
+    req.once("close", () => {
+      if (!req.complete) reject(new Error("Request stream closed before the body was complete"))
+    })
   })
 }
 
@@ -467,6 +407,18 @@ export function readHeader(req: http.IncomingMessage, name: string): string | un
     return value[0]
   }
   return undefined
+}
+
+const LOOPBACK_ADDRESS = /^(?:::ffff:)?127\.|^::1$/
+const RUNS_IN_CONTAINER = ["/.dockerenv", "/run/.containerenv"].some((marker) => fs.existsSync(marker))
+
+/** @throws {never} */
+export function isFromThisComputer(req: http.IncomingMessage): boolean {
+  return (
+    isLocalRequest(req.headers) &&
+    (req.headers.origin === undefined || isLoopbackUrl(req.headers.origin)) &&
+    (RUNS_IN_CONTAINER || LOOPBACK_ADDRESS.test(req.socket.remoteAddress ?? ""))
+  )
 }
 
 export function spawnDaemonProcess(
@@ -523,122 +475,73 @@ export function spawnDaemonProcess(
   }
 }
 
-function rawDataToBuffer(raw: WebSocket.RawData): Buffer {
-  if (Buffer.isBuffer(raw)) return raw
-  if (Array.isArray(raw)) return Buffer.concat(raw)
-  return Buffer.from(raw)
-}
-
-const DEFAULT_WS_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024
-
-export function createWebSocketUpgradeHandler(
-  onConnection: (session: WebSocketSession, req: http.IncomingMessage) => void,
-  maxPayloadBytes = DEFAULT_WS_MAX_PAYLOAD_BYTES,
-): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes })
-  return (req, socket, head) => {
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const session: WebSocketSession = {
-        sendText: (text) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(text)
-          }
-        },
-        sendBinary: (data) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(Buffer.from(data))
-          }
-        },
-        close: (code, reason) => {
-          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close(sanitizeWsCloseCode(code), reason)
-          }
-        },
-        onMessage: (handler) => {
-          ws.on("message", (raw, isBinary) => {
-            const buf = rawDataToBuffer(raw)
-            if (isBinary) {
-              handler(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), true)
-            } else {
-              handler(buf.toString("utf8"), false)
-            }
-          })
-        },
-        onClose: (handler) => {
-          ws.on("close", (code) => handler(code))
-        },
-        onError: (handler) => {
-          ws.on("error", (err) => handler(err))
-        },
-      }
-      onConnection(session, req)
-    })
-  }
-}
-
+const MAX_WS_PAYLOAD_BYTES = 10 * 1024 * 1024
 const MAX_WS_PENDING_FRAMES = 256
 const MAX_WS_PENDING_BYTES = 4 * 1024 * 1024
 
+function isOpenOrOpening(ws: WebSocket): boolean {
+  return ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING
+}
+
+function rawDataSize(raw: WebSocket.RawData): number {
+  return Array.isArray(raw) ? raw.reduce((total, part) => total + part.byteLength, 0) : raw.byteLength
+}
+
+export function createWebSocketUpgradeHandler(
+  onConnection: (client: WebSocket, req: http.IncomingMessage) => void,
+): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES })
+  return (req, socket, head) => {
+    wss.handleUpgrade(req, socket, head, (client) => onConnection(client, req))
+  }
+}
+
 export function proxyWebSocket(
-  clientSession: WebSocketSession,
+  client: WebSocket,
   upstreamUrl: string,
   headers: Readonly<Record<string, string>>,
 ): void {
-  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers }, maxPayload: DEFAULT_WS_MAX_PAYLOAD_BYTES })
-  const pending: { readonly data: Uint8Array | string; readonly isBinary: boolean }[] = []
+  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers }, maxPayload: MAX_WS_PAYLOAD_BYTES })
+  let pending: { readonly data: WebSocket.RawData; readonly binary: boolean }[] = []
   let pendingBytes = 0
 
-  clientSession.onMessage((data, isBinary) => {
+  const forgetPending = () => {
+    pending = []
+    pendingBytes = 0
+  }
+  const closeClient = (code: number, reason?: string) => {
+    if (isOpenOrOpening(client)) client.close(sanitizeWsCloseCode(code), reason)
+  }
+  const closeUpstream = (code: number) => {
+    forgetPending()
+    if (isOpenOrOpening(upstream)) upstream.close(code)
+  }
+
+  client.on("message", (data, binary) => {
     if (upstream.readyState === WebSocket.OPEN) {
-      upstream.send(isBinary && data instanceof Uint8Array ? Buffer.from(data) : data)
+      upstream.send(data, { binary })
     } else if (upstream.readyState === WebSocket.CONNECTING) {
-      const size = typeof data === "string" ? Buffer.byteLength(data, "utf8") : data.byteLength
-      if (pending.length >= MAX_WS_PENDING_FRAMES || pendingBytes + size > MAX_WS_PENDING_BYTES) {
-        pending.length = 0
-        pendingBytes = 0
-        clientSession.close(1009, "Upstream WebSocket queue overflow")
-        upstream.close(1009)
+      pendingBytes += rawDataSize(data)
+      if (pending.length >= MAX_WS_PENDING_FRAMES || pendingBytes > MAX_WS_PENDING_BYTES) {
+        closeClient(1009, "Upstream WebSocket queue overflow")
+        closeUpstream(1009)
         return
       }
-      pendingBytes += size
-      pending.push({ data, isBinary })
+      pending.push({ data, binary })
     }
   })
+  client.on("close", () => closeUpstream(1000))
+  client.on("error", () => closeUpstream(1011))
 
   upstream.on("open", () => {
-    pendingBytes = 0
-    for (const item of pending.splice(0, pending.length)) {
-      upstream.send(item.isBinary && item.data instanceof Uint8Array ? Buffer.from(item.data) : item.data)
+    for (const { data, binary } of pending) {
+      upstream.send(data, { binary })
     }
+    forgetPending()
   })
-
-  upstream.on("message", (raw, isBinary) => {
-    const buf = rawDataToBuffer(raw)
-    if (isBinary) {
-      clientSession.sendBinary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
-    } else {
-      clientSession.sendText(buf.toString("utf8"))
-    }
+  upstream.on("message", (data, binary) => {
+    if (client.readyState === WebSocket.OPEN) client.send(data, { binary })
   })
-
-  upstream.on("close", (code) => {
-    clientSession.close(sanitizeWsCloseCode(code))
-  })
-  upstream.on("error", () => {
-    clientSession.close(1011, "Upstream voice daemon WebSocket error")
-  })
-  clientSession.onClose(() => {
-    pending.length = 0
-    pendingBytes = 0
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1000)
-    }
-  })
-  clientSession.onError(() => {
-    pending.length = 0
-    pendingBytes = 0
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1011)
-    }
-  })
+  upstream.on("close", (code) => closeClient(code))
+  upstream.on("error", () => closeClient(1011, "Upstream voice daemon WebSocket error"))
 }

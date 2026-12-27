@@ -1,27 +1,9 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
-import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
-
-function commandOutputAsync(command: string, args: readonly string[]): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile(
-      command,
-      [...args],
-      { encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024 },
-      (err, stdout) => {
-        if (err) {
-          resolve(undefined);
-          return;
-        }
-        resolve(stdout.trim());
-      },
-    );
-  });
-}
+import { readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 
 async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
@@ -57,7 +39,7 @@ async function checkPythonModules(
   }
   const probeScript =
     "import importlib.util, json, sys; print(json.dumps({m: importlib.util.find_spec(m) is not None for m in sys.argv[1:]}))";
-  const out = await commandOutputAsync(pythonBin, ["-c", probeScript, ...moduleNames]);
+  const out = await readCommand(pythonBin, ["-c", probeScript, ...moduleNames]);
   if (!out) return empty;
   try {
     const parsed = JSON.parse(out) as Record<string, unknown>;
@@ -76,7 +58,7 @@ async function checkBlackHole(routeBin: string): Promise<{ readonly ok: boolean;
     return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
   }
   if (fs.existsSync(routeBin)) {
-    const out = await commandOutputAsync(routeBin, ["--list"]);
+    const out = await readCommand(routeBin, ["--list"]);
     if (out) {
       const hasBh = /blackhole/i.test(out);
       return {
@@ -85,7 +67,7 @@ async function checkBlackHole(routeBin: string): Promise<{ readonly ok: boolean;
       };
     }
   }
-  const sysOut = await commandOutputAsync("system_profiler", ["SPAudioDataType"]);
+  const sysOut = await readCommand("system_profiler", ["SPAudioDataType"]);
   if (sysOut && /blackhole/i.test(sysOut)) {
     return { ok: true, detail: "BlackHole virtual audio detected via system_profiler" };
   }
@@ -151,9 +133,11 @@ export const doctorCommand = defineCommand({
       {
         id: "venv",
         label: "Voice Python Venv",
-        ok: venvExists,
+        ok: venvExists && envReport.workerProblem === undefined,
         optional: true,
-        detail: venvExists ? venvPython : `Missing (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
+        detail: envReport.workerProblem
+          ? `${venvPython} — the voice worker last stopped with: ${envReport.workerProblem}`
+          : venvExists ? venvPython : `Missing (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
       },
       {
         id: "paradee-8m",
@@ -203,14 +187,16 @@ export const doctorCommand = defineCommand({
       {
         id: "brain",
         label: "Conversational Call Brain",
-        ok: true,
+        ok:
+          brainDiscovery.selected.kind !== "chat-relay" &&
+          brainDiscovery.probes.some((probe) => probe.kind === brainDiscovery.selected.kind && probe.reachable),
         optional: true,
         detail: `${brainDiscovery.selected.label} (${brainDiscovery.selected.model} @ ${brainDiscovery.selected.baseUrl})`,
       },
       {
         id: "fluidaudio",
         label: "FluidAudio CoreML",
-        ok: Boolean(envReport.fluidAudioBin || fluidModelCached),
+        ok: envReport.fluidAudioBin !== undefined,
         optional: true,
         detail: `cli=${envReport.fluidAudioBin ?? "not built"}, parakeetModel=${String(fluidModelCached)}`,
       },

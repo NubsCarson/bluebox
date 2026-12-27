@@ -1,14 +1,12 @@
 import { Alert, cn, focusRing } from "@repo/ui";
-import type { OwnLinkView } from "@bluebox/core";
+import type { ConsoleSnapshot, OwnLinkView } from "@bluebox/core";
 import { lazy, Suspense, useState } from "react";
 import { AskTwice } from "./cloud/parts.tsx";
 import { PERMISSION_WORDS } from "./cloud/words.ts";
-import { START_LINE } from "./commands.ts";
+import { CONSOLE_LINE, START_LINE } from "./commands.ts";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
-import type { ManagedRuntime } from "effect";
-import type { ConsoleServices, ConsoleSnapshot } from "./runtime.vibe";
 
 const LazyCallStagePanel = lazy(() =>
   import("./components/CallStagePanel.tsx").then((module) => ({ default: module.CallStagePanel })),
@@ -41,32 +39,33 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
       className="btn inline-flex items-center gap-1.5 text-foreground"
     >
       {connectionState === "live" ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
-      {connectionState === "live" ? "Live Daemon" : connectionState === "connecting" ? "Connecting" : "Offline"}
+      {{ live: "Live Daemon", connecting: "Connecting", locked: "Locked", disconnected: "Offline" }[connectionState]}
     </span>
   );
 }
 
-function ConsoleOfflineView({ statusBadge }: { readonly statusBadge: React.ReactNode }) {
+function ConsoleOfflineView({ statusBadge, locked }: { readonly statusBadge: React.ReactNode; readonly locked: boolean }) {
   return (
     <AppShell onHomePage={false} statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-        <SystemWindow title="Daemon Offline" className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
+        <SystemWindow title={locked ? "Control Panel Locked" : "Daemon Offline"} className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
           <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
-            No Local Bluebox Daemon Connected
+            {locked ? "Open the Control Panel From Your Terminal" : "No Local Bluebox Daemon Connected"}
           </h1>
           <pre
             role="region"
-            aria-label="Start local bluebox daemon"
+            aria-label={locked ? "Unlock the Control Panel" : "Start local bluebox daemon"}
             tabIndex={0}
             data-sys="monaco"
             className="overflow-x-auto border-2 border-border bg-card p-3.5 text-xs text-foreground"
           >
-            <code>{`${START_LINE}
-# then open http://127.0.0.1:4290/console`}</code>
+            <code>{locked ? CONSOLE_LINE : `${START_LINE}\n${CONSOLE_LINE}`}</code>
           </pre>
-          <p>
-            Not installed yet? <a href="/run">See how to run it</a>.
-          </p>
+          {locked ? null : (
+            <p>
+              Not installed yet? <a href="/run">See how to run it</a>.
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <a href="/" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
               ← Back
@@ -175,14 +174,8 @@ function LinkStatus({ link, onSwitchOff }: { readonly link: OwnLinkView | null; 
   );
 }
 
-export default function ConsolePage({
-  runtime,
-  nodeOrigin,
-}: {
-  readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
-  readonly nodeOrigin: string;
-}) {
-  const { snapshot, connectionState, audition, actionError, actions } = useConsole(runtime);
+export default function ConsolePage() {
+  const { snapshot, connectionState, audition, actionError, issuedToken, actions } = useConsole();
   const [activeTab, setActiveTab] = useState<DeckTab>("safety");
   const statusBadge = <ConsoleStatusBadge connectionState={connectionState} />;
 
@@ -198,11 +191,10 @@ export default function ConsolePage({
     );
   }
 
-  if (connectionState !== "live") {
-    return <ConsoleOfflineView statusBadge={statusBadge} />;
+  if (connectionState !== "live" || snapshot === undefined) {
+    return <ConsoleOfflineView statusBadge={statusBadge} locked={connectionState === "locked"} />;
   }
 
-  const resolvedOrigin = snapshot.baseUrl ?? nodeOrigin;
   const activeVoiceCount = snapshot.voice.voices.filter((v) => v.active).length;
   const liveCallCount = snapshot.call.calls.filter((c) => c.status === "CallLive").length;
   const pendingPairCount = snapshot.pairing.sessions.filter((s) => s.status === "PairPending").length;
@@ -226,14 +218,14 @@ export default function ConsolePage({
           details={
             <>
               <span>{snapshot.policy.posture}</span>
-              {snapshot.dataDir ? <span className="truncate">{snapshot.dataDir}</span> : null}
+              <span className="truncate">{snapshot.dataDir}</span>
             </>
           }
           paneClassName="flex flex-col gap-5 p-5 sm:p-6"
         >
           <ConsoleHeader snapshot={snapshot} activeTokenCount={activeTokenCount} actions={actions} />
 
-          <LinkStatus link={snapshot.link ?? null} onSwitchOff={actions.switchOffLink} />
+          <LinkStatus link={snapshot.link} onSwitchOff={actions.switchOffLink} />
 
           <nav aria-label="Airgap control panels" className="flex flex-wrap items-center gap-2">
             {tabs.map((tab) => {
@@ -267,13 +259,17 @@ export default function ConsolePage({
               {activeTab === "voice" ? (
                 <LazyVoiceLabPanel
                   snapshot={snapshot}
-                  connectionState={connectionState}
                   audition={audition}
                   actions={actions}
                 />
               ) : null}
               {activeTab === "pairing" ? (
-                <LazyPairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
+                <LazyPairingPanel
+                  snapshot={snapshot}
+                  nodeOrigin={snapshot.baseUrl}
+                  issuedToken={issuedToken}
+                  actions={actions}
+                />
               ) : null}
               {activeTab === "setup" ? <LazySetupPanel /> : null}
             </Suspense>

@@ -1,6 +1,6 @@
 // spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import type { ReactNode } from "react";
-import { INSTALL_LINE, START_LINE } from "../commands.ts";
+import { CONSOLE_LINE, INSTALL_LINE, START_LINE } from "../commands.ts";
 import { SystemWindow } from "../components/shared.tsx";
 import { Command, Page, PageTitle } from "./parts.tsx";
 
@@ -34,6 +34,8 @@ export default function RunPage() {
         </p>
         <p>Then start it:</p>
         <Command name="Start" text={START_LINE} />
+        <p>In a second terminal, open the Control Panel to see your voices, your safety settings and your calls:</p>
+        <Command name="Open the Control Panel" text={CONSOLE_LINE} />
         <p>To update, run the first line again.</p>
         <p>
           To remove it, delete ~/.local/share/bluebox and ~/.local/bin/bluebox. Your calls, settings and the voices are in
@@ -45,7 +47,8 @@ export default function RunPage() {
       <Way title="In a container">
         <p>For Linux, or to try it without installing anything. You need Docker.</p>
         <Command name="Start the container" text={"git clone https://github.com/NubsCarson/bluebox\ncd bluebox\ndocker compose up -d"} />
-        <p>The first start builds it and downloads the voices, so it takes a while.</p>
+        <p>The first start builds it and downloads the voices, so it takes a while. This then prints the link to the Control Panel:</p>
+        <Command name="Link to the Control Panel" text="docker compose exec bluebox bluebox console" />
         <div>
           <h2 className="font-bold">What the container cannot do</h2>
           <ul className="list-disc pl-5">
@@ -55,15 +58,13 @@ export default function RunPage() {
             <li>Look up your Mac contacts</li>
           </ul>
         </div>
-        <p>Only your own computer can open it. Keep it that way: the console has no password.</p>
+        <p>Only your own computer can open it. Do not share the link: it has the key to your Control Panel.</p>
       </Way>
 
       <Way title="Then">
-        <p>Open the console to see your voices, your safety settings and your calls:</p>
-        <Command name="Console address" text="http://127.0.0.1:4290/console" />
-        <p>And tell your agent:</p>
+        <p>Tell your agent:</p>
         <Command name="Words for your agent" text="Read http://127.0.0.1:4290/SKILL.md and follow it." />
-        <p>It starts in the safe setting: practice calls only, no real phone rings. You change that yourself, in the console.</p>
+        <p>It starts in the safe setting: practice calls only, no real phone rings. You change that yourself, in the Control Panel.</p>
       </Way>
     </Page>
   );
