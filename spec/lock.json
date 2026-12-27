@@ -3,20 +3,20 @@
   "specs": {
     "spec/call/index.md": {
       "@document": [
-        "ec4615e4bff7"
+        "8828324c84c2"
       ],
       "## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease": [
         "ea7418671037"
       ],
       "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
-        "de32bd6879f7",
+        "2f436ee4ce26",
         "fb924584f114"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
         "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "363264a7513c",
+        "448b11b38e4e",
         "c8fbce248764",
         "30561654e714"
       ]
@@ -152,7 +152,7 @@
         "c6820f6f9cfa"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "1ff3524163dd",
+        "186cdcecfbe5",
         "287fce49f441"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
@@ -166,7 +166,7 @@
     },
     "spec/pairing/index.md": {
       "@document": [
-        "8a354204dafc"
+        "f565f35f2fe8"
       ],
       "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
         "1181816457ba"
