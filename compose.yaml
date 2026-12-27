@@ -1,0 +1,13 @@
+services:
+  bluebox:
+    build: .
+    image: bluebox
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4290:4290"
+    volumes:
+      - bluebox:/data
+
+volumes:
+  bluebox:

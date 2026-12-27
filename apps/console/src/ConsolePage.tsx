@@ -44,7 +44,7 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
 
 function ConsoleOfflineView({ statusBadge }: { readonly statusBadge: React.ReactNode }) {
   return (
-    <AppShell onConsolePage statusSlot={statusBadge}>
+    <AppShell onHomePage={false} statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
         <SystemWindow title="Daemon Offline" className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
           <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
@@ -147,7 +147,7 @@ export default function ConsolePage({
 
   if (connectionState === "connecting") {
     return (
-      <AppShell onConsolePage statusSlot={statusBadge}>
+      <AppShell onHomePage={false} statusSlot={statusBadge}>
         <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
           <SystemWindow title="Control Panel" className="mx-auto mt-6 w-full max-w-lg" paneClassName="text-center">
             <h1 className="text-base font-bold text-foreground">Connecting to Bluebox…</h1>
@@ -176,7 +176,7 @@ export default function ConsolePage({
   ];
 
   return (
-    <AppShell onConsolePage statusSlot={statusBadge}>
+    <AppShell onHomePage={false} statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-6 pb-20 sm:px-6">
         <SystemWindow
           id="console"

@@ -5,7 +5,7 @@ description: 100% agent-agnostic skill to connect to and operate a local-first B
 
 # Bluebox Agent Skill
 
-Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
+Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and safety rules proved in Dafny.
 
 **Works Everywhere — Never Locked to Any Single Agent:** Bluebox is designed to work natively with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client. Nothing in Bluebox depends on Codex or any proprietary agent runtime.
 
@@ -30,11 +30,17 @@ You are acting as the user's agent frontend to Bluebox. Follow this skill to ins
 When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md and follow it.`), walk them through setup cleanly step-by-step in plain English:
 
 1. **Install locally if Bluebox isn't cloned yet:**
-   - Check if the user already has the `bluebox` repo locally (or `bluebox` on `PATH`). If not, ask where they'd like it (default `~/Git/bluebox`), then run:
+   - Check if the user already has the `bluebox` repo locally (or `bluebox` on `PATH`). If not, tell them what the install script does (it puts Bluebox into `~/.local/share/bluebox`, brings Node 26 if needed and sets up the voices), ask for their yes, then run:
+     ```sh
+     curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
+     ```
+     After that, write `~/.local/bin/bluebox` wherever this skill says `pnpm bluebox` or `pnpm --silent bluebox`.
+   - To work on the source instead, ask where they'd like it (default `~/Git/bluebox`), then run:
      ```sh
      git clone https://github.com/NubsCarson/bluebox.git ~/Git/bluebox
      cd ~/Git/bluebox
      pnpm install
+     pnpm build
      packages/voice/native/setup-voice-env.sh
      ```
    - On macOS, `setup-voice-env.sh` automatically installs the local voice stack (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` cloning, `Phonon-2 MLX`) and compiles `bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`.
@@ -145,6 +151,8 @@ Bluebox serves a full OAuth 2.1 PKCE (`S256`) Streamable HTTP MCP server on `htt
 - `GET /SKILL.md` and `GET /.well-known/agent-skills/bluebox/SKILL.md` — This skill
 
 Only SHA-256 hashes of issued tokens are persisted (`0o600` atomic `<dataDir>/oauth-state.json`).
+
+**Hosted links (not open yet):** A hosted service is being built that gives a person one web address for the Bluebox on their own computer, so that they need no tunnel. When it is open, the person runs `bluebox connect <code>` with a code from their account page. Do not tell the user that it is open, and never buy, sign up or approve an agent for them. Dialing, copying a voice and reading contacts never pass a link. It sells no phone lines and no caller IDs.
 
 ---
 
@@ -288,6 +296,7 @@ bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]
+bluebox connect <code|status|off> [--allow calls,relay,safety] [--json]
 bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```

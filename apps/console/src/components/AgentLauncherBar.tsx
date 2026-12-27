@@ -17,14 +17,15 @@ const LAUNCHER_TARGETS: readonly {
   readonly platform: Platform;
   readonly mode: "prompt" | "hermes-skill";
   readonly iconSrc?: string;
+  readonly inkOnly?: boolean;
 }[] = [
   { id: "antigravity", label: "Antigravity", platform: "desktop", mode: "prompt", iconSrc: antigravityIcon },
-  { id: "codex", label: "Codex", platform: "desktop", mode: "prompt", iconSrc: codexIcon },
+  { id: "codex", label: "Codex", platform: "desktop", mode: "prompt", iconSrc: codexIcon, inkOnly: true },
   { id: "claude-code", label: "Claude Code", platform: "desktop", mode: "prompt", iconSrc: claudeCodeIcon },
-  { id: "grok-bot", label: "Grok Bot", platform: "desktop", mode: "prompt", iconSrc: grokBotIcon },
-  { id: "chatgpt", label: "ChatGPT", platform: "web", mode: "prompt", iconSrc: chatgptIcon },
+  { id: "grok-bot", label: "Grok Bot", platform: "desktop", mode: "prompt", iconSrc: grokBotIcon, inkOnly: true },
+  { id: "chatgpt", label: "ChatGPT", platform: "web", mode: "prompt", iconSrc: chatgptIcon, inkOnly: true },
   { id: "claude", label: "Claude", platform: "desktop", mode: "prompt", iconSrc: claudeIcon },
-  { id: "cursor", label: "Cursor", platform: "desktop", mode: "prompt", iconSrc: cursorIcon },
+  { id: "cursor", label: "Cursor", platform: "desktop", mode: "prompt", iconSrc: cursorIcon, inkOnly: true },
   { id: "openclaw", label: "OpenClaw", platform: "desktop", mode: "prompt", iconSrc: openclawIcon },
   { id: "hermes", label: "Hermes", platform: "desktop", mode: "hermes-skill" },
 ];
@@ -96,7 +97,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
               className={LAUNCHER_BTN_CLASS}
             >
               {target.iconSrc !== undefined ? (
-                <img src={target.iconSrc} alt="" width={15} height={15} decoding="async" className="shrink-0" />
+                <img src={target.iconSrc} alt="" width={15} height={15} decoding="async" className={cn("shrink-0", target.inkOnly && "dark:invert")} />
               ) : (
                 <HermesMark />
               )}
@@ -118,7 +119,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
         </a>
         <span>·</span>
         <a href="https://github.com/NubsCarson/bluebox#formal-verification" target="_blank" rel="noopener noreferrer">
-          186/186 Proved
+          Rules proved in Dafny
         </a>
       </div>
     </SystemWindow>

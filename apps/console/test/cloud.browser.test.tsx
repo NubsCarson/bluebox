@@ -1,0 +1,450 @@
+// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type {} from "@vitest/browser-playwright";
+import { cdp, page } from "vitest/browser";
+import "../src/main.css";
+import { App } from "../src/App.tsx";
+import { NEW_KEY, OWNER, RIGHT_CODE, StandIn } from "./stand-in.ts";
+
+const SIZES = [
+  { width: 375, height: 812, scheme: "light" },
+  { width: 375, height: 812, scheme: "dark" },
+  { width: 1280, height: 900, scheme: "light" },
+  { width: 1280, height: 900, scheme: "dark" },
+] as const;
+
+let standIn: StandIn;
+let root: Root | undefined;
+let container: HTMLElement | undefined;
+let left: string[] = [];
+let lose: (request: Request) => boolean | Promise<boolean> = () => false;
+let onNavigate: (event: NavigateEvent) => void = () => undefined;
+
+function close(): void {
+  root?.unmount();
+  container?.remove();
+  root = undefined;
+  container = undefined;
+}
+
+function open(path: string): void {
+  close();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  root.render(<App initialPath={path} nodeOrigin={window.location.origin} />);
+}
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+const link = (name: string) => page.getByRole("link", { name, exact: true });
+const words = (text: string) => page.getByText(text, { exact: false });
+
+function mix(color: string, behind: readonly number[]): readonly number[] {
+  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (canvas === null) throw new Error("No canvas");
+  canvas.putImageData(new ImageData(new Uint8ClampedArray([...behind, 255]), 1, 1), 0, 0);
+  canvas.fillStyle = color;
+  canvas.fillRect(0, 0, 1, 1);
+  return Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3);
+}
+
+function luminance(rgb: readonly number[]): number {
+  const [r = 0, g = 0, b = 0] = rgb.map((part) => {
+    const share = part / 255;
+    return share <= 0.040_45 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function hardToRead(): readonly string[] {
+  const found: string[] = [];
+  for (const element of container?.querySelectorAll("*") ?? []) {
+    const text = Array.from(element.childNodes)
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent?.trim() ?? "")
+      .join("");
+    if (text === "" || element.closest("svg, .sr-only, :disabled") !== null || !element.checkVisibility()) continue;
+    const parents: Element[] = [];
+    for (let at: Element | null = element; at !== null; at = at.parentElement) parents.unshift(at);
+    const behind = parents.reduce<readonly number[]>((under, at) => mix(getComputedStyle(at).backgroundColor, under), [255, 255, 255]);
+    const [darker = 0, lighter = 0] = [luminance(mix(getComputedStyle(element).color, behind)), luminance(behind)].sort((a, b) => a - b);
+    if ((lighter + 0.05) / (darker + 0.05) < 4.5) found.push(text);
+  }
+  return found;
+}
+
+async function looksRight(): Promise<void> {
+  await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+  expect(hardToRead()).toEqual([]);
+}
+
+async function signIn(email: string): Promise<void> {
+  await page.getByLabelText("Your email").fill(email);
+  await button("Send code").click();
+  await page.getByLabelText("Six-digit code").fill(RIGHT_CODE);
+  await button("Sign in").click();
+}
+
+beforeEach(() => {
+  standIn = new StandIn(window.location.origin);
+  left = [];
+  lose = () => false;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(input, window.location.origin), init);
+    if (await lose(request)) throw new TypeError("The connection was lost");
+    return (await standIn.answer(request)) ?? new Response("<!doctype html>", { status: 200 });
+  });
+  onNavigate = (event) => {
+    event.preventDefault();
+    const to = new URL(event.destination.url);
+    left.push(to.href);
+    if (to.origin === window.location.origin && !to.pathname.startsWith("/stand-in/")) open(`${to.pathname}${to.search}`);
+  };
+  navigation.addEventListener("navigate", onNavigate);
+});
+
+afterEach(async () => {
+  navigation.removeEventListener("navigate", onNavigate);
+  close();
+  vi.restoreAllMocks();
+  await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+});
+
+describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width, height, scheme }) => {
+  beforeEach(async () => {
+    await page.viewport(width, height);
+    await cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    expect(matchMedia("(prefers-color-scheme: dark)").matches).toBe(scheme === "dark");
+  });
+
+  test("a new person sees the price, signs up, pays once and sees the plan", async () => {
+    open("/prices");
+    await expect.element(link("Get Link")).toBeVisible();
+    await expect.element(words("It makes no real phone calls")).toBeVisible();
+    await expect.element(words("It does not copy voices")).toBeVisible();
+    await expect.element(words("only while your computer is awake")).toBeVisible();
+    await looksRight();
+
+    await link("Get Link").click();
+    await expect.element(link("Sign in")).toBeVisible();
+    await looksRight();
+    await link("Sign in").click();
+
+    await page.getByLabelText("Your email").fill("ann@example.com");
+    await looksRight();
+    await button("Send code").click();
+    await expect.element(words("a six-digit code is on its way")).toBeVisible();
+    await page.getByLabelText("Six-digit code").fill("000000");
+    await button("Sign in").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("That code did not work. Look at it again, or ask for a new one.");
+    await looksRight();
+    await page.getByLabelText("Six-digit code").fill(RIGHT_CODE);
+    await button("Sign in").click();
+
+    await expect.element(button("Pay for Link at Stripe")).toBeVisible();
+    expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(1);
+    await looksRight();
+    await button("Pay for Link at Stripe").click();
+    await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session=cs_"));
+
+    open("/billing?session=cs_1");
+    await expect.element(words("Thank you.")).toBeVisible();
+    await expect.element(words("Then it renews.")).toBeVisible();
+    await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
+    await looksRight();
+  });
+
+  test("a customer adds money, makes a link and a key, approves an agent, takes both away and stops", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing?item=Link");
+    await button("Pay for Link at Stripe").click();
+    await vi.waitFor(() => expect(left).toHaveLength(1));
+    standIn.pay("cs_1");
+    open("/billing?item=TopUp10");
+    await button("Pay for Top-up $10 at Stripe").click();
+    await vi.waitFor(() => expect(left).toHaveLength(2));
+    open("/billing?session=cs_2");
+    await expect.element(words("Left to spend: $10")).toBeVisible();
+    open("/billing?session=cs_2");
+    await expect.element(words("Left to spend: $10")).toBeVisible();
+
+    open("/account");
+    await expect.element(words("Money added")).toBeVisible();
+    await page.getByLabelText("Name of the computer").fill("Desk Mac");
+    await button("Make a link").click();
+    await expect.element(words("bluebox connect BLUE-2600")).toBeVisible();
+    await expect.element(words("Waiting for your computer")).toBeVisible();
+
+    standIn.connectComputer();
+    open("/approve/ask_1");
+    await expect.element(words("Let Travel helper use Desk Mac?")).toBeVisible();
+    await expect.element(words("agent.example")).toBeVisible();
+    await expect.element(words("Prepare a call, without dialing it, but only if you also allowed that")).toBeVisible();
+    for (const never of ["Dial a call", "Copy a voice", "Read your contacts"]) {
+      await expect.element(page.getByText(never, { exact: true })).toBeVisible();
+    }
+    await looksRight();
+    await button("Allow").click();
+    await vi.waitFor(() => expect(left.at(-1)).toBe("https://agent.example/done?code=1"));
+
+    open("/account");
+    await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+    await button("Remove the agent Travel helper").click();
+    await looksRight();
+    await button("Keep it").click();
+    await button("Remove the agent Travel helper").click();
+    await button("Yes, remove it").click();
+    await expect.element(words("No agent is approved yet.")).toBeVisible();
+
+    await page.getByLabelText("Name of the key").fill("Laptop");
+    await button("Make a key").click();
+    await expect.element(page.getByText(NEW_KEY, { exact: true })).toBeVisible();
+    await expect.element(words("we cannot show it again")).toBeVisible();
+    await looksRight();
+    open("/account");
+    await expect.element(words("ends in 9f27, never used")).toBeVisible();
+    expect(page.getByText(NEW_KEY, { exact: true }).elements()).toHaveLength(0);
+    await button("Remove the key Laptop").click();
+    await button("Yes, remove it").click();
+    await vi.waitFor(() => expect(page.getByText("Laptop", { exact: true }).elements()).toHaveLength(0));
+    await button("Remove the link Desk Mac").click();
+    await button("Yes, remove it").click();
+    await vi.waitFor(() => expect(page.getByText("Desk Mac", { exact: true }).elements()).toHaveLength(0));
+
+    await button("Stop all work").click();
+    await expect.element(words("You stopped all work.")).toBeVisible();
+    await looksRight();
+    expect(standIn.wallet.stopped).toBe(true);
+    await button("Allow work again").click();
+    await expect.element(button("Stop all work")).toBeVisible();
+    expect(standIn.wallet.stopped).toBe(false);
+  });
+
+  test("the owner stops everything, closes what is for sale and holds one account", async () => {
+    standIn.enter(OWNER);
+    open("/account");
+    await link("Owner page").click();
+    await button("Stop everything").click();
+    await expect.element(words("Everything is stopped.")).toBeVisible();
+    await looksRight();
+    await button("Let work go on").click();
+    await expect.element(button("Stop everything")).toBeVisible();
+
+    await button("Close links").click();
+    await expect.element(button("Open links")).toBeVisible();
+    await button("Close speaking").click();
+    await expect.element(button("Open speaking")).toBeVisible();
+
+    await page.getByLabelText("New daily limit for everybody, in dollars").fill("12.50");
+    await button("Set the limit").click();
+    await expect.element(words("$1.23 of $12.50")).toBeVisible();
+
+    await page.getByLabelText("Email of the account").fill(OWNER);
+    await button("Put on hold").click();
+    await vi.waitFor(() => expect(standIn.wallet.frozen).toBe(true));
+    await page.getByLabelText("Email of the account").fill(OWNER);
+    await button("Take off hold").click();
+    await vi.waitFor(() => expect(standIn.wallet.frozen).toBe(false));
+
+    open("/prices");
+    await expect.element(words("Nothing is for sale right now.")).toBeVisible();
+    expect(page.getByRole("link", { name: /^Get / }).elements()).toHaveLength(0);
+    open("/billing");
+    await expect.element(words("Nothing is for sale right now.")).toBeVisible();
+    expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(0);
+  });
+
+  test.each(["/", "/run", "/terms", "/privacy", "/console"])("%s can be read", async (path) => {
+    open(path);
+    await looksRight();
+  });
+});
+
+describe("When something goes wrong", () => {
+  beforeEach(() => page.viewport(1280, 900));
+
+  test("a lost answer says so, never repeats the order by itself and leaves the button ready", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing?item=Link");
+    let orders = 0;
+    lose = (request) => {
+      if (!request.url.endsWith("/api/cloud/checkout")) return false;
+      orders += 1;
+      return true;
+    };
+    await button("Pay for Link at Stripe").click();
+    await expect.element(words("we do not know if it worked")).toBeVisible();
+    await expect.element(button("Pay for Link at Stripe")).toBeEnabled();
+    expect(orders).toBe(1);
+    expect(left).toEqual([]);
+  });
+
+  test("a second press while the first is under way sends nothing", async () => {
+    standIn.enter("ann@example.com");
+    const { promise: answered, resolve: answer } = Promise.withResolvers<boolean>();
+    lose = (request) => (request.url.endsWith("/api/cloud/checkout") ? answered : false);
+    open("/billing?item=Link");
+    const pay = button("Pay for Link at Stripe");
+    await expect.element(pay).toBeVisible();
+    const element = pay.element() as HTMLButtonElement;
+    element.click();
+    await expect.element(pay).toBeDisabled();
+    element.click();
+    answer(false);
+    await vi.waitFor(() => expect(left).toHaveLength(1));
+    expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/checkout")).toHaveLength(1);
+  });
+
+  test("an unknown payment is not called paid, and can be checked again", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing?session=cs_someone_elses");
+    await expect.element(words("We could not check this payment yet.")).toBeVisible();
+    await button("Check again").click();
+    await vi.waitFor(() =>
+      expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/checkout/arrived")).toHaveLength(2),
+    );
+    expect(standIn.wallet.left).toBe(0);
+  });
+
+  test("a disputed, held or overdrawn account says why nothing runs", async () => {
+    standIn.enter("ann@example.com");
+    standIn.wallet = { ...standIn.wallet, left: -5_000_000, frozen: true, disputed: true };
+    open("/billing");
+    await expect.element(words("A payment is disputed at your bank.")).toBeVisible();
+    await expect.element(words("Left to spend: -$5")).toBeVisible();
+    await expect.element(words("More was used than is paid for")).toBeVisible();
+    await expect.element(words("You can buy again when this account is no longer on hold.")).toBeVisible();
+    expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(0);
+    standIn.wallet = { ...standIn.wallet, left: 0, disputed: false };
+    open("/account");
+    await expect.element(words("This account is on hold.")).toBeVisible();
+  });
+
+  test("each finished charge is shown once in words and exact dollars, and money set aside is not called a charge", async () => {
+    const line = { at: 1_798_000_000, meter: null, units: 0, amount: 0, projectId: null } as const;
+    standIn.enter("ann@example.com");
+    standIn.wallet = {
+      ...standIn.wallet,
+      left: 4_962_980,
+      held: 60_000,
+      lines: [
+        { ...line, kind: "hold", meter: "SpokenLetters", units: 2_000, amount: 60_000 },
+        { ...line, kind: "setting" },
+        { ...line, kind: "release" },
+        { ...line, kind: "finish", meter: "SpokenLetters", units: 1_234, amount: 37_020 },
+        { ...line, kind: "payment", amount: -5_000_000 },
+        { ...line, kind: "payment", amount: 10_000_000 },
+      ],
+    };
+    open("/account");
+    await expect.element(words("$0.06 is set aside for work that is running now.")).toBeVisible();
+    const charges = page.getByRole("region", { name: "Charges" }).getByRole("listitem").elements();
+    expect(charges.map((item) => [item.firstChild?.firstChild?.textContent, item.lastChild?.textContent])).toEqual([
+      ["A job did not finish. Nothing was charged", "$0.00"],
+      ["Speaking, 1,234 letters", "-$0.03702"],
+      ["Money taken back out", "-$5.00"],
+      ["Money added", "$10.00"],
+    ]);
+  });
+
+  test("a limit is read in exact cents, and one that is too high is refused", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing");
+    const limit = page.getByLabelText("New limit in dollars");
+    await limit.fill("7.505");
+    await button("Set the limit").click();
+    await expect.element(words("Write an amount in dollars")).toBeVisible();
+    await limit.fill("26");
+    await button("Set the limit").click();
+    await expect.element(words("Something in this request is missing or wrong.")).toBeVisible();
+    await limit.fill("4.35");
+    await button("Set the limit").click();
+    await expect.element(words("Your limit is $4.35 a day.")).toBeVisible();
+    expect(standIn.wallet.dayLimit).toBe(4_350_000);
+  });
+
+  test("a link in a sign-in address cannot send a person to another site", async () => {
+    for (const next of ["https://evil.example/account", "//evil.example/account", "/\\evil.example", "javascript:alert(1)", "/console"]) {
+      standIn.signedIn = null;
+      open(`/sign-in?next=${encodeURIComponent(next)}`);
+      await signIn("ann@example.com");
+      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/account`));
+    }
+  });
+
+  test("an agent that wants to come back to a script is not followed", async () => {
+    standIn.enter("ann@example.com");
+    standIn.ask = { ...standIn.ask, returnsTo: "javascript:document.title='taken'" };
+    open("/approve/ask_1");
+    await button("Do not allow").click();
+    await expect.element(words("We could not open the next page.")).toBeVisible();
+    expect(left).toEqual([]);
+    expect(document.title).not.toBe("taken");
+  });
+
+  test("a stranger does not see the owner page, and an unknown question shows nothing", async () => {
+    standIn.enter("ann@example.com");
+    open("/desk");
+    await expect.element(words("There is nothing here.")).toBeVisible();
+    open("/approve/ask_9");
+    await expect.element(words("There is nothing here.")).toBeVisible();
+  });
+});
+
+describe("Passkeys", () => {
+  test("a device adds one, signs in with it and takes it away", async () => {
+    await page.viewport(1280, 900);
+    await cdp().send("WebAuthn.enable");
+    const { authenticatorId } = await cdp().send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    try {
+      standIn.enter("ann@example.com");
+      open("/account");
+      await page.getByLabelText("Name of the passkey").fill("This laptop");
+      await button("Add a passkey").click();
+      await expect.element(button("Remove the passkey This laptop")).toBeVisible();
+      await button("Sign out").click();
+      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
+      expect(standIn.signedIn).toBeNull();
+
+      open("/sign-in");
+      await button("Sign in with a passkey").click();
+      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/account`));
+      await expect.element(words("Signed in as ann@example.com")).toBeVisible();
+      await button("Remove the passkey This laptop").click();
+      await button("Yes, remove it").click();
+      await vi.waitFor(() => expect(standIn.signedIn?.passkeys).toEqual([]));
+    } finally {
+      await cdp().send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+      await cdp().send("WebAuthn.disable");
+    }
+  });
+});
+
+describe("On a person's own computer", () => {
+  test("a running Bluebox is never asked what is for sale, and nothing is sold", async () => {
+    const asked: string[] = [];
+    vi.mocked(fetch).mockImplementation((input) => {
+      asked.push(new URL(input instanceof Request ? input.url : input, window.location.origin).href);
+      return Promise.resolve(Response.json({ mode: "live" }));
+    });
+    vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", "https://cloud.example.com");
+    open("/prices");
+    await expect.element(words("You are looking at your own copy.")).toBeVisible();
+    expect(page.getByRole("link", { name: /^Get |hosted service/ }).elements()).toHaveLength(0);
+    open("/account");
+    await expect.element(words("There are no accounts here")).toBeVisible();
+    expect(new Set(asked)).toEqual(new Set([`${window.location.origin}/api/console/snapshot`]));
+    vi.unstubAllEnvs();
+  });
+});

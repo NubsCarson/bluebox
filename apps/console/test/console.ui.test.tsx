@@ -96,7 +96,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(homeLink?.getAttribute("href")).toBe("/");
     expect(container.textContent).toContain("Own your");
     expect(container.textContent).toContain("voice.");
-    expect(container.textContent).toContain("186/186 Proved");
+    expect(container.textContent).toContain("Rules proved in Dafny");
 
     const launchers = Array.from(container.querySelectorAll('a[aria-label*="with bluebox skill"]'));
     expect(launchers).toHaveLength(9);
@@ -112,8 +112,8 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
 
     const hwImg = container.querySelector('img[src="/bluebox-hardware.png"]');
     expect(hwImg).not.toBeNull();
-    expect(container.textContent).toContain("Paradee-8M · 51ms");
-    expect(container.textContent).toContain("Phonon-2 · 39ms");
+    expect(container.textContent).toContain("Paradee-8M 33-96ms");
+    expect(container.textContent).toContain("Phonon-2 31-47ms");
     expect(container.textContent).toContain("Browser demo · install locally to run live");
 
     act(() => {
@@ -138,7 +138,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       liveAutoBtn.click();
     });
     expect(liveAutoBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("hardware kill switch is clear.");
+    expect(container.textContent).toContain("while the kill switch is clear.");
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

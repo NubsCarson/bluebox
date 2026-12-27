@@ -21,6 +21,8 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 
 `bluebox serve` is for one person on their own computer. It has no login for its console, so do not put it on a public address. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
+Two ways to start, both in the [README](../README.md#run-it-yourself): the one-line install in [`scripts/install.sh`](../scripts/install.sh) for a Mac or Linux, and a container with [`compose.yaml`](../compose.yaml). The container publishes its port to `127.0.0.1` only. It has no iPhone calls, no voices that need an Apple chip, no voice copying, no microphone or loudspeaker and no Mac contacts.
+
 ---
 
 ## 2. The hosted service
@@ -82,6 +84,27 @@ The Mac program, the website and the service share one contract, [`packages/core
 
 A payment message from Stripe is only a doorbell. The service checks its signature, reads the payment back from Stripe and stores that answer. The credit comes from our price list, never from the amount in the message, so tax and other currencies cannot become money to spend.
 
+### The pages
+
+[`apps/console`](../apps/console) is built once and served in three places: by `bluebox serve`, on the public site and by the hosted service. A page finds out where it is by asking its own address, following [`spec/console/index.md`](../spec/console/index.md):
+
+- A Bluebox answers: it is a person's own copy. It sells nothing, links to no service and does not ask what is for sale.
+- A complete offer answers: it is the hosted service. Only here are there accounts and buying buttons, and only for what is for sale at that moment.
+- Neither answers: on our known public addresses it is the public site, with prices and at most one link to the hosted service. Any other address counts as a person's own copy.
+
+| Page | For |
+| --- | --- |
+| `/prices` | Prices, what hosting does not do, and the comparison with running it yourself |
+| `/run` | The guide to running it yourself |
+| `/sign-in` | Signing in or signing up, with an emailed code or a passkey |
+| `/account` | Money left, the stop button, links, agents, keys, charges, passkeys, deleting the account |
+| `/billing` | The plan, buying, Stripe's own page for cards and cancelling, and the daily limit. Stripe sends people back to `/billing?session=…` |
+| `/approve/<ask>` | Allowing or refusing one agent on one link |
+| `/desk` | The owner's switches, limits, accounts on hold and things that need a look |
+| `/terms`, `/privacy` | Drafts. A lawyer has to read both, and the legal name and support address are missing |
+
+To see all of them without a service, a database or Stripe, run `pnpm --filter @bluebox/console exec vite --mode stand-in`. It uses a small stand-in with invented data. The sign-in code is `123456`.
+
 ### Settings
 
 All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets are set with `wrangler secret put` by the owner and never written to a file. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
@@ -99,17 +122,16 @@ This runs the Worker, the database and the link objects locally. Nothing is depl
 
 ---
 
-## 3. Domain Strategy & Dry-Run Static Hosting Recipe (`apps/console/dist/`)
+## 3. Publishing the public site
 
-- **Canonical domain:** `https://blueboxphone.com`
-- **Staging/preview fallback (`$0` Cloudflare Pages):** `https://bluebox-voice.pages.dev`
+- **Address:** `https://blueboxphone.com`
+- **Preview:** `https://bluebox-voice.pages.dev`
 
-> **Dry-run reference only:** Commands below build and verify the static bundle locally. Do **not** execute deploy commands until you intentionally choose to publish.
+> Steps 1 and 2 only build and check on your own machine. Do not run the publishing commands before you have decided to publish.
 
-The built `apps/console/dist/` directory is a pure static bundle containing:
-- `index.html` (with canonical `https://blueboxphone.com/` metadata) + code-split `/assets/*` (React 19, Effect 4, `agent-deeplinks`, hardware showcase, and `/console` SPA route)
-- `SKILL.md` and `.well-known/agent-skills/bluebox/SKILL.md` (emitted by `apps/console/vite.config.ts`)
-- `_headers` (copied from `apps/console/public/_headers` for Cloudflare Pages security, immutable asset caching, and `text/markdown` CORS headers on `SKILL.md`)
+`apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, and [`_headers`](../apps/console/public/_headers) with the security headers. The other pages (`/prices`, `/console` and so on) are the same `index.html`.
+
+Set `VITE_BLUEBOX_HOSTED_URL` to the address of the hosted service when you build, and the prices page shows one link to it. It must start with `https://`. Leave it empty while the service is closed.
 
 ### Step 1: Build & Dry-Run Verify Locally (`pnpm console:check`)
 
@@ -128,13 +150,13 @@ pnpm --filter @bluebox/console exec vite preview --host 127.0.0.1 --port 4173
 ```
 
 Verify that:
-- `http://127.0.0.1:4173/` renders the 9 agent deeplinks and hardware showcase.
+- `http://127.0.0.1:4173/` shows the start page, and `/prices` shows no buying button.
 - `http://127.0.0.1:4173/SKILL.md` and `http://127.0.0.1:4173/.well-known/agent-skills/bluebox/SKILL.md` return `text/markdown`.
 - `http://127.0.0.1:4173/console` gracefully reports disconnected/offline when no local `bluebox serve` daemon is attached.
 
 ### Step 2: Cloudflare Workers Static Assets & Pages (Canonical `blueboxphone.com` · `$0` Staging `bluebox-voice.pages.dev`)
 
-Cloudflare Workers Static Assets and Cloudflare Pages both honor `apps/console/dist/_headers`, serve `index.html` for `/console` SPA routes (`not_found_handling = "single-page-application"` on Workers, or automatic when no `404.html` is present on Pages), and `apps/console/src/App.tsx` automatically detects `blueboxphone.com`, `*.blueboxphone.com`, `*.pages.dev`, `*.workers.dev`, and `*.github.io` via `isStaticPublicHost()` so static hosts skip probing `/api/console/snapshot`.
+Both read `apps/console/dist/_headers` and serve `index.html` for the other pages (`not_found_handling = "single-page-application"` on Workers, or automatic on Pages when there is no `404.html`).
 
 **Option A — Direct CLI deploy (run manually only when ready to publish):**
 

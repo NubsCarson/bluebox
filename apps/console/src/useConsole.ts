@@ -10,6 +10,7 @@ import {
   type ConsoleServices,
   type ConsoleSnapshot,
 } from "./runtime.vibe";
+import { withTimeout } from "./timeout.ts";
 
 type ConsoleRuntime = ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
 export type ConsoleConnectionState = "connecting" | "live" | "disconnected";
@@ -107,18 +108,6 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
-function combineSignalWithTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal | undefined {
-  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
-    return signal;
-  }
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  if (signal === undefined) return timeoutSignal;
-  if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, timeoutSignal]);
-  }
-  return signal;
-}
-
 function canProbeLiveDaemon(): boolean {
   if (typeof fetch !== "function" || typeof window === "undefined") return false;
   const protocol = window.location?.protocol;
@@ -134,7 +123,7 @@ async function postLiveAction(
     method: "POST",
     headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
     body: JSON.stringify(request),
-    signal: combineSignalWithTimeout(signal, timeoutMs),
+    signal: withTimeout(signal, timeoutMs),
   });
   const body = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
@@ -162,7 +151,7 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?
       voice: { mode: "id", id: voiceId },
       output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
     }),
-    signal: combineSignalWithTimeout(signal, AUDITION_TIMEOUT_MS),
+    signal: withTimeout(signal, AUDITION_TIMEOUT_MS),
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as unknown;
@@ -174,7 +163,7 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?
 async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | null> {
   const response = await fetch("/api/console/snapshot", {
     headers: { accept: "application/json" },
-    signal: combineSignalWithTimeout(signal, SNAPSHOT_TIMEOUT_MS),
+    signal: withTimeout(signal, SNAPSHOT_TIMEOUT_MS),
   });
   if (!response.ok) return null;
   const payload = (await response.json().catch(() => null)) as unknown;

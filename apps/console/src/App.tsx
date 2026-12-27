@@ -1,16 +1,17 @@
 import { Alert, cn, focusRing } from "@repo/ui";
-import { Component, lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { AgentLauncherBar } from "./components/AgentLauncherBar.tsx";
 import { BentoShowcase } from "./components/BentoShowcase.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
+import { pageAt } from "./pages.ts";
+import { hostedAddress, surroundings } from "./place.ts";
+import { useResource } from "./resource.ts";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices } from "./runtime.vibe";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
-
-const LIVE_PROBE_TIMEOUT_MS = 5_000;
 
 function defaultOrigin(): string {
   if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
@@ -19,112 +20,58 @@ function defaultOrigin(): string {
   return "http://127.0.0.1:4290";
 }
 
-function readCurrentPath(initialPath?: string): string {
-  if (initialPath !== undefined) return initialPath;
-  if (typeof window !== "undefined" && typeof window.location?.pathname === "string") {
-    return window.location.pathname;
-  }
-  return "/";
-}
-
-function isConsoleRoute(pathname: string): boolean {
-  return pathname.replace(/\/+$/, "") === "/console";
-}
-
-function isStaticPublicHost(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = window.location?.hostname?.toLowerCase() ?? "";
-  return (
-    host === "blueboxphone.com" ||
-    host.endsWith(".blueboxphone.com") ||
-    host.endsWith(".pages.dev") ||
-    host.endsWith(".workers.dev") ||
-    host.endsWith(".github.io")
-  );
-}
-
-function buildProbeSignal(controller: AbortController): AbortSignal {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([controller.signal, AbortSignal.timeout(LIVE_PROBE_TIMEOUT_MS)]);
-  }
-  return controller.signal;
-}
-
-const liveProbeListeners = new Set<() => void>();
-let liveProbeValue = false;
-let liveProbeGen = 0;
-let liveProbeController: AbortController | null = null;
-
-function subscribeLiveProbe(listener: () => void): () => void {
-  liveProbeListeners.add(listener);
-  if (liveProbeController === null && typeof fetch === "function" && typeof window !== "undefined") {
-    const protocol = window.location?.protocol;
-    if (protocol === "http:" || protocol === "https:") {
-      liveProbeGen += 1;
-      const gen = liveProbeGen;
-      const controller = new AbortController();
-      liveProbeController = controller;
-      void fetch("/api/console/snapshot", {
-        headers: { accept: "application/json" },
-        signal: buildProbeSignal(controller),
-      })
-        .then((res) => (gen === liveProbeGen && res.ok ? (res.json() as Promise<unknown>) : null))
-        .then((data) => {
-          if (gen !== liveProbeGen) return;
-          const next = typeof data === "object" && data !== null && "mode" in data && data.mode === "live";
-          if (next !== liveProbeValue) {
-            liveProbeValue = next;
-            for (const notify of liveProbeListeners) notify();
-          }
-        })
-        .catch(() => undefined);
-    }
-  }
-  return () => {
-    liveProbeListeners.delete(listener);
-    if (liveProbeListeners.size === 0) {
-      liveProbeGen += 1;
-      liveProbeController?.abort();
-      liveProbeController = null;
-      liveProbeValue = false;
-    }
-  };
-}
-
-function noopSubscribe(): () => void {
-  return () => undefined;
-}
-
-function readFalse(): boolean {
-  return false;
-}
-
-function readLiveProbe(): boolean {
-  return liveProbeValue;
-}
-
-function useLiveNodeDetected(enabled: boolean): boolean {
-  return useSyncExternalStore(
-    enabled ? subscribeLiveProbe : noopSubscribe,
-    enabled ? readLiveProbe : readFalse,
-    readFalse,
-  );
+function readAddress(initialPath?: string): URL {
+  return new URL(initialPath ?? window.location.href, defaultOrigin());
 }
 
 const QUICKSTART_SNIPPET = `pnpm bluebox init
 pnpm bluebox serve --spawn-voice
 CARTESIA_BASE_URL=http://127.0.0.1:4290`;
 
+function WaysToUse({ hostingOpen }: { readonly hostingOpen: boolean }) {
+  return (
+    <SystemWindow title="Two ways to use it" ariaLabel="Two ways to use it" paneClassName="p-5 sm:p-7">
+      <div data-sys="words" className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+        <div className="flex flex-col items-start gap-3">
+          <h2 data-sys="chicago" className="text-xl font-bold">
+            Run it yourself
+          </h2>
+          <p>Free and complete, on your own computer. No account.</p>
+          <a href="/run" data-sys="btn" className={cn("btn btn-default text-foreground no-underline", focusRing)}>
+            How to run it
+          </a>
+        </div>
+        <div className="flex flex-col items-start gap-3">
+          <h2 data-sys="chicago" className="text-xl font-bold">
+            Let us host a part
+          </h2>
+          <p>
+            One address that lets online agents use your Bluebox, for a monthly price.
+            {hostingOpen ? null : " Not open yet."}
+          </p>
+          <a href="/prices" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
+            See the prices
+          </a>
+        </div>
+      </div>
+    </SystemWindow>
+  );
+}
+
 function PublicLandingMain({
   nodeOrigin,
   liveNodeDetected,
+  hostingOpen,
 }: {
   readonly nodeOrigin: string;
   readonly liveNodeDetected: boolean;
+  readonly hostingOpen: boolean;
 }) {
   return (
     <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-6">
       <AgentLauncherBar nodeOrigin={nodeOrigin} />
+
+      <WaysToUse hostingOpen={hostingOpen} />
 
       <HardwareShowcase liveNodeDetected={liveNodeDetected} />
 
@@ -151,19 +98,19 @@ function PublicLandingMain({
   );
 }
 
-function ConsoleLoadingFallback() {
+function LoadingFallback({ title, what }: { readonly title: string; readonly what: string }) {
   return (
     <AppShell
-      onConsolePage
+      onHomePage={false}
       statusSlot={
-        <span aria-label="Console connection mode" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
-          Connecting
+        <span aria-label="Page state" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
+          Loading
         </span>
       }
     >
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-        <SystemWindow title="Control Panel" className="mx-auto mt-6 w-full max-w-lg" paneClassName="text-center">
-          <h1 className="text-base font-bold text-foreground">Loading Bluebox Control Panel…</h1>
+        <SystemWindow title={title} className="mx-auto mt-6 w-full max-w-lg" paneClassName="text-center">
+          <h1 className="text-base font-bold text-foreground">{what}</h1>
         </SystemWindow>
       </main>
     </AppShell>
@@ -174,28 +121,28 @@ interface ErrorBoundaryState {
   readonly error: Error | null;
 }
 
-class ConsoleErrorBoundary extends Component<{ readonly children: ReactNode }, ErrorBoundaryState> {
+class PageErrorBoundary extends Component<{ readonly children: ReactNode }, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    return { error: error instanceof Error ? error : new Error("Unexpected console rendering error") };
+    return { error: error instanceof Error ? error : new Error("Something went wrong on this page.") };
   }
 
   override render() {
     if (this.state.error !== null) {
       return (
         <AppShell
-          onConsolePage
+          onHomePage={false}
           statusSlot={
-            <span aria-label="Console connection mode" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
+            <span aria-label="Page state" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
               Error
             </span>
           }
         >
           <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-            <SystemWindow title="Control Panel Error" className="mx-auto mt-6 w-full max-w-lg" paneClassName="flex flex-col gap-4">
+            <SystemWindow title="That did not work" className="mx-auto mt-6 w-full max-w-lg" paneClassName="flex flex-col gap-4">
               <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
-                Control Panel Failed to Load
+                This page did not load
               </h1>
               <Alert variant="destructive">{this.state.error.message}</Alert>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,38 +176,55 @@ export function App({
   readonly nodeOrigin?: string;
   readonly initialPath?: string;
 }) {
-  const onConsolePage = isConsoleRoute(readCurrentPath(initialPath));
-  const liveNodeDetected = useLiveNodeDetected(!onConsolePage && !isStaticPublicHost());
-
-  if (onConsolePage) {
+  const address = readAddress(initialPath);
+  if (address.pathname.split("/")[1] === "console") {
     return (
-      <ConsoleErrorBoundary>
-        <Suspense fallback={<ConsoleLoadingFallback />}>
+      <PageErrorBoundary>
+        <Suspense fallback={<LoadingFallback title="Control Panel" what="Loading Bluebox Control Panel…" />}>
           <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
         </Suspense>
-      </ConsoleErrorBoundary>
+      </PageErrorBoundary>
     );
   }
 
+  const entry = pageAt(address.pathname);
+  if (entry !== undefined) {
+    return (
+      <PageErrorBoundary>
+        <Suspense fallback={<LoadingFallback title={entry.title} what="Loading…" />}>
+          <entry.Page address={address} />
+        </Suspense>
+      </PageErrorBoundary>
+    );
+  }
+
+  return <HomePage nodeOrigin={nodeOrigin} />;
+}
+
+function HomePage({ nodeOrigin }: { readonly nodeOrigin: string }) {
+  const here = useResource(surroundings);
+  const hosted = here.place === "HostedService";
   return (
     <AppShell
-      onConsolePage={false}
+      onHomePage
       statusSlot={
         <a
-          href="/console"
-          aria-label="Open Console"
+          href={hosted ? "/account" : "/console"}
+          aria-label={hosted ? "Open your account" : "Open Console"}
           data-sys="btn"
           className={cn("btn inline-flex items-center gap-1.5 text-foreground no-underline", focusRing)}
         >
-          {liveNodeDetected ? (
-            <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" />
-          ) : null}
-          <span className="hidden sm:inline">Open Console</span>
-          <span className="sm:hidden">Console</span>
+          {here.live ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
+          <span className="hidden sm:inline">{hosted ? "Your account" : "Open Console"}</span>
+          <span className="sm:hidden">{hosted ? "Account" : "Console"}</span>
         </a>
       }
     >
-      <PublicLandingMain nodeOrigin={nodeOrigin} liveNodeDetected={liveNodeDetected} />
+      <PublicLandingMain
+        nodeOrigin={nodeOrigin}
+        liveNodeDetected={here.live}
+        hostingOpen={hosted || hostedAddress() !== undefined}
+      />
     </AppShell>
   );
 }

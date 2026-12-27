@@ -1,0 +1,50 @@
+// spec/cloud/money.md, "Story: Pay first, then use"
+import { Links } from "@bluebox/core";
+import { Draft } from "./Draft.tsx";
+import { counted, priceOf } from "./words.ts";
+
+export default function TermsPage() {
+  return (
+    <Draft title="Terms for the hosted service">
+      <h2>What this covers</h2>
+      <p>
+        Only the service we host. Bluebox itself is open source under the MIT license. Running it yourself needs no
+        agreement with us.
+      </p>
+
+      <h2>Paying</h2>
+      <ul>
+        <li>You pay first and use after. When your money is used up, work stops. We do not send a bill for more.</li>
+        <li>A plan renews each month until you cancel. Cancel on the billing page. It then works until the paid month ends.</li>
+        <li>
+          Link costs {priceOf("Link")}. It carries {counted(Links.requestsPerMonth, "request")} and{" "}
+          {counted(Links.minutesPerMonth, "connected minute")} a month. Then it pauses.
+        </li>
+        <li>Money you added to spend does not expire.</li>
+        <li>Work that fails is not charged.</li>
+        <li>[Refunds: to be decided and written with a lawyer.]</li>
+      </ul>
+
+      <h2>What you may not do</h2>
+      <ul>
+        <li>Copy a voice without that person&apos;s consent.</li>
+        <li>Call people who did not agree to be called, or hide that a voice is a machine.</li>
+        <li>Record a call without the consent the law asks for.</li>
+        <li>Break the law, attack the service, or resell hosted speech by itself.</li>
+      </ul>
+
+      <h2>What you should know</h2>
+      <ul>
+        <li>The hosted service makes no phone calls. Calls happen on your own computer, and you are responsible for them.</li>
+        <li>A link works only while your computer is awake and Bluebox is running there.</li>
+        <li>You are responsible for the agents you approve and the keys you make.</li>
+        <li>We make no promise about how often the service is up.</li>
+        <li>We can stop the service, or put one account on hold, to prevent harm or a loss.</li>
+      </ul>
+
+      <h2>Who we are</h2>
+      <p>[Legal name, address and support email: to be filled in before opening.]</p>
+      <p>[Which law applies, and limits on what we owe you: to be written by a lawyer.]</p>
+    </Draft>
+  );
+}

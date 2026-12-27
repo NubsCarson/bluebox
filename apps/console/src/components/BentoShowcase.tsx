@@ -22,7 +22,7 @@ const POSTURE_MODES: readonly {
   {
     id: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "Trusted allowlisted numbers dial smoothly while the hardware kill switch is clear.",
+    summary: "Trusted allowlisted numbers dial smoothly while the kill switch is clear.",
   },
 ];
 

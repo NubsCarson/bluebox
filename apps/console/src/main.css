@@ -2,10 +2,6 @@
 @import "@sakun/system.css" layer(components);
 @import "@repo/ui/styles.css";
 
-:root {
-  color-scheme: light;
-}
-
 body {
   background:
     linear-gradient(90deg, var(--card) 21px, transparent 1%) 50%,
@@ -36,6 +32,7 @@ body {
   height: 1.85rem;
   margin: 0.15rem 0.15rem 0;
   padding: 0.25rem 0.2rem;
+  background-image: linear-gradient(var(--foreground) 50%, transparent 50%);
 }
 
 [data-sys="window"] .title-bar .title {
@@ -43,6 +40,8 @@ body {
   font-size: 1.05rem;
   font-weight: 700;
   line-height: 1.2;
+  background: var(--card);
+  color: var(--foreground);
 }
 
 [data-sys="window"] .window-pane {
@@ -53,6 +52,32 @@ body {
   letter-spacing: 0;
 }
 
+[data-sys="window"] .title-bar .resize {
+  border-color: var(--foreground);
+  background-color: var(--card);
+  background-image:
+    linear-gradient(var(--foreground) 0%, var(--foreground) 100%),
+    linear-gradient(to bottom, var(--foreground) 0%, var(--foreground) 100%);
+}
+
+[data-sys="window"] .separator,
+[data-sys="window"] .details-bar,
+.standard-dialog,
+.modal-dialog,
+.modal-dialog .inner-border {
+  border-color: var(--foreground);
+}
+
+.standard-dialog,
+.modal-dialog {
+  background-color: var(--card);
+  color: var(--foreground);
+}
+
+a {
+  color: inherit;
+}
+
 [data-sys="chicago"] {
   font-family: Chicago, "Chicago_12", sans-serif;
 }
@@ -61,7 +86,8 @@ body {
   font-family: "Chicago_12", Chicago, sans-serif;
 }
 
-[data-sys="monaco"] {
+[data-sys="monaco"],
+[data-sys="monaco"] code {
   font-family: "SF Mono", Menlo, Monaco, ui-monospace, monospace;
 }
 
@@ -70,6 +96,83 @@ body {
   font-size: 0.95rem;
   line-height: 1.2;
   padding: 0.2rem 0.85rem;
+}
+
+[data-sys="btn"].btn {
+  background-color: var(--card);
+  color: var(--foreground);
+}
+
+[data-sys="btn"].btn:active {
+  background-color: var(--foreground);
+  color: var(--card);
+}
+
+[data-sys="btn"].btn:disabled {
+  color: var(--muted-foreground);
+  cursor: progress;
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    scrollbar-color: var(--muted-foreground) var(--card);
+  }
+
+  .btn {
+    border-image-source: url("./icons/button-dark.svg");
+  }
+
+  .btn-default {
+    border-image-source: url("./icons/button-default-dark.svg");
+  }
+}
+
+[data-sys="words"] .window-pane,
+.window-pane [data-sys="words"] {
+  font-size: 1.45rem;
+  line-height: 1.2;
+}
+
+[data-sys="words"] .window-pane h1 {
+  background: none;
+}
+
+[data-sys="words"] form {
+  font: inherit;
+}
+
+[data-sys="words"] .window-pane strong,
+[data-sys="words"] .window-pane .font-bold:not([data-sys="chicago"]) {
+  font-family: "Chicago_12", Chicago, sans-serif;
+  font-size: 1.15rem;
+  font-weight: 400;
+}
+
+[data-sys="words"] .window-pane code {
+  font-size: 0.9rem;
+}
+
+[data-sys="words"] :is([role="alert"], [role="status"]) {
+  font-size: inherit;
+}
+
+[data-sys="words"] a:not(.btn) {
+  text-decoration: underline;
+}
+
+[data-sys="article"] h2 {
+  margin-top: 0.75rem;
+  font-family: "Chicago_12", Chicago, sans-serif;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+[data-sys="article"] ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-left: 1.25rem;
+  list-style: disc;
 }
 
 [data-sys="btn-active"] {
@@ -242,6 +345,18 @@ input,
 select,
 textarea {
   font-family: Monaco, ui-monospace, monospace;
+}
+
+[data-sys="words"] input {
+  height: 2.5rem;
+  border-width: 2px;
+  font-family: "SF Mono", Menlo, ui-monospace, monospace;
+  font-size: 1rem;
+}
+
+[data-sys="words"] input:focus-visible {
+  background-color: var(--card);
+  color: var(--foreground);
 }
 
 @keyframes bbx-copy-hold {

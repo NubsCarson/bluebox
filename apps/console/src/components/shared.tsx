@@ -159,12 +159,12 @@ function showPopoverSafe(pop: HTMLDivElement | null, trigger: HTMLButtonElement 
 
 function MenuItems({
   menuId,
-  onConsolePage,
+  onHomePage,
   onClose,
   onOpenAbout,
 }: {
   readonly menuId: MenuId;
-  readonly onConsolePage: boolean;
+  readonly onHomePage: boolean;
   readonly onClose: () => void;
   readonly onOpenAbout: () => void;
 }) {
@@ -187,6 +187,12 @@ function MenuItems({
           <span>SKILL.md</span>
           <span className="text-xs opacity-60">↗</span>
         </a>
+        <a href="/run" role="menuitem" data-sys="menu-item" onClick={onClose} className={MENU_ITEM_CLASS}>
+          <span>Run it yourself</span>
+        </a>
+        <a href="/prices" role="menuitem" data-sys="menu-item" onClick={onClose} className={MENU_ITEM_CLASS}>
+          <span>Prices</span>
+        </a>
         <hr className="my-1 border-border" />
         <a
           href="https://github.com/NubsCarson/bluebox"
@@ -208,7 +214,7 @@ function MenuItems({
     return (
       <>
         <a
-          href={onConsolePage ? "/#demo" : "#demo"}
+          href={onHomePage ? "#demo" : "/#demo"}
           role="menuitem"
           data-sys="menu-item"
           onClick={onClose}
@@ -246,18 +252,17 @@ function MenuItems({
         onClick={onClose}
         className={MENU_ITEM_CLASS}
       >
-        <span>Formal Proofs</span>
-        <span className="text-xs opacity-60">186/186</span>
+        <span>What is proved</span>
       </a>
     </>
   );
 }
 
 function SystemMenuBar({
-  onConsolePage,
+  onHomePage,
   onOpenAbout,
 }: {
-  readonly onConsolePage: boolean;
+  readonly onHomePage: boolean;
   readonly onOpenAbout: () => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -444,7 +449,7 @@ function SystemMenuBar({
             <div role="menu" aria-labelledby={`sys-menu-trigger-${menuId}`} {...FOCUSGROUP_MENU_ATTRS}>
               <MenuItems
                 menuId={menuId}
-                onConsolePage={onConsolePage}
+                onHomePage={onHomePage}
                 onClose={closeAll}
                 onOpenAbout={() => {
                   closeAll();
@@ -460,10 +465,10 @@ function SystemMenuBar({
 }
 
 function DesktopIcons({
-  onConsolePage,
+  onHomePage,
   onOpenAbout,
 }: {
-  readonly onConsolePage: boolean;
+  readonly onHomePage: boolean;
   readonly onOpenAbout: () => void;
 }) {
   return (
@@ -472,7 +477,7 @@ function DesktopIcons({
       className="sticky top-14 hidden w-24 shrink-0 flex-col items-center gap-5 pt-8 pr-4 xl:flex"
     >
       <a
-        href={onConsolePage ? "/" : "#top"}
+        href={onHomePage ? "#top" : "/"}
         data-sys="desktop-icon"
         className={cn("flex w-20 flex-col items-center gap-1 text-center no-underline", focusRing)}
       >
@@ -483,7 +488,7 @@ function DesktopIcons({
       </a>
 
       <a
-        href={onConsolePage ? "/#demo" : "#demo"}
+        href={onHomePage ? "#demo" : "/#demo"}
         data-sys="desktop-icon"
         className={cn("flex w-20 flex-col items-center gap-1 text-center no-underline", focusRing)}
       >
@@ -550,7 +555,7 @@ function AboutDialog({
           </h2>
           <p className="text-sm text-foreground">&ldquo;He&apos;s got the whole world in his hands.&rdquo;</p>
           <p data-sys="monaco" className="text-xs text-muted-foreground">
-            100% MIT · 186/186 Dafny proved · system.css
+            MIT license · rules proved in Dafny · system.css
           </p>
           <button type="button" data-sys="btn" onClick={onClose} className={cn("btn btn-default mt-2", focusRing)}>
             OK
@@ -562,11 +567,11 @@ function AboutDialog({
 }
 
 export function AppShell({
-  onConsolePage,
+  onHomePage,
   statusSlot,
   children,
 }: {
-  readonly onConsolePage: boolean;
+  readonly onHomePage: boolean;
   readonly statusSlot?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -599,7 +604,7 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen text-foreground">
+    <div className="flex min-h-screen flex-col text-foreground">
       <header data-sys="menubar" className="sticky top-0 z-30 w-full">
         <div className="mx-auto flex h-10 max-w-6xl items-center justify-between gap-2 px-3 sm:px-5">
           <div className="flex min-w-0 items-center">
@@ -615,7 +620,7 @@ export function AppShell({
               <span>bluebox</span>
             </a>
 
-            <SystemMenuBar onConsolePage={onConsolePage} onOpenAbout={openAbout} />
+            <SystemMenuBar onHomePage={onHomePage} onOpenAbout={openAbout} />
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -634,29 +639,30 @@ export function AppShell({
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-6xl items-start justify-center">
+      <div className="mx-auto flex w-full max-w-6xl flex-1 items-start justify-center">
         <div className="min-w-0 flex-1">{children}</div>
-        <DesktopIcons onConsolePage={onConsolePage} onOpenAbout={openAbout} />
+        <DesktopIcons onHomePage={onHomePage} onOpenAbout={openAbout} />
       </div>
 
       <AboutDialog dialogRef={aboutDialogRef} onClose={closeAbout} />
 
       <footer className="mt-8 border-t-2 border-border bg-card px-4 py-3 text-center text-xs text-foreground">
-        <a href="https://blueboxphone.com" target="_blank" rel="noopener noreferrer">
-          blueboxphone.com
-        </a>
-        {" · "}
-        <a href="https://github.com/NubsCarson/bluebox" target="_blank" rel="noopener noreferrer">
-          GitHub
-        </a>
-        {" · 100% MIT · "}
-        <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">
-          Vibestack
-        </a>
-        {" · "}
-        <a href="https://vibelang.sh" target="_blank" rel="noopener noreferrer">
-          VibeLang
-        </a>
+        <nav aria-label="Footer" className="flex flex-wrap justify-center gap-x-4 gap-y-1">
+          <a href="/run">Run it yourself</a>
+          <a href="/prices">Prices</a>
+          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a>
+          <a href="https://github.com/NubsCarson/bluebox" target="_blank" rel="noopener noreferrer">
+            GitHub
+          </a>
+          <span>MIT license</span>
+          <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">
+            Vibestack
+          </a>
+          <a href="https://vibelang.sh" target="_blank" rel="noopener noreferrer">
+            VibeLang
+          </a>
+        </nav>
       </footer>
     </div>
   );
