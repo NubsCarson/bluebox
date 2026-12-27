@@ -1081,10 +1081,10 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
               binDir: dir,
               platformOverride: "darwin",
               runner: {
-                execFile: async (_file, args) => {
-                  if (helperBroken) throw new Error("route helper crashed");
+                execFile: (_file, args) => {
+                  if (helperBroken) return Promise.reject(new Error("route helper crashed"));
                   routes.push(args.join(" -> "));
-                  return { stdout: "", stderr: "" };
+                  return Promise.resolve({ stdout: "", stderr: "" });
                 },
               },
             }),

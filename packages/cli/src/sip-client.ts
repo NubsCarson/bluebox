@@ -954,15 +954,15 @@ export async function dialSipCall(
       log(`[bluebox] RTP socket error: ${err.message}`);
     });
 
-    await ensureLiveCallRecord(options.store, {
+    const callRecord = {
       callId: sipCallId,
       destination: normalized,
       voiceId,
       mode: "Carrier",
       objective,
       transport: "carrier-sip",
-      status: "CallLive",
-    });
+    } as const;
+    await ensureLiveCallRecord(options.store, { ...callRecord, status: "CallLive" });
 
     const sendTerminate = () => {
       if (dialog.ended) return;
@@ -1054,12 +1054,7 @@ export async function dialSipCall(
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);
       await ensureLiveCallRecord(options.store, {
-        callId: sipCallId,
-        destination: normalized,
-        voiceId,
-        mode: "Carrier",
-        objective,
-        transport: "carrier-sip",
+        ...callRecord,
         status: dialog.failureMessage ? "CallFailed" : "CallCompleted",
         turnCount,
         outcome: dialog.failureMessage ?? "completed",

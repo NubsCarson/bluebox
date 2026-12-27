@@ -209,6 +209,56 @@ export interface StoreBlueboxBackendOptions {
   readonly searchContacts?: ContactsSearchExecutor
 }
 
+effect function rehearseViaStoreTransport(
+  store: BlueboxStoreHandle,
+  transports: Readonly<Record<Call.CallMode, CallTransport>>,
+  brain: CallBrain,
+  input: {
+    readonly callId: string
+    readonly destination: string
+    readonly objective: string
+    readonly voiceId: string
+    readonly callerTurns: readonly string[]
+    readonly maxTurns: number
+  },
+): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string; readonly synthesizedBytes: number }!McpToolError {
+  const turns: CallTranscriptTurn[] = []
+  let synthesizedBytes = 0
+  const addTurn = (speaker: CallTranscriptTurn["speaker"], text: string) => {
+    turns.push({ speaker, text, timestamp: new Date().toISOString() })
+  }
+  effect function say(text: string): void!McpToolError {
+    const spoken = transports.Rehearsal.speak(
+      { callId: input.callId, destination: input.destination, voiceId: input.voiceId, objective: input.objective, hangupConfirmed: false, store },
+      text,
+    ) catch effect (err) => {
+      throw new McpToolError({ code: "BACKEND_ERROR", message: `The rehearsal stopped, because Bluebox could not speak: ${err.detail}` })
+    }
+    synthesizedBytes += spoken.byteLength
+    addTurn("TurnAgent", text)
+  }
+  addTurn("TurnSystem", `Rehearsal started for ${input.destination}: ${input.objective}`)
+  if ((try store.policyMachine.get()).requireDisclosure) {
+    try say(AI_DISCLOSURE_LINE)
+  }
+  const prompts = input.callerTurns.length > 0
+    ? input.callerTurns.slice(0, input.maxTurns)
+    : ["Hello, how can I help you today?"]
+  for (const heard of prompts) {
+    const history = turns.map((t) => ({ speaker: t.speaker, text: t.text }))
+    addTurn("TurnCaller", heard)
+    const reply = brain.reply({ callId: input.callId, objective: input.objective, history, heard }) catch effect (err) => {
+      throw new McpToolError({ code: "BACKEND_ERROR", message: `The rehearsal stopped. ${err.detail}` })
+    }
+    try say(reply)
+  }
+  return {
+    turns,
+    synthesizedBytes,
+    summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
+  }
+}
+
 export effect function makeStoreBlueboxBackend(
   options: StoreBlueboxBackendOptions,
 ): BlueboxMcpBackend.Shape!! {
@@ -362,41 +412,7 @@ export effect function makeStoreBlueboxBackend(
       return out
     },
     effect runRehearsal(input) {
-      const turns: CallTranscriptTurn[] = []
-      let synthesizedBytes = 0
-      const addTurn = (speaker: CallTranscriptTurn["speaker"], text: string) => {
-        turns.push({ speaker, text, timestamp: new Date().toISOString() })
-      }
-      effect function say(text: string): void!McpToolError {
-        const spoken = transports.Rehearsal.speak(
-          { callId: input.callId, destination: input.destination, voiceId: input.voiceId, objective: input.objective, hangupConfirmed: false, store },
-          text,
-        ) catch effect (err) => {
-          throw new McpToolError({ code: "BACKEND_ERROR", message: `The rehearsal stopped, because Bluebox could not speak: ${err.detail}` })
-        }
-        synthesizedBytes += spoken.byteLength
-        addTurn("TurnAgent", text)
-      }
-      addTurn("TurnSystem", `Rehearsal started for ${input.destination}: ${input.objective}`)
-      if ((try store.policyMachine.get()).requireDisclosure) {
-        try say(AI_DISCLOSURE_LINE)
-      }
-      const prompts = input.callerTurns.length > 0
-        ? input.callerTurns.slice(0, input.maxTurns)
-        : ["Hello, how can I help you today?"]
-      for (const heard of prompts) {
-        const history = turns.map((t) => ({ speaker: t.speaker, text: t.text }))
-        addTurn("TurnCaller", heard)
-        const reply = brain.reply({ callId: input.callId, objective: input.objective, history, heard }) catch effect (err) => {
-          throw new McpToolError({ code: "BACKEND_ERROR", message: `The rehearsal stopped. ${err.detail}` })
-        }
-        try say(reply)
-      }
-      return {
-        turns,
-        synthesizedBytes,
-        summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
-      }
+      return try rehearseViaStoreTransport(store, transports, brain, input)
     },
     explainUnavailableDial: (mode) => transports[mode].unavailableReason,
     effect armPreparedCall(input) {

@@ -316,6 +316,20 @@ function buildLiveDuplexArgs(params: {
   return duplexArgs;
 }
 
+async function pressMacCallButton(ctx: CliContext, dataDir: string, isOver: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 10 && !isOver(); attempt += 1) {
+    await Effect.runPromise(Effect.sleep(Duration.millis(attempt === 0 ? 900 : 400)));
+    const pressed = await tryPhoneUiPress(dataDir, "call");
+    if (pressed?.ok === true) {
+      writeProgress(ctx, "[bluebox] Auto-pressed native macOS Call banner via BlueboxHelper AXPress.\n");
+      return;
+    }
+  }
+  if (!isOver()) {
+    writeProgress(ctx, "[bluebox] Waiting on native macOS Call confirmation click (enable BlueboxHelper in Accessibility).\n");
+  }
+}
+
 async function runLiveDuplexSession(params: {
   readonly store: BlueboxStoreHandle;
   readonly options: LiveCallCliOptions;
@@ -438,21 +452,7 @@ async function runLiveDuplexSession(params: {
 
     spawn("open", [`tel:${destination}`], { stdio: "ignore", detached: true }).unref();
 
-    if (options.autoUi) {
-      let pressed = false;
-      for (let attempt = 0; attempt < 10 && !shuttingDown; attempt += 1) {
-        await Effect.runPromise(Effect.sleep(Duration.millis(attempt === 0 ? 900 : 400)));
-        const uiRes = await tryPhoneUiPress(options.dataDir, "call");
-        if (uiRes?.ok === true) {
-          pressed = true;
-          writeProgress(ctx, "[bluebox] Auto-pressed native macOS Call banner via BlueboxHelper AXPress.\n");
-          break;
-        }
-      }
-      if (!pressed && !shuttingDown) {
-        writeProgress(ctx, "[bluebox] Waiting on native macOS Call confirmation click (enable BlueboxHelper in Accessibility).\n");
-      }
-    }
+    if (options.autoUi) await pressMacCallButton(ctx, options.dataDir, () => shuttingDown);
 
     const history: ChatTurnMessage[] = [];
     let busy = false;

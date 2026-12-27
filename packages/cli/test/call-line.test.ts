@@ -225,7 +225,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
           await Effect.runPromise(store.policyMachine.send({ type: "setRequireDisclosure", required: false }));
           const result = dial(store, port, llmUrl);
           await until(() => requests.length === 1);
-          respond(requests[0] as SipParsedMessage, "200 OK");
+          respond(requests[0], "200 OK");
           await pause(100);
           talk(400);
           await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(2), { timeout: 8000 });
@@ -348,7 +348,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
 
           const finished = call();
           await until(() => requests.length === 1);
-          respond(requests[0] as SipParsedMessage, "200 OK");
+          respond(requests[0], "200 OK");
           await pause(100);
           talk(400);
           const { turn } = (await heard) as { readonly turn?: { readonly callId: string; readonly turnId: string; readonly heard: string } };
@@ -358,7 +358,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
             await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 8000 });
             expect((await turnsOfLatestCall(store)).turns[0]).toEqual(DISCLOSED);
           });
-          hangUp(requests[0] as SipParsedMessage);
+          hangUp(requests[0]);
           expect((await finished).code).toBe(0);
         } finally {
           agent.stdin.end();

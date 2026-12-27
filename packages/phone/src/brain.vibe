@@ -668,18 +668,10 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   }
 
   effect function cancelCallTurns(callId: string): number!! {
-    const removed = try Ref.modify(stateRef, (state) => {
-      const cancelled: PendingTurnSlot[] = []
-      const kept: PendingTurnSlot[] = []
-      for (const slot of state.pending) {
-        if (slot.turn.callId === callId) {
-          cancelled.push(slot)
-        } else {
-          kept.push(slot)
-        }
-      }
-      return [cancelled, { ...state, pending: kept }] as const
-    })
+    const removed = try Ref.modify(stateRef, (state) => [
+      state.pending.filter((slot) => slot.turn.callId === callId),
+      { ...state, pending: state.pending.filter((slot) => slot.turn.callId !== callId) },
+    ] as const)
     for (const slot of removed) {
       try Deferred.succeed(slot.deferred, {
         status: "interrupted",
