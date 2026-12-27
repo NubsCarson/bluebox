@@ -166,7 +166,7 @@ export interface ChatRelayHub {
   pollPendingTurn(options?: {
     readonly callId?: string
     readonly waitMs?: number
-  }): (ChatRelayPendingTurn | undefined)!!
+  }): (ChatRelayPendingTurn | undefined)!ChatRelayError
   activeAgentCount(callId?: string): number!!
   listPendingTurns(): readonly ChatRelayPendingTurn[]!!
   submitAgentReply(input: {
@@ -368,6 +368,8 @@ effect function dispatchRelayHttp(
   submitCallerTurn: ChatRelayHub["submitCallerTurn"],
   pollPendingTurn: ChatRelayHub["pollPendingTurn"],
   submitAgentReply: ChatRelayHub["submitAgentReply"],
+  activeAgentCount: ChatRelayHub["activeAgentCount"],
+  cancelCallTurns: ChatRelayHub["cancelCallTurns"],
 ): RelayHttpResponse!! {
   const method = req.method.toUpperCase()
   const cleanPath = req.path.split("?")[0] ?? req.path
@@ -397,6 +399,19 @@ effect function dispatchRelayHttp(
     )
   }
 
+  if (
+    (cleanPath === "/api/relay/agents" && method === "GET") ||
+    (cleanPath === "/api/relay/cancel" && method === "POST")
+  ) {
+    if (token === "" || !timingSafeEqualStrings(token, callerKey)) {
+      return jsonResponse(401, { error: "unauthorized" })
+    }
+    const callId = req.query?.["callId"] ?? ""
+    return jsonResponse(200, {
+      count: method === "GET" ? try activeAgentCount(callId) : try cancelCallTurns(callId),
+    })
+  }
+
   if ((cleanPath === "/api/relay/next" || cleanPath === "/next") && method === "GET") {
     if (token === "" || !timingSafeEqualStrings(token, chatKey)) {
       return jsonResponse(401, { error: "unauthorized" })
@@ -404,8 +419,12 @@ effect function dispatchRelayHttp(
     const callId = req.query?.["callId"]
     const waitRaw = req.query?.["waitMs"]
     const waitMs = waitRaw !== undefined && /^\d+$/.test(waitRaw) ? Number(waitRaw) : 0
-    const pending = try pollPendingTurn({ callId, waitMs: Math.min(waitMs, 30000) })
-    return jsonResponse(200, { pending: pending ?? null })
+    return (
+      effect {
+        const pending = try pollPendingTurn({ callId, waitMs: Math.min(waitMs, 30000) })
+        return jsonResponse(200, { pending: pending ?? null })
+      } catch (err) => jsonResponse(400, { error: err.code, detail: err.detail })
+    )
   }
 
   if ((cleanPath === "/api/relay/reply" || cleanPath === "/reply") && method === "POST") {
@@ -672,7 +691,16 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
   }
 
   effect function handleHttpRequest(req: RelayHttpRequest): RelayHttpResponse!! {
-    return try dispatchRelayHttp(req, callerKey, chatKey, submitCallerTurn, pollPendingTurn, submitAgentReply)
+    return try dispatchRelayHttp(
+      req,
+      callerKey,
+      chatKey,
+      submitCallerTurn,
+      pollPendingTurn,
+      submitAgentReply,
+      activeAgentCount,
+      cancelCallTurns,
+    )
   }
 
   return {

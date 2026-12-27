@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { createInterface } from "node:readline";
 import {
+  AI_DISCLOSURE_LINE,
   Call,
   DEFAULT_VOICE_ID,
   normalizePhoneNumber,
@@ -24,6 +25,7 @@ import {
   evaluateLiveDialPolicy,
 } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
+import { askConnectedAgent, connectToRelay, type CallerRelay } from "../relay.ts";
 import { dialSipCall } from "../sip-client.ts";
 
 export interface LiveCallCliOptions {
@@ -74,12 +76,13 @@ function writeProgress(ctx: CliContext, text: string): void {
   }
 }
 
-function buildTurnSystemPrompt(objective: string, requireDisclosure: boolean, assistantTurnsSpoken: number): string {
+function buildTurnSystemPrompt(objective: string, requireDisclosure: boolean): string {
   const parts = [
     `You are on a live phone call. Goal: ${objective}`,
-    assistantTurnsSpoken === 0 && requireDisclosure
-      ? "For this first reply ONLY, briefly and casually say you are an AI voice assistant calling on Bluebox, then respond naturally to what they said."
-      : "You already introduced yourself. NEVER repeat that you are an AI or mention Bluebox again unless they ask. Respond directly to what they just said.",
+    requireDisclosure
+      ? `The call already opened with: "${AI_DISCLOSURE_LINE}" NEVER repeat that you are an AI or mention Bluebox unless they ask.`
+      : "NEVER mention Bluebox unless they ask.",
+    "Respond directly to what they just said.",
     "Talk like a real human on the phone: warm, casual, direct, 1 short sentence (max 18 words), zero markdown, zero robotic filler.",
     "Only when the conversation is genuinely over and they say bye, say a short bye and append [END_CALL].",
   ];
@@ -103,25 +106,37 @@ async function resolveDestinationOrContact(
       message: `"${rawTo}" is not a valid E.164 phone number and Contacts lookup is unavailable (${contacts.reason ?? "unsupported"}).`,
     };
   }
-  for (const contact of contacts.contacts) {
-    const phone = contact.phones.find((p) => typeof p.e164 === "string" && p.e164 !== "");
-    if (phone?.e164) {
-      return { ok: true, destination: phone.e164, matchedContact: contact.name };
-    }
+  const reachable = contacts.contacts.flatMap((contact) =>
+    [...new Set(contact.phones.flatMap((phone) => phone.e164 ?? []))].map((destination) => ({ contact, destination })),
+  );
+  const [only] = reachable;
+  if (only === undefined) {
+    return {
+      ok: false,
+      message: `No phone number found for contact "${rawTo}". Pass an E.164 number or run "bluebox contacts search ${rawTo}".`,
+    };
   }
-  return {
-    ok: false,
-    message: `No phone number found for contact "${rawTo}". Pass an E.164 number or run "bluebox contacts search ${rawTo}".`,
-  };
+  if (reachable.length > 1 || contacts.truncated) {
+    return {
+      ok: false,
+      message: [
+        `"${rawTo}" matches more than one number, so nobody was called. Pass the number you mean:`,
+        ...reachable.map(({ contact, destination }) =>
+          `  ${destination}  ${contact.name}${contact.organization ? ` (${contact.organization})` : ""}`,
+        ),
+      ].join("\n"),
+    };
+  }
+  return { ok: true, destination: only.destination, matchedContact: only.contact.name };
 }
 
 function readAudioRoute(routeBin: string): { readonly input: string; readonly output: string } {
   const raw = execFileSync(routeBin, ["--json"], { encoding: "utf8", timeout: 4000 });
-  const parsed = JSON.parse(raw) as { readonly input?: string; readonly output?: string };
-  return {
-    input: parsed.input ?? "MacBook Pro Microphone",
-    output: parsed.output ?? "MacBook Pro Speakers",
-  };
+  const { input, output } = JSON.parse(raw) as { readonly input?: string; readonly output?: string };
+  if (!input || !output) {
+    throw new Error("Could not read which microphone and speakers this Mac uses now, so they could not be given back after the call.");
+  }
+  return { input, output };
 }
 
 function setAudioRoute(routeBin: string, inputDevice: string, outputDevice: string): void {
@@ -308,6 +323,7 @@ async function runLiveDuplexSession(params: {
   readonly destination: string;
   readonly matchedContact?: string;
   readonly brain: DiscoveredBrain;
+  readonly relayHub: CallerRelay;
   readonly requireDisclosure: boolean;
   readonly pythonBin: string;
   readonly duplexScript: string;
@@ -441,24 +457,30 @@ async function runLiveDuplexSession(params: {
     const history: ChatTurnMessage[] = [];
     let busy = false;
     let queuedUtterance = "";
-    let assistantTurnsSpoken = 0;
+    let failure = "";
+    let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
       ctx.io.writeErr(`[duplex] ${chunk.toString("utf8")}`);
     });
 
     const processCallerUtterance = (heard: string) => {
-      if (brain.kind === "chat-relay" || shuttingDown) return;
+      if (shuttingDown) return;
       busy = true;
       history.push({ role: "user", content: heard });
       if (history.length > MAX_LIVE_HISTORY_TURNS) {
         history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
       }
-      const turnPrompt = buildTurnSystemPrompt(options.objective, requireDisclosure, assistantTurnsSpoken);
-      void generateBrainReply(brain, turnPrompt, history.slice(-12), 42)
+      const turnPrompt = buildTurnSystemPrompt(options.objective, requireDisclosure);
+      const startedAt = performance.now();
+      void askConnectedAgent({ relayHub: params.relayHub, brain, callId, heard, objective: options.objective })
+        .then((agentReply) =>
+          agentReply === undefined
+            ? generateBrainReply(brain, turnPrompt, history.slice(-12), 42)
+            : { spoken: agentReply, endCall: false, latencyMs: Math.round(performance.now() - startedAt) },
+        )
         .then(({ spoken, endCall, latencyMs }) => {
           if (spoken !== "" && !shuttingDown) {
-            assistantTurnsSpoken += 1;
             history.push({ role: "assistant", content: spoken });
             if (history.length > MAX_LIVE_HISTORY_TURNS) {
               history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
@@ -502,7 +524,19 @@ async function runLiveDuplexSession(params: {
           writeProgress(ctx, `[bluebox] Duplex ready (in=${evt.inputSource ?? "tap"}, out=${evt.outputDevice ?? options.outputDevice})\n`);
           return;
         }
+        if (evt.type === "error" && evt.stage === "speak" && disclosure === "playing") {
+          failure = `The AI disclosure could not be spoken: ${evt.detail ?? "unknown error"}`;
+          shutdown("the AI disclosure could not be spoken");
+          return;
+        }
         if (evt.type === "spoke") {
+          if (disclosure === "playing") {
+            disclosure = "played";
+            turnCount += 1;
+            void Effect.runPromise(
+              store.recordCallTurn({ callId, speaker: "TurnAgent", text: AI_DISCLOSURE_LINE }),
+            ).catch(() => undefined);
+          }
           writeProgress(ctx, `[AI] (${String(evt.ttsLatencyMs ?? 0)}ms TTS) ${evt.text ?? ""}\n`);
           return;
         }
@@ -518,6 +552,10 @@ async function runLiveDuplexSession(params: {
             store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
           ).catch(() => undefined);
 
+          if (disclosure === "waiting") {
+            disclosure = "playing";
+            writeToDuplex({ type: "speak", text: AI_DISCLOSURE_LINE, voiceId });
+          }
           if (busy) {
             const combined = queuedUtterance ? `${queuedUtterance} ${heard}` : heard;
             queuedUtterance = combined.slice(-MAX_QUEUED_UTTERANCE_CHARS);
@@ -529,6 +567,7 @@ async function runLiveDuplexSession(params: {
     }
 
     await duplexExitPromise;
+    if (failure !== "") return { ok: false, exitCode: 1, message: failure };
 
     return {
       ok: true,
@@ -610,7 +649,7 @@ export async function runLiveCallCommand(
     ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
   });
 
-  const systemPrompt = buildTurnSystemPrompt(options.objective, policy.requireDisclosure, 0);
+  const systemPrompt = buildTurnSystemPrompt(options.objective, policy.requireDisclosure);
   const env = inspectVoiceEnvironment(options.dataDir);
   const phoneUiBin = resolvePhoneUiBin(options.dataDir);
 
@@ -646,6 +685,16 @@ export async function runLiveCallCommand(
     };
   }
 
+  const relayHub = connectToRelay(options.dataDir);
+  if (discovery.selected.kind === "chat-relay" && (await Effect.runPromise(relayHub.activeAgentCount())) === 0) {
+    return {
+      ok: false,
+      exitCode: 1,
+      message:
+        'Nobody could answer on this call. Start a language model ("bluebox brain start", Ollama, LM Studio or ElizaOS), pass --llm-url, or keep "bluebox serve" running and let your agent wait in call_relay_poll first.',
+    };
+  }
+
   if (resolvedMode === "Carrier") {
     if (!sipHost || !sipUser) {
       return {
@@ -664,6 +713,7 @@ export async function runLiveCallCommand(
     const sipRes = await dialSipCall({
       store,
       voiceClient,
+      relayHub,
       sipHost,
       ...(options.sipPort ? { sipPort: options.sipPort } : {}),
       sipUser,
@@ -696,15 +746,6 @@ export async function runLiveCallCommand(
     return { ok: false, exitCode: 1, message: "Mac Continuity live calling requires macOS." };
   }
 
-  if (discovery.selected.kind === "chat-relay") {
-    return {
-      ok: false,
-      exitCode: 1,
-      message:
-        'No local LLM or ElizaOS brain detected for standalone Mac Continuity live call. Start one ("bluebox brain start", Ollama, LM Studio, or ElizaOS), pass --llm-url, or drive live calls via MCP/Console Chat-Relay.',
-    };
-  }
-
   const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;
   if (!fs.existsSync(pythonBin) || !fs.existsSync(env.duplexScript) || !fs.existsSync(env.audioRouteBin)) {
     return {
@@ -721,6 +762,7 @@ export async function runLiveCallCommand(
     destination: resolved.destination,
     ...(resolved.matchedContact ? { matchedContact: resolved.matchedContact } : {}),
     brain: discovery.selected,
+    relayHub,
     requireDisclosure: policy.requireDisclosure,
     pythonBin,
     duplexScript: env.duplexScript,

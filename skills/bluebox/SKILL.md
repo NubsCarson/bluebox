@@ -205,12 +205,12 @@ When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS dis
 ### Step C: Zero-Click `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
 For completely headless, zero-click PSTN calling with zero macOS permissions and zero iPhone Continuity:
 
-- **Direct Pure-Node SIP/RTP (Zero Tunnels, Works Behind NAT):**
+- **Direct SIP/RTP from this computer (no tunnel; tested against a local SIP peer, not yet with a carrier):**
   ```sh
   BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
     pnpm bluebox call live --mode Carrier --to +14155550101 --confirm
   ```
-  Works with **Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk** using RFC 3261 Digest auth + UDP G.711 μ-law RTP straight into your local Bluebox voice & brain.
+  Made for **Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk** using RFC 3261 Digest auth + UDP G.711 μ-law RTP straight into your local Bluebox voice & brain.
 - **Bidirectional Media Streams HTTP+WS (Twilio & Telnyx):**
   - `POST /api/telephony/twiml` (Twilio TwiML) and `POST /api/telephony/texml` (Telnyx TeXML)
   - `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), routes to any connected MCP agent first (falling back to `--llm-url` / `ElizaOS v4` / local `MLX-LM` / `Ollama`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
@@ -253,10 +253,11 @@ See `docs/BENCHMARKS.md` for full verified Apple Silicon speed tables across `Pa
 
 When a call uses the Chat-Relay brain, any agent drives the live phone conversation turn-by-turn without holding raw audio streams:
 
-1. **Via MCP:** loop on `call_relay_poll`, inspect `turn.heard`, and answer with `call_relay_reply` (`{ callId, turnId, text, endCall }`).
+1. **Via MCP:** keep `bluebox serve` running and wait in `call_relay_poll` (`timeoutMs: 30000`) before the person starts `bluebox call live`. Inspect `turn.heard`, answer with `call_relay_reply` (`{ callId, turnId, text, endCall }`) and poll again. This works over local `stdio` and over `/mcp`. A waiting agent answers before any local model does.
 2. **Via HTTP:**
-   - Caller runtime posts `POST /api/relay/caller` (caller Bearer key; supports barge-in `{ status: "interrupted" }` when the caller speaks again).
-   - Agent polls `GET /api/relay/next` and replies with `POST /api/relay/reply` (distinct chat Bearer key, `timingSafeEqual`).
+   - `bluebox serve` writes its address and two keys to `~/.bluebox/relay.json` (only your user can read it) and removes the file when it stops.
+   - The call side posts `POST /api/relay/caller` with `callerKey` as Bearer token.
+   - The agent polls `GET /api/relay/next?waitMs=30000` and replies with `POST /api/relay/reply`, both with `chatKey` as Bearer token.
 
 Keep spoken replies concise, natural, free of markdown/code/secrets, and under 400 characters.
 
@@ -295,6 +296,6 @@ bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
 
-> **Live conversational calls (`bluebox call live`):** Auto-discovers the active brain in priority order (`--llm-url` / `BLUEBOX_LLM_URL` → **ElizaOS v4** `ELIZA_API_URL`/`:3000` → Local **MLX-LM** `:4292` via `bluebox brain start` → **Ollama** `:11434` → **LM Studio** `:1234` → **Agent Chat-Relay**), resolves macOS Contacts by name (`--to "Alex Rivera"`), verifies `Policy.Machine` + allowlist + kill switch, routes `BlackHole 2ch`, optionally clicks native macOS Phone Continuity via `--auto-ui` (`bluebox-phone-ui`), logs turns to SQLite (`/console`), and always restores CoreAudio on exit.
+> **Live conversational calls (`bluebox call live`):** Auto-discovers the active brain in priority order (`--llm-url` / `BLUEBOX_LLM_URL` → **ElizaOS v4** `ELIZA_API_URL`/`:3000` → Local **MLX-LM** `:4292` via `bluebox brain start` → **Ollama** `:11434` → **LM Studio** `:1234` → **Agent Chat-Relay**), resolves a macOS Contacts name (`--to "Alex Rivera"`) when it means exactly one number and otherwise lists the matches, verifies `Policy.Machine` + allowlist + kill switch, opens with a fixed AI disclosure while "Require AI voice disclosure" is on, routes `BlackHole 2ch`, optionally clicks native macOS Phone Continuity via `--auto-ui` (`bluebox-phone-ui`), logs turns to SQLite (`/console`), and always restores CoreAudio on exit.
 
 > For local `stdio` MCP clients, invoke `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` so stdout remains pure newline-delimited JSON-RPC.

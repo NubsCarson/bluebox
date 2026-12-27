@@ -20,6 +20,7 @@ import {
   type DiscoveredBrain,
 } from "./commands/brain.ts";
 import { ensureLiveCallRecord, evaluateLiveDialPolicy, recordCallTrouble } from "./context.ts";
+import { askConnectedAgent } from "./relay.ts";
 
 export interface TwimlOptions {
   readonly streamUrl: string;
@@ -710,17 +711,9 @@ function attachTelephonySocket(
       options.store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
     ).catch(() => undefined);
 
-    const activeAgents = await Effect.runPromise(options.relayHub.activeAgentCount(callId)).catch(() => 0);
-    if (activeAgents === 0 && cachedBrain === undefined) {
-      cachedBrain = (await discoverLiveBrain()).selected;
-    }
-    let replyText = "";
-    if (activeAgents > 0 || cachedBrain?.kind === "chat-relay") {
-      const relayRes = await Effect.runPromise(
-        options.relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
-      );
-      if (relayRes.status === "replied") replyText = relayRes.reply;
-    } else if (cachedBrain) {
+    cachedBrain ??= (await discoverLiveBrain()).selected;
+    let replyText = await askConnectedAgent({ relayHub: options.relayHub, brain: cachedBrain, callId, heard, objective });
+    if (replyText === undefined) {
       history.push({ role: "user", content: heard });
       if (history.length > MAX_HISTORY_TURNS) {
         history.splice(0, history.length - MAX_HISTORY_TURNS);

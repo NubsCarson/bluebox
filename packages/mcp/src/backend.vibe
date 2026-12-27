@@ -159,7 +159,7 @@ export service BlueboxMcpBackend {
   pollRelayTurn(input: {
     readonly callId?: string
     readonly timeoutMs: number
-  }): (PendingRelayTurn | undefined)!!
+  }): (PendingRelayTurn | undefined)!McpToolError
   replyRelayTurn(input: {
     readonly callId: string
     readonly turnId?: string

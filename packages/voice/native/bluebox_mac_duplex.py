@@ -112,8 +112,11 @@ def require_sounddevice() -> Any:
 
 def resolve_device(query: str, *, need_input: bool = False, need_output: bool = False) -> tuple[int, dict[str, Any]]:
     audio = require_sounddevice()
-    devices = list(audio.query_devices())
     target = query.strip()
+    if target.lower() == "default":
+        info = audio.query_devices(kind="input" if need_input else "output")
+        return int(info["index"]), info
+    devices = list(audio.query_devices())
 
     def matches_direction(dev: dict[str, Any]) -> bool:
         if need_input and int(dev.get("max_input_channels", 0)) <= 0:

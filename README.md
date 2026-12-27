@@ -254,7 +254,9 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
   pnpm bluebox call live --mode Carrier --to +14155550101 --confirm
 ```
 
-- **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk — zero tunnels required).
+- **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (made for Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP and Asterisk, no tunnel needed). It is tested against a local SIP peer and has not been tried with a real carrier yet.
+- **Your agent on the line:** keep `bluebox serve` running and let your agent wait in `call_relay_poll`. It then hears the caller and its replies are spoken, over `stdio` MCP as well as `/mcp`. Without a waiting agent a local model answers, and without either the call is not placed.
+- **AI disclosure:** while "Require AI voice disclosure" is on, Bluebox speaks a fixed line itself before anything else on every real call, whoever answers.
 - **Bidirectional Media Streams:** `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
 
 ### Mac Phone Continuity, CoreAudio Duplex & `BlueboxHelper.app`

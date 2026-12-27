@@ -32,6 +32,7 @@ export {
 export { createContactsCommand } from "./commands/contacts.ts";
 export { commands } from "./commands/index.ts";
 export { tryServeStatic } from "./commands/serve.ts";
+export { connectToRelay } from "./relay.ts";
 export {
   buildSdpOffer,
   buildSipRequest,

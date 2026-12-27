@@ -4,7 +4,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
 import { AI_DISCLOSURE_LINE, DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
-import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
+import type { BlueboxStoreHandle } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
 import {
@@ -14,6 +14,7 @@ import {
   type DiscoveredBrain,
 } from "./commands/brain.ts";
 import { ensureLiveCallRecord, evaluateLiveDialPolicy, recordCallTrouble } from "./context.ts";
+import { askConnectedAgent, type CallerRelay } from "./relay.ts";
 import {
   FAILED_TURNS_BEFORE_HANGUP,
   concatInt16,
@@ -56,7 +57,7 @@ export interface SipDigestInput {
 export interface SipCallOptions {
   readonly store: BlueboxStoreHandle;
   readonly voiceClient: VoiceClient;
-  readonly relayHub?: ChatRelayHub;
+  readonly relayHub?: CallerRelay;
   readonly sipHost: string;
   readonly sipPort?: number;
   readonly sipUser: string;
@@ -379,7 +380,7 @@ function safeCloseUdp(socket: dgram.Socket): void {
 
 async function resolveCarrierReply(params: {
   readonly store: BlueboxStoreHandle;
-  readonly relayHub?: ChatRelayHub;
+  readonly relayHub: CallerRelay | undefined;
   readonly callId: string;
   readonly heard: string;
   readonly objective: string;
@@ -387,25 +388,9 @@ async function resolveCarrierReply(params: {
   readonly brain: DiscoveredBrain;
 }): Promise<{ readonly spoken: string; readonly endCall: boolean }> {
   const { store, relayHub, callId, heard, objective, history, brain } = params;
-  if (relayHub) {
-    const waiters = await Effect.runPromise(relayHub.activeAgentCount(callId)).catch(() => 0);
-    if (waiters > 0) {
-      const relayRes = await Effect.runPromise(
-        relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
-      );
-      if (relayRes.status === "replied") {
-        return { spoken: relayRes.reply, endCall: false };
-      }
-    }
-  }
-  if (brain.kind === "chat-relay" && relayHub) {
-    const relayRes = await Effect.runPromise(
-      relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
-    );
-    return relayRes.status === "replied" ? { spoken: relayRes.reply, endCall: false } : { spoken: "", endCall: false };
-  }
-  if (brain.kind === "chat-relay") {
-    return { spoken: "", endCall: false };
+  const agentReply = await askConnectedAgent({ relayHub, brain, callId, heard, objective });
+  if (agentReply !== undefined) {
+    return { spoken: agentReply, endCall: false };
   }
   history.push({ role: "user", content: heard });
   if (history.length > MAX_SIP_HISTORY_TURNS) {
@@ -748,7 +733,7 @@ function attachSipRtpPipeline(params: {
     }
     const { spoken, endCall } = await resolveCarrierReply({
       store: params.options.store,
-      ...(params.options.relayHub ? { relayHub: params.options.relayHub } : {}),
+      relayHub: params.options.relayHub,
       callId: params.sipCallId,
       heard,
       objective: params.objective,

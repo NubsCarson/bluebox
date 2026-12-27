@@ -164,7 +164,7 @@ effect function dialViaStoreTransport(
 
 effect function hangupViaStoreTransport(
   store: BlueboxStoreHandle,
-  relayHub: ChatRelayHub,
+  relayHub: StoreBlueboxBackendOptions["relayHub"],
   transports: Readonly<Record<Call.CallMode, CallTransport>>,
   input: { readonly callId: string; readonly hangupConfirmed: boolean },
 ): { readonly confirmed: boolean }!McpToolError {
@@ -200,7 +200,8 @@ effect function hangupViaStoreTransport(
 export interface StoreBlueboxBackendOptions {
   readonly store: BlueboxStoreHandle
   readonly voiceClient: VoiceClient
-  readonly relayHub: ChatRelayHub
+  readonly relayHub: Pick<ChatRelayHub, "pollPendingTurn" | "submitAgentReply" | "cancelCallTurns"> &
+    Partial<Pick<ChatRelayHub, "enqueuePendingTurn">>
   readonly brain?: CallBrain
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>
   readonly oauthPersistPath?: string
@@ -397,7 +398,9 @@ export effect function makeStoreBlueboxBackend(
       return try hangupViaStoreTransport(store, relayHub, transports, input)
     },
     effect enqueueRelayCallerTurn(callId, heard) {
-      const pending = relayHub.enqueuePendingTurn({ callId, heard }) catch () => undefined
+      const pending = relayHub.enqueuePendingTurn
+        ? (relayHub.enqueuePendingTurn({ callId, heard }) catch () => undefined)
+        : undefined
       if (pending) {
         return {
           turnId: pending.turnId,
@@ -414,10 +417,12 @@ export effect function makeStoreBlueboxBackend(
       }
     },
     effect pollRelayTurn(input) {
-      const pending = try relayHub.pollPendingTurn({
+      const pending = relayHub.pollPendingTurn({
         ...(input.callId ? { callId: input.callId } : {}),
         waitMs: input.timeoutMs,
-      })
+      }) catch effect (err) => {
+        throw new McpToolError({ code: "BACKEND_ERROR", message: err.detail })
+      }
       if (!pending) return undefined
       const out: PendingRelayTurn = {
         turnId: pending.turnId,
@@ -432,7 +437,12 @@ export effect function makeStoreBlueboxBackend(
         ...(input.turnId ? { turnId: input.turnId } : {}),
         callId: input.callId,
         reply: input.text,
-      }) catch () => undefined
+      }) catch effect (err) => {
+        if (err.code === "unreachable") {
+          throw new McpToolError({ code: "BACKEND_ERROR", message: err.detail })
+        }
+        return undefined
+      }
       if (!ack) {
         return { delivered: false }
       }

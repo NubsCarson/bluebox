@@ -295,6 +295,7 @@ export const serveCommand = defineCommand({
       { Effect, Fiber },
       { createHostedBillingHttpHandler },
       { createLiveConsoleApiHandler, loadConsoleKey },
+      { publishRelay },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
@@ -305,6 +306,7 @@ export const serveCommand = defineCommand({
       import("effect"),
       import("../billing.ts"),
       import("../console-api.ts"),
+      import("../relay.ts"),
       import("../telephony-streams.ts"),
       import("../context.ts"),
     ]);
@@ -350,11 +352,13 @@ export const serveCommand = defineCommand({
       let warmupFiber: ReturnType<typeof Effect.runFork<void, never>> | undefined;
       let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
       let telephonyClose: (() => Promise<void>) | undefined;
+      let withdrawRelay: (() => void) | undefined;
       let shutdownCompleted = false;
 
       const shutdown = async () => {
         if (shutdownCompleted) return;
         shutdownCompleted = true;
+        withdrawRelay?.();
         if (warmupFiber) {
           await Effect.runPromise(Fiber.interrupt(warmupFiber).pipe(Effect.catch(() => Effect.void)));
         }
@@ -445,11 +449,7 @@ export const serveCommand = defineCommand({
                 if (telephonyResp !== undefined) {
                   return telephonyResp;
                 }
-                if (
-                  request.pathname === "/api/relay/caller" ||
-                  request.pathname === "/api/relay/next" ||
-                  request.pathname === "/api/relay/reply"
-                ) {
+                if (request.pathname.startsWith("/api/relay/")) {
                   const body = request.rawBody.trim().length > 0 ? tryParseJsonRecord(request.rawBody) : undefined;
                   const relayResp = await Effect.runPromise(
                     relayHub.handleHttpRequest({
@@ -476,6 +476,7 @@ export const serveCommand = defineCommand({
           ),
         );
         boundUrl = running.url;
+        withdrawRelay = publishRelay(dataDir, running.url, relayHub);
 
         if (flags.smoke) {
           if (supervisor) {

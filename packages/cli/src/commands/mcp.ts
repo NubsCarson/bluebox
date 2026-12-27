@@ -36,8 +36,8 @@ export const mcpCommand = defineCommand({
       return { ok: false, exitCode: 2, message: voicePortCheck.message };
     }
 
-    const [{ createChatRelayHub }, { Effect }, { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore }] =
-      await Promise.all([import("@bluebox/phone"), import("effect"), import("../context.ts")]);
+    const [{ Effect }, { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore }, { connectToRelay }] =
+      await Promise.all([import("effect"), import("../context.ts"), import("../relay.ts")]);
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const voicePort = voicePortCheck.value;
@@ -48,8 +48,7 @@ export const mcpCommand = defineCommand({
         voicePort,
         testMode: flags["test-voice"],
       });
-      const relayHub = await Effect.runPromise(createChatRelayHub());
-      const layer = makeBlueboxRuntimeMcpLayer({ store, voiceClient, relayHub });
+      const layer = makeBlueboxRuntimeMcpLayer({ store, voiceClient, relayHub: connectToRelay(dataDir) });
       const stdio = await Effect.runPromise(
         Effect.provide(
           startStdioMcpServer({

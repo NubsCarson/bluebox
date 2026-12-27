@@ -508,10 +508,8 @@ export function toErrorMessage(cause: unknown): string {
   const facts = Object.entries(fields).filter(
     ([key, value]) => key !== "_tag" && key !== "name" && ["string", "number", "boolean"].includes(typeof value),
   )
-  return [
-    typeof name === "string" ? name : String(cause),
-    ...facts.map(([key, value]) => `${key}=${String(value)}`),
-  ].join(" ")
+  const known = facts.map(([key, value]) => `${key}=${String(value)}`)
+  return (typeof name === "string" ? [name, ...known] : known).join(" ") || String(cause)
 }
 
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"])

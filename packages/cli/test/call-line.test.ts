@@ -1,10 +1,12 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+import { execFile, spawn } from "node:child_process";
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE } from "@bluebox/core";
 import { createChatRelayHub, type BlueboxStoreHandle } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
@@ -12,6 +14,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import {
   buildSdpOffer,
+  commands,
+  connectToRelay,
   createCliVoiceClient,
   createTelephonyStreamHandler,
   decodeRtpPacket,
@@ -19,9 +23,13 @@ import {
   encodePcm16ToUlaw,
   encodeRtpPacket,
   parseSipMessage,
+  runCli,
   withBlueboxStore,
   type SipParsedMessage,
 } from "../src/index.ts";
+import { withServe, withTmpDir } from "./harness.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
 const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)));
 
@@ -30,16 +38,26 @@ async function until(ready: () => boolean): Promise<void> {
 }
 
 async function withStore<T>(run: (store: BlueboxStoreHandle) => Promise<T>): Promise<T> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-call-line-"));
-  try {
-    return await withBlueboxStore(dir, async (store) => {
-      await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" }));
-      await Effect.runPromise(store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101" }));
+  return withTmpDir((dir) =>
+    withBlueboxStore(dir, async (store) => {
+      await allowCalls(store);
       return run(store);
-    });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+    }),
+  );
+}
+
+async function allowCalls(store: BlueboxStoreHandle): Promise<void> {
+  await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" }));
+  await Effect.runPromise(store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101" }));
+}
+
+async function bluebox(args: readonly string[]): Promise<{ readonly code: number; readonly out: string }> {
+  let out = "";
+  const write = (text: string) => {
+    out += text;
+  };
+  const code = await runCli({ argv: args, commands, rootDir: REPO_ROOT, cwd: REPO_ROOT, io: { writeOut: write, writeErr: write } });
+  return { code, out };
 }
 
 function speech(ms: number): Uint8Array {
@@ -77,6 +95,7 @@ async function withPhoneCompany<T>(
     readonly requests: SipParsedMessage[];
     readonly packets: { readonly seq: number; readonly loud: boolean }[];
     readonly respond: (invite: SipParsedMessage, status: string, extra?: readonly string[]) => void;
+    readonly hangUp: (invite: SipParsedMessage) => void;
     readonly talk: (ms: number) => void;
   }) => Promise<T>,
 ): Promise<T> {
@@ -118,6 +137,18 @@ async function withPhoneCompany<T>(
           `Content-Length: ${String(body.length)}`,
         ];
         sip.send(`${head.join("\r\n")}\r\n\r\n${body}`, blueboxSip, "127.0.0.1");
+      },
+      hangUp: (invite) => {
+        const head = [
+          "BYE sip:bluebox@127.0.0.1 SIP/2.0",
+          "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-far",
+          `From: ${invite.headers.to ?? ""};tag=far-end`,
+          `To: ${invite.headers.from ?? ""}`,
+          `Call-ID: ${invite.headers["call-id"] ?? ""}`,
+          "CSeq: 1 BYE",
+          "Content-Length: 0",
+        ];
+        sip.send(`${head.join("\r\n")}\r\n\r\n`, blueboxSip, "127.0.0.1");
       },
       talk: (ms) => {
         const audio = speech(ms);
@@ -302,4 +333,180 @@ describe('a real phone line follows the SIP rules and never goes silent without 
       }),
     );
   }, 30_000);
+});
+
+describe('a connected agent answers real calls (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  test('an agent on the stdio MCP server hears the caller of "bluebox call live" and its reply is spoken (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+    await withServe(["--test-voice"], ({ dir }) =>
+      withPhoneCompany(async ({ port, requests, respond, hangUp, talk }) => {
+        const relayFile = path.join(dir, "relay.json");
+        expect(fs.statSync(relayFile).mode & 0o777).toBe(0o600);
+        await withBlueboxStore(dir, allowCalls);
+        const call = () =>
+          bluebox(["call", "live", "--mode", "Carrier", "--to", "+14155550101", "--sip-host", "127.0.0.1", "--sip-port", String(port), "--sip-user", "t", "--confirm", "--data-dir", dir]);
+
+        const agent = spawn(process.execPath, [path.join(REPO_ROOT, "packages/cli/src/main.ts"), "mcp", "--stdio", "--data-dir", dir], {
+          stdio: ["pipe", "pipe", "inherit"],
+        });
+        try {
+          const answers: Record<number, Record<string, unknown>> = {};
+          createInterface({ input: agent.stdout }).on("line", (line) => {
+            const msg = JSON.parse(line) as { readonly id: number; readonly result?: { readonly content?: readonly { readonly text: string }[] } };
+            answers[msg.id] = JSON.parse(msg.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+          });
+          const send = (message: Record<string, unknown>) => agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+          const tool = async (id: number, name: string, args: Record<string, unknown>) => {
+            send({ id, method: "tools/call", params: { name, arguments: args } });
+            await until(() => answers[id] !== undefined);
+            return answers[id] ?? {};
+          };
+          send({ id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agent", version: "1" } } });
+          await until(() => answers[1] !== undefined);
+          send({ method: "notifications/initialized" });
+
+          const { chatKey, callerKey, url } = JSON.parse(fs.readFileSync(relayFile, "utf8")) as Record<string, string>;
+          const waitingAgents = async () =>
+            ((await (await fetch(`${String(url)}/api/relay/agents`, { headers: { authorization: `Bearer ${String(callerKey)}` } })).json()) as { readonly count: number }).count;
+          expect((await fetch(`${String(url)}/api/relay/agents`, { headers: { authorization: `Bearer ${String(chatKey)}` } })).status).toBe(401);
+          const heard = tool(2, "call_relay_poll", { timeoutMs: 7000 });
+          await vi.waitFor(async () => expect(await waitingAgents()).toBe(1), { timeout: 5000 });
+
+          const finished = call();
+          await until(() => requests.length === 1);
+          respond(requests[0] as SipParsedMessage, "200 OK");
+          await pause(100);
+          talk(400);
+          const { turn } = (await heard) as { readonly turn?: { readonly callId: string; readonly turnId: string; readonly heard: string } };
+          expect(turn?.heard.length).toBeGreaterThan(0);
+          expect(await tool(3, "call_relay_reply", { callId: turn?.callId, turnId: turn?.turnId, text: "We open at nine." })).toMatchObject({ delivered: true });
+          await withBlueboxStore(dir, async (store) => {
+            await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 8000 });
+            expect((await turnsOfLatestCall(store)).turns[0]).toEqual(DISCLOSED);
+          });
+          hangUp(requests[0] as SipParsedMessage);
+          expect((await finished).code).toBe(0);
+        } finally {
+          agent.stdin.end();
+          await new Promise<void>((resolve) => agent.once("exit", () => resolve()));
+        }
+      }),
+    );
+  }, 60_000);
+
+  test('without a model or a waiting agent nobody is called, and the agent is told when Bluebox is off (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    try {
+      await withStore(async (store) => {
+        const refused = await bluebox(["call", "live", "--mode", "Carrier", "--to", "+14155550101", "--sip-host", "127.0.0.1", "--sip-user", "t", "--confirm", "--data-dir", store.dataDir]);
+        expect(refused).toMatchObject({ code: 1, out: expect.stringContaining("Nobody could answer on this call.") as string });
+        expect(await Effect.runPromise(store.listCalls(5))).toEqual([]);
+        const poll = await Effect.runPromise(connectToRelay(store.dataDir).pollPendingTurn().pipe(Effect.flip));
+        expect(poll.detail).toContain('Start it with "bluebox serve"');
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+function putScript(dir: string, name: string, body: string): void {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name), `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+}
+
+describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  const contacts = (dir: string, people: readonly { readonly name: string; readonly organization?: string; readonly phones: readonly string[] }[]) => {
+    const answer = { contacts: people.map((person) => ({ ...person, phones: person.phones.map((raw) => ({ label: "mobile", raw })) })) };
+    putScript(path.join(dir, "tools"), "osascript", `console.log(${JSON.stringify(JSON.stringify(answer))})`);
+    vi.stubEnv("PATH", `${path.join(dir, "tools")}:${process.env.PATH ?? ""}`);
+  };
+
+  test('a name goes on only when it means one number, otherwise the matches are listed and nobody is called (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await withModel(() => 200, (llmUrl) =>
+      withStore(async (store) => {
+        const live = () => bluebox(["call", "live", "--to", "Alex", "--confirm", "--dry-run", "--llm-url", llmUrl, "--data-dir", store.dataDir]);
+        contacts(store.dataDir, [
+          { name: "Alex Rivera", phones: ["415-555-0101"] },
+          { name: "Sam Lee", organization: "Alex Plumbing", phones: ["415-555-0102"] },
+        ]);
+        const two = await live();
+        expect(two.code).toBe(2);
+        expect(two.out).toContain("+14155550101  Alex Rivera");
+        expect(two.out).toContain("+14155550102  Sam Lee (Alex Plumbing)");
+        contacts(store.dataDir, [{ name: "Alex Rivera", phones: ["415-555-0101", "415-555-0103"] }]);
+        expect(await live()).toMatchObject({ code: 2, out: expect.stringContaining("+14155550103") as string });
+        contacts(store.dataDir, [
+          { name: "Alex Rivera", phones: ["415-555-0101", "+1 (415) 555-0101"] },
+          { name: "Alexandra", phones: [] },
+        ]);
+        expect(await live()).toMatchObject({ code: 0, out: expect.stringContaining("Alex Rivera (+14155550101)") as string });
+      }),
+    );
+  }, 30_000);
+
+  test('a Mac call says it is an AI before anything else and gives the real microphone back (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withModel(() => 200, (llmUrl) =>
+      withStore(async (store) => {
+        const dir = store.dataDir;
+        const log = path.join(dir, "events.txt");
+        const note = `require("fs").appendFileSync(${JSON.stringify(log)}, `;
+        putScript(path.join(dir, "tools"), "open", `${note}"open " + process.argv[2] + "\\n")`);
+        putScript(
+          path.join(dir, "bin"),
+          "bluebox-audio-route",
+          `if (process.argv[2] === "--json") console.log(JSON.stringify({ input: "Room Mic", output: "Room Speakers" }));
+           else ${note}"mic " + process.argv[2] + "\\n")`,
+        );
+        putScript(
+          path.join(dir, "tools"),
+          "fake-python",
+          `const say = (event) => console.log(JSON.stringify(event));
+           let spoken = 0;
+           say({ type: "ready" });
+           say({ type: "heard", text: "Hello, who is this?", audioMs: 900 });
+           require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+             const cmd = JSON.parse(line);
+             if (cmd.type !== "speak") return;
+             ${note}"say " + cmd.text + "\\n");
+             say({ type: "spoke", text: cmd.text });
+             spoken += 1;
+             if (spoken === 2) process.exit(0);
+           });`,
+        );
+        vi.stubEnv("PATH", `${path.join(dir, "tools")}:${process.env.PATH ?? ""}`);
+        vi.stubEnv("BLUEBOX_VOICE_PYTHON", path.join(dir, "tools", "fake-python"));
+        const call = await bluebox(["call", "live", "--mode", "MacContinuity", "--to", "+14155550101", "--confirm", "--llm-url", llmUrl, "--data-dir", dir]);
+        expect(call.code).toBe(0);
+        const events = fs.readFileSync(log, "utf8").trim().split("\n");
+        expect(events.filter((line) => line.startsWith("say "))).toEqual([`say ${AI_DISCLOSURE_LINE}`, "say Reply 1."]);
+        expect(events.filter((line) => line.startsWith("mic "))).toEqual(["mic BlackHole 2ch", "mic Room Mic"]);
+        expect((await turnsOfLatestCall(store)).turns.map((turn) => turn.text)).toEqual(
+          expect.arrayContaining(["Hello, who is this?", AI_DISCLOSURE_LINE, "Reply 1."]) as string[],
+        );
+      }),
+    );
+  }, 30_000);
+
+  test('hands-free voice uses the microphone and speakers the Mac uses now, whatever they are called (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const talk = await bluebox(["talk", "--cmd", "true", "--dry-run", "--json"]);
+      expect(JSON.parse(talk.out)).toMatchObject({ data: { inputDevice: "default", outputDevice: "default" } });
+      fs.writeFileSync(path.join(dir, "numpy.py"), "");
+      fs.writeFileSync(
+        path.join(dir, "sounddevice.py"),
+        `MIC = {"name": "Mac mini Line In", "index": 4, "max_input_channels": 1}
+SPEAKERS = {"name": "HDMI", "index": 7, "max_output_channels": 2}
+def query_devices(kind=None):
+    return MIC if kind == "input" else SPEAKERS if kind == "output" else [MIC, SPEAKERS]
+`,
+      );
+      const { stdout } = await promisify(execFile)(
+        "python3",
+        ["-c", "import bluebox_mac_duplex as d; print(d.resolve_device('default', need_input=True)[0], d.resolve_device('default', need_output=True)[0], d.resolve_device('hdmi', need_output=True)[0])"],
+        { env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: `${dir}:${path.join(REPO_ROOT, "packages/voice/native")}` } },
+      );
+      expect(stdout.trim()).toBe("4 7 1");
+    });
+  });
 });

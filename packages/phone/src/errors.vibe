@@ -29,7 +29,7 @@ export error CallBrainError {
 }
 
 export error ChatRelayError {
-  code: "unauthorized" | "not_found" | "bad_request" | "interrupted"
+  code: "unauthorized" | "not_found" | "bad_request" | "interrupted" | "unreachable"
   detail: string
 }
 
