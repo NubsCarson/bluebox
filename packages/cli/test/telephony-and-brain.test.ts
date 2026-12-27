@@ -346,6 +346,32 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
     }
   });
 
+  test('the local model that was started answers, and never one for voices or search (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const originalFetch = globalThis.fetch;
+    const serve = (port: string, ...ids: readonly string[]) => {
+      globalThis.fetch = (url) =>
+        (url as string).includes(`:${port}/`)
+          ? Promise.resolve(new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), { status: 200 }))
+          : Promise.reject(new Error("ECONNREFUSED"));
+    };
+    const voices = ["mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16", "mlx-community/whisper-large-v3-turbo", "BAAI/bge-m3"] as const;
+    try {
+      serve("4292", ...voices, "mlx-community/Llama-3.2-3B-Instruct-4bit");
+      expect((await discoverLiveBrain()).selected).toMatchObject({ kind: "mlx-lm", model: "default_model" });
+      expect((await discoverLiveBrain({ explicitModel: "mlx-community/Qwen3-8B-4bit" })).selected.model).toBe("mlx-community/Qwen3-8B-4bit");
+
+      serve("11434", "nomic-embed-text", "llama3.2:3b");
+      expect((await discoverLiveBrain()).selected).toMatchObject({ kind: "ollama", model: "llama3.2:3b" });
+      serve("11434", "nomic-embed-text");
+      expect((await discoverLiveBrain()).selected.kind).toBe("chat-relay");
+
+      serve("9999", ...voices, "custom-llama-3b");
+      expect((await discoverLiveBrain({ explicitUrl: "http://127.0.0.1:9999" })).selected.model).toBe("custom-llama-3b");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test('bluebox call live --dry-run enforces LocalSafe, allows Supervised allowlisted call, and records policy audit trail (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-live-dryrun-"));
     try {
