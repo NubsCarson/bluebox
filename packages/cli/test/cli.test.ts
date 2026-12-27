@@ -1063,6 +1063,11 @@ function requestAs(
   });
 }
 
+async function streamingStatus(url: string, headers: Record<string, string>): Promise<number> {
+  const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  return (await requestAs(`${url}/tts/websocket`, { headers: { ...upgrade, ...headers } })).status;
+}
+
 async function pairAgent(dir: string): Promise<string> {
   const started = await invokeCli(["pair", "start", "--client", "phone-agent", "--data-dir", dir, "--json"]);
   const { sessionId } = (started.json?.data as { readonly session: { readonly sessionId: string } }).session;
@@ -1097,6 +1102,8 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
       expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: tunnel })).status).toBe(401);
       expect((await post("/tts/bytes", {}, speech)).status).toBe(200);
       expect((await post("/tts/bytes", { origin: "http://localhost:3000" }, speech)).status).toBe(200);
+      expect(await streamingStatus(url, tunnel)).toBe(401);
+      expect(await streamingStatus(url, {})).toBe(501);
 
       const authorization = await pairAgent(dir);
       expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
@@ -1105,13 +1112,10 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
     vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
     await withServe(["--voice-port", "9", "--issuer", "https://bluebox.example.test"], async ({ url, dir }) => {
       const tunnel = { host: "bluebox.example.test" };
-      const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-      const socketStatus = async (headers: Record<string, string>) =>
-        (await requestAs(`${url}/tts/websocket`, { headers: { ...upgrade, ...headers } })).status;
-      expect(await socketStatus({ origin: "https://evil.example" })).toBe(403);
-      expect(await socketStatus(tunnel)).toBe(401);
-      expect(await socketStatus({})).toBe(101);
-      expect(await socketStatus({ ...tunnel, authorization: await pairAgent(dir) })).toBe(101);
+      expect(await streamingStatus(url, { origin: "https://evil.example" })).toBe(403);
+      expect(await streamingStatus(url, tunnel)).toBe(401);
+      expect(await streamingStatus(url, {})).toBe(101);
+      expect(await streamingStatus(url, { ...tunnel, authorization: await pairAgent(dir) })).toBe(101);
     });
   }, 60_000);
 
