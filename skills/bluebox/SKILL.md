@@ -1,30 +1,30 @@
 ---
 name: bluebox
-description: 100% agent-agnostic skill to connect to and operate a local-first Bluebox Voice OS and Agent Phone platform via MCP, Cartesia/OpenAI-compatible HTTP/WS API, ElizaOS v4, or CLI while strictly respecting the Human Airgap.
+description: Skill for any agent to connect to and operate a local-first Bluebox Voice OS and Agent Phone platform via MCP, Cartesia/OpenAI-compatible HTTP/WS API, ElizaOS v4, or CLI while strictly respecting the Human Airgap.
 ---
 
 # Bluebox Agent Skill
 
-Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
+Bluebox is an **MIT-licensed**, local-first **Voice OS** and **Agent Phone** built on Node 26, Vibestack, VibeLang (Effect 4), SQLite WAL, and formally verified safety specs (**186/186 Dafny 4.11 obligations proved**).
 
 **Works Everywhere — Never Locked to Any Single Agent:** Bluebox is designed to work natively with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client. Nothing in Bluebox depends on Codex or any proprietary agent runtime.
 
 ### Clean 3-Layer Architecture (All Guarded by the Same Safety Airgap)
 1. **Phone Transport (`Rehearsal` | `Carrier` | `MacContinuity`):**
-   - `Rehearsal` — Free local dry-run, zero real dialing.
-   - `Carrier` — Zero-click PSTN calling via **Direct pure-Node SIP/RTP** (zero tunnels/webhooks — works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS) **or** **Twilio / Telnyx Media Streams WebSocket** (`/api/telephony/{twiml,texml,stream}`).
+   - `Rehearsal` — Free local dry-run; nobody is dialed.
+   - `Carrier` — Calls through a phone carrier via **Direct pure-Node SIP/RTP** (no tunnel or webhook — works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS) **or** **Twilio / Telnyx Media Streams WebSocket** (`/api/telephony/{twiml,texml,stream}`).
    - `MacContinuity` — Free outbound calling through your own iPhone (`BlackHole 2ch` + CoreAudio tap + `BlueboxHelper.app` Accessibility auto-press for macOS NotificationCenter `Click to Call` banners, or 1-click manual).
 2. **Voice Engine (Local, $0):**
    - Local default: `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` (local zero-shot cloning), `Phonon-2 MLX`, `Parakeet-v3`, `Faster-Whisper`.
 3. **Call Brain (Connected Agent MCP First):**
-   - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live with zero extra local LLM needed.
+   - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live, without a local LLM.
    - Standalone fallback (CLI or 24/7 inbound SIP/Streams): `--llm-url` (Grok / OpenAI / OpenRouter) → **ElizaOS v4** (`:3000`, first-class optional, never forced) → **Local MLX (`:4292`) / Ollama (`:11434`) / LM Studio (`:1234`)**.
 
 You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and open the local Control Panel for the user (`pnpm bluebox console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
 
 ---
 
-## 0. Zero-Touch Agent Onboarding
+## 0. Agent Onboarding
 
 When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md and follow it.`), walk them through setup cleanly step-by-step in plain English:
 
@@ -42,10 +42,10 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - Run `pnpm --silent bluebox setup --json` and `pnpm --silent bluebox doctor --json` to show the user what is already green vs. optional.
 3. **Ask 2 quick plain-English setup questions:**
    - **Phone Mode:**
-     1. *Local Voice OS only* ($0 TTS/STT/cloning/Cartesia drop-in — zero Mac permissions needed)
-     2. *Zero-Click Carrier SIP / Streams* (Telnyx, Twilio SIP, VoIP.ms, SignalWire — zero popups, zero Mac permissions, works anywhere, ~$0.005–$0.01/min)
+     1. *Local Voice OS only* ($0 TTS/STT/cloning/Cartesia drop-in — no Mac permissions needed)
+     2. *Zero-Click Carrier SIP / Streams* (Telnyx, Twilio SIP, VoIP.ms, SignalWire — no popups, no Mac permissions, works anywhere, ~$0.005–$0.01/min)
      3. *Free Mac iPhone Continuity* (uses your own iPhone via `BlackHole 2ch` + optional `BlueboxHelper.app` Accessibility auto-click)
-   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
+   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, no live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
 4. **Guide optional Mac permissions in 1 click (ONLY if the user picked Mac Continuity):**
    - If `BlackHole 2ch` is missing: help install via `brew install blackhole-2ch`.
    - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in the Control Panel → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
@@ -193,7 +193,7 @@ When a user asks to call someone by name (for example, *"Call Harbor Dental"* or
 When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS displays a native `NotificationCenter` confirmation banner (`Click to Call`) before dialing and an OS `End` button to conclude the call.
 
 1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
-2. **Preferred Open-Source Handoff Ladder (strictly public APIs, zero cursor hijack):**
+2. **Preferred Open-Source Handoff Ladder (public APIs only, never takes over the cursor):**
    1. **Built-in MIT `BlueboxHelper.app` (`bluebox-phone-ui`, `AXPress`)** — Compiled automatically at `~/.bluebox/BlueboxHelper.app` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.notificationcenterui`, `com.apple.mobilephone`, and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor` / `setup`). Run `bluebox setup --open accessibility` (or click **Enable…** → **1. Open Accessibility** in `/console` → **Setup**) once to toggle `BlueboxHelper` ON in *System Settings → Privacy & Security → Accessibility*. Activated via `--auto-ui`.
    2. **Agent's built-in Computer Use** — If the host agent runtime already provides desktop UI control.
    3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
@@ -202,7 +202,7 @@ When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS dis
 3. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
 
 ### Step C: Zero-Click `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
-For completely headless, zero-click PSTN calling with zero macOS permissions and zero iPhone Continuity:
+For calls through a phone carrier, without macOS permissions or an iPhone:
 
 - **Direct SIP/RTP from this computer (no tunnel; tested against a local SIP peer, not yet with a carrier):**
   ```sh
@@ -213,7 +213,7 @@ For completely headless, zero-click PSTN calling with zero macOS permissions and
 - **Bidirectional Media Streams HTTP+WS (Twilio & Telnyx):**
   - `POST /api/telephony/twiml` (Twilio TwiML) and `POST /api/telephony/texml` (Telnyx TeXML)
   - `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), routes to any connected MCP agent first (falling back to `--llm-url` / `ElizaOS v4` / local `MLX-LM` / `Ollama`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
-- Zero cloud voice fees: carrier trunk costs ~$0.005–$0.01/min while STT, TTS, voice cloning, and local LLM run 100% on your machine.
+- The carrier trunk costs about $0.005–$0.01/min; speech, voice cloning and a local LLM run on your machine.
 
 ---
 

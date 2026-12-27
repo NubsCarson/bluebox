@@ -1,6 +1,6 @@
 # Bluebox Hosting, Domains & Env-Gated Billing
 
-Bluebox is **100% MIT-licensed** and ships **local-first by default** (`BLUEBOX_MODE=local`) with an optional, strictly environment-gated hosted billing & cost-safety layer (`BLUEBOX_MODE=hosted`) right inside the open-source codebase — with **zero secrets in git**, **zero mandatory cloud accounts**, and **zero Stripe keys required in local mode**.
+Bluebox is **MIT-licensed** and ships **local-first by default** (`BLUEBOX_MODE=local`) with an optional, strictly environment-gated hosted billing & cost-safety layer (`BLUEBOX_MODE=hosted`) right inside the open-source codebase. Local mode needs no cloud account and no Stripe keys.
 
 ---
 
@@ -8,11 +8,11 @@ Bluebox is **100% MIT-licensed** and ships **local-first by default** (`BLUEBOX_
 
 When `BLUEBOX_MODE` is unset or set to `local` (the default):
 
-- **Zero Stripe Keys & Zero Cloud Calls:** No Stripe keys are required, no outbound billing calls are made, `POST /api/billing/webhooks/stripe` returns `404` (`hosted_mode_disabled`), and hosted-only metered operations are refused fail-closed.
-- **Zero Telemetry & Zero Phone-Home:** No analytics beacons, no crash reporters, no license checks, and no outbound network requests unless you explicitly download open model weights (`setup-voice-env.sh`) or configure an optional BYO Carrier SIP trunk / cloud voice fallback.
+- **No Stripe Keys, No Cloud Calls:** No Stripe keys are required, no outbound billing calls are made, `POST /api/billing/webhooks/stripe` returns `404` (`hosted_mode_disabled`), and hosted-only metered operations are refused fail-closed.
+- **No Telemetry:** No analytics beacons, no crash reporters, no license checks, and no outbound network requests unless you explicitly download open model weights (`setup-voice-env.sh`) or configure an optional BYO Carrier SIP trunk, or point it at a language model on another computer.
 - **Warm Local Voice OS (`127.0.0.1:4290` / `4291`):** Runs `Paradee-8M`, `Kokoro-82M`, consented `Pocket-TTS` zero-shot cloning, `Phonon-2 MLX`, `Faster-Whisper`, and `FluidAudio Parakeet-v3` behind drop-in Cartesia and OpenAI Audio HTTP/WebSocket APIs.
-- **Consent-Gated Agent Phone (`Rehearsal` · `Carrier` · `MacContinuity`):** Zero-dial rehearsals under `LocalSafe`, direct pure-Node RFC 3261 SIP/RTP + Twilio/Telnyx Media Streams under `Carrier`, and zero-fee iPhone Continuity under `MacContinuity` with an atomic `0o600` CoreAudio route lease.
-- **Formally Proved Human Airgap (`186 / 186` Dafny 4.11 obligations):** Posture dial (`LocalSafe` / `Supervised` / `LiveAutonomous`), E.164 allowlist, instant Kill Switch, explicit cloning consent, SHA-256-only token storage, and zero secret declassification.
+- **Consent-Gated Agent Phone (`Rehearsal` · `Carrier` · `MacContinuity`):** Rehearsals that dial nobody under `LocalSafe`, direct pure-Node RFC 3261 SIP/RTP + Twilio/Telnyx Media Streams under `Carrier`, and iPhone Continuity under `MacContinuity` with an atomic `0o600` CoreAudio route lease.
+- **Formally Proved Human Airgap (`186 / 186` Dafny 4.11 obligations):** Posture dial (`LocalSafe` / `Supervised` / `LiveAutonomous`), E.164 allowlist, instant Kill Switch, explicit cloning consent, SHA-256-only token storage, and no way to read secrets back.
 - **Homou CRM & AutoGTM MCP Bridge:** Connects via local `stdio` MCP (`node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio`), OAuth 2.1 PKCE `S256` Streamable HTTP (`/mcp`), and the local Console API (`/api/console/*`) while keeping Bluebox as the single source of truth for policy and human confirmation.
 - **Static Web Console (`apps/console/dist/`):** Built as a self-contained static SPA with `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` emitted directly into `dist/`. Served automatically by `bluebox serve` on `http://127.0.0.1:4290/` and `/console` (opened with `bluebox console`), and directly hostable on any static CDN.
 
@@ -57,7 +57,7 @@ Implemented in `@bluebox/core` (`packages/core/src/billing.vibe`) and enforced a
 
 ## 3. Domain Strategy & Dry-Run Static Hosting Recipe (`apps/console/dist/`)
 
-- **Canonical domain:** `https://blueboxphone.com` (configurable via `BLUEBOX_PUBLIC_URL`)
+- **Canonical domain:** `https://blueboxphone.com` (`BLUEBOX_PUBLIC_URL`, only used in hosted mode; local mode takes `bluebox serve --issuer <url>`)
 - **Staging/preview fallback (`$0` Cloudflare Pages):** `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`)
 
 > **Dry-run reference only:** Commands below build and verify the static bundle locally. Do **not** execute deploy commands until you intentionally choose to publish.

@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+import fs from "node:fs";
+import path from "node:path";
+import { BLUEBOX_VERSION } from "@bluebox/core";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -112,8 +115,12 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
 
     const hwImg = container.querySelector('img[src="/bluebox-hardware.png"]');
     expect(hwImg).not.toBeNull();
-    expect(container.textContent).toContain("Paradee-8M · 51ms");
-    expect(container.textContent).toContain("Phonon-2 · 39ms");
+    expect(container.textContent).toContain("Paradee-8M · 84 ms");
+    expect(container.textContent).toContain("Phonon-2 · 47 ms");
+    const benchmarks = fs.readFileSync(path.join(import.meta.dirname, "../../../docs/BENCHMARKS.md"), "utf8");
+    expect(benchmarks).toContain("| `paradee-8m` | `af_heart` | 5.30s | **84.0 ms** |");
+    expect(benchmarks).toContain("| `phonon-2` | paradee-8m wav | 5.30s | **47.4 ms** |");
+    expect(container.textContent).toContain(`Bluebox ${BLUEBOX_VERSION}`);
     expect(container.textContent).toContain("Browser demo · install locally to run live");
 
     act(() => {
@@ -138,7 +145,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       liveAutoBtn.click();
     });
     expect(liveAutoBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("hardware kill switch is clear.");
+    expect(container.textContent).toContain("software kill switch is clear.");
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -161,7 +168,15 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledWith(
-      "pnpm bluebox init\npnpm bluebox serve --spawn-voice\nCARTESIA_BASE_URL=http://127.0.0.1:4290",
+      [
+        "git clone https://github.com/NubsCarson/bluebox",
+        "cd bluebox",
+        "pnpm install",
+        "pnpm build",
+        "bash packages/voice/native/setup-voice-env.sh",
+        "pnpm bluebox init",
+        "pnpm bluebox serve --spawn-voice",
+      ].join("\n"),
     );
 
     const quickstartRegion = container.querySelector('pre[role="region"]');

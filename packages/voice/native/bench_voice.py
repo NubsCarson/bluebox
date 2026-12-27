@@ -303,7 +303,7 @@ def format_markdown(report: dict[str, object]) -> str:
     lines = [
         f"### Voice Benchmark Evidence (`{report['timestampUtc']}`)",
         f"- **Hardware:** {report['hardware']}",
-        f"- **Endpoint:** `{report['url']}` (`{report['runs']}` warm runs per row after warmup)",
+        f"- **Endpoint:** `{report['url']}` (`{report['runs']}` warm runs per row after warmup, at most `3` for `parakeet-v3`)",
         "",
         "#### Text-to-Speech (TTS)",
         "| Model | Voice | Audio | Median | Min / Max | Client RTT | Speed |",

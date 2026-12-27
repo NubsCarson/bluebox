@@ -12,8 +12,8 @@ const VIEW_MODES: readonly { readonly id: HardwareViewMode; readonly label: stri
 ];
 
 const QUICK_SPECS: readonly string[] = [
-  "Paradee-8M · 51ms",
-  "Phonon-2 · 39ms",
+  "Paradee-8M · 84 ms",
+  "Phonon-2 · 47 ms",
   "Mac Continuity",
   "ElizaOS v4 · MCP",
 ];
@@ -333,6 +333,14 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
               </div>
             ))}
           </div>
+          <a
+            href="https://github.com/NubsCarson/bluebox/blob/main/docs/BENCHMARKS.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn("text-xs underline", focusRing)}
+          >
+            Measured on an Apple M5 Pro
+          </a>
         </div>
       </div>
     </SystemWindow>

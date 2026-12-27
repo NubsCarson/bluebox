@@ -111,9 +111,13 @@ function useLiveNodeDetected(enabled: boolean): boolean {
   );
 }
 
-const QUICKSTART_SNIPPET = `pnpm bluebox init
-pnpm bluebox serve --spawn-voice
-CARTESIA_BASE_URL=http://127.0.0.1:4290`;
+const QUICKSTART_SNIPPET = `git clone https://github.com/NubsCarson/bluebox
+cd bluebox
+pnpm install
+pnpm build
+bash packages/voice/native/setup-voice-env.sh
+pnpm bluebox init
+pnpm bluebox serve --spawn-voice`;
 
 function PublicLandingMain({
   nodeOrigin,
@@ -133,7 +137,7 @@ function PublicLandingMain({
       <SystemWindow title="Quickstart" ariaLabel="Quickstart commands" collapsible paneClassName="p-5 sm:p-6">
         <figure className="flex flex-col gap-3">
           <figcaption id="quickstart-caption" className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span>Run locally</span>
+            <span>Run locally (needs Node 26, pnpm 10 and uv)</span>
             <CopyButton text={QUICKSTART_SNIPPET} variant="subtle" ariaLabel="Copy quickstart commands" />
           </figcaption>
           <pre

@@ -107,7 +107,7 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>100% MIT</span>
+        <span>MIT</span>
         <span>·</span>
         <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">
           Vibestack
