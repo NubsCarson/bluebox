@@ -196,6 +196,7 @@ describe("Console browser", () => {
       void serverRuntime.dispose();
     });
 
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#key=key-from-terminal`);
     root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
 
     await vi.waitFor(
@@ -204,6 +205,7 @@ describe("Console browser", () => {
       },
       { timeout: 5_000 },
     );
+    expect(window.location.href).not.toContain("key-from-terminal");
 
     findButton(container, "Call Stage & Relay").click();
     await vi.waitFor(() => {
@@ -234,7 +236,7 @@ describe("Console browser", () => {
     findButton(container, "1. Open Accessibility").click();
     await vi.waitFor(() => {
       expect(openCalls).toHaveLength(1);
-      expect(openCalls[0]?.header).toBe("1");
+      expect(openCalls[0]?.header).toBe("key-from-terminal");
       expect(openCalls[0]?.body).toContain('"accessibility"');
     });
 
