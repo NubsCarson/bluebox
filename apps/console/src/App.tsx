@@ -34,7 +34,12 @@ function isConsoleRoute(pathname: string): boolean {
 function isStaticPublicHost(): boolean {
   if (typeof window === "undefined") return false;
   const host = window.location?.hostname?.toLowerCase() ?? "";
-  return host.endsWith(".github.io");
+  return (
+    host === "blueboxos.dev" ||
+    host.endsWith(".blueboxos.dev") ||
+    host.endsWith(".pages.dev") ||
+    host.endsWith(".github.io")
+  );
 }
 
 function buildProbeSignal(controller: AbortController): AbortSignal {

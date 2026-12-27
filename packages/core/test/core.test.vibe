@@ -1,6 +1,11 @@
 // spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  BLUEBOX_CANONICAL_PUBLIC_URL,
+  BLUEBOX_LOCAL_DEFAULT_URL,
+  BLUEBOX_PLANS,
+  BLUEBOX_STAGING_PUBLIC_URL,
+  BLUEBOX_TOPUP_PACKS,
   BLUEBOX_VERSION,
   CARTESIA_API_KEY_SECRET_ID,
   Call,
@@ -14,9 +19,18 @@ import {
   base64Decode,
   base64Encode,
   base64UrlEncode,
+  computeNetInflowPoolMetrics,
   containsSecretText,
+  evaluateHostedSpendAdmission,
   formatPhoneDisplay,
+  formatUsdCents,
+  getBlueboxPlan,
+  getBlueboxTopUpPack,
+  isHostedOperation,
   normalizePhoneNumber,
+  parseBlueboxMode,
+  resolveBlueboxPublicUrl,
+  resolveHostedBillingConfig,
   scrubSecrets,
   sha256Bytes,
   sha256Hex,
@@ -285,4 +299,271 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
       }
     },
   )
+})
+
+describe('Env-gated hosted billing & cost-safety core (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  it("defines transparent dollars-only plans, non-expiring rollover top-ups, and canonical domain defaults", () => {
+    assert.deepStrictEqual(
+      BLUEBOX_PLANS.map((plan) => [plan.id, plan.monthlyPriceCents, plan.mode]),
+      [
+        ["free-local", 0, "local"],
+        ["pro", 2000, "hosted"],
+        ["scale", 6000, "hosted"],
+      ],
+    )
+    assert.deepStrictEqual(
+      BLUEBOX_TOPUP_PACKS.map((pack) => [pack.id, pack.amountCents, pack.rollover, pack.expires]),
+      [
+        ["topup-10", 1000, true, false],
+        ["topup-25", 2500, true, false],
+        ["topup-100", 10000, true, false],
+      ],
+    )
+    assert.strictEqual(getBlueboxPlan("pro")?.includedUsageCents, 2000)
+    assert.strictEqual(getBlueboxPlan("scale")?.includedUsageCents, 6000)
+    assert.strictEqual(getBlueboxTopUpPack("topup-25")?.amountCents, 2500)
+    assert.strictEqual(getBlueboxPlan("unknown"), undefined)
+    assert.strictEqual(getBlueboxTopUpPack("unknown"), undefined)
+
+    assert.strictEqual(formatUsdCents(0), "$0.00")
+    assert.strictEqual(formatUsdCents(2000), "$20.00")
+    assert.strictEqual(formatUsdCents(1050), "$10.50")
+    assert.strictEqual(formatUsdCents(-325), "-$3.25")
+
+    assert.strictEqual(BLUEBOX_CANONICAL_PUBLIC_URL, "https://blueboxos.dev")
+    assert.strictEqual(BLUEBOX_STAGING_PUBLIC_URL, "https://bluebox-voice.pages.dev")
+    assert.strictEqual(resolveBlueboxPublicUrl({}), BLUEBOX_LOCAL_DEFAULT_URL)
+    assert.strictEqual(resolveBlueboxPublicUrl({ BLUEBOX_MODE: "hosted" }), "https://blueboxos.dev")
+    assert.strictEqual(
+      resolveBlueboxPublicUrl({
+        BLUEBOX_MODE: "hosted",
+        BLUEBOX_PUBLIC_URL: "https://bluebox-voice.pages.dev/",
+      }),
+      "https://bluebox-voice.pages.dev",
+    )
+  })
+
+  it("isolates default BLUEBOX_MODE=local with zero Stripe keys, zero cloud calls, and local operations allowed", () => {
+    const config = resolveHostedBillingConfig({})
+    assert.strictEqual(parseBlueboxMode(undefined), "local")
+    assert.strictEqual(config.mode, "local")
+    assert.strictEqual(config.hostedBillingEnabled, false)
+    assert.strictEqual(config.zeroCloudCalls, true)
+    assert.strictEqual(config.ready, true)
+    assert.deepStrictEqual(config.issues, [])
+    assert.strictEqual(config.stripeSecretConfigured, false)
+    assert.strictEqual(config.stripeWebhookSecretConfigured, false)
+    assert.strictEqual(config.stagingUrl, BLUEBOX_STAGING_PUBLIC_URL)
+
+    const emptyPool = { settledInflowCents: 0, refundedAndDisputedCents: 0, spentCents: 0 }
+    for (const op of [
+      "local-tts",
+      "local-stt",
+      "local-rehearsal",
+      "mac-continuity",
+      "byo-carrier-sip",
+    ] as const) {
+      assert.strictEqual(isHostedOperation(op), false)
+      const decision = evaluateHostedSpendAdmission(config, {
+        operation: op,
+        estimatedCostCents: 0,
+        projectDailySpentCents: 0,
+        pool: emptyPool,
+      })
+      assert.strictEqual(decision.allowed, true)
+      assert.strictEqual(decision.billable, false)
+    }
+
+    for (const op of ["hosted-tts", "hosted-stt", "hosted-telephony", "hosted-relay"] as const) {
+      assert.strictEqual(isHostedOperation(op), true)
+      const decision = evaluateHostedSpendAdmission(config, {
+        operation: op,
+        estimatedCostCents: 50,
+        projectDailySpentCents: 0,
+        pool: { settledInflowCents: 10000, refundedAndDisputedCents: 0, spentCents: 0 },
+      })
+      assert.strictEqual(decision.allowed, false)
+      if (!decision.allowed) {
+        assert.strictEqual(decision.code, "HOSTED_MODE_DISABLED")
+      }
+    }
+  })
+
+  it("fails closed on hosted misconfiguration, GLOBAL_AI_KILL_SWITCH, and PROJECT_DAILY_SPEND_CAP_CENTS", () => {
+    const unconfiguredHosted = resolveHostedBillingConfig({ BLUEBOX_MODE: "hosted" })
+    assert.strictEqual(unconfiguredHosted.ready, false)
+    assert.strictEqual(unconfiguredHosted.issues.length, 2)
+    const misconfiguredDecision = evaluateHostedSpendAdmission(unconfiguredHosted, {
+      operation: "hosted-telephony",
+      estimatedCostCents: 100,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 5000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(misconfiguredDecision.allowed, false)
+    if (!misconfiguredDecision.allowed) {
+      assert.strictEqual(misconfiguredDecision.code, "HOSTED_BILLING_MISCONFIGURED")
+    }
+
+    const baseHostedEnv = {
+      BLUEBOX_MODE: "hosted",
+      BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+      STRIPE_SECRET_KEY: "test-stripe-secret-configured",
+      STRIPE_WEBHOOK_SECRET: "test-webhook-secret-configured",
+      PROJECT_DAILY_SPEND_CAP_CENTS: "500",
+      BLUEBOX_DISPUTE_RESERVE_BPS: "1500",
+      ENFORCE_NET_INFLOW_POOL: "true",
+    }
+
+    const killedConfig = resolveHostedBillingConfig({
+      ...baseHostedEnv,
+      GLOBAL_AI_KILL_SWITCH: "true",
+    })
+    const killedDecision = evaluateHostedSpendAdmission(killedConfig, {
+      operation: "hosted-tts",
+      estimatedCostCents: 25,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 5000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(killedDecision.allowed, false)
+    if (!killedDecision.allowed) {
+      assert.strictEqual(killedDecision.code, "GLOBAL_AI_KILL_SWITCH_ACTIVE")
+    }
+
+    const localUnderKillSwitch = evaluateHostedSpendAdmission(killedConfig, {
+      operation: "local-tts",
+      estimatedCostCents: 0,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 0, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(localUnderKillSwitch.allowed, true)
+
+    const hostedConfig = resolveHostedBillingConfig(baseHostedEnv)
+    assert.strictEqual(hostedConfig.ready, true)
+
+    const atCap = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-stt",
+      estimatedCostCents: 200,
+      projectDailySpentCents: 300,
+      pool: { settledInflowCents: 5000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(atCap.allowed, true)
+    if (atCap.allowed) {
+      assert.strictEqual(atCap.remainingDailyCapCents, 0)
+    }
+
+    const overCap = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-stt",
+      estimatedCostCents: 201,
+      projectDailySpentCents: 300,
+      pool: { settledInflowCents: 5000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(overCap.allowed, false)
+    if (!overCap.allowed) {
+      assert.strictEqual(overCap.code, "DAILY_SPEND_CAP_EXCEEDED")
+      assert.strictEqual(overCap.shortfallCents, 1)
+    }
+
+    const malformedEnv = resolveHostedBillingConfig({
+      ...baseHostedEnv,
+      PROJECT_DAILY_SPEND_CAP_CENTS: "not-a-number",
+      GLOBAL_AI_KILL_SWITCH: "maybe",
+      BLUEBOX_DISPUTE_RESERVE_BPS: "99999",
+    })
+    assert.strictEqual(malformedEnv.ready, false)
+    assert.strictEqual(malformedEnv.projectDailySpendCapCents, 0)
+    assert.strictEqual(malformedEnv.globalAiKillSwitch, true)
+    assert.strictEqual(malformedEnv.disputeReserveBps, 10000)
+  })
+
+  it("enforces prepaid net-inflow pool and dispute-reversal reserve buffer math accurately", () => {
+    const metrics = computeNetInflowPoolMetrics(
+      { settledInflowCents: 2000, refundedAndDisputedCents: 0, spentCents: 0 },
+      { disputeReserveBps: 1500 },
+    )
+    assert.strictEqual(metrics.netInflowCents, 2000)
+    assert.strictEqual(metrics.disputeReserveCents, 300)
+    assert.strictEqual(metrics.spendableNetPoolCents, 1700)
+
+    const ceilMetrics = computeNetInflowPoolMetrics(
+      { settledInflowCents: 101, refundedAndDisputedCents: 0, spentCents: 0 },
+      { disputeReserveBps: 1500 },
+    )
+    assert.strictEqual(ceilMetrics.disputeReserveCents, 16)
+    assert.strictEqual(ceilMetrics.spendableNetPoolCents, 85)
+
+    const floorMetrics = computeNetInflowPoolMetrics(
+      { settledInflowCents: 1000, refundedAndDisputedCents: 0, spentCents: 0 },
+      { disputeReserveBps: 1000, disputeReserveMinCents: 400 },
+    )
+    assert.strictEqual(floorMetrics.disputeReserveCents, 400)
+    assert.strictEqual(floorMetrics.spendableNetPoolCents, 600)
+
+    const hostedConfig = resolveHostedBillingConfig({
+      BLUEBOX_MODE: "hosted",
+      STRIPE_SECRET_KEY: "configured-secret",
+      STRIPE_WEBHOOK_SECRET: "configured-webhook",
+      PROJECT_DAILY_SPEND_CAP_CENTS: "10000",
+      ENFORCE_NET_INFLOW_POOL: "true",
+      BLUEBOX_DISPUTE_RESERVE_BPS: "1500",
+    })
+
+    const admitted = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-telephony",
+      estimatedCostCents: 1700,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 2000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(admitted.allowed, true)
+    if (admitted.allowed) {
+      assert.strictEqual(admitted.remainingSpendablePoolCents, 0)
+    }
+
+    const blockedByReserve = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-telephony",
+      estimatedCostCents: 100,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 2000, refundedAndDisputedCents: 0, spentCents: 1700 },
+    })
+    assert.strictEqual(blockedByReserve.allowed, false)
+    if (!blockedByReserve.allowed) {
+      assert.strictEqual(blockedByReserve.code, "DISPUTE_RESERVE_BREACHED")
+      assert.strictEqual(blockedByReserve.poolMetrics.spendableNetPoolCents, 0)
+    }
+
+    const blockedByChargeback = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-tts",
+      estimatedCostCents: 1,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 2000, refundedAndDisputedCents: 1500, spentCents: 1000 },
+    })
+    assert.strictEqual(blockedByChargeback.allowed, false)
+    if (!blockedByChargeback.allowed) {
+      assert.strictEqual(blockedByChargeback.code, "NET_INFLOW_POOL_EXHAUSTED")
+      assert.strictEqual(blockedByChargeback.poolMetrics.spendableNetPoolCents < 0, true)
+    }
+
+    const invalidSpend = evaluateHostedSpendAdmission(hostedConfig, {
+      operation: "hosted-tts",
+      estimatedCostCents: -5,
+      projectDailySpentCents: 0,
+      pool: { settledInflowCents: 5000, refundedAndDisputedCents: 0, spentCents: 0 },
+    })
+    assert.strictEqual(invalidSpend.allowed, false)
+    if (!invalidSpend.allowed) {
+      assert.strictEqual(invalidSpend.code, "INVALID_SPEND_AMOUNT")
+    }
+  })
+
+  it("scrubs Stripe API keys and webhook signing secrets in scrubSecrets", () => {
+    const fakeLiveKey = ["sk", "live", "1234567890abcdef"].join("_")
+    const fakeTestKey = ["sk", "test", "abcdef1234567890"].join("_")
+    const fakeWhSecret = ["wh", "sec", "_9876543210fedcba"].join("")
+    const sample = `stripe=${fakeLiveKey} sandbox=${fakeTestKey} hook=${fakeWhSecret}`
+    const scrubbed = scrubSecrets(sample)
+    assert.strictEqual(scrubbed.redactedCount, 3)
+    assert.strictEqual(scrubbed.text.includes(fakeLiveKey), false)
+    assert.strictEqual(scrubbed.text.includes(fakeTestKey), false)
+    assert.strictEqual(scrubbed.text.includes(fakeWhSecret), false)
+    assert.strictEqual(containsSecretText(sample), true)
+  })
 })

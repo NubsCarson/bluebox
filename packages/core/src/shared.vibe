@@ -117,6 +117,14 @@ const SCRUB_RULES: readonly { readonly kind: string; readonly pattern: RegExp }[
     pattern: /\bsk_car_[A-Za-z0-9_-]{12,}\b/g,
   },
   {
+    kind: "STRIPE_KEY",
+    pattern: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/g,
+  },
+  {
+    kind: "STRIPE_WEBHOOK_SECRET",
+    pattern: /\bwh(?:sec)_[A-Za-z0-9]{12,}\b/g,
+  },
+  {
     kind: "BLUEBOX_TOKEN",
     pattern: /\bbbx_[A-Za-z0-9_-]{12,}\b/g,
   },

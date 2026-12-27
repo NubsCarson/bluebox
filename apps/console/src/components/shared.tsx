@@ -642,8 +642,12 @@ export function AppShell({
       <AboutDialog dialogRef={aboutDialogRef} onClose={closeAbout} />
 
       <footer className="mt-8 border-t-2 border-border bg-card px-4 py-3 text-center text-xs text-foreground">
+        <a href="https://blueboxos.dev" target="_blank" rel="noopener noreferrer">
+          blueboxos.dev
+        </a>
+        {" · "}
         <a href="https://github.com/NubsCarson/bluebox" target="_blank" rel="noopener noreferrer">
-          Bluebox
+          GitHub
         </a>
         {" · 100% MIT · "}
         <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">

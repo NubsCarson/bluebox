@@ -1,0 +1,655 @@
+export const BLUEBOX_CANONICAL_PUBLIC_URL = "https://blueboxos.dev"
+export const BLUEBOX_STAGING_PUBLIC_URL = "https://bluebox-voice.pages.dev"
+export const BLUEBOX_LOCAL_DEFAULT_URL = "http://127.0.0.1:4290"
+
+export const DEFAULT_PROJECT_DAILY_SPEND_CAP_CENTS = 2500
+export const DEFAULT_DISPUTE_RESERVE_BPS = 1500
+export const DEFAULT_DISPUTE_RESERVE_MIN_CENTS = 0
+export const DEFAULT_STRIPE_WEBHOOK_TOLERANCE_SECONDS = 300
+
+export type BlueboxMode = "local" | "hosted"
+
+export type BlueboxPlanId = "free-local" | "pro" | "scale"
+
+export type BlueboxTopUpId = "topup-10" | "topup-25" | "topup-100"
+
+export type BlueboxOperationKind =
+  | "local-tts"
+  | "local-stt"
+  | "local-rehearsal"
+  | "mac-continuity"
+  | "byo-carrier-sip"
+  | "hosted-tts"
+  | "hosted-stt"
+  | "hosted-telephony"
+  | "hosted-relay"
+
+export interface BlueboxPlan {
+  readonly id: BlueboxPlanId
+  readonly name: string
+  readonly mode: BlueboxMode
+  readonly currency: "usd"
+  readonly monthlyPriceCents: number
+  readonly includedUsageCents: number
+  readonly maxConcurrentHostedCalls: number
+  readonly stripePriceEnvVar?: string
+  readonly features: readonly string[]
+}
+
+export interface BlueboxTopUpPack {
+  readonly id: BlueboxTopUpId
+  readonly name: string
+  readonly currency: "usd"
+  readonly amountCents: number
+  readonly rollover: true
+  readonly expires: false
+  readonly stripePriceEnvVar: string
+}
+
+export interface HostedBillingConfig {
+  readonly mode: BlueboxMode
+  readonly hostedBillingEnabled: boolean
+  readonly zeroCloudCalls: boolean
+  readonly publicUrl: string
+  readonly stagingUrl: string
+  readonly enforceNetInflowPool: boolean
+  readonly projectDailySpendCapCents: number
+  readonly globalAiKillSwitch: boolean
+  readonly disputeReserveBps: number
+  readonly disputeReserveMinCents: number
+  readonly webhookToleranceSeconds: number
+  readonly stripeSecretConfigured: boolean
+  readonly stripeWebhookSecretConfigured: boolean
+  readonly configuredPriceEnvVars: readonly string[]
+  readonly ready: boolean
+  readonly issues: readonly string[]
+}
+
+export interface NetInflowPoolSnapshot {
+  readonly settledInflowCents: number
+  readonly refundedAndDisputedCents: number
+  readonly spentCents: number
+}
+
+export interface NetInflowPoolMetrics {
+  readonly settledInflowCents: number
+  readonly refundedAndDisputedCents: number
+  readonly netInflowCents: number
+  readonly disputeReserveBps: number
+  readonly disputeReserveMinCents: number
+  readonly disputeReserveCents: number
+  readonly spentCents: number
+  readonly rawAvailableCents: number
+  readonly spendableNetPoolCents: number
+}
+
+export interface HostedSpendAdmissionRequest {
+  readonly operation: BlueboxOperationKind
+  readonly estimatedCostCents: number
+  readonly projectDailySpentCents: number
+  readonly pool: NetInflowPoolSnapshot
+  readonly planId?: BlueboxPlanId
+}
+
+export type HostedSpendDenyCode =
+  | "HOSTED_MODE_DISABLED"
+  | "HOSTED_BILLING_MISCONFIGURED"
+  | "GLOBAL_AI_KILL_SWITCH_ACTIVE"
+  | "INVALID_SPEND_AMOUNT"
+  | "DAILY_SPEND_CAP_EXCEEDED"
+  | "DISPUTE_RESERVE_BREACHED"
+  | "NET_INFLOW_POOL_EXHAUSTED"
+
+export type HostedSpendAdmissionDecision =
+  | {
+      readonly allowed: true
+      readonly mode: BlueboxMode
+      readonly billable: boolean
+      readonly operation: BlueboxOperationKind
+      readonly estimatedCostCents: number
+      readonly remainingDailyCapCents: number
+      readonly remainingSpendablePoolCents: number
+      readonly poolMetrics: NetInflowPoolMetrics
+    }
+  | {
+      readonly allowed: false
+      readonly mode: BlueboxMode
+      readonly billable: boolean
+      readonly operation: BlueboxOperationKind
+      readonly code: HostedSpendDenyCode
+      readonly reason: string
+      readonly shortfallCents: number
+      readonly remainingDailyCapCents: number
+      readonly poolMetrics: NetInflowPoolMetrics
+    }
+
+export const BLUEBOX_PLANS: readonly BlueboxPlan[] = [
+  {
+    id: "free-local",
+    name: "Free Local",
+    mode: "local",
+    currency: "usd",
+    monthlyPriceCents: 0,
+    includedUsageCents: 0,
+    maxConcurrentHostedCalls: 0,
+    features: [
+      "100% MIT local-first Voice OS (Paradee-8M, Kokoro-82M, Pocket-TTS, Phonon-2, Parakeet-v3)",
+      "Zero Stripe keys and zero cloud calls in BLUEBOX_MODE=local",
+      "Unlimited local Rehearsal, MacContinuity, and BYO Carrier SIP calls",
+      "Full 186/186 Dafny-proved Human Airgap and OAuth 2.1 PKCE MCP server",
+    ],
+  },
+  {
+    id: "pro",
+    name: "Pro",
+    mode: "hosted",
+    currency: "usd",
+    monthlyPriceCents: 2000,
+    includedUsageCents: 2000,
+    maxConcurrentHostedCalls: 2,
+    stripePriceEnvVar: "STRIPE_PRICE_PRO_MONTHLY",
+    features: [
+      "$20/mo transparent dollars-only hosted usage allowance",
+      "Managed HTTPS webhooks, Media Streams relay, and Carrier SIP ingress",
+      "Up to 2 concurrent hosted calls guarded by prepaid spend caps",
+      "Compatible with non-expiring rollover top-ups ($10, $25, $100)",
+    ],
+  },
+  {
+    id: "scale",
+    name: "Scale",
+    mode: "hosted",
+    currency: "usd",
+    monthlyPriceCents: 6000,
+    includedUsageCents: 6000,
+    maxConcurrentHostedCalls: 10,
+    stripePriceEnvVar: "STRIPE_PRICE_SCALE_MONTHLY",
+    features: [
+      "$60/mo transparent dollars-only hosted usage allowance",
+      "Dedicated caller-ID and tenant isolation for high-throughput teams",
+      "Up to 10 concurrent hosted calls guarded by prepaid spend caps",
+      "Compatible with non-expiring rollover top-ups ($10, $25, $100)",
+    ],
+  },
+]
+
+export const BLUEBOX_TOPUP_PACKS: readonly BlueboxTopUpPack[] = [
+  {
+    id: "topup-10",
+    name: "$10 Voice & Telephony Top-Up",
+    currency: "usd",
+    amountCents: 1000,
+    rollover: true,
+    expires: false,
+    stripePriceEnvVar: "STRIPE_PRICE_TOPUP_10",
+  },
+  {
+    id: "topup-25",
+    name: "$25 Voice & Telephony Top-Up",
+    currency: "usd",
+    amountCents: 2500,
+    rollover: true,
+    expires: false,
+    stripePriceEnvVar: "STRIPE_PRICE_TOPUP_25",
+  },
+  {
+    id: "topup-100",
+    name: "$100 Voice & Telephony Top-Up",
+    currency: "usd",
+    amountCents: 10000,
+    rollover: true,
+    expires: false,
+    stripePriceEnvVar: "STRIPE_PRICE_TOPUP_100",
+  },
+]
+
+const HOSTED_PRICE_ENV_VARS: readonly string[] = [
+  "STRIPE_PRICE_PRO_MONTHLY",
+  "STRIPE_PRICE_SCALE_MONTHLY",
+  "STRIPE_PRICE_TOPUP_10",
+  "STRIPE_PRICE_TOPUP_25",
+  "STRIPE_PRICE_TOPUP_100",
+]
+
+function readEnvTrimmed(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | undefined {
+  const raw = env[key]
+  if (typeof raw !== "string") {
+    return undefined
+  }
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function hasEnvValue(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): boolean {
+  return readEnvTrimmed(env, key) !== undefined
+}
+
+function parseBooleanEnv(
+  raw: string | undefined,
+  defaultValue: boolean,
+  failClosedValue: boolean,
+  name: string,
+  issues: string[],
+): boolean {
+  if (raw === undefined) {
+    return defaultValue
+  }
+  const lower = raw.toLowerCase()
+  if (lower === "1" || lower === "true" || lower === "yes" || lower === "on") {
+    return true
+  }
+  if (lower === "0" || lower === "false" || lower === "no" || lower === "off") {
+    return false
+  }
+  issues.push(`Invalid boolean value for ${name}: "${raw}" (applied fail-closed ${String(failClosedValue)}).`)
+  return failClosedValue
+}
+
+function parseIntegerEnv(
+  raw: string | undefined,
+  options: {
+    readonly name: string
+    readonly defaultValue: number
+    readonly failClosedValue: number
+    readonly min: number
+    readonly max: number
+  },
+  issues: string[],
+): number {
+  if (raw === undefined) {
+    return options.defaultValue
+  }
+  if (!/^\d+$/.test(raw)) {
+    issues.push(
+      `Invalid integer value for ${options.name}: "${raw}" (applied fail-closed ${String(options.failClosedValue)}).`,
+    )
+    return options.failClosedValue
+  }
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < options.min || parsed > options.max) {
+    issues.push(
+      `Out-of-range integer for ${options.name}: "${raw}" (expected ${String(options.min)}..${String(options.max)}; applied fail-closed ${String(options.failClosedValue)}).`,
+    )
+    return options.failClosedValue
+  }
+  return parsed
+}
+
+function parseHttpUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined) {
+    return undefined
+  }
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return undefined
+    }
+    return parsed.toString().replace(/\/+$/, "")
+  } catch {
+    return undefined
+  }
+}
+
+export function isHostedOperation(operation: BlueboxOperationKind): boolean {
+  return (
+    operation === "hosted-tts" ||
+    operation === "hosted-stt" ||
+    operation === "hosted-telephony" ||
+    operation === "hosted-relay"
+  )
+}
+
+export function getBlueboxPlan(id: string): BlueboxPlan | undefined {
+  return BLUEBOX_PLANS.find((plan) => plan.id === id)
+}
+
+export function getBlueboxTopUpPack(id: string): BlueboxTopUpPack | undefined {
+  return BLUEBOX_TOPUP_PACKS.find((pack) => pack.id === id)
+}
+
+export function formatUsdCents(cents: number): string {
+  if (!Number.isFinite(cents)) {
+    return "$0.00"
+  }
+  const sign = cents < 0 ? "-" : ""
+  const abs = Math.round(Math.abs(cents))
+  const dollars = Math.floor(abs / 100)
+  const remainder = abs % 100
+  return `${sign}$${String(dollars)}.${String(remainder).padStart(2, "0")}`
+}
+
+export function parseBlueboxMode(raw: string | undefined): BlueboxMode {
+  if (typeof raw !== "string") {
+    return "local"
+  }
+  return raw.trim().toLowerCase() === "hosted" ? "hosted" : "local"
+}
+
+export function resolveBlueboxPublicUrl(
+  env: Readonly<Record<string, string | undefined>>,
+  fallback?: string,
+): string {
+  const configured = parseHttpUrl(readEnvTrimmed(env, "BLUEBOX_PUBLIC_URL"))
+  if (configured !== undefined) {
+    return configured
+  }
+  if (fallback !== undefined) {
+    return fallback.replace(/\/+$/, "")
+  }
+  return parseBlueboxMode(env.BLUEBOX_MODE) === "hosted"
+    ? BLUEBOX_CANONICAL_PUBLIC_URL
+    : BLUEBOX_LOCAL_DEFAULT_URL
+}
+
+export function resolveHostedBillingConfig(
+  env: Readonly<Record<string, string | undefined>> = {},
+): HostedBillingConfig {
+  const issues: string[] = []
+  const rawMode = readEnvTrimmed(env, "BLUEBOX_MODE")
+  const mode = parseBlueboxMode(rawMode)
+  if (rawMode !== undefined) {
+    const normalized = rawMode.toLowerCase()
+    if (normalized !== "local" && normalized !== "hosted") {
+      issues.push(`Invalid BLUEBOX_MODE "${rawMode}" (expected "local" or "hosted"; defaulted to "local").`)
+    }
+  }
+
+  const rawPublicUrl = readEnvTrimmed(env, "BLUEBOX_PUBLIC_URL")
+  const parsedPublicUrl = parseHttpUrl(rawPublicUrl)
+  if (rawPublicUrl !== undefined && parsedPublicUrl === undefined) {
+    issues.push(`Invalid BLUEBOX_PUBLIC_URL "${rawPublicUrl}" (expected http:// or https:// URL).`)
+  }
+  const publicUrl =
+    parsedPublicUrl ?? (mode === "hosted" ? BLUEBOX_CANONICAL_PUBLIC_URL : BLUEBOX_LOCAL_DEFAULT_URL)
+
+  const rawStagingUrl = readEnvTrimmed(env, "BLUEBOX_STAGING_URL")
+  const parsedStagingUrl = parseHttpUrl(rawStagingUrl)
+  if (rawStagingUrl !== undefined && parsedStagingUrl === undefined) {
+    issues.push(`Invalid BLUEBOX_STAGING_URL "${rawStagingUrl}" (expected http:// or https:// URL).`)
+  }
+  const stagingUrl = parsedStagingUrl ?? BLUEBOX_STAGING_PUBLIC_URL
+
+  const enforceNetInflowPool = parseBooleanEnv(
+    readEnvTrimmed(env, "ENFORCE_NET_INFLOW_POOL"),
+    true,
+    true,
+    "ENFORCE_NET_INFLOW_POOL",
+    issues,
+  )
+  const projectDailySpendCapCents = parseIntegerEnv(
+    readEnvTrimmed(env, "PROJECT_DAILY_SPEND_CAP_CENTS"),
+    {
+      name: "PROJECT_DAILY_SPEND_CAP_CENTS",
+      defaultValue: DEFAULT_PROJECT_DAILY_SPEND_CAP_CENTS,
+      failClosedValue: 0,
+      min: 0,
+      max: 100_000_000,
+    },
+    issues,
+  )
+  const globalAiKillSwitch = parseBooleanEnv(
+    readEnvTrimmed(env, "GLOBAL_AI_KILL_SWITCH"),
+    false,
+    true,
+    "GLOBAL_AI_KILL_SWITCH",
+    issues,
+  )
+  const disputeReserveBps = parseIntegerEnv(
+    readEnvTrimmed(env, "BLUEBOX_DISPUTE_RESERVE_BPS"),
+    {
+      name: "BLUEBOX_DISPUTE_RESERVE_BPS",
+      defaultValue: DEFAULT_DISPUTE_RESERVE_BPS,
+      failClosedValue: 10_000,
+      min: 0,
+      max: 10_000,
+    },
+    issues,
+  )
+  const disputeReserveMinCents = parseIntegerEnv(
+    readEnvTrimmed(env, "BLUEBOX_DISPUTE_RESERVE_MIN_CENTS"),
+    {
+      name: "BLUEBOX_DISPUTE_RESERVE_MIN_CENTS",
+      defaultValue: DEFAULT_DISPUTE_RESERVE_MIN_CENTS,
+      failClosedValue: 100_000_000,
+      min: 0,
+      max: 100_000_000,
+    },
+    issues,
+  )
+  const webhookToleranceSeconds = parseIntegerEnv(
+    readEnvTrimmed(env, "STRIPE_WEBHOOK_TOLERANCE_SECONDS"),
+    {
+      name: "STRIPE_WEBHOOK_TOLERANCE_SECONDS",
+      defaultValue: DEFAULT_STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+      failClosedValue: DEFAULT_STRIPE_WEBHOOK_TOLERANCE_SECONDS,
+      min: 1,
+      max: 3600,
+    },
+    issues,
+  )
+
+  const stripeSecretConfigured = hasEnvValue(env, "STRIPE_SECRET_KEY")
+  const stripeWebhookSecretConfigured = hasEnvValue(env, "STRIPE_WEBHOOK_SECRET")
+  const configuredPriceEnvVars = HOSTED_PRICE_ENV_VARS.filter((key) => hasEnvValue(env, key))
+
+  if (mode === "hosted") {
+    if (!stripeSecretConfigured) {
+      issues.push("STRIPE_SECRET_KEY is required when BLUEBOX_MODE=hosted.")
+    }
+    if (!stripeWebhookSecretConfigured) {
+      issues.push("STRIPE_WEBHOOK_SECRET is required when BLUEBOX_MODE=hosted.")
+    }
+  }
+
+  return {
+    mode,
+    hostedBillingEnabled: mode === "hosted",
+    zeroCloudCalls: mode === "local",
+    publicUrl,
+    stagingUrl,
+    enforceNetInflowPool,
+    projectDailySpendCapCents,
+    globalAiKillSwitch,
+    disputeReserveBps,
+    disputeReserveMinCents,
+    webhookToleranceSeconds,
+    stripeSecretConfigured,
+    stripeWebhookSecretConfigured,
+    configuredPriceEnvVars,
+    ready: issues.length === 0,
+    issues,
+  }
+}
+
+function sanitizeNonNegativeInt(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0
+  }
+  return Math.floor(value)
+}
+
+export function computeNetInflowPoolMetrics(
+  pool: NetInflowPoolSnapshot,
+  options: {
+    readonly disputeReserveBps: number
+    readonly disputeReserveMinCents?: number
+  },
+): NetInflowPoolMetrics {
+  const settledInflowCents = sanitizeNonNegativeInt(pool.settledInflowCents)
+  const refundedAndDisputedCents = sanitizeNonNegativeInt(pool.refundedAndDisputedCents)
+  const spentCents = sanitizeNonNegativeInt(pool.spentCents)
+  const disputeReserveBps = Math.min(10_000, sanitizeNonNegativeInt(options.disputeReserveBps))
+  const disputeReserveMinCents = sanitizeNonNegativeInt(options.disputeReserveMinCents ?? 0)
+
+  const netInflowCents = settledInflowCents - refundedAndDisputedCents
+  const positiveNet = netInflowCents > 0 ? netInflowCents : 0
+  const percentageReserveCents = Math.ceil((positiveNet * disputeReserveBps) / 10_000)
+  const disputeReserveCents =
+    positiveNet > 0 ? Math.max(percentageReserveCents, disputeReserveMinCents) : 0
+  const rawAvailableCents = netInflowCents - spentCents
+  const spendableNetPoolCents = netInflowCents - disputeReserveCents - spentCents
+
+  return {
+    settledInflowCents,
+    refundedAndDisputedCents,
+    netInflowCents,
+    disputeReserveBps,
+    disputeReserveMinCents,
+    disputeReserveCents,
+    spentCents,
+    rawAvailableCents,
+    spendableNetPoolCents,
+  }
+}
+
+export function evaluateHostedSpendAdmission(
+  config: HostedBillingConfig,
+  request: HostedSpendAdmissionRequest,
+): HostedSpendAdmissionDecision {
+  const poolMetrics = computeNetInflowPoolMetrics(request.pool, {
+    disputeReserveBps: config.disputeReserveBps,
+    disputeReserveMinCents: config.disputeReserveMinCents,
+  })
+  const dailySpent = Number.isFinite(request.projectDailySpentCents)
+    ? Math.max(0, Math.floor(request.projectDailySpentCents))
+    : -1
+  const remainingDailyBefore = Math.max(0, config.projectDailySpendCapCents - Math.max(0, dailySpent))
+
+  if (
+    !Number.isSafeInteger(request.estimatedCostCents) ||
+    request.estimatedCostCents < 0 ||
+    !Number.isSafeInteger(request.projectDailySpentCents) ||
+    request.projectDailySpentCents < 0
+  ) {
+    return {
+      allowed: false,
+      mode: config.mode,
+      billable: isHostedOperation(request.operation),
+      operation: request.operation,
+      code: "INVALID_SPEND_AMOUNT",
+      reason: "Estimated cost and daily spend totals must be non-negative safe integers in USD cents.",
+      shortfallCents: 0,
+      remainingDailyCapCents: remainingDailyBefore,
+      poolMetrics,
+    }
+  }
+
+  if (!isHostedOperation(request.operation)) {
+    return {
+      allowed: true,
+      mode: config.mode,
+      billable: false,
+      operation: request.operation,
+      estimatedCostCents: 0,
+      remainingDailyCapCents: remainingDailyBefore,
+      remainingSpendablePoolCents: Math.max(0, poolMetrics.spendableNetPoolCents),
+      poolMetrics,
+    }
+  }
+
+  if (config.mode !== "hosted") {
+    return {
+      allowed: false,
+      mode: config.mode,
+      billable: true,
+      operation: request.operation,
+      code: "HOSTED_MODE_DISABLED",
+      reason: "Hosted voice and telephony billing is disabled in BLUEBOX_MODE=local.",
+      shortfallCents: request.estimatedCostCents,
+      remainingDailyCapCents: remainingDailyBefore,
+      poolMetrics,
+    }
+  }
+
+  if (config.globalAiKillSwitch) {
+    return {
+      allowed: false,
+      mode: config.mode,
+      billable: true,
+      operation: request.operation,
+      code: "GLOBAL_AI_KILL_SWITCH_ACTIVE",
+      reason: "GLOBAL_AI_KILL_SWITCH is active; all hosted AI and telephony spend is halted.",
+      shortfallCents: request.estimatedCostCents,
+      remainingDailyCapCents: remainingDailyBefore,
+      poolMetrics,
+    }
+  }
+
+  if (!config.stripeSecretConfigured || !config.stripeWebhookSecretConfigured) {
+    return {
+      allowed: false,
+      mode: config.mode,
+      billable: true,
+      operation: request.operation,
+      code: "HOSTED_BILLING_MISCONFIGURED",
+      reason: "Hosted mode requires STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET before admitting hosted spend.",
+      shortfallCents: request.estimatedCostCents,
+      remainingDailyCapCents: remainingDailyBefore,
+      poolMetrics,
+    }
+  }
+
+  const nextDailySpent = request.projectDailySpentCents + request.estimatedCostCents
+  if (config.projectDailySpendCapCents <= 0 || nextDailySpent > config.projectDailySpendCapCents) {
+    return {
+      allowed: false,
+      mode: config.mode,
+      billable: true,
+      operation: request.operation,
+      code: "DAILY_SPEND_CAP_EXCEEDED",
+      reason: `Project daily spend cap (${formatUsdCents(config.projectDailySpendCapCents)}) would be exceeded by ${formatUsdCents(nextDailySpent - config.projectDailySpendCapCents)}.`,
+      shortfallCents: Math.max(1, nextDailySpent - config.projectDailySpendCapCents),
+      remainingDailyCapCents: remainingDailyBefore,
+      poolMetrics,
+    }
+  }
+
+  if (config.enforceNetInflowPool) {
+    const insufficientAfterReserve =
+      poolMetrics.spendableNetPoolCents <= 0 ||
+      poolMetrics.spendableNetPoolCents < request.estimatedCostCents
+    if (insufficientAfterReserve) {
+      const shortfallCents = Math.max(
+        1,
+        request.estimatedCostCents - Math.max(0, poolMetrics.spendableNetPoolCents),
+      )
+      const reserveBlockedOnly =
+        poolMetrics.disputeReserveCents > 0 &&
+        poolMetrics.rawAvailableCents > 0 &&
+        poolMetrics.rawAvailableCents >= request.estimatedCostCents
+      return {
+        allowed: false,
+        mode: config.mode,
+        billable: true,
+        operation: request.operation,
+        code: reserveBlockedOnly ? "DISPUTE_RESERVE_BREACHED" : "NET_INFLOW_POOL_EXHAUSTED",
+        reason: reserveBlockedOnly
+          ? `Dispute-reversal reserve (${formatUsdCents(poolMetrics.disputeReserveCents)}) protects settled funds; spendable balance is ${formatUsdCents(poolMetrics.spendableNetPoolCents)}.`
+          : `Prepaid net-inflow pool exhausted (spendable after dispute reserve: ${formatUsdCents(poolMetrics.spendableNetPoolCents)}, required: ${formatUsdCents(request.estimatedCostCents)}).`,
+        shortfallCents,
+        remainingDailyCapCents: remainingDailyBefore,
+        poolMetrics,
+      }
+    }
+  }
+
+  return {
+    allowed: true,
+    mode: config.mode,
+    billable: true,
+    operation: request.operation,
+    estimatedCostCents: request.estimatedCostCents,
+    remainingDailyCapCents: config.projectDailySpendCapCents - nextDailySpent,
+    remainingSpendablePoolCents: Math.max(
+      0,
+      poolMetrics.spendableNetPoolCents - request.estimatedCostCents,
+    ),
+    poolMetrics,
+  }
+}
