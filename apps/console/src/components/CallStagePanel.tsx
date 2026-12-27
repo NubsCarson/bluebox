@@ -11,6 +11,7 @@ import { Button, Card, CardTitle, Checkbox, Input, Label, Textarea, cn, focusRin
 import { useState, type FormEvent } from "react";
 import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
+import { CopyButton } from "./CopyButton.tsx";
 
 const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: string }[] = [
   { mode: "Rehearsal", label: "Rehearsal" },
@@ -132,7 +133,17 @@ function CallSessionItem({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {call.status === "CallPrepared" ? (
+          {call.status === "CallPrepared" && call.mode !== "Rehearsal" && policyPermitsLive ? (
+            <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+              Start it in your terminal:
+              <CopyButton
+                text={`pnpm bluebox call live --mode ${call.mode} --to ${call.destination} --voice ${call.voiceId} --confirm`}
+                ariaLabel="Copy call command"
+                variant="subtle"
+              />
+            </span>
+          ) : null}
+          {call.status === "CallPrepared" && call.mode === "Rehearsal" ? (
             <Button
               size="sm"
               variant="primary"
@@ -142,7 +153,7 @@ function CallSessionItem({
                 actions.approveAndDial(call.callId);
               }}
             >
-              {call.mode === "Rehearsal" ? "Start Rehearsal" : "Approve & Dial"}
+              Start Rehearsal
             </Button>
           ) : null}
 

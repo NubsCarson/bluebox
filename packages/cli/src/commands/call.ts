@@ -50,7 +50,7 @@ export const callCommand = defineCommand({
       { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
       { createCallOrchestrator, createScriptedBrain },
       { Effect },
-      { resolveDataDir, withBlueboxStore },
+      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
@@ -64,6 +64,9 @@ export const callCommand = defineCommand({
       const orchestrator = createCallOrchestrator({
         store,
         brain: createScriptedBrain(),
+        transports: {
+          MacContinuity: createCliTransports(dataDir, createCliVoiceClient({ dataDir })).MacContinuity,
+        },
       });
 
       if (sub === "status") {
@@ -215,6 +218,9 @@ export const callCommand = defineCommand({
 
       if (sub === "kill-all") {
         const result = await Effect.runPromise(orchestrator.emergencyKillAll("CLI emergency kill-all"));
+        if (result.stillRunning.length > 0) {
+          return { ok: false, exitCode: 1, message: describeStillRunning(result.stillRunning), data: result };
+        }
         return {
           ok: true,
           data: result,

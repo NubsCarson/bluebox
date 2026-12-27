@@ -40,6 +40,7 @@ export type McpErrorCode =
   | "NOT_FOUND"
   | "SECRET_BLOCKED"
   | "STATE_REJECTED"
+  | "NOT_AVAILABLE"
   | "BACKEND_ERROR"
 
 export error McpToolError {
@@ -139,6 +140,7 @@ export service BlueboxMcpBackend {
     readonly callerTurns: readonly string[]
     readonly maxTurns: number
   }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string }!McpToolError
+  explainUnavailableDial?(mode: Call.CallMode): string | undefined
   armPreparedCall?(input: {
     readonly call: Call.CallSession
     readonly objective: string
@@ -795,6 +797,10 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
         details: { posture: policyBefore.posture, callId, telUri: `tel:${session.destination}` },
       })
     }
+  }
+  const unavailable = backend.explainUnavailableDial?.(session.mode)
+  if (unavailable !== undefined) {
+    throw new McpToolError({ code: "NOT_AVAILABLE", message: unavailable, details: { callId, destination: session.destination } })
   }
 
   if (!Call.canArmCall(callState, callId)) {

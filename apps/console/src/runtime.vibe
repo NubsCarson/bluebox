@@ -501,19 +501,9 @@ export effect function approveAndDialCall(callId: string) {
   try trySend(callMachine, Call.enabled, { type: "markArmed", callId })
   const liveRes = try trySend(callMachine, Call.enabled, { type: "startLive", callId })
   if (liveRes.applied) {
-    const latestPolicy = try policyMachine.get()
-    if (latestPolicy.requireDisclosure) {
-      const turnRes = try trySend(callMachine, Call.enabled, { type: "appendTurn", callId, speaker: "TurnSystem" })
-      if (turnRes.applied) {
-        try appendTranscriptLine(
-          callId,
-          "TurnSystem",
-          "AI disclosure announced: This call is assisted by a local Bluebox voice agent.",
-          true,
-        )
-      }
-    } else {
-      try appendTranscriptLine(callId, "TurnSystem", `${session.mode} audio session live.`, true)
+    const turnRes = try trySend(callMachine, Call.enabled, { type: "appendTurn", callId, speaker: "TurnSystem" })
+    if (turnRes.applied) {
+      try appendTranscriptLine(callId, "TurnSystem", "Rehearsal started. Nobody is being called.", true)
     }
     try appendConsoleAudit(
       "call",

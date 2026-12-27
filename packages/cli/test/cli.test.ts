@@ -5,9 +5,9 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { CARTESIA_API_KEY_SECRET_ID, base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import { CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
-import { createChatRelayHub } from "@bluebox/phone";
+import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
 import { createVoiceHttpHandler } from "@bluebox/voice";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
@@ -854,6 +854,43 @@ async function withTmpDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   }
 }
 
+async function callTool(store: BlueboxStoreHandle, name: string, args: Record<string, unknown>) {
+  const layer = makeBlueboxRuntimeMcpLayer({
+    store,
+    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, voicePort: 9 }),
+    relayHub: await Effect.runPromise(createChatRelayHub()),
+  });
+  return Effect.runPromise(
+    Effect.provide(executeMcpToolAsCallResult({ actorId: "agent", humanConfirmed: true }, name, args), layer),
+  );
+}
+
+async function consoleActions(
+  store: BlueboxStoreHandle,
+  transports?: Parameters<typeof createLiveConsoleApiHandler>[0]["transports"],
+) {
+  const handler = createLiveConsoleApiHandler({
+    store,
+    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, testMode: true }),
+    relayHub: await Effect.runPromise(createChatRelayHub()),
+    ...(transports ? { transports } : {}),
+    getBaseUrl: () => "http://127.0.0.1:4290",
+  });
+  return async (action: string, payload: Record<string, unknown>) => {
+    const res = await handler({
+      method: "POST",
+      url: "/api/console/action",
+      pathname: "/api/console/action",
+      searchParams: {},
+      headers: { host: "127.0.0.1:4290", "x-bluebox-console": loadConsoleKey(store.dataDir) },
+      rawBody: JSON.stringify({ action, payload }),
+      incoming: {} as never,
+      response: {} as never,
+    });
+    return { status: res?.status, body: String(res?.body) };
+  };
+}
+
 describe('results say what really happened (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
   test('a refused dial, a voice worker that is off and a failed MCP tool all give their reason (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
     await withTmpDir(async (dir) => {
@@ -866,19 +903,7 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       expect(speak.stderr).toContain("ECONNREFUSED 127.0.0.1:9");
 
       await withBlueboxStore(dir, async (store) => {
-        const layer = makeBlueboxRuntimeMcpLayer({
-          store,
-          voiceClient: createCliVoiceClient({ dataDir: dir, voicePort: 9 }),
-          relayHub: await Effect.runPromise(createChatRelayHub()),
-        });
-        const heard = await Effect.runPromise(
-          Effect.provide(
-            executeMcpToolAsCallResult({ actorId: "agent", humanConfirmed: false }, "voice_transcribe", {
-              audioBase64: Buffer.from("RIFF").toString("base64"),
-            }),
-            layer,
-          ),
-        );
+        const heard = await callTool(store, "voice_transcribe", { audioBase64: Buffer.from("RIFF").toString("base64") });
         expect(heard.isError).toBe(true);
         expect(JSON.stringify(heard.content)).toContain("Voice transcription failed: Transcription request failed: connect ECONNREFUSED");
       });
@@ -917,6 +942,84 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       vi.unstubAllEnvs();
       model.closeAllConnections();
       model.close();
+    }
+  });
+
+  test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withTmpDir(async (dir) => {
+      await withBlueboxStore(dir, async (store) => {
+        await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" }));
+        await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", dir]);
+        const post = await consoleActions(store);
+        const statusOf = async (callId: string) =>
+          Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId).status;
+
+        for (const [mode, dial] of [
+          ["Carrier", (id: string) => post("approveAndDial", { callId: id })],
+          ["MacContinuity", (id: string) => post("approveAndDial", { callId: id })],
+          ["Carrier", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--confirm", "--data-dir", dir])).stderr })],
+          ["Carrier", async (id: string) => ({ body: JSON.stringify(await callTool(store, "call_dial", { callId: id })) })],
+        ] as const) {
+          const callId = `real-${String(Math.random()).slice(2)}`;
+          await invokeCli(["call", "prepare", "--to", "+14155550101", "--mode", mode, "--id", callId, "--data-dir", dir]);
+          expect((await dial(callId)).body).toContain("Nothing was dialed.");
+          expect(await statusOf(callId)).toBe("CallPrepared");
+          expect(await Effect.runPromise(store.listCallTurns(callId))).toEqual([]);
+        }
+
+        await invokeCli(["call", "prepare", "--to", "+14155550101", "--mode", "Rehearsal", "--id", "practice", "--data-dir", dir]);
+        expect((await post("approveAndDial", { callId: "practice" })).status).toBe(200);
+        expect(await statusOf("practice")).toBe("CallLive");
+        expect((await Effect.runPromise(store.listCallTurns("practice"))).map((turn) => turn.text)).toEqual([
+          "Rehearsal started. Nobody is being called.",
+        ]);
+      });
+    });
+  });
+
+  test('hanging up in the Control Panel gives the microphone back, or says that it could not (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    for (const [action, status] of [
+      ["killCall", "CallKilled"],
+      ["completeCall", "CallCompleted"],
+      ["engageKillSwitch", "CallKilled"],
+    ] as const) {
+      await withTmpDir(async (dir) => {
+        await withBlueboxStore(dir, async (store) => {
+          const routes: string[] = [];
+          let helperBroken = true;
+          const post = await consoleActions(store, {
+            MacContinuity: createMacContinuityTransport({
+              binDir: dir,
+              platformOverride: "darwin",
+              runner: {
+                execFile: async (_file, args) => {
+                  if (helperBroken) throw new Error("route helper crashed");
+                  routes.push(args.join(" -> "));
+                  return { stdout: "", stderr: "" };
+                },
+              },
+            }),
+          });
+          const callId = "mac-1";
+          const send = (event: Call.Event) => Effect.runPromise(store.callMachine.send(event));
+          await send({ type: "prepareCall", callId, idempotencyKey: callId, destination: "+14155550101", voiceId: "af_heart", mode: "MacContinuity", recordRequested: false });
+          await send({ type: "armCall", callId });
+          await Effect.runPromise(
+            store.acquireAudioRouteLease({ callId, previousInput: "Room Mic", previousOutput: "Room Speakers", activeInput: "BlackHole 2ch", activeOutput: "Room Speakers" }),
+          );
+          await send({ type: "markArmed", callId });
+          await send({ type: "startLive", callId });
+
+          const failed = await post(action, { callId });
+          expect(failed).toMatchObject({ status: 409, body: expect.stringContaining("route helper crashed") as string });
+          expect(await Effect.runPromise(store.readAudioRouteLease())).toMatchObject({ previousInput: "Room Mic" });
+          helperBroken = false;
+          expect((await post(action, { callId })).status).toBe(200);
+          expect(routes).toEqual(["Room Mic -> Room Speakers"]);
+          expect(await Effect.runPromise(store.readAudioRouteLease())).toBeUndefined();
+          expect(Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId).status).toBe(status);
+        });
+      });
     }
   });
 });

@@ -22,7 +22,7 @@ import {
   CallNotFoundError,
   HangupRequiredError,
   InvalidDestinationError,
-  type PhoneTransportError,
+  PhoneTransportError,
   PolicyDeniedError,
   RecordingConsentError,
   type SecretVaultError,
@@ -110,6 +110,7 @@ export interface HangupCallResult {
 export interface EmergencyKillAllResult {
   readonly killSwitchEngaged: boolean
   readonly killedCallIds: readonly string[]
+  readonly stillRunning: readonly { readonly callId: string; readonly detail: string }[]
   readonly releasedLease: boolean
 }
 
@@ -170,6 +171,7 @@ export interface CallOrchestratorHandle {
     readonly hangupConfirmed?: boolean
     readonly outcome?: string
     readonly complete?: boolean
+    readonly kill?: boolean
   }): HangupCallResult!(
     CallNotFoundError |
       HangupRequiredError |
@@ -492,6 +494,9 @@ effect function runDialCall(
   }
 
   const transport = rt.transports[prepared.mode]
+  if (transport.unavailableReason !== undefined) {
+    throw new PhoneTransportError({ transport: transport.name, operation: "dial", detail: transport.unavailableReason })
+  }
   const armingState = try rt.store.callMachine.send({ type: "armCall", callId: input.callId })
   const armingSession = Call.findCall(armingState.calls, input.callId)
   try syncCallRecord(rt.store, armingSession)
@@ -541,6 +546,7 @@ effect function runHangupCall(
     readonly hangupConfirmed?: boolean
     readonly outcome?: string
     readonly complete?: boolean
+    readonly kill?: boolean
   },
 ): HangupCallResult!(
   CallNotFoundError |
@@ -565,17 +571,22 @@ effect function runHangupCall(
     try rt.relayHub.cancelCallTurns(input.callId)
   }
   const transport = rt.transports[session.mode]
-  const hangupResult = try transport.hangup(makeTransportContext(rt.store, session, record, hangupConfirmed))
+  const hangupResult: TransportHangupResult =
+    session.status === "CallPrepared"
+      ? { hangupConfirmed: true, leaseReleased: false }
+      : try transport.hangup(makeTransportContext(rt.store, session, record, hangupConfirmed))
   if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
     try rt.store.deleteRecordingFile(input.callId, record?.recordingPath)
   }
-  const nextState =
-    input.complete === true && session.status === "CallLive"
-      ? try rt.store.callMachine.send({ type: "completeCall", callId: input.callId, hangupConfirmed })
-      : try rt.store.callMachine.send({ type: "endCall", callId: input.callId, hangupConfirmed })
+  const nextState = try rt.store.callMachine.send({
+    type: input.kill === true ? "killCall" : input.complete === true && session.status === "CallLive" ? "completeCall" : "endCall",
+    callId: input.callId,
+    hangupConfirmed,
+  })
   const finalSession = Call.findCall(nextState.calls, input.callId)
   const finalRecord = try syncCallRecord(rt.store, finalSession, {
-    outcome: input.outcome ?? (input.complete === true ? "completed" : "ended"),
+    outcome: input.outcome ?? (input.kill === true ? "killed" : input.complete === true ? "completed" : "ended"),
+    ...(finalSession.recordingSaved ? {} : { recordingPath: "" }),
     endedAt: try Clock.currentTimeMillis,
   })
   return { session: finalSession, record: finalRecord, hangupResult }
@@ -692,40 +703,18 @@ effect function runEmergencyKillAll(
   }
   const callState = try rt.store.callMachine.get()
   const killedCallIds: string[] = []
+  const stillRunning: { readonly callId: string; readonly detail: string }[] = []
   let releasedLease = false
 
-  for (const session of callState.calls) {
-    if (Call.isTerminalCall(session.status)) {
-      continue
+  for (const { callId } of callState.calls.filter((call) => !Call.isTerminalCall(call.status))) {
+    const stopped = runHangupCall(rt, { callId, hangupConfirmed: true, kill: true, outcome: reason }) catch (err) => {
+      stillRunning.push({ callId, detail: toErrorMessage(err) })
+      return undefined
     }
-    if (rt.relayHub !== undefined) {
-      try rt.relayHub.cancelCallTurns(session.callId)
+    if (stopped !== undefined) {
+      killedCallIds.push(callId)
+      releasedLease ||= stopped.hangupResult.leaseReleased
     }
-    const record = try rt.store.getCallRecord(session.callId)
-    const transport = rt.transports[session.mode]
-    const hung = transport.hangup(makeTransportContext(rt.store, session, record, true)) catch () => undefined
-    if (hung?.leaseReleased === true) {
-      releasedLease = true
-    }
-    const extraReleased = rt.store.releaseAudioRouteLease(session.callId, true) catch () => undefined
-    if (extraReleased !== undefined) {
-      releasedLease = true
-    }
-    if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
-      try rt.store.deleteRecordingFile(session.callId, record?.recordingPath)
-    }
-    const afterKill = try rt.store.callMachine.send({
-      type: "killCall",
-      callId: session.callId,
-      hangupConfirmed: true,
-    })
-    const killedSession = Call.findCall(afterKill.calls, session.callId)
-    try syncCallRecord(rt.store, killedSession, {
-      outcome: reason,
-      recordingPath: killedSession.recordingSaved ? (record?.recordingPath ?? "") : "",
-      endedAt: try Clock.currentTimeMillis,
-    })
-    killedCallIds.push(session.callId)
   }
 
   const staleRecovery = rt.store.recoverStaleAudioRouteLease() catch () => undefined
@@ -736,6 +725,7 @@ effect function runEmergencyKillAll(
   return {
     killSwitchEngaged: true,
     killedCallIds,
+    stillRunning,
     releasedLease,
   }
 }

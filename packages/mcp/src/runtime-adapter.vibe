@@ -386,6 +386,7 @@ export effect function makeStoreBlueboxBackend(
         summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
       }
     },
+    explainUnavailableDial: (mode) => transports[mode].unavailableReason,
     effect armPreparedCall(input) {
       return try armViaStoreTransport(store, transports, input)
     },

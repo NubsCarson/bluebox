@@ -84,6 +84,7 @@ export {
   type VadConfig,
   type VoiceBridge,
   type VoiceSynthesisInput,
+  NOBODY_WOULD_TALK_MESSAGE,
   appendSilenceTailWav,
   createCarrierTransport,
   createDeterministicVoiceBridge,

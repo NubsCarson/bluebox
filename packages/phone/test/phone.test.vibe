@@ -1,12 +1,13 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
 import { assert, describe, it } from "@effect/vitest"
-import { CARTESIA_API_KEY_SECRET_ID, Pairing, Policy, containsSecretText, sha256Hex } from "@bluebox/core"
+import { CARTESIA_API_KEY_SECRET_ID, Call, Pairing, Policy, containsSecretText, sha256Hex, toErrorMessage } from "@bluebox/core"
 import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16 } from "@bluebox/voice"
 import {
   CallBrainError,
   LATEST_SCHEMA_VERSION,
   type LiveDuplexEvent,
   type MacCommandRunner,
+  NOBODY_WOULD_TALK_MESSAGE,
   StorageError,
   appendSilenceTailWav,
   createCallOrchestrator,
@@ -663,6 +664,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
               store,
               transports: {
                 MacContinuity: createMacContinuityTransport({
+                  onTapAudioChunk: () => undefined,
                   platformOverride: "linux",
                   runner: fakeMacRunner,
                 }),
@@ -705,10 +707,31 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                   platformOverride: "darwin",
                   runner: fakeMacRunner,
                   voiceBridge: createDeterministicVoiceBridge(),
+                  onTapAudioChunk: () => undefined,
                 }),
                 Carrier: carrierTransport,
               },
             })
+
+            const deafOrchestrator = createCallOrchestrator({
+              store,
+              transports: {
+                MacContinuity: createMacContinuityTransport({ platformOverride: "darwin", runner: fakeMacRunner }),
+              },
+            })
+            for (const mode of ["MacContinuity", "Carrier"] as const) {
+              const callId = `deaf-${mode}`
+              try deafOrchestrator.prepareCall({ callId, idempotencyKey: callId, destination: "+14155550101", mode })
+              const refused =
+                deafOrchestrator.dialCall({ callId, humanConfirmed: true }) catch (err) => ({ message: toErrorMessage(err) })
+              const kept = Call.findCall((try store.callMachine.get()).calls, callId)
+              try Effect.try(() => {
+                assert.deepStrictEqual(refused, { message: NOBODY_WOULD_TALK_MESSAGE })
+                assert.strictEqual(kept.status, "CallPrepared")
+                assert.deepStrictEqual(macCommands, [])
+              })
+              try deafOrchestrator.hangupCall({ callId, kill: true })
+            }
 
             const livePrep = try macOrchestrator.prepareCall({
               callId: "mac-live-1",
@@ -989,6 +1012,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               store,
               transports: {
                 MacContinuity: createMacContinuityTransport({
+                  onTapAudioChunk: () => undefined,
                   binDir: "/opt/bluebox/bin",
                   platformOverride: "darwin",
                   runner: {
@@ -1018,6 +1042,46 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               failingTapOrchestrator.dialCall({ callId: prep.session.callId, humanConfirmed: true }) catch (err) =>
                 err._tag
             const leaseAfterTapFail = try store.readAudioRouteLease()
+
+            let routeHelperBroken = true
+            const restoring = createMacContinuityTransport({
+              binDir: "/opt/bluebox/bin",
+              platformOverride: "darwin",
+              runner: {
+                async execFile(file, args) {
+                  if (routeHelperBroken) throw new Error("route helper crashed")
+                  tapFailCommands.push(`${file} ${args.join(" ")}`.trim())
+                  return { stdout: "", stderr: "" }
+                },
+              },
+            })
+            const endedCall = {
+              callId: "mac-restore",
+              destination: "+14155550199",
+              voiceId: "af_heart",
+              objective: "",
+              hangupConfirmed: true,
+              store,
+            }
+            try store.acquireAudioRouteLease({
+              callId: "mac-restore",
+              previousInput: "Room Mic",
+              previousOutput: "Room Speakers",
+              activeInput: "BlackHole 2ch",
+              activeOutput: "Room Speakers",
+            })
+            const failedRestore = restoring.hangup(endedCall) catch (err) => ({ message: toErrorMessage(err) })
+            const keptLease = try store.readAudioRouteLease()
+            routeHelperBroken = false
+            const restored = try restoring.hangup(endedCall)
+            const leaseAfterRestore = try store.readAudioRouteLease()
+            try Effect.try(() => {
+              assert.deepStrictEqual(failedRestore, { message: "route helper crashed" })
+              assert.strictEqual(keptLease?.previousInput, "Room Mic")
+              assert.strictEqual(restored.leaseReleased, true)
+              assert.strictEqual(tapFailCommands.at(-1), "/opt/bluebox/bin/bluebox-audio-route Room Mic Room Speakers")
+              assert.strictEqual(leaseAfterRestore, undefined)
+            })
             const recordAfterTapFail = try store.getCallRecord(prep.session.callId)
 
             let receivedBytes = 0

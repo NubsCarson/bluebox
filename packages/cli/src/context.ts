@@ -5,9 +5,14 @@ import {
   sha256Hex,
 } from "@bluebox/core";
 import {
+  createCarrierTransport,
+  createMacContinuityTransport,
+  createRehearsalTransport,
+  createVoiceClientBridge,
   openBlueboxStore,
   resolveDataDir,
   type BlueboxStoreHandle,
+  type CallTransport,
 } from "@bluebox/phone";
 import {
   DEFAULT_VOICE_DAEMON_HOST,
@@ -16,6 +21,7 @@ import {
   type VoiceClient,
 } from "@bluebox/voice";
 import { Effect } from "effect";
+import path from "node:path";
 
 export { resolveDataDir };
 
@@ -50,6 +56,31 @@ export function createCliVoiceClient(options: {
     dataDir: options.dataDir,
     ...(options.machine ? { machine: options.machine } : {}),
   });
+}
+
+export function createCliTransports(
+  dataDir: string,
+  voiceClient: VoiceClient,
+): Readonly<Record<Call.CallMode, CallTransport>> {
+  const voiceBridge = createVoiceClientBridge(voiceClient);
+  return {
+    Rehearsal: createRehearsalTransport({ voiceBridge }),
+    MacContinuity: createMacContinuityTransport({
+      voiceBridge,
+      dataDir,
+      binDir: path.join(dataDir, "bin"),
+    }),
+    Carrier: createCarrierTransport({ voiceBridge }),
+  };
+}
+
+export function describeStillRunning(
+  stillRunning: readonly { readonly callId: string; readonly detail: string }[],
+): string {
+  return [
+    `New calls are blocked, but ${String(stillRunning.length)} call(s) could not be ended:`,
+    ...stillRunning.map((call) => `${call.callId}: ${call.detail}`),
+  ].join(" ");
 }
 
 export async function evaluateLiveDialPolicy(

@@ -67,7 +67,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 ## Hard Safety Airgap Rules (NEVER Violate)
 
 1. **NEVER self-approve agent pairing or OAuth consent.** A pairing shows a code. Only the person approves it, in the Control Panel or with `bluebox pair approve <code>`. The `/oauth/authorize` page cannot approve anything; it continues once the person has.
-2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name, E.164 number, prepared `callId`, and `tel:` URI for explicit human approval in the Console or CLI.
+2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name and E.164 number, and give the person the `bluebox call live` command to run.
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
@@ -166,7 +166,7 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 ### Agent Phone & Rehearsal
 - `call_rehearse` — Run a zero-dialing multi-turn local rehearsal (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). Works under `LocalSafe` with no CoreAudio lease.
 - `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `recordRequested`, `callId`, `idempotencyKey`).
-- `call_dial` — Evaluate `Policy.Machine` posture/allowlist/kill-switch/human confirmation and arm a prepared call (`callId`).
+- `call_dial` — Start a prepared rehearsal (`callId`). For a real phone line it checks the safety policy and then answers `NOT_AVAILABLE`: only the person's `bluebox call live` command can listen and talk on a real line so far.
 - `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`.
 - `call_hangup` — End or kill an active call (`callId`, optional `kill`, `hangupConfirmed`, `reason`).
 

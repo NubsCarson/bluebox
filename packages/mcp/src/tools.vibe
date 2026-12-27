@@ -132,7 +132,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_dial",
-    description: "Evaluate Policy posture, kill switch, allowlist, and human confirmation before arming and dialing a prepared call.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'bluebox call live' command can place the call so far.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
