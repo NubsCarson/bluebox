@@ -381,3 +381,60 @@ lemma release_ensures(w: Wallet, holdId: int)
     JobsBridge(after);
   }
 }
+
+lemma PlanTimeStaysWithin(init: int, ps: seq<PlanPayment>, limitTime: int)
+  requires init <= limitTime
+  requires forall p :: p in ps ==> (opensTime(p) ==> p.paidUntil <= limitTime)
+  ensures Std.Collections.Seq.FoldLeft((latest: int, p: PlanPayment) => (if (opensTime(p) && (p.paidUntil > latest)) then p.paidUntil else latest), init, ps) <= limitTime
+  decreases |ps|
+{
+  if |ps| > 0 {
+    assert ps[0] in ps;
+    forall p | p in ps[1..]
+      ensures opensTime(p) ==> p.paidUntil <= limitTime
+    {
+      assert p in ps;
+    }
+    PlanTimeStaysWithin(if (opensTime(ps[0]) && (ps[0].paidUntil > init)) then ps[0].paidUntil else init, ps[1..], limitTime);
+  }
+}
+
+lemma PlanTimeCoversEach(init: int, ps: seq<PlanPayment>)
+  ensures Std.Collections.Seq.FoldLeft((latest: int, p: PlanPayment) => (if (opensTime(p) && (p.paidUntil > latest)) then p.paidUntil else latest), init, ps) >= init
+  ensures forall p :: p in ps ==> (opensTime(p) ==> p.paidUntil <= Std.Collections.Seq.FoldLeft((latest: int, p: PlanPayment) => (if (opensTime(p) && (p.paidUntil > latest)) then p.paidUntil else latest), init, ps))
+  decreases |ps|
+{
+  if |ps| > 0 {
+    PlanTimeCoversEach(if (opensTime(ps[0]) && (ps[0].paidUntil > init)) then ps[0].paidUntil else init, ps[1..]);
+    forall p | p in ps
+      ensures opensTime(p) ==> p.paidUntil <= Std.Collections.Seq.FoldLeft((latest: int, p: PlanPayment) => (if (opensTime(p) && (p.paidUntil > latest)) then p.paidUntil else latest), init, ps)
+    {
+      if p != ps[0] {
+        assert p in ps[1..];
+      }
+    }
+  }
+}
+
+lemma lawAPlanNeverPassesTheTimeThatStillCounts_ensures(planPayments: seq<PlanPayment>, limitTime: int)
+  ensures (lawAPlanNeverPassesTheTimeThatStillCounts(planPayments, limitTime) == true)
+{
+  if limitTime >= 0 && (forall p :: p in planPayments ==> (opensTime(p) ==> p.paidUntil <= limitTime)) {
+    PlanTimeStaysWithin(0, planPayments, limitTime);
+  }
+}
+
+lemma lawPaidTimeIsNeverCutShort_ensures(planPayments: seq<PlanPayment>)
+  ensures (lawPaidTimeIsNeverCutShort(planPayments) == true)
+{
+  PlanTimeCoversEach(0, planPayments);
+}
+
+lemma lawAPlanWithNothingPaidIsClosed_ensures(planPayments: seq<PlanPayment>)
+  ensures (lawAPlanWithNothingPaidIsClosed(planPayments) == true)
+{
+  PlanTimeCoversEach(0, planPayments);
+  if forall p :: p in planPayments ==> !opensTime(p) {
+    PlanTimeStaysWithin(0, planPayments, 0);
+  }
+}

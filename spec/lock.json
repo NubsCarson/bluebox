@@ -50,8 +50,8 @@
         "678a5f8a0e2f"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "52455f2c06f9",
-        "9fd5afe6e4e5",
+        "abb31e99b56a",
+        "4d5bd57b0002",
         "f39b1db85494"
       ]
     },
@@ -80,6 +80,22 @@
         "d191b8279797",
         "dabf0244e0e1",
         "8186e334eb27"
+      ],
+      "## Story: Buy a plan or a top-up and get exactly that": [
+        "9ea09912a653"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / Only the whole price of one thing counts": [
+        "f70d4e2e9ed0",
+        "1329eeaaef4b"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / A lost dispute returns the whole payment, and the account waits for the owner": [
+        "f604c9aec627",
+        "cd36e54b55f2",
+        "8186e334eb27"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / Plan time is paid time that was not given back": [
+        "267835d810be",
+        "529240973233"
       ]
     },
     "spec/console/index.md": {
