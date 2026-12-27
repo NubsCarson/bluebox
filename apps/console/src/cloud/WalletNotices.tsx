@@ -16,7 +16,10 @@ export function WalletNotices({ money }: { readonly money: WalletView }) {
         <Alert variant="destructive">This account is on hold. No work runs. Write to us to find out why.</Alert>
       ) : null}
       {money.left < 0 ? (
-        <Alert variant="destructive">More was used than is paid for after a refund or dispute. Add money to go on.</Alert>
+        <Alert variant="destructive">
+          More was used than is paid for after a refund or dispute.
+          {money.frozen || money.disputed ? "" : " Add money to go on."}
+        </Alert>
       ) : null}
     </>
   );
