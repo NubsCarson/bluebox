@@ -15,13 +15,26 @@ import {
   jsonResponse,
   randomOpaqueToken,
   randomUserCode,
-  readUtf8IfExists,
   tryParseJsonRecord,
-  writeUtf8Atomic,
   type HttpResponseSpec,
-  type RawHttpRequest,
-} from "./platform.ts"
+} from "./web.ts"
 import type { McpCallContext } from "./backend.vibe"
+import type { RawHttpRequest } from "./platform.ts"
+
+export type OAuthRequest = Pick<RawHttpRequest, "method" | "pathname" | "searchParams" | "headers" | "rawBody">
+
+export interface OAuthSite {
+  readonly issuer: string
+  readonly resource: string
+  readonly endpoints: string
+  readonly scopes: readonly string[]
+  readonly approvalPage?: (consentToken: string) => string
+}
+
+export interface OAuthStorage {
+  readonly load: () => string | undefined
+  readonly save: (text: string) => void
+}
 
 export interface RegisteredOAuthClient {
   readonly clientId: string
@@ -45,37 +58,35 @@ export interface HashedTokenRecord {
   readonly rotated: boolean
 }
 
+export interface PendingConsent {
+  readonly csrfHash: string
+  readonly sessionId: string
+  readonly userCode: string
+  readonly clientId: string
+  readonly clientName: string
+  readonly redirectUri: string
+  readonly state: string
+  readonly scope: string
+  readonly codeChallenge: string
+  readonly codeChallengeMethod: "S256"
+  readonly expiresAt: number
+}
+
+interface AuthCode {
+  readonly codeHash: string
+  readonly sessionId: string
+  readonly clientId: string
+  readonly redirectUri: string
+  readonly codeChallenge: string
+  readonly actorId: string
+  readonly scope: string
+  readonly expiresAt: number
+}
+
 export interface OAuthStoreState {
   readonly clients: Map<string, RegisteredOAuthClient>
-  readonly consents: Map<
-    string,
-    {
-      readonly csrfHash: string
-      readonly sessionId: string
-      readonly userCode: string
-      readonly clientId: string
-      readonly clientName: string
-      readonly redirectUri: string
-      readonly state: string
-      readonly scope: string
-      readonly codeChallenge: string
-      readonly codeChallengeMethod: "S256"
-      readonly expiresAt: number
-    }
-  >
-  readonly authCodes: Map<
-    string,
-    {
-      readonly codeHash: string
-      readonly sessionId: string
-      readonly clientId: string
-      readonly redirectUri: string
-      readonly codeChallenge: string
-      readonly actorId: string
-      readonly scope: string
-      readonly expiresAt: number
-    }
-  >
+  readonly consents: Map<string, PendingConsent>
+  readonly authCodes: Map<string, AuthCode>
   readonly tokens: Map<string, HashedTokenRecord>
   readonly persist: () => void
 }
@@ -129,37 +140,25 @@ const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/
 const CUSTOM_SCHEME_RE = /^[a-z][a-z0-9+.-]*:$/
 
-function loadPersistedOAuth(persistPath: string): {
-  readonly clients: Map<string, RegisteredOAuthClient>
-  readonly tokens: Map<string, HashedTokenRecord>
-} {
-  const clients = new Map<string, RegisteredOAuthClient>()
-  const tokens = new Map<string, HashedTokenRecord>()
-  const raw = readUtf8IfExists(persistPath)
-  if (!raw) {
-    return { clients, tokens }
-  }
-  const rec = tryParseJsonRecord(raw)
-  if (!rec) {
-    return { clients, tokens }
-  }
-  if (Array.isArray(rec.clients)) {
-    for (const entry of rec.clients) {
-      if (typeof entry === "object" && entry !== null && typeof (entry as { readonly clientId?: unknown }).clientId === "string") {
-        const client = entry as RegisteredOAuthClient
-        clients.set(client.clientId, client)
-      }
+function readEntries<Entry>(list: unknown, key: keyof Entry & string): Map<string, Entry> {
+  const entries = new Map<string, Entry>()
+  for (const entry of Array.isArray(list) ? list : []) {
+    const id = typeof entry === "object" && entry !== null ? (entry as Readonly<Record<string, unknown>>)[key] : undefined
+    if (typeof id === "string") {
+      entries.set(id, entry as Entry)
     }
   }
-  if (Array.isArray(rec.tokens)) {
-    for (const entry of rec.tokens) {
-      if (typeof entry === "object" && entry !== null && typeof (entry as { readonly tokenHash?: unknown }).tokenHash === "string") {
-        const token = entry as HashedTokenRecord
-        tokens.set(token.tokenHash, token)
-      }
-    }
+  return entries
+}
+
+function readStored(raw: string | undefined): Omit<OAuthStoreState, "persist"> {
+  const stored = tryParseJsonRecord(raw ?? "") ?? {}
+  return {
+    clients: readEntries<RegisteredOAuthClient>(stored.clients, "clientId"),
+    consents: readEntries<PendingConsent>(stored.consents, "csrfHash"),
+    authCodes: readEntries<AuthCode>(stored.authCodes, "codeHash"),
+    tokens: readEntries<HashedTokenRecord>(stored.tokens, "tokenHash"),
   }
-  return { clients, tokens }
 }
 
 export service OAuthServerStore {
@@ -181,39 +180,24 @@ effect function syncPairingClock(): Pairing.PairingState!!Pairing.Machine {
   return state
 }
 
-export effect function makeOAuthServerStore(persistPath?: string): OAuthServerStore.Shape!! {
-  const loaded = persistPath
-    ? (Effect.try(() => loadPersistedOAuth(persistPath)) catch () => ({
-        clients: new Map<string, RegisteredOAuthClient>(),
-        tokens: new Map<string, HashedTokenRecord>(),
-      }))
-    : {
-        clients: new Map<string, RegisteredOAuthClient>(),
-        tokens: new Map<string, HashedTokenRecord>(),
-      }
-
+export effect function makeOAuthServerStore(storage?: OAuthStorage): OAuthServerStore.Shape!! {
+  const loaded = readStored(Effect.try(() => storage?.load()) catch () => undefined)
   const persist = () => {
-    if (!persistPath) {
-      return
-    }
-    const serialized = safeJsonStringify(
-      {
-        version: 1,
-        clients: Array.from(loaded.clients.values()),
-        tokens: Array.from(loaded.tokens.values()),
-      },
-      2,
+    storage?.save(
+      safeJsonStringify(
+        {
+          version: 1,
+          clients: Array.from(loaded.clients.values()),
+          consents: Array.from(loaded.consents.values()),
+          authCodes: Array.from(loaded.authCodes.values()),
+          tokens: Array.from(loaded.tokens.values()),
+        },
+        2,
+      ),
     )
-    writeUtf8Atomic(persistPath, `${serialized}\n`)
   }
 
-  const ref = try Ref.make<OAuthStoreState>({
-    clients: loaded.clients,
-    consents: new Map(),
-    authCodes: new Map(),
-    tokens: loaded.tokens,
-    persist,
-  })
+  const ref = try Ref.make<OAuthStoreState>({ ...loaded, persist })
 
   return {
     effect getState() {
@@ -271,33 +255,36 @@ export effect function makeOAuthServerStore(persistPath?: string): OAuthServerSt
   }
 }
 
-export function oauthServerStoreLayer(persistPath?: string) {
-  return Layer.effect(OAuthServerStore, makeOAuthServerStore(persistPath))
+export function oauthServerStoreLayer(storage?: OAuthStorage) {
+  return Layer.effect(OAuthServerStore, makeOAuthServerStore(storage))
 }
 
-export function buildProtectedResourceMetadata(issuer: string) {
+export function ownSite(issuer: string): OAuthSite {
   const base = issuer.replace(/\/$/, "")
+  return { issuer: base, resource: `${base}/mcp`, endpoints: `${base}/oauth`, scopes: SUPPORTED_OAUTH_SCOPES }
+}
+
+export function buildProtectedResourceMetadata(site: OAuthSite) {
   return {
-    resource: `${base}/mcp`,
-    authorization_servers: [base],
-    scopes_supported: [...SUPPORTED_OAUTH_SCOPES],
+    resource: site.resource,
+    authorization_servers: [site.issuer],
+    scopes_supported: site.scopes,
     bearer_methods_supported: ["header"],
   }
 }
 
-export function buildAuthorizationServerMetadata(issuer: string) {
-  const base = issuer.replace(/\/$/, "")
+export function buildAuthorizationServerMetadata(site: OAuthSite) {
   return {
-    issuer: base,
-    authorization_endpoint: `${base}/oauth/authorize`,
-    token_endpoint: `${base}/oauth/token`,
-    registration_endpoint: `${base}/oauth/register`,
-    revocation_endpoint: `${base}/oauth/revoke`,
+    issuer: site.issuer,
+    authorization_endpoint: `${site.endpoints}/authorize`,
+    token_endpoint: `${site.endpoints}/token`,
+    registration_endpoint: `${site.endpoints}/register`,
+    revocation_endpoint: `${site.endpoints}/revoke`,
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [...SUPPORTED_OAUTH_SCOPES],
+    scopes_supported: site.scopes,
   }
 }
 
@@ -342,7 +329,7 @@ function returnSource(redirectUri: string): string {
   return /^https?:$/.test(target.protocol) ? target.origin : target.protocol
 }
 
-function isOriginAllowed(headers: RawHttpRequest["headers"], issuer: string): boolean {
+function isOriginAllowed(headers: OAuthRequest["headers"], issuer: string): boolean {
   const { origin } = headers
   if (origin === undefined || origin.trim() === "" || (isLocalRequest(headers) && isSameOriginRequest(headers))) {
     return true
@@ -354,7 +341,7 @@ function isOriginAllowed(headers: RawHttpRequest["headers"], issuer: string): bo
   }
 }
 
-function parseBodyFields(request: RawHttpRequest): Readonly<Record<string, string>> {
+function parseBodyFields(request: OAuthRequest): Readonly<Record<string, string>> {
   const contentType = (request.headers["content-type"] ?? "").toLowerCase()
   if (contentType.includes("application/json")) {
     const parsed = tryParseJsonRecord(request.rawBody)
@@ -553,7 +540,11 @@ effect function revokeTokenFamily(store: OAuthStoreState, tokenId: string, famil
   }
 }
 
-effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequest): HttpResponseSpec!! {
+effect function handleOAuthRegister(
+  store: OAuthStoreState,
+  site: OAuthSite,
+  request: OAuthRequest,
+): HttpResponseSpec!! {
   const obj = tryParseJsonRecord(request.rawBody)
   if (!obj) {
     return jsonResponse(400, { error: "invalid_client_metadata", error_description: "Expected JSON object" })
@@ -592,7 +583,7 @@ effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequ
     }
     rawRedirects.push(entry)
   }
-  const supportedSet = new Set<string>(SUPPORTED_OAUTH_SCOPES)
+  const supportedSet = new Set<string>(site.scopes)
   let scopes: readonly string[]
   if (typeof obj.scope === "string" && obj.scope.trim().length > 0) {
     const seen = new Set<string>()
@@ -611,7 +602,7 @@ effect function handleOAuthRegister(store: OAuthStoreState, request: RawHttpRequ
     }
     scopes = filtered
   } else {
-    scopes = [...DEFAULT_OAUTH_SCOPES]
+    scopes = DEFAULT_OAUTH_SCOPES.filter((scope) => supportedSet.has(scope))
   }
   const clientId = `client-${(try orDie(Effect.try(() => randomOpaqueToken(12)))).slice(0, 16)}`
   const now = Math.floor(Date.now() / 1000)
@@ -682,7 +673,7 @@ function redirectWithParams(
   }
 }
 
-effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttpRequest) {
+effect function handleOAuthAuthorizeGet(store: OAuthStoreState, site: OAuthSite, request: OAuthRequest) {
   const policy = try Policy.Machine
   const pairing = try Pairing.Machine
   const clientId = request.searchParams.client_id ?? ""
@@ -753,6 +744,9 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
     codeChallengeMethod: "S256",
     expiresAt,
   })
+  if (site.approvalPage !== undefined) {
+    return redirectWithParams(site.approvalPage(csrfToken), {})
+  }
 
   const policyState = try policy.get()
   const htmlBody = renderConsentHtml({
@@ -777,7 +771,7 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
   }
 }
 
-effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string, request: RawHttpRequest) {
+effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string, request: OAuthRequest) {
   const pairing = try Pairing.Machine
   const contentType = (request.headers["content-type"] ?? "").toLowerCase()
   if (!contentType.includes("application/x-www-form-urlencoded")) {
@@ -861,7 +855,7 @@ effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string,
   )
 }
 
-effect function handleOAuthToken(store: OAuthStoreState, request: RawHttpRequest) {
+effect function handleOAuthToken(store: OAuthStoreState, request: OAuthRequest) {
   const fields = parseBodyFields(request)
   const grantType = fields.grant_type ?? ""
   const pState = try syncPairingClock()
@@ -946,7 +940,7 @@ effect function handleOAuthToken(store: OAuthStoreState, request: RawHttpRequest
   return jsonResponse(400, { error: "unsupported_grant_type", error_description: "Supported: authorization_code, refresh_token" })
 }
 
-effect function handleOAuthRevoke(store: OAuthStoreState, request: RawHttpRequest) {
+effect function handleOAuthRevoke(store: OAuthStoreState, request: OAuthRequest) {
   const fields = parseBodyFields(request)
   const rawToken = fields.token ?? ""
   if (rawToken !== "") {
@@ -959,27 +953,48 @@ effect function handleOAuthRevoke(store: OAuthStoreState, request: RawHttpReques
   return jsonResponse(200, { revoked: true })
 }
 
+export effect function findConsent(consentToken: string): (PendingConsent | undefined)!!(OAuthServerStore | Pairing.Machine) {
+  const store = try (try OAuthServerStore).getState()
+  const now = (try syncPairingClock()).clock
+  const pending = store.consents.get(sha256Hex(consentToken))
+  return pending !== undefined && pending.expiresAt > now ? pending : undefined
+}
+
+export effect function revokeSession(sessionId: string): void!!(OAuthServerStore | Pairing.Machine) {
+  const store = try (try OAuthServerStore).getState()
+  const pairing = try Pairing.Machine
+  for (const [hash, code] of store.authCodes.entries()) {
+    if (code.sessionId === sessionId) {
+      store.authCodes.delete(hash)
+    }
+  }
+  pairing.send({ type: "revokePairing", sessionId }) catch () => undefined
+  const { tokenId } = Pairing.findPairing((try pairing.get()).sessions, sessionId)
+  const family = Array.from(store.tokens.values()).find((record) => record.sessionId === sessionId)
+  try revokeTokenFamily(store, tokenId, family?.familyId ?? "")
+}
+
 export effect function handleOAuthRequest(
-  issuer: string,
-  request: RawHttpRequest,
+  site: OAuthSite,
+  request: OAuthRequest,
 ): (HttpResponseSpec | undefined)!!(OAuthServerStore | Policy.Machine | Pairing.Machine) {
   const oauthStore = try OAuthServerStore
   const store = try oauthStore.getState()
 
   if (request.pathname === "/.well-known/oauth-protected-resource" && request.method === "GET") {
-    return jsonResponse(200, buildProtectedResourceMetadata(issuer))
+    return jsonResponse(200, buildProtectedResourceMetadata(site))
   }
   if (request.pathname === "/.well-known/oauth-authorization-server" && request.method === "GET") {
-    return jsonResponse(200, buildAuthorizationServerMetadata(issuer))
+    return jsonResponse(200, buildAuthorizationServerMetadata(site))
   }
   if (request.pathname === "/oauth/register" && request.method === "POST") {
-    return try handleOAuthRegister(store, request)
+    return try handleOAuthRegister(store, site, request)
   }
   if (request.pathname === "/oauth/authorize" && request.method === "GET") {
-    return try handleOAuthAuthorizeGet(store, request)
+    return try handleOAuthAuthorizeGet(store, site, request)
   }
   if (request.pathname === "/oauth/authorize" && request.method === "POST") {
-    return try handleOAuthAuthorizePost(store, issuer, request)
+    return try handleOAuthAuthorizePost(store, site.issuer, request)
   }
   if (request.pathname === "/oauth/token" && request.method === "POST") {
     return try handleOAuthToken(store, request)

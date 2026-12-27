@@ -74,12 +74,14 @@ export {
   handleOAuthRequest,
   makeOAuthServerStore,
   oauthServerStoreLayer,
+  ownSite,
   type HashedTokenRecord,
   type OAuthStoreState,
   type RegisteredOAuthClient,
 } from "./oauth.vibe"
 
 export {
+  answerLinkedAgent,
   buildScopedSdkServer,
   connectInMemoryMcpClient,
   startHttpMcpServer,
@@ -96,13 +98,9 @@ export {
 
 export {
   connectStdioServer,
-  jsonResponse,
-  randomOpaqueToken,
-  randomUserCode,
+  fileStorage,
   readUtf8IfExists,
-  tryParseJsonRecord,
   writeUtf8Atomic,
-  type HttpResponseSpec,
   type HttpUpgradeHandler,
   type InMemoryMcpPair,
   type RawHttpRequest,
@@ -111,3 +109,7 @@ export {
   type StdioServerHandle,
   type StdioServerOptions,
 } from "./platform.ts"
+
+export { jsonResponse, randomOpaqueToken, randomUserCode, tryParseJsonRecord, type HttpResponseSpec } from "./web.ts"
+
+export { permissionOfMessage } from "./permissions.vibe"

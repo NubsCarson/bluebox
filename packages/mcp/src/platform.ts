@@ -10,6 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   CallToolRequestSchema,
+  JSONRPCMessageSchema,
   ListToolsRequestSchema,
   isJSONRPCErrorResponse,
   isJSONRPCNotification,
@@ -22,6 +23,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import AjvImport, { type ValidateFunction } from "ajv";
 import { BLUEBOX_VERSION } from "@bluebox/core";
+import type { HttpResponseSpec } from "./web.ts";
 
 interface AjvConstructor {
   new (options?: { readonly allErrors?: boolean; readonly strict?: boolean }): {
@@ -67,20 +69,6 @@ export function compileStrictSchema(schema: Record<string, unknown>): (input: un
   };
 }
 
-export function randomOpaqueToken(bytes: number): string {
-  return randomBytes(bytes).toString("base64url");
-}
-
-export function randomUserCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const raw = randomBytes(6);
-  let out = "BLUE-";
-  for (let i = 0; i < raw.length; i++) {
-    out += alphabet.charAt((raw[i] ?? 0) % alphabet.length);
-  }
-  return out;
-}
-
 export function readUtf8IfExists(filePath: string): string | undefined {
   if (!fs.existsSync(filePath)) {
     return undefined;
@@ -101,16 +89,8 @@ export function writeUtf8Atomic(filePath: string, content: string): void {
 }
 
 /** @throws {never} */
-export function tryParseJsonRecord(raw: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return undefined;
-    }
-    return parsed as Readonly<Record<string, unknown>>;
-  } catch {
-    return undefined;
-  }
+export function fileStorage(filePath: string): { readonly load: () => string | undefined; readonly save: (text: string) => void } {
+  return { load: () => readUtf8IfExists(filePath), save: (text) => writeUtf8Atomic(filePath, `${text}\n`) };
 }
 
 /** @throws {never} */
@@ -315,6 +295,29 @@ export async function createInMemoryMcpPair(
   };
 }
 
+/** @throws {never} */
+export function readMcpMessage(raw: string): JSONRPCMessage | undefined {
+  const parsed = tryParseJsonValue(raw);
+  return parsed.ok ? JSONRPCMessageSchema.safeParse(parsed.value).data : undefined;
+}
+
+export async function answerOnce(server: Server, message: JSONRPCMessage): Promise<JSONRPCMessage | undefined> {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const answer = Promise.withResolvers<JSONRPCMessage | undefined>();
+  clientSide.onmessage = (reply) => {
+    if (isJSONRPCResultResponse(reply) || isJSONRPCErrorResponse(reply)) {
+      answer.resolve(reply);
+    }
+  };
+  await server.connect(serverSide);
+  try {
+    await clientSide.send(message);
+    return isJSONRPCRequest(message) ? await answer.promise : undefined;
+  } finally {
+    await server.close();
+  }
+}
+
 export interface RawHttpRequest {
   readonly method: string;
   readonly url: string;
@@ -324,31 +327,6 @@ export interface RawHttpRequest {
   readonly rawBody: string;
   readonly incoming: IncomingMessage;
   readonly response: ServerResponse;
-}
-
-export interface HttpResponseSpec {
-  readonly status: number;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly body?: string | Uint8Array;
-  readonly handled?: boolean;
-}
-
-/** @throws {never} */
-export function jsonResponse(
-  status: number,
-  body: unknown,
-  extraHeaders?: Readonly<Record<string, string>>,
-): HttpResponseSpec {
-  return {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-      ...(extraHeaders ?? {}),
-    },
-    body: JSON.stringify(body),
-  };
 }
 
 export interface RunningHttpServer {
@@ -590,14 +568,4 @@ export async function startNodeHttpServer(
       });
     },
   };
-}
-
-/** @throws {never} */
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

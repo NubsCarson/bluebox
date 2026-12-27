@@ -30,6 +30,7 @@ import {
   inMemoryBlueboxBackendLayer,
   makeBlueboxRuntimeMcpLayer,
   makeInMemoryBlueboxBackend,
+  fileStorage,
   oauthServerStoreLayer,
   searchContacts,
   startHttpMcpServer,
@@ -53,7 +54,7 @@ function makeTestLayers(persistPath?: string) {
     Call.machine(),
     Pairing.machine(),
     inMemoryBlueboxBackendLayer(),
-    oauthServerStoreLayer(persistPath),
+    oauthServerStoreLayer(persistPath === undefined ? undefined : fileStorage(persistPath)),
   )
 }
 

@@ -1,15 +1,15 @@
-import { BLUEBOX_VERSION, Call, Pairing, Policy, Voice } from "@bluebox/core"
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { BLUEBOX_VERSION, Call, Pairing, Policy, Voice, type Links } from "@bluebox/core"
+import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js"
 import {
+  answerOnce,
   connectStdioServer,
   createInMemoryMcpPair,
   createMcpSdkServer,
   handleStreamableHttpMcp,
-  jsonResponse,
+  readMcpMessage,
   readUtf8IfExists,
   startNodeHttpServer,
   tryParseJsonValue,
-  type HttpResponseSpec,
   type HttpUpgradeHandler,
   type InMemoryMcpPair,
   type RawHttpRequest,
@@ -28,8 +28,11 @@ import {
   authenticateBearerHeader,
   handleOAuthRequest,
   OAuthServerStore,
+  ownSite,
 } from "./oauth.vibe"
+import { permissionOfTool, scopesOf } from "./permissions.vibe"
 import { MCP_SDK_TOOLS } from "./tools.vibe"
+import { jsonResponse, type HttpResponseSpec } from "./web.ts"
 
 export type BlueboxMcpServices = BlueboxMcpCoreServices | OAuthServerStore
 
@@ -43,11 +46,11 @@ export interface HttpMcpServerOptions {
   readonly extraHandler?: (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined>
 }
 
-export effect function buildScopedSdkServer(ctx: McpCallContext) {
+export effect function buildScopedSdkServer(ctx: McpCallContext, tools: readonly Tool[] = MCP_SDK_TOOLS) {
   const layer = try captureBlueboxMcpLayer()
   return try Effect.try(() =>
     createMcpSdkServer("bluebox", BLUEBOX_VERSION, {
-      listTools: async () => MCP_SDK_TOOLS,
+      listTools: async () => tools,
       callTool: async (name: string, args: unknown): Promise<CallToolResult> =>
         runPromise(Effect.provide(executeMcpToolAsCallResult(ctx, name, args), layer)),
     }),
@@ -68,6 +71,22 @@ export effect function connectInMemoryMcpClient(
 ): InMemoryMcpPair!unknown!BlueboxMcpCoreServices {
   const server = try buildScopedSdkServer(ctx)
   return try tryPromise(() => createInMemoryMcpPair(server, clientName))
+}
+
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+export effect function answerLinkedAgent(
+  agent: string,
+  permissions: readonly Links.Permission[],
+  raw: string,
+): { readonly status: 200 | 202 | 400; readonly body: string }!unknown!BlueboxMcpCoreServices {
+  const message = readMcpMessage(raw)
+  if (message === undefined) {
+    return { status: 400, body: "" }
+  }
+  const tools = MCP_SDK_TOOLS.filter((tool) => permissions.some((allowed) => allowed === permissionOfTool(tool.name)))
+  const server = try buildScopedSdkServer({ actorId: agent, humanConfirmed: false, scopes: scopesOf(permissions) }, tools)
+  const answer = try tryPromise(() => answerOnce(server, message))
+  return answer === undefined ? { status: 202, body: "" } : { status: 200, body: try Effect.try(() => JSON.stringify(answer)) }
 }
 
 export effect function startHttpMcpServer(
@@ -135,7 +154,7 @@ export effect function startHttpMcpServer(
           return jsonResponse(404, { error: "not_found", message: "SKILL.md not configured" })
         }
 
-        const oauthResp = await runPromise(Effect.provide(handleOAuthRequest(activeIssuer, request), runtimeLayer))
+        const oauthResp = await runPromise(Effect.provide(handleOAuthRequest(ownSite(activeIssuer), request), runtimeLayer))
         if (oauthResp !== undefined) {
           return oauthResp
         }

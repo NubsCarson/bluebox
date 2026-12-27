@@ -35,6 +35,7 @@ import {
 } from "./backend.vibe"
 import { searchContacts, type ContactsSearchExecutor } from "./contacts.ts"
 import { oauthServerStoreLayer } from "./oauth.vibe"
+import { fileStorage } from "./platform.ts"
 
 function mapHealthStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
   if (status === "ready") return "DaemonReady"
@@ -458,6 +459,6 @@ export function makeBlueboxRuntimeMcpLayer(options: StoreBlueboxBackendOptions) 
     Layer.succeed(Call.Machine, options.store.callMachine),
     Layer.succeed(Pairing.Machine, options.store.pairingMachine),
     Layer.effect(BlueboxMcpBackend, makeStoreBlueboxBackend(options)),
-    oauthServerStoreLayer(oauthPath),
+    oauthServerStoreLayer(fileStorage(oauthPath)),
   )
 }

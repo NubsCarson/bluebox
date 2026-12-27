@@ -1,0 +1,47 @@
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import { LINK_SCOPES, type Links } from "@bluebox/core"
+import type { McpToolName } from "./tools.vibe"
+import { tryParseJsonRecord } from "./web.ts"
+
+const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
+  voice_list: "VoiceRead",
+  voice_speak: "VoiceSpeak",
+  voice_transcribe: "VoiceTranscribe",
+  voice_clone: "VoiceClone",
+  call_rehearse: "CallRehearse",
+  call_prepare: "CallPrepare",
+  call_status: "CallPrepare",
+  call_dial: "CallDial",
+  call_hangup: "CallRelay",
+  call_relay_poll: "CallRelay",
+  call_relay_reply: "CallRelay",
+  policy_status: "PolicyRead",
+  allowlist_list: "PolicyRead",
+  contacts_search: "ContactsRead",
+}
+
+const PERMISSIONS = Object.keys(LINK_SCOPES) as readonly Links.Permission[]
+
+export function permissionOfTool(name: string): Links.Permission | undefined {
+  return Object.hasOwn(TOOL_PERMISSIONS, name) ? TOOL_PERMISSIONS[name as McpToolName] : undefined
+}
+
+export function permissionOfMessage(raw: string): Links.Permission | undefined {
+  const message = tryParseJsonRecord(raw)
+  if (message === undefined || typeof message.method !== "string") {
+    return undefined
+  }
+  if (message.method !== "tools/call") {
+    return "VoiceRead"
+  }
+  const params = message.params as { readonly name?: unknown } | null | undefined
+  return typeof params?.name === "string" ? permissionOfTool(params.name) : undefined
+}
+
+export function scopesOf(permissions: readonly Links.Permission[]): readonly string[] {
+  return permissions.map((permission) => LINK_SCOPES[permission])
+}
+
+export function permissionsIn(scopes: readonly string[]): readonly Links.Permission[] {
+  return PERMISSIONS.filter((permission) => scopes.includes(LINK_SCOPES[permission]))
+}
