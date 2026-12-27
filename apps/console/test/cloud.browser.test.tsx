@@ -174,7 +174,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("Money added")).toBeVisible();
     await page.getByLabelText("Name of the computer").fill("Desk Mac");
     await button("Make a link").click();
-    await expect.element(words("bluebox connect BLUE-2600")).toBeVisible();
+    await expect.element(words(`bluebox connect BLUE-2600 --cloud ${window.location.origin}`)).toBeVisible();
     await expect.element(words("Waiting for your computer")).toBeVisible();
 
     standIn.connectComputer();
@@ -222,8 +222,12 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     expect(standIn.wallet.stopped).toBe(false);
   });
 
-  test("the owner stops everything, closes what is for sale and holds one account", async () => {
+  test("the owner stops everything, closes what is for sale, clears a note and holds one account", async () => {
     standIn.enter(OWNER);
+    standIn.desk.attention = [
+      { id: "pi_1:unclear", at: 1_798_300_000, what: "Payment pi_1 added nothing. Look at it in Stripe.", doneByHand: true },
+      { id: "pi_2:OpenDispute", at: 1_798_300_000, what: "Payment pi_2 is disputed. Answer it in Stripe.", doneByHand: false },
+    ];
     open("/account");
     await link("Owner page").click();
     await button("Stop everything").click();
@@ -231,6 +235,11 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await looksRight();
     await button("Let work go on").click();
     await expect.element(button("Stop everything")).toBeVisible();
+
+    expect(page.getByRole("button", { name: /pi_2/ }).elements()).toHaveLength(0);
+    await button("I took care of it: Payment pi_1 added nothing. Look at it in Stripe.").click();
+    await vi.waitFor(() => expect(page.getByText(/pi_1/).elements()).toHaveLength(0));
+    await expect.element(words("Payment pi_2 is disputed.")).toBeVisible();
 
     await button("Close links").click();
     await expect.element(button("Open links")).toBeVisible();
@@ -310,8 +319,10 @@ describe("When something goes wrong", () => {
 
   test("a disputed, held or overdrawn account says why nothing runs", async () => {
     standIn.enter("ann@example.com");
-    standIn.wallet = { ...standIn.wallet, left: -5_000_000, frozen: true, disputed: true };
+    const plan = { item: "Link", paidUntil: 0, ending: false, open: false } as const;
+    standIn.wallet = { ...standIn.wallet, left: -5_000_000, frozen: true, disputed: true, plan };
     open("/billing");
+    await expect.element(words("This plan is closed. Its payment was given back or is disputed.")).toBeVisible();
     await expect.element(words("A payment is disputed at your bank.")).toBeVisible();
     await expect.element(words("Left to spend: -$5")).toBeVisible();
     await expect.element(words("More was used than is paid for")).toBeVisible();

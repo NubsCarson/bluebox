@@ -128,6 +128,13 @@ export effect function newCodeFor(env: Env, linkId: string, now: number): string
   return code
 }
 
+export effect function forgetKey(env: Env, accountId: string, keyId: string): void!! {
+  const rows = try many<LinkRow>(env.DB, `${LINK_ROWS} AND projects.account_id = ?`, accountId)
+  for (const { id } of rows) {
+    try orDie(tryPromise(() => boxOf(env, id).removeAgent(keyId)))
+  }
+}
+
 export effect function dropLink(env: Env, linkId: string, now: number): void!! {
   try together(env.DB, [
     sql(

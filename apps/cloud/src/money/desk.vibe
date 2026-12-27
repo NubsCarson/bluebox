@@ -3,7 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, type DeskSwitch, type DeskView } from "@bluebox/core"
 import { shareReturned } from "../../gen/cloud__money.ts"
 import { Refused } from "../http.vibe"
-import { settledForOwner, waitingForOwner } from "./attention.vibe"
+import { isDoneByHand, settledForOwner, waitingForOwner, whatOwnerWasTold } from "./attention.vibe"
 import { readDesk } from "./gate.vibe"
 import { dayOf, setWallet } from "./wallet.vibe"
 
@@ -63,6 +63,13 @@ export effect function setHold(db: D1Database, email: string, frozen: boolean, n
     )
     try settledForOwner(db, results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`]), now)
   }
+}
+
+export effect function finishNote(db: D1Database, id: string, now: number): void!Refused {
+  if (!isDoneByHand(id) || (try whatOwnerWasTold(db, id)) !== "waiting") {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  try settledForOwner(db, [id], now)
 }
 
 export effect function deskView(db: D1Database, now: number): DeskView!! {

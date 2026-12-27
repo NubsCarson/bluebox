@@ -32,6 +32,7 @@ export {
 } from "./shared.vibe"
 
 export {
+  CLOUD_ADDRESS,
   CLOUD_ITEMS,
   CLOUD_KEY_STARTS,
   CLOUD_LIMITS,

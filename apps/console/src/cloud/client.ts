@@ -76,6 +76,7 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "POST /api/cloud/desk/switch": isDesk,
   "POST /api/cloud/desk/day-limit": isDesk,
   "POST /api/cloud/desk/freeze": isDesk,
+  "POST /api/cloud/desk/done": isDesk,
 };
 
 const isRefusal = has<Refusal>({ error: "string", message: "string" });

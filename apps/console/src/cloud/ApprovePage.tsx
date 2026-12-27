@@ -35,7 +35,7 @@ function Question({ ask }: { readonly ask: AskView }) {
         </PageTitle>
         <p>
           The agent chose this name itself. Say yes only if you just started this. After your answer you go back to{" "}
-          <strong className="break-all">{whereItGoes(ask.returnsTo)}</strong>.
+          <strong className="break-words">{whereItGoes(ask.returnsTo)}</strong>.
         </p>
         <div>
           <h2 className="font-bold">It could</h2>

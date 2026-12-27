@@ -160,7 +160,7 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
     sql(db, "UPDATE accounts SET email = NULL, closed_at = ? WHERE id = ?", now, accountId),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
-    sql(db, "UPDATE passkeys SET removed_at = ?, name = '' WHERE account_id = ?", now, accountId),
+    sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),
     sql(db, `UPDATE api_keys SET removed_at = ?, name = '' WHERE project_id ${inAccount}`, now, accountId),
     sql(db, "UPDATE projects SET name = '' WHERE account_id = ?", accountId),
   ])

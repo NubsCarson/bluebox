@@ -272,6 +272,12 @@ export class StandIn {
       this.desk = { ...this.desk, dayLimit: micros };
       return this.desk;
     },
+    "POST /api/cloud/desk/done": ({ id }) => {
+      const attention = this.desk.attention.filter((note) => note.id !== id || !note.doneByHand);
+      if (attention.length === this.desk.attention.length) return refuse("NOT_FOUND");
+      this.desk = { ...this.desk, attention };
+      return this.desk;
+    },
     "POST /api/cloud/desk/freeze": ({ email, frozen }) => {
       if (email !== this.signedIn?.email) return refuse("NOT_FOUND");
       this.wallet = { ...this.wallet, frozen };

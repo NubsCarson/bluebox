@@ -2,7 +2,6 @@
 import type { Links } from "@bluebox/core";
 import { defineCommand, type CommandResult } from "../runner.ts";
 
-const HOSTED_ADDRESS = "https://cloud.blueboxphone.com";
 const CHOICES: Readonly<Record<string, Links.Permission>> = {
   calls: "CallPrepare",
   relay: "CallRelay",
@@ -39,11 +38,11 @@ export const connectCommand = defineCommand({
       kind: "string",
       description: "Also allow: calls (prepare a call), relay (talk in a live call), safety (read safety settings), or none",
     },
-    cloud: { kind: "string", description: `Address of the hosted service (default ${HOSTED_ADDRESS})` },
+    cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at blueboxphone.com" },
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags, positionals }, ctx) => {
-    const [{ CLOUD_REFUSALS, Links }, { tryParseJsonRecord }, { forgetLink, isSafeCloudAddress, readLink, saveLink }, { resolveDataDir }] =
+    const [{ CLOUD_ADDRESS, CLOUD_REFUSALS, Links }, { tryParseJsonRecord }, { forgetLink, isSafeCloudAddress, readLink, saveLink }, { resolveDataDir }] =
       await Promise.all([import("@bluebox/core"), import("@bluebox/mcp"), import("../link-client.ts"), import("../context.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const [what] = positionals;
@@ -119,14 +118,14 @@ export const connectCommand = defineCommand({
           ...describe(address, link.allowed),
           ...(now.ok
             ? [
-                `This month: ${String(now.body?.requestsThisMonth)} of ${String(Links.requestsPerMonth)} requests and ${String(now.body?.minutesThisMonth)} of ${String(Links.minutesPerMonth)} minutes.`,
+                `This month: ${String(now.body?.requestsThisMonth)} of ${String(Links.requestsPerMonth)} requests and ${String(now.body?.minutesThisMonth)} of ${String(Links.minutesPerMonth)} minutes in use.`,
               ]
             : []),
         ],
       };
     }
 
-    const cloud = (flags.cloud ?? HOSTED_ADDRESS).replace(/\/+$/, "");
+    const cloud = (flags.cloud ?? CLOUD_ADDRESS).replace(/\/+$/, "");
     if (!isSafeCloudAddress(cloud) || new URL(cloud).pathname !== "/") {
       return failed("The address of the hosted service must start with https://", 2);
     }

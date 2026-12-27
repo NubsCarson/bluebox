@@ -190,7 +190,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     ),
   )
   if (session.url === null) {
-    throw new Refused({ code: "PROVIDER_FAILED" })
+    throw new Refused({ code: "STRIPE_SILENT" })
   }
   return session.url
 }

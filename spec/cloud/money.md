@@ -325,7 +325,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### Only the whole price of one thing counts
 
-Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner. What a payment bought is decided once and never again.
+Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner, until the owner says it is taken care of. What a payment bought is decided once and never again.
 
 ```quint
 pure val listPriceValues = Set(0, 500, 2000)

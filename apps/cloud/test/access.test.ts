@@ -255,6 +255,34 @@ describe("A passkey", () => {
   });
 });
 
+test("A deleted account is gone at once, with its name, email, keys and passkeys, and the same person can start again", async () => {
+  await setDesk(1);
+  const ivy = new Visitor(cloud, "203.0.113.80");
+  const before = await ivy.enter(mail, "ivy@example.com");
+  const { key } = (await ivy.ask("POST /api/cloud/projects/:id/keys", { name: "Ivy's robot" }, { id: before.projects[0]?.id ?? "" })).body;
+  const { challenge } = (await ivy.ask("POST /api/cloud/passkeys/challenge")).body;
+  const added = { ...newDevice().add(challenge), name: "Ivy's laptop" };
+  const { passkeys } = (await ivy.ask("POST /api/cloud/passkeys", added as never)).body;
+  expect(passkeys).toMatchObject([{ name: "Ivy's laptop" }]);
+  const [{ publicKey } = { publicKey: "" }] = (
+    await cloud.env.DB.prepare("SELECT public_key AS publicKey FROM passkeys WHERE account_id = ?").bind(before.id).all<{ publicKey: string }>()
+  ).results;
+  expect(publicKey).not.toBe("");
+
+  const deleted = await ivy.ask("DELETE /api/cloud/account");
+  expect(deleted).toMatchObject({ status: 200, body: null });
+  expect((await ivy.ask("GET /api/cloud/account")).error).toBe("SIGN_IN");
+  for (const table of ["accounts", "sessions", "passkeys", "api_keys", "projects"]) {
+    const kept = JSON.stringify((await cloud.env.DB.prepare(`SELECT * FROM ${table}`).all()).results);
+    for (const secret of ["ivy@example.com", "Ivy's", publicKey, key]) {
+      expect(kept, table).not.toContain(secret);
+    }
+  }
+  const after = await new Visitor(cloud, "203.0.113.80").enter(mail, "ivy@example.com");
+  expect(after.id).not.toBe(before.id);
+  expect(after).toMatchObject({ passkeys: [], projects: [{ keys: [], links: [] }] });
+});
+
 test("Old codes, sessions, challenges and counts are cleared away, and nothing else", async () => {
   const db = cloud.env.DB;
   const count = async (table: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0;

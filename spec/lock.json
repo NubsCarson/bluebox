@@ -46,7 +46,7 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "31fb9073affb",
+        "69a67093e9ac",
         "678a5f8a0e2f"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
@@ -85,7 +85,7 @@
         "9ea09912a653"
       ],
       "Story: Buy a plan or a top-up and get exactly that / Only the whole price of one thing counts": [
-        "f70d4e2e9ed0",
+        "dfd94b86ba31",
         "1329eeaaef4b"
       ],
       "Story: Buy a plan or a top-up and get exactly that / A lost dispute returns the whole payment, and the account waits for the owner": [

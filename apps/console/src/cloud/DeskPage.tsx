@@ -105,17 +105,36 @@ function FreezeWindow() {
 }
 
 function AttentionWindow({ view }: { readonly view: DeskView }) {
+  const work = useWork();
   return (
     <SystemWindow title="Needs you" ariaLabel="Needs you" paneClassName="p-5 sm:p-7">
       {view.attention.length === 0 ? <p>Nothing needs you.</p> : null}
       <ul>
-        {view.attention.map(({ id, at, what }) => (
-          <li key={id} className="border-t border-border py-2 break-words first:border-t-0">
-            {what}
-            <span className="block text-muted-foreground">{momentWords(at)}</span>
+        {view.attention.map(({ id, at, what, doneByHand }) => (
+          <li
+            key={id}
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3 first:border-t-0"
+          >
+            <span className="min-w-0 flex-1 basis-60 break-words">
+              {what}
+              <span className="block text-muted-foreground">
+                {momentWords(at)}
+                {doneByHand ? "" : ". This note goes away by itself when it is solved."}
+              </span>
+            </span>
+            {doneByHand ? (
+              <PressButton
+                label={`I took care of it: ${what}`}
+                busy={work.busy}
+                onPress={() => work.run("POST /api/cloud/desk/done", { asks: { id } }, showDesk)}
+              >
+                I took care of it
+              </PressButton>
+            ) : null}
           </li>
         ))}
       </ul>
+      <Problem message={work.problem} />
     </SystemWindow>
   );
 }

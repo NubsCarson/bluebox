@@ -5,6 +5,7 @@ import type { Item, Meter } from "../gen/core__plans.ts"
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
+export const CLOUD_ADDRESS = "https://cloud.blueboxphone.com"
 export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
 
@@ -55,6 +56,7 @@ export const CLOUD_REFUSALS = {
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
   PROVIDER_FAILED: { status: 502, message: "The speech service did not answer. Nothing was charged." },
+  STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
 } as const
 
 export type RefusalCode = keyof typeof CLOUD_REFUSALS
@@ -156,7 +158,12 @@ export interface DeskView {
   readonly paidIn: number
   readonly takenOut: number
   readonly used: number
-  readonly attention: readonly { readonly id: string; readonly at: number; readonly what: string }[]
+  readonly attention: readonly {
+    readonly id: string
+    readonly at: number
+    readonly what: string
+    readonly doneByHand: boolean
+  }[]
 }
 
 export interface AskView {
@@ -248,6 +255,7 @@ export interface OwnerCalls {
     readonly asks: { readonly email: string; readonly frozen: boolean }
     readonly gives: DeskView
   }
+  readonly "POST /api/cloud/desk/done": { readonly asks: { readonly id: string }; readonly gives: DeskView }
 }
 
 export interface CloudCalls extends OpenCalls, PersonCalls, OwnerCalls {}

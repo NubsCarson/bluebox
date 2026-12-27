@@ -215,7 +215,7 @@ describe("A link to a Bluebox at home", () => {
 
       const status = await home.bluebox("connect", "status");
       expect(status.out).toMatch(/^Connected\.\nAddress for your agent: /);
-      expect(status.out).toContain(`This month: ${String(after?.requestsThisMonth)} of 100000 requests and 1 of 10000 minutes.`);
+      expect(status.out).toContain(`This month: ${String(after?.requestsThisMonth)} of 100000 requests and 1 of 10000 minutes in use.`);
       expect((await home.bluebox("connect", "off")).out).toContain("Its key no longer works.");
       await expect(speak(client)).rejects.toThrow("OFFLINE");
       expect((await owner.ask("GET /api/cloud/account")).body.projects[0]?.links[0]).toMatchObject({ status: "LinkOffline", claimed: false });
@@ -426,6 +426,7 @@ describe("A link to a Bluebox at home", () => {
     const secondId = (await viewLink(linked))?.agents[0]?.id ?? "";
     await owner.ask("DELETE /api/cloud/keys/:id", undefined, { id: secondId });
     expect((await send(linked.address, second)).status).toBe(401);
+    expect((await viewLink(linked))?.agents).toEqual([]);
     computer.leave();
   }, 60_000);
 

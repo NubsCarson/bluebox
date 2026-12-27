@@ -7,6 +7,10 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     what: "Fingerprints (hashes) of sign-in codes, sessions and keys",
     why: "To check them. We cannot turn a fingerprint back into the key.",
   },
+  {
+    what: "Fingerprints (hashes) of your internet address and email, for up to two days",
+    why: "To stop people from guessing codes.",
+  },
   { what: "Your passkeys' public halves", why: "To check your sign-in. The private half never leaves your device." },
   { what: "Names you give to projects, keys, links and passkeys", why: "So you can tell them apart." },
   { what: "Agents you approved, and how much a link was used this month", why: "To let them in, and to pause at the limit." },

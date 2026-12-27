@@ -27,7 +27,9 @@ function PlanWindow({ money }: { readonly money: WalletView }) {
           </p>
           <p>
             {!open
-              ? `This plan is closed. It was paid until ${dayWords(paidUntil)}.`
+              ? paidUntil === 0
+                ? "This plan is closed. Its payment was given back or is disputed."
+                : `This plan is closed. It was paid until ${dayWords(paidUntil)}.`
               : ending
                 ? `Cancelled. It works until ${dayWords(paidUntil)} and does not renew.`
                 : `Paid until ${dayWords(paidUntil)}. Then it renews.`}

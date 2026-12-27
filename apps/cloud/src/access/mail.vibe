@@ -1,6 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
-import { sql, together } from "../db.vibe"
 import { standInAddress, type Env } from "../env.vibe"
+import { tellOwner } from "../money/attention.vibe"
 import { postJson } from "../reply.ts"
 
 const DAY = 86_400
@@ -31,14 +31,11 @@ export effect function sendCode(env: Env, to: string, code: string, now: number)
       return (await postJson(standIn, mail)).ok
     }) catch () => false
   if (!sent) {
-    try together(env.DB, [
-      sql(
-        env.DB,
-        "INSERT INTO attention (id, at, what) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
-        `mail-${Math.floor(now / DAY)}`,
-        now,
-        "A sign-in email could not be sent. People may not be able to sign in.",
-      ),
-    ])
+    try tellOwner(
+      env.DB,
+      `mail-${Math.floor(now / DAY)}`,
+      "A sign-in email could not be sent. People may not be able to sign in.",
+      now,
+    )
   }
 }

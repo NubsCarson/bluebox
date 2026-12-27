@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately.
+`stop` refuses the very next job of every customer. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 ```quint
 type Service = Links | Speaking | Listening

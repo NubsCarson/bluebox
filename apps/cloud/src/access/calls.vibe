@@ -4,6 +4,7 @@ import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
 import { Refused, readFields, textField, type Asked, type Person, type Reply } from "../http.vibe"
+import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
 import { addKey, addProject, closeAccess, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
@@ -109,7 +110,9 @@ export const accessPersonCalls: PersonHandlers<
     return { gives: { key, account: try viewAccount(asked.env, person) } }
   },
   "DELETE /api/cloud/keys/:id": effect (asked, person) => {
-    try removeOwn(asked.env.DB, "api_keys", asked.params.id ?? "", person.accountId, asked.now)
+    const keyId = asked.params.id ?? ""
+    try removeOwn(asked.env.DB, "api_keys", keyId, person.accountId, asked.now)
+    try forgetKey(asked.env, person.accountId, keyId)
     return try show(asked, person)
   },
 }

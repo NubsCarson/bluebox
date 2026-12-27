@@ -4,7 +4,7 @@ import type { WalletView } from "@bluebox/core"
 import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { Refused, readFields, textField, type PlainRoute } from "../http.vibe"
-import { deskView, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
+import { deskView, finishNote, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
 import { readDesk, readPlan } from "./gate.vibe"
 import { arrived, buy, customerPage, offer } from "./sale.vibe"
 import { dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
@@ -124,6 +124,10 @@ export const moneyOwnerCalls: OwnerHandlers = {
   "POST /api/cloud/desk/freeze": effect ({ env, now, request }) => {
     const fields = try readFields(request)
     try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
+    return { gives: try deskView(env.DB, now) }
+  },
+  "POST /api/cloud/desk/done": effect ({ env, now, request }) => {
+    try finishNote(env.DB, try textField(try readFields(request), "id", 200), now)
     return { gives: try deskView(env.DB, now) }
   },
 }

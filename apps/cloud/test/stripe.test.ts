@@ -103,6 +103,7 @@ describe("Buying on Stripe's page", () => {
     expect(await moneyLeft(shop.cloud, dan.id)).toBe(-3_000);
     expect(await speak(dan)).toBe("FROZEN");
     expect(await wallet(dan)).toMatchObject({ disputed: true, frozen: false, plan: { open: false, paidUntil: 0 } });
+    expect(await owner.refusal("POST /api/cloud/desk/done", { id: `${paid.payment.id}:OpenDispute` })).toBe("NOT_FOUND");
     expect(await waiting()).toContain(`${paid.payment.id}:OpenDispute`);
     expect(await dan.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("FROZEN");
 
@@ -234,7 +235,13 @@ describe("Buying on Stripe's page", () => {
     const { payment, messages } = shop.stripe.pay(await order(ida, "Pro"), { fromBalance: 1_500 });
     await tellAll(shop, messages);
     expect(await wallet(ida)).toMatchObject({ left: 0, plan: { open: false } });
-    expect(await waiting()).toContain(`${payment.id}:unclear`);
+    const note = `${payment.id}:unclear`;
+    expect(await waiting()).toContain(note);
+    const notes = (await owner.ask("POST /api/cloud/desk/done", { id: note })).attention;
+    expect(notes.map(({ id }) => id)).not.toContain(note);
+    await tellAll(shop, [shop.stripe.message("payment_intent.succeeded", payment)]);
+    expect(await waiting()).not.toContain(note);
+    expect(await owner.refusal("POST /api/cloud/desk/done", { id: note })).toBe("NOT_FOUND");
   });
 
   test("sells nothing whose price at Stripe is not the price in our list", async () => {
@@ -308,7 +315,7 @@ describe("Buying on Stripe's page", () => {
     const lea = await visitor(shop.cloud, "lea");
     const { stripe, cloud } = shop;
     stripe.cutAfter = "POST /v1/customers";
-    expect(await lea.refusal("POST /api/cloud/checkout", { item: "Pro" })).toBe("PROVIDER_FAILED");
+    expect(await lea.refusal("POST /api/cloud/checkout", { item: "Pro" })).toBe("STRIPE_SILENT");
     const customers = stripe.all("customer").length;
     const session = await order(lea, "Pro");
     expect(stripe.all("customer")).toHaveLength(customers);
@@ -361,7 +368,7 @@ describe("Buying on Stripe's page", () => {
     const plan = stripe.all("subscription")[0]?.id ?? "";
     const late = await order(ned, "TopUp10");
     stripe.down = true;
-    expect(await codeOf(closeMoney(cloud.env, ned.id, now()))).toBe("PROVIDER_FAILED");
+    expect(await codeOf(closeMoney(cloud.env, ned.id, now()))).toBe("STRIPE_SILENT");
     stripe.down = false;
     await run(closeMoney(cloud.env, ned.id, now()));
     await run(closeMoney(cloud.env, ned.id, now()));
@@ -375,6 +382,13 @@ describe("Buying on Stripe's page", () => {
     await tellAll(shop, [...messages, ...stripe.refund(link.payment.id, 100)]);
     expect(await waiting()).toContain(`${payment.id}:closed`);
     expect((await waiting()).filter((id) => id.endsWith(":closed"))).toHaveLength(1);
+
+    const lost = `${link.payment.id}:LostDispute`;
+    await tellAll(shop, [...stripe.dispute(link.payment.id), stripe.decide(link.payment.id, "lost")]);
+    expect(await waiting()).toContain(lost);
+    await owner.ask("POST /api/cloud/desk/done", { id: lost });
+    await tell(shop, stripe.decide(link.payment.id, "lost"));
+    expect(await waiting()).not.toContain(lost);
   });
 
   test("repairs a lost message once a day, and shows the owner what it could not settle", async () => {

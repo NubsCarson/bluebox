@@ -1,5 +1,5 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/money.md, "Story: Pay first, then use"
-import { CLOUD_LIMITS, type AccountView, type KeyView, type LinkView, type ProjectView, type WalletView } from "@bluebox/core";
+import { CLOUD_ADDRESS, CLOUD_LIMITS, type AccountView, type KeyView, type LinkView, type ProjectView, type WalletView } from "@bluebox/core";
 import { useState } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { SystemWindow } from "../components/shared.tsx";
@@ -76,8 +76,10 @@ function KeyRow({ apiKey }: { readonly apiKey: KeyView }) {
 }
 
 function ConnectSteps({ code }: { readonly code: string }) {
+  const { origin } = window.location;
+  const command = `bluebox connect ${code}${origin === CLOUD_ADDRESS ? "" : ` --cloud ${origin}`}`;
   return (
-    <ShownOnce title="Run this on your own computer" text={`bluebox connect ${code}`} copyLabel="Copy the connect command">
+    <ShownOnce title="Run this on your own computer" text={command} copyLabel="Copy the connect command">
       It works once, for {String(CLOUD_LIMITS.connectCodeSeconds / 60)} minutes. Bluebox must be running there.
     </ShownOnce>
   );
@@ -106,7 +108,7 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
           </div>
           <p>Give this address to your online agent. You approve each agent before it can do anything.</p>
           <p className="text-muted-foreground">
-            This month: {counted(link.requestsThisMonth, "request")}, {counted(link.minutesThisMonth, "minute")} connected.
+            This month: {counted(link.requestsThisMonth, "request")}, {counted(link.minutesThisMonth, "minute")} in use.
           </p>
           <p className="text-muted-foreground">
             Allowed: {link.allowed.length === 0 ? "nothing" : link.allowed.map((each) => PERMISSION_WORDS[each].toLowerCase()).join("; ")}.

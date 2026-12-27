@@ -8,7 +8,7 @@ import { HostedLink, LinkButton, Note, Page, PageTitle } from "./parts.tsx";
 import { ITEM_NAMES, counted, dollars, priceOf, whatYouGet } from "./words.ts";
 
 const ABOUT: Readonly<Partial<Record<Plans.Item, string>>> = {
-  Link: `One web address that lets online agents use the Bluebox on your own computer. ${counted(Links.requestsPerMonth, "request")} and ${counted(Links.minutesPerMonth, "connected minute")} a month. Then it pauses. It never bills extra.`,
+  Link: `One web address that lets online agents use the Bluebox on your own computer. ${counted(Links.requestsPerMonth, "request")} and ${counted(Links.minutesPerMonth, "minute")} in use a month. A minute counts when an agent uses the link in it. Then it pauses. It never bills extra.`,
   Pro: `${whatYouGet("Pro")}. The money is for hosted speech.`,
   TopUp10: "Money to spend on hosted speech. No plan needed.",
   TopUp25: "Money to spend on hosted speech. No plan needed.",

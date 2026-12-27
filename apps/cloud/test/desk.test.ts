@@ -118,8 +118,10 @@ describe("The owner's desk", () => {
       "POST /api/cloud/desk/switch",
       "POST /api/cloud/desk/day-limit",
       "POST /api/cloud/desk/freeze",
+      "POST /api/cloud/desk/done",
     ] as const) {
-      expect(await cat.refusal(call, { name: "stopped", on: true, micros: 0, email: "ann@example.com", frozen: true })).toBe("NOT_FOUND");
+      const asks = { name: "stopped", on: true, micros: 0, email: "ann@example.com", frozen: true, id: "mail-1" };
+      expect(await cat.refusal(call, asks)).toBe("NOT_FOUND");
     }
     expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({ stopped: false, dayLimit: 50_000_000 });
   });

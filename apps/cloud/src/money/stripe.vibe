@@ -136,15 +136,15 @@ export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
       }),
     ) catch effect () => {
       try logWarning(`Stripe did not answer ${method} ${path}`)
-      throw new Refused({ code: "PROVIDER_FAILED" })
+      throw new Refused({ code: "STRIPE_SILENT" })
     }
   if (answer.status !== 200) {
     try logWarning(`Stripe answered ${answer.status} to ${method} ${path}`)
-    throw new Refused({ code: "PROVIDER_FAILED" })
+    throw new Refused({ code: "STRIPE_SILENT" })
   }
   return Schema.decodeUnknownEffect(shape)(answer.body) catch effect () => {
     try logWarning(`Stripe answered ${method} ${path} in a shape we do not know`)
-    throw new Refused({ code: "PROVIDER_FAILED" })
+    throw new Refused({ code: "STRIPE_SILENT" })
   }
 }
 
@@ -167,7 +167,7 @@ export effect function listStripe<S extends Schema.ConstraintDecoder<{ readonly 
     after = { starting_after: last.id }
   }
   try logWarning(`Stripe has too many answers to GET ${path}`)
-  throw new Refused({ code: "PROVIDER_FAILED" })
+  throw new Refused({ code: "STRIPE_SILENT" })
 }
 
 export effect function signedByStripe(
