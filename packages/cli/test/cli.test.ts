@@ -982,6 +982,32 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
     });
   });
 
+  test('settings come from the .env file of the Bluebox folder, and from no other folder (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (root) => {
+      const src = path.join(root, "packages/cli/src");
+      const elsewhere = path.join(root, "elsewhere");
+      fs.mkdirSync(path.dirname(src), { recursive: true });
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(path.join(REPO_ROOT, "packages/cli/src"), src);
+      const status = async (env: Record<string, string> = {}) => {
+        const { stdout } = await promisify(execFile)(
+          process.execPath,
+          ["--preserve-symlinks-main", path.join(src, "main.ts"), "billing", "status", "--json"],
+          { cwd: elsewhere, env: { PATH: process.env.PATH ?? "", HOME: root, ...env } },
+        );
+        return JSON.stringify(JSON.parse(stdout));
+      };
+      fs.writeFileSync(path.join(elsewhere, ".env"), "BLUEBOX_MODE=hosted\n");
+      expect(await status()).toContain('"mode":"local"');
+      const example = fs.readFileSync(path.join(REPO_ROOT, ".env.example"), "utf8");
+      fs.writeFileSync(path.join(root, ".env"), example);
+      expect(await status()).toContain('"mode":"local"');
+      fs.writeFileSync(path.join(root, ".env"), example.replace("BLUEBOX_MODE=local", "BLUEBOX_MODE=hosted"));
+      expect(await status()).toContain('"mode":"hosted"');
+      expect(await status({ BLUEBOX_MODE: "local" })).toContain('"mode":"local"');
+    });
+  }, 30_000);
+
   test('setup reports only what was measured (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
     await withTmpDir(async (dir) => {
       const items = async () => {

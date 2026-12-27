@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { parseEnv } from "node:util";
 import { commands } from "./commands/index.ts";
 import { runCli } from "./runner.ts";
 
@@ -12,7 +13,15 @@ function resolveCliRoot(dir: string): string {
   return path.resolve(dir, "../../..");
 }
 
+function loadSettings(file: string): void {
+  if (!fs.existsSync(file)) return;
+  for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(file, "utf8")))) {
+    if (value) process.env[name] ??= value;
+  }
+}
+
 const rootDir = resolveCliRoot(import.meta.dirname);
+loadSettings(path.join(rootDir, ".env"));
 
 process.exitCode = await runCli({
   argv: process.argv.slice(2),
