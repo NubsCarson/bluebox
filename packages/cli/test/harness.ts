@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Duration, Effect } from "effect";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -43,4 +46,42 @@ export async function withServe<T>(
       await exited;
     }
   });
+}
+
+export const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)));
+
+export async function startModel(
+  statusFor: (asked: number) => number = () => 200,
+): Promise<{ readonly url: string; readonly stop: () => void }> {
+  let asked = 0;
+  const model = http.createServer((req, res) => {
+    void (async () => {
+      if (req.url === "/v1/models") {
+        res.end(JSON.stringify({ data: [{ id: "tiny" }] }));
+        return;
+      }
+      asked += 1;
+      const status = statusFor(asked);
+      await pause(200);
+      res.statusCode = status;
+      res.end(JSON.stringify(status === 200 ? { choices: [{ message: { content: `Reply ${String(asked)}.` } }] } : { error: "model crashed" }));
+    })();
+  });
+  await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${String((model.address() as AddressInfo).port)}`,
+    stop: () => {
+      model.closeAllConnections();
+      model.close();
+    },
+  };
+}
+
+export async function withModel<T>(statusFor: (asked: number) => number, run: (url: string) => Promise<T>): Promise<T> {
+  const model = await startModel(statusFor);
+  try {
+    return await run(model.url);
+  } finally {
+    model.stop();
+  }
 }

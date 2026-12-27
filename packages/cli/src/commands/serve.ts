@@ -294,6 +294,7 @@ export const serveCommand = defineCommand({
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
       { createHostedBillingHttpHandler },
+      { createLiveCallBrain },
       { createLiveConsoleApiHandler, loadConsoleKey },
       { publishRelay },
       { createTelephonyStreamHandler },
@@ -305,6 +306,7 @@ export const serveCommand = defineCommand({
       import("@bluebox/voice"),
       import("effect"),
       import("../billing.ts"),
+      import("./brain.ts"),
       import("../console-api.ts"),
       import("../relay.ts"),
       import("../telephony-streams.ts"),
@@ -409,6 +411,7 @@ export const serveCommand = defineCommand({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
+          brain: await createLiveCallBrain(),
         });
 
         let boundUrl = `http://${host}:${String(port)}`;

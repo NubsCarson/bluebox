@@ -80,15 +80,11 @@ export type ConsoleActionRequest =
         readonly destination: string
         readonly voiceId: string
         readonly mode: Call.CallMode
-        readonly recordRequested: boolean
       }
     }
   | { readonly action: "approveAndDial"; readonly payload: { readonly callId: string } }
   | { readonly action: "sendRelayReply"; readonly payload: { readonly callId: string; readonly text: string } }
   | { readonly action: "simulateCallerTurn"; readonly payload: { readonly callId: string; readonly text: string } }
-  | { readonly action: "grantRecordingConsent"; readonly payload: { readonly callId: string } }
-  | { readonly action: "denyRecordingConsent"; readonly payload: { readonly callId: string } }
-  | { readonly action: "persistRecording"; readonly payload: { readonly callId: string } }
   | { readonly action: "completeCall"; readonly payload: { readonly callId: string } }
   | { readonly action: "killCall"; readonly payload: { readonly callId: string } }
   | { readonly action: "setDaemonStatus"; readonly payload: { readonly nextStatus: Voice.DaemonStatus } }
@@ -758,19 +754,13 @@ export effect function dispatchConsoleAction(request: ConsoleActionRequest) {
     case "removeAllowlistNumber":
       return try removeAllowlistDestination(request.payload.destination)
     case "prepareCall":
-      return try prepareCallSession(request.payload)
+      return try prepareCallSession({ ...request.payload, recordRequested: false })
     case "approveAndDial":
       return try approveAndDialCall(request.payload.callId)
     case "sendRelayReply":
       return try submitRelayReply(request.payload.callId, request.payload.text)
     case "simulateCallerTurn":
       return try submitCallerTurn(request.payload.callId, request.payload.text)
-    case "grantRecordingConsent":
-      return try grantCallRecordingConsent(request.payload.callId)
-    case "denyRecordingConsent":
-      return try denyCallRecordingConsent(request.payload.callId)
-    case "persistRecording":
-      return try persistCallRecording(request.payload.callId)
     case "completeCall":
       return try completeCallSession(request.payload.callId)
     case "killCall":

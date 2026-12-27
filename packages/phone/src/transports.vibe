@@ -616,6 +616,11 @@ function concatInt16Frames(frames: readonly Int16Array[]): Int16Array {
   return out
 }
 
+export function joinWavClips(clips: readonly Uint8Array[]): Uint8Array {
+  const decoded = clips.flatMap((clip) => decodeWavToPcm16(clip) ?? [])
+  return encodePcm16ToWav(concatInt16Frames(decoded.map((clip) => clip.samples)), decoded[0]?.sampleRate ?? 24000, 1)
+}
+
 export function segmentVoicedFrames(
   frames: readonly Int16Array[],
   config?: Partial<VadConfig>,

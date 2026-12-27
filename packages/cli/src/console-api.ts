@@ -288,7 +288,7 @@ function getCachedVoiceEnv(session: ConsoleSessionState, dataDir: string): Voice
 async function syncCallRowToStore(
   store: BlueboxStoreHandle,
   callId: string,
-  overrides?: { readonly outcome?: string; readonly recordingPath?: string },
+  overrides?: { readonly outcome?: string },
 ): Promise<void> {
   const callState = await Effect.runPromise(store.callMachine.get());
   const session = Call.findCall(callState.calls, callId);
@@ -319,7 +319,7 @@ async function syncCallRowToStore(
         recordRequested: session.recordRequested,
         recordingConsent: session.recordingConsent,
         recordingSaved: session.recordingSaved,
-        recordingPath: overrides?.recordingPath ?? existing?.recordingPath ?? "",
+        recordingPath: existing?.recordingPath ?? "",
         audioRouteLeased: session.audioRouteLeased,
         needsHangup: session.needsHangup,
         turnCount: session.turnCount,
@@ -677,12 +677,11 @@ async function handleCallAction(
       const voiceState = await Effect.runPromise(store.voiceMachine.get());
       const reqVoice = readString(payload, "voiceId").trim();
       const voiceId = voiceState.voices.find((v) => v.voiceId === reqVoice && v.active)?.voiceId ?? DEFAULT_VOICE_ID;
-      const recordRequested = readBool(payload, "recordRequested");
       session.counter += 1;
       const callId = `call-${String(Date.now())}-${String(session.counter)}`;
       const idempotencyKey = sha256Hex(`${callId}:${normalized}:${rawMode}:${voiceId}`).slice(0, 24);
       const cur = await Effect.runPromise(store.callMachine.get());
-      const ev: Call.Event = { type: "prepareCall", callId, idempotencyKey, destination: normalized, voiceId, mode: rawMode, recordRequested };
+      const ev: Call.Event = { type: "prepareCall", callId, idempotencyKey, destination: normalized, voiceId, mode: rawMode, recordRequested: false };
       if (!Call.enabled(cur, ev)) {
         return { ok: false, status: 409, error: "action_rejected", message: "Unable to prepare call in current state." };
       }
@@ -787,52 +786,6 @@ async function handleCallAction(
       await syncCallRowToStore(store, callId);
       session.awaitingReply.delete(callId);
       appendAudit(session, "call", `Sent relay reply on ${callId}`, "Agent Relay", `Sent relay reply on ${callId}`);
-      return { ok: true };
-    }
-    case "grantRecordingConsent": {
-      const idCheck = readBoundedString(payload, "callId", MAX_ID_LEN);
-      if (!idCheck.ok || idCheck.value === "") {
-        return { ok: false, status: 400, error: "invalid_payload", message: "Expected non-empty callId." };
-      }
-      const callId = idCheck.value;
-      const cur = await Effect.runPromise(store.callMachine.get());
-      if (!Call.enabled(cur, { type: "grantRecordingConsent", callId })) {
-        return { ok: false, status: 409, error: "action_rejected", message: `Cannot grant recording consent for ${callId}.` };
-      }
-      await Effect.runPromise(store.callMachine.send({ type: "grantRecordingConsent", callId }));
-      await syncCallRowToStore(store, callId);
-      appendAudit(session, "call", `Recording consent granted for ${callId}`, "Human Operator", `Consent granted on ${callId}`);
-      return { ok: true };
-    }
-    case "denyRecordingConsent": {
-      const idCheck = readBoundedString(payload, "callId", MAX_ID_LEN);
-      if (!idCheck.ok || idCheck.value === "") {
-        return { ok: false, status: 400, error: "invalid_payload", message: "Expected non-empty callId." };
-      }
-      const callId = idCheck.value;
-      const cur = await Effect.runPromise(store.callMachine.get());
-      if (!Call.enabled(cur, { type: "denyRecordingConsent", callId })) {
-        return { ok: false, status: 409, error: "action_rejected", message: `Cannot deny recording consent for ${callId}.` };
-      }
-      await Effect.runPromise(store.callMachine.send({ type: "denyRecordingConsent", callId }));
-      await Effect.runPromise(store.deleteRecordingFile(callId));
-      await syncCallRowToStore(store, callId, { recordingPath: "" });
-      appendAudit(session, "call", `Recording consent denied for ${callId}`, "Human Operator", `Consent denied on ${callId}`);
-      return { ok: true };
-    }
-    case "persistRecording": {
-      const idCheck = readBoundedString(payload, "callId", MAX_ID_LEN);
-      if (!idCheck.ok || idCheck.value === "") {
-        return { ok: false, status: 400, error: "invalid_payload", message: "Expected non-empty callId." };
-      }
-      const callId = idCheck.value;
-      const cur = await Effect.runPromise(store.callMachine.get());
-      if (!Call.enabled(cur, { type: "persistRecording", callId })) {
-        return { ok: false, status: 409, error: "action_rejected", message: `Recording cannot be persisted without consent on ${callId}.` };
-      }
-      await Effect.runPromise(store.callMachine.send({ type: "persistRecording", callId }));
-      await syncCallRowToStore(store, callId);
-      appendAudit(session, "call", `Persisted consented recording for ${callId}`, "Call Engine", `Recording saved for ${callId}`);
       return { ok: true };
     }
     case "completeCall": {

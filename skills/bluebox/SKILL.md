@@ -71,7 +71,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
-6. **NEVER persist call recordings without explicit consent.** Recording persistence requires both `recordRequested: true` and `ConsentGranted` on `Call.Machine`; denying or killing a call discards any unconsented audio immediately.
+6. **NEVER say that a call was recorded.** Bluebox keeps the written turns of a call and no audio.
 7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard).
 
 ---
@@ -164,8 +164,8 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 - `contacts_search` — Search local macOS `Contacts.app` read-only by name, nickname, organization, or note (`query`, optional `limit` `1..25`, default `10`). Returns matched display names and phone numbers normalized to E.164 (`{ label, raw, e164 }`). On non-macOS or when Contacts permission is denied, degrades gracefully (`supported: false` + remediation hint). **Strictly read-only:** NEVER auto-allowlists or auto-dials; always confirm the exact name and E.164 number with the human before preparing a call. Requires `contacts:read` scope on remote OAuth tokens.
 
 ### Agent Phone & Rehearsal
-- `call_rehearse` — Run a zero-dialing multi-turn local rehearsal (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). Works under `LocalSafe` with no CoreAudio lease.
-- `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `recordRequested`, `callId`, `idempotencyKey`).
+- `call_rehearse` — Practise a call without dialing (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). The language model that runs on this computer answers each line in `callerTurns` and the local voice speaks it, so you hear what a real call would sound like. Without a running model or voice it stops and says which one is missing. Works under `LocalSafe` with no CoreAudio lease.
+- `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `callId`, `idempotencyKey`).
 - `call_dial` — Start a prepared rehearsal (`callId`). For a real phone line it checks the safety policy and then answers `NOT_AVAILABLE`: only the person's `bluebox call live` command can listen and talk on a real line so far.
 - `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`.
 - `call_hangup` — End or kill an active call (`callId`, optional `kill`, `hangupConfirmed`, `reason`).

@@ -139,7 +139,7 @@ export service BlueboxMcpBackend {
     readonly voiceId: string
     readonly callerTurns: readonly string[]
     readonly maxTurns: number
-  }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string }!McpToolError
+  }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string; readonly synthesizedBytes?: number }!McpToolError
   explainUnavailableDial?(mode: Call.CallMode): string | undefined
   armPreparedCall?(input: {
     readonly call: Call.CallSession
@@ -598,7 +598,6 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
   }
   const voiceId = typeof input.voiceId === "string" ? input.voiceId : DEFAULT_VOICE_ID
   const mode = (typeof input.mode === "string" ? input.mode : "MacContinuity") as Call.CallMode
-  const recordRequested = input.recordRequested === true
   const suffix = (try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)
   const callId = typeof input.callId === "string" ? input.callId : `call-${suffix}`
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : `idem-${callId}`
@@ -615,7 +614,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
       requiresHumanApproval: existing.mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
     }
   }
-  if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, recordRequested)) {
+  if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, false)) {
     throw new McpToolError({ code: "STATE_REJECTED", message: "Call machine rejected prepareCall" })
   }
   const next = callMachine.send({
@@ -625,7 +624,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
     destination: normalized,
     voiceId,
     mode,
-    recordRequested,
+    recordRequested: false,
   }) catch effect (err) => {
     throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
   }
@@ -731,8 +730,7 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
   })
   return {
     call: Call.findCall(doneState.calls, callId),
-    summary: rehearsal.summary,
-    turns: rehearsal.turns,
+    ...rehearsal,
   }
 }
 

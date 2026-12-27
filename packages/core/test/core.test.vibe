@@ -89,6 +89,7 @@ describe('Core shared pure primitives (spec/core/index.md, "Story: Align audio l
       toErrorMessage({ _tag: "UnknownError", message: "An error occurred in Effect.try", cause: new Error("disk full") }),
       "disk full",
     )
+    assert.strictEqual(toErrorMessage({ message: "fetch failed", cause: new Error("connect ECONNREFUSED") }), "connect ECONNREFUSED")
 
     assert.deepStrictEqual(
       ["127.0.0.1:4290", "localhost", "[::1]:4290", "bluebox.example.test", undefined].map((host) => isLocalRequest({ host })),

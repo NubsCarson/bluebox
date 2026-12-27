@@ -5,12 +5,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
 import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
 import { createVoiceHttpHandler } from "@bluebox/voice";
 import { Effect } from "effect";
-import { describe, expect, test, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   commands,
   createCliVoiceClient,
@@ -21,7 +21,7 @@ import {
   withBlueboxStore,
   type RegisteredCommand,
 } from "../src/index.ts";
-import { withServe, withTmpDir } from "./harness.ts";
+import { startModel, withServe, withTmpDir } from "./harness.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -61,6 +61,13 @@ async function invokeCli(
   }
   return { code, stdout, stderr, ...(json ? { json } : {}) };
 }
+
+const model = await startModel();
+afterAll(model.stop);
+beforeEach(() => {
+  vi.stubEnv("BLUEBOX_LLM_URL", model.url);
+  vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+});
 
 describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
   test('executes init, doctor, voice, allowlist, policy, call, pair, and mcp commands with --json (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
@@ -179,6 +186,13 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
         "--json",
       ]);
       expect(rehearseRes.code).toBe(0);
+      const rehearsed = rehearseRes.json?.data as { readonly synthesizedBytes: number; readonly turns: readonly { readonly text: string }[] };
+      expect(rehearsed.turns.map((turn) => turn.text)).toEqual([
+        AI_DISCLOSURE_LINE,
+        "Hello, how can I help you today?",
+        expect.stringMatching(/^Reply \d+\.$/) as string,
+      ]);
+      expect(rehearsed.synthesizedBytes).toBeGreaterThan(44);
 
       const prepRes = await invokeCli([
         "call",
@@ -599,6 +613,8 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       );
       expect(rehearsal.isError).toBe(false);
       expect((rehearsal.data.call as { readonly status?: string }).status).toBe("CallCompleted");
+      expect(rehearsal.data.synthesizedBytes).toBeGreaterThan(44);
+      expect(JSON.stringify(rehearsal.data.turns)).toMatch(/Hello from stdio pipe.*Reply \d+\./);
 
       child.stdin.end();
       const exitSignal = AbortSignal.timeout(8_000);
@@ -885,6 +901,7 @@ async function consoleActions(
 
 describe('results say what really happened (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
   test('a refused dial, a voice worker that is off and a failed MCP tool all give their reason (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
     await withTmpDir(async (dir) => {
       await invokeCli(["call", "prepare", "--to", "+14155550101", "--id", "refused-1", "--data-dir", dir]);
       const dial = await invokeCli(["call", "dial", "refused-1", "--data-dir", dir]);
@@ -904,13 +921,13 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
 
   test('no command prints the language model key, and the model still gets it (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
     const seenAuth: (string | undefined)[] = [];
-    const model = http.createServer((req, res) => {
+    const llm = http.createServer((req, res) => {
       seenAuth.push(req.headers.authorization);
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(req.url === "/v1/models" ? { data: [{ id: "tiny" }] } : { choices: [{ message: { content: "Hello there." } }] }));
     });
-    await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
-    const { port } = model.address() as AddressInfo;
+    await new Promise<void>((resolve) => llm.listen(0, "127.0.0.1", resolve));
+    const { port } = llm.address() as AddressInfo;
     vi.stubEnv("BLUEBOX_LLM_URL", `http://127.0.0.1:${String(port)}`);
     vi.stubEnv("BLUEBOX_LLM_API_KEY", "fixture-llm-key-123456");
     try {
@@ -932,9 +949,30 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       });
     } finally {
       vi.unstubAllEnvs();
-      model.closeAllConnections();
-      model.close();
+      llm.closeAllConnections();
+      llm.close();
     }
+  });
+
+  test('a rehearsal without a model or a voice stops and says what is missing (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const gone = await startModel();
+    gone.stop();
+    vi.stubEnv("BLUEBOX_LLM_URL", gone.url);
+    await withTmpDir(async (dir) => {
+      const rehearse = () => invokeCli(["call", "rehearse", "--caller-turn", "We only have 3pm.", "--data-dir", dir]);
+      const noModel = await rehearse();
+      expect(noModel).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("connect ECONNREFUSED") as string });
+      vi.stubEnv("BLUEBOX_LLM_URL", model.url);
+      vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+      await withBlueboxStore(dir, async (store) => {
+        const noVoice = await callTool(store, "call_rehearse", { destination: "+14155550101", objective: "Practise", callerTurns: ["Hi"] });
+        expect(noVoice.isError).toBe(true);
+        expect(JSON.stringify(noVoice.content)).toContain("could not speak");
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+        const absent = await callTool(store, "call_rehearse", { destination: "+14155550101", objective: "Practise", callerTurns: ["Hi"] });
+        expect(JSON.stringify(absent.content)).toContain("No language model is running");
+      });
+    });
   });
 
   test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {

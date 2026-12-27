@@ -14,6 +14,7 @@ import {
   type CallTransport,
   PhoneTransportError,
   createChatRelayHub,
+  createScriptedBrain,
   openBlueboxStore,
 } from "@bluebox/phone"
 import { createVoiceClient, encodePcm16ToWav, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
@@ -814,6 +815,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           voiceClient,
           relayHub,
           transports: { MacContinuity: mockMacTransport },
+          brain: createScriptedBrain(),
           searchContacts: async (query, limit) => ({
             supported: true,
             platform: "darwin",

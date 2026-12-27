@@ -1,5 +1,6 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
 import {
+  AI_DISCLOSURE_LINE,
   Call,
   CoreSpec,
   DEFAULT_VOICE_ID,
@@ -14,7 +15,7 @@ import {
   type CallBrain,
   type CallBrainHistoryEntry,
   type ChatRelayHub,
-  createScriptedBrain,
+  createAbsentBrain,
 } from "./brain.vibe"
 import {
   type AudioLeaseConflictError,
@@ -38,6 +39,7 @@ import {
   createCarrierTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
+  joinWavClips,
 } from "./transports.vibe"
 
 export interface PrepareCallInput {
@@ -630,7 +632,7 @@ effect function runRehearseCall(
 
   const transport = rt.transports.Rehearsal
   let synthesizedBytes = 0
-  let lastAudio: Uint8Array = new Uint8Array(0)
+  const spokenAudio: Uint8Array[] = []
   effect {
     try rt.store.callMachine.send({ type: "armCall", callId })
     try transport.arm(makeTransportContext(rt.store, prepared.session, prepared.record, false))
@@ -642,26 +644,26 @@ effect function runRehearseCall(
 
     const policyState = try rt.store.policyMachine.get()
     if (policyState.requireDisclosure) {
-      try rt.store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnSystem" })
+      const spoken = try transport.speak(makeTransportContext(rt.store, liveSession, prepared.record, false), AI_DISCLOSURE_LINE)
+      synthesizedBytes += spoken.byteLength
+      try rt.store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnAgent" })
       try rt.store.recordCallTurn({
         callId,
-        speaker: "TurnSystem",
-        text: "Automated assistant disclosure active for rehearsal.",
+        speaker: "TurnAgent",
+        text: AI_DISCLOSURE_LINE,
+        audioBytes: spoken.byteLength,
       })
     }
 
     for (const heard of input.callerTurns) {
       const turn = try runProcessTurn(rt, { callId, heard, brain: input.brain, synthesize: true })
       synthesizedBytes += turn.audioBytes
-      if (turn.audioBytes > 0) {
-        lastAudio = turn.audio
-      }
+      spokenAudio.push(turn.audio)
     }
 
     if (input.recordRequested === true && input.recordingConsent === "grant") {
       try runGrantConsent(rt, callId)
-      const recordingPayload = lastAudio.byteLength > 0 ? lastAudio : new Uint8Array([0x52, 0x49, 0x46, 0x46])
-      try runPersistRecording(rt, callId, recordingPayload)
+      try runPersistRecording(rt, callId, joinWavClips(spokenAudio))
     } else if (input.recordRequested === true && input.recordingConsent === "deny") {
       try runDenyConsent(rt, callId)
     }
@@ -733,7 +735,7 @@ effect function runEmergencyKillAll(
 export function createCallOrchestrator(options: CallOrchestratorOptions): CallOrchestratorHandle {
   const rt: OrchestratorRuntime = {
     store: options.store,
-    defaultBrain: options.brain ?? createScriptedBrain(),
+    defaultBrain: options.brain ?? createAbsentBrain(),
     relayHub: options.relayHub,
     transports: {
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),

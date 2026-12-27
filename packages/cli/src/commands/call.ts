@@ -3,7 +3,7 @@ import { defineCommand, parsePortFlag } from "../runner.ts";
 export const callCommand = defineCommand({
   name: "call",
   summary: "Rehearse, prepare, dial, live-stream, inspect, hang up, or emergency-kill Bluebox phone calls",
-  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--record] [--json]",
+  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
@@ -13,8 +13,8 @@ export const callCommand = defineCommand({
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare)" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
-    "llm-url": { kind: "string", description: "Explicit OpenAI-compatible brain URL (for call live)" },
-    "llm-model": { kind: "string", description: "Explicit brain model ID (for call live)" },
+    "llm-url": { kind: "string", description: "Explicit OpenAI-compatible brain URL (for call live and rehearse)" },
+    "llm-model": { kind: "string", description: "Explicit brain model ID (for call live and rehearse)" },
     "sip-host": { kind: "string", description: "Direct SIP trunk host (Telnyx, Twilio SIP, VoIP.ms, SignalWire)" },
     "sip-port": { kind: "string", description: "Direct SIP trunk UDP port (default 5060)" },
     "sip-user": { kind: "string", description: "Direct SIP trunk username" },
@@ -25,7 +25,6 @@ export const callCommand = defineCommand({
     output: { kind: "string", description: "Virtual mic device (default BlackHole 2ch)" },
     "dry-run": { kind: "boolean", description: "Verify contact, policy, and brain latency without dialing" },
     "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
-    record: { kind: "boolean", description: "Request consent-gated recording" },
     confirm: { kind: "boolean", description: "Explicit human confirmation (for Supervised dial or hangup confirmation)" },
   },
   run: async ({ flags, positionals }, ctx) => {
@@ -48,12 +47,14 @@ export const callCommand = defineCommand({
 
     const [
       { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
-      { createCallOrchestrator, createScriptedBrain },
+      { createCallOrchestrator },
+      { createLiveCallBrain },
       { Effect },
       { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
+      import("./brain.ts"),
       import("effect"),
       import("../context.ts"),
     ]);
@@ -63,10 +64,11 @@ export const callCommand = defineCommand({
     return withBlueboxStore(dataDir, async (store) => {
       const orchestrator = createCallOrchestrator({
         store,
-        brain: createScriptedBrain(),
-        transports: {
-          MacContinuity: createCliTransports(dataDir, createCliVoiceClient({ dataDir })).MacContinuity,
-        },
+        brain: await createLiveCallBrain({
+          ...(flags["llm-url"] ? { explicitUrl: flags["llm-url"] } : {}),
+          ...(flags["llm-model"] ? { explicitModel: flags["llm-model"] } : {}),
+        }),
+        transports: createCliTransports(dataDir, createCliVoiceClient({ dataDir })),
       });
 
       if (sub === "status") {
@@ -141,7 +143,6 @@ export const callCommand = defineCommand({
             voiceId: flags.voice ?? DEFAULT_VOICE_ID,
             mode: modeRaw,
             objective,
-            recordRequested: flags.record,
           }),
         );
         return {

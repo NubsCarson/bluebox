@@ -55,6 +55,8 @@ export {
   createChatRelayHub,
   createElizaRuntimeBrain,
   createOpenAiBrain,
+  NO_BRAIN_MESSAGE,
+  createAbsentBrain,
   createScriptedBrain,
   formatSpokenReply,
 } from "./brain.vibe"

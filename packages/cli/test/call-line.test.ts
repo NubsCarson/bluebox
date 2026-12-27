@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE } from "@bluebox/core";
 import { createChatRelayHub, type BlueboxStoreHandle } from "@bluebox/phone";
-import { Duration, Effect } from "effect";
+import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import {
@@ -27,11 +27,9 @@ import {
   withBlueboxStore,
   type SipParsedMessage,
 } from "../src/index.ts";
-import { withServe, withTmpDir } from "./harness.ts";
+import { pause, withModel, withServe, withTmpDir } from "./harness.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
-
-const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)));
 
 async function until(ready: () => boolean): Promise<void> {
   await vi.waitFor(() => expect(ready()).toBe(true), { timeout: 8000, interval: 10 });
@@ -63,30 +61,6 @@ async function bluebox(args: readonly string[]): Promise<{ readonly code: number
 function speech(ms: number): Uint8Array {
   const loud = Int16Array.from({ length: ms * 8 }, (_, i) => Math.round(Math.sin(i / 3) * 12_000));
   return encodePcm16ToUlaw(Int16Array.from([...loud, ...new Int16Array(8 * 700)]));
-}
-
-async function withModel<T>(answer: (heardCount: number) => number, run: (url: string) => Promise<T>): Promise<T> {
-  let asked = 0;
-  const model = http.createServer((req, res) => {
-    void (async () => {
-      if (req.url === "/v1/models") {
-        res.end(JSON.stringify({ data: [{ id: "tiny" }] }));
-        return;
-      }
-      asked += 1;
-      const status = answer(asked);
-      await pause(200);
-      res.statusCode = status;
-      res.end(JSON.stringify(status === 200 ? { choices: [{ message: { content: `Reply ${String(asked)}.` } }] } : { error: "model crashed" }));
-    })();
-  });
-  await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
-  try {
-    return await run(`http://127.0.0.1:${String((model.address() as AddressInfo).port)}`);
-  } finally {
-    model.closeAllConnections();
-    model.close();
-  }
 }
 
 async function withPhoneCompany<T>(

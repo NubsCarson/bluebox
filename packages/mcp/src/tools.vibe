@@ -92,7 +92,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_rehearse",
-    description: "Run a zero-dialing local rehearsal call through the Call state machine, voice engine, and call brain.",
+    description: "Practice a call without dialing: the running language model answers each callerTurns line and the local voice speaks it. Without callerTurns the caller only says \"Hello, how can I help you today?\". Fails when no model or voice is running.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -126,7 +126,6 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         objective: { type: "string", minLength: 1, maxLength: 2000 },
         voiceId: { type: "string", minLength: 1, maxLength: 128 },
         mode: { type: "string", enum: [...CALL_MODE_ENUM] },
-        recordRequested: { type: "boolean" },
       },
     },
   },
@@ -144,7 +143,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_status",
-    description: "Inspect active and historical calls, transcript turns, recording consent state, and exclusive CoreAudio route lease ownership.",
+    description: "Inspect active and historical calls, transcript turns, and exclusive CoreAudio route lease ownership.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -155,7 +154,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_hangup",
-    description: "End or emergency-kill an active call, release the CoreAudio route lease after hangup confirmation, and clear unconsented recordings.",
+    description: "End or emergency-kill an active call and release the CoreAudio route lease after hangup confirmation.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

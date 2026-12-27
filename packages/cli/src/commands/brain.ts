@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type { CallBrain } from "@bluebox/phone";
 import { defineCommand, parsePortFlag } from "../runner.ts";
 
 export type BrainBackendKind = "custom" | "eliza" | "mlx-lm" | "ollama" | "lm-studio" | "chat-relay";
@@ -295,6 +296,39 @@ function formatReplyOutput(
     spoken,
     endCall,
     latencyMs: Math.round(performance.now() - startedAt),
+  };
+}
+
+export async function createLiveCallBrain(options: DiscoverBrainOptions = {}): Promise<CallBrain> {
+  const [{ toErrorMessage }, { CallBrainError, NO_BRAIN_MESSAGE }, { Effect }] = await Promise.all([
+    import("@bluebox/core"),
+    import("@bluebox/phone"),
+    import("effect"),
+  ]);
+  return {
+    kind: "live",
+    reply: (turn) =>
+      Effect.tryPromise({
+        try: async () => {
+          const { selected } = await discoverLiveBrain(options);
+          if (selected.kind === "chat-relay") throw new Error(NO_BRAIN_MESSAGE);
+          const { spoken } = await generateBrainReply(
+            selected,
+            `You are an AI voice assistant practising a phone call. Objective: ${turn.objective} Reply naturally in 1-2 short sentences, zero markdown.`,
+            [
+              ...turn.history.flatMap((entry): ChatTurnMessage[] =>
+                entry.speaker === "TurnSystem"
+                  ? []
+                  : [{ role: entry.speaker === "TurnAgent" ? "assistant" : "user", content: entry.text }],
+              ),
+              { role: "user", content: turn.heard },
+            ],
+          );
+          if (spoken === "") throw new Error(`${selected.label} gave an empty answer.`);
+          return spoken;
+        },
+        catch: (cause) => new CallBrainError({ adapter: "live", detail: toErrorMessage(cause) }),
+      }),
   };
 }
 

@@ -923,6 +923,18 @@ export function createElizaRuntimeBrain(options: ElizaBrainOptions): CallBrain {
   }
 }
 
+export const NO_BRAIN_MESSAGE =
+  'No language model is running, so nobody could answer. Start one with "bluebox brain start", Ollama or LM Studio, or set BLUEBOX_LLM_URL.'
+
+export function createAbsentBrain(): CallBrain {
+  return {
+    kind: "absent",
+    effect reply() {
+      throw new CallBrainError({ adapter: "absent", detail: NO_BRAIN_MESSAGE })
+    },
+  }
+}
+
 export function createScriptedBrain(options?: ScriptedBrainOptions): CallBrain {
   const counts = new Map<string, number>()
   const replies = options?.replies ?? []

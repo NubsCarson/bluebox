@@ -493,7 +493,7 @@ export function toErrorMessage(cause: unknown): string {
     return String(cause)
   }
   const fields = cause as Readonly<Record<string, unknown>>
-  if (fields._tag === "UnknownError" && fields.cause !== undefined) {
+  if ((fields._tag === "UnknownError" || fields.message === "fetch failed") && fields.cause !== undefined) {
     return toErrorMessage(fields.cause)
   }
   for (const text of [fields.message, fields.reason, fields.detail]) {

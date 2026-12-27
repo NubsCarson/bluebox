@@ -515,14 +515,10 @@ export interface ConsoleActions {
     readonly destination: string;
     readonly voiceId: string;
     readonly mode: Call.CallMode;
-    readonly recordRequested: boolean;
   }) => void;
   readonly approveAndDial: (callId: string) => void;
   readonly sendRelayReply: (callId: string, text: string) => void;
   readonly simulateCallerTurn: (callId: string, text: string) => void;
-  readonly grantRecordingConsent: (callId: string) => void;
-  readonly denyRecordingConsent: (callId: string) => void;
-  readonly persistRecording: (callId: string) => void;
   readonly completeCall: (callId: string) => void;
   readonly killCall: (callId: string) => void;
   readonly setDaemonStatus: (nextStatus: Voice.DaemonStatus) => void;
@@ -565,9 +561,6 @@ export function useConsole(runtime?: ConsoleRuntime): {
       approveAndDial: (callId) => store.dispatch({ action: "approveAndDial", payload: { callId } }),
       sendRelayReply: (callId, text) => store.dispatch({ action: "sendRelayReply", payload: { callId, text } }),
       simulateCallerTurn: (callId, text) => store.dispatch({ action: "simulateCallerTurn", payload: { callId, text } }),
-      grantRecordingConsent: (callId) => store.dispatch({ action: "grantRecordingConsent", payload: { callId } }),
-      denyRecordingConsent: (callId) => store.dispatch({ action: "denyRecordingConsent", payload: { callId } }),
-      persistRecording: (callId) => store.dispatch({ action: "persistRecording", payload: { callId } }),
       completeCall: (callId) => store.dispatch({ action: "completeCall", payload: { callId } }),
       killCall: (callId) => store.dispatch({ action: "killCall", payload: { callId } }),
       setDaemonStatus: (nextStatus) => store.dispatch({ action: "setDaemonStatus", payload: { nextStatus } }),
