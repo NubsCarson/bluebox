@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { commands, runCli } from "@bluebox/cli";
+import { commands, runCliAsTestPerson } from "@bluebox/cli";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -48,13 +48,16 @@ export async function startRealServer(): Promise<RealServer> {
     const url = /listening on (http:\S+)[\s\S]*Telephony/.exec(output)?.[1];
     if (url) listening.resolve(url);
   };
-  const stopped = runCli({
-    argv: ["serve", "--port", "0", "--data-dir", dir, "--test-voice"],
-    commands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: { writeOut: read, writeErr: read },
-  });
+  const stopped = runCliAsTestPerson(
+    {
+      argv: ["serve", "--port", "0", "--data-dir", dir, "--test-voice"],
+      commands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: { writeOut: read, writeErr: read },
+    },
+    () => Promise.resolve({ approved: true, detail: "test person" }),
+  );
   void stopped.then(() => listening.reject(new Error(`bluebox serve stopped: ${output}`)));
   const url = await listening.promise;
   return {

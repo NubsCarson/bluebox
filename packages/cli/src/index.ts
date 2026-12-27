@@ -58,3 +58,4 @@ export {
   runCli,
   type RegisteredCommand,
 } from "./runner.ts";
+export { runCliAsTestPerson } from "./testing.ts";
