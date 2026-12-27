@@ -8,11 +8,8 @@ export {
   encodeAlaw,
   encodeMulaw,
   encodePcm16ToWav,
-  float32ToBytes,
-  float32ToPcm16,
   generateDtmfPcm16,
   pcm16ToBytes,
-  pcm16ToFloat32,
   resamplePcm16,
   synthesizeTestSpeechPcm16,
 } from "./audio.vibe"

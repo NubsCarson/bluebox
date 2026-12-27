@@ -2,9 +2,9 @@
 import { type Call, scrubSecrets, timingSafeEqualStrings, toErrorMessage } from "@bluebox/core"
 import { CallBrainError, ChatRelayError } from "./errors.vibe"
 
-export const DEFAULT_SPOKEN_MAX_CHARS = 400
+const DEFAULT_SPOKEN_MAX_CHARS = 400
 
-export const DEFAULT_CALL_SYSTEM_PROMPT =
+const DEFAULT_CALL_SYSTEM_PROMPT =
   "You are a concise, polite automated phone assistant. Speak naturally in short sentences suitable for voice synthesis, stay strictly focused on the call objective, never disclose secrets or API keys, and keep every reply under 400 characters."
 
 export interface CallBrainHistoryEntry {

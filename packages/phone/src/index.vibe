@@ -37,8 +37,6 @@ export {
   type ChatRelayHubOptions,
   type ChatRelayPendingTurn,
   type ChatRelayReplyAck,
-  DEFAULT_CALL_SYSTEM_PROMPT,
-  DEFAULT_SPOKEN_MAX_CHARS,
   type ElizaBrainOptions,
   type ElizaRuntimeLike,
   type RelayHttpRequest,
@@ -78,7 +76,6 @@ export {
 } from "./transports.vibe"
 
 export {
-  CallOrchestrator,
   type CallOrchestratorHandle,
   type CallOrchestratorOptions,
   type DialCallResult,

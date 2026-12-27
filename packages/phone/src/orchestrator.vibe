@@ -187,10 +187,6 @@ export interface CallOrchestratorHandle {
   emergencyKillAll(reason?: string): EmergencyKillAllResult!(Policy.Rejected | Call.Rejected | StorageError)
 }
 
-export service CallOrchestrator: CallOrchestratorHandle {
-  static readonly key = "@bluebox/phone/CallOrchestrator"
-}
-
 interface OrchestratorRuntime {
   readonly store: BlueboxStoreHandle
   readonly defaultBrain: CallBrain
