@@ -1,64 +1,108 @@
-# Bluebox Hosting, Domains & Env-Gated Billing
+# Running Bluebox Yourself, and Hosting It
 
-Bluebox is **100% MIT-licensed** and ships **local-first by default** (`BLUEBOX_MODE=local`) with an optional, strictly environment-gated hosted billing & cost-safety layer (`BLUEBOX_MODE=hosted`) right inside the open-source codebase — with **zero secrets in git**, **zero mandatory cloud accounts**, and **zero Stripe keys required in local mode**.
+Bluebox is MIT-licensed, all of it, including the hosted service. Running it yourself is free and complete. It needs no account and never calls us.
 
----
-
-## 1. Local-First Default (`BLUEBOX_MODE=local`)
-
-When `BLUEBOX_MODE` is unset or set to `local` (the default):
-
-- **Zero Stripe Keys & Zero Cloud Calls:** No Stripe keys are required, no outbound billing calls are made, `POST /api/billing/webhooks/stripe` returns `404` (`hosted_mode_disabled`), and hosted-only metered operations are refused fail-closed.
-- **Zero Telemetry & Zero Phone-Home:** No analytics beacons, no crash reporters, no license checks, and no outbound network requests unless you explicitly download open model weights (`setup-voice-env.sh`) or configure an optional BYO Carrier SIP trunk / cloud voice fallback.
-- **Warm Local Voice OS (`127.0.0.1:4290` / `4291`):** Runs `Paradee-8M`, `Kokoro-82M`, consented `Pocket-TTS` zero-shot cloning, `Phonon-2 MLX`, `Faster-Whisper`, and `FluidAudio Parakeet-v3` behind drop-in Cartesia and OpenAI Audio HTTP/WebSocket APIs.
-- **Consent-Gated Agent Phone (`Rehearsal` · `Carrier` · `MacContinuity`):** Zero-dial rehearsals under `LocalSafe`, direct pure-Node RFC 3261 SIP/RTP + Twilio/Telnyx Media Streams under `Carrier`, and zero-fee iPhone Continuity under `MacContinuity` with an atomic `0o600` CoreAudio route lease.
-- **Formally Proved Human Airgap (`186 / 186` Dafny 4.11 obligations):** Posture dial (`LocalSafe` / `Supervised` / `LiveAutonomous`), E.164 allowlist, instant Kill Switch, explicit recording & cloning consent, SHA-256-only token storage, and zero secret declassification.
-- **Homou CRM & AutoGTM MCP Bridge:** Connects via local `stdio` MCP (`node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio`), OAuth 2.1 PKCE `S256` Streamable HTTP (`/mcp`), and the local Console API (`/api/console/*`) while keeping Bluebox as the single source of truth for policy and human confirmation.
-- **Static Web Console (`apps/console/dist/`):** Built as a self-contained static SPA with `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` emitted directly into `dist/`. Served automatically by `bluebox serve` on `http://127.0.0.1:4290/` and `/console`, and directly hostable on any static CDN.
+**Where hosting stands:** the hosted service is being built in `apps/cloud`. It is not open. Nothing is for sale, nothing is deployed and no payment has been taken.
 
 ---
 
-## 2. Opt-In Env-Gated Hosted Billing (`BLUEBOX_MODE=hosted`)
+## 1. Run it yourself
 
-Operators running a managed hosted deployment can opt in strictly via private environment variables (documented with empty values in [`.env.example`](../.env.example); never commit `.env` or live keys):
+| | Run it yourself | Let us run it (when it opens) |
+| --- | --- | --- |
+| Price | Free | From $5 a month, or top up from $10 |
+| Account | None | An email address |
+| Where sound goes | Stays on your computer, unless you set up a cloud voice | Passes through our service and Cloudflare. We do not store it |
+| Fast local voices and copying your own voice | Yes, on an Apple Silicon Mac | No. Hosted speech uses a different English voice |
+| Practice calls | Yes | Through a link to your own Bluebox |
+| Real calls | Yes, after your yes, on your own computer | No |
+| An address your online agents can reach | You set up your own tunnel | Yes, a link |
+| Has to be awake | Your computer | Your computer for a link. Not for hosted speech |
 
-### Transparent Dollars-Only Plans & Rollover Top-Ups
+`bluebox serve` is for one person on their own computer. It has no login for its console, so do not put it on a public address. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
-| Tier / Pack | Price (USD) | Billing Model | Included Usage / Behavior |
-| --- | ---: | --- | --- |
-| **Free Local** (`free-local`) | `$0` | Local-first (`BLUEBOX_MODE=local`) | Unlimited local Voice OS, Rehearsal, MacContinuity, BYO Carrier SIP; zero Stripe keys |
-| **Pro** (`pro`) | `$20/mo` | Hosted (`STRIPE_PRICE_PRO_MONTHLY`) | `$20.00` included hosted voice/telephony usage, managed HTTPS webhooks/relay, up to 2 concurrent hosted calls |
-| **Scale** (`scale`) | `$60/mo` | Hosted (`STRIPE_PRICE_SCALE_MONTHLY`) | `$60.00` included hosted voice/telephony usage, dedicated caller-ID/A2P isolation, up to 10 concurrent hosted calls |
-| **Top-Up `$10`** (`topup-10`) | `$10` | One-time (`STRIPE_PRICE_TOPUP_10`) | Non-expiring rollover voice & telephony balance |
-| **Top-Up `$25`** (`topup-25`) | `$25` | One-time (`STRIPE_PRICE_TOPUP_25`) | Non-expiring rollover voice & telephony balance |
-| **Top-Up `$100`** (`topup-100`) | `$100` | One-time (`STRIPE_PRICE_TOPUP_100`) | Non-expiring rollover voice & telephony balance |
+---
 
-Inspect plans and offline readiness anytime with zero network calls:
+## 2. The hosted service
+
+### What it sells
+
+Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md). An item is for sale only when its Stripe price is set and the owner has switched on what it buys.
+
+| Item | Price | What you get |
+| --- | ---: | --- |
+| Link | $5 a month | One address that lets online agents use the Bluebox on your own computer. 100,000 requests and 10,000 connected minutes a month, then it pauses |
+| Pro | $20 a month | One link, plus $20 to spend each month |
+| Top-up | $10 or $25 | Money to spend. No plan needed |
+| Scale | $60 a month | Five links, plus $60 to spend. Not for sale yet |
+| Top-up | $100 | Not for sale yet |
+
+| Use | Price |
+| --- | ---: |
+| Speaking | $0.03 for 1,000 letters |
+| Listening to a file | $0.006 a minute, counted by the second |
+
+Money to spend does not expire. $20 paid shows as $20.
+
+### Rules that are proved
+
+Each of these is written in `spec/` and proved by `pnpm check`.
+
+- **Pay first.** A job that the wallet cannot cover is refused before any work starts. Used money can never pass paid money.
+- **Count once.** A payment is known by its Stripe payment id. A message that comes twice, late or in the wrong order changes nothing.
+- **Charge only finished work.** The highest price is set aside, the real price is charged after the work succeeds, and the rest goes back.
+- **Refunds and disputes come back out.** An open dispute takes the whole payment out and refuses new work.
+- **Limits.** $25 a day for each account, $10 a day in its first seven days, two jobs at the same time, and $50 a day for all customers together until the owner changes it.
+- **One switch stops everything.** The next job after it is refused.
+- **Dialing, copying a voice and reading contacts never pass a link.** A real call still needs your yes on your own computer.
+- **Sign-ups start closed.** Only the owner can sign in until sign-ups are opened.
+
+### How it is built
+
+One Cloudflare Worker in `apps/cloud`, meant for `cloud.blueboxphone.com`. The public site stays separate, so a fault in the service cannot take the site down.
+
+| Part | Where | What it keeps |
+| --- | --- | --- |
+| Accounts, keys, projects, wallet lines, orders | D1, [`apps/cloud/migrations`](../apps/cloud/migrations) | Hashes of keys and sessions, never the keys |
+| One object for each link | Durable Object `Box` | The connection, approved agents, this month's counters. No text, no sound |
+| Cards, invoices, tax, cancelling | Stripe | We never see card numbers |
+| Speech | Cloudflare Workers AI | Nothing after the answer |
+
+The Mac program, the website and the service share one contract, [`packages/core/src/cloud.vibe`](../packages/core/src/cloud.vibe): prices, limits, every browser request with its answer, link messages, and the words for every refusal.
+
+| Address | Who may use it |
+| --- | --- |
+| `/api/cloud/offer`, `/codes`, `/sessions`, `/passkeys/challenge`, `/passkeys/sign-in` | Anyone |
+| `/api/cloud/account`, `/projects`, `/keys`, `/links`, `/asks`, `/wallet`, `/checkout`, `/portal` | A signed-in person, from our own pages only |
+| `/api/cloud/desk` | The owner |
+| `/api/cloud/links/claim`, `/link/<link>` | A person's own Bluebox |
+| `/mcp/<link>` and its sign-in pages under `/oauth/<link>` | An agent the person approved |
+| `/v1/voices`, `/v1/audio/speech`, `/v1/audio/transcriptions` | A key |
+| `/stripe/webhook` | Stripe, checked by signature |
+
+A payment message from Stripe is only a doorbell. The service checks its signature, reads the payment back from Stripe and stores that answer. The credit comes from our price list, never from the amount in the message, so tax and other currencies cannot become money to spend.
+
+### Settings
+
+All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets are set with `wrangler secret put` by the owner and never written to a file. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
+
+### Run it on your own machine
 
 ```sh
-pnpm bluebox billing plans --json
-pnpm bluebox billing status --json
-pnpm bluebox billing check --json
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter @bluebox/cloud run migrate:local
+pnpm --filter @bluebox/cloud run dev:cloud
 ```
 
-### Hard Cost-Safety & Abuse Guardrails
-
-Implemented in `@bluebox/core` (`packages/core/src/billing.vibe`) and enforced at runtime in `@bluebox/cli` (`packages/cli/src/billing.ts`):
-
-- **`ENFORCE_NET_INFLOW_POOL` (fail-closed default: `true`):** Hosted TTS, STT, telephony, and relay operations require positive prepaid net-inflow funding (`settledInflow - refundedAndDisputed - disputeReserve - spent`). When spendable balance is `<= 0` or below estimated cost, new hosted spend is rejected cleanly.
-- **Dispute-Reversal Reserve Buffer (`BLUEBOX_DISPUTE_RESERVE_BPS=1500`, `BLUEBOX_DISPUTE_RESERVE_MIN_CENTS=0`):** Holds a configurable percentage reserve (default `15%`, rounded up to the nearest cent) and optional flat floor out of settled inflows to absorb Stripe chargebacks, refunds, and dispute reversals. When a dispute or refund pushes net balance after reserve to `<= 0`, hosted spend stops immediately (`DISPUTE_RESERVE_BREACHED` / `NET_INFLOW_POOL_EXHAUSTED`).
-- **`PROJECT_DAILY_SPEND_CAP_CENTS` (fail-closed default: `2500` = `$25.00/day`):** Hard per-project UTC-day spend ceiling preventing runaway agent loops from draining balances. Zero or malformed values fail closed.
-- **`GLOBAL_AI_KILL_SWITCH` (default: `false`):** Emergency master switch that immediately halts all hosted AI and telephony spend (`GLOBAL_AI_KILL_SWITCH_ACTIVE`) without disrupting local-only operations.
-- **Fail-Closed Credentials Check:** Enabling `BLUEBOX_MODE=hosted` without both `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` refuses hosted spend (`HOSTED_BILLING_MISCONFIGURED`) and returns HTTP `503` on the webhook ingress.
-- **Strict Offline Stripe Webhook Verification (`POST /api/billing/webhooks/stripe`):** Verifies `Stripe-Signature` (`t=<unix>,v1=<hex>`) using pure Node 26 `node:crypto` HMAC-SHA256 + `crypto.timingSafeEqual` with configurable timestamp replay tolerance (`STRIPE_WEBHOOK_TOLERANCE_SECONDS=300`), 256 KiB payload limit, and strict event-ID idempotency — with zero Stripe SDK dependency and zero live HTTP calls in tests.
-- **Preserved Formal Airgap:** Hosted deployments preserve the exact same `@bluebox/core` formal invariants: E.164 allowlist enforcement, Kill Switch priority, explicit recording/cloning consent, and secret scrubbing (`scrubSecrets` also redacts Stripe API and webhook secrets).
+This runs the Worker, the database and the link objects locally. Nothing is deployed and nothing can be charged: [`wrangler.jsonc`](../apps/cloud/wrangler.jsonc) is for local use only and has no speech model in it. Put a stand-in on `127.0.0.1` in `CLOUD_SPEECH_API` to try speech.
 
 ---
 
 ## 3. Domain Strategy & Dry-Run Static Hosting Recipe (`apps/console/dist/`)
 
-- **Canonical domain:** `https://blueboxphone.com` (configurable via `BLUEBOX_PUBLIC_URL`)
-- **Staging/preview fallback (`$0` Cloudflare Pages):** `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`)
+- **Canonical domain:** `https://blueboxphone.com`
+- **Staging/preview fallback (`$0` Cloudflare Pages):** `https://bluebox-voice.pages.dev`
 
 > **Dry-run reference only:** Commands below build and verify the static bundle locally. Do **not** execute deploy commands until you intentionally choose to publish.
 
@@ -104,13 +148,13 @@ npx wrangler pages deploy apps/console/dist \
   --branch=main
 ```
 
-Attach `blueboxphone.com` and `www.blueboxphone.com` via Workers Static Assets custom domains (`routes = [{ pattern = "blueboxphone.com", custom_domain = true }, { pattern = "www.blueboxphone.com", custom_domain = true }]`) or in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**, and set `BLUEBOX_PUBLIC_URL=https://blueboxphone.com` in your private deployment environment.
+Attach `blueboxphone.com` and `www.blueboxphone.com` via Workers Static Assets custom domains (`routes = [{ pattern = "blueboxphone.com", custom_domain = true }, { pattern = "www.blueboxphone.com", custom_domain = true }]`) or in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**.
 
 **Option B — Cloudflare Pages Git Integration:**
 - **Production branch:** `main`
 - **Build command:** `pnpm install --frozen-lockfile && pnpm build && pnpm console:check`
 - **Build output directory:** `apps/console/dist`
-- **Environment variables:** `NODE_VERSION=26.13.0` (match `.nvmrc`), `BLUEBOX_PUBLIC_URL=https://blueboxphone.com`
+- **Environment variables:** `NODE_VERSION=26.13.0` (match `.nvmrc`)
 
 ### Step 3: GitHub Pages Fallback
 

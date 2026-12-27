@@ -34,6 +34,8 @@ test/__traces__/
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
 *.pem
 *.key
 secrets/
