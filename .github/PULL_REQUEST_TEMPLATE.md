@@ -12,6 +12,6 @@
 
 ## Voice & Model Speed Evidence
 
-Run `pnpm bench:voice` against your live local Bluebox daemon (`http://127.0.0.1:4290`) and paste the generated Markdown table below whenever touching voice engines, audio routing, or runtime performance:
+Run `python3 packages/voice/native/bench_voice.py --markdown` against your live local Bluebox daemon (`http://127.0.0.1:4290`) and paste the generated Markdown table below whenever touching voice engines, audio routing, or runtime performance:
 
-<!-- Paste `pnpm bench:voice` output here -->
+<!-- Paste `python3 packages/voice/native/bench_voice.py --markdown` output here -->

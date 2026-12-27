@@ -21,7 +21,7 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 ## Toolchain alignment
 
 - Alchemy `2.0.0-beta.85` requires `effect: "^4.1.0"` and Node `>=26`.
-- Vibestack pins `effect: 4.1.1`, `@effect/platform-node: 4.1.1`, `@effect/vitest: 4.1.1`, and `vibelang` / `vibelang-runtime` / `vibelang-vite` at `0.0.13`, matching `alchemy@2.0.0-beta.85` with zero peer conflicts.
+- Vibestack pins `effect: 4.1.6`, `@effect/platform-node: 4.1.6`, `@effect/vitest: 4.1.6`, and `vibelang` / `vibelang-runtime` / `vibelang-vite` at `0.0.16`, matching `alchemy@2.0.0-beta.85` with zero peer conflicts.
 - Pin exact `alchemy`, `@alchemy.run/cloudflare`, and `@alchemy.run/test` versions in `pnpm-workspace.yaml` under `catalog:`.
 
 ## Vibestack domain to Cloudflare mapping
@@ -78,5 +78,5 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 - **Single-build handoff**: run `pnpm exec turbo run build typecheck` (or `pnpm all build typecheck`) once (leveraging Turborepo + R2 remote cache), then pass prebuilt outputs (`bundle: false` + `hashAssetDirectory`) into Alchemy so CI never double-builds Vite or VibeLang bundles.
 - **Zero-trust publication boundary**:
   - Untrusted PR verification jobs (`ci.yml`) read shared remote caches and run offline `pnpm test:deploy` (`workerd`) with **no** Cloudflare deploy secrets.
-  - Privileged deploy jobs (`deploy-site.yml`, `deploy-examples.yml`) run with `concurrency: { cancel-in-progress: false }` on `main`, never restore untrusted PR caches, preflight auth via `pnpm exec alchemy provider check-env`, and fail atomically if post-deploy `Alchemy.Action` verification fails.
+  - Privileged deploy jobs (`deploy-site.yml`, `deploy-examples.yml`) run with `concurrency: { cancel-in-progress: false }` on `main`, never restore untrusted PR caches, validate required Cloudflare env vars before deploying, and fail atomically if post-deploy `Alchemy.Action` verification fails.
 - **Credentials**: Alchemy reads `~/.alchemy/profiles.json` (`alchemy profile edit --add Cloudflare`) or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (it does not read Wrangler's OAuth token). Run `pnpm exec vibestack doctor` to verify readiness.

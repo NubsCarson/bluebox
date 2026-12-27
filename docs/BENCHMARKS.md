@@ -1,13 +1,13 @@
 # Bluebox Verified Voice & Model Speed Benchmarks
 
-Every Bluebox speech engine is benchmarked live against the local warm voice daemon (`packages/voice/native/bench_voice.py`). Contributors touching voice engines, audio routing, or runtime performance reproduce this report with `pnpm bench:voice` and paste it into [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
+Every Bluebox speech engine is benchmarked live against the local warm voice daemon (`packages/voice/native/bench_voice.py`). Contributors touching voice engines, audio routing, or runtime performance reproduce this report with `python3 packages/voice/native/bench_voice.py --markdown` and paste it into [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
 
 ## How to Reproduce
 
 Start Bluebox locally (`pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice`), then run:
 
 ```sh
-pnpm bench:voice
+python3 packages/voice/native/bench_voice.py --markdown
 ```
 
 Or target a specific endpoint or iteration count directly:

@@ -240,7 +240,7 @@ Supported routes mounted on `127.0.0.1:4290`:
 Reproduce live per-model and per-voice latency benchmarks locally anytime via:
 
 ```sh
-pnpm bench:voice
+python3 packages/voice/native/bench_voice.py --markdown
 ```
 
 See `docs/BENCHMARKS.md` for full verified Apple Silicon speed tables across `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, and `FluidAudio Parakeet-v3`.
