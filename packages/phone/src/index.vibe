@@ -20,13 +20,11 @@ export {
   type ApprovalOutcome,
   type ApprovalSubject,
   NOT_APPROVED_MESSAGE,
-  NO_PERSON_WINDOW_MESSAGE,
   type PersonAnswer,
   type PersonApproval,
   type PersonPrompt,
   type StopLog,
   createApprovalDesk,
-  describeApproval,
   spendApproval,
   takeApprovalToDial,
 } from "./approval.vibe"
