@@ -334,13 +334,13 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **463 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **465 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 34 | A copied voice needs the speaker's consent. A voice in use cannot be deleted |
 | [`spec/policy/index.md`](spec/policy/index.md) | 42 | `LocalSafe` and the kill switch block every real call. A real call needs an allowed number and a person's yes, and so do a new allowed number and clearing the kill switch. Every dial attempt is logged |
-| [`spec/call/index.md`](spec/call/index.md) | 65 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to |
+| [`spec/call/index.md`](spec/call/index.md) | 67 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 40 | An agent can never approve itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
 | [`spec/core/plans.md`](spec/core/plans.md) | 9 | Each price is above what it costs. Nothing is sold while it is switched off |

@@ -29,7 +29,7 @@ describe('The built site keeps secrets out (spec/policy/index.md, "Story: Isolat
         ].join("\n"),
       );
       fs.writeFileSync(path.join(tmpDir, "SKILL.md"), skillText);
-      fs.writeFileSync(path.join(tmpDir, "licenses.txt"), "Bluebox\n\nMIT License\n");
+      fs.writeFileSync(path.join(tmpDir, "licenses.txt"), "Bluebox\n\nMIT License\n\nCopyright (c) Ann <ann@example.com>\n");
       fs.writeFileSync(path.join(tmpDir, ".well-known/agent-skills/bluebox/SKILL.md"), skillText);
       fs.writeFileSync(path.join(tmpDir, "assets/index.js"), "export const ok = true;\n");
       fs.writeFileSync(path.join(tmpDir, "assets/index.css"), "body { color: black; }\n");

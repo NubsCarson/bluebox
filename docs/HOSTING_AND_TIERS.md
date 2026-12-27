@@ -221,7 +221,7 @@ pnpm build
 pnpm console:check
 ```
 
-`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, `licenses.txt`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**: no email address, home folder or key. Put your own words, such as a private handle, into `BLUEBOX_PRIVATE_WORDS`, with commas between them, and it looks for those too.
+`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, `licenses.txt`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**: no email address (except of the authors in `licenses.txt`), home folder or key. Put your own words, such as a private handle, into `BLUEBOX_PRIVATE_WORDS`, with commas between them, and it looks for those too.
 
 Preview locally without deploying:
 

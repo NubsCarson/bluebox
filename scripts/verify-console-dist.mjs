@@ -33,7 +33,7 @@ function buildLeakRules() {
       .map((word) => word.trim())
       .filter((word) => word !== "")
       .map((word) => ({ id: "private-word", regex: new RegExp(RegExp.escape(word), "i") })),
-    { id: "personal-email", regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/ },
+    { id: "personal-email", except: "licenses.txt", regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/ },
     { id: "personal-home-path", regex: /\/Users\/[A-Za-z0-9._-]+(?:\/|$|[\s"'`)\]}])/ },
     { id: "stripe-live-secret", regex: new RegExp(["sk", "_", "live", "_"].join("")) },
     { id: "stripe-test-secret", regex: new RegExp(["sk", "_", "test", "_"].join("")) },
@@ -127,7 +127,7 @@ export function verifyConsoleDist(distDir) {
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index] ?? "";
       for (const rule of rules) {
-        if (rule.regex.test(line)) {
+        if (rule.except !== rel && rule.regex.test(line)) {
           leaks.push({ file: rel, line: index + 1, rule: rule.id });
         }
       }
