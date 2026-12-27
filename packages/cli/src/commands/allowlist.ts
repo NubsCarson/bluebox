@@ -15,7 +15,7 @@ export const allowlistCommand = defineCommand({
 
     const [
       { Policy, formatPhoneDisplay, normalizePhoneNumber },
-      { createApprovalDesk },
+      { createApprovalDesk, spendApproval },
       { Effect },
       { resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
@@ -50,7 +50,7 @@ export const allowlistCommand = defineCommand({
 
       if (sub === "add") {
         if (Policy.canAddAllowlistNumber(state, normalized, true)) {
-          const approvals = createApprovalDesk(ctx.askPerson);
+          const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);
           const subject = { action: "allowlist" as const, destination: normalized, text: "" };
           const answer = await Effect.runPromise(approvals.request(subject));
           if (!answer.approved) {
@@ -60,7 +60,7 @@ export const allowlistCommand = defineCommand({
             store.policyMachine.send({
               type: "addAllowlistNumber",
               destination: normalized,
-              humanConfirmed: approvals.spend(answer.approval, subject),
+              humanConfirmed: spendApproval(answer.approval, subject),
             }),
           );
         }

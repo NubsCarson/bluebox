@@ -4,16 +4,25 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
 import { DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
-import { CARRIER_STILL_ON_THE_LINE, type ApprovalDesk, type BlueboxStoreHandle, type ChatRelayHub } from "@bluebox/phone";
+import {
+  CARRIER_STILL_ON_THE_LINE,
+  NOT_APPROVED_MESSAGE,
+  takeApprovalToDial,
+  type ApprovalDesk,
+  type ApprovalSubject,
+  type BlueboxStoreHandle,
+  type ChatRelayHub,
+} from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
 import {
+  chosenBrainUrl,
   discoverLiveBrain,
   generateBrainReply,
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./commands/brain.ts";
-import { approveLiveDial, ensureLiveCallRecord, watchCallStop } from "./context.ts";
+import { STOP_SIGNALS, approveLiveDial, endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
 import {
   concatInt16,
   decodeUlawToPcm16,
@@ -56,6 +65,7 @@ export interface SipCallOptions {
   readonly voiceClient: VoiceClient;
   readonly relayHub?: ChatRelayHub;
   readonly sipHost: string;
+  readonly hostPickedForThisCall?: boolean;
   readonly sipPort?: number;
   readonly sipUser: string;
   readonly sipPassword: string;
@@ -68,6 +78,7 @@ export interface SipCallOptions {
   readonly llmModel?: string;
   readonly answerTimeoutMs?: number;
   readonly maxDurationMs?: number;
+  readonly finalAnswerTimeoutMs?: number;
   readonly onEvent?: (line: string) => void;
 }
 
@@ -75,8 +86,12 @@ const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
 const DEFAULT_SIP_MAX_DURATION_MS = 30 * 60_000;
 const MAX_RTP_SPEECH_SAMPLES_8K = 8000 * 15;
 const MAX_SIP_HISTORY_TURNS = 24;
-const HANG_UP_WAITS_MS = [300, 500, 1000, 2000, 4000, 4000, 4000, 4000, 4000, 4000];
-const NEVER_CONNECTED_TRIES = 2;
+const FINAL_ANSWER_TIMEOUT_MS = 32_000;
+const FIRST_HANG_UP_WAIT_MS = 300;
+const LONGEST_HANG_UP_WAIT_MS = 4000;
+const QUIET_HANG_UP_TRIES = 2;
+const NEVER_ANSWERED_MESSAGE =
+  "The phone company did not answer at all, so Bluebox cannot tell whether the phone rang. Check the other phone.";
 
 function assertNoCrlf(value: string, field: string): string {
   if (/[\r\n\0]/.test(value)) {
@@ -451,8 +466,9 @@ interface SipDialogContext {
   remoteTarget?: string;
   routes: readonly string[];
   hangUpRaw: string;
-  heardFromServer: boolean;
+  firstHeardAt: number;
   cancelAccepted: boolean;
+  cancelledAfterRinging: boolean;
   answered: boolean;
   ended: boolean;
   lineClosed: boolean;
@@ -557,20 +573,48 @@ function handleHangUpResponse(ctx: SipDialogContext, msg: SipParsedMessage): voi
     return;
   }
   if (method === "CANCEL") {
-    ctx.cancelAccepted ||= msg.statusCode === 200;
-    if (msg.statusCode === 481) closeSipLine(ctx);
+    ctx.cancelAccepted = msg.statusCode === 200;
     return;
   }
-  if (method !== "INVITE" || ctx.answered) return;
-  if (msg.statusCode >= 200 && msg.statusCode < 300) {
+  if (method !== "INVITE") return;
+  if (msg.statusCode < 200) {
+    if (!ctx.cancelledAfterRinging) sendSipHangUp(ctx);
+    ctx.cancelledAfterRinging = true;
+  } else if (msg.statusCode < 300) {
+    sendInviteAck(ctx, `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`);
+    if (ctx.answered) return;
     ctx.answered = true;
     rememberRemoteTarget(ctx, msg);
-    sendInviteAck(ctx, `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`);
+    ctx.log("[bluebox] The call was picked up while it was being cancelled. Hanging up.");
     ctx.hangUpRaw = "";
     sendSipHangUp(ctx);
-  } else if (msg.statusCode >= 300) {
+  } else {
     sendInviteAck(ctx, ctx.inviteBranch);
     closeSipLine(ctx);
+  }
+}
+
+async function waitForFinalAnswer(
+  dialog: SipDialogContext,
+  lineClosed: Promise<void>,
+  invitedAt: number,
+  timeoutMs: number,
+): Promise<void> {
+  let since = dialog.firstHeardAt === 0 ? invitedAt : Date.now();
+  let hangingUpAnswered = dialog.answered;
+  let waitMs = FIRST_HANG_UP_WAIT_MS;
+  for (let tries = 1; !dialog.lineClosed; tries += 1) {
+    if (dialog.answered && !hangingUpAnswered) {
+      hangingUpAnswered = true;
+      since = Date.now();
+      waitMs = FIRST_HANG_UP_WAIT_MS;
+    }
+    const leftMs = Math.max(since, dialog.firstHeardAt) + timeoutMs - Date.now();
+    if (leftMs <= 0) return;
+    if (tries > QUIET_HANG_UP_TRIES) dialog.log(`[bluebox] ${CARRIER_STILL_ON_THE_LINE} Trying again.`);
+    if (dialog.answered || !dialog.cancelAccepted) sendSipHangUp(dialog);
+    await Promise.race([lineClosed, Effect.runPromise(Effect.sleep(Duration.millis(Math.min(waitMs, leftMs))))]);
+    waitMs = Math.min(LONGEST_HANG_UP_WAIT_MS, waitMs * 2);
   }
 }
 
@@ -615,7 +659,7 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     return;
   }
   ctx.toTag = extractHeaderTag(msg.headers.to) ?? ctx.toTag;
-  ctx.heardFromServer = true;
+  if (ctx.firstHeardAt === 0) ctx.firstHeardAt = Date.now();
   if (ctx.ended) {
     handleHangUpResponse(ctx, msg);
     return;
@@ -864,6 +908,25 @@ function attachSipRtpPipeline(params: {
   });
 }
 
+function describeSipCall(
+  options: SipCallOptions,
+  destination: string,
+  text: string,
+  sipHost: string,
+): ApprovalSubject {
+  const brainUrl = chosenBrainUrl(options.llmUrl);
+  return {
+    action: "call",
+    destination,
+    text,
+    mode: "Carrier",
+    picked: [
+      ...(brainUrl === undefined ? [] : [`language model ${brainUrl}`]),
+      ...(options.hostPickedForThisCall === true ? [`phone company ${sipHost}`] : []),
+    ],
+  };
+}
+
 export async function dialSipCall(
   options: SipCallOptions,
 ): Promise<
@@ -889,7 +952,11 @@ export async function dialSipCall(
   }
 
   const objective = options.objective ?? "Hold a natural, helpful phone conversation via Bluebox.";
-  const decision = await approveLiveDial(options.store, options.approvals, normalized, objective);
+  const decision = await approveLiveDial(
+    options.store,
+    options.approvals,
+    describeSipCall(options, normalized, objective, sipHost),
+  );
   if (!decision.allowed) {
     return { ok: false, message: `SIP dial to ${normalized} blocked by policy: ${decision.reason}` };
   }
@@ -928,6 +995,7 @@ export async function dialSipCall(
     const sdpOffer = buildSdpOffer(localIp, localRtpPort);
 
     const lineClosed = makeSignal();
+    let unconfirmed = false;
     const done = makeSignal();
 
     const initialBranch = `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`;
@@ -991,8 +1059,9 @@ export async function dialSipCall(
       lastInviteRaw: initialInvite,
       routes: [],
       hangUpRaw: "",
-      heardFromServer: false,
+      firstHeardAt: 0,
       cancelAccepted: false,
+      cancelledAfterRinging: false,
       answered: false,
       ended: false,
       lineClosed: false,
@@ -1002,7 +1071,8 @@ export async function dialSipCall(
 
     sipSock.on("error", (err) => {
       log(`[bluebox] SIP socket error: ${err.message}`);
-      dialog.failureMessage ??= `SIP socket error: ${err.message}`;
+      unconfirmed = dialog.firstHeardAt !== 0;
+      dialog.failureMessage ??= `${unconfirmed ? `${CARRIER_STILL_ON_THE_LINE} ` : ""}SIP socket error: ${err.message}`;
       closeSipLine(dialog);
     });
 
@@ -1020,17 +1090,15 @@ export async function dialSipCall(
       status: "CallLive",
     });
 
-    let invited = false;
+    let invitedAt = 0;
     const closeLine = async () => {
-      if (!invited) return;
-      for (const [index, waitMs] of HANG_UP_WAITS_MS.entries()) {
-        const neverConnected = !dialog.answered && (dialog.cancelAccepted || !dialog.heardFromServer);
-        if (dialog.lineClosed || (neverConnected && index >= NEVER_CONNECTED_TRIES)) return;
-        if (index > 1) log(`[bluebox] ${CARRIER_STILL_ON_THE_LINE} Trying again.`);
-        sendSipHangUp(dialog);
-        await Promise.race([lineClosed.promise, Effect.runPromise(Effect.sleep(Duration.millis(waitMs)))]);
-      }
-      if (!dialog.lineClosed) dialog.failureMessage = CARRIER_STILL_ON_THE_LINE;
+      if (invitedAt === 0) return;
+      await waitForFinalAnswer(dialog, lineClosed.promise, invitedAt, options.finalAnswerTimeoutMs ?? FINAL_ANSWER_TIMEOUT_MS);
+      if (dialog.lineClosed) return;
+      unconfirmed = dialog.firstHeardAt !== 0;
+      dialog.failureMessage = unconfirmed
+        ? CARRIER_STILL_ON_THE_LINE
+        : [dialog.failureMessage, NEVER_ANSWERED_MESSAGE].filter(Boolean).join(". ");
     };
 
     const hangUp = (reason: string) => {
@@ -1044,8 +1112,7 @@ export async function dialSipCall(
     };
 
     const onSignal = () => hangUp("signal");
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
+    for (const name of STOP_SIGNALS) process.on(name, onSignal);
 
     attachSipRtpPipeline({
       options,
@@ -1072,9 +1139,14 @@ export async function dialSipCall(
       hangUp(signal.reason);
     });
     if (!dialog.ended) {
-      log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
-      invited = true;
-      sendSip(initialInvite);
+      if (takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "Carrier" })) {
+        log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
+        invitedAt = Date.now();
+        sendSip(initialInvite);
+      } else {
+        dialog.failureMessage = NOT_APPROVED_MESSAGE;
+        closeSipLine(dialog);
+      }
     }
 
     const timerFiber = startSipTimerFiber({
@@ -1093,9 +1165,8 @@ export async function dialSipCall(
       if (pendingSipSends.size > 0) {
         await Promise.allSettled([...pendingSipSends]);
       }
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
-      await ensureLiveCallRecord(options.store, {
+      for (const name of STOP_SIGNALS) process.off(name, onSignal);
+      await endLiveCallRecord(options.store, {
         callId: sipCallId,
         destination: normalized,
         voiceId,
@@ -1105,7 +1176,7 @@ export async function dialSipCall(
         status: dialog.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
         turnCount,
         outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : "completed"),
-        ended: true,
+        unconfirmed,
       });
     }
 

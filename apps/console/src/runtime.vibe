@@ -347,7 +347,7 @@ export effect function engageEmergencyKillSwitch() {
 
 export effect function clearEmergencyKillSwitch() {
   const policyMachine = try Policy.Machine
-  const res = try trySend(policyMachine, Policy.enabled, { type: "clearKillSwitch" })
+  const res = try trySend(policyMachine, Policy.enabled, { type: "clearKillSwitch", humanConfirmed: true })
   if (res.applied) {
     try appendConsoleAudit("policy", "Kill switch cleared by human operator", "Human Operator", "Kill switch cleared")
   }

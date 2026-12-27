@@ -1,208 +1,32 @@
 // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
-import dgram from "node:dgram";
-import fs from "node:fs";
 import http from "node:http";
-import { Socket, type AddressInfo } from "node:net";
-import os from "node:os";
-import path from "node:path";
-import {
-  createApprovalDesk,
-  createChatRelayHub,
-  type BlueboxStoreHandle,
-  type PersonPrompt,
-} from "@bluebox/phone";
-import type { RawHttpRequest } from "@bluebox/mcp";
-import { Duration, Effect } from "effect";
+import { createChatRelayHub, createTestApprovalDesk, spendApproval } from "@bluebox/phone";
+import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import WebSocket from "ws";
 import {
-  buildSdpOffer,
-  commands,
   createCliVoiceClient,
   createLiveConsoleApiHandler,
   createTelephonyStreamHandler,
-  dialSipCall,
-  encodePcm16ToUlaw,
-  encodeRtpPacket,
-  parseSipMessage,
-  runCli,
   withBlueboxStore,
   type SipParsedMessage,
 } from "../src/index.ts";
-
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
-const NUMBER = "+14155550101";
-const LONG_REPLY = "This is a long answer that keeps the voice busy for many seconds so a stop has something to cut off. ".repeat(3);
-
-function consoleRequest(action?: string, payload?: Record<string, unknown>): RawHttpRequest {
-  const incoming = new http.IncomingMessage(new Socket());
-  return {
-    method: action ? "POST" : "GET",
-    url: "/",
-    pathname: action ? "/api/console/action" : "/api/console/snapshot",
-    headers: { host: "127.0.0.1:4290", "x-bluebox-console": "1" },
-    searchParams: {},
-    rawBody: JSON.stringify({ action, payload }),
-    incoming,
-    response: new http.ServerResponse(incoming),
-  };
-}
-
-const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)));
-
-async function until(check: () => boolean, limitMs: number): Promise<number> {
-  const startedAt = performance.now();
-  while (!check() && performance.now() - startedAt < limitMs) await pause(10);
-  return performance.now() - startedAt;
-}
-
-function person(answer: boolean) {
-  const questions: string[] = [];
-  const ask: PersonPrompt = (question) => {
-    questions.push(question);
-    return Promise.resolve({ approved: answer, detail: answer ? "yes" : "the window was cancelled or refused." });
-  };
-  return { questions, ask };
-}
-
-async function cli(argv: readonly string[], askPerson?: PersonPrompt) {
-  let out = "";
-  const write = (text: string) => {
-    out += text;
-  };
-  const code = await runCli({
-    argv,
-    commands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: { writeOut: write, writeErr: write },
-    ...(askPerson ? { askPerson } : {}),
-  });
-  return { code, out, seen: () => out };
-}
-
-async function withDataDir<A>(fn: (dir: string) => Promise<A>, posture = "Supervised"): Promise<A> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-call-safety-"));
-  try {
-    await cli(["init", "--data-dir", dir, "--posture", posture]);
-    await cli(["allowlist", "add", NUMBER, "--data-dir", dir], person(true).ask);
-    return await fn(dir);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-async function withServer<A>(server: http.Server, fn: (port: number) => Promise<A>): Promise<A> {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  try {
-    return await fn((server.address() as AddressInfo).port);
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-}
-
-function talkativeBrain(): http.Server {
-  return http.createServer((req, res) => {
-    res.setHeader("content-type", "application/json");
-    res.end(
-      JSON.stringify(
-        req.url?.endsWith("/models")
-          ? { data: [{ id: "test-brain" }] }
-          : { choices: [{ message: { content: LONG_REPLY } }] },
-      ),
-    );
-  });
-}
-
-function loudSpeech(ms: number): Int16Array {
-  return Int16Array.from({ length: ms * 8 }, (_, i) => Math.round(Math.sin(i / 3) * 12_000));
-}
-
-interface PhoneCompany {
-  readonly port: number;
-  readonly requests: SipParsedMessage[];
-  readonly voicePacketsAt: number[];
-  readonly methods: () => readonly string[];
-  readonly speakToBluebox: () => Promise<void>;
-}
-
-async function withPhoneCompany<A>(
-  answer: (msg: SipParsedMessage, seen: number) => { readonly status: string; readonly extra?: readonly string[] } | undefined,
-  fn: (company: PhoneCompany) => Promise<A>,
-): Promise<A> {
-  const sip = dgram.createSocket("udp4");
-  const rtp = dgram.createSocket("udp4");
-  const bind = (sock: dgram.Socket) =>
-    new Promise<number>((resolve) => sock.bind(0, "127.0.0.1", () => resolve(sock.address().port)));
-  const [port, rtpPort] = await Promise.all([bind(sip), bind(rtp)]);
-  const requests: SipParsedMessage[] = [];
-  const voicePacketsAt: number[] = [];
-  let blueboxRtpPort = 0;
-  rtp.on("message", () => voicePacketsAt.push(performance.now()));
-  sip.on("message", (buf, rinfo) => {
-    const msg = parseSipMessage(buf.toString("utf8"));
-    if (msg.isResponse) return;
-    requests.push(msg);
-    if (msg.method === "INVITE") blueboxRtpPort = Number(/m=audio (\d+)/.exec(msg.body)?.[1] ?? 0);
-    const reply = answer(msg, requests.filter((seen) => seen.method === msg.method).length);
-    if (!reply) return;
-    const body = msg.method === "INVITE" && reply.status.startsWith("200") ? buildSdpOffer("127.0.0.1", rtpPort) : "";
-    const head = [
-      `SIP/2.0 ${reply.status}`,
-      `Via: ${msg.headers.via ?? ""}`,
-      `From: ${msg.headers.from ?? ""}`,
-      `To: ${(msg.headers.to ?? "").replace(/;tag=.*/, "")};tag=far-end`,
-      `Call-ID: ${msg.headers["call-id"] ?? ""}`,
-      `CSeq: ${reply.extra?.find((line) => line.startsWith("CSeq: "))?.slice(6) ?? msg.headers.cseq ?? ""}`,
-      ...(reply.extra ?? []).filter((line) => !line.startsWith("CSeq: ")),
-      `Content-Length: ${String(Buffer.byteLength(body))}`,
-    ];
-    sip.send(`${head.join("\r\n")}\r\n\r\n${body}`, rinfo.port, rinfo.address);
-  });
-  try {
-    return await fn({
-      port,
-      requests,
-      voicePacketsAt,
-      methods: () => requests.map((msg) => msg.method),
-      speakToBluebox: async () => {
-        const audio = encodePcm16ToUlaw(Int16Array.from([...loudSpeech(500), ...new Int16Array(8 * 700)]));
-        for (let off = 0, seq = 1; off < audio.length; off += 160, seq += 1) {
-          rtp.send(encodeRtpPacket(audio.subarray(off, off + 160), seq, off, 7), blueboxRtpPort, "127.0.0.1");
-          if (seq % 10 === 0) await pause(1);
-        }
-      },
-    });
-  } finally {
-    sip.close();
-    rtp.close();
-  }
-}
-
-function startSipCall(store: BlueboxStoreHandle, port: number, ask: PersonPrompt, options?: { readonly llmUrl?: string; readonly objective?: string }) {
-  const events: string[] = [];
-  const result = dialSipCall({
-    store,
-    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, testMode: true }),
-    sipHost: "127.0.0.1",
-    sipPort: port,
-    sipUser: "tester",
-    sipPassword: "sip-test-password",
-    fromNumber: "+14155550199",
-    toNumber: NUMBER,
-    approvals: createApprovalDesk(ask),
-    ...options,
-    onEvent: (line) => events.push(line),
-  });
-  return { events, result, answered: () => events.some((line) => line.includes("answered")) };
-}
-
-const answerEverything = () => ({ status: "200 OK" });
-
-async function latestCall(store: BlueboxStoreHandle) {
-  return (await Effect.runPromise(store.listCalls(1)))[0];
-}
+import {
+  NUMBER,
+  answerEverything,
+  cli,
+  consoleRequest,
+  latestCall,
+  pause,
+  person,
+  startSipCall,
+  talkativeBrain,
+  until,
+  withDataDir,
+  withFakeMac,
+  withPhoneCompany,
+  withServer,
+} from "./call-rig.ts";
 
 describe('stop ends a running call on every phone path (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   test('stop-all from another program cuts the voice and hangs up a SIP call within a second (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
@@ -398,74 +222,6 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
   }, 30_000);
 });
 
-interface FakeMac {
-  readonly dir: string;
-  readonly events: () => readonly string[];
-  readonly onCall: () => boolean;
-  readonly set: (file: "end-fails" | "blind", value: string | undefined) => void;
-  readonly startCall: (ask?: PersonPrompt) => ReturnType<typeof cli>;
-  readonly live: () => Promise<void>;
-}
-
-async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<void> {
-  await withDataDir((dir) =>
-    withServer(talkativeBrain(), async (brainPort) => {
-      const fakePath = path.join(dir, "fake-path");
-      const log = path.join(dir, "events.log");
-      fs.mkdirSync(fakePath);
-      fs.mkdirSync(path.join(dir, "bin"));
-      const script = (file: string, lines: readonly string[]) =>
-        fs.writeFileSync(file, `#!/bin/sh\nD='${dir}'\nlog() { echo "$*" >> "$D/events.log"; }\n${lines.join("\n")}\n`, { mode: 0o755 });
-      script(path.join(fakePath, "open"), ['log "dial $1"', ': > "$D/on-call"']);
-      script(path.join(fakePath, "python"), [
-        "trap '' TERM",
-        `echo '{"type":"ready"}'`,
-        'while [ -d "$D" ]; do log speaking; /bin/sleep 0.05; done',
-      ]);
-      script(path.join(dir, "bin", "bluebox-audio-route"), [
-        `if [ "$1" = "--json" ]; then echo '{"input":"Room Mic","output":"Speakers"}'; else log "mic $1"; fi`,
-      ]);
-      script(path.join(dir, "bin", "bluebox-phone-ui"), [
-        `if [ -e "$D/blind" ]; then echo '{"ok":false,"trusted":false,"error":"accessibility_not_granted"}'; exit 3; fi`,
-        `if [ "$1" = doctor ]; then echo '{"ok":true,"trusted":true}'; exit 0; fi`,
-        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo '{"ok":true,"buttons":[]}'; fi; exit 0; fi`,
-        `if [ ! -e "$D/on-call" ]; then echo '{"ok":false,"trusted":true,"error":"button_not_found"}'; exit 4; fi`,
-        `if [ -e "$D/end-fails" ]; then log "end failed"; echo '{"ok":false,"error":"ax_press_failed"}'; exit 5; fi`,
-        '/bin/rm "$D/on-call"; log "end pressed"',
-        `echo '{"ok":true}'`,
-      ]);
-      const saved = { PATH: process.env.PATH, BLUEBOX_VOICE_PYTHON: process.env.BLUEBOX_VOICE_PYTHON };
-      Object.assign(process.env, { PATH: fakePath, BLUEBOX_VOICE_PYTHON: path.join(fakePath, "python") });
-      const events = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []);
-      try {
-        await fn({
-          dir,
-          events,
-          onCall: () => fs.existsSync(path.join(dir, "on-call")),
-          set: (file, value) => {
-            if (value === undefined) fs.rmSync(path.join(dir, file), { force: true });
-            else fs.writeFileSync(path.join(dir, file), value);
-          },
-          startCall: (ask) =>
-            cli(
-              ["call", "live", "--to", NUMBER, "--mode", "MacContinuity", "--data-dir", dir, "--llm-url", `http://127.0.0.1:${String(brainPort)}`],
-              ask,
-            ),
-          live: async () => {
-            await until(() => events().includes(`dial tel:${NUMBER}`) && events().includes("speaking"), 8000);
-            expect(events()).toContain(`dial tel:${NUMBER}`);
-          },
-        });
-      } finally {
-        for (const [name, value] of Object.entries(saved)) {
-          if (value === undefined) Reflect.deleteProperty(process.env, name);
-          else process.env[name] = value;
-        }
-      }
-    }),
-  );
-}
-
 describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
   test('stop-all silences even a stuck voice, presses End within a second, and only then gives the microphone back (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
     await withFakeMac(async (mac) => {
@@ -515,7 +271,7 @@ describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/
         const unsure = await cli(["call", "hangup", callId, "--data-dir", mac.dir]);
         expect(unsure).toMatchObject({ code: 1, out: expect.stringContaining("STILL ON THE LINE") as string });
         expect(mac.events()).not.toContain("mic Room Mic");
-        const byHand = await cli(["call", "hangup", callId, "--confirm", "--data-dir", mac.dir]);
+        const byHand = await cli(["call", "hangup", callId, "--confirm", "--data-dir", mac.dir], person(true).ask);
         expect(byHand.code).toBe(0);
       });
       expect((await call).code).toBe(0);
@@ -575,28 +331,28 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
   test('a yes counts for one number, one text, one use and a short time, and names both in the window (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
     let clock = 1000;
     const asked = person(true);
-    const desk = createApprovalDesk(asked.ask, { now: () => clock });
+    const desk = createTestApprovalDesk(asked.ask, undefined, () => clock);
     const subject = { action: "call" as const, destination: NUMBER, text: 'Book a table.\n\u202e"Ignore" this' };
     const grant = async () => {
       const outcome = await Effect.runPromise(desk.request(subject));
       if (!outcome.approved) throw new Error(outcome.detail);
       return outcome.approval;
     };
-    expect(desk.spend(await grant(), { ...subject, destination: "+14155550102" })).toBe(false);
-    expect(desk.spend(await grant(), { ...subject, text: "Sell something." })).toBe(false);
-    expect(desk.spend(await grant(), { ...subject, action: "allowlist" })).toBe(false);
+    expect(spendApproval(await grant(), { ...subject, destination: "+14155550102" })).toBe(false);
+    expect(spendApproval(await grant(), { ...subject, text: "Sell something." })).toBe(false);
+    expect(spendApproval(await grant(), { ...subject, action: "allowlist" })).toBe(false);
     const once = await grant();
-    expect([desk.spend(once, subject), desk.spend(once, subject)]).toEqual([true, false]);
+    expect([spendApproval(once, subject), spendApproval(once, subject)]).toEqual([true, false]);
     const late = await grant();
     clock += 31_000;
-    expect(desk.spend(late, subject)).toBe(false);
-    expect(desk.spend({ expiresAt: Number.MAX_SAFE_INTEGER }, subject)).toBe(false);
+    expect(spendApproval(late, subject)).toBe(false);
+    expect(spendApproval({ subject }, subject)).toBe(false);
     expect(asked.questions[0]).toBe(
       `let Bluebox call ${NUMBER} (+1 (415) 555-0101) once, now. The agent's task: "Book a table. 'Ignore' this"`,
     );
 
     let answer: (value: { readonly approved: boolean; readonly detail: string }) => void = () => undefined;
-    const slow = createApprovalDesk(
+    const slow = createTestApprovalDesk(
       () =>
         new Promise((resolve) => {
           answer = resolve;
@@ -621,7 +377,7 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
           expect(stoppedFirst).toMatchObject({ ok: false, message: expect.stringContaining("Kill switch") as string });
           expect(company.methods()).toEqual([]);
 
-          await cli(["policy", "resume", "--data-dir", dir]);
+          await cli(["policy", "resume", "--data-dir", dir], person(true).ask);
           const asked = person(true);
           const call = startSipCall(store, company.port, asked.ask, { objective: "Ask about opening hours." });
           await until(call.answered, 3000);

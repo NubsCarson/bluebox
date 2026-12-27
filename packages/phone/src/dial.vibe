@@ -1,0 +1,314 @@
+// spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
+import { Call, CoreSpec, Policy } from "@bluebox/core"
+import {
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  type PersonApproval,
+  spendApproval,
+} from "./approval.vibe"
+import {
+  type AudioLeaseConflictError,
+  CallNotPlacedError,
+  type PhoneTransportError,
+  type SecretVaultError,
+  StorageError,
+  type UnsupportedPlatformError,
+  describeFailure,
+} from "./errors.vibe"
+import { CARRIER_STILL_ON_THE_LINE, MAC_STILL_ON_THE_LINE } from "./stop.vibe"
+import type { BlueboxStoreHandle, CallRecord } from "./store.vibe"
+import type { CallTransport, TransportCallContext, TransportDialResult } from "./transports.vibe"
+
+export const CALL_CHANGED_MESSAGE =
+  "The number, the task or the kind of this call was changed after a person was asked about it. Nothing was called. Prepare it again."
+export const CALL_STOPPED_MESSAGE = "Stop was pressed while the call was being started."
+const APPROVAL_LAPSED_MESSAGE = "The yes ran out, or stop was pressed, before the call could start. Nothing was called."
+const CLOSE_TRIES = 10
+const CLOSE_RETRY_MS = 500
+
+export interface CallPlan {
+  readonly callId: string
+  readonly destination: string
+  readonly voiceId: string
+  readonly mode: Call.CallMode
+  readonly objective: string
+}
+
+export type DialDecision =
+  | { readonly allowed: true; readonly approval: PersonApproval }
+  | { readonly allowed: false; readonly policy: Policy.PolicyState; readonly detail: string }
+
+export interface PlacedCall {
+  readonly session: Call.CallSession
+  readonly record: CallRecord
+  readonly dialResult: TransportDialResult
+}
+
+export type PlaceCallError =
+  | CallNotPlacedError
+  | Call.Rejected
+  | StorageError
+  | PhoneTransportError
+  | UnsupportedPlatformError
+  | AudioLeaseConflictError
+  | SecretVaultError
+
+export function planCall(session: Call.CallSession, objective: string): CallPlan {
+  return {
+    callId: session.callId,
+    destination: session.destination,
+    voiceId: session.voiceId,
+    mode: session.mode,
+    objective,
+  }
+}
+
+export function planMatches(plan: CallPlan, session: Call.CallSession, objective: string): boolean {
+  return (
+    session.callId === plan.callId &&
+    session.destination === plan.destination &&
+    session.mode === plan.mode &&
+    objective === plan.objective
+  )
+}
+
+export function approvedText(record: { readonly objective: string; readonly systemPrompt?: string } | undefined): string {
+  const objective = record?.objective ?? ""
+  const systemPrompt = record?.systemPrompt ?? ""
+  return systemPrompt === "" ? objective : `${objective} Instructions: ${systemPrompt}`
+}
+
+export effect function askToDial(input: {
+  readonly policyMachine: Policy.Machine.Shape
+  readonly ask: (subject: ApprovalSubject) => ApprovalOutcome!!
+  readonly subject: ApprovalSubject
+  readonly unchanged: () => boolean!StorageError
+}): DialDecision!(Policy.Rejected | StorageError) {
+  const { policyMachine, subject } = input
+  let before = try policyMachine.get()
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (Policy.canAdvanceClock(before, nowSec)) {
+    before = policyMachine.send({ type: "advanceClock", nextClock: nowSec }) catch () => before
+  }
+  const answer: ApprovalOutcome = Policy.liveDialPermitted(
+    before.posture,
+    before.killSwitch,
+    before.allowlist,
+    subject.destination,
+    true,
+  )
+    ? try input.ask(subject)
+    : { approved: false, detail: "" }
+  const unchanged = try input.unchanged()
+  const humanConfirmed = answer.approved && unchanged && spendApproval(answer.approval, subject)
+  const policy = try policyMachine.send({ type: "evaluateDial", destination: subject.destination, humanConfirmed })
+  if (!answer.approved) {
+    return { allowed: false, policy, detail: answer.detail }
+  }
+  const allowed =
+    policy.auditLog[policy.auditLog.length - 1]?.permitted === true &&
+    CoreSpec.liveDialAllowedByPolicy(
+      policy.posture,
+      policy.killSwitch,
+      policy.allowlist,
+      subject.destination,
+      humanConfirmed,
+      subject.mode ?? "Carrier",
+    )
+  return allowed
+    ? { allowed, approval: answer.approval }
+    : { allowed, policy, detail: unchanged ? APPROVAL_LAPSED_MESSAGE : CALL_CHANGED_MESSAGE }
+}
+
+export effect function syncCallRecord(
+  store: BlueboxStoreHandle,
+  session: Call.CallSession,
+  overrides?: {
+    readonly objective?: string
+    readonly systemPrompt?: string
+    readonly transport?: string
+    readonly remoteCallId?: string
+    readonly recordingPath?: string
+    readonly outcome?: string
+    readonly metadataJson?: string
+    readonly endedAt?: number
+  },
+): CallRecord!StorageError {
+  const existing = try store.getCallRecord(session.callId)
+  const now = try Clock.currentTimeMillis
+  const record: CallRecord = {
+    callId: session.callId,
+    idempotencyKey: session.idempotencyKey,
+    destination: session.destination,
+    voiceId: session.voiceId,
+    mode: session.mode,
+    status: session.status,
+    objective: overrides?.objective ?? existing?.objective ?? "",
+    systemPrompt: overrides?.systemPrompt ?? existing?.systemPrompt ?? "",
+    transport: overrides?.transport ?? existing?.transport ?? "",
+    remoteCallId: overrides?.remoteCallId ?? existing?.remoteCallId ?? "",
+    recordRequested: session.recordRequested,
+    recordingConsent: session.recordingConsent,
+    recordingSaved: session.recordingSaved,
+    recordingPath: overrides?.recordingPath ?? existing?.recordingPath ?? "",
+    audioRouteLeased: session.audioRouteLeased,
+    needsHangup: session.needsHangup,
+    turnCount: session.turnCount,
+    outcome: overrides?.outcome ?? existing?.outcome ?? "",
+    metadataJson: overrides?.metadataJson ?? existing?.metadataJson ?? "{}",
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    endedAt: overrides?.endedAt ?? existing?.endedAt,
+  }
+  return try store.upsertCallRecord(record)
+}
+
+function isLineClosedFailure(failure: {
+  readonly _tag: string
+  readonly operation?: string
+}): boolean {
+  return failure._tag === "PhoneTransportError" && failure.operation === "restoreAudioRoute"
+}
+
+function stillOnTheLine(transport: CallTransport): string {
+  return transport.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE
+}
+
+export function defectAsFailure<A, E>(work: A!E): A!(E | StorageError) {
+  return Effect.catchDefect(work, (defect) =>
+    Effect.fail(
+      new StorageError({
+        operation: "placeCall",
+        detail: describeFailure(defect instanceof Error ? { ...defect, _tag: defect.name } : { _tag: String(defect) }),
+      }),
+    ),
+  )
+}
+
+effect function endUnplacedCall(
+  store: BlueboxStoreHandle,
+  plan: CallPlan,
+  outcome: string,
+  stopped: boolean,
+): void!StorageError {
+  const endInMachine = effect {
+    const state = try store.callMachine.get()
+    const ended = store.callMachine.send({
+      type: stopped ? "killCall" : "failCall",
+      callId: plan.callId,
+      hangupConfirmed: true,
+    }) catch () => state
+    const session = Call.findCall(ended.calls, plan.callId)
+    if (session.callId !== "") {
+      try syncCallRecord(store, session)
+    }
+  }
+  defectAsFailure(endInMachine) catch () => undefined
+  const record = try store.getCallRecord(plan.callId)
+  if (record !== undefined) {
+    const status = Call.isTerminalCall(record.status) ? record.status : stopped ? "CallKilled" : "CallFailed"
+    try store.upsertCallRecord({ ...record, status, outcome, endedAt: Date.now() })
+  }
+}
+
+effect function keepUnclosedCall(
+  store: BlueboxStoreHandle,
+  plan: CallPlan,
+): void!StorageError {
+  const state = try store.callMachine.get()
+  const live = store.callMachine.send({ type: "startLive", callId: plan.callId }) catch () => state
+  const session = Call.findCall(live.calls, plan.callId)
+  if (session.callId !== "") {
+    try syncCallRecord(store, session)
+  }
+}
+
+effect function closeUnplacedCall(
+  transport: CallTransport,
+  context: TransportCallContext,
+  plan: CallPlan,
+  outcome: string,
+  stopped: boolean,
+): boolean!StorageError {
+  const { store } = context
+  let closed = false
+  for (let attempt = 0; attempt < CLOSE_TRIES && !closed; attempt += 1) {
+    if (attempt > 0) {
+      try sleep(Duration.millis(CLOSE_RETRY_MS))
+    }
+    closed = effect {
+      return (try transport.hangup(context)).hangupConfirmed
+    } catch (failure) => isLineClosedFailure(failure)
+  }
+  if (closed) {
+    try endUnplacedCall(store, plan, outcome, stopped)
+    return true
+  }
+  defectAsFailure(keepUnclosedCall(store, plan)) catch () => undefined
+  try store.markCallUnconfirmed(plan.callId, stillOnTheLine(transport))
+  return false
+}
+
+export effect function placeCall(input: {
+  readonly store: BlueboxStoreHandle
+  readonly transport: CallTransport
+  readonly plan: CallPlan
+  readonly approval?: PersonApproval
+}): PlacedCall!PlaceCallError {
+  const { store, transport, plan } = input
+  const { callId } = plan
+  const context: TransportCallContext = {
+    callId,
+    destination: plan.destination,
+    voiceId: plan.voiceId,
+    objective: plan.objective,
+    hangupConfirmed: false,
+    approval: input.approval,
+    store,
+  }
+  const stopped = new CallNotPlacedError({ callId, reason: "stopped", detail: CALL_STOPPED_MESSAGE })
+  const stopsAtStart = store.lastStop()
+  const arming = try store.callMachine.send({ type: "armCall", callId })
+  let stage: "arm" | "dial" = "arm"
+  let armed = false
+  const placing = effect {
+    try syncCallRecord(store, Call.findCall(arming.calls, callId))
+    if (!(try store.claimCall(callId))) {
+      throw stopped
+    }
+    try transport.arm(context)
+    armed = true
+    const ready = Call.findCall((try store.callMachine.send({ type: "markArmed", callId })).calls, callId)
+    const readyRecord = try syncCallRecord(store, ready)
+    if (!planMatches(plan, ready, approvedText(readyRecord))) {
+      throw new CallNotPlacedError({ callId, reason: "changed", detail: CALL_CHANGED_MESSAGE })
+    }
+    if (readyRecord.outcome !== "") {
+      throw stopped
+    }
+    stage = "dial"
+    const dialResult = try transport.dial(context)
+    const session = Call.findCall((try store.callMachine.send({ type: "startLive", callId })).calls, callId)
+    const record = try syncCallRecord(store, session, {
+      remoteCallId: dialResult.remoteCallId,
+      transport: transport.name,
+    })
+    const stopPressed = plan.mode !== "Rehearsal" && store.lastStop() !== stopsAtStart
+    if (stopPressed || !(try store.releaseCall(callId))) {
+      throw stopped
+    }
+    return { session, record, dialResult }
+  }
+  return defectAsFailure(placing) catch effect (err) => {
+    const wasStopped =
+      (err._tag === "CallNotPlacedError" && err.reason === "stopped") ||
+      (plan.mode !== "Rehearsal" && store.lastStop() !== stopsAtStart)
+    const outcome = wasStopped ? "stopped: stop pressed while the call was starting" : `${stage}-failed:${err._tag}`
+    if (!armed) {
+      endUnplacedCall(store, plan, outcome, wasStopped) catch () => undefined
+    } else if (!(closeUnplacedCall(transport, context, plan, outcome, wasStopped) catch () => false)) {
+      throw new CallNotPlacedError({ callId, reason: "stopped", detail: stillOnTheLine(transport) })
+    }
+    throw wasStopped ? stopped : err
+  }
+}

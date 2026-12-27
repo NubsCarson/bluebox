@@ -26,6 +26,7 @@ import {
   createCallOrchestrator,
   describeFailure,
   sessionFromRecord,
+  spendApproval,
   type ApprovalDesk,
   type BlueboxStoreHandle,
   type CallOrchestratorHandle,
@@ -461,7 +462,10 @@ async function buildLiveSnapshot(
   ];
 
   const machineCallIds = new Set(snap.call.calls.map((c) => c.callId));
-  const ownedCalls = (await Effect.runPromise(store.listOwnedRunningCalls()))
+  const ownedCalls = [
+    ...(await Effect.runPromise(store.listOwnedRunningCalls())),
+    ...(await Effect.runPromise(store.listStrandedCalls())),
+  ]
     .filter((record) => !machineCallIds.has(record.callId))
     .map(sessionFromRecord);
   const callState: Call.CallState = {
@@ -633,10 +637,14 @@ async function handlePolicyAction(
       if (!cur.killSwitch) {
         return { ok: true };
       }
-      if (!Policy.enabled(cur, { type: "clearKillSwitch" })) {
-        return { ok: false, status: 409, error: "action_rejected", message: "Kill switch cannot be cleared right now." };
+      const subject = { action: "resume" as const, destination: "", text: "" };
+      const answer = await Effect.runPromise(controls.approvals.request(subject));
+      if (!answer.approved || !spendApproval(answer.approval, subject)) {
+        const message = `The kill switch stays on. ${answer.approved ? "Stop was pressed again." : answer.detail}`;
+        appendAudit(session, "policy", "Nobody approved clearing the kill switch", "Policy Guard", message);
+        return { ok: false, status: 409, error: "person_required", message };
       }
-      await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch" }));
+      await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch", humanConfirmed: true }));
       appendAudit(session, "policy", "Kill switch cleared by human operator", "Human Operator", "Kill switch cleared");
       return { ok: true };
     }
@@ -682,7 +690,7 @@ async function handlePolicyAction(
         appendAudit(session, "policy", `Nobody approved ${formatPhoneDisplay(normalized)}`, "Policy Guard", answer.detail);
         return { ok: false, status: 409, error: "person_required", message: answer.detail };
       }
-      const humanConfirmed = controls.approvals.spend(answer.approval, subject);
+      const humanConfirmed = spendApproval(answer.approval, subject);
       const latest = await Effect.runPromise(store.policyMachine.get());
       if (!Policy.enabled(latest, { type: "addAllowlistNumber", destination: normalized, humanConfirmed })) {
         return { ok: false, status: 409, error: "action_rejected", message: `Cannot add ${normalized} to allowlist.` };
@@ -773,7 +781,12 @@ async function handleCallAction(
       }
       if (found.mode !== "Rehearsal") {
         const record = await Effect.runPromise(store.getCallRecord(callId));
-        const decision = await approveLiveDial(store, controls.approvals, found.destination, record?.objective ?? "");
+        const decision = await approveLiveDial(store, controls.approvals, {
+          action: "call",
+          destination: found.destination,
+          text: record?.objective ?? "",
+          mode: found.mode,
+        });
         if (!decision.allowed) {
           const msg = `Live dial blocked for ${formatPhoneDisplay(found.destination)}: ${decision.reason}`;
           appendAudit(session, "policy", `Blocked live dial for ${callId}`, "Policy Guard", msg);
@@ -1148,7 +1161,7 @@ export function createLiveConsoleApiHandler(options: {
     awaitingReply: new Set(),
     auditEvents: [],
   };
-  const approvals = options.approvals ?? createApprovalDesk();
+  const approvals = options.approvals ?? createApprovalDesk(options.store);
   const controls: CallControls = {
     approvals,
     orchestrator: createCallOrchestrator({

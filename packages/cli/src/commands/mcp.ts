@@ -53,7 +53,7 @@ export const mcpCommand = defineCommand({
         store,
         voiceClient,
         relayHub,
-        approvals: createApprovalDesk(ctx.askPerson),
+        approvals: (ctx.makeApprovalDesk ?? createApprovalDesk)(store),
         transports: createCliTransports(dataDir, voiceClient),
       });
       const stdio = await Effect.runPromise(

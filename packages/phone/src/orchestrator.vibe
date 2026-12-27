@@ -3,7 +3,7 @@ import {
   Call,
   CoreSpec,
   DEFAULT_VOICE_ID,
-  Policy,
+  type Policy,
   REHEARSAL_DEFAULT_DESTINATION,
   normalizePhoneNumber,
   scrubSecrets,
@@ -11,6 +11,7 @@ import {
   toErrorMessage,
 } from "@bluebox/core"
 import { type ApprovalDesk, createApprovalDesk } from "./approval.vibe"
+import { approvedText, askToDial, defectAsFailure, placeCall, planCall, planMatches, syncCallRecord } from "./dial.vibe"
 import {
   type CallBrain,
   type CallBrainHistoryEntry,
@@ -21,6 +22,7 @@ import {
   type AudioLeaseConflictError,
   type CallBrainError,
   CallNotFoundError,
+  type CallNotPlacedError,
   HangupRequiredError,
   InvalidDestinationError,
   type PhoneTransportError,
@@ -31,8 +33,15 @@ import {
   type UnsupportedPlatformError,
   describeFailure,
 } from "./errors.vibe"
-import { CARRIER_STILL_ON_THE_LINE, MAC_STILL_ON_THE_LINE, askOwnerToStop, sessionFromRecord } from "./stop.vibe"
-import type { BlueboxStoreHandle, CallRecord, CallTurnRecord } from "./store.vibe"
+import {
+  CARRIER_STILL_ON_THE_LINE,
+  MAC_STILL_ON_THE_LINE,
+  askOwnerToStop,
+  describeStrandedCall,
+  ownerWaitEndsAt,
+  sessionFromRecord,
+} from "./stop.vibe"
+import { type BlueboxStoreHandle, type CallRecord, type CallTurnRecord, openBlueboxStore } from "./store.vibe"
 import {
   type CallTransport,
   type TransportCallContext,
@@ -148,6 +157,7 @@ export interface CallOrchestratorHandle {
     readonly callId: string
   }): DialCallResult!(
     CallNotFoundError |
+      CallNotPlacedError |
       PolicyDeniedError |
       Policy.Rejected |
       Call.Rejected |
@@ -218,49 +228,6 @@ function explainPolicyDenial(
     return `Destination ${destination} is not on the approved allowlist`
   }
   return approvalDetail !== "" ? approvalDetail : "Outbound dialing denied by calling safety policy"
-}
-
-effect function syncCallRecord(
-  store: BlueboxStoreHandle,
-  session: Call.CallSession,
-  overrides?: {
-    readonly objective?: string
-    readonly systemPrompt?: string
-    readonly transport?: string
-    readonly remoteCallId?: string
-    readonly recordingPath?: string
-    readonly outcome?: string
-    readonly metadataJson?: string
-    readonly endedAt?: number
-  },
-): CallRecord!StorageError {
-  const existing = try store.getCallRecord(session.callId)
-  const now = try Clock.currentTimeMillis
-  const record: CallRecord = {
-    callId: session.callId,
-    idempotencyKey: session.idempotencyKey,
-    destination: session.destination,
-    voiceId: session.voiceId,
-    mode: session.mode,
-    status: session.status,
-    objective: overrides?.objective ?? existing?.objective ?? "",
-    systemPrompt: overrides?.systemPrompt ?? existing?.systemPrompt ?? "",
-    transport: overrides?.transport ?? existing?.transport ?? "",
-    remoteCallId: overrides?.remoteCallId ?? existing?.remoteCallId ?? "",
-    recordRequested: session.recordRequested,
-    recordingConsent: session.recordingConsent,
-    recordingSaved: session.recordingSaved,
-    recordingPath: overrides?.recordingPath ?? existing?.recordingPath ?? "",
-    audioRouteLeased: session.audioRouteLeased,
-    needsHangup: session.needsHangup,
-    turnCount: session.turnCount,
-    outcome: overrides?.outcome ?? existing?.outcome ?? "",
-    metadataJson: overrides?.metadataJson ?? existing?.metadataJson ?? "{}",
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-    endedAt: overrides?.endedAt ?? existing?.endedAt,
-  }
-  return try store.upsertCallRecord(record)
 }
 
 function makeTransportContext(
@@ -452,6 +419,7 @@ effect function runDialCall(
   input: { readonly callId: string },
 ): DialCallResult!(
   CallNotFoundError |
+    CallNotPlacedError |
     PolicyDeniedError |
     Policy.Rejected |
     Call.Rejected |
@@ -461,94 +429,59 @@ effect function runDialCall(
     AudioLeaseConflictError |
     SecretVaultError
 ) {
-  const prepared = try requireCallSession(rt.store, input.callId)
-  const record = try rt.store.getCallRecord(input.callId)
-
-  if (prepared.mode !== "Rehearsal") {
-    const subject = { action: "call" as const, destination: prepared.destination, text: record?.objective ?? "" }
-    const before = try rt.store.policyMachine.get()
-    const answer = Policy.liveDialPermitted(
-      before.posture,
-      before.killSwitch,
-      before.allowlist,
-      prepared.destination,
-      true,
-    )
-      ? try rt.approvals.request(subject)
-      : { approved: false as const, detail: "" }
-    const humanConfirmed = answer.approved && rt.approvals.spend(answer.approval, subject)
-    const policyBefore = try rt.store.policyMachine.get()
-    const nowSec = Math.floor((try Clock.currentTimeMillis) / 1000)
-    if (Policy.canAdvanceClock(policyBefore, nowSec)) {
-      rt.store.policyMachine.send({ type: "advanceClock", nextClock: nowSec }) catch () => policyBefore
-    }
-    const evaluated = try rt.store.policyMachine.send({
-      type: "evaluateDial",
-      destination: prepared.destination,
-      humanConfirmed,
-    })
-    const latestAudit = evaluated.auditLog[evaluated.auditLog.length - 1]
-    const allowed =
-      latestAudit?.permitted === true &&
-      CoreSpec.liveDialAllowedByPolicy(
-        evaluated.posture,
-        evaluated.killSwitch,
-        evaluated.allowlist,
-        prepared.destination,
-        humanConfirmed,
-        prepared.mode,
-      )
-    if (!allowed) {
-      throw new PolicyDeniedError({
-        destination: prepared.destination,
-        posture: evaluated.posture,
-        killSwitch: evaluated.killSwitch,
-        reason: explainPolicyDenial(evaluated, prepared.destination, answer.approved ? "" : answer.detail),
-      })
-    }
+  const plan = planCall(
+    try requireCallSession(rt.store, input.callId),
+    approvedText(try rt.store.getCallRecord(input.callId)),
+  )
+  const transport = rt.transports[plan.mode]
+  if (plan.mode === "Rehearsal") {
+    return try placeCall({ store: rt.store, transport, plan })
   }
-
-  const transport = rt.transports[prepared.mode]
-  const armingState = try rt.store.callMachine.send({ type: "armCall", callId: input.callId })
-  const armingSession = Call.findCall(armingState.calls, input.callId)
-  try syncCallRecord(rt.store, armingSession)
-
-  transport.arm(makeTransportContext(rt.store, armingSession, record, false)) catch effect (err) => {
-    const failedState =
-      rt.store.callMachine.send({ type: "failCall", callId: input.callId, hangupConfirmed: false }) catch () =>
-        armingState
-    syncCallRecord(rt.store, Call.findCall(failedState.calls, input.callId), {
-      outcome: `arm-failed:${err._tag}`,
-      endedAt: try Clock.currentTimeMillis,
-    }) catch () => record
-    throw err
-  }
-
-  const armedState = try rt.store.callMachine.send({ type: "markArmed", callId: input.callId })
-  const armedSession = Call.findCall(armedState.calls, input.callId)
-  try syncCallRecord(rt.store, armedSession)
-
-  const dialResult =
-    transport.dial(makeTransportContext(rt.store, armedSession, record, false)) catch effect (err) => {
-      transport.hangup(makeTransportContext(rt.store, armedSession, record, false)) catch () => undefined
-      const failedState =
-        rt.store.callMachine.send({ type: "failCall", callId: input.callId, hangupConfirmed: false }) catch () =>
-          armedState
-      syncCallRecord(rt.store, Call.findCall(failedState.calls, input.callId), {
-        outcome: `dial-failed:${err._tag}`,
-        endedAt: try Clock.currentTimeMillis,
-      }) catch () => record
-      throw err
-    }
-
-  const liveState = try rt.store.callMachine.send({ type: "startLive", callId: input.callId })
-  const liveSession = Call.findCall(liveState.calls, input.callId)
-
-  const updatedRecord = try syncCallRecord(rt.store, liveSession, {
-    remoteCallId: dialResult.remoteCallId,
-    transport: transport.name,
+  const decision = try askToDial({
+    policyMachine: rt.store.policyMachine,
+    ask: (subject) => rt.approvals.request(subject),
+    subject: { action: "call", destination: plan.destination, text: plan.objective, mode: plan.mode },
+    unchanged: effect () => {
+      const stored = Call.findCall((try rt.store.callMachine.get()).calls, plan.callId)
+      return planMatches(plan, stored, approvedText(try rt.store.getCallRecord(plan.callId)))
+    },
   })
-  return { session: liveSession, record: updatedRecord, dialResult }
+  if (!decision.allowed) {
+    throw new PolicyDeniedError({
+      destination: plan.destination,
+      posture: decision.policy.posture,
+      killSwitch: decision.policy.killSwitch,
+      reason: explainPolicyDenial(decision.policy, plan.destination, decision.detail),
+    })
+  }
+  return try placeCall({ store: rt.store, transport, plan, approval: decision.approval })
+}
+
+effect function endStrandedCall(
+  store: BlueboxStoreHandle,
+  callId: string,
+  closedByHand: boolean,
+): HangupCallResult!(CallNotFoundError | HangupRequiredError | StorageError) {
+  const record = (try store.listStrandedCalls()).find((call) => call.callId === callId)
+  if (record === undefined) {
+    throw new CallNotFoundError({ callId })
+  }
+  if (!closedByHand) {
+    throw new HangupRequiredError({ callId, detail: describeStrandedCall(record) })
+  }
+  const endedAt = try Clock.currentTimeMillis
+  const ended = try store.upsertCallRecord({
+    ...record,
+    status: "CallKilled",
+    outcome: "a person confirmed that the call is over",
+    updatedAt: endedAt,
+    endedAt,
+  })
+  return {
+    session: sessionFromRecord(ended),
+    record: ended,
+    hangupResult: { hangupConfirmed: true, leaseReleased: false },
+  }
 }
 
 effect function runHangupCall(
@@ -560,6 +493,7 @@ effect function runHangupCall(
     readonly complete?: boolean
     readonly kill?: boolean
   },
+  waitUntil?: number,
 ): HangupCallResult!(
   CallNotFoundError |
     HangupRequiredError |
@@ -574,7 +508,7 @@ effect function runHangupCall(
   if (rt.relayHub !== undefined) {
     try rt.relayHub.cancelCallTurns(input.callId)
   }
-  const asked = try askOwnerToStop(rt.store, input.callId, input.hangupConfirmed === true)
+  const asked = try askOwnerToStop(rt.store, input.callId, input.hangupConfirmed === true, waitUntil)
   if (asked.state === "still-running") {
     throw new HangupRequiredError({ callId: input.callId, detail: asked.detail })
   }
@@ -589,15 +523,19 @@ effect function runHangupCall(
       hangupResult: { hangupConfirmed: true, leaseReleased: ended.mode === "MacContinuity" },
     }
   }
-  const session = try requireCallSession(rt.store, input.callId)
-  const transport = rt.transports[session.mode]
+  const session = Call.findCall((try rt.store.callMachine.get()).calls, input.callId)
+  if (session.callId === "") {
+    return try endStrandedCall(rt.store, input.callId, input.hangupConfirmed === true)
+  }
+  const lease = try rt.store.readAudioRouteLease()
+  const transport = rt.transports[lease?.callId === input.callId ? "MacContinuity" : session.mode]
   const hangupResult = try transport.hangup(
     makeTransportContext(rt.store, session, record, input.hangupConfirmed === true),
   )
   if (!hangupResult.hangupConfirmed) {
     throw new HangupRequiredError({
       callId: input.callId,
-      detail: session.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
+      detail: transport.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
     })
   }
   if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
@@ -718,26 +656,23 @@ effect function runRehearseCall(
   }
 }
 
-effect function runEmergencyKillAll(
-  rt: OrchestratorRuntime,
-  reason = "emergency-kill-all",
-): EmergencyKillAllResult!(Policy.Rejected | Call.Rejected | StorageError) {
-  const policyState = try rt.store.policyMachine.get()
-  if (!policyState.killSwitch) {
-    try rt.store.policyMachine.send({ type: "engageKillSwitch" })
-  }
+type StoppedCalls = Omit<EmergencyKillAllResult, "killSwitchEngaged">
+
+effect function stopCallsInFolder(rt: OrchestratorRuntime, reason: string): StoppedCalls!StorageError {
   const sessions = (try rt.store.callMachine.get()).calls.filter((call) => !Call.isTerminalCall(call.status))
   const owned = try rt.store.listOwnedRunningCalls()
+  const stranded = try rt.store.listStrandedCalls()
   const killedCallIds: string[] = []
   const failures = new Map<string, string>()
   let releasedLease = false
-  let waiting = [...new Set([...sessions, ...owned].map((call) => call.callId))]
+  let waiting = [...new Set([...sessions, ...owned, ...stranded].map((call) => call.callId))]
   const askedOwners = new Set<string>()
   for (const callId of waiting) {
     if (try rt.store.requestCallStop(callId, false)) {
       askedOwners.add(callId)
     }
   }
+  const waitUntil = ownerWaitEndsAt()
   const startedAt = try Clock.currentTimeMillis
   for (let pass = 0; pass < KILL_ALL_PASSES && waiting.length > 0; pass += 1) {
     if ((try Clock.currentTimeMillis) - startedAt > KILL_ALL_BUDGET_MS) {
@@ -749,7 +684,7 @@ effect function runEmergencyKillAll(
         again.push(callId)
         continue
       }
-      const stopped = runHangupCall(rt, { callId, kill: true, outcome: reason }) catch (err) => {
+      const stopped = runHangupCall(rt, { callId, kill: true, outcome: reason }, waitUntil) catch (err) => {
         failures.set(callId, describeFailure(err))
         return undefined
       }
@@ -771,10 +706,48 @@ effect function runEmergencyKillAll(
   }
 
   return {
-    killSwitchEngaged: true,
     killedCallIds,
     stillRunning: waiting.map((callId) => ({ callId, detail: failures.get(callId) ?? MAC_STILL_ON_THE_LINE })),
     releasedLease,
+  }
+}
+
+effect function stopCallsInOtherFolder(rt: OrchestratorRuntime, dataDir: string, reason: string): StoppedCalls!! {
+  const stopped: StoppedCalls = effect {
+    const store = try openBlueboxStore(dataDir)
+    return try ensuring(defectAsFailure(stopCallsInFolder({ ...rt, store }, reason)), store.close())
+  } catch (err) => ({
+    killedCallIds: [],
+    stillRunning: [{ callId: "unknown", detail: `This folder could not be checked: ${describeFailure(err)}` }],
+    releasedLease: false,
+  })
+  return {
+    ...stopped,
+    stillRunning: stopped.stillRunning.map((call) => ({
+      callId: call.callId,
+      detail: `${call.detail} (Bluebox folder: --data-dir ${dataDir})`,
+    })),
+  }
+}
+
+effect function runEmergencyKillAll(
+  rt: OrchestratorRuntime,
+  reason = "emergency-kill-all",
+): EmergencyKillAllResult!(Policy.Rejected | Call.Rejected | StorageError) {
+  rt.store.recordStop() catch () => undefined
+  if (!(try rt.store.policyMachine.get()).killSwitch) {
+    try rt.store.policyMachine.send({ type: "engageKillSwitch" })
+  }
+  const stopped = [try stopCallsInFolder(rt, reason)]
+  const otherFolders: readonly string[] = rt.store.listOtherCallFolders() catch () => []
+  for (const dataDir of otherFolders) {
+    stopped.push(try stopCallsInOtherFolder(rt, dataDir, reason))
+  }
+  return {
+    killSwitchEngaged: true,
+    killedCallIds: stopped.flatMap((folder) => folder.killedCallIds),
+    stillRunning: stopped.flatMap((folder) => folder.stillRunning),
+    releasedLease: stopped.some((folder) => folder.releasedLease),
   }
 }
 
@@ -783,7 +756,7 @@ export function createCallOrchestrator(options: CallOrchestratorOptions): CallOr
     store: options.store,
     defaultBrain: options.brain ?? createScriptedBrain(),
     relayHub: options.relayHub,
-    approvals: options.approvals ?? createApprovalDesk(),
+    approvals: options.approvals ?? createApprovalDesk(options.store),
     transports: {
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),
       MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport(),

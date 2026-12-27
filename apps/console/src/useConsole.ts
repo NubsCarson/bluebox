@@ -39,7 +39,7 @@ const SNAPSHOT_TIMEOUT_MS = 8_000;
 const ACTION_TIMEOUT_MS = 15_000;
 const KILL_SWITCH_TIMEOUT_MS = 12_000;
 const PERSON_ANSWER_TIMEOUT_MS = 65_000;
-const PERSON_ACTIONS: ReadonlySet<string> = new Set(["addAllowlistNumber", "approveAndDial"]);
+const PERSON_ACTIONS: ReadonlySet<string> = new Set(["addAllowlistNumber", "approveAndDial", "clearKillSwitch"]);
 const AUDITION_TIMEOUT_MS = 20_000;
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {

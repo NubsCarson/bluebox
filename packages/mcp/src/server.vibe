@@ -19,8 +19,8 @@ import {
   type StdioServerOptions,
 } from "./platform.ts"
 import {
-  BlueboxMcpBackend,
   captureBlueboxMcpLayer,
+  countRunningCalls,
   executeMcpToolAsCallResult,
   type BlueboxMcpCoreServices,
   type McpCallContext,
@@ -99,10 +99,7 @@ export effect function startHttpMcpServer(
                 const p = try (try Policy.Machine).get()
                 const c = try (try Call.Machine).get()
                 const pa = try (try Pairing.Machine).get()
-                const backend = try BlueboxMcpBackend
-                const owned = backend.listOwnedCallIds === undefined ? [] : try backend.listOwnedCallIds()
-                const machineCallIds = c.calls.filter((call) => Call.isRunningCall(call.status)).map((call) => call.callId)
-                return [v, p, c, pa, new Set([...machineCallIds, ...owned]).size] as const
+                return [v, p, c, pa, try countRunningCalls(c)] as const
               },
               runtimeLayer,
             ),

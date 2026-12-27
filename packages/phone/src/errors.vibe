@@ -57,6 +57,12 @@ export error PolicyDeniedError {
   reason: string
 }
 
+export error CallNotPlacedError {
+  callId: string
+  reason: "stopped" | "changed"
+  detail: string
+}
+
 export error CallNotFoundError {
   callId: string
 }

@@ -14,19 +14,15 @@ function resolveCliRoot(dir: string): string {
 
 const rootDir = resolveCliRoot(import.meta.dirname);
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", () => undefined);
+}
+
 process.exitCode = await runCli({
   argv: process.argv.slice(2),
   commands,
   rootDir,
   cwd: process.cwd(),
-  ...(process.platform === "darwin"
-    ? {
-        askPerson: async (question: string) => {
-          const { NO_PERSON_WINDOW_MESSAGE, macPersonPrompt } = await import("@bluebox/phone");
-          return macPersonPrompt()?.(question) ?? { approved: false, detail: NO_PERSON_WINDOW_MESSAGE };
-        },
-      }
-    : {}),
   io: {
     writeOut: (text) => {
       process.stdout.write(text);

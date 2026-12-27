@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createApprovalDesk, createChatRelayHub } from "@bluebox/phone";
+import { createChatRelayHub, createTestApprovalDesk } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import WebSocket from "ws";
@@ -24,8 +24,6 @@ import {
   decodeUlawToPcm16,
   decodeWavToPcm16,
   dialSipCall,
-  dialTelnyxCall,
-  dialTwilioCall,
   discoverLiveBrain,
   encodePcm16ToUlaw,
   encodeRtpPacket,
@@ -36,12 +34,12 @@ import {
   parseSipMessage,
   pcm16SampleToUlaw,
   resamplePcm16,
-  runCli,
   tryServeStatic,
   ulawByteToPcm16,
   validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
+import { runCliAsTestPerson } from "../src/testing.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const CLI_MAIN = path.join(REPO_ROOT, "packages/cli/src/main.ts");
@@ -89,21 +87,23 @@ async function invokeCli(argv: readonly string[]): Promise<{
 }> {
   let stdout = "";
   let stderr = "";
-  const code = await runCli({
-    argv,
-    commands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    askPerson: personSaysYes,
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
+  const code = await runCliAsTestPerson(
+    {
+      argv,
+      commands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: {
+        writeOut: (text) => {
+          stdout += text;
+        },
+        writeErr: (text) => {
+          stderr += text;
+        },
       },
     },
-  });
+    personSaysYes,
+  );
   let json: Record<string, unknown> | undefined;
   if (stdout.trim().startsWith("{")) {
     try {
@@ -435,34 +435,6 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(false);
-
-      await withBlueboxStore(tmpDir, async (store) => {
-        const badTwilio = await dialTwilioCall(
-          store,
-          {
-            accountSid: "AC123",
-            authToken: "secret",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            twimlUrl: "http://127.0.0.1:4290/api/telephony/twiml",
-          },
-          createApprovalDesk(personSaysYes),
-        );
-        expect(badTwilio.ok).toBe(false);
-
-        const badTelnyx = await dialTelnyxCall(
-          store,
-          {
-            apiKey: "KEY123",
-            applicationId: "APP123",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            texmlUrl: "https://169.254.169.254/api/telephony/texml",
-          },
-          createApprovalDesk(personSaysYes),
-        );
-        expect(badTelnyx.ok).toBe(false);
-      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -578,8 +550,9 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          approvals: createApprovalDesk(personSaysYes),
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 120,
+          finalAnswerTimeoutMs: 300,
         });
         expect(timedOut.ok).toBe(false);
         if (!timedOut.ok) expect(timedOut.message).toContain("timed out");
@@ -677,7 +650,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          approvals: createApprovalDesk(personSaysYes),
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(busyResult.ok).toBe(false);
@@ -698,7 +671,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          approvals: createApprovalDesk(personSaysYes),
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(okResult.ok).toBe(true);

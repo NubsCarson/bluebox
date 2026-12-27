@@ -20,8 +20,8 @@ import {
   createOpenAiBrain,
   createRehearsalTransport,
   createScriptedBrain,
+  createTestApprovalDesk,
   createVoiceClientBridge,
-  createApprovalDesk,
   openBlueboxStore,
   resolveDataDir,
   segmentVoicedFrames,
@@ -29,7 +29,7 @@ import {
   startLiveDuplexSession,
 } from "../src/index.vibe"
 
-const personSaysYes = createApprovalDesk(async () => ({ approved: true, detail: "test person" }))
+const personSaysYes = createTestApprovalDesk(async () => ({ approved: true, detail: "test person" }))
 
 module node {
   import * as fs from "node:fs"
@@ -666,7 +666,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
             let personAnswer = true
             const macLinuxOrchestrator = createCallOrchestrator({
               store,
-              approvals: createApprovalDesk(async () => ({ approved: personAnswer, detail: "cancelled" })),
+              approvals: createTestApprovalDesk(async () => ({ approved: personAnswer, detail: "cancelled" })),
               transports: {
                 MacContinuity: createMacContinuityTransport({
                   platformOverride: "linux",
@@ -777,7 +777,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
               macOrchestrator.dialCall({ callId: afterKillPrep.session.callId }) catch (err) =>
                 err._tag
 
-            try store.policyMachine.send({ type: "clearKillSwitch" })
+            try store.policyMachine.send({ type: "clearKillSwitch", humanConfirmed: true })
             const unconfiguredErr =
               unconfiguredCarrier.arm({
                 callId: afterKillPrep.session.callId,

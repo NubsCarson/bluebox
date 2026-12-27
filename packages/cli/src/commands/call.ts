@@ -26,7 +26,7 @@ export const callCommand = defineCommand({
     "dry-run": { kind: "boolean", description: "Verify contact, policy, and brain latency without dialing" },
     "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
     record: { kind: "boolean", description: "Request consent-gated recording" },
-    confirm: { kind: "boolean", description: "For hangup: you closed the phone line by hand. It never approves a call; a person does that with Touch ID or password" },
+    confirm: { kind: "boolean", description: "For hangup: you closed the phone line by hand. Bluebox still presses End first, and when it cannot see the line itself it asks you with Touch ID or password" },
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
@@ -48,7 +48,7 @@ export const callCommand = defineCommand({
 
     const [
       { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
-      { createApprovalDesk, createCallOrchestrator, createScriptedBrain },
+      { createApprovalDesk, createCallOrchestrator, createScriptedBrain, describeStrandedCall, spendApproval },
       { Effect },
       { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
@@ -61,10 +61,11 @@ export const callCommand = defineCommand({
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
+      const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);
       const orchestrator = createCallOrchestrator({
         store,
         brain: createScriptedBrain(),
-        approvals: createApprovalDesk(ctx.askPerson),
+        approvals,
         transports: {
           MacContinuity: createCliTransports(dataDir, createCliVoiceClient({ dataDir })).MacContinuity,
         },
@@ -90,12 +91,14 @@ export const callCommand = defineCommand({
           };
         }
         const records = await Effect.runPromise(store.listCalls(50));
+        const stranded = await Effect.runPromise(store.listStrandedCalls());
         return {
           ok: true,
-          data: { audioLeaseOwner: callState.audioLeaseOwner, calls: callState.calls, records },
+          data: { audioLeaseOwner: callState.audioLeaseOwner, calls: callState.calls, records, stranded },
           lines: [
             `Calls (${String(callState.calls.length)}, audioLeaseOwner=${callState.audioLeaseOwner || "none"}):`,
             ...callState.calls.map((c) => `  ${c.callId} [${c.status}] ${c.mode} -> ${c.destination} (turns=${String(c.turnCount)})`),
+            ...stranded.map((record) => `  ${record.callId} ${describeStrandedCall(record)}`),
           ],
         };
       }
@@ -206,8 +209,20 @@ export const callCommand = defineCommand({
         if (callId === "") {
           return { ok: false, exitCode: 2, message: "Usage: bluebox call hangup <callId> [--confirm]" };
         }
+        const hangUp = (hangupConfirmed: boolean) => orchestrator.hangupCall({ callId, hangupConfirmed });
         const result = await Effect.runPromise(
-          orchestrator.hangupCall({ callId, hangupConfirmed: flags.confirm }),
+          hangUp(false).pipe(
+            Effect.catchTag("HangupRequiredError", (notClosed) =>
+              Effect.gen(function* () {
+                const record = yield* store.getCallRecord(callId);
+                if (!flags.confirm || record === undefined) return yield* notClosed;
+                const subject = { action: "line-closed" as const, destination: record.destination, text: "", mode: record.mode };
+                const answer = yield* approvals.request(subject);
+                if (!answer.approved || !spendApproval(answer.approval, subject)) return yield* notClosed;
+                return yield* hangUp(true);
+              }),
+            ),
+          ),
         );
         return {
           ok: true,

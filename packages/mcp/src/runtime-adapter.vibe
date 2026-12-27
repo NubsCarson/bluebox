@@ -12,8 +12,10 @@ import {
   type ApprovalDesk,
   type BlueboxStoreHandle,
   type CallBrain,
+  type CallPlan,
   type CallTransport,
   type ChatRelayHub,
+  type PersonApproval,
   askOwnerToStop,
   createApprovalDesk,
   createCarrierTransport,
@@ -22,6 +24,8 @@ import {
   createScriptedBrain,
   createVoiceClientBridge,
   describeFailure,
+  describeStrandedCall,
+  placeCall,
 } from "@bluebox/phone"
 import {
   type SampleRate,
@@ -32,7 +36,6 @@ import {
 import {
   BlueboxMcpBackend,
   McpToolError,
-  askPersonAboutCall,
   type CallMetaRecord,
   type CallSummaryRecord,
   type CallTranscriptTurn,
@@ -106,78 +109,36 @@ effect function upsertStoreCallRecord(
   }) catch () => undefined
 }
 
-effect function armViaStoreTransport(
+effect function placeViaStoreTransport(
   store: BlueboxStoreHandle,
   transports: Readonly<Record<Call.CallMode, CallTransport>>,
-  input: { readonly call: Call.CallSession; readonly objective: string },
-): { readonly armed: boolean; readonly detail?: string }!McpToolError {
-  const transport = transports[input.call.mode]
-  const existing = store.getCallRecord(input.call.callId) catch () => undefined
-  const transportCtx = {
-    callId: input.call.callId,
-    destination: input.call.destination,
-    voiceId: input.call.voiceId,
-    objective: input.objective,
-    remoteCallId: existing?.remoteCallId || undefined,
-    hangupConfirmed: false,
-    store,
-  }
-  const armRes = transport.arm(transportCtx) catch effect (err) => {
-    throw new McpToolError({
-      code: err._tag === "AudioLeaseConflictError" ? "AUDIO_LEASE_BUSY" : "BACKEND_ERROR",
-      message: `Failed to arm ${transport.name} transport: ${scrubSecrets(describeFailure(err)).text}`,
-    })
-  }
-  return { armed: armRes.armed, detail: `Armed ${transport.name} transport` }
-}
-
-effect function dialViaStoreTransport(
-  store: BlueboxStoreHandle,
-  transports: Readonly<Record<Call.CallMode, CallTransport>>,
-  input: { readonly call: Call.CallSession; readonly objective: string },
+  input: { readonly plan: CallPlan; readonly approval?: PersonApproval },
 ): { readonly launched: boolean; readonly detail: string }!McpToolError {
-  const transport = transports[input.call.mode]
-  const existing = store.getCallRecord(input.call.callId) catch () => undefined
-  const transportCtx = {
-    callId: input.call.callId,
-    destination: input.call.destination,
-    voiceId: input.call.voiceId,
-    objective: input.objective,
-    remoteCallId: existing?.remoteCallId || undefined,
-    hangupConfirmed: false,
-    store,
-  }
-  const dialRes = transport.dial(transportCtx) catch effect (err) => {
-    transport.hangup({ ...transportCtx, hangupConfirmed: false }) catch () => undefined
+  const transport = transports[input.plan.mode]
+  const placed = placeCall({ store, transport, plan: input.plan, approval: input.approval }) catch effect (err) => {
+    if (err._tag === "CallNotPlacedError") {
+      throw new McpToolError({ code: err.reason === "stopped" ? "CALL_STOPPED" : "STATE_REJECTED", message: err.detail })
+    }
     throw new McpToolError({
       code: err._tag === "AudioLeaseConflictError" ? "AUDIO_LEASE_BUSY" : "BACKEND_ERROR",
       message: `Failed to dial via ${transport.name} transport: ${scrubSecrets(describeFailure(err)).text}`,
     })
   }
-  try upsertStoreCallRecord(store, input.call.callId, {
-    objective: input.objective || existing?.objective || "",
-    transport: transport.name,
-    remoteCallId: dialRes.remoteCallId,
-  })
-  return {
-    launched: dialRes.connected,
-    detail: dialRes.telUri
-      ? `Dialed ${transport.name} (${dialRes.telUri})`
-      : `Dialed ${transport.name} (${dialRes.remoteCallId})`,
-  }
+  const { connected, remoteCallId, telUri } = placed.dialResult
+  return { launched: connected, detail: `Dialed ${transport.name} (${telUri ?? remoteCallId})` }
 }
 
 effect function hangupViaStoreTransport(
   store: BlueboxStoreHandle,
   relayHub: ChatRelayHub,
   transports: Readonly<Record<Call.CallMode, CallTransport>>,
-  input: { readonly callId: string; readonly hangupConfirmed: boolean },
+  input: { readonly callId: string },
 ): { readonly confirmed: boolean }!McpToolError {
-  const asked = askOwnerToStop(store, input.callId, input.hangupConfirmed) catch effect (err) => {
+  const asked = askOwnerToStop(store, input.callId, false) catch effect (err) => {
     throw new McpToolError({ code: "BACKEND_ERROR", message: describeFailure(err) })
   }
   if (asked.state === "still-running") {
-    throw new McpToolError({ code: "HANGUP_CONFIRMATION_REQUIRED", message: asked.detail })
+    throw new McpToolError({ code: "STILL_ON_THE_LINE", message: asked.detail })
   }
   if (asked.state === "ended") {
     try relayHub.cancelCallTurns(input.callId)
@@ -186,19 +147,22 @@ effect function hangupViaStoreTransport(
   const callState = try store.callMachine.get()
   const session = Call.findCall(callState.calls, input.callId)
   const record = store.getCallRecord(input.callId) catch () => undefined
-  const mode: Call.CallMode = session.callId !== "" ? session.mode : (record?.mode ?? "Rehearsal")
-  const transport = transports[mode]
+  if (session.callId === "" && record !== undefined) {
+    throw new McpToolError({ code: "STILL_ON_THE_LINE", message: describeStrandedCall(record) })
+  }
+  const lease = store.readAudioRouteLease() catch () => undefined
+  const transport = transports[lease?.callId === input.callId ? "MacContinuity" : session.mode]
   const hangupRes = transport.hangup({
     callId: input.callId,
     destination: session.destination || record?.destination || "",
     voiceId: session.voiceId || record?.voiceId || DEFAULT_VOICE_ID,
     objective: record?.objective ?? "",
     remoteCallId: record?.remoteCallId || undefined,
-    hangupConfirmed: input.hangupConfirmed,
+    hangupConfirmed: false,
     store,
   }) catch effect (err) => {
     throw new McpToolError({
-      code: err._tag === "HangupRequiredError" ? "HANGUP_CONFIRMATION_REQUIRED" : "BACKEND_ERROR",
+      code: err._tag === "HangupRequiredError" ? "STILL_ON_THE_LINE" : "BACKEND_ERROR",
       message: `Failed to hang up via ${transport.name} transport: ${scrubSecrets(describeFailure(err)).text}`,
     })
   }
@@ -228,7 +192,7 @@ export effect function makeStoreBlueboxBackend(
 ): BlueboxMcpBackend.Shape!! {
   const { store, voiceClient, relayHub } = options
   const brain = options.brain ?? createScriptedBrain()
-  const approvals = options.approvals ?? createApprovalDesk()
+  const approvals = options.approvals ?? createApprovalDesk(store)
   const voiceBridge = createVoiceClientBridge(voiceClient)
   const transports: Readonly<Record<Call.CallMode, CallTransport>> = {
     Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport({ voiceBridge }),
@@ -337,6 +301,7 @@ export effect function makeStoreBlueboxBackend(
       return {
         callId: record.callId,
         objective: record.objective,
+        systemPrompt: record.systemPrompt,
         turns: turns.map((t) => ({
           speaker: t.speaker,
           text: t.text,
@@ -405,14 +370,12 @@ export effect function makeStoreBlueboxBackend(
     },
     effect listOwnedCallIds() {
       const owned = store.listOwnedRunningCalls() catch () => []
-      return owned.map((record) => record.callId)
+      const stranded = store.listStrandedCalls() catch () => []
+      return [...owned, ...stranded].map((record) => record.callId)
     },
-    approveLiveCall: (input) => askPersonAboutCall(approvals, input),
-    effect armPreparedCall(input) {
-      return try armViaStoreTransport(store, transports, input)
-    },
-    effect dialPreparedCall(input) {
-      return try dialViaStoreTransport(store, transports, input)
+    approveLiveCall: (subject) => approvals.request(subject),
+    effect placeCall(input) {
+      return try placeViaStoreTransport(store, transports, input)
     },
     effect hangupCallTransport(input) {
       return try hangupViaStoreTransport(store, relayHub, transports, input)

@@ -106,6 +106,11 @@ function normalizeOpenAiBase(raw: string): string {
   return checked.url.endsWith("/v1") ? checked.url : `${checked.url}/v1`;
 }
 
+export function chosenBrainUrl(explicitUrl?: string): string | undefined {
+  const chosen = [explicitUrl ?? process.env.BLUEBOX_LLM_URL, process.env.ELIZA_API_URL].find((url) => url && url.trim() !== "");
+  return chosen?.trim();
+}
+
 export async function discoverLiveBrain(
   options: DiscoverBrainOptions = {},
 ): Promise<{ readonly selected: DiscoveredBrain; readonly probes: readonly BrainProbeEntry[] }> {

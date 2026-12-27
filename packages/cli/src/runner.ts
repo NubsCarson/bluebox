@@ -1,4 +1,4 @@
-import type { PersonPrompt } from "@bluebox/phone";
+import type { ApprovalDesk, StopLog } from "@bluebox/phone";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 export type FlagKind = "boolean" | "string";
@@ -20,12 +20,14 @@ export interface CliIo {
   readonly writeErr: (text: string) => void;
 }
 
+export type MakeApprovalDesk = (stops: StopLog) => ApprovalDesk;
+
 export interface CliContext {
   readonly rootDir: string;
   readonly cwd: string;
   readonly json: boolean;
   readonly io: CliIo;
-  readonly askPerson?: PersonPrompt;
+  readonly makeApprovalDesk?: MakeApprovalDesk;
 }
 
 export type CommandResult =
@@ -84,7 +86,6 @@ export interface RunCliOptions {
   readonly rootDir: string;
   readonly cwd: string;
   readonly io: CliIo;
-  readonly askPerson?: PersonPrompt;
 }
 
 function buildParseConfig(flags: FlagSpecs): ParseArgsOptionsConfig {
@@ -340,7 +341,11 @@ function detectCommandGlobalFlags(
   };
 }
 
-export async function runCli(options: RunCliOptions): Promise<number> {
+export function runCli(options: RunCliOptions): Promise<number> {
+  return runCliWithDesk(options);
+}
+
+export async function runCliWithDesk(options: RunCliOptions, makeApprovalDesk?: MakeApprovalDesk): Promise<number> {
   const byName = indexCommands(options.commands);
   const leading = extractLeadingGlobalFlags(options.argv);
   const [first, ...tail] = leading.rest;
@@ -391,7 +396,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     cwd: options.cwd,
     json,
     io: options.io,
-    ...(options.askPerson ? { askPerson: options.askPerson } : {}),
+    ...(makeApprovalDesk ? { makeApprovalDesk } : {}),
   };
   const result = await command.execute(tail, ctx);
   if (!result.ok) {

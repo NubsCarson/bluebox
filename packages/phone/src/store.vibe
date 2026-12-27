@@ -142,6 +142,7 @@ module node {
     readonly recordingsDir: string
     readonly keyFilePath: string
     readonly audioLeasePath: string
+    readonly stopDir: string
     readonly masterKeyHex: string
     readonly secretAesKey: Uint8Array
     closed: boolean
@@ -208,6 +209,21 @@ module node {
       return path.join(os.homedir(), raw.slice(2))
     }
     return path.isAbsolute(raw) ? raw : path.resolve(cwd ?? process.cwd(), raw)
+  }
+
+  function macUserHome(): string {
+    try {
+      return os.userInfo().homedir
+    } catch {
+      return os.homedir()
+    }
+  }
+
+  function resolveStopDir(stateDir: string): string {
+    if (process.env["VITEST"] === undefined) {
+      return path.join(macUserHome(), ".bluebox", "state")
+    }
+    return process.env["BLUEBOX_TEST_STOP_DIR"] ?? stateDir
   }
 
   function isPidAlive(pid: number): boolean {
@@ -407,6 +423,7 @@ module node {
         recordingsDir,
         keyFilePath,
         audioLeasePath,
+        stopDir: resolveStopDir(stateDir),
         masterKeyHex,
         secretAesKey,
         closed: false,
@@ -415,6 +432,60 @@ module node {
       db.close()
       throw cause
     }
+  }
+
+  function readStopFile(handle: SqliteHandle, name: "last-stop" | "cleared-stop"): string {
+    try {
+      return fs.readFileSync(path.join(handle.stopDir, name), "utf8").trim()
+    } catch (cause) {
+      return errorCode(cause) === "ENOENT" ? "" : `unreadable-${crypto.randomUUID()}`
+    }
+  }
+
+  /** @throws {never} */
+  export function readLastStop(handle: SqliteHandle): string {
+    return readStopFile(handle, "last-stop")
+  }
+
+  /** @throws {never} */
+  export function isStopSwitchOn(handle: SqliteHandle): boolean {
+    const lastStop = readLastStop(handle)
+    return lastStop !== "" && lastStop !== readStopFile(handle, "cleared-stop")
+  }
+
+  /** @throws {Error} */
+  export function recordStopSync(handle: SqliteHandle): void {
+    writeAtomic0600(path.join(handle.stopDir, "last-stop"), `${new Date().toISOString()} ${crypto.randomUUID()}\n`)
+  }
+
+  /** @throws {Error} */
+  export function clearStopSync(handle: SqliteHandle, seenStop: string): void {
+    writeAtomic0600(path.join(handle.stopDir, "cleared-stop"), `${seenStop}\n`)
+  }
+
+  function rememberCallFolder(handle: SqliteHandle): void {
+    const name = crypto.createHash("sha256").update(handle.dataDir, "utf8").digest("hex").slice(0, 16)
+    const target = path.join(handle.stopDir, "call-folders", name)
+    try {
+      if (!fs.existsSync(target)) {
+        writeAtomic0600(target, handle.dataDir)
+      }
+    } catch {
+      void 0
+    }
+  }
+
+  /** @throws {Error} */
+  export function listOtherCallFolders(handle: SqliteHandle): readonly string[] {
+    const listDir = path.join(handle.stopDir, "call-folders")
+    if (!fs.existsSync(listDir)) {
+      return []
+    }
+    return fs
+      .readdirSync(listDir)
+      .filter((name) => /^[0-9a-f]{16}$/.test(name))
+      .map((name) => fs.readFileSync(path.join(listDir, name), "utf8"))
+      .filter((dataDir) => dataDir !== handle.dataDir && fs.existsSync(path.join(dataDir, "bluebox.db")))
   }
 
   /** @throws {never} */
@@ -483,8 +554,21 @@ module node {
     }
   }
 
+  const RUNNING_ROW = "ended_at IS NULL AND status IN ('CallArming', 'CallArmed', 'CallLive')"
+  const STOP_MARKS = "('stop-requested', 'hung-up-by-hand')"
+
+  function isRunningRow(record: CallRecord): boolean {
+    return (
+      record.endedAt === undefined &&
+      (record.status === "CallArming" || record.status === "CallArmed" || record.status === "CallLive")
+    )
+  }
+
   /** @throws {Error} */
   export function upsertCallRow(handle: SqliteHandle, record: CallRecord): CallRecord {
+    if (record.mode !== "Rehearsal" && isRunningRow(record)) {
+      rememberCallFolder(handle)
+    }
     handle.db
       .prepare(
         `INSERT INTO calls (
@@ -507,7 +591,11 @@ module node {
            audio_route_leased = excluded.audio_route_leased,
            needs_hangup = excluded.needs_hangup,
            turn_count = excluded.turn_count,
-           outcome = excluded.outcome,
+           outcome = CASE
+             WHEN calls.ended_at IS NULL AND excluded.ended_at IS NULL AND excluded.outcome = '' AND calls.outcome IN ${STOP_MARKS}
+             THEN calls.outcome
+             ELSE excluded.outcome
+           END,
            metadata_json = excluded.metadata_json,
            updated_at = excluded.updated_at,
            ended_at = excluded.ended_at`,
@@ -565,9 +653,65 @@ module node {
     return rows.map(rowToCallRecord)
   }
 
+  function readOwner(record: CallRecord): { readonly pid: number | undefined; readonly unconfirmed: boolean } {
+    const metadata = JSON.parse(record.metadataJson) as { readonly ownerPid?: unknown; readonly unconfirmed?: unknown }
+    return {
+      pid: typeof metadata.ownerPid === "number" ? metadata.ownerPid : undefined,
+      unconfirmed: metadata.unconfirmed === true,
+    }
+  }
+
   function hasLiveOwner(record: CallRecord): boolean {
-    const metadata = JSON.parse(record.metadataJson) as { readonly ownerPid?: unknown }
-    return typeof metadata.ownerPid === "number" && isPidAlive(metadata.ownerPid)
+    const owner = readOwner(record)
+    return owner.pid !== undefined && isPidAlive(owner.pid)
+  }
+
+  function isStranded(record: CallRecord): boolean {
+    const owner = readOwner(record)
+    return owner.unconfirmed || (owner.pid !== undefined && !isPidAlive(owner.pid))
+  }
+
+  /** @throws {Error} */
+  export function claimCallRow(handle: SqliteHandle, callId: string): boolean {
+    const claimed = handle.db
+      .prepare(
+        `UPDATE calls SET metadata_json = json_remove(json_set(metadata_json, '$.ownerPid', ?), '$.unconfirmed'), updated_at = ?
+         WHERE call_id = ? AND ${RUNNING_ROW} AND outcome NOT IN ${STOP_MARKS}`,
+      )
+      .run(process.pid, Date.now(), callId)
+    return Number(claimed.changes) === 1
+  }
+
+  /** @throws {Error} */
+  export function releaseCallRow(handle: SqliteHandle, callId: string): boolean {
+    const released = handle.db
+      .prepare(
+        `UPDATE calls SET metadata_json = json_remove(metadata_json, '$.ownerPid'), updated_at = ?
+         WHERE call_id = ? AND ${RUNNING_ROW} AND outcome NOT IN ${STOP_MARKS}`,
+      )
+      .run(Date.now(), callId)
+    return Number(released.changes) === 1
+  }
+
+  /** @throws {Error} */
+  export function markCallUnconfirmedRow(handle: SqliteHandle, callId: string, detail: string): void {
+    handle.db
+      .prepare(
+        `UPDATE calls SET status = 'CallLive', outcome = ?, ended_at = NULL, updated_at = ?,
+           metadata_json = json_set(json_remove(metadata_json, '$.ownerPid'), '$.unconfirmed', json('true'))
+         WHERE call_id = ?`,
+      )
+      .run(detail, Date.now(), callId)
+  }
+
+  /** @throws {Error} */
+  export function ignoreHandClaimRow(handle: SqliteHandle, callId: string): void {
+    handle.db
+      .prepare(
+        `UPDATE calls SET outcome = 'stop-requested', updated_at = ?
+         WHERE call_id = ? AND ${RUNNING_ROW} AND outcome = 'hung-up-by-hand'`,
+      )
+      .run(Date.now(), callId)
   }
 
   /** @throws {Error} */
@@ -575,19 +719,29 @@ module node {
     handle.db
       .prepare(
         `UPDATE calls SET outcome = ?, updated_at = ?
-         WHERE call_id = ? AND ended_at IS NULL AND status = 'CallLive' AND outcome != 'hung-up-by-hand'`,
+         WHERE call_id = ? AND ${RUNNING_ROW} AND outcome != 'hung-up-by-hand'
+           AND json_extract(metadata_json, '$.unconfirmed') IS NULL`,
       )
       .run(hungUpByHand ? "hung-up-by-hand" : "stop-requested", Date.now(), callId)
     const record = getCallRow(handle, callId)
     return record !== undefined && record.endedAt === undefined && hasLiveOwner(record)
   }
 
+  function listRunningCallRows(handle: SqliteHandle): readonly CallRecord[] {
+    const rows = handle.db
+      .prepare(`SELECT * FROM calls WHERE ${RUNNING_ROW} AND mode != 'Rehearsal' ORDER BY created_at ASC`)
+      .all() as Record<string, unknown>[]
+    return rows.map(rowToCallRecord)
+  }
+
   /** @throws {Error} */
   export function listOwnedRunningCallRows(handle: SqliteHandle): readonly CallRecord[] {
-    const rows = handle.db
-      .prepare("SELECT * FROM calls WHERE ended_at IS NULL AND status = 'CallLive' ORDER BY created_at ASC")
-      .all() as Record<string, unknown>[]
-    return rows.map(rowToCallRecord).filter(hasLiveOwner)
+    return listRunningCallRows(handle).filter(hasLiveOwner)
+  }
+
+  /** @throws {Error} */
+  export function listStrandedCallRows(handle: SqliteHandle): readonly CallRecord[] {
+    return listRunningCallRows(handle).filter(isStranded)
   }
 
   /** @throws {Error} */
@@ -1092,6 +1246,8 @@ import {
   LATEST_SCHEMA_VERSION,
   type SqliteHandle,
   acquireAudioLeaseSync,
+  claimCallRow,
+  clearStopSync,
   closeSqlite,
   deleteRecordingFileSync,
   deleteSavedContextRow,
@@ -1099,23 +1255,31 @@ import {
   getCallByIdempotencyKeyRow,
   getCallRow,
   getSavedContextRow,
+  ignoreHandClaimRow,
   insertCallTurnRow,
   isHangupRequiredCause,
   isLeaseConflictCause,
+  isStopSwitchOn,
   listAudioLeaseRows,
   listCallRows,
   listCallTurnRows,
+  listOtherCallFolders,
   listOwnedRunningCallRows,
   listSavedContextRows,
   listSecretMetadataRows,
+  listStrandedCallRows,
   loadMachineStateJson,
   markAudioLeaseNeedsHangupSync,
+  markCallUnconfirmedRow,
   openSqlite,
   readAudioLeaseFile,
   readEncryptedSecretRow,
+  readLastStop,
   readSchemaVersion,
+  recordStopSync,
   recoverStaleAudioLeaseSync,
   releaseAudioLeaseSync,
+  releaseCallRow,
   requestCallStopRow,
   resolveDataDir,
   saveMachineStateJson,
@@ -1168,7 +1332,15 @@ export interface BlueboxStoreHandle {
   getCallByIdempotencyKey(idempotencyKey: string): (CallRecord | undefined)!StorageError
   listCalls(limit?: number): readonly CallRecord[]!StorageError
   listOwnedRunningCalls(): readonly CallRecord[]!StorageError
+  listStrandedCalls(): readonly CallRecord[]!StorageError
+  listOtherCallFolders(): readonly string[]!StorageError
   requestCallStop(callId: string, hungUpByHand: boolean): boolean!StorageError
+  ignoreHandClaim(callId: string): void!StorageError
+  claimCall(callId: string): boolean!StorageError
+  releaseCall(callId: string): boolean!StorageError
+  markCallUnconfirmed(callId: string, detail: string): void!StorageError
+  lastStop(): string
+  recordStop(): void!StorageError
   recordCallTurn(input: {
     readonly callId: string
     readonly speaker: Call.TurnSpeaker
@@ -1261,18 +1433,46 @@ effect function buildPersistedMachines(handle: SqliteHandle): {
     (next) => saveMachineJson(handle, "voice", next),
   )
 
-  const policyMachine = try Policy.machineOver(
+  effect function loadFolderPolicy(): Policy.PolicyState!StorageError {
+    const parsed = try loadMachineJson(handle, "policy")
+    if (parsed === undefined) {
+      return Policy.initial
+    }
+    return Policy.decodeState(parsed) catch effect () => {
+      throw new StorageError({ operation: "decodeMachine:policy", detail: "Corrupt persisted policy state" })
+    }
+  }
+  const folderPolicyMachine = try Policy.machineOver(
     effect () => {
-      const parsed = try loadMachineJson(handle, "policy")
-      if (parsed === undefined) {
-        return Policy.initial
-      }
-      return Policy.decodeState(parsed) catch effect () => {
-        throw new StorageError({ operation: "decodeMachine:policy", detail: "Corrupt persisted policy state" })
-      }
+      const kept = try loadFolderPolicy()
+      return isStopSwitchOn(handle) ? { ...kept, killSwitch: true } : kept
     },
-    (next) => saveMachineJson(handle, "policy", sanitizePolicyState(next)),
+    effect (next) => {
+      const onlyStoppedElsewhere =
+        next.killSwitch && isStopSwitchOn(handle) && !(try orDie(loadFolderPolicy())).killSwitch
+      try saveMachineJson(
+        handle,
+        "policy",
+        sanitizePolicyState(onlyStoppedElsewhere ? { ...next, killSwitch: false } : next),
+      )
+    },
   )
+  const policyMachine: Policy.Machine.Shape = {
+    ...folderPolicyMachine,
+    send: (event, isCurrent) => {
+      const seenStop = readLastStop(handle)
+      return folderPolicyMachine.send(event, isCurrent).pipe(
+        Effect.tap(() => {
+          if (event.type === "engageKillSwitch") {
+            return Effect.ignore(Effect.try(() => recordStopSync(handle)))
+          }
+          return event.type === "clearKillSwitch"
+            ? Effect.orDie(Effect.try(() => clearStopSync(handle, seenStop)))
+            : Effect.void
+        }),
+      )
+    },
+  }
 
   const callMachine = try Call.machineOver(
     effect () => {
@@ -1351,6 +1551,56 @@ effect function readStoreSnapshot(
   }
 }
 
+function callStopMethods(
+  handle: SqliteHandle,
+): Pick<
+  BlueboxStoreHandle,
+  | "listOwnedRunningCalls"
+  | "listStrandedCalls"
+  | "listOtherCallFolders"
+  | "requestCallStop"
+  | "ignoreHandClaim"
+  | "claimCall"
+  | "releaseCall"
+  | "markCallUnconfirmed"
+> {
+  return {
+    effect listOwnedRunningCalls() {
+      return try Effect.try({
+        try: () => listOwnedRunningCallRows(handle),
+        catch: toStorageError("listOwnedRunningCalls"),
+      })
+    },
+    effect listStrandedCalls() {
+      return try Effect.try({ try: () => listStrandedCallRows(handle), catch: toStorageError("listStrandedCalls") })
+    },
+    effect listOtherCallFolders() {
+      return try Effect.try({ try: () => listOtherCallFolders(handle), catch: toStorageError("listOtherCallFolders") })
+    },
+    effect requestCallStop(callId: string, hungUpByHand: boolean) {
+      return try Effect.try({
+        try: () => requestCallStopRow(handle, callId, hungUpByHand),
+        catch: toStorageError("requestCallStop"),
+      })
+    },
+    effect ignoreHandClaim(callId: string) {
+      try Effect.try({ try: () => ignoreHandClaimRow(handle, callId), catch: toStorageError("ignoreHandClaim") })
+    },
+    effect claimCall(callId: string) {
+      return try Effect.try({ try: () => claimCallRow(handle, callId), catch: toStorageError("claimCall") })
+    },
+    effect releaseCall(callId: string) {
+      return try Effect.try({ try: () => releaseCallRow(handle, callId), catch: toStorageError("releaseCall") })
+    },
+    effect markCallUnconfirmed(callId: string, detail: string) {
+      try Effect.try({
+        try: () => markCallUnconfirmedRow(handle, callId, detail),
+        catch: toStorageError("markCallUnconfirmed"),
+      })
+    },
+  }
+}
+
 export effect function openBlueboxStore(
   options?: string | OpenBlueboxStoreOptions,
 ): BlueboxStoreHandle!StorageError {
@@ -1425,17 +1675,10 @@ export effect function openBlueboxStore(
     effect listCalls(limit = 50) {
       return try Effect.try({ try: () => listCallRows(handle, limit), catch: toStorageError("listCalls") })
     },
-    effect listOwnedRunningCalls() {
-      return try Effect.try({
-        try: () => listOwnedRunningCallRows(handle),
-        catch: toStorageError("listOwnedRunningCalls"),
-      })
-    },
-    effect requestCallStop(callId: string, hungUpByHand: boolean) {
-      return try Effect.try({
-        try: () => requestCallStopRow(handle, callId, hungUpByHand),
-        catch: toStorageError("requestCallStop"),
-      })
+    ...callStopMethods(handle),
+    lastStop: () => readLastStop(handle),
+    effect recordStop() {
+      try Effect.try({ try: () => recordStopSync(handle), catch: toStorageError("recordStop") })
     },
     effect recordCallTurn(input) {
       return try Effect.try({

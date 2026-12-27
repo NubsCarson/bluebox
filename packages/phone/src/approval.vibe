@@ -1,10 +1,12 @@
 // spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"
-import { formatPhoneDisplay, toErrorMessage } from "@bluebox/core"
+import { type Call, formatPhoneDisplay, safeJsonStringify, toErrorMessage } from "@bluebox/core"
 
 export interface ApprovalSubject {
-  readonly action: "call" | "allowlist"
+  readonly action: "call" | "allowlist" | "resume" | "line-closed"
   readonly destination: string
   readonly text: string
+  readonly mode?: Call.CallMode
+  readonly picked?: readonly string[]
 }
 
 export interface PersonAnswer {
@@ -15,7 +17,7 @@ export interface PersonAnswer {
 export type PersonPrompt = (question: string) => Promise<PersonAnswer>
 
 export interface PersonApproval {
-  readonly expiresAt: number
+  readonly subject: ApprovalSubject
 }
 
 export type ApprovalOutcome =
@@ -24,45 +26,125 @@ export type ApprovalOutcome =
 
 export interface ApprovalDesk {
   request(subject: ApprovalSubject): ApprovalOutcome!!
-  spend(approval: PersonApproval, subject: ApprovalSubject): boolean
+}
+
+export interface StopLog {
+  lastStop(): string
+}
+
+interface ApprovalEntry {
+  readonly subjectKey: string
+  readonly dialKey: string
+  readonly stops: StopLog
+  readonly askedAfterStop: string
+  readonly now: () => number
+  readonly expiresAt: number
+  readonly spent: boolean
 }
 
 export const APPROVAL_TTL_MS = 30_000
 export const NO_PERSON_WINDOW_MESSAGE =
-  "Real calls and new allowlist numbers are off here: they need a person's yes in the Mac's own Touch ID or password window, and this system does not have one. Rehearsals still work."
+  "Real calls, new allowlist numbers and turning the stop switch off are not possible here: they need a person's yes in the Mac's own Touch ID or password window, and this system does not have one. Rehearsals still work."
+export const STOPPED_BEFORE_DIAL_MESSAGE =
+  "Stop was pressed after this was asked, so the answer does not count any more. Nothing was called."
+export const NOT_APPROVED_MESSAGE =
+  "Bluebox does not dial without a person's yes for exactly this number and task. Nothing was called."
 const MAX_SHOWN_TEXT_CHARS = 300
+const MAX_SHOWN_PICKED_CHARS = 200
+const entries = new WeakMap<PersonApproval, ApprovalEntry>()
+
+function shown(raw: string): string {
+  return raw.replace(/[\p{C}\s]+/gu, " ").replaceAll('"', "'").trim()
+}
+
+function shownPicks(subject: ApprovalSubject): string {
+  return shown((subject.picked ?? []).join(", "))
+}
+
+function whyNotShowable(subject: ApprovalSubject): string | undefined {
+  const length = shown(subject.text).length
+  if (length > MAX_SHOWN_TEXT_CHARS) {
+    return `The task has ${String(length)} characters and the approval window shows at most ${String(MAX_SHOWN_TEXT_CHARS)}. Shorten it: a person has to see all of it.`
+  }
+  if (shownPicks(subject).length > MAX_SHOWN_PICKED_CHARS) {
+    return "The addresses picked for this call are too long for the approval window. A person has to see all of them."
+  }
+  return undefined
+}
 
 export function describeApproval(subject: ApprovalSubject): string {
+  if (subject.action === "resume") {
+    return "turn Bluebox's stop switch off, so that real calls are possible again"
+  }
   const number = `${subject.destination} (${formatPhoneDisplay(subject.destination)})`
   if (subject.action === "allowlist") {
     return `let Bluebox add ${number} to the numbers it may call`
   }
-  const text = subject.text.replace(/[\p{C}\s]+/gu, " ").replaceAll('"', "'").trim()
-  const hidden = text.length - MAX_SHOWN_TEXT_CHARS
-  const shown = hidden > 0 ? `${text.slice(0, MAX_SHOWN_TEXT_CHARS)}... (${String(hidden)} more characters)` : text
-  return `let Bluebox call ${number} once, now. The agent's task: "${shown}"`
+  if (subject.action === "line-closed") {
+    const microphone = subject.mode === "MacContinuity" ? " and give your microphone back" : ""
+    return `mark the call with ${number} as over${microphone}. Say yes only if you checked that it has ended`
+  }
+  const picks = shownPicks(subject)
+  return `let Bluebox call ${number} once, now. The agent's task: "${shown(subject.text)}"${picks === "" ? "" : `. The agent also picked: ${picks}`}`
 }
 
 function subjectKey(subject: ApprovalSubject): string {
-  return `${subject.action}\n${subject.destination}\n${subject.text}`
+  return safeJsonStringify([subject.action, subject.destination, subject.text, subject.mode ?? "", subject.picked ?? []])
 }
 
-export function createApprovalDesk(
-  prompt?: PersonPrompt,
-  options?: { readonly now?: () => number },
+function dialKey(
+  action: ApprovalSubject["action"],
+  call: { readonly destination: string; readonly text: string; readonly mode?: Call.CallMode },
+): string {
+  return safeJsonStringify([action, call.destination, call.text, call.mode ?? ""])
+}
+
+function stillCounts(entry: ApprovalEntry): boolean {
+  return entry.now() < entry.expiresAt && entry.stops.lastStop() === entry.askedAfterStop
+}
+
+export function spendApproval(approval: PersonApproval, subject: ApprovalSubject): boolean {
+  const entry = entries.get(approval)
+  entries.delete(approval)
+  if (entry === undefined || entry.spent || entry.subjectKey !== subjectKey(subject) || !stillCounts(entry)) {
+    return false
+  }
+  entries.set(approval, { ...entry, spent: true, expiresAt: entry.now() + APPROVAL_TTL_MS })
+  return true
+}
+
+export function takeApprovalToDial(
+  approval: PersonApproval | undefined,
+  call: { readonly destination: string; readonly text: string; readonly mode: Call.CallMode },
+): boolean {
+  const entry = approval === undefined ? undefined : entries.get(approval)
+  if (approval === undefined || entry === undefined) {
+    return false
+  }
+  entries.delete(approval)
+  return entry.spent && entry.dialKey === dialKey("call", call) && stillCounts(entry)
+}
+
+export function makeApprovalDesk(
+  prompt: PersonPrompt | undefined,
+  stops: StopLog,
+  now: () => number = () => Date.now(),
 ): ApprovalDesk {
-  const now = options?.now ?? (() => Date.now())
-  const issued = new WeakMap<PersonApproval, string>()
   let windowOpen = false
   return {
     effect request(subject) {
       if (prompt === undefined) {
         return { approved: false as const, detail: NO_PERSON_WINDOW_MESSAGE }
       }
+      const tooLong = whyNotShowable(subject)
+      if (tooLong !== undefined) {
+        return { approved: false as const, detail: tooLong }
+      }
       if (windowOpen) {
         return { approved: false as const, detail: "Another approval window is already open. Answer that one first." }
       }
       windowOpen = true
+      const askedAfterStop = stops.lastStop()
       const answer: PersonAnswer =
         tryPromise(() => prompt(describeApproval(subject)).finally(() => {
           windowOpen = false
@@ -70,14 +152,20 @@ export function createApprovalDesk(
       if (answer.approved !== true) {
         return { approved: false as const, detail: `Nobody said yes on this Mac: ${answer.detail}` }
       }
-      const approval: PersonApproval = { expiresAt: now() + APPROVAL_TTL_MS }
-      issued.set(approval, subjectKey(subject))
+      if (stops.lastStop() !== askedAfterStop) {
+        return { approved: false as const, detail: STOPPED_BEFORE_DIAL_MESSAGE }
+      }
+      const approval: PersonApproval = { subject }
+      entries.set(approval, {
+        subjectKey: subjectKey(subject),
+        dialKey: dialKey(subject.action, subject),
+        stops,
+        askedAfterStop,
+        now,
+        expiresAt: now() + APPROVAL_TTL_MS,
+        spent: false,
+      })
       return { approved: true as const, approval }
-    },
-    spend(approval, subject) {
-      const key = issued.get(approval)
-      issued.delete(approval)
-      return key === subjectKey(subject) && now() < approval.expiresAt
     },
   }
 }
@@ -138,12 +226,12 @@ module node {
 
   /** @throws {never} */
   export function hasMacWindow(): boolean {
-    return process.platform === "darwin"
+    return process.platform === "darwin" && process.env["VITEST"] === undefined
   }
 }
 
 import { askInMacWindow, hasMacWindow } from node
 
-export function macPersonPrompt(): PersonPrompt | undefined {
-  return hasMacWindow() ? askInMacWindow : undefined
+export function createApprovalDesk(stops: StopLog): ApprovalDesk {
+  return makeApprovalDesk(hasMacWindow() ? askInMacWindow : undefined, stops)
 }

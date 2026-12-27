@@ -25,7 +25,8 @@ import {
   type StorageError,
   UnsupportedPlatformError,
 } from "./errors.vibe"
-import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine } from "./stop.vibe"
+import { NOT_APPROVED_MESSAGE, type PersonApproval, takeApprovalToDial } from "./approval.vibe"
+import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine, wasJustDialed } from "./stop.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
 export { CARTESIA_API_KEY_SECRET_ID }
@@ -200,6 +201,7 @@ export interface TransportCallContext {
   readonly objective: string
   readonly remoteCallId?: string
   readonly hangupConfirmed: boolean
+  readonly approval?: PersonApproval
   readonly store: BlueboxStoreHandle
 }
 
@@ -778,6 +780,16 @@ export interface MacContinuityTransport extends CallTransport {
   inspectAudioDevices(): readonly MacAudioDevice[]!(PhoneTransportError | UnsupportedPlatformError)
 }
 
+effect function requireApprovalToDial(
+  transport: string,
+  mode: Call.CallMode,
+  context: TransportCallContext,
+): void!PhoneTransportError {
+  if (!takeApprovalToDial(context.approval, { destination: context.destination, text: context.objective, mode })) {
+    throw new PhoneTransportError({ transport, operation: "dial", detail: NOT_APPROVED_MESSAGE })
+  }
+}
+
 function parseRoutePair(rawStdout: string): { readonly input: string; readonly output: string } | undefined {
   const trimmed = rawStdout.trim()
   if (trimmed === "") {
@@ -817,7 +829,7 @@ effect function closeMacCall(
     return { hangupConfirmed: true, leaseReleased: false }
   }
   if (lease.needsHangup) {
-    const line = try hangUpMacLine(phoneUi)
+    const line = try hangUpMacLine(phoneUi, { justDialed: wasJustDialed(lease.acquiredAt) })
     if (line === "still-there" || (line === "cannot-see" && !context.hangupConfirmed)) {
       throw new HangupRequiredError({ callId: context.callId, detail: MAC_STILL_ON_THE_LINE })
     }
@@ -1035,14 +1047,11 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         activeTaps.set(context.callId, spawnedTap)
       }
       const telUri = `tel:${normalized}`
-      runMacCommand("openTelUri", "open", [telUri]) catch effect (err) => {
-        if (spawnedTap !== undefined) {
-          activeTaps.delete(context.callId)
-          try sync(() => spawnedTap.stop())
-        }
-        throw err
-      }
-      context.store.markAudioLeaseNeedsHangup(context.callId) catch effect (err) => {
+      effect {
+        try requireApprovalToDial("mac-continuity", "MacContinuity", { ...context, destination: normalized })
+        try context.store.markAudioLeaseNeedsHangup(context.callId)
+        try runMacCommand("openTelUri", "open", [telUri])
+      } catch effect (err) => {
         if (spawnedTap !== undefined) {
           activeTaps.delete(context.callId)
           try sync(() => spawnedTap.stop())
@@ -1141,6 +1150,7 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
             "Carrier transport requires configured SIP or Media Streams provider credentials (run `bluebox setup` or supply a carrier handler)",
         })
       }
+      try requireApprovalToDial("carrier", "Carrier", { ...context, destination: normalized })
       const dialHandler = options.onDial
       return try tryPromise({
         try: () => Promise.resolve(dialHandler({ ...context, destination: normalized })),

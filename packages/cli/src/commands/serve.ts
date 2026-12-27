@@ -393,7 +393,7 @@ export const serveCommand = defineCommand({
         });
 
         const relayHub = await Effect.runPromise(createChatRelayHub());
-        const approvals = createApprovalDesk(ctx.askPerson);
+        const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);
         const transports = createCliTransports(dataDir, voiceClientForMcp);
         const logLine = (line: string) => {
           if (ctx.json) {

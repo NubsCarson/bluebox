@@ -1,14 +1,9 @@
 import crypto from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import {
-  DEFAULT_VOICE_ID,
-  normalizePhoneNumber,
-  scrubSecrets,
-  timingSafeEqualStrings,
-} from "@bluebox/core";
+import { Call, DEFAULT_VOICE_ID, timingSafeEqualStrings } from "@bluebox/core";
 import type { HttpResponseSpec, RawHttpRequest } from "@bluebox/mcp";
-import { CARRIER_STILL_ON_THE_LINE, type ApprovalDesk, type BlueboxStoreHandle, type ChatRelayHub } from "@bluebox/phone";
+import { CARRIER_STILL_ON_THE_LINE, type BlueboxStoreHandle, type ChatRelayHub } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
@@ -18,7 +13,7 @@ import {
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./commands/brain.ts";
-import { approveLiveDial, ensureLiveCallRecord, watchCallStop } from "./context.ts";
+import { endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
 
 export interface TwimlOptions {
   readonly streamUrl: string;
@@ -40,14 +35,6 @@ export interface TelephonyStreamHandlerOptions {
   readonly onEvent?: (line: string) => void;
 }
 
-export interface DialTwilioCallInput {
-  readonly accountSid: string;
-  readonly authToken: string;
-  readonly fromNumber: string;
-  readonly toNumber: string;
-  readonly twimlUrl: string;
-}
-
 const MAX_CALL_ID_LEN = 96;
 const MAX_VOICE_ID_LEN = 64;
 const MAX_OBJECTIVE_LEN = 400;
@@ -58,7 +45,6 @@ const STREAM_TOKEN_TTL_MS = 300_000;
 const MAX_SPEECH_SAMPLES_8K = 8000 * 15;
 const MAX_HISTORY_TURNS = 24;
 const TELNYX_REPLAY_WINDOW_SEC = 300;
-const CARRIER_FETCH_TIMEOUT_MS = 15_000;
 const CARRIER_HANG_UP_TIMEOUT_MS = 3000;
 const CARRIER_HANG_UP_WAITS_MS = [500, 1000, 2000, 4000, 8000];
 const STREAM_CLOSE_GRACE_MS = 300;
@@ -116,33 +102,6 @@ function sanitizeObjective(raw: string | undefined, fallback: string): string {
     .trim()
     .slice(0, MAX_OBJECTIVE_LEN);
   return cleaned.length > 0 ? cleaned : fallback;
-}
-
-function validateHttpsWebhookUrl(rawUrl: string): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly message: string } {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    return { ok: false, message: "Invalid webhook URL." };
-  }
-  if (parsed.protocol !== "https:") {
-    return { ok: false, message: "Carrier webhook URL must use https://." };
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host === "0.0.0.0" ||
-    host.startsWith("169.254.") ||
-    host.startsWith("10.") ||
-    host.startsWith("192.168.") ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-  ) {
-    return { ok: false, message: "Carrier webhook URL must target a public HTTPS host." };
-  }
-  return { ok: true, url: parsed.toString() };
 }
 
 export function buildTwimlResponse(options: TwimlOptions): string {
@@ -373,62 +332,6 @@ function verifyTelnyxSignature(
   }
 }
 
-export async function dialTwilioCall(
-  store: BlueboxStoreHandle,
-  input: DialTwilioCallInput,
-  approvals: ApprovalDesk,
-): Promise<{ readonly ok: true; readonly callSid: string; readonly status: string } | { readonly ok: false; readonly message: string }> {
-  const normalized = normalizePhoneNumber(input.toNumber);
-  if (!normalized) {
-    return { ok: false, message: `Invalid destination phone number: ${input.toNumber}` };
-  }
-  const normalizedFrom = normalizePhoneNumber(input.fromNumber);
-  if (!normalizedFrom) {
-    return { ok: false, message: `Invalid sender phone number: ${input.fromNumber}` };
-  }
-  const urlCheck = validateHttpsWebhookUrl(input.twimlUrl);
-  if (!urlCheck.ok) {
-    return { ok: false, message: urlCheck.message };
-  }
-  const decision = await approveLiveDial(store, approvals, normalized, urlCheck.url);
-  if (!decision.allowed) {
-    return { ok: false, message: `Twilio dial to ${normalized} blocked by policy: ${decision.reason}` };
-  }
-  const form = new URLSearchParams({
-    To: normalized,
-    From: normalizedFrom,
-    Url: urlCheck.url,
-  });
-  const auth = Buffer.from(`${input.accountSid}:${input.authToken}`, "utf8").toString("base64");
-  const res = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(input.accountSid)}/Calls.json`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Basic ${auth}`,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body: form.toString(),
-      redirect: "error",
-      signal: AbortSignal.timeout(CARRIER_FETCH_TIMEOUT_MS),
-    },
-  );
-  if (!res.ok) {
-    const errSnippet = scrubSecrets((await res.text()).slice(0, 300)).text;
-    return { ok: false, message: `Twilio API returned HTTP ${String(res.status)}: ${errSnippet}` };
-  }
-  const json = (await res.json()) as { readonly sid?: string; readonly status?: string };
-  return { ok: true, callSid: json.sid ?? "", status: json.status ?? "queued" };
-}
-
-export interface DialTelnyxCallInput {
-  readonly apiKey: string;
-  readonly applicationId: string;
-  readonly fromNumber: string;
-  readonly toNumber: string;
-  readonly texmlUrl: string;
-}
-
 export function buildTexmlResponse(options: TwimlOptions): string {
   const callId = sanitizeCallId(options.callId, "carrier-call");
   const voice = sanitizeVoiceId(options.voiceId);
@@ -449,52 +352,6 @@ export function buildTexmlResponse(options: TwimlOptions): string {
     "  <Hangup />",
     "</Response>",
   ].join("\n");
-}
-
-export async function dialTelnyxCall(
-  store: BlueboxStoreHandle,
-  input: DialTelnyxCallInput,
-  approvals: ApprovalDesk,
-): Promise<{ readonly ok: true; readonly callSid: string; readonly status: string } | { readonly ok: false; readonly message: string }> {
-  const normalized = normalizePhoneNumber(input.toNumber);
-  if (!normalized) {
-    return { ok: false, message: `Invalid destination phone number: ${input.toNumber}` };
-  }
-  const normalizedFrom = normalizePhoneNumber(input.fromNumber);
-  if (!normalizedFrom) {
-    return { ok: false, message: `Invalid sender phone number: ${input.fromNumber}` };
-  }
-  const urlCheck = validateHttpsWebhookUrl(input.texmlUrl);
-  if (!urlCheck.ok) {
-    return { ok: false, message: urlCheck.message };
-  }
-  const decision = await approveLiveDial(store, approvals, normalized, urlCheck.url);
-  if (!decision.allowed) {
-    return { ok: false, message: `Telnyx dial to ${normalized} blocked by policy: ${decision.reason}` };
-  }
-  const res = await fetch(
-    `https://api.telnyx.com/v2/texml/calls/${encodeURIComponent(input.applicationId)}`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${input.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        To: normalized,
-        From: normalizedFrom,
-        Url: urlCheck.url,
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(CARRIER_FETCH_TIMEOUT_MS),
-    },
-  );
-  if (!res.ok) {
-    const errSnippet = scrubSecrets((await res.text()).slice(0, 300)).text;
-    return { ok: false, message: `Telnyx API returned HTTP ${String(res.status)}: ${errSnippet}` };
-  }
-  const json = (await res.json()) as { readonly sid?: string; readonly status?: string; readonly data?: { readonly call_sid?: string } };
-  return { ok: true, callSid: json.sid ?? json.data?.call_sid ?? "", status: json.status ?? "queued" };
 }
 
 interface TwilioWireMessage {
@@ -613,14 +470,40 @@ async function askCarrierToHangUp(request: CarrierHangUp, carrierFetch: typeof f
   }
 }
 
+function createStreamCallRow(
+  store: BlueboxStoreHandle,
+  describe: () => Parameters<typeof ensureLiveCallRecord>[1],
+) {
+  let created = false;
+  let work: Promise<void> = Promise.resolve();
+  const start = (): Promise<void> => {
+    if (created) return work;
+    created = true;
+    work = work.then(() => ensureLiveCallRecord(store, { ...describe(), status: "CallLive" }));
+    return work;
+  };
+  const end = (how: {
+    readonly status: "CallCompleted" | "CallKilled";
+    readonly outcome: string;
+    readonly unconfirmed: boolean;
+  }): Promise<void> => {
+    void start();
+    work = work.then(() => endLiveCallRecord(store, { ...describe(), ...how }));
+    return work;
+  };
+  return { isCreated: () => created, start, end };
+}
+
 function attachTelephonySocket(
   ws: WebSocket,
   grant: AuthorizedStreamGrant,
   options: TelephonyStreamHandlerOptions,
   activeSockets: Map<WebSocket, (reason: string) => Promise<void>>,
+  takeCallId: (ws: WebSocket, wanted: string) => string,
 ): void {
   let streamSid = "";
-  let callId = grant.callId;
+  let callId = takeCallId(ws, grant.callId);
+  let remoteCallId = "";
   let voiceId = grant.voiceId;
   let objective = grant.objective;
   let turnCount = 0;
@@ -629,32 +512,22 @@ function attachTelephonySocket(
   let silentMs = 0;
   let speechSamples = 0;
   let speechChunks: Int16Array[] = [];
-  let callRowCreated = false;
-  let rowWork: Promise<void> = Promise.resolve();
   let hangingUp: Promise<void> | undefined;
   let hangUpRequest: CarrierHangUp | undefined;
   let isTelnyx = false;
   let cachedBrain: DiscoveredBrain | undefined;
   const history: ChatTurnMessage[] = [];
 
-  const ensureCallRow = (end?: { readonly status: "CallCompleted" | "CallKilled" | "CallFailed"; readonly outcome: string }) => {
-    if (callRowCreated && end === undefined) return rowWork;
-    callRowCreated = true;
-    rowWork = rowWork.then(() =>
-      ensureLiveCallRecord(options.store, {
-        callId,
-        destination: "+10000000000",
-        voiceId,
-        mode: "Carrier",
-        objective,
-        transport: "carrier-stream",
-        status: end?.status ?? "CallLive",
-        turnCount,
-        ...(end ? { outcome: end.outcome, ended: true } : {}),
-      }),
-    );
-    return rowWork;
-  };
+  const row = createStreamCallRow(options.store, () => ({
+    callId,
+    destination: "+10000000000",
+    voiceId,
+    mode: "Carrier",
+    objective,
+    transport: "carrier-stream",
+    remoteCallId,
+    turnCount,
+  }));
 
   const closeCarrierLine = async (): Promise<boolean> => {
     if (hangUpRequest === undefined) return !grant.allowParamOverride && !isTelnyx;
@@ -677,11 +550,11 @@ function attachTelephonySocket(
       void Effect.runPromise(Effect.sleep(Duration.millis(STREAM_CLOSE_GRACE_MS))).then(() => ws.terminate());
       const confirmed = await closeCarrierLine();
       if (!confirmed) options.onEvent?.(`[bluebox] ${callId}: ${CARRIER_STILL_ON_THE_LINE}`);
-      await ensureCallRow(
-        confirmed
-          ? { status: "CallKilled", outcome: `stopped: ${reason}` }
-          : { status: "CallFailed", outcome: CARRIER_STILL_ON_THE_LINE },
-      );
+      await row.end({
+        status: "CallKilled",
+        outcome: confirmed ? `stopped: ${reason}` : CARRIER_STILL_ON_THE_LINE,
+        unconfirmed: !confirmed,
+      });
     })();
     return hangingUp;
   };
@@ -699,8 +572,8 @@ function attachTelephonySocket(
     voiced = false;
     silentMs = 0;
     void Effect.runPromise(options.relayHub.cancelCallTurns(callId)).catch(() => undefined);
-    if (callRowCreated && hangingUp === undefined) {
-      void ensureCallRow({ status: "CallCompleted", outcome: "completed" }).catch(() => undefined);
+    if (row.isCreated() && hangingUp === undefined) {
+      void row.end({ status: "CallCompleted", outcome: "completed", unconfirmed: false }).catch(() => undefined);
     }
   };
 
@@ -711,7 +584,7 @@ function attachTelephonySocket(
     if (busy || hangingUp || pcm8k.length < 1600 || ws.readyState !== WebSocket.OPEN) return;
     busy = true;
     try {
-      await ensureCallRow();
+      await row.start();
       const pcm16k = resamplePcm16(pcm8k, 8000, 16000);
       const wav = encodeWavPcm16(pcm16k, 16000);
       const stt = await Effect.runPromise(
@@ -826,18 +699,19 @@ function attachTelephonySocket(
       if (typeof rawSid === "string" && rawSid.trim() !== "") {
         streamSid = sanitizeCallId(rawSid, streamSid);
       }
-      if (grant.allowParamOverride) {
+      if (grant.allowParamOverride && !row.isCreated()) {
         const params = msg.start?.customParameters ?? msg.start?.custom_parameters ?? {};
         const pCallId = typeof params.callId === "string" ? params.callId : undefined;
         const pVoiceId = typeof params.voiceId === "string" ? params.voiceId : undefined;
         const pObjective = typeof params.objective === "string" ? params.objective : undefined;
-        callId = sanitizeCallId(pCallId ?? msg.start?.callSid ?? msg.start?.call_control_id, callId);
+        callId = takeCallId(ws, sanitizeCallId(pCallId ?? msg.start?.callSid ?? msg.start?.call_control_id, callId));
         voiceId = sanitizeVoiceId(pVoiceId ?? voiceId);
         objective = sanitizeObjective(pObjective, objective);
       }
+      remoteCallId = msg.start?.callSid ?? msg.start?.call_control_id ?? "";
       isTelnyx = msg.start?.call_control_id !== undefined;
       hangUpRequest = carrierHangUpRequest(msg.start ?? {}, options);
-      if (!hangingUp) void ensureCallRow().catch(() => undefined);
+      if (!hangingUp) void row.start().catch(() => undefined);
       return;
     }
     if (msg.event === "media" && typeof msg.media?.payload === "string") {
@@ -872,8 +746,8 @@ function attachTelephonySocket(
       speechSamples = 0;
       voiced = false;
       silentMs = 0;
-      if (callRowCreated && hangingUp === undefined) {
-        void ensureCallRow({ status: "CallCompleted", outcome: "completed" }).catch(() => undefined);
+      if (row.isCreated() && hangingUp === undefined) {
+        void row.end({ status: "CallCompleted", outcome: "completed", unconfirmed: false }).catch(() => undefined);
       }
     }
   });
@@ -884,6 +758,19 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
   const signingKey = crypto.randomBytes(32);
   const authorizedStreams = new Map<string, AuthorizedStreamGrant>();
   const activeSockets = new Map<WebSocket, (reason: string) => Promise<void>>();
+  const callIds = new Map<WebSocket, string>();
+  const takeCallId = (ws: WebSocket, wanted: string): string => {
+    const isTaken = (id: string) => {
+      if ([...callIds].some(([other, taken]) => other !== ws && taken === id)) return true;
+      const record = Effect.runSync(options.store.getCallRecord(id));
+      return record !== undefined && record.endedAt === undefined && Call.isRunningCall(record.status);
+    };
+    let id = wanted;
+    for (let next = 2; isTaken(id); next += 1) id = `${wanted}-${String(next)}`;
+    if (!callIds.has(ws)) ws.on("close", () => callIds.delete(ws));
+    callIds.set(ws, id);
+    return id;
+  };
   const isStopped = () => Effect.runSync(options.store.policyMachine.get()).killSwitch;
 
   const getSharedSecret = (): string =>
@@ -1085,7 +972,7 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
     }
 
     const verifiedGrant = grant;
-    wss.handleUpgrade(req, socket, head, (ws) => attachTelephonySocket(ws, verifiedGrant, options, activeSockets));
+    wss.handleUpgrade(req, socket, head, (ws) => attachTelephonySocket(ws, verifiedGrant, options, activeSockets, takeCallId));
     return true;
   };
 

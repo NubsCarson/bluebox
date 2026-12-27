@@ -67,12 +67,12 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 ## Hard Safety Airgap Rules (NEVER Violate)
 
 1. **NEVER self-approve agent pairing or OAuth consent.** Pairing sessions (`Pairing.Machine`) require `humanConfirmed: true` via the human's local browser consent form (`/oauth/authorize`) or local CLI (`bluebox pair approve`).
-2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. In every other posture, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then tell the human the exact name, E.164 number and task. `call_dial`, `bluebox call live` and `bluebox allowlist add` open the Mac's Touch ID or password window; only the human answers it. Tell them before it opens. If they say no, stop. `--confirm` and `--human-confirmed` approve nothing.
+2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. In every other posture, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then tell the human the exact name, E.164 number and task. `call_dial`, `bluebox call live`, `bluebox allowlist add` and `bluebox policy resume` open the Mac's Touch ID or password window; only the human answers it. Tell them before it opens. If they say no, stop. Never answer it with a script. The window shows the whole objective, so keep it under 300 characters; a longer one is refused. `--confirm` and `--human-confirmed` approve nothing.
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
 6. **NEVER persist call recordings without explicit consent.** Recording persistence requires both `recordRequested: true` and `ConsentGranted` on `Call.Machine`; denying or killing a call discards any unconsented audio immediately.
-7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard).
+7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard). You cannot vouch for a hang-up: `call_hangup` presses `End` itself, and only the human can say that a call Bluebox cannot see is over.
 
 ---
 
@@ -166,7 +166,7 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 - `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `recordRequested`, `callId`, `idempotencyKey`).
 - `call_dial` — Check posture, allowlist and kill switch, then ask the human in the Mac's Touch ID or password window and dial a prepared call (`callId`).
 - `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`.
-- `call_hangup` — Hang up a running call for real (`callId`, optional `kill`, `hangupConfirmed`, `reason`). With `kill: true` it cuts the voice and hangs up at once. If the answer says `STILL ON THE LINE`, tell the human right away to end the call by hand.
+- `call_hangup` — Hang up a running call for real (`callId`, optional `kill`, `reason`). `hangupConfirmed` has no effect. If the answer says `STILL ON THE LINE` or `MAY STILL BE ON THE LINE`, tell the human right away to end the call by hand; they clear it with `bluebox call hangup <id> --confirm`.
 
 ### Live Agent Chat-Relay
 - `call_relay_poll` — Poll the next waiting caller utterance (`callId`, `timeoutMs`).
@@ -198,7 +198,7 @@ When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS dis
    3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
    4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
    5. **1-Click Human Fallback** — Without `--auto-ui`, `bluebox call live` opens the native `tel:` banner and waits for 1 click while Bluebox drives the live audio & conversation loop. Accessibility for `BlueboxHelper` is still needed, because Bluebox must be able to press `End`.
-3. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
+3. End the call with `call_hangup`. Bluebox presses `End`, checks that the button is gone, and only then releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
 
 ### Step C: Zero-Click `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
 For completely headless, zero-click PSTN calling with zero macOS permissions and zero iPhone Continuity:

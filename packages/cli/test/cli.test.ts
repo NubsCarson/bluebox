@@ -14,10 +14,10 @@ import {
   createCliVoiceClient,
   createContactsCommand,
   createLiveConsoleApiHandler,
-  runCli,
   withBlueboxStore,
   type RegisteredCommand,
 } from "../src/index.ts";
+import { runCliAsTestPerson } from "../src/testing.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -32,21 +32,23 @@ async function invokeCli(
 }> {
   let stdout = "";
   let stderr = "";
-  const code = await runCli({
-    argv,
-    commands: customCommands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    askPerson: () => Promise.resolve({ approved: true, detail: "test person" }),
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
+  const code = await runCliAsTestPerson(
+    {
+      argv,
+      commands: customCommands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: {
+        writeOut: (text) => {
+          stdout += text;
+        },
+        writeErr: (text) => {
+          stderr += text;
+        },
       },
     },
-  });
+    () => Promise.resolve({ approved: true, detail: "test person" }),
+  );
   let json: Record<string, unknown> | undefined;
   try {
     const parsed: unknown = JSON.parse(stdout);

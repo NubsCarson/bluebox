@@ -16,7 +16,7 @@
         "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "666d9d75cdbf",
+        "363264a7513c",
         "c8fbce248764",
         "30561654e714"
       ]
@@ -48,22 +48,22 @@
     },
     "spec/policy/index.md": {
       "@document": [
-        "4a0f7673ad64"
+        "173eaa768443"
       ],
       "## Story: Isolate provider secrets and govern outbound dialing safety postures": [
         "c6820f6f9cfa"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "9100d9b60de8",
-        "1108a8369583"
+        "1ff3524163dd",
+        "287fce49f441"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
         "b81447d1a293"
       ],
       "Story: Evaluate outbound dial attempts and record an immutable audit trail / Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record": [
-        "bc51fa6efa33",
+        "3bdf983d3a7a",
         "dd168e6e8e1a",
-        "1a3ff11f243b"
+        "eb8e35cbd2ed"
       ]
     },
     "spec/pairing/index.md": {
@@ -88,7 +88,7 @@
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
         "16a49c2d3b22",
         "4836e90230e4",
-        "56f1e5a69059"
+        "71fbc5d83dda"
       ]
     },
     "spec/index.md": {

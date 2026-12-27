@@ -178,7 +178,7 @@ export function SafetyPanel({
   readonly actions: ConsoleActions;
 }) {
   const canEngageKill = Policy.canEngageKillSwitch(snapshot.policy);
-  const canClearKill = Policy.canClearKillSwitch(snapshot.policy);
+  const canClearKill = Policy.canClearKillSwitch(snapshot.policy, true);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -262,7 +262,7 @@ export function SafetyPanel({
               </span>
               <span className="text-xs text-muted-foreground">
                 {snapshot.policy.killSwitch
-                  ? "All live dialing is hard-blocked until cleared by a human."
+                  ? "All live dialing is hard-blocked until you clear it with Touch ID or your password."
                   : "Blocks new calls, stops the voice and hangs up every running call."}
               </span>
             </div>

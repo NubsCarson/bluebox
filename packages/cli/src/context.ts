@@ -5,6 +5,7 @@ import {
   type Call,
 } from "@bluebox/core";
 import {
+  askToDial,
   createCarrierTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
@@ -13,9 +14,11 @@ import {
   resolveDataDir,
   untilCallStop,
   type ApprovalDesk,
+  type ApprovalSubject,
   type BlueboxStoreHandle,
   type CallStopSignal,
   type CallTransport,
+  type PersonApproval,
 } from "@bluebox/phone";
 import {
   DEFAULT_VOICE_DAEMON_HOST,
@@ -28,6 +31,8 @@ import path from "node:path";
 import { runBlueboxHelper } from "./commands/setup.ts";
 
 export { resolveDataDir };
+
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export async function withBlueboxStore<A>(
   dataDir: string,
@@ -125,25 +130,23 @@ export async function evaluateLiveDialPolicy(
 export async function approveLiveDial(
   store: BlueboxStoreHandle,
   approvals: ApprovalDesk,
-  destination: string,
-  text: string,
-): Promise<{ readonly allowed: true } | { readonly allowed: false; readonly reason: string }> {
-  const before = await Effect.runPromise(store.policyMachine.get());
-  const denied = explainLiveDialDenial(before, destination);
-  if (denied !== undefined) {
-    await evaluateLiveDialPolicy(store, destination, false, "Carrier");
-    return { allowed: false, reason: denied };
-  }
-  const subject = { action: "call" as const, destination, text };
-  const answer = await Effect.runPromise(approvals.request(subject));
-  const confirmed = answer.approved && approvals.spend(answer.approval, subject);
-  const { allowed, policy } = await evaluateLiveDialPolicy(store, destination, confirmed, "Carrier");
-  if (allowed) return { allowed: true };
+  subject: ApprovalSubject,
+): Promise<
+  | { readonly allowed: true; readonly approval: PersonApproval }
+  | { readonly allowed: false; readonly reason: string }
+> {
+  const decision = await Effect.runPromise(
+    askToDial({
+      policyMachine: store.policyMachine,
+      ask: (asked) => approvals.request(asked),
+      subject,
+      unchanged: () => Effect.succeed(true),
+    }),
+  );
+  if (decision.allowed) return decision;
   return {
     allowed: false,
-    reason: answer.approved
-      ? (explainLiveDialDenial(policy, destination) ?? "The approval ran out before the call could start.")
-      : answer.detail,
+    reason: explainLiveDialDenial(decision.policy, subject.destination) ?? decision.detail,
   };
 }
 
@@ -225,6 +228,31 @@ export async function ensureLiveCallRecord(
   );
 }
 
+export async function endLiveCallRecord(
+  store: BlueboxStoreHandle,
+  input: Parameters<typeof ensureLiveCallRecord>[1] & { readonly outcome: string; readonly unconfirmed: boolean },
+): Promise<void> {
+  if (!input.unconfirmed) {
+    await ensureLiveCallRecord(store, { ...input, ended: true });
+    return;
+  }
+  const record = await Effect.runPromise(
+    store.getCallRecord(input.callId).pipe(Effect.catch(() => Effect.succeed(undefined))),
+  );
+  if (record?.outcome === "hung-up-by-hand") {
+    await ensureLiveCallRecord(store, {
+      ...input,
+      status: "CallKilled",
+      outcome: "a person confirmed that the call is over",
+      ended: true,
+    });
+    return;
+  }
+  await Effect.runPromise(
+    store.markCallUnconfirmed(input.callId, input.outcome).pipe(Effect.catch(() => Effect.void)),
+  );
+}
+
 export async function waitForShutdownSignal(
   watchStdinEof = false,
   abortSignal?: AbortSignal,
@@ -240,8 +268,7 @@ export async function waitForShutdownSignal(
     const done = () => {
       if (settled) return;
       settled = true;
-      process.off("SIGINT", done);
-      process.off("SIGTERM", done);
+      for (const name of STOP_SIGNALS) process.off(name, done);
       if (watchStdinEof) {
         process.stdin.off("end", done);
         process.stdin.off("close", done);
@@ -251,8 +278,7 @@ export async function waitForShutdownSignal(
       }
       resolve();
     };
-    process.on("SIGINT", done);
-    process.on("SIGTERM", done);
+    for (const name of STOP_SIGNALS) process.on(name, done);
     if (watchStdinEof) {
       process.stdin.on("end", done);
       process.stdin.on("close", done);

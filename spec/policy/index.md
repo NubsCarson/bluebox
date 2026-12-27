@@ -1,6 +1,6 @@
 # Calling Safety Policy & Secret Boundary
 
-Bluebox enforces three explicit outbound calling postures (`LocalSafe`, `Supervised`, and `LiveAutonomous`), an emergency `killSwitch` that blocks all live dialing immediately, a strict destination `allowlist`, a person's own yes before every live dial and before every new allowlist number, a disclosure requirement toggle, zero-declassification secret storage for provider API keys, and a strictly sequenced append-only audit log of every dial evaluation.
+Bluebox enforces three explicit outbound calling postures (`LocalSafe`, `Supervised`, and `LiveAutonomous`), an emergency `killSwitch` that blocks all live dialing immediately, a strict destination `allowlist`, a person's own yes before every live dial, before every new allowlist number and before the kill switch is cleared, a disclosure requirement toggle, zero-declassification secret storage for provider API keys, and a strictly sequenced append-only audit log of every dial evaluation.
 
 ## Story: Isolate provider secrets and govern outbound dialing safety postures
 
@@ -8,7 +8,7 @@ Bluebox enforces three explicit outbound calling postures (`LocalSafe`, `Supervi
 
 ### Secret API keys never leave the keyring and safety controls update cleanly
 
-`SecretApiKey` values reside exclusively in `SecretKeyring` without any declassification path, while public `configuredSecretIds` tracks configured key identifiers. Operators may switch between `LocalSafe`, `Supervised`, and `LiveAutonomous`, add a non-empty destination number to `allowlist` only when `humanConfirmed == true`, remove one at any time, engage or clear the emergency `killSwitch`, toggle `requireDisclosure`, and advance the monotonic policy clock. `humanConfirmed` is true only for a yes a person gave in the computer's own Touch ID or password window. That yes is bound to one action, one number and one text, expires within a minute and is spent on first use. A system without such a window never confirms.
+`SecretApiKey` values reside exclusively in `SecretKeyring` without any declassification path, while public `configuredSecretIds` tracks configured key identifiers. Operators may switch between `LocalSafe`, `Supervised`, and `LiveAutonomous`, add a non-empty destination number to `allowlist` only when `humanConfirmed == true`, remove one at any time, engage the emergency `killSwitch` at any time, clear it only when `humanConfirmed == true`, toggle `requireDisclosure`, and advance the monotonic policy clock. One stop holds for the whole computer user: it counts in every Bluebox data folder. `humanConfirmed` is true only for a yes a person gave in the computer's own Touch ID or password window. The window shows the whole task, and any language model, voice server or phone company address that was picked for this call; what does not fit is refused. That yes is bound to one action, one number, one text and one kind of call, expires within a minute, is spent on first use, and no longer counts once stop was pressed after it was asked. A system without such a window never confirms.
 
 ```quint
 type SafetyPosture = LocalSafe | Supervised | LiveAutonomous
@@ -109,10 +109,10 @@ pure def canEngageKillSwitch(s: PolicyState): bool =
 pure def engageKillSwitch(s: PolicyState): PolicyState =
   { ...s, killSwitch: true }
 
-pure def canClearKillSwitch(s: PolicyState): bool =
-  s.killSwitch
+pure def canClearKillSwitch(s: PolicyState, humanConfirmed: bool): bool =
+  humanConfirmed and s.killSwitch
 
-pure def clearKillSwitch(s: PolicyState): PolicyState =
+pure def clearKillSwitch(s: PolicyState, humanConfirmed: bool): PolicyState =
   { ...s, killSwitch: false }
 
 pure def canSetRequireDisclosure(s: PolicyState, required: bool): bool =
@@ -142,7 +142,7 @@ pure def stepClockNeverRegresses(before: PolicyState, after: PolicyState): bool 
 
 ### Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record
 
-`evaluateDial` evaluates `liveDialPermitted` and appends an `AuditRecord` with `seq == s.auditLog.length() + 1`, `actionKind == "dial"`, `destination`, `permitted`, and `timestamp == s.clock`. Live dialing is never permitted when `killSwitch == true` or under `LocalSafe`; `Supervised` and `LiveAutonomous` permit live dialing only when `destination` is allowlisted, `killSwitch == false` and `humanConfirmed == true`; an approved `LiveAutonomous` call then runs on its own, but no posture lets an agent start one without a person. The audit log is strictly sequenced (`seq == index + 1`) and append-only.
+`evaluateDial` evaluates `liveDialPermitted` and appends an `AuditRecord` with `seq == s.auditLog.length() + 1`, `actionKind == "dial"`, `destination`, `permitted`, and `timestamp == s.clock`. Live dialing is never permitted when `killSwitch == true` or under `LocalSafe`; `Supervised` and `LiveAutonomous` permit live dialing only when `destination` is allowlisted, `killSwitch == false` and `humanConfirmed == true`; an approved `LiveAutonomous` call then runs on its own, but no posture lets an agent start one without a person. The number, text and kind of call that were approved are the ones that are dialed and recorded: Bluebox keeps them in memory, and a stored call that no longer matches is refused. The audit log is strictly sequenced (`seq == index + 1`) and append-only.
 
 ```quint
 pure def canEvaluateDial(s: PolicyState, destination: str, humanConfirmed: bool): bool =
