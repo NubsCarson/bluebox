@@ -152,7 +152,7 @@ Bluebox serves a full OAuth 2.1 PKCE (`S256`) Streamable HTTP MCP server on `htt
 
 Only SHA-256 hashes of issued tokens are persisted (`0o600` atomic `<dataDir>/oauth-state.json`).
 
-**Hosted links (not open yet):** A hosted service is being built that gives a person one web address for the Bluebox on their own computer, so that they need no tunnel. When it is open, the person runs `bluebox connect <code>` with a code from their account page. Do not tell the user that it is open, and never buy, sign up or approve an agent for them. Dialing, copying a voice and reading contacts never pass a link. It sells no phone lines and no caller IDs.
+**Hosted links (not open yet):** There is a hosted service, not open yet, that gives a person one web address for the Bluebox on their own computer, so that they need no tunnel. When it is open, the person runs `bluebox connect <code>` with a code from their account page. Do not tell the user that it is open, and never buy, sign up or approve an agent for them. Dialing, copying a voice and reading contacts never pass a link. It sells no phone lines and no caller IDs.
 
 ---
 

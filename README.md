@@ -331,7 +331,7 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ## Formal Verification
 
-Every rule about safety, consent, money and links is written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **426 proofs**, none left out and none taken on trust.
+Every rule about safety, consent, money and links is written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **435 proofs**, none left out and none taken on trust.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
@@ -342,8 +342,8 @@ Every rule about safety, consent, money and links is written in `spec/` and prov
 | [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
 | [`spec/core/plans.md`](spec/core/plans.md) | 9 | Each price is above what it costs. Nothing is sold while it is switched off |
 | [`spec/core/link.md`](spec/core/link.md) | 67 | Dialing, copying a voice and reading contacts never pass a link |
-| [`spec/cloud/money.md`](spec/cloud/money.md) | 94 | Nobody spends more than they paid. Each payment counts once |
-| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 34 | One switch stops all paid work |
+| [`spec/cloud/money.md`](spec/cloud/money.md) | 102 | Nobody spends more than they paid. Each payment counts once |
+| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 35 | One switch stops all paid work |
 | [`spec/cloud/access.md`](spec/cloud/access.md) | 32 | A sign-in code works once. A removed key never works again |
 | [`spec/console/index.md`](spec/console/index.md) | 4 | A copy on your own computer sells nothing and never asks the hosted service |
 
@@ -411,13 +411,21 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
 | `docs/HOSTING_AND_TIERS.md` | Hosting | What is free, what hosting sells, how it is built and how the site is published |
 | `.env.example` | Settings | Every setting with an empty value |
+| `scripts/deploy-cloud.mjs` | Publishing | Shows what publishing the hosted service would make and cost. Sends nothing without `--publish` and a typed yes |
 | `scripts/verify-console-dist.mjs` | Site check | `pnpm console:check` looks for missing files and for private data in the built pages |
 
 ## Hosting
 
 Nothing here is needed to run Bluebox yourself.
 
-A hosted service is being built in [`apps/cloud`](apps/cloud). **It is not open, and nothing is for sale.** When it opens it will sell two things: a *link*, one web address that lets online agents use the Bluebox on your own computer, and prepaid hosted speech. It makes no real phone calls and does not copy voices, and a link works only while your computer is awake.
+There is also a hosted service, in [`apps/cloud`](apps/cloud). **It is not open, and nothing is for sale.** When it opens it will sell two things: a *link*, one web address that lets online agents use the Bluebox on your own computer, and prepaid hosted speech. It makes no real phone calls and does not copy voices, and a link works only while your computer is awake.
+
+You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
+
+```sh
+pnpm build
+pnpm --filter @bluebox/cloud run try
+```
 
 Prices, limits and how it works are in [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md). `pnpm bluebox billing plans` prints the prices without going online.
 

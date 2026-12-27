@@ -2,7 +2,7 @@
 
 Bluebox is MIT-licensed, all of it, including the hosted service. Running it yourself is free and complete. It needs no account and never calls us.
 
-**Where hosting stands:** the hosted service is being built in `apps/cloud`. It is not open. Nothing is for sale, nothing is deployed and no payment has been taken.
+**Where hosting stands:** the hosted service is in `apps/cloud`. It works from sign-up to deleted account on one computer, with stand-ins for Stripe, email and the speech model. It has never run on Cloudflare, never talked to the real Stripe and never sent a real email. It is not open and nothing is for sale.
 
 ---
 
@@ -19,7 +19,7 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 | An address your online agents can reach | You set up your own tunnel | Yes, a link |
 | Has to be awake | Your computer | Your computer for a link. Not for hosted speech |
 
-`bluebox serve` is for one person on their own computer. It has no login for its console, so do not put it on a public address. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
+`bluebox serve` is for one person on their own computer. The console has no password. Instead the console, speech, the relay and the approval page answer only that computer, also when a tunnel is in front of it. Agents outside reach only `/mcp`, after you approved them. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
 Two ways to start, both in the [README](../README.md#run-it-yourself): the one-line install in [`scripts/install.sh`](../scripts/install.sh) for a Mac or Linux, and a container with [`compose.yaml`](../compose.yaml). The container publishes its port to `127.0.0.1` only. It has no iPhone calls, no voices that need an Apple chip, no voice copying, no microphone or loudspeaker and no Mac contacts.
 
@@ -33,7 +33,7 @@ Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md). An it
 
 | Item | Price | What you get |
 | --- | ---: | --- |
-| Link | $5 a month | One address that lets online agents use the Bluebox on your own computer. 100,000 requests and 10,000 connected minutes a month, then it pauses |
+| Link | $5 a month | One address that lets online agents use the Bluebox on your own computer. 100,000 requests and 10,000 minutes in use a month, then it pauses. A minute counts when an agent uses the link in it |
 | Pro | $20 a month | One link, plus $20 to spend each month |
 | Top-up | $10 or $25 | Money to spend. No plan needed |
 | Scale | $60 a month | Five links, plus $60 to spend. Not for sale yet |
@@ -100,7 +100,7 @@ A payment message from Stripe is only a doorbell. The service checks its signatu
 | `/account` | Money left, the stop button, links, agents, keys, charges, passkeys, deleting the account |
 | `/billing` | The plan, buying, Stripe's own page for cards and cancelling, and the daily limit. Stripe sends people back to `/billing?session=…` |
 | `/approve/<ask>` | Allowing or refusing one agent on one link |
-| `/desk` | The owner's switches, limits, accounts on hold and things that need a look |
+| `/desk` | The owner's switches, limits, accounts on hold and notes about things that need a person |
 | `/terms`, `/privacy` | Drafts. A lawyer has to read both, and the legal name and support address are missing |
 
 To see all of them without a service, a database or Stripe, run `pnpm --filter @bluebox/console exec vite --mode stand-in`. It uses a small stand-in with invented data. The sign-in code is `123456`.
@@ -109,16 +109,73 @@ To see all of them without a service, a database or Stripe, run `pnpm --filter @
 
 All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets are set with `wrangler secret put` by the owner and never written to a file. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
 
-### Run it on your own machine
+### Try all of it on your own computer
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
+pnpm --filter @bluebox/cloud run try
+```
+
+This starts the real service at `http://localhost:5340` and a second page at `http://127.0.0.1:5341` that plays the world outside: the letters with sign-in codes, a Stripe page without a card, refunds and disputes, a pretend computer with its own Bluebox, and an online agent. It uses the ports 5340 to 5347. Nothing leaves your computer, and everything is deleted when you stop it.
+
+`pnpm --filter @bluebox/cloud run walk` goes the whole way by itself in a browser: sign up, buy, connect a computer, let an agent in, speak, reach the limit, a refund, a dispute, delete the account. With `--pictures /full/path/to/a/folder` at the end it saves a picture of every screen, in two sizes, light and dark.
+
+To run only the Worker, with your own settings in `apps/cloud/.dev.vars`:
+
+```sh
 pnpm --filter @bluebox/cloud run migrate:local
 pnpm --filter @bluebox/cloud run dev:cloud
 ```
 
-This runs the Worker, the database and the link objects locally. Nothing is deployed and nothing can be charged: [`wrangler.jsonc`](../apps/cloud/wrangler.jsonc) is for local use only and has no speech model in it. Put a stand-in on `127.0.0.1` in `CLOUD_SPEECH_API` to try speech.
+[`wrangler.jsonc`](../apps/cloud/wrangler.jsonc) is for local use only and has no speech model in it.
+
+### Put it online
+
+```sh
+node scripts/deploy-cloud.mjs
+```
+
+[This script](../scripts/deploy-cloud.mjs) is a dry run. It builds, checks the pages for private data, lists what it would make, and lets wrangler pack the service without sending it. `--publish` does it, only from the Cloudflare sign-in of the person named in the script, and only after that person types "publish". It opens nothing and sets no secret. To run the service for yourself, change the names in `TARGET` at the top.
+
+| What it makes | Cost when nobody uses it |
+| --- | ---: |
+| Worker `bluebox-cloud` with the pages, and a timer every five minutes | $0 |
+| Database `bluebox-cloud` (D1) | $0 |
+| Object class `Box` (Durable Objects) | $0 |
+| Address `cloud.blueboxphone.com` with its DNS record and certificate | $0 |
+
+All of it fits in Cloudflare's free plan while only the owner uses it. The free plan has two limits that matter: it sends email only to addresses you verified yourself, and it stops a request after 10 milliseconds of computing. We have not measured if that is enough. **Before other people can sign in, the account needs the Workers Paid plan, $5 a month.** It includes 3,000 emails a month. Set a spending limit there too.
+
+**Before the first publish**, in the Cloudflare dashboard: Email Service, Email Sending, Onboard Domain, `blueboxphone.com`. This adds DNS records under `cf-bounce` and, if there is none yet, a DMARC record that tells others to refuse mail that only pretends to come from you. Add your own address as a verified destination.
+
+**After the first publish**, sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then.
+
+**To sell.** Try it with Stripe's test keys first. Before you change to the live keys, delete the test database with `npx wrangler d1 delete bluebox-cloud` and publish again, which makes an empty one. Stripe's test customers do not exist with live keys.
+
+1. In Stripe, make one product with one price for each thing you sell: Link $5 a month, Pro $20 a month, top-ups $10 and $25 once. The price must be the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy it.
+2. In Stripe, add a webhook to `https://cloud.blueboxphone.com/stripe/webhook` with these messages: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `refund.updated`, `refund.failed`, and all of `charge.dispute`.
+3. Put the two secrets in yourself. Each command asks for the value and shows nothing:
+
+   ```sh
+   cd apps/cloud
+   npx wrangler secret put STRIPE_SECRET_KEY
+   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+   ```
+
+4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. A later publish keeps them.
+5. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
+6. Buy a Link with your own card and give the money back in Stripe. That is the first real proof.
+
+**When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work and all links at once. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
+
+### What is not done
+
+- No real Stripe, Cloudflare or email yet. Everything above was tried with stand-ins.
+- No protection against robots at sign-up beyond limits for each address and email. Add one before you open sign-ups widely.
+- The passkey check is our own code. Somebody else should review it.
+- Nobody can move from Link to Pro directly. They cancel and wait until the paid month ends.
+- The terms and the privacy page are drafts.
 
 ---
 
