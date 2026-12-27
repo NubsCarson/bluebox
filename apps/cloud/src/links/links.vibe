@@ -22,6 +22,7 @@ type BoxCalls = Pick<
   | "findAsk"
   | "answerAsk"
   | "removeAgent"
+  | "forgetKey"
   | "replaceComputer"
   | "hangUp"
   | "remove"
@@ -235,7 +236,7 @@ export effect function newCodeFor(env: Env, linkId: string, now: number): string
 export effect function forgetKey(env: Env, accountId: string, keyId: string): void!! {
   const rows = try many<LinkRow>(env.DB, `${LINK_ROWS} AND projects.account_id = ?`, accountId)
   for (const { id } of rows) {
-    try orDie(tryPromise(() => boxOf(env, id).removeAgent(keyId)))
+    try orDie(tryPromise(() => boxOf(env, id).forgetKey(keyId)))
   }
 }
 

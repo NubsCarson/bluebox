@@ -208,14 +208,14 @@ effect function passToComputer(asked: Asked): Response!Refused {
     return signInFirst(env, link)
   }
   const body = utf8Decode(try readBytes(request, CLOUD_LIMITS.linkMessageBytes))
-  const agent = try whoAsks(asked, link)
-  if (agent === null) {
-    return signInFirst(env, link)
-  }
-  try mayUseLink(env, link, asked.now)
   const permission = permissionOfMessage(body)
   if (permission === undefined) {
     throw new Refused({ code: "BAD_REQUEST" })
+  }
+  try mayUseLink(env, link, asked.now)
+  const agent = try whoAsks(asked, link)
+  if (agent === null) {
+    return signInFirst(env, link)
   }
   const answer =
     tryPromise(() => boxOf(env, link.id).pass(agent, permission, body)) catch effect () => {

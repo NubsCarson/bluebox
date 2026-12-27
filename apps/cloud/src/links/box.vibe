@@ -337,6 +337,11 @@ export class Box extends DurableObject<Env> {
     return true
   }
 
+  async forgetKey(keyId: string): Promise<void> {
+    this.#book.neverApproveAgain(keyId)
+    await this.removeAgent(keyId)
+  }
+
   async replaceComputer(start: MonthUse): Promise<void> {
     this.#sayGoodbye("replaced")
     this.#answerAll({ refused: "OFFLINE" })

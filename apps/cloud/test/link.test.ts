@@ -442,6 +442,13 @@ describe("A link to a Bluebox at home", () => {
     await owner.ask("DELETE /api/cloud/keys/:id", undefined, { id: secondId });
     expect((await send(linked.address, second)).status).toBe(401);
     expect((await viewLink(linked))?.agents).toEqual([]);
+
+    const third = await owner.ask("POST /api/cloud/projects/:id/keys", { name: "Never used here" }, { id: linked.project });
+    const unused = third.body.account.projects[0]?.keys.at(-1);
+    await owner.ask("DELETE /api/cloud/keys/:id", undefined, { id: unused?.id ?? "" });
+    const onItsWay = { id: unused?.id ?? "", name: "Never used here", permissions: ["VoiceRead"], byKey: true } as const;
+    expect(await boxOf(cloud.env, linked.linkId).pass(onItsWay, "VoiceRead", call("voice_list"))).toEqual({ refused: "NOT_ALLOWED" });
+    expect((await viewLink(linked))?.agents).toEqual([]);
     computer.leave();
   }, 60_000);
 

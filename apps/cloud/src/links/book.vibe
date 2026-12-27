@@ -107,6 +107,11 @@ export class LinkBook {
     return approved
   }
 
+  neverApproveAgain(agentId: string): void {
+    const kept = this.#kept()
+    this.#keep({ ...kept, agents: { ...kept.agents, [agentId]: kept.agents[agentId] ?? NOBODY } })
+  }
+
   pass(agent: LinkAgent, permission: Links.Permission, now: number): RefusalCode | undefined {
     if (agent.byKey && !Object.hasOwn(this.#kept().agents, agent.id)) {
       this.approve(agent.id, agent.name, "", now)
