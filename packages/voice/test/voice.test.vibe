@@ -5,6 +5,7 @@ import {
   CARTESIA_DEFAULT_VERSION,
   MAX_WS_STT_BUFFER_BYTES,
   computePcm16Rms,
+  concatPcm16,
   createVoiceClient,
   createVoiceDaemonSupervisor,
   createVoiceHttpHandler,
@@ -338,6 +339,7 @@ describe('Audio codecs and DTMF generator (spec/voice/index.md, "Story: Run synt
     assert.strictEqual(decoded?.samples.length, dtmf.length)
     assert.strictEqual(decoded?.samples[200], dtmf[200])
     assert.strictEqual(decodeWavToPcm16(new Uint8Array([1, 2, 3])), undefined)
+    assert.strictEqual(decodeWavToPcm16(new Uint8Array(64)), undefined)
 
     const resampled = resamplePcm16(dtmf, 16000, 24000)
     assert.strictEqual(Math.abs(resampled.length - Math.round((dtmf.length * 24000) / 16000)) <= 1, true)
@@ -349,6 +351,10 @@ describe('Audio codecs and DTMF generator (spec/voice/index.md, "Story: Run synt
       assert.strictEqual(Math.abs((mulawRoundtrip[i] ?? 0) - (sampleVec[i] ?? 0)) < 1200, true)
       assert.strictEqual(Math.abs((alawRoundtrip[i] ?? 0) - (sampleVec[i] ?? 0)) < 1200, true)
     }
+    assert.strictEqual(Math.abs(mulawRoundtrip[0] ?? 99) < 64, true)
+    assert.deepStrictEqual(Array.from(mulawRoundtrip.slice(1), Math.sign), [1, -1, 1, -1, 1, -1])
+    assert.strictEqual(Math.abs((mulawRoundtrip[3] ?? 0) - 16384) < 800, true)
+    assert.deepStrictEqual(concatPcm16([sampleVec.subarray(0, 3), new Int16Array(0), sampleVec.subarray(3)]), sampleVec)
   })
 })
 

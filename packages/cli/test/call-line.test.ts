@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE } from "@bluebox/core";
 import { createChatRelayHub, type BlueboxStoreHandle } from "@bluebox/phone";
+import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
@@ -20,13 +21,13 @@ import {
   createTelephonyStreamHandler,
   decodeRtpPacket,
   dialSipCall,
-  encodePcm16ToUlaw,
   encodeRtpPacket,
   parseSipMessage,
   runCli,
   withBlueboxStore,
   type SipParsedMessage,
 } from "../src/index.ts";
+import { createPhoneConversation } from "../src/phone-line.ts";
 import { pause, withModel, withServe, withTmpDir } from "./harness.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -60,7 +61,7 @@ async function bluebox(args: readonly string[]): Promise<{ readonly code: number
 
 function speech(ms: number): Uint8Array {
   const loud = Int16Array.from({ length: ms * 8 }, (_, i) => Math.round(Math.sin(i / 3) * 12_000));
-  return encodePcm16ToUlaw(Int16Array.from([...loud, ...new Int16Array(8 * 700)]));
+  return encodeMulaw(Int16Array.from([...loud, ...new Int16Array(8 * 700)]));
 }
 
 async function withPhoneCompany<T>(
@@ -307,6 +308,40 @@ describe('a real phone line follows the SIP rules and never goes silent without 
       }),
     );
   }, 30_000);
+});
+
+describe('what the voice made becomes phone sound (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+  test('speech is sent at the speed of a phone line, and a file with an impossible speed is not blown up into minutes of noise (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
+    await withStore(async (store) => {
+      const voice = createCliVoiceClient({ dataDir: store.dataDir, testMode: true });
+      const bytesSentAt = (sampleRate: number) =>
+        new Promise<number>((resolve, reject) => {
+          createPhoneConversation({
+            store,
+            voiceClient: {
+              ...voice,
+              synthesize: (request) =>
+                voice.synthesize(request).pipe(
+                  Effect.map((tts) => {
+                    new DataView(tts.audio.buffer).setUint32(24, sampleRate, true);
+                    return tts;
+                  }),
+                ),
+            },
+            relayHub: undefined,
+            call: { callId: `rate-${String(sampleRate)}`, voiceId: "af_heart", objective: "" },
+            isOpen: () => true,
+            onTrouble: (trouble) => reject(new Error(trouble)),
+            giveUp: () => undefined,
+            sendAudio: (ulaw) => resolve(ulaw.length),
+          }).open();
+        });
+      const normal = await bytesSentAt(24_000);
+      expect(normal).toBeGreaterThan(8000);
+      expect(await bytesSentAt(48_000)).toBe(Math.round(normal / 2));
+      expect(await bytesSentAt(1)).toBe(0);
+    });
+  });
 });
 
 describe('a connected agent answers real calls (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {

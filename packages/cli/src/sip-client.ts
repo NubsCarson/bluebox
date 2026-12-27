@@ -3,29 +3,13 @@ import dgram from "node:dgram";
 import dns from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
-import { AI_DISCLOSURE_LINE, DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
+import { DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
-import {
-  discoverLiveBrain,
-  generateBrainReply,
-  type ChatTurnMessage,
-  type DiscoveredBrain,
-} from "./commands/brain.ts";
-import { ensureLiveCallRecord, evaluateLiveDialPolicy, recordCallTrouble } from "./context.ts";
-import { askConnectedAgent, type CallerRelay } from "./relay.ts";
-import {
-  FAILED_TURNS_BEFORE_HANGUP,
-  concatInt16,
-  createTurnQueue,
-  decodeUlawToPcm16,
-  decodeWavToPcm16,
-  encodePcm16ToUlaw,
-  encodeWavPcm16,
-  pcm16Rms,
-  resamplePcm16,
-} from "./telephony-streams.ts";
+import { ensureLiveCallRecord, evaluateLiveDialPolicy } from "./context.ts";
+import { createPhoneConversation, type PhoneConversation } from "./phone-line.ts";
+import type { CallerRelay } from "./relay.ts";
 
 export interface SipParsedMessage {
   readonly isResponse: boolean;
@@ -76,8 +60,6 @@ export interface SipCallOptions {
 
 const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
 const DEFAULT_SIP_MAX_DURATION_MS = 30 * 60_000;
-const MAX_RTP_SPEECH_SAMPLES_8K = 8000 * 15;
-const MAX_SIP_HISTORY_TURNS = 24;
 const SILENT_FRAME = new Uint8Array(160).fill(0xff);
 
 function assertNoCrlf(value: string, field: string): string {
@@ -378,42 +360,6 @@ function safeCloseUdp(socket: dgram.Socket): void {
   }
 }
 
-async function resolveCarrierReply(params: {
-  readonly store: BlueboxStoreHandle;
-  readonly relayHub: CallerRelay | undefined;
-  readonly callId: string;
-  readonly heard: string;
-  readonly objective: string;
-  readonly history: ChatTurnMessage[];
-  readonly brain: DiscoveredBrain;
-}): Promise<{ readonly spoken: string; readonly endCall: boolean }> {
-  const { store, relayHub, callId, heard, objective, history, brain } = params;
-  const agentReply = await askConnectedAgent({ relayHub, brain, callId, heard, objective });
-  if (agentReply !== undefined) {
-    return { spoken: agentReply, endCall: false };
-  }
-  history.push({ role: "user", content: heard });
-  if (history.length > MAX_SIP_HISTORY_TURNS) {
-    history.splice(0, history.length - MAX_SIP_HISTORY_TURNS);
-  }
-  const policy = await Effect.runPromise(store.policyMachine.get());
-  const sys = [
-    `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
-    policy.requireDisclosure ? `The call already opened with: "${AI_DISCLOSURE_LINE}" Do not say it again.` : "",
-    "Respond naturally in 1-2 short sentences (under 180 characters), zero markdown. Append [END_CALL] when saying goodbye.",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const gen = await generateBrainReply(brain, sys, history.slice(-14));
-  if (gen.spoken) {
-    history.push({ role: "assistant", content: gen.spoken });
-    if (history.length > MAX_SIP_HISTORY_TURNS) {
-      history.splice(0, history.length - MAX_SIP_HISTORY_TURNS);
-    }
-  }
-  return { spoken: gen.spoken, endCall: gen.endCall };
-}
-
 interface SipDialogContext {
   readonly sipHost: string;
   readonly sipUser: string;
@@ -633,31 +579,21 @@ function attachSipRtpPipeline(params: {
   readonly options: SipCallOptions;
   readonly dialog: SipDialogContext;
   readonly rtpSock: dgram.Socket;
-  readonly sipCallId: string;
   readonly voiceId: string;
   readonly objective: string;
   readonly getRemoteMedia: () => { readonly host: string; readonly port: number } | undefined;
-  readonly onTurnIncrement: () => void;
   readonly sendTerminate: () => void;
-  readonly resolveDone: () => void;
-  readonly log: (msg: string) => void;
-}): { readonly open: () => void } {
+}): PhoneConversation {
+  const { options, dialog, rtpSock, getRemoteMedia, sendTerminate } = params;
   const ssrc = crypto.randomBytes(4).readUInt32BE(0);
   let rtpSeq = crypto.randomInt(0, 65535);
   let rtpTs = crypto.randomInt(0, 0x7fffffff);
-  let cachedBrain: DiscoveredBrain | undefined;
-  const history: ChatTurnMessage[] = [];
   let speaking = false;
-  let opened = false;
-  let voiced = false;
-  let silentMs = 0;
-  let speechSamples = 0;
-  let chunks: Int16Array[] = [];
 
   const sendFrame = async (frame: Uint8Array, marker: boolean) => {
-    const remoteMedia = params.getRemoteMedia();
+    const remoteMedia = getRemoteMedia();
     if (remoteMedia) {
-      params.rtpSock.send(encodeRtpPacket(frame, rtpSeq, rtpTs, ssrc, 0, marker), remoteMedia.port, remoteMedia.host, () => undefined);
+      rtpSock.send(encodeRtpPacket(frame, rtpSeq, rtpTs, ssrc, 0, marker), remoteMedia.port, remoteMedia.host, () => undefined);
       rtpSeq = (rtpSeq + 1) & 0xffff;
       rtpTs = (rtpTs + frame.length) >>> 0;
     }
@@ -665,7 +601,7 @@ function attachSipRtpPipeline(params: {
   };
 
   const keepLineOpen = async () => {
-    while (!params.dialog.ended) {
+    while (!dialog.ended) {
       if (speaking) {
         await Effect.runPromise(Effect.sleep(Duration.millis(20)));
       } else {
@@ -674,132 +610,51 @@ function attachSipRtpPipeline(params: {
     }
   };
 
-  const say = async (text: string) => {
-    const tts = await Effect.runPromise(
-      params.options.voiceClient.synthesize({
-        text,
-        voiceId: params.voiceId,
-        modelId: "paradee-8m",
-        sampleRate: 24000,
-        container: "wav",
-        encoding: "pcm_s16le",
-      }),
-    );
-    if (params.dialog.ended) return;
-    params.onTurnIncrement();
-    params.log(`[AI] ${text}`);
-    await Effect.runPromise(
-      params.options.store.recordCallTurn({ callId: params.sipCallId, speaker: "TurnAgent", text }),
-    ).catch(() => undefined);
-    const decoded = decodeWavToPcm16(tts.audio);
-    const ulaw = encodePcm16ToUlaw(resamplePcm16(decoded.pcm, decoded.sampleRate, 8000));
-    speaking = true;
-    try {
-      for (let off = 0; off < ulaw.length && !params.dialog.ended; off += 160) {
-        await sendFrame(ulaw.subarray(off, Math.min(off + 160, ulaw.length)), off === 0);
+  const hangUp = () => {
+    sendTerminate();
+    dialog.onDone();
+  };
+
+  const conversation = createPhoneConversation({
+    store: options.store,
+    voiceClient: options.voiceClient,
+    relayHub: options.relayHub,
+    call: { callId: dialog.sipCallId, voiceId: params.voiceId, objective: params.objective },
+    brain: {
+      ...(options.llmUrl ? { explicitUrl: options.llmUrl } : {}),
+      ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
+    },
+    isOpen: () => !dialog.ended,
+    onTurn: (speaker, text) => dialog.log(`[${speaker === "TurnAgent" ? "AI" : "CALLER"}] ${text}`),
+    onTrouble: (trouble) => dialog.log(`[bluebox] ${trouble}`),
+    onGoodbye: hangUp,
+    giveUp: (trouble) => {
+      dialog.failureMessage ??= trouble;
+      hangUp();
+    },
+    sendAudio: async (ulaw) => {
+      speaking = true;
+      try {
+        for (let off = 0; off < ulaw.length && !dialog.ended; off += 160) {
+          await sendFrame(ulaw.subarray(off, off + 160), off === 0);
+        }
+      } finally {
+        speaking = false;
       }
-    } finally {
-      speaking = false;
-    }
-  };
-
-  const openCall = async () => {
-    const { requireDisclosure } = await Effect.runPromise(params.options.store.policyMachine.get());
-    if (requireDisclosure) await say(AI_DISCLOSURE_LINE);
-    opened = true;
-  };
-
-  const takeTurn = async (pcm8k: Int16Array) => {
-    if (params.dialog.ended || pcm8k.length < 1600) return;
-    const wav = encodeWavPcm16(resamplePcm16(pcm8k, 8000, 16000), 16000);
-    const stt = await Effect.runPromise(
-      params.options.voiceClient.transcribe({ audio: wav, sampleRate: 16000, language: "en" }),
-    );
-    const heard = stt.text.trim();
-    if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
-    params.onTurnIncrement();
-    params.log(`[CALLER] ${heard}`);
-    await Effect.runPromise(
-      params.options.store.recordCallTurn({ callId: params.sipCallId, speaker: "TurnCaller", text: heard }),
-    ).catch(() => undefined);
-
-    if (cachedBrain === undefined) {
-      cachedBrain = (
-        await discoverLiveBrain({
-          ...(params.options.llmUrl ? { explicitUrl: params.options.llmUrl } : {}),
-          ...(params.options.llmModel ? { explicitModel: params.options.llmModel } : {}),
-        })
-      ).selected;
-    }
-    const { spoken, endCall } = await resolveCarrierReply({
-      store: params.options.store,
-      relayHub: params.options.relayHub,
-      callId: params.sipCallId,
-      heard,
-      objective: params.objective,
-      history,
-      brain: cachedBrain,
-    });
-    if (!spoken || params.dialog.ended) return;
-    await say(spoken);
-    if (endCall) {
-      params.sendTerminate();
-      params.resolveDone();
-    }
-  };
-
-  const turns = createTurnQueue(takeTurn, async (error, inARow) => {
-    const trouble = await recordCallTrouble(params.options.store, params.sipCallId, error);
-    params.log(`[bluebox] ${trouble}`);
-    if (!opened || inARow >= FAILED_TURNS_BEFORE_HANGUP) {
-      params.dialog.failureMessage ??= trouble;
-      params.sendTerminate();
-      params.resolveDone();
-    }
+    },
   });
 
-  const flushChunks = () => {
-    if (chunks.length === 0) return;
-    const captured = concatInt16(chunks);
-    chunks = [];
-    speechSamples = 0;
-    voiced = false;
-    silentMs = 0;
-    turns.hear(captured);
-  };
-
-  params.rtpSock.on("message", (buf, rinfo) => {
-    const remoteMedia = params.getRemoteMedia();
-    if (params.dialog.ended || !remoteMedia) return;
-    if (rinfo.address !== remoteMedia.host) return;
-    const pkt = decodeRtpPacket(buf);
-    if (!pkt || pkt.payloadType !== 0) return;
-    const pcm = decodeUlawToPcm16(pkt.payload);
-    if (pcm.length === 0) return;
-    const rms = pcm16Rms(pcm);
-    const ms = (pcm.length / 8000) * 1000;
-    if (rms >= 0.015) {
-      voiced = true;
-      silentMs = 0;
-      chunks.push(pcm);
-      speechSamples += pcm.length;
-      if (speechSamples >= MAX_RTP_SPEECH_SAMPLES_8K) {
-        flushChunks();
-      }
-    } else if (voiced) {
-      chunks.push(pcm);
-      speechSamples += pcm.length;
-      silentMs += ms;
-      if (silentMs >= 550 || speechSamples >= MAX_RTP_SPEECH_SAMPLES_8K) {
-        flushChunks();
-      }
-    }
+  rtpSock.on("message", (buf, rinfo) => {
+    if (dialog.ended || rinfo.address !== getRemoteMedia()?.host) return;
+    const packet = decodeRtpPacket(buf);
+    if (packet?.payloadType === 0) conversation.hear(packet.payload);
   });
 
   return {
+    ...conversation,
     open: () => {
       void keepLineOpen();
-      turns.start(openCall);
+      conversation.open();
     },
   };
 }
@@ -861,7 +716,6 @@ export async function dialSipCall(
   const answerTimeoutMs = Math.max(50, options.answerTimeoutMs ?? DEFAULT_SIP_ANSWER_TIMEOUT_MS);
   const maxDurationMs = Math.max(answerTimeoutMs, options.maxDurationMs ?? DEFAULT_SIP_MAX_DURATION_MS);
   let remoteMedia: { readonly host: string; readonly port: number } | undefined;
-  let turnCount = 0;
   const log = (msg: string) => options.onEvent?.(msg);
 
   try {
@@ -1014,16 +868,10 @@ export async function dialSipCall(
       options,
       dialog,
       rtpSock,
-      sipCallId,
       voiceId,
       objective,
       getRemoteMedia: () => remoteMedia,
-      onTurnIncrement: () => {
-        turnCount += 1;
-      },
       sendTerminate,
-      resolveDone,
-      log,
     });
 
     sipSock.on("message", (buf, rinfo) => {
@@ -1056,7 +904,7 @@ export async function dialSipCall(
       await ensureLiveCallRecord(options.store, {
         ...callRecord,
         status: dialog.failureMessage ? "CallFailed" : "CallCompleted",
-        turnCount,
+        turnCount: voice.turnCount(),
         outcome: dialog.failureMessage ?? "completed",
         ended: true,
       });
@@ -1065,7 +913,7 @@ export async function dialSipCall(
     if (dialog.failureMessage) {
       return { ok: false, message: dialog.failureMessage };
     }
-    return { ok: true, callId: sipCallId, turns: turnCount };
+    return { ok: true, callId: sipCallId, turns: voice.turnCount() };
   } finally {
     safeCloseUdp(sipSock);
     safeCloseUdp(rtpSock);

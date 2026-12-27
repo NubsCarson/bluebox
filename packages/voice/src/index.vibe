@@ -1,6 +1,7 @@
 export {
   type WavAudio,
   computePcm16Rms,
+  concatPcm16,
   decodeAlaw,
   decodeMulaw,
   decodeWavToPcm16,

@@ -12,8 +12,7 @@ import WebSocket from "ws";
 import {
   buildSdpOffer,
   buildSipRequest,
-  buildTexmlResponse,
-  buildTwimlResponse,
+  buildStreamXml,
   commands,
   computeSipDigestAuth,
   computeTwilioWebhookSignature,
@@ -21,25 +20,16 @@ import {
   createLiveConsoleApiHandler,
   createTelephonyStreamHandler,
   decodeRtpPacket,
-  decodeUlawToPcm16,
-  decodeWavToPcm16,
   dialSipCall,
-  dialTelnyxCall,
-  dialTwilioCall,
   discoverLiveBrain,
-  encodePcm16ToUlaw,
   encodeRtpPacket,
-  encodeWavPcm16,
   generateBrainReply,
   parseDigestChallenge,
   parseSdpRemoteMedia,
   loadConsoleKey,
   parseSipMessage,
-  pcm16SampleToUlaw,
-  resamplePcm16,
   runCli,
   tryServeStatic,
-  ulawByteToPcm16,
   validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
@@ -141,44 +131,8 @@ function connectWsOutcome(
 }
 
 describe('telephony μ-law, WAV, webhook auth, and WS stream security (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-  test('G.711 μ-law roundtrip preserves amplitude sign and rough magnitude (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-    const samples = new Int16Array([0, 512, -512, 4096, -4096, 16384, -16384]);
-    const encoded = encodePcm16ToUlaw(samples);
-    expect(encoded.length).toBe(samples.length);
-    const decoded = decodeUlawToPcm16(encoded);
-    expect(decoded.length).toBe(samples.length);
-    expect(Math.abs(decoded[0] ?? 0)).toBeLessThan(64);
-    expect((decoded[1] ?? 0) > 0).toBe(true);
-    expect((decoded[2] ?? 0) < 0).toBe(true);
-    expect(Math.abs((decoded[5] ?? 0) - 16384)).toBeLessThan(800);
-    expect(Math.abs((decoded[6] ?? 0) + 16384)).toBeLessThan(800);
-    expect(ulawByteToPcm16(pcm16SampleToUlaw(0))).toBe(decoded[0]);
-  });
-
-  test('WAV PCM16 encode/decode, bad-header guard, and resampling roundtrip cleanly (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-    const pcm = new Int16Array(800);
-    for (let i = 0; i < pcm.length; i += 1) {
-      pcm[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / 8000) * 12000);
-    }
-    const wav = encodeWavPcm16(pcm, 8000);
-    const parsed = decodeWavToPcm16(wav);
-    expect(parsed.sampleRate).toBe(8000);
-    expect(parsed.pcm.length).toBe(pcm.length);
-    expect(parsed.pcm[10]).toBe(pcm[10]);
-
-    const corrupted = new Uint8Array(wav);
-    new DataView(corrupted.buffer).setUint32(24, 1, true);
-    expect(decodeWavToPcm16(corrupted).pcm.length).toBe(0);
-    expect(decodeWavToPcm16(new Uint8Array(64)).pcm.length).toBe(0);
-
-    const upsampled = resamplePcm16(pcm, 8000, 16000);
-    expect(upsampled.length).toBe(1600);
-    const sameRate = resamplePcm16(pcm, 8000, 8000);
-    expect(sameRate).toBe(pcm);
-  });
-
-  test('buildTwimlResponse XML-escapes parameters and strips illegal XML 1.0 control chars (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
-    const xml = buildTwimlResponse({
+  test('buildStreamXml XML-escapes parameters and strips illegal XML 1.0 control chars (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+    const xml = buildStreamXml("twiml", {
       streamUrl: "wss://example.test/api/telephony/stream",
       callId: "call-1",
       voiceId: "af_heart",
@@ -189,6 +143,7 @@ describe('telephony μ-law, WAV, webhook auth, and WS stream security (spec/call
     expect(xml).toContain('value="Check &quot;A &amp; B&quot; &lt;now&gt;"');
     expect(xml).not.toContain("\u0000");
     expect(xml).not.toContain("\u0007");
+    expect(xml).not.toContain("bidirectionalMode");
   });
 
   test('telephony HTTP and WS enforce webhook auth, signed stream tokens, Origin checks, and maxPayload (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
@@ -434,34 +389,6 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(true);
-
-      await withBlueboxStore(tmpDir, async (store) => {
-        const badTwilio = await dialTwilioCall(
-          store,
-          {
-            accountSid: "AC123",
-            authToken: "secret",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            twimlUrl: "http://127.0.0.1:4290/api/telephony/twiml",
-          },
-          true,
-        );
-        expect(badTwilio.ok).toBe(false);
-
-        const badTelnyx = await dialTelnyxCall(
-          store,
-          {
-            apiKey: "KEY123",
-            applicationId: "APP123",
-            fromNumber: "+14155550199",
-            toNumber: "+14155550101",
-            texmlUrl: "https://169.254.169.254/api/telephony/texml",
-          },
-          true,
-        );
-        expect(badTelnyx.ok).toBe(false);
-      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -853,7 +780,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
   });
 
   test('Telnyx TeXML response, bluebox setup --json, talk --dry-run, and strict CLI flag errors succeed cleanly (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
-    const texml = buildTexmlResponse({
+    const texml = buildStreamXml("texml", {
       streamUrl: "wss://bluebox.example.test/api/telephony/stream",
       callId: "telnyx-1",
       voiceId: "af_heart",
