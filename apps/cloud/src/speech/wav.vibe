@@ -1,0 +1,78 @@
+// spec/core/plans.md, "Story: See what hosting costs"
+export interface Sound {
+  readonly rate: number
+  readonly channels: number
+  readonly samples: Uint8Array
+}
+
+const HEADER_BYTES = 44
+const SAMPLE_BYTES = 2
+const WHOLE_NUMBERS = 1
+const SAID_ELSEWHERE = 0xfffe
+
+function word(view: DataView, at: number): string {
+  return String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
+}
+
+export function readWav(file: Uint8Array): Sound | undefined {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength)
+  if (file.byteLength < HEADER_BYTES || word(view, 0) !== "RIFF" || word(view, 8) !== "WAVE") {
+    return undefined
+  }
+  let format: { readonly rate: number; readonly channels: number } | undefined
+  for (let at = 12; at + 8 <= file.byteLength; ) {
+    const start = at + 8
+    const said = view.getUint32(at + 4, true)
+    const size = Math.min(said, file.byteLength - start)
+    if (word(view, at) === "fmt " && size >= 16) {
+      const kind = view.getUint16(start, true)
+      const channels = view.getUint16(start + 2, true)
+      const rate = view.getUint32(start + 4, true)
+      const fits =
+        (kind === WHOLE_NUMBERS || kind === SAID_ELSEWHERE) &&
+        view.getUint16(start + 14, true) === SAMPLE_BYTES * 8 &&
+        (channels === 1 || channels === 2) &&
+        rate >= 8_000 &&
+        rate <= 48_000
+      if (!fits) {
+        return undefined
+      }
+      format = { rate, channels }
+    } else if (word(view, at) === "data") {
+      const rest = said === 0 ? file.byteLength - start : size
+      const samples = file.subarray(start, start + rest)
+      return format === undefined || samples.byteLength === 0 ? undefined : { ...format, samples }
+    }
+    at = start + size + (size % 2)
+  }
+  return undefined
+}
+
+export function secondsOf(sound: Sound): number {
+  return Math.ceil(sound.samples.byteLength / (SAMPLE_BYTES * sound.channels * sound.rate))
+}
+
+export function writeWav(sound: Sound): Uint8Array<ArrayBuffer> {
+  const file = new Uint8Array(HEADER_BYTES + sound.samples.byteLength)
+  const view = new DataView(file.buffer)
+  const write = (at: number, text: string) => {
+    for (let i = 0; i < text.length; i += 1) {
+      view.setUint8(at + i, text.charCodeAt(i))
+    }
+  }
+  const frame = SAMPLE_BYTES * sound.channels
+  write(0, "RIFF")
+  view.setUint32(4, file.byteLength - 8, true)
+  write(8, "WAVEfmt ")
+  view.setUint32(16, 16, true)
+  view.setUint16(20, WHOLE_NUMBERS, true)
+  view.setUint16(22, sound.channels, true)
+  view.setUint32(24, sound.rate, true)
+  view.setUint32(28, sound.rate * frame, true)
+  view.setUint16(32, frame, true)
+  view.setUint16(34, SAMPLE_BYTES * 8, true)
+  write(36, "data")
+  view.setUint32(40, sound.samples.byteLength, true)
+  file.set(sound.samples, HEADER_BYTES)
+  return file
+}
