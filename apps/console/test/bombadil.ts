@@ -1,4 +1,4 @@
-// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
@@ -15,6 +15,10 @@ const launcherCount = extract(
 const homeHref = extract(
   (state) => state.document.querySelector('a[aria-label="bluebox Home"]')?.getAttribute("href") ?? "",
 );
+
+const buyingButtons = extract((state) => state.document.querySelectorAll('a[href^="/billing"]').length);
+
+export const nothingIsSoldAwayFromTheHostedService = always(() => buyingButtons.current === 0);
 
 export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/");
 

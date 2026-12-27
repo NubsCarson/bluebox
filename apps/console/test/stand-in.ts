@@ -1,0 +1,319 @@
+import {
+  CLOUD_ITEMS,
+  CLOUD_METERS,
+  CLOUD_REFUSALS,
+  Links,
+  Plans,
+  type AccountView,
+  type AskView,
+  type CloudCalls,
+  type DeskView,
+  type LinkView,
+  type OfferView,
+  type ProjectView,
+  type RefusalCode,
+  type WalletView,
+} from "@bluebox/core";
+
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+type Answer<K extends keyof CloudCalls> = CloudCalls[K]["gives"] | { readonly refused: RefusalCode };
+type Handlers = {
+  readonly [K in keyof CloudCalls]: (asks: CloudCalls[K]["asks"], params: Readonly<Record<string, string>>) => Answer<K>;
+};
+
+export const RIGHT_CODE = "123456";
+export const OWNER = "owner@example.com";
+export const NEW_KEY = "shown-once-9f27";
+const NOW = 1_798_000_000;
+const DAY = 86_400;
+
+function refuse(refused: RefusalCode): { readonly refused: RefusalCode } {
+  return { refused };
+}
+
+export class StandIn {
+  readonly seen: string[] = [];
+  signedIn: AccountView | null = null;
+  signupsOpen = true;
+  wallet: WalletView = {
+    left: 0,
+    held: 0,
+    usedToday: 0,
+    dayLimit: 25_000_000,
+    dayLimitToday: 10_000_000,
+    stopped: false,
+    frozen: false,
+    disputed: false,
+    plan: { item: null, paidUntil: 0, ending: false, open: false },
+    lines: [],
+  };
+  desk: Writable<DeskView> = {
+    stopped: false,
+    signupsOpen: true,
+    linksOpen: true,
+    speakingOpen: true,
+    listeningOpen: false,
+    dayTotal: 1_230_000,
+    dayLimit: 50_000_000,
+    accounts: 1,
+    paidIn: 0,
+    takenOut: 0,
+    used: 0,
+    attention: [],
+  };
+  ask: AskView = {
+    id: "ask_1",
+    agentName: "Travel helper",
+    returnsTo: "https://agent.example/done",
+    linkId: "lnk_1",
+    linkName: "Desk Mac",
+    permissions: ["VoiceRead", "VoiceSpeak", "CallPrepare"],
+  };
+  #count = 0;
+  #email = "";
+  #paid = new Map<string, Plans.Item>();
+  #arrived = new Set<string>();
+
+  constructor(readonly origin: string) {}
+
+  #id(kind: string): string {
+    this.#count += 1;
+    return `${kind}_${String(this.#count)}`;
+  }
+
+  offer(): OfferView {
+    const { linksOpen, speakingOpen, listeningOpen } = this.desk;
+    return {
+      signupsOpen: this.signupsOpen,
+      items: CLOUD_ITEMS.map((item) => ({
+        item,
+        priceCents: Plans.priceCents(item),
+        creditMicros: Plans.creditMicros(item),
+        links: Plans.linksIncluded(item),
+        monthly: Plans.isMonthly(item),
+        offered: Plans.isOffered(item, true, linksOpen, speakingOpen || listeningOpen),
+      })),
+      prices: CLOUD_METERS.map((meter) => ({
+        meter,
+        unitPriceMicros: Plans.unitPriceMicros(meter),
+        open: meter === "SpokenLetters" ? speakingOpen : listeningOpen,
+      })),
+    };
+  }
+
+  #person(): AccountView {
+    if (this.signedIn === null) throw new Error("Nobody is signed in to the stand-in");
+    return this.signedIn;
+  }
+
+  #change(change: (project: ProjectView) => ProjectView): AccountView {
+    const person = this.#person();
+    this.signedIn = { ...person, projects: person.projects.map(change) };
+    return this.signedIn;
+  }
+
+  #changeLink(id: string, change: (link: LinkView) => LinkView): AccountView {
+    return this.#change((project) => ({ ...project, links: project.links.map((link) => (link.id === id ? change(link) : link)) }));
+  }
+
+  enter(email: string): AccountView {
+    this.signedIn = {
+      id: "acc_1",
+      email,
+      owner: email === OWNER,
+      passkeys: [],
+      projects: [{ id: "prj_1", name: "My first project", keys: [], links: [] }],
+    };
+    return this.signedIn;
+  }
+
+  connectComputer(): void {
+    this.#change((project) => ({
+      ...project,
+      links: project.links.map((link) => ({ ...link, claimed: true, status: "LinkOnline", requestsThisMonth: 1_204, minutesThisMonth: 37 })),
+    }));
+  }
+
+  pay(session: string): void {
+    const item = this.#paid.get(session);
+    if (item === undefined || this.#arrived.has(session)) return;
+    this.#arrived.add(session);
+    const credit = Plans.creditMicros(item);
+    this.wallet = {
+      ...this.wallet,
+      left: this.wallet.left + credit,
+      plan: Plans.isMonthly(item) ? { item, paidUntil: NOW + 30 * DAY, ending: false, open: true } : this.wallet.plan,
+      lines: [
+        ...(credit > 0
+          ? [{ at: NOW, kind: "payment" as const, meter: null, units: 0, amount: credit, projectId: null }]
+          : []),
+        ...this.wallet.lines,
+      ],
+    };
+  }
+
+  readonly #handlers: Handlers = {
+    "GET /api/cloud/offer": () => this.offer(),
+    "POST /api/cloud/codes": ({ email }) => {
+      this.#email = email;
+      return { codeId: "code_1" };
+    },
+    "POST /api/cloud/sessions": ({ code }) => (code === RIGHT_CODE ? this.enter(this.#email) : refuse("NOT_ALLOWED")),
+    "POST /api/cloud/passkeys/challenge": () => ({ challenge: "c3RhbmQtaW4tY2hhbGxlbmdl", rpId: new URL(this.origin).hostname }),
+    "POST /api/cloud/passkeys/sign-in": ({ id }) => {
+      const known = this.#passkeyOwner;
+      return known?.passkeys.some((passkey) => passkey.id === id) ? (this.signedIn = known) : refuse("NOT_ALLOWED");
+    },
+    "POST /api/cloud/links/claim": () => refuse("NOT_FOUND"),
+    "GET /api/cloud/account": () => this.#person(),
+    "DELETE /api/cloud/account": () => {
+      this.signedIn = null;
+      return null;
+    },
+    "DELETE /api/cloud/sessions": () => {
+      this.signedIn = null;
+      return null;
+    },
+    "POST /api/cloud/passkeys": ({ id, name }) => {
+      const person = this.#person();
+      this.signedIn = { ...person, passkeys: [...person.passkeys, { id, name, createdAt: NOW }] };
+      this.#passkeyOwner = this.signedIn;
+      return this.signedIn;
+    },
+    "DELETE /api/cloud/passkeys/:id": (_, { id }) => {
+      const person = this.#person();
+      this.signedIn = { ...person, passkeys: person.passkeys.filter((passkey) => passkey.id !== id) };
+      this.#passkeyOwner = this.signedIn;
+      return this.signedIn;
+    },
+    "POST /api/cloud/projects": ({ name }) => {
+      const person = this.#person();
+      this.signedIn = { ...person, projects: [...person.projects, { id: this.#id("prj"), name, keys: [], links: [] }] };
+      return this.signedIn;
+    },
+    "POST /api/cloud/projects/:id/keys": ({ name }, { id }) => ({
+      key: NEW_KEY,
+      account: this.#change((project) =>
+        project.id === id
+          ? { ...project, keys: [...project.keys, { id: this.#id("key"), name, lastFour: NEW_KEY.slice(-4), createdAt: NOW, usedAt: null }] }
+          : project,
+      ),
+    }),
+    "DELETE /api/cloud/keys/:id": (_, { id }) =>
+      this.#change((project) => ({ ...project, keys: project.keys.filter((apiKey) => apiKey.id !== id) })),
+    "POST /api/cloud/projects/:id/links": ({ name }, { id }) => {
+      if (!this.wallet.plan.open) return refuse("NO_PLAN");
+      const linkId = this.#id("lnk");
+      return {
+        code: "BLUE-2600",
+        account: this.#change((project) =>
+          project.id === id
+            ? {
+                ...project,
+                links: [
+                  ...project.links,
+                  {
+                    id: linkId,
+                    name,
+                    address: `${this.origin}/mcp/${linkId}`,
+                    status: "LinkOffline",
+                    claimed: false,
+                    allowed: (["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"] as const).filter((each) => Links.startsAllowed(each)),
+                    agents: [],
+                    requestsThisMonth: 0,
+                    minutesThisMonth: 0,
+                  },
+                ],
+              }
+            : project,
+        ),
+      };
+    },
+    "POST /api/cloud/links/:id/code": () => ({ code: "BLUE-1971" }),
+    "DELETE /api/cloud/links/:id": (_, { id }) =>
+      this.#change((project) => ({ ...project, links: project.links.filter((link) => link.id !== id) })),
+    "DELETE /api/cloud/links/:id/agents/:agent": (_, { id = "", agent }) =>
+      this.#changeLink(id, (link) => ({ ...link, agents: link.agents.filter((each) => each.id !== agent) })),
+    "GET /api/cloud/asks/:id": (_, { id }) => (id === this.ask.id ? this.ask : refuse("NOT_FOUND")),
+    "POST /api/cloud/asks/:id": ({ allow }) => {
+      if (allow) {
+        this.#change((project) => ({
+          ...project,
+          links: project.links.map((link) => ({
+            ...link,
+            agents: [...link.agents, { id: this.#id("agt"), name: this.ask.agentName, approvedAt: NOW, usedAt: null }],
+          })),
+        }));
+      }
+      return { returnTo: `${this.ask.returnsTo}?${allow ? "code=1" : "error=access_denied"}` };
+    },
+    "GET /api/cloud/wallet": () => this.wallet,
+    "POST /api/cloud/wallet/stopped": ({ stopped }) => (this.wallet = { ...this.wallet, stopped }),
+    "POST /api/cloud/wallet/day-limit": ({ micros }) =>
+      micros > 25_000_000 ? refuse("BAD_REQUEST") : (this.wallet = { ...this.wallet, dayLimit: micros, dayLimitToday: Math.min(micros, 10_000_000) }),
+    "POST /api/cloud/checkout": ({ item }) => {
+      if (!this.offer().items.some((entry) => entry.item === item && entry.offered)) return refuse("NOT_OPEN");
+      const session = this.#id("cs");
+      this.#paid.set(session, item);
+      return { url: `${this.origin}/stand-in/stripe?session=${session}` };
+    },
+    "POST /api/cloud/checkout/arrived": ({ session }) => {
+      if (!this.#paid.has(session)) return refuse("NOT_FOUND");
+      this.pay(session);
+      return this.wallet;
+    },
+    "POST /api/cloud/portal": () => ({ url: `${this.origin}/stand-in/stripe?portal=1` }),
+    "GET /api/cloud/desk": () => this.desk,
+    "POST /api/cloud/desk/switch": ({ name, on }) => {
+      this.desk = { ...this.desk, [name]: on };
+      return this.desk;
+    },
+    "POST /api/cloud/desk/day-limit": ({ micros }) => {
+      this.desk = { ...this.desk, dayLimit: micros };
+      return this.desk;
+    },
+    "POST /api/cloud/desk/freeze": ({ email, frozen }) => {
+      if (email !== this.signedIn?.email) return refuse("NOT_FOUND");
+      this.wallet = { ...this.wallet, frozen };
+      return this.desk;
+    },
+  };
+  #passkeyOwner: AccountView | null = null;
+
+  #allowed(name: string, headers: Headers): RefusalCode | undefined {
+    const open = ["offer", "codes", "sessions", "passkeys/challenge", "passkeys/sign-in", "links/claim"];
+    if (open.some((path) => name === `GET /api/cloud/${path}` || name === `POST /api/cloud/${path}`)) return undefined;
+    if (this.signedIn === null) return "SIGN_IN";
+    if (!name.startsWith("GET ") && headers.get("x-bluebox") !== "1") return "NOT_ALLOWED";
+    return name.includes("/desk") && !this.signedIn.owner ? "NOT_FOUND" : undefined;
+  }
+
+  async answer(request: Request): Promise<Response | undefined> {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith("/api/cloud/")) return undefined;
+    this.seen.push(`${request.method} ${pathname}`);
+    for (const [name, handler] of Object.entries(this.#handlers)) {
+      const [method, pattern = ""] = name.split(" ");
+      const wanted = pattern.split("/");
+      const given = pathname.split("/");
+      if (method !== request.method || wanted.length !== given.length) continue;
+      if (!wanted.every((part, index) => part.startsWith(":") || part === given[index])) continue;
+      const params = Object.fromEntries(
+        wanted.flatMap((part, index) => (part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given[index] ?? "")]] : [])),
+      ) as Readonly<Record<string, string>>;
+      const refused = this.#allowed(name, request.headers);
+      const text = await request.text();
+      const reply =
+        refused === undefined
+          ? (handler as (asks: unknown, params: unknown) => unknown)(text === "" ? null : JSON.parse(text), params)
+          : { refused };
+      if (typeof reply === "object" && reply !== null && "refused" in reply) {
+        const code = reply.refused as RefusalCode;
+        const { status, message } = CLOUD_REFUSALS[code];
+        return Response.json({ error: code, message }, { status });
+      }
+      return Response.json(reply);
+    }
+    return Response.json({ error: "NOT_FOUND", message: CLOUD_REFUSALS.NOT_FOUND.message }, { status: 404 });
+  }
+}

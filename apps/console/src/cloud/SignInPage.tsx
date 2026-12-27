@@ -1,0 +1,117 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { CLOUD_LIMITS, type AccountView } from "@bluebox/core";
+import { Input } from "@repo/ui";
+import { useState } from "react";
+import { SystemWindow } from "../components/shared.tsx";
+import type { PageProps } from "../pages.ts";
+import { callCloud, type Reply } from "./client.ts";
+import { fieldText } from "./forms.ts";
+import { leaveTo, nextPage } from "./leave.ts";
+import { HostedOnly, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
+import { passkeysWork, signInWithPasskey } from "./passkeys.ts";
+import { useWork } from "./state.ts";
+
+const WRONG_CODE = "That code did not work. Look at it again, or ask for a new one.";
+
+interface Sent {
+  readonly email: string;
+  readonly codeId: string;
+}
+
+export default function SignInPage({ address }: PageProps) {
+  const [sent, setSent] = useState<Sent | null>(null);
+  const work = useWork();
+  const next = nextPage(address.searchParams.get("next"));
+
+  const enter = (reply: Reply<AccountView>) => (reply.ok ? leaveTo(next) : reply.refusal.message);
+
+  return (
+    <Page>
+      <HostedOnly>
+        {(offer) => (
+          <SystemWindow title="Sign in" ariaLabel="Sign in" paneClassName="flex flex-col gap-5 p-5 sm:p-7">
+            <PageTitle>{offer.signupsOpen ? "Sign in or open an account" : "Sign in"}</PageTitle>
+            {offer.signupsOpen ? (
+              <p>We send you a code by email. If you are new, the code opens your account. No password.</p>
+            ) : (
+              <p>New accounts are closed for now. If you already have one, we send you a code by email.</p>
+            )}
+
+            {sent === null ? (
+              <form
+                aria-label="Get a code"
+                data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
+                data-quint="askCode"
+                action={(fields) => {
+                  const email = fieldText(fields, "email");
+                  work.run("POST /api/cloud/codes", { asks: { email } }, ({ codeId }) => setSent({ email, codeId }));
+                }}
+                className="flex flex-col gap-2"
+              >
+                <label htmlFor="email">Your email</label>
+                <Input id="email" name="email" type="email" required maxLength={254} autoComplete="email" inputMode="email" />
+                <div>
+                  <PressButton submit strong busy={work.busy}>
+                    Send code
+                  </PressButton>
+                </div>
+              </form>
+            ) : (
+              <form
+                aria-label="Enter the code"
+                data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
+                data-quint="tryCode"
+                action={(fields) => {
+                  const code = fieldText(fields, "code").replace(/\s/g, "");
+                  work.attempt(async () => {
+                    const reply = await callCloud("POST /api/cloud/sessions", { asks: { codeId: sent.codeId, code } });
+                    return !reply.ok && reply.refusal.error === "NOT_ALLOWED" ? WRONG_CODE : enter(reply);
+                  });
+                }}
+                className="flex flex-col gap-2"
+              >
+                <p role="status">
+                  If {sent.email} can sign in, a six-digit code is on its way. It works once, for{" "}
+                  {String(CLOUD_LIMITS.signInCodeSeconds / 60)} minutes.
+                </p>
+                <label htmlFor="code">Six-digit code</label>
+                <Input
+                  id="code"
+                  name="code"
+                  required
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="\s*(?:\d\s*){6}"
+                  title="Six digits"
+                  className="max-w-48"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <PressButton submit strong busy={work.busy}>
+                    Sign in
+                  </PressButton>
+                  <PressButton onPress={() => setSent(null)}>Use another email</PressButton>
+                </div>
+              </form>
+            )}
+
+            <Problem message={work.problem} />
+
+            {passkeysWork() ? (
+              <div className="flex flex-col items-start gap-2 border-t-2 border-border pt-4">
+                <p>Already added a passkey?</p>
+                <PressButton busy={work.busy} onPress={() => work.attempt(async () => enter(await signInWithPasskey()))}>
+                  Sign in with a passkey
+                </PressButton>
+              </div>
+            ) : null}
+
+            <p className="text-muted-foreground">
+              Read the <a href="/terms">terms</a> and <a href="/privacy">what we keep about you</a>. Both are drafts.
+            </p>
+          </SystemWindow>
+        )}
+      </HostedOnly>
+    </Page>
+  );
+}
