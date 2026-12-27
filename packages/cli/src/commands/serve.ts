@@ -299,7 +299,7 @@ export const serveCommand = defineCommand({
       { createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
-      { createLiveConsoleApiHandler },
+      { createLiveConsoleApiHandler, isFromThisComputer, refuseStranger },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
@@ -425,9 +425,17 @@ export const serveCommand = defineCommand({
               port,
               ...(publicIssuer ? { issuer: publicIssuer } : {}),
               skillFilePath,
-              rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
-              upgradeHandler: (req, socket, head) =>
-                telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
+              rawHandler: (req, res) => refuseStranger(req, res) || voiceHttpHandler.handleHttp(req, res),
+              upgradeHandler: (req, socket, head) => {
+                if (telephonyStreams.handleUpgrade(req, socket, head)) {
+                  return true;
+                }
+                if (!isFromThisComputer(req)) {
+                  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+                  return true;
+                }
+                return voiceHttpHandler.handleUpgrade(req, socket, head);
+              },
               extraHandler: async (request: RawHttpRequest) => {
                 const telephonyResp = telephonyStreams.handleHttp(request);
                 if (telephonyResp !== undefined) {

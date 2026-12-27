@@ -3,6 +3,8 @@ import {
   Pairing,
   Policy,
   base64UrlEncode,
+  isLocalRequest,
+  isSameOriginRequest,
   safeJsonStringify,
   sha256Bytes,
   sha256Hex,
@@ -335,12 +337,18 @@ function isSafeRedirectUri(uri: string): boolean {
   }
 }
 
-function isOriginAllowed(rawOrigin: string | undefined, issuer: string): boolean {
-  if (rawOrigin === undefined || rawOrigin.trim() === "") {
+function returnSource(redirectUri: string): string {
+  const target = new URL(redirectUri)
+  return /^https?:$/.test(target.protocol) ? target.origin : target.protocol
+}
+
+function isOriginAllowed(headers: RawHttpRequest["headers"], issuer: string): boolean {
+  const { origin } = headers
+  if (origin === undefined || origin.trim() === "" || (isLocalRequest(headers) && isSameOriginRequest(headers))) {
     return true
   }
   try {
-    return new URL(rawOrigin).origin === new URL(issuer).origin
+    return new URL(origin).origin === new URL(issuer).origin
   } catch {
     return false
   }
@@ -762,8 +770,8 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, request: RawHttp
       "cache-control": "no-store",
       "x-frame-options": "DENY",
       "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+      "referrer-policy": "same-origin",
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${returnSource(redirectUri)}; frame-ancestors 'none'`,
     },
     body: htmlBody,
   }
@@ -778,7 +786,7 @@ effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string,
       error_description: "Authorization consent must be submitted as application/x-www-form-urlencoded",
     })
   }
-  if (!isOriginAllowed(request.headers.origin, issuer)) {
+  if (!isOriginAllowed(request.headers, issuer)) {
     return jsonResponse(403, {
       error: "access_denied",
       error_description: "Cross-origin authorization consent submission rejected",

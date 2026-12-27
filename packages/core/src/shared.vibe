@@ -491,6 +491,32 @@ export function toErrorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"])
+const PROXY_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "cf-connecting-ip"]
+
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+export function isLocalRequest(headers: Readonly<Record<string, unknown>>): boolean {
+  return isLoopbackUrl(`http://${String(headers.host)}`) && PROXY_HEADERS.every((name) => headers[name] === undefined)
+}
+
+export function isSameOriginRequest(headers: Readonly<Record<string, unknown>>): boolean {
+  if (headers.origin === undefined) {
+    return true
+  }
+  try {
+    return new URL(String(headers.origin)).host === String(headers.host).trim().toLowerCase()
+  } catch {
+    return false
+  }
+}
+
 export function safeJsonStringify(value: unknown, space?: number): string {
   try {
     return JSON.stringify(value, undefined, space) ?? "null"

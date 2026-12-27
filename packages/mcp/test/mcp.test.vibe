@@ -364,8 +364,9 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(authGet.status, 200))
           try Effect.try(() => assert.strictEqual(authGet.headers["x-content-type-options"], "nosniff"))
           try Effect.try(() => assert.strictEqual(authGet.headers["x-frame-options"], "DENY"))
-          try Effect.try(() => assert.strictEqual(authGet.headers["referrer-policy"], "no-referrer"))
+          try Effect.try(() => assert.strictEqual(authGet.headers["referrer-policy"], "same-origin"))
           try Effect.try(() => assert.ok((authGet.headers["content-security-policy"] ?? "").includes("default-src 'none'")))
+          try Effect.try(() => assert.ok((authGet.headers["content-security-policy"] ?? "").includes("form-action 'self' http://127.0.0.1:9999;")))
           const csrfToken = extractConsentCsrfToken(authGet.text)
           try Effect.try(() => assert.ok(csrfToken.length >= 20))
 

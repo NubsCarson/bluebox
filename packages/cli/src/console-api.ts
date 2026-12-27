@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   BLUEBOX_VERSION,
   CARTESIA_API_KEY_SECRET_ID,
@@ -9,6 +11,9 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   Voice,
   formatPhoneDisplay,
+  isLocalRequest,
+  isLoopbackUrl,
+  isSameOriginRequest,
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
@@ -164,82 +169,23 @@ function consoleJson(status: number, body: unknown): HttpResponseSpec {
   return jsonResponse(status, body, CONSOLE_SECURITY_HEADERS);
 }
 
-function parseHostHeader(rawHost: string | undefined): { readonly host: string; readonly hostname: string } | undefined {
-  if (!rawHost) return undefined;
-  const trimmed = rawHost.trim();
-  if (trimmed === "" || /[\s/@\\]/.test(trimmed)) return undefined;
-  try {
-    const parsed = new URL(`http://${trimmed}`);
-    if (parsed.username !== "" || parsed.password !== "" || parsed.pathname !== "/") {
-      return undefined;
-    }
-    return {
-      host: parsed.host.toLowerCase(),
-      hostname: parsed.hostname.toLowerCase(),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function allowedHostnamesForBaseUrl(baseUrl: string): ReadonlySet<string> {
-  const allowed = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
-  try {
-    const parsed = new URL(baseUrl);
-    if (parsed.hostname) {
-      allowed.add(parsed.hostname.toLowerCase());
-    }
-  } catch {
-    return allowed;
-  }
-  return allowed;
-}
-
-function validateConsoleRequestOrigin(
-  request: RawHttpRequest,
-  baseUrl: string,
-  mutating: boolean,
-): HttpResponseSpec | undefined {
-  const parsedHost = parseHostHeader(request.headers.host);
-  const allowedHosts = allowedHostnamesForBaseUrl(baseUrl);
-  if (!parsedHost || !allowedHosts.has(parsedHost.hostname)) {
+// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+function refuseConsoleRequest(request: RawHttpRequest, mutating: boolean): HttpResponseSpec | undefined {
+  if (!isLocalRequest(request.headers)) {
     return consoleJson(403, {
       ok: false,
       error: "forbidden_host",
-      message: "Disallowed Host header for Console API.",
+      message: "The Control Panel only answers on the computer Bluebox runs on.",
     });
   }
 
   const fetchSite = request.headers["sec-fetch-site"]?.trim().toLowerCase();
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+  if ((fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") || !isSameOriginRequest(request.headers)) {
     return consoleJson(403, {
       ok: false,
       error: "forbidden_origin",
-      message: "Cross-site Console API request rejected.",
+      message: "Another website cannot use the Control Panel.",
     });
-  }
-
-  const originRaw = request.headers.origin?.trim();
-  if (originRaw) {
-    let originUrl: URL;
-    try {
-      originUrl = new URL(originRaw);
-    } catch {
-      return consoleJson(403, {
-        ok: false,
-        error: "forbidden_origin",
-        message: "Malformed Origin header rejected.",
-      });
-    }
-    const originHost = originUrl.host.toLowerCase();
-    const originHostname = originUrl.hostname.toLowerCase();
-    if (!allowedHosts.has(originHostname) || originHost !== parsedHost.host) {
-      return consoleJson(403, {
-        ok: false,
-        error: "forbidden_origin",
-        message: "Cross-origin Console API request rejected.",
-      });
-    }
   }
 
   if (mutating && request.headers["x-bluebox-console"] !== "1") {
@@ -259,6 +205,69 @@ function validateConsoleRequestOrigin(
   }
 
   return undefined;
+}
+
+const OPEN_TO_AGENTS: ReadonlySet<string> = new Set([
+  "/health",
+  "/SKILL.md",
+  "/mcp",
+  "/oauth/register",
+  "/oauth/token",
+  "/oauth/revoke",
+  "/api/telephony/twiml",
+  "/api/telephony/texml",
+]);
+const LOOPBACK_ADDRESS = /^(?:::ffff:)?127\.|^::1$/;
+const RUNS_IN_CONTAINER = ["/.dockerenv", "/run/.containerenv"].some((marker) => fs.existsSync(marker));
+
+export function isFromThisComputer(req: IncomingMessage): boolean {
+  return (
+    isLocalRequest(req.headers) &&
+    (req.headers.origin === undefined || isLoopbackUrl(req.headers.origin)) &&
+    (RUNS_IN_CONTAINER || LOOPBACK_ADDRESS.test(req.socket.remoteAddress ?? ""))
+  );
+}
+
+function strangerPage(address: string): string {
+  return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bluebox: approve this agent on your computer</title>
+<style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;line-height:1.5}</style>
+<h1>Approve this agent on your computer</h1>
+<p>Bluebox asks for your yes only on the computer it runs on. On that computer, <a href="${address}">open this page</a>.</p>
+</html>`;
+}
+
+export function refuseStranger(req: IncomingMessage, res: ServerResponse): boolean {
+  const address = new URL(req.url ?? "/", `http://127.0.0.1:${String(req.socket.localPort ?? "")}`);
+  if (
+    OPEN_TO_AGENTS.has(address.pathname) ||
+    address.pathname.startsWith("/.well-known/") ||
+    isFromThisComputer(req)
+  ) {
+    return false;
+  }
+  const isApproval = address.pathname === "/oauth/authorize" && req.method === "GET";
+  res.writeHead(403, {
+    "content-type": isApproval ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    connection: "close",
+    ...CONSOLE_SECURITY_HEADERS,
+  });
+  res.end(
+    isApproval
+      ? strangerPage(address.toString().replaceAll("&", "&amp;"))
+      : JSON.stringify({
+          ok: false,
+          error: "only_this_computer",
+          message: "Only the computer Bluebox runs on can use this.",
+        }),
+  );
+  return true;
 }
 
 function readString(obj: Readonly<Record<string, unknown>> | undefined, key: string): string {
@@ -1128,14 +1137,14 @@ export function createLiveConsoleApiHandler(options: {
 
   return async (request) => {
     if (request.pathname === "/api/console/setup" && request.method === "GET") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), false);
+      const guardErr = refuseConsoleRequest(request, false);
       if (guardErr) return guardErr;
       const report = await inspectSetupStatus(options.store.dataDir);
       return consoleJson(200, report);
     }
 
     if (request.pathname === "/api/console/setup/open" && request.method === "POST") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), true);
+      const guardErr = refuseConsoleRequest(request, true);
       if (guardErr) return guardErr;
       const parsed = tryParseJsonRecord(request.rawBody);
       const paneRaw = typeof parsed?.pane === "string" ? parsed.pane.trim().toLowerCase() : "";
@@ -1158,7 +1167,7 @@ export function createLiveConsoleApiHandler(options: {
     }
 
     if (request.pathname === "/api/console/snapshot" && request.method === "GET") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), false);
+      const guardErr = refuseConsoleRequest(request, false);
       if (guardErr) return guardErr;
       const snapshot = await buildLiveSnapshot(
         options.store,
@@ -1171,7 +1180,7 @@ export function createLiveConsoleApiHandler(options: {
     }
 
     if (request.pathname === "/api/console/action" && request.method === "POST") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), true);
+      const guardErr = refuseConsoleRequest(request, true);
       if (guardErr) return guardErr;
       const parsed = tryParseJsonRecord(request.rawBody);
       if (!parsed || typeof parsed.action !== "string" || parsed.action.trim() === "") {
