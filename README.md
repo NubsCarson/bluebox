@@ -316,7 +316,7 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **461 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **463 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
@@ -326,9 +326,9 @@ The rules about safety, consent, money and links are written in `spec/` and prov
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 40 | An agent can never approve itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
 | [`spec/core/plans.md`](spec/core/plans.md) | 9 | Each price is above what it costs. Nothing is sold while it is switched off |
-| [`spec/core/link.md`](spec/core/link.md) | 86 | Dialing, copying a voice and reading contacts never pass a link |
+| [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
 | [`spec/cloud/money.md`](spec/cloud/money.md) | 107 | Nobody spends more than they paid. Each payment counts once |
-| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 36 | One switch stops all paid work |
+| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 37 | One switch stops all paid work |
 | [`spec/cloud/access.md`](spec/cloud/access.md) | 33 | A sign-in code works once. A removed key never works again |
 | [`spec/console/index.md`](spec/console/index.md) | 4 | A copy on your own computer sells nothing and never asks the hosted service |
 
