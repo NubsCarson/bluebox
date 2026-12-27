@@ -161,8 +161,10 @@ export class Box extends DurableObject<Env> {
     const place = message?.type === "hello" ? "ready" : seat.place
     socket.serializeAttachment({ ...seat, place, minute, unasked, checkedAt: isDue ? now : seat.checkedAt })
     if (message?.type === "hello") {
-      this.#sayGoodbye("replaced", socket)
-      this.#answerAll({ refused: "OFFLINE" })
+      if (seat.place === "new") {
+        this.#sayGoodbye("replaced", socket)
+        this.#answerAll({ refused: "OFFLINE" })
+      }
       this.#book.welcome(message.allowed)
     }
     const why = isDue ? await runPromise(whyNoLink(this.env, seat.linkId, now)) : undefined

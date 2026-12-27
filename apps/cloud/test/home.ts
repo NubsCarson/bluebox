@@ -136,12 +136,16 @@ export class FakeComputer {
     this.#socket.send(JSON.stringify(message));
   }
 
-  async hello(allowed: readonly Links.Permission[] = ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"]): Promise<number> {
-    const status = await new Promise<number>((resolve) => {
+  open(): Promise<number> {
+    return new Promise<number>((resolve) => {
       this.#socket.once("open", () => resolve(101));
       this.#socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0));
       if (this.#socket.readyState === WebSocket.OPEN) resolve(101);
     });
+  }
+
+  async hello(allowed: readonly Links.Permission[] = ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"]): Promise<number> {
+    const status = await this.open();
     if (status === 101) this.say({ type: "hello", version: "test", allowed });
     return status;
   }

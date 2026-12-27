@@ -324,7 +324,17 @@ describe("A link to a Bluebox at home", () => {
 
     const intruder = new FakeComputer(linked.socket, `${linked.key}x`);
     expect(await intruder.hello()).toBe(403);
-    third.leave();
+
+    const allowedNow = async () => (await viewLink(linked))?.allowed;
+    const fourth = new FakeComputer(linked.socket, linked.key);
+    expect(await fourth.open()).toBe(101);
+    third.say({ type: "hello", version: "test", allowed: ["VoiceRead"] });
+    await expect.poll(allowedNow).toEqual(["VoiceRead"]);
+    expect(await fourth.hello(["VoiceSpeak"])).toBe(101);
+    await expect.poll(allowedNow).toEqual(["VoiceSpeak"]);
+    await expect.poll(() => third.said).toEqual(["replaced"]);
+    expect(fourth.said).toEqual([]);
+    fourth.leave();
   }, 60_000);
 
   test("keeps approvals and the sign-in over a restart of the service", async () => {
