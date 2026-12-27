@@ -93,13 +93,12 @@ async function probeJsonEndpoint(url: string, timeoutMs: number, kind: BrainBack
   }
 }
 
-function firstModelId(payload: Record<string, unknown> | undefined, fallback: string): string {
+const NOT_FOR_CHAT = /embed|bge-|tts|whisper|asr|parakeet|kokoro/i;
+
+function firstChatModel(payload: Record<string, unknown> | undefined, fallback: string): string | undefined {
   const list = payload as OpenAiModelList | undefined;
-  const fromData = list?.data?.[0]?.id;
-  if (typeof fromData === "string" && fromData.trim() !== "") return fromData.trim();
-  const fromModels = list?.models?.[0]?.id ?? list?.models?.[0]?.name;
-  if (typeof fromModels === "string" && fromModels.trim() !== "") return fromModels.trim();
-  return fallback;
+  const ids = [...(list?.data ?? []).map((m) => m.id), ...(list?.models ?? []).map((m) => m.id ?? m.name)].flatMap((id) => id?.trim() || []);
+  return ids.length === 0 ? fallback : ids.find((id) => !NOT_FOR_CHAT.test(id));
 }
 
 function normalizeOpenAiBase(raw: string): string {
@@ -127,7 +126,7 @@ export async function discoverLiveBrain(
   if (explicitUrl && explicitUrl.trim() !== "") {
     const baseUrl = normalizeOpenAiBase(explicitUrl);
     const payload = await probeJsonEndpoint(`${baseUrl}/models`, timeoutMs, "custom");
-    const model = explicitModel && explicitModel.trim() !== "" ? explicitModel.trim() : firstModelId(payload, DEFAULT_LOCAL_MLX_MODEL);
+    const model = explicitModel?.trim() || (firstChatModel(payload, DEFAULT_LOCAL_MLX_MODEL) ?? DEFAULT_LOCAL_MLX_MODEL);
     probes.push({ kind: "custom", label: "Custom LLM", url: baseUrl, reachable: payload !== undefined, model });
     return {
       selected: {
@@ -149,9 +148,10 @@ export async function discoverLiveBrain(
     readonly kind: "mlx-lm" | "ollama" | "lm-studio";
     readonly label: string;
     readonly baseUrl: string;
-    readonly fallbackModel: string;
+    readonly fallbackModel?: string;
+    readonly startedWith?: string;
   }[] = [
-    { kind: "mlx-lm", label: "Local MLX-LM (:4292)", baseUrl: "http://127.0.0.1:4292/v1", fallbackModel: DEFAULT_LOCAL_MLX_MODEL },
+    { kind: "mlx-lm", label: "Local MLX-LM (:4292)", baseUrl: "http://127.0.0.1:4292/v1", startedWith: "default_model" },
     { kind: "ollama", label: "Ollama (:11434)", baseUrl: "http://127.0.0.1:11434/v1", fallbackModel: "llama3.2:3b" },
     { kind: "lm-studio", label: "LM Studio (:1234)", baseUrl: "http://127.0.0.1:1234/v1", fallbackModel: "local-model" },
   ];
@@ -180,8 +180,8 @@ export async function discoverLiveBrain(
     const candidate = localCandidates[i];
     if (!candidate) continue;
     const payload = candidatePayloads[i];
-    const model = explicitModel ?? firstModelId(payload, candidate.fallbackModel);
-    const hasChatModel = payload !== undefined && !/embed|bge-|nomic-embed/i.test(model);
+    const model = explicitModel ?? candidate.startedWith ?? firstChatModel(payload, candidate.fallbackModel ?? "");
+    const hasChatModel = payload !== undefined && model !== undefined;
     probes.push({
       kind: candidate.kind,
       label: candidate.label,
