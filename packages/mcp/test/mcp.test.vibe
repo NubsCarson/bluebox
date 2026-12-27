@@ -11,16 +11,17 @@ import {
   sha256Hex,
 } from "@bluebox/core"
 import {
+  type CallBrain,
   type CallTransport,
   PhoneTransportError,
   createChatRelayHub,
-  createScriptedBrain,
   openBlueboxStore,
 } from "@bluebox/phone"
 import { createVoiceClient, encodePcm16ToWav, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import {
   BlueboxMcpBackend,
   CONTACTS_JXA_SCRIPT,
+  type ContactsSearchExecutor,
   MCP_TOOL_DEFINITIONS,
   McpToolError,
   OAuthServerStore,
@@ -28,10 +29,8 @@ import {
   connectInMemoryMcpClient,
   describeMcpServer,
   executeMcpTool,
-  inMemoryBlueboxBackendLayer,
   makeBlueboxRuntimeMcpLayer,
-  makeInMemoryBlueboxBackend,
-  oauthServerStoreLayer,
+  makeStoreBlueboxBackend,
   searchContacts,
   startHttpMcpServer,
 } from "../src/index.vibe"
@@ -47,14 +46,53 @@ import {
   runStdioWireRoundtrip,
 } from "./http-helper.ts"
 
-function makeTestLayers(persistPath?: string) {
-  return Layer.mergeAll(
-    Voice.machine(),
-    Policy.machine(),
-    Call.machine(),
-    Pairing.machine(),
-    inMemoryBlueboxBackendLayer(),
-    oauthServerStoreLayer(persistPath),
+const politeBrain: CallBrain = {
+  kind: "test",
+  effect reply() {
+    return "Thank you for the update. Goodbye."
+  },
+}
+
+const quietMacLine: CallTransport = {
+  mode: "MacContinuity",
+  name: "quiet-mac-line",
+  effect arm() {
+    return { armed: true, audioRouteLeased: true }
+  },
+  effect dial(context) {
+    return { connected: true, remoteCallId: `mac-${context.callId}` }
+  },
+  effect speak() {
+    return { audio: new Uint8Array(0), byteLength: 0 }
+  },
+  effect sendDtmf() {
+    return new Uint8Array(0)
+  },
+  effect hangup(context) {
+    return { hangupConfirmed: context.hangupConfirmed, leaseReleased: true }
+  },
+}
+
+effect function openTestRuntime(): Parameters<typeof makeBlueboxRuntimeMcpLayer>[0]!!Scope.Scope {
+  const dir = try acquireRelease(
+    Effect.sync(() => makeTempBlueboxDir()),
+    (made) => Effect.sync(() => removeTempBlueboxDir(made)),
+  )
+  const store = try acquireRelease(orDie(openBlueboxStore({ dataDir: dir })), (opened) => opened.close())
+  return {
+    store,
+    voiceClient: createVoiceClient({ mode: "test", dataDir: dir }),
+    relayHub: try createChatRelayHub(),
+    transports: { MacContinuity: quietMacLine },
+    brain: politeBrain,
+  }
+}
+
+function makeTestLayers(options: { readonly oauthPersistPath?: string; readonly searchContacts?: ContactsSearchExecutor } = {}) {
+  return Layer.unwrap(
+    effect {
+      return makeBlueboxRuntimeMcpLayer({ ...(try openTestRuntime()), ...options })
+    },
   )
 }
 
@@ -266,7 +304,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
     const persistPath = `${tmpDir}/oauth-state.json`
     try ensuring(
       effect {
-        provide makeTestLayers(persistPath) {
+        provide makeTestLayers({ oauthPersistPath: persistPath }) {
           const pairing = try Pairing.Machine
           const oauthStore = try OAuthServerStore
           const server = try startHttpMcpServer({ host: "127.0.0.1", port: 0 })
@@ -661,7 +699,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       Layer.effect(
         BlueboxMcpBackend,
         effect {
-          const base = try makeInMemoryBlueboxBackend()
+          const base = try makeStoreBlueboxBackend(try openTestRuntime())
           return {
             ...base,
             effect storeVoiceClip() {
@@ -815,7 +853,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           voiceClient,
           relayHub,
           transports: { MacContinuity: mockMacTransport },
-          brain: createScriptedBrain(),
+          brain: politeBrain,
           searchContacts: async (query, limit) => ({
             supported: true,
             platform: "darwin",
@@ -1041,28 +1079,20 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
     try Effect.try(() => assert.strictEqual(deniedRes.reason, "permission_denied"))
     try Effect.try(() => assert.ok((deniedRes.hint ?? "").includes("System Settings")))
 
-    const mockedLayer = Layer.mergeAll(
-      Voice.machine(),
-      Policy.machine(),
-      Call.machine(),
-      Pairing.machine(),
-      inMemoryBlueboxBackendLayer({
-        searchContacts: async (query, limit) => ({
-          supported: true,
-          platform: "darwin",
-          query,
-          contacts: [
-            {
-              name: "Morgan Patel",
-              organization: "Bluebox Demo Clinic",
-              phones: [{ label: "work", raw: "(415) 555-0123", e164: "+14155550123" }],
-            },
-          ].slice(0, limit),
-        }),
-      }),
-    )
+    const clinicContacts: ContactsSearchExecutor = async (query, limit) => ({
+      supported: true,
+      platform: "darwin",
+      query,
+      contacts: [
+        {
+          name: "Morgan Patel",
+          organization: "Bluebox Demo Clinic",
+          phones: [{ label: "work", raw: "(415) 555-0123", e164: "+14155550123" }],
+        },
+      ].slice(0, limit),
+    })
 
-    provide mockedLayer {
+    provide makeTestLayers({ searchContacts: clinicContacts }) {
       const policyMachine = try Policy.Machine
       const callMachine = try Call.Machine
 

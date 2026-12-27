@@ -58,12 +58,6 @@ export interface CallTurnRecord {
   readonly createdAt: number
 }
 
-export interface SavedContextRecord {
-  readonly key: string
-  readonly value: string
-  readonly updatedAt: number
-}
-
 export interface SecretMetadata {
   readonly secretId: string
   readonly label: string
@@ -83,10 +77,6 @@ export interface AudioRouteLeasePayload {
   readonly acquiredAt: number
 }
 
-export interface AudioRouteLeaseRecord extends AudioRouteLeasePayload {
-  readonly releasedAt: number | undefined
-}
-
 export interface StaleLeaseRecoveryResult {
   readonly recovered: boolean
   readonly staleLease?: AudioRouteLeasePayload
@@ -102,7 +92,6 @@ export interface BlueboxStoreSnapshot {
   readonly call: Call.CallState
   readonly pairing: Pairing.PairingState
   readonly calls: readonly CallRecord[]
-  readonly savedContext: readonly SavedContextRecord[]
   readonly secrets: readonly SecretMetadata[]
   readonly audioLease: AudioRouteLeasePayload | undefined
 }
@@ -123,11 +112,9 @@ module node {
   import { resolveDataDir, writePrivateFile } from "@bluebox/voice"
   import type {
     AudioRouteLeasePayload,
-    AudioRouteLeaseRecord,
     CallRecord,
     CallTurnRecord,
     MachineName,
-    SavedContextRecord,
     SecretMetadata,
     StaleLeaseRecoveryResult,
   } from "./store.vibe"
@@ -513,14 +500,6 @@ module node {
   }
 
   /** @throws {Error} */
-  export function getCallByIdempotencyKeyRow(handle: SqliteHandle, idempotencyKey: string): CallRecord | undefined {
-    const row = handle.db.prepare("SELECT * FROM calls WHERE idempotency_key = ?").get(idempotencyKey) as
-      | Record<string, unknown>
-      | undefined
-    return row === undefined ? undefined : rowToCallRecord(row)
-  }
-
-  /** @throws {Error} */
   export function listCallRows(handle: SqliteHandle, limit: number): readonly CallRecord[] {
     const clamped = Math.max(1, Math.min(limit, 500))
     const rows = handle.db.prepare("SELECT * FROM calls ORDER BY updated_at DESC LIMIT ?").all(clamped) as Record<
@@ -591,52 +570,6 @@ module node {
       metadataJson: String(row["metadata_json"]),
       createdAt: Number(row["created_at"]),
     }))
-  }
-
-  /** @throws {Error} */
-  export function upsertSavedContextRow(handle: SqliteHandle, key: string, value: string): SavedContextRecord {
-    const updatedAt = Date.now()
-    handle.db
-      .prepare(
-        `INSERT INTO saved_context (key, value, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-      )
-      .run(key, value, updatedAt)
-    return { key, value, updatedAt }
-  }
-
-  /** @throws {Error} */
-  export function getSavedContextRow(handle: SqliteHandle, key: string): SavedContextRecord | undefined {
-    const row = handle.db.prepare("SELECT key, value, updated_at FROM saved_context WHERE key = ?").get(key) as
-      | Record<string, unknown>
-      | undefined
-    if (row === undefined) {
-      return undefined
-    }
-    return {
-      key: String(row["key"]),
-      value: String(row["value"]),
-      updatedAt: Number(row["updated_at"]),
-    }
-  }
-
-  /** @throws {Error} */
-  export function listSavedContextRows(handle: SqliteHandle): readonly SavedContextRecord[] {
-    const rows = handle.db
-      .prepare("SELECT key, value, updated_at FROM saved_context ORDER BY key ASC")
-      .all() as Record<string, unknown>[]
-    return rows.map((row) => ({
-      key: String(row["key"]),
-      value: String(row["value"]),
-      updatedAt: Number(row["updated_at"]),
-    }))
-  }
-
-  /** @throws {Error} */
-  export function deleteSavedContextRow(handle: SqliteHandle, key: string): boolean {
-    const result = handle.db.prepare("DELETE FROM saved_context WHERE key = ?").run(key)
-    return Number(result.changes) > 0
   }
 
   /** @throws {Error} */
@@ -955,26 +888,6 @@ module node {
   }
 
   /** @throws {Error} */
-  export function listAudioLeaseRows(handle: SqliteHandle, limit: number): readonly AudioRouteLeaseRecord[] {
-    const clamped = Math.max(1, Math.min(limit, 200))
-    const rows = handle.db
-      .prepare("SELECT * FROM audio_route_leases ORDER BY acquired_at DESC LIMIT ?")
-      .all(clamped) as Record<string, unknown>[]
-    return rows.map((row) => ({
-      leaseId: String(row["lease_id"]),
-      callId: String(row["call_id"]),
-      pid: Number(row["pid"]),
-      previousInput: String(row["previous_input"]),
-      previousOutput: String(row["previous_output"]),
-      activeInput: String(row["active_input"]),
-      activeOutput: String(row["active_output"]),
-      needsHangup: Number(row["needs_hangup"]) === 1,
-      acquiredAt: Number(row["acquired_at"]),
-      releasedAt: row["released_at"] === null || row["released_at"] === undefined ? undefined : Number(row["released_at"]),
-    }))
-  }
-
-  /** @throws {Error} */
   export function writeRecordingFileSync(handle: SqliteHandle, callId: string, bytes: Uint8Array): string {
     const safeName = `${slugify(callId, "call", 96)}.wav`
     const targetPath = path.join(handle.recordingsDir, safeName)
@@ -1034,18 +947,13 @@ import {
   acquireAudioLeaseSync,
   closeSqlite,
   deleteRecordingFileSync,
-  deleteSavedContextRow,
   deleteSecretRow,
-  getCallByIdempotencyKeyRow,
   getCallRow,
-  getSavedContextRow,
   insertCallTurnRow,
   isHangupRequiredCause,
   isLeaseConflictCause,
-  listAudioLeaseRows,
   listCallRows,
   listCallTurnRows,
-  listSavedContextRows,
   listSecretMetadataRows,
   loadMachineStateJson,
   markAudioLeaseNeedsHangupSync,
@@ -1058,7 +966,6 @@ import {
   saveMachineStateJson,
   storeEncryptedSecretRow,
   upsertCallRow,
-  upsertSavedContextRow,
   writeRecordingFileSync,
 } from node
 
@@ -1102,7 +1009,6 @@ export interface BlueboxStoreHandle {
   ensureDefaultVoices(): Voice.VoiceState!Voice.Rejected
   upsertCallRecord(record: CallRecord): CallRecord!StorageError
   getCallRecord(callId: string): (CallRecord | undefined)!StorageError
-  getCallByIdempotencyKey(idempotencyKey: string): (CallRecord | undefined)!StorageError
   listCalls(limit?: number): readonly CallRecord[]!StorageError
   recordCallTurn(input: {
     readonly callId: string
@@ -1112,10 +1018,6 @@ export interface BlueboxStoreHandle {
     readonly metadataJson?: string
   }): CallTurnRecord!StorageError
   listCallTurns(callId: string): readonly CallTurnRecord[]!StorageError
-  setSavedContext(key: string, value: string): SavedContextRecord!StorageError
-  getSavedContext(key: string): (SavedContextRecord | undefined)!StorageError
-  listSavedContext(): readonly SavedContextRecord[]!StorageError
-  deleteSavedContext(key: string): boolean!StorageError
   storeSecret(
     secretId: string,
     label: string,
@@ -1139,7 +1041,6 @@ export interface BlueboxStoreHandle {
     hangupConfirmed: boolean,
   ): (AudioRouteLeasePayload | undefined)!(StorageError | AudioLeaseConflictError | HangupRequiredError)
   recoverStaleAudioRouteLease(): StaleLeaseRecoveryResult!StorageError
-  listAudioRouteLeases(limit?: number): readonly AudioRouteLeaseRecord[]!StorageError
   writeRecordingFile(callId: string, bytes: Uint8Array): string!StorageError
   deleteRecordingFile(callId: string, explicitPath?: string): boolean!StorageError
   getSnapshot(callLimit?: number): BlueboxStoreSnapshot!StorageError
@@ -1260,10 +1161,6 @@ effect function readStoreSnapshot(
     try: () => listCallRows(handle, callLimit),
     catch: toStorageError("getSnapshot:calls"),
   })
-  const savedContext = try Effect.try({
-    try: () => listSavedContextRows(handle),
-    catch: toStorageError("getSnapshot:savedContext"),
-  })
   const secrets = try Effect.try({
     try: () => listSecretMetadataRows(handle),
     catch: toStorageError("getSnapshot:secrets"),
@@ -1280,7 +1177,6 @@ effect function readStoreSnapshot(
     call,
     pairing,
     calls,
-    savedContext,
     secrets,
     audioLease,
   }
@@ -1351,12 +1247,6 @@ export effect function openBlueboxStore(
     effect getCallRecord(callId: string) {
       return try Effect.try({ try: () => getCallRow(handle, callId), catch: toStorageError("getCallRecord") })
     },
-    effect getCallByIdempotencyKey(idempotencyKey: string) {
-      return try Effect.try({
-        try: () => getCallByIdempotencyKeyRow(handle, idempotencyKey),
-        catch: toStorageError("getCallByIdempotencyKey"),
-      })
-    },
     effect listCalls(limit = 50) {
       return try Effect.try({ try: () => listCallRows(handle, limit), catch: toStorageError("listCalls") })
     },
@@ -1376,24 +1266,6 @@ export effect function openBlueboxStore(
     },
     effect listCallTurns(callId: string) {
       return try Effect.try({ try: () => listCallTurnRows(handle, callId), catch: toStorageError("listCallTurns") })
-    },
-    effect setSavedContext(key: string, value: string) {
-      return try Effect.try({
-        try: () => upsertSavedContextRow(handle, key, value),
-        catch: toStorageError("setSavedContext"),
-      })
-    },
-    effect getSavedContext(key: string) {
-      return try Effect.try({ try: () => getSavedContextRow(handle, key), catch: toStorageError("getSavedContext") })
-    },
-    effect listSavedContext() {
-      return try Effect.try({ try: () => listSavedContextRows(handle), catch: toStorageError("listSavedContext") })
-    },
-    effect deleteSavedContext(key: string) {
-      return try Effect.try({
-        try: () => deleteSavedContextRow(handle, key),
-        catch: toStorageError("deleteSavedContext"),
-      })
     },
     effect storeSecret(secretId: string, label: string, plaintext: string) {
       const trimmedId = secretId.trim()
@@ -1497,9 +1369,6 @@ export effect function openBlueboxStore(
         catch: toStorageError("recoverStaleAudioRouteLease"),
       })
     },
-    effect listAudioRouteLeases(limit = 50) {
-      return try Effect.try({ try: () => listAudioLeaseRows(handle, limit), catch: toStorageError("listAudioRouteLeases") })
-    },
     effect writeRecordingFile(callId: string, bytes: Uint8Array) {
       return try Effect.try({
         try: () => writeRecordingFileSync(handle, callId, bytes),
@@ -1524,18 +1393,4 @@ export effect function openBlueboxStore(
   }
 
   return store
-}
-
-export function liveBlueboxStoreLayer(
-  options?: string | OpenBlueboxStoreOptions,
-): Layer.Layer<
-  BlueboxStore | Voice.Machine | Policy.Machine | Call.Machine | Pairing.Machine,
-  StorageError
-> {
-  return Layer.unwrap(
-    effect {
-      const store = try acquireRelease(openBlueboxStore(options), (opened) => opened.close())
-      return store.layer
-    },
-  )
 }

@@ -1032,7 +1032,7 @@ effect function runSyncMachine(ctx: ClientContext): Voice.VoiceState!VoiceError 
   return try ctx.machine.get()
 }
 
-function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shape | undefined): VoiceClient {
+export function createVoiceClient(config: VoiceClientConfig = {}): VoiceClient {
   const mode = config.mode ?? "daemon"
   const testVoices = new Map<string, VoiceObject>()
   for (const voice of defaultVoicesAsObjects()) {
@@ -1060,7 +1060,7 @@ function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shap
     cartesiaApiKey: config.cartesiaApiKey,
     dataDir: config.dataDir,
     timeoutMs: config.timeoutMs ?? 45000,
-    machine,
+    machine: config.machine,
     testVoices,
   }
 
@@ -1076,8 +1076,4 @@ function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shap
     synthesize: (request) => runSynthesize(ctx, request),
     transcribe: (request) => runTranscribe(ctx, request),
   }
-}
-
-export function createVoiceClient(config: VoiceClientConfig = {}): VoiceClient {
-  return buildVoiceClient(config, config.machine)
 }

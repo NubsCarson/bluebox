@@ -1,9 +1,8 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
-import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, safeJsonStringify, scrubSecrets, toErrorMessage } from "@bluebox/core"
+import { type Call, normalizePhoneNumber, scrubSecrets, toErrorMessage } from "@bluebox/core"
 import {
   type SampleRate,
   type VoiceClient,
-  computePcm16Rms,
   concatPcm16,
   createVoiceClient,
   decodeWavToPcm16,
@@ -12,12 +11,6 @@ import {
   inspectVoiceEnvironment,
   synthesizeTestSpeechPcm16,
 } from "@bluebox/voice"
-import {
-  type CallBrain,
-  type CallBrainHistoryEntry,
-  type ChatRelayHub,
-  createChatRelayBrain,
-} from "./brain.vibe"
 import {
   type AudioLeaseConflictError,
   HangupRequiredError,
@@ -28,11 +21,10 @@ import {
 } from "./errors.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
-export { CARTESIA_API_KEY_SECRET_ID }
-export const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
+const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
 export const NOBODY_WOULD_TALK_MESSAGE =
   'Nothing was dialed. On a real phone line only "bluebox call live --to <number>" can listen and talk so far.'
-export const DEFAULT_TAP_PROCESSES: readonly string[] = [
+const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "Phone",
   "FaceTime",
   "avconferenced",
@@ -88,108 +80,6 @@ export interface MacCommandRunner {
     onAudioChunk?: (chunk: Uint8Array) => void,
   ): Promise<TapProcessHandle>
   fileExists?(targetPath: string): boolean
-}
-
-export type LiveDuplexEvent =
-  | {
-      readonly type: "ready"
-      readonly callId: string
-      readonly inputSource: string
-      readonly outputDevice: string
-      readonly monitorDevice?: string | null
-      readonly sampleRate: number
-    }
-  | {
-      readonly type: "heard"
-      readonly callId: string
-      readonly text: string
-      readonly sttLatencyMs: number
-      readonly audioMs: number
-      readonly engine: string
-    }
-  | {
-      readonly type: "spoke"
-      readonly callId: string
-      readonly text: string
-      readonly voiceId: string
-      readonly modelId: string
-      readonly ttsLatencyMs: number
-      readonly latencyMs: number
-      readonly durationMs: number
-    }
-  | {
-      readonly type: "dtmf"
-      readonly callId: string
-      readonly digits: string
-      readonly durationMs: number
-    }
-  | {
-      readonly type: "error"
-      readonly callId: string
-      readonly stage?: string
-      readonly detail: string
-    }
-  | {
-      readonly type: "stopped"
-      readonly callId: string
-    }
-
-export interface LiveDuplexProcessHandle {
-  readonly pid?: number
-  readonly exited: Promise<number | null>
-  writeLine(line: string): void
-  stop(): void
-}
-
-export interface LiveDuplexSessionOptions {
-  readonly callId: string
-  readonly objective?: string
-  readonly systemPrompt?: string
-  readonly voiceId?: string
-  readonly modelId?: string
-  readonly sttModel?: string
-  readonly language?: string
-  readonly blueboxUrl?: string
-  readonly apiKey?: string
-  readonly outputDevice?: string
-  readonly monitorDevice?: string
-  readonly inputDevice?: string
-  readonly tapBin?: string
-  readonly tapProcesses?: readonly string[]
-  readonly noMuteTap?: boolean
-  readonly sampleRate?: number
-  readonly tailMs?: number
-  readonly vad?: Partial<VadConfig>
-  readonly drainRxWhileSpeaking?: boolean
-  readonly greeting?: string
-  readonly relayUrl?: string
-  readonly relayCallerKey?: string
-  readonly relayHub?: ChatRelayHub
-  readonly relayTimeoutMs?: number
-  readonly brain?: CallBrain
-  readonly onEvent?: (event: LiveDuplexEvent) => void
-  readonly onError?: (detail: string) => void
-  readonly pythonBin?: string
-  readonly duplexScriptPath?: string
-  readonly dataDir?: string
-  readonly platformOverride?: string
-  readonly spawnDuplex?: (
-    file: string,
-    args: readonly string[],
-    onLine: (line: string) => void,
-    onStderr?: (line: string) => void,
-    envOverrides?: Readonly<Record<string, string>>,
-  ) => Promise<LiveDuplexProcessHandle>
-  readonly fileExists?: (targetPath: string) => boolean
-}
-
-export interface LiveDuplexSession {
-  readonly callId: string
-  readonly pid?: number
-  readonly exited: Promise<number | null>
-  speak(text: string, options?: { readonly voiceId?: string; readonly modelId?: string }): void
-  sendDtmf(digits: string): void
-  stop(): void
 }
 
 export interface TransportCallContext {
@@ -252,33 +142,15 @@ export interface CallTransport {
   )
 }
 
-export interface VadConfig {
-  readonly voicedThreshold: number
-  readonly preRollFrames: number
-  readonly silenceHoldFrames: number
-  readonly maxTurnFrames: number
-}
-
-export const DEFAULT_VAD_CONFIG: VadConfig = {
-  voicedThreshold: 0.005,
-  preRollFrames: 8,
-  silenceHoldFrames: 20,
-  maxTurnFrames: 250,
-}
-
 module node {
   import { execFile as cpExecFile, spawn as cpSpawn } from "node:child_process"
   import * as fs from "node:fs"
   import * as os from "node:os"
   import * as path from "node:path"
-  import type {
-    LiveDuplexProcessHandle,
-    TapProcessHandle,
-  } from "./transports.vibe"
+  import type { TapProcessHandle } from "./transports.vibe"
 
   const DEFAULT_EXEC_TIMEOUT_MS = 30_000
   const MAX_EXEC_OUTPUT_BYTES = 4 * 1024 * 1024
-  const MAX_DUPLEX_LINE_CHARS = 1024 * 1024
 
   /** @throws {never} */
   export function currentPlatform(): string {
@@ -390,110 +262,6 @@ module node {
   }
 
   /** @throws {never} */
-  export function spawnDuplexProcess(
-    file: string,
-    args: readonly string[],
-    onLine: (line: string) => void,
-    onStderr?: (line: string) => void,
-    envOverrides?: Readonly<Record<string, string>>,
-  ): Promise<LiveDuplexProcessHandle> {
-    return new Promise((resolve, reject) => {
-      let settled = false
-      const child = cpSpawn(file, [...args], {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: envOverrides !== undefined ? { ...process.env, ...envOverrides } : process.env,
-      })
-      const exited = new Promise<number | null>((resolveExit) => {
-        child.once("close", (code) => resolveExit(code))
-        child.once("error", () => resolveExit(null))
-      })
-
-      let stdoutBuf = ""
-      if (child.stdout !== null) {
-        child.stdout.on("error", () => {
-          void 0
-        })
-        child.stdout.on("data", (chunk: Buffer | string) => {
-          stdoutBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8")
-          if (stdoutBuf.length > MAX_DUPLEX_LINE_CHARS) {
-            stdoutBuf = stdoutBuf.slice(-MAX_DUPLEX_LINE_CHARS)
-          }
-          let nlIdx = stdoutBuf.indexOf("\n")
-          while (nlIdx >= 0) {
-            const line = stdoutBuf.slice(0, nlIdx).trim()
-            stdoutBuf = stdoutBuf.slice(nlIdx + 1)
-            if (line !== "") {
-              onLine(line)
-            }
-            nlIdx = stdoutBuf.indexOf("\n")
-          }
-        })
-      }
-
-      let stderrBuf = ""
-      if (child.stderr !== null) {
-        child.stderr.on("error", () => {
-          void 0
-        })
-        child.stderr.on("data", (chunk: Buffer | string) => {
-          if (onStderr === undefined) {
-            return
-          }
-          stderrBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8")
-          if (stderrBuf.length > MAX_DUPLEX_LINE_CHARS) {
-            stderrBuf = stderrBuf.slice(-MAX_DUPLEX_LINE_CHARS)
-          }
-          let nlIdx = stderrBuf.indexOf("\n")
-          while (nlIdx >= 0) {
-            const line = stderrBuf.slice(0, nlIdx).trim()
-            stderrBuf = stderrBuf.slice(nlIdx + 1)
-            if (line !== "") {
-              onStderr(line)
-            }
-            nlIdx = stderrBuf.indexOf("\n")
-          }
-        })
-      }
-
-      if (child.stdin !== null) {
-        child.stdin.on("error", () => {
-          void 0
-        })
-      }
-
-      child.once("error", (err) => {
-        if (!settled) {
-          settled = true
-          reject(err)
-        }
-      })
-
-      child.once("spawn", () => {
-        if (!settled) {
-          settled = true
-          resolve({
-            pid: child.pid,
-            exited,
-            writeLine(line: string) {
-              if (child.stdin !== null && !child.stdin.destroyed && child.stdin.writable) {
-                child.stdin.write(`${line}\n`)
-              }
-            },
-            stop() {
-              if (child.stdin !== null && !child.stdin.destroyed && child.stdin.writable) {
-                child.stdin.end()
-              }
-              if (child.exitCode === null && child.signalCode === null) {
-                child.kill("SIGTERM")
-              }
-            },
-          })
-        }
-      })
-    })
-  }
-
-  /** @throws {never} */
   export function spawnTapProcess(
     file: string,
     args: readonly string[],
@@ -558,7 +326,6 @@ import {
   execFileWithStdinPromise,
   existsFile,
   joinBinPath,
-  spawnDuplexProcess,
   spawnTapProcess,
 } from node
 
@@ -606,59 +373,6 @@ export function appendSilenceTailWav(audio: Uint8Array, sampleRate: number, tail
 export function joinWavClips(clips: readonly Uint8Array[]): Uint8Array {
   const decoded = clips.flatMap((clip) => decodeWavToPcm16(clip) ?? [])
   return encodePcm16ToWav(concatPcm16(decoded.map((clip) => clip.samples)), decoded[0]?.sampleRate ?? 24000, 1)
-}
-
-export function segmentVoicedFrames(
-  frames: readonly Int16Array[],
-  config?: Partial<VadConfig>,
-): readonly Int16Array[] {
-  const voicedThreshold = config?.voicedThreshold ?? DEFAULT_VAD_CONFIG.voicedThreshold
-  const preRollFrames = Math.max(0, config?.preRollFrames ?? DEFAULT_VAD_CONFIG.preRollFrames)
-  const silenceHoldFrames = Math.max(1, config?.silenceHoldFrames ?? DEFAULT_VAD_CONFIG.silenceHoldFrames)
-  const maxTurnFrames = Math.max(1, config?.maxTurnFrames ?? DEFAULT_VAD_CONFIG.maxTurnFrames)
-
-  const utterances: Int16Array[] = []
-  const preRoll: Int16Array[] = []
-  let active: Int16Array[] = []
-  let speaking = false
-  let silentCount = 0
-
-  for (const frame of frames) {
-    const voiced = computePcm16Rms(frame) >= voicedThreshold
-    if (!speaking) {
-      if (voiced) {
-        speaking = true
-        silentCount = 0
-        active = [...preRoll, frame]
-        preRoll.length = 0
-      } else {
-        preRoll.push(frame)
-        if (preRoll.length > preRollFrames) {
-          preRoll.shift()
-        }
-      }
-      continue
-    }
-
-    active.push(frame)
-    if (voiced) {
-      silentCount = 0
-    } else {
-      silentCount += 1
-    }
-
-    if (silentCount >= silenceHoldFrames || active.length >= maxTurnFrames) {
-      utterances.push(concatPcm16(active))
-      active = []
-      speaking = false
-      silentCount = 0
-    }
-  }
-
-  if (speaking && active.length > 0) {
-    utterances.push(concatPcm16(active))
-  }
-  return utterances
 }
 
 export function createDeterministicVoiceBridge(): VoiceBridge {
@@ -1126,305 +840,6 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
         })
       }
       return { hangupConfirmed: true, leaseReleased: false }
-    },
-  }
-}
-
-function parseLiveDuplexEvent(rawLine: string, fallbackCallId: string): LiveDuplexEvent | undefined {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawLine) as unknown
-  } catch {
-    return undefined
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return undefined
-  }
-  const obj = parsed as Record<string, unknown>
-  const type = typeof obj["type"] === "string" ? obj["type"] : ""
-  const callId = typeof obj["callId"] === "string" && obj["callId"] !== "" ? obj["callId"] : fallbackCallId
-  if (type === "ready") {
-    return {
-      type: "ready",
-      callId,
-      inputSource: typeof obj["inputSource"] === "string" ? obj["inputSource"] : "",
-      outputDevice: typeof obj["outputDevice"] === "string" ? obj["outputDevice"] : DEFAULT_VIRTUAL_MIC_DEVICE,
-      monitorDevice:
-        typeof obj["monitorDevice"] === "string" || obj["monitorDevice"] === null ? obj["monitorDevice"] : undefined,
-      sampleRate: typeof obj["sampleRate"] === "number" ? obj["sampleRate"] : 48000,
-    }
-  }
-  if (type === "heard" && typeof obj["text"] === "string") {
-    return {
-      type: "heard",
-      callId,
-      text: obj["text"],
-      sttLatencyMs: typeof obj["sttLatencyMs"] === "number" ? obj["sttLatencyMs"] : 0,
-      audioMs: typeof obj["audioMs"] === "number" ? obj["audioMs"] : 0,
-      engine: typeof obj["engine"] === "string" ? obj["engine"] : "phonon-2",
-    }
-  }
-  if (type === "spoke" && typeof obj["text"] === "string") {
-    return {
-      type: "spoke",
-      callId,
-      text: obj["text"],
-      voiceId: typeof obj["voiceId"] === "string" ? obj["voiceId"] : "af_heart",
-      modelId: typeof obj["modelId"] === "string" ? obj["modelId"] : "paradee-8m",
-      ttsLatencyMs: typeof obj["ttsLatencyMs"] === "number" ? obj["ttsLatencyMs"] : 0,
-      latencyMs: typeof obj["latencyMs"] === "number" ? obj["latencyMs"] : 0,
-      durationMs: typeof obj["durationMs"] === "number" ? obj["durationMs"] : 0,
-    }
-  }
-  if (type === "dtmf" && typeof obj["digits"] === "string") {
-    return {
-      type: "dtmf",
-      callId,
-      digits: obj["digits"],
-      durationMs: typeof obj["durationMs"] === "number" ? obj["durationMs"] : 0,
-    }
-  }
-  if (type === "error") {
-    return {
-      type: "error",
-      callId,
-      stage: typeof obj["stage"] === "string" ? obj["stage"] : undefined,
-      detail: typeof obj["detail"] === "string" ? obj["detail"] : "Unknown duplex error",
-    }
-  }
-  if (type === "stopped") {
-    return { type: "stopped", callId }
-  }
-  return undefined
-}
-
-export effect function startLiveDuplexSession(
-  options: LiveDuplexSessionOptions,
-): LiveDuplexSession!(PhoneTransportError | UnsupportedPlatformError) {
-  const platform = options.platformOverride ?? currentPlatform()
-  if (platform !== "darwin") {
-    throw new UnsupportedPlatformError({
-      platform,
-      feature: "startLiveDuplexSession",
-      detail: "Live Mac CoreAudio duplex sessions require macOS (darwin)",
-    })
-  }
-
-  const envInfo = inspectVoiceEnvironment(options.dataDir)
-  const pythonBin = options.pythonBin ?? envInfo.venvPython
-  const duplexScript = options.duplexScriptPath ?? envInfo.duplexScript
-  const checkExists = options.fileExists ?? existsFile
-  if (!checkExists(duplexScript) || !checkExists(pythonBin)) {
-    throw new PhoneTransportError({
-      transport: "mac-duplex",
-      operation: "start",
-      detail: `CoreAudio duplex helper unavailable (python=${pythonBin}, script=${duplexScript})`,
-    })
-  }
-
-  const frameMs = 30
-  const vadThreshold = options.vad?.voicedThreshold ?? DEFAULT_VAD_CONFIG.voicedThreshold
-  const preRollMs = (options.vad?.preRollFrames ?? DEFAULT_VAD_CONFIG.preRollFrames) * frameMs
-  const silenceHoldMs = (options.vad?.silenceHoldFrames ?? DEFAULT_VAD_CONFIG.silenceHoldFrames) * frameMs
-  const maxTurnMs = (options.vad?.maxTurnFrames ?? DEFAULT_VAD_CONFIG.maxTurnFrames) * frameMs
-
-  const args: string[] = [
-    duplexScript,
-    "duplex",
-    "--bluebox-url",
-    options.blueboxUrl ?? "http://127.0.0.1:4290",
-    "--output-device",
-    options.outputDevice ?? DEFAULT_VIRTUAL_MIC_DEVICE,
-    "--stt-model",
-    options.sttModel ?? "phonon-2",
-    "--language",
-    options.language ?? "en",
-    "--voice",
-    options.voiceId ?? "af_heart",
-    "--sample-rate",
-    String(options.sampleRate ?? 48000),
-    "--tail-ms",
-    String(options.tailMs ?? 150),
-    "--frame-ms",
-    String(frameMs),
-    "--voiced-threshold",
-    String(vadThreshold),
-    "--pre-roll-ms",
-    String(preRollMs),
-    "--silence-hold-ms",
-    String(silenceHoldMs),
-    "--max-turn-ms",
-    String(maxTurnMs),
-    "--call-id",
-    options.callId,
-  ]
-
-  const envOverrides: Record<string, string> = {}
-  if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
-    envOverrides.BLUEBOX_API_KEY = options.apiKey.trim()
-  }
-  if (options.monitorDevice !== undefined && options.monitorDevice.trim() !== "") {
-    args.push("--monitor-device", options.monitorDevice.trim())
-  }
-  if (options.inputDevice !== undefined && options.inputDevice.trim() !== "") {
-    args.push("--input-device", options.inputDevice.trim())
-  } else {
-    const tapBin = options.tapBin ?? envInfo.audioTapBin
-    args.push("--tap-bin", tapBin)
-    args.push("--processes", (options.tapProcesses ?? DEFAULT_TAP_PROCESSES).join(","))
-    if (options.noMuteTap === true) {
-      args.push("--no-mute-tap")
-    }
-  }
-  if (options.modelId !== undefined && options.modelId.trim() !== "") {
-    args.push("--model", options.modelId.trim())
-  }
-  if (options.drainRxWhileSpeaking === false) {
-    args.push("--no-rx-drain-while-speaking")
-  }
-  if (options.objective !== undefined && options.objective.trim() !== "") {
-    args.push("--objective", options.objective.trim())
-  }
-  if (options.greeting !== undefined && options.greeting.trim() !== "") {
-    args.push("--greeting", options.greeting.trim())
-  }
-
-  const useHttpRelay =
-    options.relayUrl !== undefined &&
-    options.relayUrl.trim() !== "" &&
-    options.relayCallerKey !== undefined &&
-    options.relayCallerKey.trim() !== ""
-  if (useHttpRelay && options.relayUrl !== undefined && options.relayCallerKey !== undefined) {
-    args.push("--relay-url", options.relayUrl.trim())
-    envOverrides.BLUEBOX_RELAY_CALLER_KEY = options.relayCallerKey.trim()
-  }
-
-  const localBrain: CallBrain | undefined =
-    options.brain ??
-    (!useHttpRelay && options.relayHub !== undefined
-      ? createChatRelayBrain(options.relayHub, { timeoutMs: options.relayTimeoutMs })
-      : undefined)
-
-  const history: CallBrainHistoryEntry[] = []
-  let stopped = false
-  let turnGeneration = 0
-  let handleRef: LiveDuplexProcessHandle | undefined = undefined
-  let activeBrainFiber: Fiber.Fiber<void, never> | undefined = undefined
-
-  const pushHistory = (entry: CallBrainHistoryEntry): void => {
-    history.push(entry)
-    if (history.length > 20) {
-      history.splice(0, history.length - 20)
-    }
-  }
-
-  const handleLine = (line: string): void => {
-    const event = parseLiveDuplexEvent(line, options.callId)
-    if (event === undefined) {
-      return
-    }
-    options.onEvent?.(event)
-    if (event.type === "error") {
-      options.onError?.(event.detail)
-      return
-    }
-    if (event.type !== "heard" || localBrain === undefined || stopped) {
-      return
-    }
-
-    turnGeneration += 1
-    const myGen = turnGeneration
-    const historySnapshot = history.slice(-20)
-    pushHistory({ speaker: "TurnCaller", text: event.text })
-
-    if (activeBrainFiber !== undefined) {
-      const superseded = activeBrainFiber
-      activeBrainFiber = undefined
-      void runPromise(Effect.ignore(Fiber.interrupt(superseded)))
-    }
-
-    const fiber = runFork(
-      effect {
-        const reply =
-          localBrain.reply({
-            callId: options.callId,
-            objective: options.objective ?? "",
-            systemPrompt: options.systemPrompt,
-            history: historySnapshot,
-            heard: event.text,
-          }) catch (err) => {
-            if (!stopped && !err.interrupted) {
-              options.onError?.(err.detail)
-            }
-            return undefined
-          }
-        if (reply === undefined || reply.trim() === "" || stopped || myGen !== turnGeneration) {
-          return
-        }
-        pushHistory({ speaker: "TurnAgent", text: reply })
-        handleRef?.writeLine(
-          safeJsonStringify({
-            type: "speak",
-            text: reply,
-            voiceId: options.voiceId,
-            modelId: options.modelId,
-          }),
-        )
-      },
-    )
-    activeBrainFiber = fiber
-  }
-
-  const spawner = options.spawnDuplex ?? spawnDuplexProcess
-  const proc = try tryPromise({
-    try: () => spawner(pythonBin, args, handleLine, options.onError, envOverrides),
-    catch: (cause) =>
-      new PhoneTransportError({
-        transport: "mac-duplex",
-        operation: "spawn",
-        detail: scrubSecrets(toErrorMessage(cause)).text,
-      }),
-  })
-  handleRef = proc
-
-  return {
-    callId: options.callId,
-    pid: proc.pid,
-    exited: proc.exited,
-    speak(text, speakOpts) {
-      if (stopped || text.trim() === "") {
-        return
-      }
-      proc.writeLine(
-        safeJsonStringify({
-          type: "speak",
-          text,
-          voiceId: speakOpts?.voiceId ?? options.voiceId,
-          modelId: speakOpts?.modelId ?? options.modelId,
-        }),
-      )
-    },
-    sendDtmf(digits) {
-      if (stopped || digits.trim() === "") {
-        return
-      }
-      proc.writeLine(safeJsonStringify({ type: "dtmf", digits }))
-    },
-    stop() {
-      if (stopped) {
-        return
-      }
-      stopped = true
-      if (activeBrainFiber !== undefined) {
-        const running = activeBrainFiber
-        activeBrainFiber = undefined
-        void runPromise(Effect.ignore(Fiber.interrupt(running)))
-      }
-      if (options.relayHub !== undefined) {
-        void runPromise(Effect.ignore(options.relayHub.cancelCallTurns(options.callId)))
-      }
-      proc.writeLine(safeJsonStringify({ type: "stop" }))
-      proc.stop()
     },
   }
 }

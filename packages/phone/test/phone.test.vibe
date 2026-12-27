@@ -3,35 +3,35 @@ import { assert, describe, it } from "@effect/vitest"
 import { CARTESIA_API_KEY_SECRET_ID, Call, Pairing, Policy, containsSecretText, sha256Hex, toErrorMessage } from "@bluebox/core"
 import { computePcm16Rms, createVoiceClient, decodeWavToPcm16, encodePcm16ToWav, generateDtmfPcm16, resolveDataDir } from "@bluebox/voice"
 import {
+  type CallBrain,
   CallBrainError,
+  type ChatRelayHub,
   LATEST_SCHEMA_VERSION,
-  type LiveDuplexEvent,
   type MacCommandRunner,
   NOBODY_WOULD_TALK_MESSAGE,
   StorageError,
   appendSilenceTailWav,
   createCallOrchestrator,
   createCarrierTransport,
-  createChatRelayBrain,
   createChatRelayHub,
   createDeterministicVoiceBridge,
   createElizaRuntimeBrain,
   createMacContinuityTransport,
-  createOpenAiBrain,
   createRehearsalTransport,
-  createScriptedBrain,
   createVoiceClientBridge,
+  formatSpokenReply,
   openBlueboxStore,
-  segmentVoicedFrames,
   spawnAudioTapProcess,
-  startLiveDuplexSession,
 } from "../src/index.vibe"
 
 module node {
   import * as fs from "node:fs"
+  import * as http from "node:http"
+  import type { AddressInfo } from "node:net"
   import * as os from "node:os"
   import * as path from "node:path"
   import { DatabaseSync } from "node:sqlite"
+  import { text } from "node:stream/consumers"
 
   /** @throws {Error} */
   export function makeTempDir(prefix: string): string {
@@ -162,7 +162,8 @@ module node {
         );
         CREATE INDEX idx_call_turns_call ON call_turns(call_id, seq);
         CREATE TABLE saved_context (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-        INSERT INTO saved_context (key, value, updated_at) VALUES ('v1_key', 'preserved_across_v2', 1700000000000);
+        INSERT INTO calls (call_id, idempotency_key, destination, voice_id, mode, status, objective, created_at, updated_at)
+          VALUES ('call-v1', 'idem-v1', '+14155550101', 'af_heart', 'Rehearsal', 'CallCompleted', 'preserved_across_v2', 1700000000000, 1700000000000);
         CREATE TABLE secrets (
           secret_id TEXT PRIMARY KEY,
           label TEXT NOT NULL,
@@ -189,6 +190,30 @@ module node {
       `)
     } finally {
       db.close()
+    }
+  }
+
+  export async function startModel(answers: readonly { readonly status: number; readonly body: string }[]): Promise<{
+    readonly url: string
+    readonly asked: readonly { readonly key: string; readonly body: string }[]
+    readonly stop: () => void
+  }> {
+    const asked: { readonly key: string; readonly body: string }[] = []
+    const server = http.createServer((req, res) => {
+      void text(req).then((body) => {
+        const answer = answers[asked.length]
+        asked.push({ key: req.headers.authorization ?? "", body })
+        res.statusCode = answer?.status ?? 404
+        res.end(answer?.body)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    return {
+      url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
+      asked,
+      stop: () => {
+        server.close()
+      },
     }
   }
 
@@ -244,8 +269,35 @@ import {
   readRawSecretCiphertext,
   removeDir,
   seedLegacyV1Database,
+  startModel,
   withBlueboxEnvDir,
 } from node
+
+function answerWith(replies: readonly string[]): CallBrain {
+  let next = 0
+  return {
+    kind: "test",
+    effect reply() {
+      next += 1
+      return formatSpokenReply(replies[next - 1] ?? "")
+    },
+  }
+}
+
+function answerFrom(hub: ChatRelayHub): CallBrain {
+  return {
+    kind: "test",
+    effect reply(turn) {
+      const answer = hub.submitCallerTurn({ ...turn, timeoutMs: 5000 }) catch effect (err) => {
+        throw new CallBrainError({ adapter: "test", detail: err.detail })
+      }
+      if (answer.status !== "replied") {
+        throw new CallBrainError({ adapter: "test", detail: answer.status })
+      }
+      return answer.reply
+    },
+  }
+}
 
 effect function withTempDir<A, E>(fn: (dir: string) => A!E): A!(E | StorageError) {
   const dir = try Effect.try({
@@ -257,7 +309,7 @@ effect function withTempDir<A, E>(fn: (dir: string) => A!E): A!(E | StorageError
 
 describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
   it.live(
-    'persists all 4 machines, encrypted secrets, and saved context across restart without leaking raw secrets (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")',
+    'persists all 4 machines, and encrypted secrets across restart without leaking raw secrets (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")',
     () =>
       withTempDir(
         effect (dir) => {
@@ -280,7 +332,6 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               try store1.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
               try store1.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101" })
               try store1.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", rawApiKey)
-              try store1.setSavedContext("callback_window", "Weekdays 09:00-17:00 UTC")
 
               try store1.pairingMachine.send({
                 type: "startPairing",
@@ -394,11 +445,11 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               try ensuring(
                 effect {
                   const v = try migrated.getSchemaVersion()
-                  const preserved = try migrated.getSavedContext("v1_key")
+                  const preserved = try migrated.getCallRecord("call-v1")
                   const audit = try Effect.try(() => inspectIndexesAndLeaseQueryPlan(migrated.dbPath))
                   try Effect.try(() => {
                     assert.strictEqual(v, 2)
-                    assert.strictEqual(preserved?.value, "preserved_across_v2")
+                    assert.strictEqual(preserved?.objective, "preserved_across_v2")
                     assert.strictEqual(audit.indexes.includes("idx_calls_idem"), false)
                     assert.strictEqual(audit.indexes.includes("idx_call_turns_call"), false)
                     assert.strictEqual(audit.indexes.includes("idx_audio_leases_acquired"), true)
@@ -413,7 +464,6 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
           try ensuring(
             effect {
               const snap = try store2.getSnapshot()
-              const ctx = try store2.getSavedContext("callback_window")
               const secret = try store2.readSecret(CARTESIA_API_KEY_SECRET_ID)
               try Effect.try(() => {
                 assert.strictEqual(snap.voice.daemonStatus, "DaemonReady")
@@ -421,7 +471,6 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
                 assert.strictEqual(snap.policy.posture, "Supervised")
                 assert.deepStrictEqual(snap.policy.allowlist, ["+14155550101"])
                 assert.strictEqual(snap.pairing.tokens[0]?.status, "TokenActive")
-                assert.strictEqual(ctx?.value, "Weekdays 09:00-17:00 UTC")
                 assert.strictEqual(secret, rawApiKey)
               })
             },
@@ -546,12 +595,10 @@ describe('Rehearsal call orchestration, idempotency, and consent-gated recording
 
             const orchestrator = createCallOrchestrator({
               store,
-              brain: createScriptedBrain({
-                replies: [
-                  "Hello, I am an automated assistant checking store hours. Never repeat sk_car_1234567890abcdef.",
-                  "Thank you, goodbye.",
-                ],
-              }),
+              brain: answerWith([
+                "Hello, I am an automated assistant checking store hours. Never repeat sk_car_1234567890abcdef.",
+                "Thank you, goodbye.",
+              ]),
               transports: {
                 Rehearsal: createRehearsalTransport({ voiceBridge: clientBridge }),
               },
@@ -813,7 +860,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
   )
 })
 
-describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/DTMF (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and DTMF (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   it.live("handles timing-safe HTTP auth, caller barge-in interruption, and scrubbed replies across all brain adapters", () =>
     effect {
       const hub = try createChatRelayHub({ defaultTimeoutMs: 5000 })
@@ -876,7 +923,7 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
       })
       const secondResp = join secondTurnFiber
 
-      const relayBrain = createChatRelayBrain(hub, { timeoutMs: 2000 })
+      const relayBrain = answerFrom(hub)
       const brainFiber = fork relayBrain.reply({
         callId: "call-brain-relay",
         objective: "Confirm delivery",
@@ -888,24 +935,17 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
       try hub.submitAgentReply({ turnId: waited?.turnId, reply: "Yes, ready now." })
       const relayBrainReply = join brainFiber
 
-      const openAiBrain = createOpenAiBrain({
-        baseUrl: "http://127.0.0.1:11434/v1",
-        model: "local-qwen",
-        fetchImpl: async () => ({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({
-              choices: [{ message: { content: "Confirmed for 3pm with api_key=hidden_secret_1234." } }],
-            }),
-        }),
-      })
-      const openAiReply = try openAiBrain.reply({
-        callId: "call-llm",
-        objective: "Book slot",
-        history: [],
-        heard: "Does 3pm work?",
-      })
+      const model = try tryPromise(() =>
+        startModel([
+          { status: 200, body: JSON.stringify({ choices: [{ message: { content: "Confirmed for 3pm with api_key=hidden_secret_1234." } }] }) },
+          { status: 500, body: "model crashed, api_key=hidden_secret_1234" },
+        ]),
+      )
+      const httpBrain = createElizaRuntimeBrain({ endpointUrl: `${model.url}/v1/chat/completions`, apiKey: "eliza-test-key" })
+      const httpTurn = { callId: "call-llm", objective: "Book slot", history: [], heard: "Does 3pm work?" }
+      const httpReply = try httpBrain.reply(httpTurn)
+      const httpFailure = httpBrain.reply(httpTurn) catch (err) => err.detail
+      try Effect.try(() => model.stop())
 
       const elizaBrain = createElizaRuntimeBrain({
         runtime: {
@@ -947,13 +987,6 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
         reply: "Acknowledged cleanly.",
       })
 
-      const silent = new Int16Array(480)
-      const voiced = new Int16Array(480).fill(5000)
-      const segments = segmentVoicedFrames([silent, silent, voiced, voiced, silent, silent, silent], {
-        voicedThreshold: 0.005,
-        preRollFrames: 1,
-        silenceHoldFrames: 2,
-      })
       const dtmf = generateDtmfPcm16("15#", { sampleRate: 48000 })
 
       try Effect.try(() => {
@@ -964,7 +997,14 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
         assert.strictEqual((secondResp.body as { readonly status: string }).status, "replied")
         assert.strictEqual((secondResp.body as { readonly reply: string }).reply.includes("sk_car_"), false)
         assert.strictEqual(relayBrainReply, "Yes, ready now.")
-        assert.strictEqual(openAiReply.includes("hidden_secret_1234"), false)
+        assert.strictEqual(httpReply.startsWith("Confirmed for 3pm"), true)
+        assert.strictEqual(httpReply.includes("hidden_secret_1234"), false)
+        assert.strictEqual(httpFailure, "ElizaOS HTTP 500: model crashed, api_key=[REDACTED:SECRET_ASSIGNMENT]")
+        assert.strictEqual(model.asked[0]?.key, "Bearer eliza-test-key")
+        assert.deepStrictEqual((JSON.parse(model.asked[0]?.body ?? "") as { readonly messages: unknown[] }).messages.at(-1), {
+          role: "user",
+          content: "Does 3pm work?",
+        })
         assert.strictEqual(elizaReply.startsWith("Received:"), true)
         assert.strictEqual(elizaTimeoutErr.tag, "CallBrainError")
         assert.strictEqual(elizaTimeoutErr.detail.toLowerCase().includes("timed out"), true)
@@ -972,7 +1012,6 @@ describe('ChatRelayHub barge-in, timing-safe auth, CallBrain adapters, and VAD/D
         assert.strictEqual(enqueued.maxChars, 400)
         assert.strictEqual(replyForEnqueued.ok, true)
         assert.strictEqual(replyForEnqueued.reply, "Acknowledged cleanly.")
-        assert.strictEqual(segments.length, 1)
         assert.strictEqual(computePcm16Rms(dtmf) > 0.05, true)
       })
     },
@@ -1137,7 +1176,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
     ),
   )
 
-  it.live("refuses silent takeover of dead-PID needsHangup lease, fails errored rehearsals cleanly, and interrupts concurrent ChatRelayBrain turns", () =>
+  it.live("refuses silent takeover of dead-PID needsHangup lease, fails errored rehearsals cleanly, and interrupts concurrent relay turns", () =>
     withTempDir(
       effect (dir) => {
         const store = try openBlueboxStore(dir)
@@ -1186,7 +1225,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
             const relayHub = try createChatRelayHub({ defaultTimeoutMs: 5000 })
             const relayOrchestrator = createCallOrchestrator({
               store,
-              brain: createChatRelayBrain(relayHub, { timeoutMs: 5000 }),
+              brain: answerFrom(relayHub),
               relayHub,
               transports: {
                 Rehearsal: createRehearsalTransport({ voiceBridge: createDeterministicVoiceBridge() }),
@@ -1209,7 +1248,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
                   synthesize: true,
                 }) catch (err) => ({
                   failedTag: err._tag,
-                  interrupted: err._tag === "CallBrainError" && err.interrupted === true,
+                  interrupted: err._tag === "CallBrainError" && err.detail === "interrupted",
                 })
               )
             }
@@ -1263,8 +1302,8 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
   )
 })
 
-describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
-  it.live("plays synthesized WAV and DTMF onto BlackHole 2ch when playAudioToVirtualMic is enabled and bridges live JSONL duplex turns", () =>
+describe('Mac CoreAudio playback and the caller key of the relay (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+  it.live("plays synthesized WAV and DTMF onto BlackHole 2ch when playAudioToVirtualMic is enabled and hands a caller transcript to the agent", () =>
     withTempDir(
       effect (dir) => {
         const store = try openBlueboxStore(dir)
@@ -1306,12 +1345,6 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
             const spoken = try transport.speak(ctx, "Hello through virtual mic")
             const dtmfWav = try transport.sendDtmf(ctx, "15#")
 
-            const linuxDuplexErr =
-              startLiveDuplexSession({
-                callId: "duplex-linux",
-                platformOverride: "linux",
-              }) catch (err) => err._tag
-
             const hub = try createChatRelayHub({ defaultTimeoutMs: 2000 })
             const transcriptRelayFiber = fork hub.handleHttpRequest({
               method: "POST",
@@ -1324,73 +1357,6 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
             try hub.submitAgentReply({ turnId: pendingAlias?.turnId, reply: "Got your transcript." })
             const transcriptRelayResp = join transcriptRelayFiber
 
-            const capturedEvents: LiveDuplexEvent[] = []
-            const writtenLines: string[] = []
-            let spawnedArgs: readonly string[] = []
-            let spawnedEnv: Readonly<Record<string, string>> | undefined = undefined
-            let emitLine: ((line: string) => void) | undefined = undefined
-            let duplexStopped = false
-            const duplexApiKey = "bbx_duplex_secret_api_key_12345"
-            const duplexRelayCallerKey = "bbx_duplex_secret_caller_key_67890"
-
-            const session = try startLiveDuplexSession({
-              callId: "duplex-live-1",
-              objective: "Confirm appointment",
-              voiceId: "bf_isabella",
-              modelId: "paradee-8m",
-              apiKey: duplexApiKey,
-              relayUrl: "http://127.0.0.1:4299",
-              relayCallerKey: duplexRelayCallerKey,
-              outputDevice: "BlackHole 2ch",
-              monitorDevice: "MacBook Pro Speakers",
-              platformOverride: "darwin",
-              pythonBin: "/opt/bluebox/venv/bin/python",
-              duplexScriptPath: "/opt/bluebox/bluebox_mac_duplex.py",
-              fileExists: () => true,
-              brain: createScriptedBrain({ replies: ["Confirmed for two o'clock."] }),
-              onEvent: (ev) => capturedEvents.push(ev),
-              spawnDuplex: async (_file, args, onLine, _onError, envOverrides) => {
-                spawnedArgs = args
-                spawnedEnv = envOverrides
-                emitLine = onLine
-                return {
-                  pid: 4242,
-                  exited: Promise.resolve(0),
-                  writeLine(line) {
-                    writtenLines.push(line)
-                  },
-                  stop() {
-                    duplexStopped = true
-                  },
-                }
-              },
-            })
-
-            try Effect.try(() => {
-              emitLine?.(
-                JSON.stringify({
-                  type: "ready",
-                  callId: "duplex-live-1",
-                  inputSource: "tap:Phone,FaceTime,avconferenced,callservicesd",
-                  outputDevice: "BlackHole 2ch",
-                  sampleRate: 48000,
-                }),
-              )
-              emitLine?.(
-                JSON.stringify({
-                  type: "heard",
-                  callId: "duplex-live-1",
-                  text: "What time is our appointment?",
-                  sttLatencyMs: 32.4,
-                  audioMs: 1450,
-                  engine: "phonon-2",
-                }),
-              )
-            })
-            try sleep(Duration.millis(40))
-            session.sendDtmf("42#")
-            session.stop()
-
             try Effect.try(() => {
               assert.strictEqual(playbackCalls.length, 2)
               assert.strictEqual(playbackCalls[0]?.file, "/opt/bluebox/venv/bin/python")
@@ -1399,32 +1365,8 @@ describe('Mac CoreAudio duplex playback and startLiveDuplexSession wiring (spec/
               assert.strictEqual(decodeWavToPcm16(playbackCalls[0]?.bytes ?? new Uint8Array(0))?.sampleRate, 48000)
               assert.strictEqual(spoken.byteLength, playbackCalls[0]?.bytes.byteLength)
               assert.strictEqual(dtmfWav.byteLength, playbackCalls[1]?.bytes.byteLength)
-              assert.strictEqual(linuxDuplexErr, "UnsupportedPlatformError")
               assert.strictEqual(pendingAlias?.heard, "Caller via transcript key")
               assert.strictEqual(transcriptRelayResp.status, 200)
-              assert.strictEqual(spawnedArgs.includes("duplex"), true)
-              assert.strictEqual(spawnedArgs.includes("BlackHole 2ch"), true)
-              assert.strictEqual(spawnedArgs.includes("--api-key"), false)
-              assert.strictEqual(spawnedArgs.includes("--caller-key"), false)
-              assert.strictEqual(spawnedArgs.includes(duplexApiKey), false)
-              assert.strictEqual(spawnedArgs.includes(duplexRelayCallerKey), false)
-              assert.strictEqual(spawnedEnv?.["BLUEBOX_API_KEY"], duplexApiKey)
-              assert.strictEqual(spawnedEnv?.["BLUEBOX_RELAY_CALLER_KEY"], duplexRelayCallerKey)
-              assert.strictEqual(capturedEvents.length, 2)
-              assert.strictEqual(capturedEvents[1]?.type, "heard")
-              assert.strictEqual(
-                writtenLines.some((line) => line.includes('"type":"speak"') && line.includes("Confirmed for two o'clock.")),
-                true,
-              )
-              assert.strictEqual(
-                writtenLines.some((line) => line.includes('"type":"dtmf"') && line.includes('"digits":"42#"')),
-                true,
-              )
-              assert.strictEqual(
-                writtenLines.some((line) => line.includes('"type":"stop"')),
-                true,
-              )
-              assert.strictEqual(duplexStopped, true)
             })
           },
           store.close(),

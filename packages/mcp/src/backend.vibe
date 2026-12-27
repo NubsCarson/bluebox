@@ -13,14 +13,11 @@ import {
   normalizePhoneNumber,
   safeJsonStringify,
   scrubSecrets,
-  slugify,
   toErrorMessage,
 } from "@bluebox/core"
-import { encodePcm16ToWav, pcm16ToBytes, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import {
   clampContactsLimit,
-  type ContactsSearchExecutor,
   type ContactsSearchResult,
 } from "./contacts.ts"
 import { randomOpaqueToken } from "./platform.ts"
@@ -171,173 +168,12 @@ export service BlueboxMcpBackend {
   }): ContactsSearchResult!McpToolError
 }
 
-export interface InMemoryBlueboxBackendOptions {
-  readonly searchContacts?: ContactsSearchExecutor
-}
-
 export type BlueboxMcpCoreServices =
   | Voice.Machine
   | Policy.Machine
   | Call.Machine
   | Pairing.Machine
   | BlueboxMcpBackend
-
-export effect function makeInMemoryBlueboxBackend(
-  options?: InMemoryBlueboxBackendOptions,
-): BlueboxMcpBackend.Shape!! {
-  const clips = new Map<string, Uint8Array>()
-  const metadata = new Map<string, CallMetaRecord>()
-  const relayQueue: PendingRelayTurn[] = []
-  const relayReplies = new Map<string, { readonly text: string; readonly endCall: boolean }>()
-
-  return {
-    effect getVoiceHealth() {
-      return {
-        daemonStatus: "DaemonReady",
-        ttsEngines: ["paradee-8m", "kokoro-82m"],
-        sttEngines: ["phonon-2", "faster-whisper"],
-        warmupMs: 12,
-      }
-    },
-    effect synthesize(input) {
-      const { pcm16 } = synthesizeTestSpeechPcm16(input.text, {
-        sampleRate: input.sampleRate,
-        speed: input.speed,
-      })
-      const durationMs = Math.max(100, Math.round((pcm16.length / Math.max(1, input.sampleRate)) * 1000))
-      const audioBytes = input.format === "raw" ? pcm16ToBytes(pcm16) : encodePcm16ToWav(pcm16, input.sampleRate)
-      const mimeType = input.format === "raw"
-        ? "application/octet-stream"
-        : input.format === "mp3"
-          ? "audio/mpeg"
-          : "audio/wav"
-      const engine: Voice.VoiceEngineKind = input.modelId === "kokoro-82m" ? "EngineKokoro" : "EngineParadee"
-      return { audioBytes, mimeType, engine, sampleRate: input.sampleRate, durationMs }
-    },
-    effect transcribe(input) {
-      return {
-        text: input.audioBytes.byteLength > 44 ? "Local audio transcription ready" : "",
-        language: input.language ?? "en-US",
-        durationMs: Math.max(100, Math.round(input.audioBytes.byteLength / 32)),
-        engine: "SttPhonon2",
-        words: [
-          { word: "Local", start: 0, end: 0.2 },
-          { word: "audio", start: 0.21, end: 0.45 },
-        ],
-      }
-    },
-    effect storeVoiceClip(input) {
-      const suffix = (try orDie(Effect.try(() => randomOpaqueToken(6)))).slice(0, 8).toLowerCase()
-      const voiceId = `clone_${slugify(input.name, "voice", 32)}_${suffix}`
-      clips.set(voiceId, input.audioBytes)
-      return { stored: true, voiceId, clipPath: `memory://voices/${voiceId}.wav` }
-    },
-    effect saveCallMetadata(meta) {
-      metadata.set(meta.callId, meta)
-    },
-    effect getCallMetadata(callId) {
-      return metadata.get(callId)
-    },
-    effect listCallMetadata() {
-      return Object.fromEntries(metadata.entries())
-    },
-    effect listCallSummaries() {
-      const out: Record<string, CallSummaryRecord> = {}
-      for (const [callId, rec] of metadata.entries()) {
-        out[callId] = { objective: rec.objective, transcriptCount: rec.turns.length }
-      }
-      return out
-    },
-    effect runRehearsal(input) {
-      const now = new Date().toISOString()
-      const turns: CallTranscriptTurn[] = [
-        {
-          speaker: "TurnSystem",
-          text: `Rehearsal started for ${input.destination}: ${input.objective}`,
-          timestamp: now,
-        },
-      ]
-      const prompts = input.callerTurns.length > 0
-        ? input.callerTurns.slice(0, input.maxTurns)
-        : ["Hello, how can I help you today?"]
-      for (const heard of prompts) {
-        turns.push({ speaker: "TurnCaller", text: heard, timestamp: now })
-        turns.push({
-          speaker: "TurnAgent",
-          text: `Hello, this is an automated Bluebox assistant calling regarding: ${input.objective.slice(0, 180)}`,
-          timestamp: now,
-        })
-      }
-      return {
-        turns,
-        summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
-      }
-    },
-    effect dialPreparedCall(input) {
-      return {
-        launched: true,
-        detail: `Transport armed for ${input.call.mode} to ${input.call.destination}`,
-      }
-    },
-    effect hangupCallTransport() {
-      return { confirmed: true }
-    },
-    effect enqueueRelayCallerTurn(callId, heard) {
-      const turnId = `relay-${(try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)}`
-      const turn: PendingRelayTurn = {
-        turnId,
-        callId,
-        heard,
-        createdAt: new Date().toISOString(),
-      }
-      relayQueue.push(turn)
-      return turn
-    },
-    effect pollRelayTurn(input) {
-      const index = input.callId
-        ? relayQueue.findIndex((item) => item.callId === input.callId)
-        : relayQueue.length > 0
-          ? 0
-          : -1
-      return index >= 0 ? relayQueue[index] : undefined
-    },
-    effect replyRelayTurn(input) {
-      const index = input.turnId
-        ? relayQueue.findIndex((item) => item.turnId === input.turnId && item.callId === input.callId)
-        : relayQueue.findIndex((item) => item.callId === input.callId)
-      if (index < 0) {
-        return { delivered: false }
-      }
-      const removed = relayQueue.splice(index, 1)[0]
-      if (!removed) {
-        return { delivered: false }
-      }
-      relayReplies.set(removed.turnId, { text: input.text, endCall: input.endCall })
-      return { delivered: true, turnId: removed.turnId }
-    },
-    effect searchContacts(input) {
-      if (options?.searchContacts) {
-        const provider = options.searchContacts
-        return tryPromise(() => provider(input.query, input.limit)) catch effect (err) => {
-          throw new McpToolError({
-            code: "BACKEND_ERROR",
-            message: `Contacts search failed: ${scrubSecrets(toErrorMessage(err)).text}`,
-          })
-        }
-      }
-      return {
-        supported: true,
-        platform: "darwin",
-        query: input.query,
-        contacts: [],
-      }
-    },
-  }
-}
-
-export function inMemoryBlueboxBackendLayer(options?: InMemoryBlueboxBackendOptions) {
-  return Layer.effect(BlueboxMcpBackend, makeInMemoryBlueboxBackend(options))
-}
 
 export effect function captureBlueboxMcpLayer(): Layer.Layer<BlueboxMcpCoreServices>!!BlueboxMcpCoreServices {
   const voice = try Voice.Machine

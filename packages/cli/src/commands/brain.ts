@@ -74,17 +74,13 @@ function readBrainKey(kind: BrainBackendKind): string | undefined {
   return kind === "eliza" ? process.env.ELIZA_API_KEY?.trim() : undefined;
 }
 
-function brainHeaders(kind: BrainBackendKind): Record<string, string> {
-  const apiKey = readBrainKey(kind);
-  return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
-}
-
 async function probeJsonEndpoint(url: string, timeoutMs: number, kind: BrainBackendKind): Promise<Record<string, unknown> | undefined> {
   const checked = validateBrainUrl(url);
   if (!checked.ok) return undefined;
+  const apiKey = readBrainKey(kind);
   try {
     const res = await fetch(checked.url, {
-      headers: { accept: "application/json", ...brainHeaders(kind) },
+      headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -231,52 +227,34 @@ export async function generateBrainReply(
     throw new Error(checked.message);
   }
   const t0 = performance.now();
-  const headers = { "content-type": "application/json", ...brainHeaders(brain.kind) };
+  const { askModel } = await import("@bluebox/phone");
+  const apiKey = readBrainKey(brain.kind);
   const signal = AbortSignal.timeout(Math.max(100, timeoutMs));
-
-  if (brain.kind === "eliza") {
-    const lastUser = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
-    const res = await fetch(`${checked.url}/api/messaging/submit`, {
-      method: "POST",
-      headers,
-      redirect: "error",
-      signal,
-      body: JSON.stringify({
-        text: lastUser,
-        system: systemPrompt,
-        source: "bluebox",
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`ElizaOS brain HTTP ${String(res.status)}`);
-    }
-    const payload = (await res.json()) as Record<string, unknown>;
-    const candidate = payload.text ?? payload.reply ?? payload.content;
-    const rawText = typeof candidate === "string" ? candidate.trim() : "";
-    return formatReplyOutput(rawText, t0);
-  }
-
-  const res = await fetch(`${checked.url}/chat/completions`, {
-    method: "POST",
-    headers,
-    redirect: "error",
-    signal,
-    body: JSON.stringify({
-      model: brain.model,
-      messages: [{ role: "system", content: systemPrompt }, ...history],
-      max_tokens: maxTokens,
-      temperature: 0.72,
-    }),
-  });
-  if (!res.ok) {
-    const { scrubSecrets } = await import("@bluebox/core");
-    const errText = scrubSecrets((await res.text()).slice(0, 300)).text;
-    throw new Error(`Local brain HTTP ${String(res.status)}: ${errText}`);
-  }
-  const data = (await res.json()) as {
-    readonly choices?: readonly { readonly message?: { readonly content?: string } }[];
-  };
-  const raw = String(data.choices?.[0]?.message?.content ?? "").trim();
+  const raw =
+    brain.kind === "eliza"
+      ? await askModel({
+          name: "ElizaOS brain",
+          url: `${checked.url}/api/messaging/submit`,
+          apiKey,
+          signal,
+          body: {
+            text: history.findLast((turn) => turn.role === "user")?.content ?? "",
+            system: systemPrompt,
+            source: "bluebox",
+          },
+        })
+      : await askModel({
+          name: "Local brain",
+          url: `${checked.url}/chat/completions`,
+          apiKey,
+          signal,
+          body: {
+            model: brain.model,
+            messages: [{ role: "system", content: systemPrompt }, ...history],
+            max_tokens: maxTokens,
+            temperature: 0.72,
+          },
+        });
   return formatReplyOutput(raw, t0);
 }
 

@@ -15,7 +15,6 @@ export {
 
 export {
   type AudioRouteLeasePayload,
-  type AudioRouteLeaseRecord,
   BlueboxStore,
   type BlueboxStoreHandle,
   type BlueboxStoreSnapshot,
@@ -24,10 +23,8 @@ export {
   LATEST_SCHEMA_VERSION,
   type MachineName,
   type OpenBlueboxStoreOptions,
-  type SavedContextRecord,
   type SecretMetadata,
   type StaleLeaseRecoveryResult,
-  liveBlueboxStoreLayer,
   openBlueboxStore,
 } from "./store.vibe"
 
@@ -44,34 +41,20 @@ export {
   DEFAULT_SPOKEN_MAX_CHARS,
   type ElizaBrainOptions,
   type ElizaRuntimeLike,
-  type FetchLike,
-  type FetchResponseLike,
-  type OpenAiBrainOptions,
   type RelayHttpRequest,
   type RelayHttpResponse,
-  type ScriptedBrainOptions,
-  createChatRelayBrain,
+  askModel,
   createChatRelayHub,
   createElizaRuntimeBrain,
-  createOpenAiBrain,
   NO_BRAIN_MESSAGE,
   createAbsentBrain,
-  createScriptedBrain,
   formatSpokenReply,
 } from "./brain.vibe"
 
 export {
-  CARTESIA_API_KEY_SECRET_ID,
   type CallTransport,
   type CarrierTransport,
   type CarrierTransportOptions,
-  DEFAULT_TAP_PROCESSES,
-  DEFAULT_VAD_CONFIG,
-  DEFAULT_VIRTUAL_MIC_DEVICE,
-  type LiveDuplexEvent,
-  type LiveDuplexProcessHandle,
-  type LiveDuplexSession,
-  type LiveDuplexSessionOptions,
   type MacAudioDevice,
   type MacCommandRunner,
   type MacContinuityTransport,
@@ -82,7 +65,6 @@ export {
   type TransportDialResult,
   type TransportHangupResult,
   type TransportSpeakResult,
-  type VadConfig,
   type VoiceBridge,
   type VoiceSynthesisInput,
   NOBODY_WOULD_TALK_MESSAGE,
@@ -92,9 +74,7 @@ export {
   createMacContinuityTransport,
   createRehearsalTransport,
   createVoiceClientBridge,
-  segmentVoicedFrames,
   spawnAudioTapProcess,
-  startLiveDuplexSession,
 } from "./transports.vibe"
 
 export {

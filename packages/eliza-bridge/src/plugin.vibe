@@ -913,18 +913,11 @@ export function createElizaCallBrain(
           return createElizaRuntimeBrain({
             runtime: {
               useModel: async (modelType, params) => {
-                const raw = await boundUseModel(modelType, {
-                  prompt: params.prompt,
-                  ...(params.system !== undefined ? { system: params.system } : {}),
-                  ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
-                  ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-                })
+                const raw = await boundUseModel(modelType, params)
                 return typeof raw === "string" ? raw : String(raw ?? "")
               },
             },
-            modelType: ElizaModelType.RESPONSE_HANDLER,
             timeoutMs,
-            maxTokens: 160,
           })
         })()
       : createElizaRuntimeBrain({
@@ -934,7 +927,6 @@ export function createElizaCallBrain(
           ...(target.bearerToken ? { apiKey: target.bearerToken } : {}),
           ...(target.model ? { model: target.model } : {}),
           timeoutMs,
-          maxTokens: 160,
         })
 
   return {

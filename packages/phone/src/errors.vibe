@@ -24,8 +24,6 @@ export error HangupRequiredError {
 export error CallBrainError {
   adapter: string
   detail: string
-  statusCode?: number
-  interrupted?: boolean
 }
 
 export error ChatRelayError {
@@ -43,7 +41,6 @@ export error PhoneTransportError {
   transport: string
   operation: string
   detail: string
-  statusCode?: number
 }
 
 export error InvalidDestinationError {

@@ -1,12 +1,12 @@
 // spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
 import { assert, describe, it } from "@effect/vitest"
-import { Call, Pairing, Policy, Voice, base64Encode, toErrorMessage } from "@bluebox/core"
+import { base64Encode, toErrorMessage } from "@bluebox/core"
 import {
   OAuthServerStore,
-  inMemoryBlueboxBackendLayer,
-  oauthServerStoreLayer,
+  makeBlueboxRuntimeMcpLayer,
   startHttpMcpServer,
 } from "@bluebox/mcp"
+import { createChatRelayHub, openBlueboxStore } from "@bluebox/phone"
 import { createVoiceClient, createVoiceHttpHandler } from "@bluebox/voice"
 import defaultPlugin, {
   BlueboxService,
@@ -24,14 +24,35 @@ import defaultPlugin, {
   type ModelRegistrationMetadata,
 } from "../src/index.vibe"
 
+module node {
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-eliza-test-"))
+  }
+
+  /** @throws {never} */
+  export function removeDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+import { makeTempDir, removeDir } from node
+
 function makeBridgeLayers() {
-  return Layer.mergeAll(
-    Voice.machine(),
-    Policy.machine(),
-    Call.machine(),
-    Pairing.machine(),
-    inMemoryBlueboxBackendLayer(),
-    oauthServerStoreLayer(),
+  return Layer.unwrap(
+    effect {
+      const dir = try acquireRelease(sync(() => makeTempDir()), (made) => sync(() => removeDir(made)))
+      const store = try acquireRelease(orDie(openBlueboxStore({ dataDir: dir })), (opened) => opened.close())
+      return makeBlueboxRuntimeMcpLayer({
+        store,
+        voiceClient: createVoiceClient({ mode: "test", dataDir: dir }),
+        relayHub: try createChatRelayHub(),
+      })
+    },
   )
 }
 
