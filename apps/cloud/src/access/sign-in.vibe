@@ -35,6 +35,11 @@ export effect function readEmail(raw: string): string!Refused {
   return email
 }
 
+function mailboxOf(email: string): string {
+  const at = email.lastIndexOf("@")
+  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}${email.slice(at)}`
+}
+
 function nameInRules(env: Env, email: string): string {
   return email === env.CLOUD_OWNER_EMAIL.trim().toLowerCase() ? ownerEmail : `person:${email}`
 }
@@ -60,8 +65,9 @@ export effect function askCode(asked: Asked, rawEmail: string): { readonly codeI
     throw new Refused({ code: "NOT_OPEN" })
   }
   try countTry(asked, "code-visitor")
-  try countTry(asked, "code-email-hour", email)
-  try countTry(asked, "code-email-day", email)
+  const mailbox = mailboxOf(email)
+  try countTry(asked, "code-email-hour", mailbox)
+  try countTry(asked, "code-email-day", mailbox)
   const codeId = newId("code")
   afterwards(asked, mailCode(env, now, codeId, email))
   return { codeId }

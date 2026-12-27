@@ -230,6 +230,41 @@ describe("Hosted speech", () => {
     expect(before - (await moneyLeft())).toBe(3_000);
   });
 
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together"
+  test("stops at the owner's limit when every job fails, and the failed jobs cost the customer nothing", async () => {
+    const db = cloud.env.DB;
+    const before = await moneyLeft();
+    await db.prepare("UPDATE desk SET day_limit = day_total + 180000").run();
+    speech.feel("says nothing");
+    const asked = speech.asked.length;
+    const answers = [];
+    for (let turn = 0; turn < 6; turn += 1) answers.push((await speak("a".repeat(2_000))).error);
+    expect(answers).toEqual([...Array.from({ length: 3 }, () => "PROVIDER_FAILED"), "HOUSE_LIMIT", "HOUSE_LIMIT", "HOUSE_LIMIT"]);
+    expect(speech.asked).toHaveLength(asked + 3);
+    expect(await moneyLeft()).toBe(before);
+    await db.prepare("UPDATE desk SET day_limit = 50000000").run();
+    speech.feel("well");
+    expect((await speak("Hello")).status).toBe(200);
+  });
+
+  test("starts no more for an account after 100 failed jobs in a day, so it cannot use up the day of all others", async () => {
+    const db = cloud.env.DB;
+    await db.prepare("DELETE FROM tries WHERE what LIKE 'job-failed:%'").run();
+    speech.feel("says nothing");
+    const before = await moneyLeft();
+    const failed = [];
+    for (let turn = 0; turn < 100; turn += 1) failed.push((await speak("a")).error);
+    expect(new Set(failed)).toEqual(new Set(["PROVIDER_FAILED"]));
+    speech.feel("well");
+    const refused = await speak("Hello");
+    expect(refused).toMatchObject({ status: 429, error: "TOO_OFTEN" });
+    expect(refused.body.toString("utf8")).toContain("100 of your jobs failed today");
+    expect((await hear(wav(1))).error).toBe("TOO_OFTEN");
+    expect(await moneyLeft()).toBe(before);
+    await db.prepare("UPDATE tries SET window = window - 86400 WHERE what LIKE 'job-failed:%'").run();
+    expect((await speak("Hello")).status).toBe(200);
+  });
+
   test("writes no words and no sound into its database or logs", async () => {
     const secret = "marmalade elephant";
     await speak(secret);

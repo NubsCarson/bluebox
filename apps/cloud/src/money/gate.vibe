@@ -1,7 +1,9 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, type WalletView } from "@bluebox/core"
-import { linksMayWork, type Desk } from "../../gen/cloud__desk.ts"
+import { linksFor, linksMayWork, type Desk } from "../../gen/cloud__desk.ts"
+import { one } from "../db.vibe"
+import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { readWallet } from "./wallet.vibe"
 
@@ -71,7 +73,13 @@ export effect function readPlan(db: D1Database, accountId: string, now: number):
   }
 }
 
-export effect function mayUseLinks(db: D1Database, accountId: string, now: number): PlanRow!Refused {
+effect function isOwner(env: Env, accountId: string): boolean!! {
+  const email = env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
+  return email !== "" && (try one(env.DB, "SELECT 1 FROM accounts WHERE id = ? AND email = ?", accountId, email)) !== null
+}
+
+export effect function linksAllowed(env: Env, accountId: string, now: number): number!Refused {
+  const { DB: db } = env
   const desk = try readDesk(db)
   if (!linksMayWork(deskState(desk))) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
@@ -83,9 +91,9 @@ export effect function mayUseLinks(db: D1Database, accountId: string, now: numbe
   if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
     throw new Refused({ code: "FROZEN" })
   }
-  const plan = try readPlan(db, accountId, now)
-  if (!plan.open) {
+  const links = linksFor(try isOwner(env, accountId), (try readPlan(db, accountId, now)).links)
+  if (links === 0) {
     throw new Refused({ code: "NO_PLAN" })
   }
-  return plan
+  return links
 }

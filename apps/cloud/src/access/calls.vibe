@@ -21,10 +21,11 @@ effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
   return { gives: try viewAccount(asked.env, person, asked.now) }
 }
 
-effect function signedInJustNow(asked: Asked, person: Person): void!Refused {
+effect function mayAddAWayIn(asked: Asked, person: Person): void!Refused {
   if (!isFresh(person.signedInAt, asked.now)) {
     throw new Refused({ code: "SIGN_IN_AGAIN" })
   }
+  try countTry(asked, "new-way-in", person.accountId)
 }
 
 effect function fromOurPages(asked: Asked): void!Refused {
@@ -104,7 +105,7 @@ export const accessPersonCalls: PersonHandlers<
     return { gives: null, cookie: NO_COOKIE }
   },
   "POST /api/cloud/passkeys": effect (asked, person) => {
-    try signedInJustNow(asked, person)
+    try mayAddAWayIn(asked, person)
     try addPasskey(asked, person)
     return try show(asked, person)
   },
@@ -118,7 +119,7 @@ export const accessPersonCalls: PersonHandlers<
     return try show(asked, person)
   },
   "POST /api/cloud/projects/:id/keys": effect (asked, person) => {
-    try signedInJustNow(asked, person)
+    try mayAddAWayIn(asked, person)
     const projectId = asked.params.id ?? ""
     const fields = try readFields(asked.request)
     const name = try readName(fields.name)

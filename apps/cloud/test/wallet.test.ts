@@ -1,7 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
-import { mayUseLinks, readPlan } from "../src/money/gate.vibe";
+import { linksAllowed } from "../src/money/gate.vibe";
 import { tidyMoney } from "../src/money/tidy.vibe";
 import { finish, hold, readWallet, recordPayment, release, type Job, type PaymentFacts } from "../src/money/wallet.vibe";
 import { addAccount, codeOf, run, startCloud, type RunningCloud } from "./cloud.ts";
@@ -113,26 +113,31 @@ describe("A wallet in a real local database", () => {
 
     const last = await run(hold(db, speak("acc_stop", 30), day));
     expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("HOUSE_LIMIT");
-    await run(release(db, last, day));
-    expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("done");
+    await run(finish(db, last, 20, day));
+    const failed = await run(hold(db, speak("acc_stop", 10), day));
+    expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("HOUSE_LIMIT");
+    const before = await moneyLeft("acc_stop");
+    await run(release(db, failed, day));
+    expect((await moneyLeft("acc_stop")) - before).toBe(300);
+    expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("HOUSE_LIMIT");
+    expect(await codeOf(hold(db, speak("acc_stop", 10), day + 86_400))).toBe("done");
   });
 
   test("opens links only with links switched on, a paid plan and no dispute", async () => {
     const db = cloud.env.DB;
     await addAccount(cloud.env, "acc_link", "link@example.com");
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON))).toBe("NOT_OPEN");
+    expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("NOT_OPEN");
     await db.prepare("UPDATE desk SET links_open = 1, stopped = 0").run();
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON))).toBe("NO_PLAN");
+    expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("NO_PLAN");
     await db
       .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES ('acc_link', 'Pro', 'sub_1', ?, 1)")
       .bind(NOON)
       .run();
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON))).toBe("done");
-    expect((await run(readPlan(db, "acc_link", NOON))).links).toBe(1);
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON + 3 * 86_400))).toBe("NO_PLAN");
+    expect(await run(linksAllowed(cloud.env, "acc_link", NOON))).toBe(1);
+    expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON + 3 * 86_400))).toBe("NO_PLAN");
     await run(recordPayment(db, "acc_link", paid({ id: "pi_link", item: "Pro", charged: 2000, disputed: true }), NOON));
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON))).toBe("FROZEN");
+    expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("FROZEN");
     await db.prepare("UPDATE desk SET stopped = 1").run();
-    expect(await codeOf(mayUseLinks(db, "acc_link", NOON))).toBe("STOPPED");
+    expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("STOPPED");
   });
 });

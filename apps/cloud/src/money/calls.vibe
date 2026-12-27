@@ -84,16 +84,22 @@ export const moneyPersonCalls: PersonHandlers<
   | "POST /api/cloud/portal"
 > = {
   "GET /api/cloud/wallet": effect ({ env, now }, { accountId }) => ({ gives: try walletView(env.DB, accountId, now) }),
-  "POST /api/cloud/wallet/stopped": effect ({ env, now, request }, { accountId }) => {
+  "POST /api/cloud/wallet/stopped": effect (asked, { accountId }) => {
+    const { env, now, request } = asked
     const stopped = try flag(try readFields(request), "stopped")
+    if (!stopped) {
+      try countTry(asked, "wallet-change", accountId)
+    }
     try setWallet(env.DB, accountId, { type: stopped ? "stop" : "resume" }, now)
     return { gives: try walletView(env.DB, accountId, now) }
   },
-  "POST /api/cloud/wallet/day-limit": effect ({ env, now, request }, { accountId }) => {
+  "POST /api/cloud/wallet/day-limit": effect (asked, { accountId }) => {
+    const { env, now, request } = asked
     const { micros } = try readFields(request)
     if (typeof micros !== "number" || !Number.isSafeInteger(micros)) {
       throw new Refused({ code: "BAD_REQUEST" })
     }
+    try countTry(asked, "wallet-change", accountId)
     try setWallet(env.DB, accountId, { type: "setDayLimit", limit: micros }, now)
     const wallet = try walletView(env.DB, accountId, now)
     if (wallet.dayLimit !== micros) {

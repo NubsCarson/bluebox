@@ -310,16 +310,29 @@ describe("A request over a link", () => {
   }, 30_000);
 });
 
-describe("Agents that knock on a link", () => {
-  test("cannot fill it up: old knocks make room for a new agent, and an approved agent stays", async () => {
-    const linked = await newLinked("popular");
-    const box = boxOf(cloud.env, linked.linkId);
-    const at = {
-      resource: linked.address,
-      issuer: `${cloud.address}/oauth/${linked.linkId}`,
-      approvalPage: `${cloud.address}/approve/${linked.linkId}-`,
-    };
-    const register = async (name: string) => {
+function knocker(linked: Linked) {
+  const box = boxOf(cloud.env, linked.linkId);
+  const at = {
+    resource: linked.address,
+    issuer: `${cloud.address}/oauth/${linked.linkId}`,
+    approvalPage: `${cloud.address}/approve/${linked.linkId}-`,
+  };
+  const authorize = (clientId: string) =>
+    box.signIn(at, {
+      method: "GET",
+      pathname: "/oauth/authorize",
+      searchParams: {
+        client_id: clientId,
+        redirect_uri: BACK,
+        response_type: "code",
+        code_challenge: "x".repeat(43),
+        code_challenge_method: "S256",
+      },
+      headers: {},
+      rawBody: "",
+    });
+  return {
+    register: async (name: string) => {
       const answer = await box.signIn(at, {
         method: "POST",
         pathname: "/oauth/register",
@@ -328,30 +341,47 @@ describe("Agents that knock on a link", () => {
         rawBody: JSON.stringify({ client_name: name, redirect_uris: [BACK] }),
       });
       return { status: answer?.status, id: (JSON.parse(String(answer?.body)) as { readonly client_id?: string }).client_id ?? "" };
-    };
-    const authorize = (clientId: string) =>
-      box.signIn(at, {
-        method: "GET",
-        pathname: "/oauth/authorize",
-        searchParams: {
-          client_id: clientId,
-          redirect_uri: BACK,
-          response_type: "code",
-          code_challenge: "x".repeat(43),
-          code_challenge_method: "S256",
-        },
-        headers: {},
-        rawBody: "",
-      });
+    },
+    authorize,
+    allow: (asked: Awaited<ReturnType<typeof authorize>>) =>
+      box.answerAsk(at, (asked?.headers?.location ?? "").split("-").slice(1).join("-"), true),
+  };
+}
+
+describe("Agents that knock on a link", () => {
+  test("cannot fill it up: old knocks make room for a new agent, and an approved agent stays", async () => {
+    const { register, authorize, allow } = knocker(await newLinked("popular"));
     const known = await register("Known");
-    const asked = await authorize(known.id);
-    const token = (asked?.headers?.location ?? "").split("-").slice(1).join("-");
-    expect(await box.answerAsk(at, token, true)).toContain("code=");
+    expect(await allow(await authorize(known.id))).toContain("code=");
     for (let turn = 0; turn < 300; turn += 1) expect((await register(`Flood ${String(turn)}`)).status, String(turn)).toBe(201);
     const late = await register("New and honest");
     expect((await authorize(late.id))?.status).toBe(302);
     expect((await authorize(known.id))?.status).toBe(302);
   }, 60_000);
+
+  test("cannot keep others out with open questions: the oldest question makes room, and an approved agent stays", async () => {
+    const linked = await newLinked("besieged");
+    const { register, authorize, allow } = knocker(linked);
+    const known = await register("Known");
+    expect(await allow(await authorize(known.id))).toContain("code=");
+    for (let turn = 0; turn < 256; turn += 1) {
+      const { status, id } = await register(`Siege ${String(turn)}`);
+      expect([status, (await authorize(id))?.status], String(turn)).toEqual([201, 302]);
+    }
+    const honest = await register("New and honest");
+    expect(honest.status).toBe(201);
+    const question = await authorize(honest.id);
+    expect(question?.status).toBe(302);
+
+    const pushy = await register("Pushy");
+    for (let turn = 0; turn < 200; turn += 1) expect((await authorize(pushy.id))?.status, String(turn)).toBe(302);
+    expect(await allow(question)).toContain("code=");
+    for (let turn = 0; turn < 100; turn += 1) expect((await authorize(pushy.id))?.status, String(turn)).toBe(302);
+    const late = await register("Late and honest");
+    expect(await allow(await authorize(late.id))).toContain("code=");
+    expect(await allow(await authorize(known.id))).toContain("code=");
+    expect((await viewLink(linked.who))?.agents.map(({ name }) => name).sort()).toEqual(["Known", "Late and honest", "New and honest"]);
+  }, 120_000);
 
   test("are counted for each visitor and link, so one stranger cannot keep knocking", async () => {
     const linked = await newLinked("knocked");

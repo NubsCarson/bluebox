@@ -55,9 +55,9 @@ effect function call<A>(work: () => Promise<A>): A!! {
 
 export const linkOpenCalls: OpenHandlers<"POST /api/cloud/links/claim"> = {
   "POST /api/cloud/links/claim": effect (asked) => {
-    const { env, now } = asked
     try countTry(asked, "claim-visitor")
     const code = readConnectCode(try textField(try readFields(asked.request), "code", 40))
+    const { env, now } = asked
     const waiting = try one<{ readonly id: string }>(
       env.DB,
       "SELECT id FROM links WHERE code_hash = ? AND code_expires_at > ? AND removed_at IS NULL",
@@ -111,6 +111,7 @@ export const linkPersonCalls: PersonHandlers<
     const projectId = asked.params.id ?? ""
     const name = try readName((try readFields(asked.request)).name)
     try ownProject(env.DB, person.accountId, projectId)
+    try countTry(asked, "new-way-in", person.accountId)
     const code = try addLink(env, person.accountId, projectId, name, now)
     return { gives: { code, account: try viewAccount(env, person, now) } }
   },
@@ -191,6 +192,11 @@ effect function whoAsks(asked: Asked, link: LinkRow): (LinkAgent | null)!! {
     : null
 }
 
+function signInFirst(env: Env, link: LinkRow): Response {
+  const metadata = `${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp/${link.id}`
+  return refusal("SIGN_IN", { "www-authenticate": `Bearer realm="bluebox", resource_metadata="${metadata}"` })
+}
+
 effect function passToComputer(asked: Asked): Response!Refused {
   const { env, request } = asked
   const desk = try readDesk(env.DB)
@@ -198,12 +204,14 @@ effect function passToComputer(asked: Asked): Response!Refused {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
   const link = try findLink(env, asked.params.link ?? "")
-  const agent = try whoAsks(asked, link)
-  if (agent === null) {
-    const metadata = `${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp/${link.id}`
-    return refusal("SIGN_IN", { "www-authenticate": `Bearer realm="bluebox", resource_metadata="${metadata}"` })
+  if ((try whoAsks(asked, link)) === null) {
+    return signInFirst(env, link)
   }
   const body = utf8Decode(try readBytes(request, CLOUD_LIMITS.linkMessageBytes))
+  const agent = try whoAsks(asked, link)
+  if (agent === null) {
+    return signInFirst(env, link)
+  }
   try mayUseLink(env, link, asked.now)
   const permission = permissionOfMessage(body)
   if (permission === undefined) {

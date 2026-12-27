@@ -5,7 +5,7 @@ import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { linksMayWork } from "../../gen/cloud__desk.ts"
-import { deskState, mayUseLinks, readDesk } from "../money/gate.vibe"
+import { deskState, linksAllowed, readDesk } from "../money/gate.vibe"
 import { monthOf, type MonthUse } from "./book.vibe"
 import type { Box } from "./box.vibe"
 
@@ -102,9 +102,9 @@ export effect function findOwnLink(env: Env, linkId: string, accountId: string):
 }
 
 export effect function mayUseLink(env: Env, link: LinkRow, now: number): void!Refused {
-  const plan = try mayUseLinks(env.DB, link.accountId, now)
-  if (link.older >= plan.links) {
-    throw new Refused({ code: "NO_PLAN", why: allInUse(plan.links) })
+  const links = try linksAllowed(env, link.accountId, now)
+  if (link.older >= links) {
+    throw new Refused({ code: "NO_PLAN", why: allInUse(links) })
   }
 }
 
@@ -169,7 +169,7 @@ export effect function addLink(
   name: string,
   now: number,
 ): string!Refused {
-  const plan = try mayUseLinks(env.DB, accountId, now)
+  const links = try linksAllowed(env, accountId, now)
   const code = newConnectCode()
   const linkId = newId("lnk")
   const month = monthOf(now)
@@ -199,7 +199,7 @@ export effect function addLink(
       requests,
       minutes,
       accountId,
-      plan.links,
+      links,
     ),
     sql(
       env.DB,
@@ -213,7 +213,7 @@ export effect function addLink(
     ),
   ])
   if (added !== 1) {
-    throw new Refused({ code: "NO_PLAN", why: allInUse(plan.links) })
+    throw new Refused({ code: "NO_PLAN", why: allInUse(links) })
   }
   return code
 }

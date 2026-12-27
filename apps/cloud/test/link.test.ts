@@ -103,7 +103,7 @@ async function finish(agent: OnlineAgent, address: string, returnTo: string): Pr
 async function newOwner(email: string, visitorAddress: string): Promise<{ readonly owner: Visitor; readonly account: AccountView }> {
   const owner = new Visitor(cloud, visitorAddress, cloud.address);
   const account = await owner.enter(mail, email);
-  await payFor(account.id);
+  if (email !== OWNER_EMAIL) await payFor(account.id);
   return { owner, account };
 }
 
@@ -185,6 +185,11 @@ describe("A link to a Bluebox at home", () => {
       const connected = await home.bluebox("connect", made.body.code, "--cloud", cloud.address);
       expect(connected.out).toContain(`Address for your agent: ${address}`);
       await expect.poll(() => home.output, { timeout: 10_000 }).toContain("Link: connected.");
+      const second = await owner.ask("POST /api/cloud/projects/:id/links", { name: "Two" }, { id: account.projects[0]?.id ?? "" });
+      expect(second.error).toBe("NO_PLAN");
+      const stranger = new Visitor(cloud, "203.0.113.79", cloud.address);
+      const { projects } = await stranger.enter(mail, "without-a-plan@example.com");
+      expect((await stranger.ask("POST /api/cloud/projects/:id/links", { name: "Free" }, { id: projects[0]?.id ?? "" })).error).toBe("NO_PLAN");
 
       const agent = new OnlineAgent();
       await expect(agent.connect(address)).rejects.toThrow("Unauthorized");

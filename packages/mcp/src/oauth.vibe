@@ -551,28 +551,48 @@ function pruneExpiredOAuthMaps(store: OAuthStoreState, now: number): void {
   }
 }
 
-function makeRoomForClient(store: OAuthStoreState, now: number): void {
+// spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+effect function dropQuestion(store: OAuthStoreState, question: PendingConsent): void!!Pairing.Machine {
+  store.consents.delete(question.csrfHash)
+  const pairing = try Pairing.Machine
+  pairing.send({ type: "revokePairing", sessionId: question.sessionId }) catch () => undefined
+}
+
+effect function makeRoomForQuestion(store: OAuthStoreState, now: number): void!!Pairing.Machine {
   pruneExpiredOAuthMaps(store, now)
-  const waiting = new Set([
-    ...Array.from(store.consents.values(), (consent) => consent.clientId),
-    ...Array.from(store.authCodes.values(), (code) => code.clientId),
-  ])
+  const [oldest] = store.consents.values()
+  if (oldest !== undefined && store.consents.size >= MAX_OAUTH_CONSENTS) {
+    try dropQuestion(store, oldest)
+  }
+}
+
+effect function makeRoomForClient(store: OAuthStoreState, now: number): void!!Pairing.Machine {
+  pruneExpiredOAuthMaps(store, now)
+  const asking = new Set(Array.from(store.consents.values(), (consent) => consent.clientId))
+  const collecting = new Set(Array.from(store.authCodes.values(), (code) => code.clientId))
   const signedIn = new Set(
     Array.from(store.tokens.values()).flatMap((token) => (token.revoked ? [] : [token.clientId])),
   )
-  const idle = Array.from(store.clients.values()).filter((client) => !waiting.has(client.clientId))
-  const unapproved = idle.filter((client) => client.approvedAt === undefined && !signedIn.has(client.clientId))
-  const signedOut = idle.filter((client) => client.approvedAt !== undefined && !signedIn.has(client.clientId))
-  const active = idle.filter((client) => signedIn.has(client.clientId))
-  for (const [index, client] of unapproved.entries()) {
+  const rest = Array.from(store.clients.values()).filter((client) => !collecting.has(client.clientId))
+  const strangers = rest.filter((client) => client.approvedAt === undefined && !signedIn.has(client.clientId))
+  const silent = strangers.filter((client) => !asking.has(client.clientId))
+  const known = rest.filter((client) => !strangers.includes(client) && !asking.has(client.clientId))
+  for (const [index, client] of silent.entries()) {
     const isOld = client.createdAt + UNAPPROVED_CLIENT_SECONDS <= now
-    if (isOld || unapproved.length - index >= MAX_UNAPPROVED_CLIENTS) {
+    if (isOld || silent.length - index >= MAX_UNAPPROVED_CLIENTS) {
       store.clients.delete(client.clientId)
     }
   }
-  for (const client of [...unapproved, ...signedOut, ...active]) {
-    if (store.clients.size >= MAX_OAUTH_CLIENTS) {
-      store.clients.delete(client.clientId)
+  for (const client of [
+    ...silent,
+    ...strangers.filter((client) => asking.has(client.clientId)),
+    ...known.filter((client) => !signedIn.has(client.clientId)),
+    ...known.filter((client) => signedIn.has(client.clientId)),
+  ]) {
+    if (store.clients.size >= MAX_OAUTH_CLIENTS && store.clients.delete(client.clientId)) {
+      for (const question of Array.from(store.consents.values()).filter((each) => each.clientId === client.clientId)) {
+        try dropQuestion(store, question)
+      }
     }
   }
 }
@@ -595,18 +615,10 @@ effect function handleOAuthRegister(
   store: OAuthStoreState,
   site: OAuthSite,
   request: OAuthRequest,
-): HttpResponseSpec!! {
+): HttpResponseSpec!!Pairing.Machine {
   const obj = tryParseJsonRecord(request.rawBody)
   if (!obj) {
     return jsonResponse(400, { error: "invalid_client_metadata", error_description: "Expected JSON object" })
-  }
-  const now = Math.floor(Date.now() / 1000)
-  makeRoomForClient(store, now)
-  if (store.clients.size >= MAX_OAUTH_CLIENTS) {
-    return jsonResponse(429, {
-      error: "too_many_clients",
-      error_description: "Maximum registered OAuth clients reached",
-    })
   }
   const rawName = typeof obj.client_name === "string" ? obj.client_name.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() : ""
   if (rawName.length > MAX_OAUTH_CLIENT_NAME_CHARS) {
@@ -656,6 +668,14 @@ effect function handleOAuthRegister(
     scopes = filtered
   } else {
     scopes = DEFAULT_OAUTH_SCOPES.filter((scope) => supportedSet.has(scope))
+  }
+  const now = Math.floor(Date.now() / 1000)
+  try makeRoomForClient(store, now)
+  if (store.clients.size >= MAX_OAUTH_CLIENTS) {
+    return jsonResponse(429, {
+      error: "too_many_clients",
+      error_description: "Maximum registered OAuth clients reached",
+    })
   }
   const clientId = `client-${(try orDie(Effect.try(() => randomOpaqueToken(12)))).slice(0, 16)}`
   const registered: RegisteredOAuthClient = {
@@ -762,13 +782,7 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, site: OAuthSite,
   const scope = permittedScopes.join(" ")
 
   const pState = try syncPairingClock()
-  pruneExpiredOAuthMaps(store, pState.clock)
-  if (store.consents.size >= MAX_OAUTH_CONSENTS) {
-    return jsonResponse(429, {
-      error: "too_many_requests",
-      error_description: "Too many pending authorization consent sessions",
-    })
-  }
+  try makeRoomForQuestion(store, pState.clock)
   const sessionId = `oauth-pair-${(try orDie(Effect.try(() => randomOpaqueToken(9)))).slice(0, 12)}`
   const userCode = try orDie(Effect.try(() => randomUserCode()))
   const csrfToken = try orDie(Effect.try(() => randomOpaqueToken(24)))

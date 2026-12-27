@@ -3,9 +3,10 @@ import type { OpenCalls, PersonCalls } from "@bluebox/core"
 import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
 import type { Env } from "./env.vibe"
 import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
-import { json, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
+import { MAX_JSON_BYTES, json, readBytes, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
 import { linkOpenCalls, linkPersonCalls, linkRoutes } from "./links/calls.vibe"
 import { moneyOpenCalls, moneyOwnerCalls, moneyPersonCalls, moneyRoutes } from "./money/calls.vibe"
+import { requestWith } from "./reply.ts"
 import { cameFromOurPages, readPerson } from "./session.vibe"
 import { speechRoutes } from "./speech/calls.vibe"
 
@@ -26,11 +27,20 @@ effect function asAnyone(asked: Asked, run: (asked: Asked) => Reply<unknown>!Ref
   return answerWith(try run(asked))
 }
 
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+effect function whole(asked: Asked): Asked!Refused {
+  const { request } = asked
+  return request.body === null
+    ? asked
+    : { ...asked, request: requestWith(request, try readBytes(request, MAX_JSON_BYTES)), now: clock() }
+}
+
 effect function asPerson(
-  asked: Asked,
+  begun: Asked,
   run: (asked: Asked, person: Person) => Reply<unknown>!Refused,
   ownerOnly: boolean,
 ): Response!Refused {
+  const asked = try whole(begun)
   const person = try readPerson(asked)
   if (asked.request.method !== "GET" && !cameFromOurPages(asked)) {
     throw new Refused({ code: "NOT_ALLOWED" })
@@ -59,6 +69,10 @@ const routes: readonly PlainRoute[] = [
   })),
 ]
 
+function clock(): number {
+  return Math.floor(Date.now() / 1000)
+}
+
 function matchPath(pattern: string, pathname: string): Readonly<Record<string, string>> | undefined {
   const wanted = pattern.split("/")
   const given = pathname.split("/")
@@ -82,11 +96,20 @@ function matchPath(pattern: string, pathname: string): Readonly<Record<string, s
 
 export effect function answer(request: Request, env: Env, later: Asked["later"]): Response!! {
   const url = new URL(request.url)
-  const now = Math.floor(Date.now() / 1000)
   for (const route of routes) {
     const params = route.method === request.method ? matchPath(route.path, url.pathname) : undefined
     if (params !== undefined) {
-      return route.run({ request, url, env, params, now, later }) catch (refused) => refusal(refused.code, {}, refused.why)
+      const asked = {
+        request,
+        url,
+        env,
+        params,
+        get now() {
+          return clock()
+        },
+        later,
+      }
+      return route.run(asked) catch (refused) => refusal(refused.code, {}, refused.why)
     }
   }
   return refusal("NOT_FOUND")

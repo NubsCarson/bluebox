@@ -69,10 +69,18 @@ pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): boo
 
 ### Work starts only in an open service and inside the day's limit for all customers together
 
-The limit starts at $50 a day for the whole service. The owner can change it. Money set aside for work that failed is given back to the day. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped.
+The limit starts at $50 a day for the whole service. The owner can change it. Work that failed costs the customer nothing, but it still counts in the day, because the company behind the voices may bill it. Only a job that used less than was set aside gives the rest back to the day. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
 
 ```quint
 pure def linksMayWork(d: Desk): bool = not(d.stopped) and d.open.contains(Links)
+
+pure val planLinksValues = Set(0, 1, 5)
+
+pure def linksFor(isOwner: bool, planLinks: int): int =
+  if (isOwner and planLinks < 1) 1 else planLinks
+
+pure def lawOnlyTheOwnerNeedsNoPlanForALink(planLinks: int): bool =
+  linksFor(false, planLinks) == planLinks and linksFor(true, planLinks) >= 1
 
 pure def lawAStoppedDeskWorksNoLinks(d: Desk): bool = d.stopped implies not(linksMayWork(d))
 

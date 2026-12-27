@@ -1,7 +1,7 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { DeskSwitch, OfferView } from "@bluebox/core";
-import { mayUseLinks } from "../src/money/gate.vibe";
+import { linksAllowed } from "../src/money/gate.vibe";
 import { finish, hold, type Job } from "../src/money/wallet.vibe";
 import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
 import { openShop, sessionOf, tellAll, visitor, wallet, type Shop, type Visitor } from "./shop.ts";
@@ -62,11 +62,11 @@ describe("The owner's desk", () => {
     const { url } = await ann.ask("POST /api/cloud/checkout", { item: "Pro" });
     await tellAll(shop, shop.stripe.pay(sessionOf(url)).messages);
     expect(await work()).toBe("done");
-    expect(await codeOf(mayUseLinks(shop.cloud.env.DB, ann.id, now()))).toBe("done");
+    expect(await codeOf(linksAllowed(shop.cloud.env, ann.id, now()))).toBe("done");
 
     expect(await turn("stopped", true)).toMatchObject({ stopped: true, linksOpen: true, speakingOpen: true, signupsOpen: true });
     expect(await work()).toBe("STOPPED");
-    expect(await codeOf(mayUseLinks(shop.cloud.env.DB, ann.id, now()))).toBe("STOPPED");
+    expect(await codeOf(linksAllowed(shop.cloud.env, ann.id, now()))).toBe("STOPPED");
     expect(await onSale()).toEqual([]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("NOT_OPEN");
     expect(await ann.refusal("POST /api/cloud/portal")).toBe("done");
@@ -156,5 +156,23 @@ describe("A customer's own stop and limit", () => {
       left: 24_997_000,
     });
     expect((await wallet(dan)).lines.map((line) => line.kind)).toEqual(["setting", "hold", "setting", "setting", "setting", "payment"]);
+  });
+
+  test("can be changed 30 times in ten minutes and not without end, and stop always works", async () => {
+    const fin = await visitor(shop.cloud, "fin");
+    const answers = [];
+    for (let turn = 0; turn < 31; turn += 1) {
+      answers.push(
+        turn % 2 === 0
+          ? await fin.refusal("POST /api/cloud/wallet/day-limit", { micros: 1_000 + turn })
+          : await fin.refusal("POST /api/cloud/wallet/stopped", { stopped: false }),
+      );
+    }
+    expect(answers).toEqual([...Array.from({ length: 30 }, () => "done"), "TOO_OFTEN"]);
+    expect(await fin.refusal("POST /api/cloud/wallet/stopped", { stopped: false })).toBe("TOO_OFTEN");
+    for (let turn = 0; turn < 3; turn += 1) {
+      expect(await fin.ask("POST /api/cloud/wallet/stopped", { stopped: true })).toMatchObject({ stopped: true });
+    }
+    expect((await wallet(fin)).lines.filter((line) => line.kind === "setting")).toHaveLength(16);
   });
 });

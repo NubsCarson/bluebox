@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each address, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
+While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -161,7 +161,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =

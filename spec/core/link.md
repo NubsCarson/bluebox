@@ -53,7 +53,7 @@ pure def lawAPrivateVoiceNeverPasses(permission: Permission): bool =
 
 ### A request passes only from an agent the person approved, to a connected computer, within the month's limits
 
-The person approves each agent and can remove each one. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed. What it used in the month stays with the account, and the next link starts from there.
+The person approves each agent and can remove each one. When too many agents ask at once, the oldest question makes room for the newest, and an approved agent stays. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed. What it used in the month stays with the account, and the next link starts from there.
 
 ```quint
 type LinkStatus = LinkOffline | LinkOnline | LinkRemoved

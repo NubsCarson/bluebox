@@ -116,6 +116,22 @@ describe("A sign-in code", () => {
     await cloud.env.DB.prepare("DELETE FROM tries").run();
   });
 
+  test("counts one mailbox once, whatever stands behind a plus sign or between its dots", async () => {
+    await setDesk(1);
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    const ask = async (email: string, i: number) =>
+      (await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { email })).status;
+    const answers = [];
+    for (const [i, name] of ["vic.tim", "vic.tim+a", "victim+b", "v.i.c.t.i.m", "victim+c.d", "victim+e", "vict.im"].entries()) {
+      answers.push(await ask(`${name}@mail.example`, i));
+    }
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
+    expect([await ask("victor@mail.example", 1), await ask("victim@other.example", 2)]).toEqual([200, 200]);
+    const typed = await new Visitor(cloud, "203.0.113.30").enter(mail, "Jo.Ann+bluebox@mail.example".toLowerCase());
+    expect(typed.email).toBe("jo.ann+bluebox@mail.example");
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+  });
+
   test("refuses other websites and bad addresses, and tells the owner when email fails", async () => {
     const visitor = new Visitor(cloud, "203.0.113.50");
     const other = await visitor.ask("POST /api/cloud/codes", { email: OWNER_EMAIL }, {}, { origin: "https://evil.example" });
@@ -274,6 +290,19 @@ describe("A person's keys", () => {
     expect(projects.filter((answer) => answer.status === 200)).toHaveLength(9);
     expect((await eve.ask("POST /api/cloud/projects", { name: "\u202e " })).error).toBe("BAD_REQUEST");
   });
+
+  test("cannot be made and removed without end", async () => {
+    const mel = new Visitor(cloud, "203.0.113.66");
+    const project = { id: (await mel.enter(mail, "mel@example.com")).projects[0]?.id ?? "" };
+    const answers = [];
+    for (let turn = 0; turn < 61; turn += 1) {
+      const made = await mel.ask("POST /api/cloud/projects/:id/keys", { name: "Again" }, project);
+      answers.push(made.error);
+      const id = made.body.account?.projects[0]?.keys[0]?.id;
+      if (id !== undefined) await mel.ask("DELETE /api/cloud/keys/:id", undefined, { id });
+    }
+    expect(answers).toEqual([...Array.from({ length: 60 }, () => ""), "TOO_OFTEN"]);
+  }, 30_000);
 
   test("a session ends when the person signs out, and a closed account keeps nothing that opens it", async () => {
     const fay = new Visitor(cloud, "203.0.113.63");

@@ -13,3 +13,8 @@ export function rawResponse(
 export async function postJson(address: string, body: unknown): Promise<Response> {
   return fetch(address, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
+
+/** @throws {never} */
+export function requestWith(request: Request, body: Uint8Array<ArrayBuffer>): Request {
+  return new Request(request, { body });
+}

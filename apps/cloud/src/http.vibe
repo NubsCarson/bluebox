@@ -47,7 +47,9 @@ const SAFE_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
 }
 
-const MAX_JSON_BYTES = 64_000
+export const MAX_JSON_BYTES = 64_000
+const BODY_SECONDS = 120
+const TOO_SLOW = "This request took too long to arrive. Send it again."
 
 export function json(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {
   return jsonResponse(status, body, { ...SAFE_HEADERS, ...headers })
@@ -59,29 +61,38 @@ export function refusal(code: RefusalCode, headers: Readonly<Record<string, stri
   return json(known.status, body, headers)
 }
 
-export effect function readBytes(request: Request, most: number): Uint8Array<ArrayBuffer>!Refused {
-  if (Number(request.headers.get("content-length") ?? "0") > most) {
-    throw new Refused({ code: "TOO_LARGE" })
-  }
+effect function readParts(reader: ReadableStreamDefaultReader<Uint8Array>, most: number): readonly Uint8Array[]!Refused {
   const parts: Uint8Array[] = []
   let size = 0
-  const reader = request.body?.getReader()
-  while (reader !== undefined) {
+  for (;;) {
     const part =
       tryPromise(() => reader.read()) catch effect () => {
         throw new Refused({ code: "BAD_REQUEST" })
       }
     if (part.done) {
-      break
+      return parts
     }
     size += part.value.byteLength
     if (size > most) {
-      tryPromise(() => reader.cancel()) catch () => undefined
       throw new Refused({ code: "TOO_LARGE" })
     }
     parts.push(part.value)
   }
-  const whole = new Uint8Array(size)
+}
+
+export effect function readBytes(request: Request, most: number): Uint8Array<ArrayBuffer>!Refused {
+  if (Number(request.headers.get("content-length") ?? "0") > most) {
+    throw new Refused({ code: "TOO_LARGE" })
+  }
+  const reader = request.body?.getReader()
+  const parts =
+    reader === undefined
+      ? []
+      : ((readParts(reader, most) |> timeout(%, `${BODY_SECONDS} seconds`)) catch effect (failure) => {
+          tryPromise(() => reader.cancel()) catch () => undefined
+          throw failure._tag === "Refused" ? failure : new Refused({ code: "BAD_REQUEST", why: TOO_SLOW })
+        })
+  const whole = new Uint8Array(parts.reduce((size, part) => size + part.byteLength, 0))
   let at = 0
   for (const part of parts) {
     whole.set(part, at)

@@ -284,7 +284,7 @@ pure val eval_witness_sometimesTwoJobsRunAtOnce = (
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
-An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money.
+An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
 
 ```quint
 pure def canSetDayLimit(w: Wallet, limit: int): bool =

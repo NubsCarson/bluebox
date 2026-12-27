@@ -152,7 +152,8 @@ export effect function readKey(db: D1Database, key: string, now: number): (KeyHo
   const known = try one<KeyHolder & { readonly usedAt: number | null }>(
     db,
     `SELECT api_keys.id AS keyId, api_keys.name AS keyName, project_id AS projectId, account_id AS accountId, used_at AS usedAt
-     FROM api_keys JOIN projects ON projects.id = project_id WHERE hash = ? AND removed_at IS NULL`,
+     FROM api_keys JOIN projects ON projects.id = project_id JOIN accounts ON accounts.id = account_id
+     WHERE hash = ? AND removed_at IS NULL AND closed_at IS NULL`,
     sha256Hex(key),
   )
   if (known === null) {
