@@ -269,7 +269,7 @@ export const serveCommand = defineCommand({
     "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
     issuer: { kind: "string", description: "Public OAuth issuer URL (e.g. Tailscale/Cloudflare Tunnel URL)" },
     "spawn-voice": { kind: "boolean", description: "Start the local Python voice worker, and start it again when it stops (up to 5 times in a row)" },
-    "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT engine (for offline dev/tests)" },
+    "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT engine (for offline dev/tests, without the streaming WebSockets)" },
     "console-dir": { kind: "string", description: "Static directory for built apps/console/dist" },
     smoke: { kind: "boolean", description: "Start server, verify /health, /SKILL.md, /tts/bytes, Console API, and /mcp, then shut down cleanly" },
   },
@@ -510,7 +510,7 @@ export const serveCommand = defineCommand({
         logLine(`Bluebox daemon listening on ${running.url}\n`);
         logLine(`  Landing Page:   ${running.url}/\n`);
         logLine(`  Control Panel:  run "bluebox console" on this computer\n`);
-        logLine(`  Cartesia Voice: ${running.url}/tts/bytes (WS: /tts/websocket, /stt/websocket)\n`);
+        logLine(`  Cartesia Voice: ${running.url}/tts/bytes${voiceClientForHttp.mode === "daemon" ? " (WS: /tts/websocket, /stt/websocket)" : ""}\n`);
         logLine(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
         logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);
         logLine(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
