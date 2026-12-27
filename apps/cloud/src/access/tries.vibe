@@ -1,0 +1,34 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { sha256Hex } from "@bluebox/core"
+import { one } from "../db.vibe"
+import { Refused, type Asked } from "../http.vibe"
+
+const HOUR = 3_600
+const DAY = 86_400
+
+const MOST_TRIES = {
+  "code-email-hour": { seconds: HOUR, most: 5 },
+  "code-email-day": { seconds: DAY, most: 15 },
+  "code-visitor": { seconds: HOUR, most: 20 },
+  "try-visitor": { seconds: HOUR, most: 60 },
+  "passkey-visitor": { seconds: HOUR, most: 120 },
+  "claim-visitor": { seconds: HOUR, most: 30 },
+} as const
+
+export effect function countTry(asked: Asked, kind: keyof typeof MOST_TRIES, who = visitor(asked)): void!Refused {
+  const { seconds, most } = MOST_TRIES[kind]
+  const row = try one<{ readonly count: number }>(
+    asked.env.DB,
+    `INSERT INTO tries (what, window) VALUES (?, ?)
+     ON CONFLICT (what, window) DO UPDATE SET count = count + 1 RETURNING count`,
+    `${kind}:${sha256Hex(who)}`,
+    Math.floor(asked.now / seconds) * seconds,
+  )
+  if ((row?.count ?? 0) > most) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+}
+
+function visitor(asked: Asked): string {
+  return asked.request.headers.get("cf-connecting-ip") ?? "unknown"
+}

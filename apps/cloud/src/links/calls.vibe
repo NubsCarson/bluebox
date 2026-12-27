@@ -1,13 +1,97 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import { CLOUD_KEY_STARTS, CLOUD_LIMITS, sha256Hex, timingSafeEqualStrings, utf8Decode } from "@bluebox/core"
+import {
+  buildAuthorizationServerMetadata,
+  buildProtectedResourceMetadata,
+  permissionOfMessage,
+  scopesOf,
+  type OAuthSite,
+} from "@bluebox/mcp"
+import { bearerOf, ownProject, readKey, readName, viewAccount } from "../access/account.vibe"
+import { newSecret, readConnectCode } from "../access/secrets.ts"
+import { countTry } from "../access/tries.vibe"
+import { readBytes } from "../body.vibe"
+import { one } from "../db.vibe"
+import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
-import { Refused, type PlainRoute } from "../http.vibe"
+import { Refused, json, readFields, refusal, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { rawResponse } from "../reply.ts"
+import type { LinkAgent } from "./book.vibe"
+import type { SignInAddresses } from "./box.vibe"
+import {
+  addLink,
+  boxOf,
+  dropLink,
+  findLink,
+  findOwnLink,
+  linkAddress,
+  mayUseLink,
+  newCodeFor,
+  type LinkRow,
+} from "./links.vibe"
 
-effect function closed(): never!Refused {
-  throw new Refused({ code: "NOT_OPEN" })
+const SIGN_IN_BYTES = 64_000
+const ASK_ID = /^(lnk_[0-9a-f]{24})-([A-Za-z0-9_-]+)$/
+
+function publicOrigin(env: Env): string {
+  return new URL(env.CLOUD_PUBLIC_URL).origin
+}
+
+function addressesOf(env: Env, linkId: string): SignInAddresses {
+  const origin = publicOrigin(env)
+  return {
+    resource: linkAddress(env, linkId),
+    issuer: `${origin}/oauth/${linkId}`,
+    approvalPage: `${origin}/approve/${linkId}-`,
+  }
+}
+
+effect function call<A>(work: () => Promise<A>): A!! {
+  return try orDie(tryPromise(work))
 }
 
 export const linkOpenCalls: OpenHandlers<"POST /api/cloud/links/claim"> = {
-  "POST /api/cloud/links/claim": closed,
+  "POST /api/cloud/links/claim": effect (asked) => {
+    const { env, now } = asked
+    try countTry(asked, "claim-visitor")
+    const code = readConnectCode(try textField(try readFields(asked.request), "code", 40))
+    const waiting = try one<{ readonly id: string }>(
+      env.DB,
+      "SELECT id FROM links WHERE code_hash = ? AND code_expires_at > ? AND removed_at IS NULL",
+      sha256Hex(code ?? ""),
+      now,
+    )
+    if (code === undefined || waiting === null) {
+      throw new Refused({ code: "NOT_ALLOWED" })
+    }
+    try mayUseLink(env, try findLink(env, waiting.id), now)
+    const key = newSecret(CLOUD_KEY_STARTS.box)
+    const claimed = try one(
+      env.DB,
+      `UPDATE links SET key_hash = ?, code_hash = NULL, code_expires_at = NULL
+       WHERE id = ? AND code_hash = ? AND code_expires_at > ? AND removed_at IS NULL RETURNING id`,
+      sha256Hex(key),
+      waiting.id,
+      sha256Hex(code),
+      now,
+    )
+    if (claimed === null) {
+      throw new Refused({ code: "NOT_ALLOWED" })
+    }
+    try call(() => boxOf(env, waiting.id).replaceComputer())
+    const socket = `${publicOrigin(env).replace(/^http/, "ws")}/link/${waiting.id}`
+    return { gives: { linkId: waiting.id, key, socket } }
+  },
+}
+
+effect function findAsk(asked: Asked, accountId: string) {
+  const [, linkId = "", token = ""] = ASK_ID.exec(asked.params.id ?? "") ?? []
+  const link = try findOwnLink(asked.env, linkId, accountId)
+  const ask = try call(() => boxOf(asked.env, link.id).findAsk(token))
+  if (ask === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return { link, token, ask }
 }
 
 export const linkPersonCalls: PersonHandlers<
@@ -18,21 +102,170 @@ export const linkPersonCalls: PersonHandlers<
   | "GET /api/cloud/asks/:id"
   | "POST /api/cloud/asks/:id"
 > = {
-  "POST /api/cloud/projects/:id/links": closed,
-  "POST /api/cloud/links/:id/code": closed,
-  "DELETE /api/cloud/links/:id": closed,
-  "DELETE /api/cloud/links/:id/agents/:agent": closed,
-  "GET /api/cloud/asks/:id": closed,
-  "POST /api/cloud/asks/:id": closed,
+  "POST /api/cloud/projects/:id/links": effect (asked, person) => {
+    const { env, now } = asked
+    const projectId = asked.params.id ?? ""
+    const name = try readName((try readFields(asked.request)).name)
+    try ownProject(env.DB, person.accountId, projectId)
+    const code = try addLink(env, person.accountId, projectId, name, now)
+    return { gives: { code, account: try viewAccount(env, person) } }
+  },
+  "POST /api/cloud/links/:id/code": effect (asked, person) => {
+    const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
+    try mayUseLink(asked.env, link, asked.now)
+    return { gives: { code: try newCodeFor(asked.env, link.id, asked.now) } }
+  },
+  "DELETE /api/cloud/links/:id": effect (asked, person) => {
+    const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
+    try dropLink(asked.env, link.id, asked.now)
+    return { gives: try viewAccount(asked.env, person) }
+  },
+  "DELETE /api/cloud/links/:id/agents/:agent": effect (asked, person) => {
+    const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
+    if (!(try call(() => boxOf(asked.env, link.id).removeAgent(asked.params.agent ?? "")))) {
+      throw new Refused({ code: "NOT_FOUND" })
+    }
+    return { gives: try viewAccount(asked.env, person) }
+  },
+  "GET /api/cloud/asks/:id": effect (asked, person) => {
+    const { link, ask } = try findAsk(asked, person.accountId)
+    return { gives: { ...ask, id: asked.params.id ?? "", linkId: link.id, linkName: link.name } }
+  },
+  "POST /api/cloud/asks/:id": effect (asked, person) => {
+    const { allow } = try readFields(asked.request)
+    if (typeof allow !== "boolean") {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    const { link, token } = try findAsk(asked, person.accountId)
+    if (allow) {
+      try mayUseLink(asked.env, link, asked.now)
+    }
+    const returnTo = try call(() => boxOf(asked.env, link.id).answerAsk(addressesOf(asked.env, link.id), token, allow))
+    if (returnTo === null) {
+      throw new Refused({ code: "NOT_FOUND" })
+    }
+    return { gives: { returnTo } }
+  },
+}
+
+effect function connectComputer(asked: Asked): Response!Refused {
+  const { env, request } = asked
+  const link = try findLink(env, asked.params.link ?? "")
+  if (link.keyHash === null || !timingSafeEqualStrings(sha256Hex(bearerOf(request)), link.keyHash)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  if (request.method === "DELETE") {
+    try one(env.DB, "UPDATE links SET key_hash = NULL WHERE id = ? AND key_hash = ?", link.id, link.keyHash)
+    try call(() => boxOf(env, link.id).replaceComputer())
+    return json(200, null)
+  }
+  try mayUseLink(env, link, asked.now)
+  const box = boxOf(env, link.id)
+  if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    return try call(() => box.fetch(request))
+  }
+  const { status, requestsThisMonth, minutesThisMonth } = try call(() => box.view())
+  return json(200, { name: link.name, address: linkAddress(env, link.id), status, requestsThisMonth, minutesThisMonth })
+}
+
+effect function whoAsks(asked: Asked, link: LinkRow): (LinkAgent | null)!! {
+  const token = bearerOf(asked.request)
+  const holder = try readKey(asked.env.DB, token, asked.now)
+  if (holder === null) {
+    return token === "" ? null : try call(() => boxOf(asked.env, link.id).whoIs(token))
+  }
+  return holder.projectId === link.projectId
+    ? {
+        id: holder.keyId,
+        name: holder.keyName,
+        permissions: (try call(() => boxOf(asked.env, link.id).view())).allowed,
+        byKey: true,
+      }
+    : null
+}
+
+effect function passToComputer(asked: Asked): Response!Refused {
+  const { env, request } = asked
+  const link = try findLink(env, asked.params.link ?? "")
+  const agent = try whoAsks(asked, link)
+  if (agent === null) {
+    const metadata = `${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp/${link.id}`
+    return refusal("SIGN_IN", { "www-authenticate": `Bearer realm="bluebox", resource_metadata="${metadata}"` })
+  }
+  try mayUseLink(env, link, asked.now)
+  const body = utf8Decode(try readBytes(request, CLOUD_LIMITS.linkMessageBytes))
+  const permission = permissionOfMessage(body)
+  if (permission === undefined) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  const answer = try call(() => boxOf(env, link.id).pass(agent, permission, body))
+  if ("refused" in answer) {
+    throw new Refused({ code: answer.refused })
+  }
+  if (answer.body.length > CLOUD_LIMITS.linkMessageBytes || answer.status === 413) {
+    throw new Refused({ code: "TOO_LARGE" })
+  }
+  return match (answer.status) {
+    when 200: rawResponse(200, answer.body, { "content-type": "application/json; charset=utf-8" });
+    when 202: rawResponse(202, null);
+    when 403: refusal("NOT_ALLOWED");
+    when 429: refusal("TOO_OFTEN");
+    when 500: refusal("OFFLINE");
+    default: refusal("BAD_REQUEST");
+  }
+}
+
+effect function describe(asked: Asked, build: (site: OAuthSite) => unknown): Response!Refused {
+  const link = try findLink(asked.env, asked.params.link ?? "")
+  const at = addressesOf(asked.env, link.id)
+  const { allowed } = try call(() => boxOf(asked.env, link.id).view())
+  return json(200, build({ issuer: at.issuer, resource: at.resource, endpoints: at.issuer, scopes: scopesOf(allowed) }))
+}
+
+effect function agentSignIn(asked: Asked, step: "register" | "authorize" | "token" | "revoke"): Response!Refused {
+  const { env, request } = asked
+  const link = try findLink(env, asked.params.link ?? "")
+  if (step === "register" || step === "authorize") {
+    try mayUseLink(env, link, asked.now)
+  }
+  const rawBody = request.method === "POST" ? utf8Decode(try readBytes(request, SIGN_IN_BYTES)) : ""
+  const answer = try call(() =>
+    boxOf(env, link.id).signIn(addressesOf(env, link.id), {
+      method: request.method,
+      pathname: `/oauth/${step}`,
+      searchParams: Object.fromEntries(asked.url.searchParams),
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+      rawBody,
+    }),
+  )
+  if (answer === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return rawResponse(answer.status, typeof answer.body === "string" ? answer.body : null, answer.headers)
+}
+
+function onlyPost(): Response {
+  return rawResponse(405, null, { allow: "POST" })
 }
 
 export const linkRoutes: readonly PlainRoute[] = [
-  { method: "GET", path: "/link/:link", run: closed },
-  { method: "POST", path: "/mcp/:link", run: closed },
-  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp/:link", run: closed },
-  { method: "GET", path: "/.well-known/oauth-authorization-server/oauth/:link", run: closed },
-  { method: "POST", path: "/oauth/:link/register", run: closed },
-  { method: "GET", path: "/oauth/:link/authorize", run: closed },
-  { method: "POST", path: "/oauth/:link/token", run: closed },
-  { method: "POST", path: "/oauth/:link/revoke", run: closed },
+  { method: "GET", path: "/link/:link", run: connectComputer },
+  { method: "DELETE", path: "/link/:link", run: connectComputer },
+  { method: "POST", path: "/mcp/:link", run: passToComputer },
+  { method: "GET", path: "/mcp/:link", run: () => succeed(onlyPost()) },
+  { method: "DELETE", path: "/mcp/:link", run: () => succeed(onlyPost()) },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-protected-resource/mcp/:link",
+    run: (asked) => describe(asked, buildProtectedResourceMetadata),
+  },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-authorization-server/oauth/:link",
+    run: (asked) => describe(asked, buildAuthorizationServerMetadata),
+  },
+  { method: "POST", path: "/oauth/:link/register", run: (asked) => agentSignIn(asked, "register") },
+  { method: "GET", path: "/oauth/:link/authorize", run: (asked) => agentSignIn(asked, "authorize") },
+  { method: "POST", path: "/oauth/:link/token", run: (asked) => agentSignIn(asked, "token") },
+  { method: "POST", path: "/oauth/:link/revoke", run: (asked) => agentSignIn(asked, "revoke") },
 ]

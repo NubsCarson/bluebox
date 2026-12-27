@@ -1,0 +1,44 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { sql, together } from "../db.vibe"
+import { standInAddress, type Env } from "../env.vibe"
+import { postJson } from "../reply.ts"
+
+const DAY = 86_400
+
+export function mailWorks(env: Env): boolean {
+  return env.CLOUD_MAIL_FROM !== "" && (standInAddress(env.CLOUD_MAIL_API) !== undefined || env.MAIL !== undefined)
+}
+
+export effect function sendCode(env: Env, to: string, code: string, now: number): void!! {
+  const mail = {
+    from: env.CLOUD_MAIL_FROM,
+    to,
+    subject: "Your Bluebox code",
+    text: [
+      `Your code is ${code}.`,
+      "",
+      `Type it on ${new URL(env.CLOUD_PUBLIC_URL).host}. It works once, for ten minutes.`,
+      "If you did not ask for it, do nothing. Never give this code to anybody.",
+    ].join("\n"),
+  }
+  const standIn = standInAddress(env.CLOUD_MAIL_API)
+  const sent =
+    tryPromise(async () => {
+      if (standIn === undefined) {
+        await env.MAIL?.send(mail)
+        return true
+      }
+      return (await postJson(standIn, mail)).ok
+    }) catch () => false
+  if (!sent) {
+    try together(env.DB, [
+      sql(
+        env.DB,
+        "INSERT INTO attention (id, at, what) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
+        `mail-${Math.floor(now / DAY)}`,
+        now,
+        "A sign-in email could not be sent. People may not be able to sign in.",
+      ),
+    ])
+  }
+}

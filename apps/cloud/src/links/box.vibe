@@ -1,10 +1,259 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
 import { DurableObject } from "cloudflare:workers"
+import type { DurableObjectState } from "@cloudflare/workers-types"
+import { CLOUD_LIMITS, Pairing, Policy, parseLinkMessage, type AskView, type Links, type RefusalCode } from "@bluebox/core"
+import {
+  OAuthServerStore,
+  authenticateBearerHeader,
+  findConsent,
+  handleOAuthRequest,
+  makeOAuthServerStore,
+  permissionsIn,
+  revokeSession,
+  scopesOf,
+  type HttpResponseSpec,
+  type OAuthSite,
+} from "@bluebox/mcp"
 import type { Env } from "../env.vibe"
 import { refusal } from "../http.vibe"
+import { LinkBook, type BoxView, type LinkAgent } from "./book.vibe"
+import { acceptSocket, atOnce, hangUp, newAskId, openShelf, tell, type BoxSocket, type Shelf } from "./platform.ts"
+
+export type BoxAnswer = { readonly status: number; readonly body: string } | { readonly refused: RefusalCode }
+
+export interface SignInAddresses {
+  readonly resource: string
+  readonly issuer: string
+  readonly approvalPage: string
+}
+
+export interface SignInRequest {
+  readonly method: string
+  readonly pathname: string
+  readonly searchParams: Readonly<Record<string, string>>
+  readonly headers: Readonly<Record<string, string>>
+  readonly rawBody: string
+}
+
+export type BoxAsk = Pick<AskView, "agentName" | "returnsTo" | "permissions">
+
+interface Waiting {
+  readonly agentId: string
+  readonly answer: (answer: BoxAnswer) => void
+}
+
+const READY = "ready"
+const OPEN = 1
+
+function seconds(): number {
+  return Math.floor(Date.now() / 1000)
+}
 
 export class Box extends DurableObject<Env> {
+  readonly #waiting = new Map<string, Waiting>()
+  readonly #shelf: Shelf
+  readonly #book: LinkBook
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.#shelf = openShelf(ctx)
+    this.#book = new LinkBook(this.#shelf, () => this.#computer() !== undefined)
+  }
+
+  #sockets(): readonly BoxSocket[] {
+    return this.ctx.getWebSockets().filter((socket) => socket.readyState === OPEN)
+  }
+
+  #computer(): BoxSocket | undefined {
+    return this.#sockets().find((socket) => socket.deserializeAttachment() === READY)
+  }
+
+  #sayGoodbye(reason: "removed" | "replaced", except?: BoxSocket): void {
+    for (const socket of this.#sockets()) {
+      if (socket !== except) {
+        tell(socket, { type: "bye", reason })
+        hangUp(socket, 1000, reason)
+      }
+    }
+  }
+
+  #answerAll(answer: BoxAnswer, agentId?: string): void {
+    for (const [id, waiting] of this.#waiting) {
+      if (agentId === undefined || waiting.agentId === agentId) {
+        this.#waiting.delete(id)
+        waiting.answer(answer)
+      }
+    }
+  }
+
   async fetch(_request: Request): Promise<Response> {
-    return refusal("NOT_OPEN")
+    return this.#book.link.status === "LinkRemoved" ? refusal("NOT_FOUND") : acceptSocket(this.ctx)
+  }
+
+  async webSocketMessage(socket: BoxSocket, raw: string | ArrayBuffer): Promise<void> {
+    const message = typeof raw === "string" ? parseLinkMessage(raw) : undefined
+    if (message?.type === "hello") {
+      this.#sayGoodbye("replaced", socket)
+      this.#answerAll({ refused: "OFFLINE" })
+      socket.serializeAttachment(READY)
+      this.#book.welcome(message.allowed)
+    } else if (message?.type === "answer" && socket.deserializeAttachment() === READY) {
+      const waiting = this.#waiting.get(message.id)
+      this.#waiting.delete(message.id)
+      waiting?.answer({ status: message.status, body: message.body })
+    } else {
+      hangUp(socket, 1008, "not understood")
+    }
+  }
+
+  async webSocketClose(socket: BoxSocket): Promise<void> {
+    this.#leave(socket)
+  }
+
+  async webSocketError(socket: BoxSocket): Promise<void> {
+    this.#leave(socket)
+  }
+
+  #leave(socket: BoxSocket): void {
+    socket.serializeAttachment(null)
+    hangUp(socket, 1000, "closed")
+    if (this.#computer() === undefined) {
+      this.#answerAll({ refused: "OFFLINE" })
+    }
+  }
+
+  async view(): Promise<BoxView> {
+    return this.#book.view(seconds())
+  }
+
+  async pass(agent: LinkAgent, permission: Links.Permission, body: string): Promise<BoxAnswer> {
+    if (this.#waiting.size >= CLOUD_LIMITS.linkRequestsAtOnce) {
+      return { refused: "TOO_OFTEN" }
+    }
+    const refused = this.#book.pass(agent, permission, seconds())
+    const computer = this.#computer()
+    if (refused !== undefined || computer === undefined) {
+      return { refused: refused ?? "OFFLINE" }
+    }
+    const id = newAskId()
+    const answered = await runPromise(
+      Effect.callback<BoxAnswer>((resume) => {
+        this.#waiting.set(id, { agentId: agent.id, answer: (answer) => resume(succeed(answer)) })
+        if (!tell(computer, { type: "ask", id, agent: agent.name, permissions: agent.permissions, body })) {
+          resume(succeed({ refused: "OFFLINE" }))
+        }
+      }) |> timeoutOption(%, `${CLOUD_LIMITS.linkAnswerSeconds} seconds`),
+    )
+    this.#waiting.delete(id)
+    this.#book.countUse(agent.id, seconds())
+    return Option.getOrElse(answered, () => ({ refused: "OFFLINE" }) as const)
+  }
+
+  #signIn<A>(work: A!!(OAuthServerStore | Pairing.Machine | Policy.Machine)): A {
+    const shelf = this.#shelf
+    const oauth = makeOAuthServerStore({
+      load: () => shelf.read<string>("sign-in"),
+      save: (text) => shelf.write("sign-in", text),
+    })
+    const pairing = Pairing.machineOver(
+      () => sync(() => shelf.read<Pairing.PairingState>("pairing") ?? Pairing.initial),
+      (next) => sync(() => shelf.write("pairing", next)),
+    )
+    return atOnce(
+      Effect.provide(
+        effect {
+          const done = try work
+          const store = try (try OAuthServerStore).getState()
+          try orDie(Effect.try(() => store.persist()))
+          return done
+        },
+        Layer.mergeAll(Layer.effect(OAuthServerStore, oauth), Layer.effect(Pairing.Machine, pairing), Policy.machine()),
+      ),
+    )
+  }
+
+  async whoIs(token: string): Promise<LinkAgent | null> {
+    return this.#signIn(
+      effect {
+        const known = try authenticateBearerHeader(`Bearer ${token}`)
+        const { tokens } = try (try Pairing.Machine).get()
+        return known === undefined
+          ? null
+          : {
+              id: Pairing.findToken(tokens, known.tokenId ?? "").sessionId,
+              name: known.actorId,
+              permissions: permissionsIn(known.scopes ?? []),
+              byKey: false,
+            }
+      },
+    )
+  }
+
+  async signIn(at: SignInAddresses, request: SignInRequest): Promise<HttpResponseSpec | null> {
+    const site: OAuthSite = {
+      issuer: at.issuer,
+      resource: at.resource,
+      endpoints: at.issuer,
+      scopes: scopesOf(this.#book.link.allowed),
+      approvalPage: (token) => `${at.approvalPage}${token}`,
+    }
+    return this.#signIn(handleOAuthRequest(site, request)) ?? null
+  }
+
+  async findAsk(token: string): Promise<BoxAsk | null> {
+    const pending = this.#signIn(findConsent(token))
+    return pending === undefined
+      ? null
+      : {
+          agentName: pending.clientName,
+          returnsTo: pending.redirectUri,
+          permissions: permissionsIn(pending.scope.split(" ")),
+        }
+  }
+
+  async answerAsk(at: SignInAddresses, token: string, allow: boolean): Promise<string | null> {
+    const pending = this.#signIn(findConsent(token))
+    if (pending === undefined) {
+      return null
+    }
+    const { sessionId, clientName, clientId } = pending
+    const earlier = this.#book.approvalsOf(clientId)
+    if (allow && !this.#book.approve(sessionId, clientName, clientId, seconds())) {
+      return null
+    }
+    const answer = await this.signIn(at, {
+      method: "POST",
+      pathname: "/oauth/authorize",
+      searchParams: {},
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: new URL(at.issuer).origin },
+      rawBody: new URLSearchParams({ csrf_token: token, decision: allow ? "approve" : "deny" }).toString(),
+    })
+    const returnTo = answer?.headers?.location ?? null
+    for (const agentId of returnTo === null ? [sessionId] : allow ? earlier : []) {
+      await this.removeAgent(agentId)
+    }
+    return returnTo
+  }
+
+  async removeAgent(agentId: string): Promise<boolean> {
+    if (!this.#book.change({ type: "removeAgent", agentId })) {
+      return false
+    }
+    this.#answerAll({ refused: "NOT_ALLOWED" }, agentId)
+    this.#signIn(revokeSession(agentId))
+    return true
+  }
+
+  async replaceComputer(): Promise<void> {
+    this.#sayGoodbye("replaced")
+    this.#answerAll({ refused: "OFFLINE" })
+  }
+
+  async remove(): Promise<void> {
+    this.#sayGoodbye("removed")
+    this.#answerAll({ refused: "NOT_FOUND" })
+    this.#book.close()
+    this.#shelf.drop("sign-in")
+    this.#shelf.drop("pairing")
   }
 }

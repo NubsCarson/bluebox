@@ -1,0 +1,144 @@
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent / A request passes only from an agent the person approved, to a connected computer, within the month's limits"
+import { LINK_SCOPES, Links, type LinkView, type RefusalCode } from "@bluebox/core"
+import type { Shelf } from "./platform.ts"
+
+export interface LinkAgent {
+  readonly id: string
+  readonly name: string
+  readonly permissions: readonly Links.Permission[]
+  readonly byKey: boolean
+}
+
+export type BoxView = Pick<LinkView, "status" | "allowed" | "agents" | "requestsThisMonth" | "minutesThisMonth">
+
+interface AgentRecord {
+  readonly name: string
+  readonly client: string
+  readonly approvedAt: number
+  readonly usedAt: number | null
+}
+
+interface Kept {
+  readonly link: Links.LinkState
+  readonly agents: Readonly<Record<string, AgentRecord>>
+  readonly lastMinute: number
+}
+
+const EVERY_PERMISSION = Object.keys(LINK_SCOPES) as readonly Links.Permission[]
+const NOBODY: AgentRecord = { name: "", client: "", approvedAt: 0, usedAt: null }
+const NOTHING_KEPT: Kept = { link: Links.initial, agents: {}, lastMinute: 0 }
+
+function monthOf(now: number): number {
+  const date = new Date(now * 1000)
+  return date.getUTCFullYear() * 12 + date.getUTCMonth()
+}
+
+function whyNot(link: Links.LinkState, agent: LinkAgent, permission: Links.Permission): RefusalCode {
+  if (link.status === "LinkRemoved") return "NOT_FOUND"
+  if (link.status === "LinkOffline") return "OFFLINE"
+  if (!link.agents.includes(agent.id) || !link.allowed.includes(permission)) return "NOT_ALLOWED"
+  return "LINK_LIMIT"
+}
+
+export class LinkBook {
+  readonly #shelf: Shelf
+  readonly #hasComputer: () => boolean
+
+  constructor(shelf: Shelf, hasComputer: () => boolean) {
+    this.#shelf = shelf
+    this.#hasComputer = hasComputer
+  }
+
+  #kept(): Kept {
+    const kept = this.#shelf.read<Kept>("link") ?? NOTHING_KEPT
+    const lost = { type: "disconnect" } as const
+    return !this.#hasComputer() && Links.enabled(kept.link, lost) ? { ...kept, link: Links.step(kept.link, lost) } : kept
+  }
+
+  #keep(kept: Kept): void {
+    this.#shelf.write("link", kept)
+  }
+
+  get link(): Links.LinkState {
+    return this.#kept().link
+  }
+
+  change(event: Links.Event): boolean {
+    const kept = this.#kept()
+    if (!Links.enabled(kept.link, event)) {
+      return false
+    }
+    this.#keep({ ...kept, link: Links.step(kept.link, event) })
+    return true
+  }
+
+  welcome(allowed: readonly Links.Permission[]): void {
+    this.change({ type: "connect" })
+    for (const permission of EVERY_PERMISSION) {
+      this.change({ type: allowed.includes(permission) ? "allow" : "disallow", permission })
+    }
+  }
+
+  approve(agentId: string, name: string, client: string, now: number): boolean {
+    const approved = this.change({ type: "approveAgent", agentId, humanConfirmed: true })
+    if (approved) {
+      const kept = this.#kept()
+      this.#keep({ ...kept, agents: { ...kept.agents, [agentId]: { name, client, approvedAt: now, usedAt: null } } })
+    }
+    return approved
+  }
+
+  pass(agent: LinkAgent, permission: Links.Permission, now: number): RefusalCode | undefined {
+    if (agent.byKey && !Object.hasOwn(this.#kept().agents, agent.id)) {
+      this.approve(agent.id, agent.name, "", now)
+    }
+    const { link } = this.#kept()
+    const event = { type: "pass", agentId: agent.id, permission, month: monthOf(now) } as const
+    if (!Links.enabled(link, event)) {
+      return whyNot(link, agent, permission)
+    }
+    if (!agent.permissions.includes(permission)) {
+      return "NOT_ALLOWED"
+    }
+    this.change(event)
+    this.countUse(agent.id, now)
+    return undefined
+  }
+
+  countUse(agentId: string, now: number): void {
+    const minute = Math.floor(now / 60)
+    const kept = this.#kept()
+    const event = { type: "countMinutes", month: monthOf(now), count: 1 } as const
+    const isNewMinute = minute > kept.lastMinute && Links.enabled(kept.link, event)
+    const known = kept.agents[agentId]
+    this.#keep({
+      link: isNewMinute ? Links.step(kept.link, event) : kept.link,
+      agents: known === undefined ? kept.agents : { ...kept.agents, [agentId]: { ...known, usedAt: now } },
+      lastMinute: Math.max(minute, kept.lastMinute),
+    })
+  }
+
+  approvalsOf(client: string): readonly string[] {
+    const { link, agents } = this.#kept()
+    return link.agents.filter((id) => agents[id]?.client === client)
+  }
+
+  view(now: number): BoxView {
+    const { link, agents } = this.#kept()
+    return {
+      status: link.status,
+      allowed: link.allowed,
+      agents: link.agents.map((id) => {
+        const { name, approvedAt, usedAt } = agents[id] ?? NOBODY
+        return { id, name, approvedAt, usedAt }
+      }),
+      requestsThisMonth: Links.requestsIn(link, monthOf(now)),
+      minutesThisMonth: Links.minutesIn(link, monthOf(now)),
+    }
+  }
+
+  close(): void {
+    this.change({ type: "remove" })
+    this.#keep({ ...NOTHING_KEPT, link: this.link })
+  }
+}

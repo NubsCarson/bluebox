@@ -295,11 +295,12 @@ export const serveCommand = defineCommand({
 
     const [
       { DEFAULT_VOICE_ID },
-      { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
+      { captureBlueboxMcpLayer, jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
       { createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
-      { createLiveConsoleApiHandler },
+      { createLiveConsoleApiHandler, isFromThisComputer, refuseStranger },
+      { keepLinked },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
@@ -309,6 +310,7 @@ export const serveCommand = defineCommand({
       import("@bluebox/voice"),
       import("effect"),
       import("../console-api.ts"),
+      import("../link-client.ts"),
       import("../telephony-streams.ts"),
       import("../context.ts"),
     ]);
@@ -352,11 +354,13 @@ export const serveCommand = defineCommand({
       let warmupFiber: ReturnType<typeof Effect.runFork<void, never>> | undefined;
       let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
       let telephonyClose: (() => Promise<void>) | undefined;
+      let link: { readonly close: () => Promise<void> } | undefined;
       let shutdownCompleted = false;
 
       const shutdown = async () => {
         if (shutdownCompleted) return;
         shutdownCompleted = true;
+        await link?.close();
         if (warmupFiber) {
           await Effect.runPromise(Fiber.interrupt(warmupFiber).pipe(Effect.catch(() => Effect.void)));
         }
@@ -425,9 +429,17 @@ export const serveCommand = defineCommand({
               port,
               ...(publicIssuer ? { issuer: publicIssuer } : {}),
               skillFilePath,
-              rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
-              upgradeHandler: (req, socket, head) =>
-                telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
+              rawHandler: (req, res) => refuseStranger(req, res) || voiceHttpHandler.handleHttp(req, res),
+              upgradeHandler: (req, socket, head) => {
+                if (telephonyStreams.handleUpgrade(req, socket, head)) {
+                  return true;
+                }
+                if (!isFromThisComputer(req)) {
+                  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+                  return true;
+                }
+                return voiceHttpHandler.handleUpgrade(req, socket, head);
+              },
               extraHandler: async (request: RawHttpRequest) => {
                 const telephonyResp = telephonyStreams.handleHttp(request);
                 if (telephonyResp !== undefined) {
@@ -497,6 +509,11 @@ export const serveCommand = defineCommand({
         logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);
         logLine(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
         logLine(`  Telephony WS:   ${getPublicBaseUrl()}/api/telephony/{twiml,texml,stream}\n`);
+        link = keepLinked({
+          dataDir,
+          tools: await Effect.runPromise(Effect.provide(captureBlueboxMcpLayer(), mcpLayer)),
+          say: (line) => logLine(`${line}\n`),
+        });
         await waitForShutdownSignal();
         return { ok: true, data: { url: running.url, publicUrl: getPublicBaseUrl(), stopped: true } };
       } finally {

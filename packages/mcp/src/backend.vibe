@@ -23,8 +23,8 @@ import {
   type ContactsSearchExecutor,
   type ContactsSearchResult,
 } from "./contacts.ts"
-import { randomOpaqueToken } from "./platform.ts"
 import { isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
+import { randomOpaqueToken } from "./web.ts"
 
 export type McpErrorCode =
   | "INVALID_INPUT"

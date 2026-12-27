@@ -1,0 +1,142 @@
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import { CLOUD_LIMITS, sha256Hex, type LinkView } from "@bluebox/core"
+import { newConnectCode, newId } from "../access/secrets.ts"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { mayUseLinks } from "../money/gate.vibe"
+import type { Box } from "./box.vibe"
+
+type BoxCalls = Pick<
+  Box,
+  "fetch" | "view" | "whoIs" | "pass" | "signIn" | "findAsk" | "answerAsk" | "removeAgent" | "replaceComputer" | "remove"
+>
+
+export interface LinkRow {
+  readonly id: string
+  readonly name: string
+  readonly projectId: string
+  readonly accountId: string
+  readonly keyHash: string | null
+  readonly older: number
+}
+
+const LINK_ROWS = `SELECT links.id, links.name, project_id AS projectId, projects.account_id AS accountId, key_hash AS keyHash,
+    ROW_NUMBER() OVER (PARTITION BY projects.account_id ORDER BY links.rowid) - 1 AS older
+  FROM links JOIN projects ON projects.id = links.project_id
+  WHERE links.removed_at IS NULL`
+
+export function boxOf(env: Env, linkId: string): BoxCalls {
+  return env.BOX.get(env.BOX.idFromName(linkId)) as unknown as BoxCalls
+}
+
+export function linkAddress(env: Env, linkId: string): string {
+  return `${new URL(env.CLOUD_PUBLIC_URL).origin}/mcp/${linkId}`
+}
+
+export effect function viewLinks(
+  env: Env,
+  accountId: string,
+): readonly (LinkView & { readonly projectId: string })[]!! {
+  const rows = try many<LinkRow>(env.DB, `${LINK_ROWS} AND projects.account_id = ? ORDER BY links.rowid`, accountId)
+  return try Effect.forEach(
+    rows,
+    effect (row) => ({
+      id: row.id,
+      name: row.name,
+      projectId: row.projectId,
+      address: linkAddress(env, row.id),
+      claimed: row.keyHash !== null,
+      ...(try orDie(tryPromise(() => boxOf(env, row.id).view()))),
+    }),
+    { concurrency: 5 },
+  )
+}
+
+export effect function findLink(env: Env, linkId: string): LinkRow!Refused {
+  const row = try one<LinkRow>(
+    env.DB,
+    `SELECT * FROM (${LINK_ROWS} AND projects.account_id =
+       (SELECT account_id FROM projects JOIN links ON links.project_id = projects.id WHERE links.id = ?1))
+     WHERE id = ?1`,
+    linkId,
+  )
+  if (row === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return row
+}
+
+export effect function findOwnLink(env: Env, linkId: string, accountId: string): LinkRow!Refused {
+  const row = try findLink(env, linkId)
+  if (row.accountId !== accountId) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return row
+}
+
+export effect function mayUseLink(env: Env, link: LinkRow, now: number): void!Refused {
+  const plan = try mayUseLinks(env.DB, link.accountId, now)
+  if (link.older >= plan.links) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
+}
+
+export effect function addLink(
+  env: Env,
+  accountId: string,
+  projectId: string,
+  name: string,
+  now: number,
+): string!Refused {
+  const plan = try mayUseLinks(env.DB, accountId, now)
+  const code = newConnectCode()
+  const [added] = try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO links (id, project_id, name, code_hash, code_expires_at, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM links JOIN projects ON projects.id = links.project_id
+              WHERE projects.account_id = ? AND links.removed_at IS NULL) < ?`,
+      newId("lnk"),
+      projectId,
+      name,
+      sha256Hex(code),
+      now + CLOUD_LIMITS.connectCodeSeconds,
+      now,
+      accountId,
+      plan.links,
+    ),
+  ])
+  if (added !== 1) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
+  return code
+}
+
+export effect function newCodeFor(env: Env, linkId: string, now: number): string!! {
+  const code = newConnectCode()
+  try together(env.DB, [
+    sql(
+      env.DB,
+      "UPDATE links SET code_hash = ?, code_expires_at = ? WHERE id = ? AND removed_at IS NULL",
+      sha256Hex(code),
+      now + CLOUD_LIMITS.connectCodeSeconds,
+      linkId,
+    ),
+  ])
+  return code
+}
+
+export effect function dropLink(env: Env, linkId: string, now: number): void!! {
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `UPDATE links SET removed_at = ?, name = '', code_hash = NULL, code_expires_at = NULL, key_hash = NULL
+       WHERE id = ? AND removed_at IS NULL`,
+      now,
+      linkId,
+    ),
+  ])
+  try orDie(tryPromise(() => boxOf(env, linkId).remove()))
+}
