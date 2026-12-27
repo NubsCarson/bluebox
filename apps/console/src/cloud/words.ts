@@ -43,9 +43,15 @@ export function whatYouGet(item: Plans.Item): string {
   const links = Plans.linksIncluded(item);
   const money = Plans.creditMicros(item);
   return [
-    ...(links > 0 ? [`${String(links)} ${links === 1 ? "link" : "links"}`] : []),
+    ...(links > 0 ? [counted(links, "link")] : []),
     ...(money > 0 ? [`${dollars(money)} to spend${Plans.isMonthly(item) ? " each month" : ""}`] : []),
   ].join(" and ");
+}
+
+const COUNT = new Intl.NumberFormat("en");
+
+export function counted(count: number, thing: string): string {
+  return `${COUNT.format(count)} ${thing}${count === 1 ? "" : "s"}`;
 }
 
 export function parseDollars(text: string): number | undefined {
@@ -69,8 +75,9 @@ export function usedWords(usedAt: number | null): string {
 }
 
 function unitWords(line: WalletLine): string {
-  const count = new Intl.NumberFormat("en").format(line.units);
-  return line.meter === "SpokenLetters" ? `Speaking, ${count} letters` : `Listening, ${count} seconds`;
+  return line.meter === "SpokenLetters"
+    ? `Speaking, ${counted(line.units, "letter")}`
+    : `Listening, ${counted(line.units, "second")}`;
 }
 
 export function chargeWords(line: WalletLine): { readonly what: string; readonly amount: string } | undefined {

@@ -1,9 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use"
 import { Links } from "@bluebox/core";
 import { Draft } from "./Draft.tsx";
-import { priceOf } from "./words.ts";
-
-const COUNT = new Intl.NumberFormat("en");
+import { counted, priceOf } from "./words.ts";
 
 export default function TermsPage() {
   return (
@@ -19,8 +17,8 @@ export default function TermsPage() {
         <li>You pay first and use after. When your money is used up, work stops. We do not send a bill for more.</li>
         <li>A plan renews each month until you cancel. Cancel on the billing page. It then works until the paid month ends.</li>
         <li>
-          Link costs {priceOf("Link")}. It carries {COUNT.format(Links.requestsPerMonth)} requests and{" "}
-          {COUNT.format(Links.minutesPerMonth)} connected minutes a month. Then it pauses.
+          Link costs {priceOf("Link")}. It carries {counted(Links.requestsPerMonth, "request")} and{" "}
+          {counted(Links.minutesPerMonth, "connected minute")} a month. Then it pauses.
         </li>
         <li>Money you added to spend does not expire.</li>
         <li>Work that fails is not charged.</li>

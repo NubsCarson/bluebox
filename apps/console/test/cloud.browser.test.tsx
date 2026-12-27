@@ -315,9 +315,38 @@ describe("When something goes wrong", () => {
     await expect.element(words("A payment is disputed at your bank.")).toBeVisible();
     await expect.element(words("Left to spend: -$5")).toBeVisible();
     await expect.element(words("More was used than is paid for")).toBeVisible();
+    await expect.element(words("You can buy again when this account is no longer on hold.")).toBeVisible();
+    expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(0);
     standIn.wallet = { ...standIn.wallet, left: 0, disputed: false };
     open("/account");
     await expect.element(words("This account is on hold.")).toBeVisible();
+  });
+
+  test("each finished charge is shown once in words and exact dollars, and money set aside is not called a charge", async () => {
+    const line = { at: 1_798_000_000, meter: null, units: 0, amount: 0, projectId: null } as const;
+    standIn.enter("ann@example.com");
+    standIn.wallet = {
+      ...standIn.wallet,
+      left: 4_962_980,
+      held: 60_000,
+      lines: [
+        { ...line, kind: "hold", meter: "SpokenLetters", units: 2_000, amount: 60_000 },
+        { ...line, kind: "setting" },
+        { ...line, kind: "release" },
+        { ...line, kind: "finish", meter: "SpokenLetters", units: 1_234, amount: 37_020 },
+        { ...line, kind: "payment", amount: -5_000_000 },
+        { ...line, kind: "payment", amount: 10_000_000 },
+      ],
+    };
+    open("/account");
+    await expect.element(words("$0.06 is set aside for work that is running now.")).toBeVisible();
+    const charges = page.getByRole("region", { name: "Charges" }).getByRole("listitem").elements();
+    expect(charges.map((item) => [item.firstChild?.firstChild?.textContent, item.lastChild?.textContent])).toEqual([
+      ["A job did not finish. Nothing was charged", "$0.00"],
+      ["Speaking, 1,234 letters", "-$0.03702"],
+      ["Money taken back out", "-$5.00"],
+      ["Money added", "$10.00"],
+    ]);
   });
 
   test("a limit is read in exact cents, and one that is too high is refused", async () => {

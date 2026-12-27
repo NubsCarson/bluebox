@@ -5,12 +5,10 @@ import { hostedAddress, surroundings, type Surroundings } from "../place.ts";
 import { useResource } from "../resource.ts";
 import { SystemWindow } from "../components/shared.tsx";
 import { HostedLink, LinkButton, Note, Page, PageTitle } from "./parts.tsx";
-import { ITEM_NAMES, dollars, priceOf, whatYouGet } from "./words.ts";
-
-const COUNT = new Intl.NumberFormat("en");
+import { ITEM_NAMES, counted, dollars, priceOf, whatYouGet } from "./words.ts";
 
 const ABOUT: Readonly<Partial<Record<Plans.Item, string>>> = {
-  Link: `One web address that lets online agents use the Bluebox on your own computer. ${COUNT.format(Links.requestsPerMonth)} requests and ${COUNT.format(Links.minutesPerMonth)} connected minutes a month. Then it pauses. It never bills extra.`,
+  Link: `One web address that lets online agents use the Bluebox on your own computer. ${counted(Links.requestsPerMonth, "request")} and ${counted(Links.minutesPerMonth, "connected minute")} a month. Then it pauses. It never bills extra.`,
   Pro: `${whatYouGet("Pro")}. The money is for hosted speech.`,
   TopUp10: "Money to spend on hosted speech. No plan needed.",
   TopUp25: "Money to spend on hosted speech. No plan needed.",

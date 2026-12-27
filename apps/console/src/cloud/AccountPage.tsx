@@ -9,9 +9,8 @@ import { AskTwice, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, P
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { showAccount, showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { PERMISSION_WORDS, chargeWords, dayWords, dollars, momentWords, usedWords } from "./words.ts";
+import { PERMISSION_WORDS, chargeWords, counted, dayWords, dollars, momentWords, usedWords } from "./words.ts";
 
-const COUNT = new Intl.NumberFormat("en");
 const LINK_STATUS: Readonly<Record<LinkView["status"], string>> = {
   LinkOnline: "Connected",
   LinkOffline: "Your computer is not connected",
@@ -107,8 +106,7 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
           </div>
           <p>Give this address to your online agent. You approve each agent before it can do anything.</p>
           <p className="text-muted-foreground">
-            This month: {COUNT.format(link.requestsThisMonth)} requests, {COUNT.format(link.minutesThisMonth)} minutes
-            connected.
+            This month: {counted(link.requestsThisMonth, "request")}, {counted(link.minutesThisMonth, "minute")} connected.
           </p>
           <p className="text-muted-foreground">
             Allowed: {link.allowed.length === 0 ? "nothing" : link.allowed.map((each) => PERMISSION_WORDS[each].toLowerCase()).join("; ")}.
@@ -156,7 +154,7 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
           {link.claimed ? "Connect another computer" : "New connect command"}
         </PressButton>
         <AskTwice
-          action="Remove"
+          action="Remove the link"
           question={`Remove the link ${link.name}? Its address and every agent on it stop at once.`}
           yes="Yes, remove it"
           busy={work.busy}
@@ -214,7 +212,7 @@ function ProjectWindow({ project }: { readonly project: ProjectView }) {
         <h3 data-sys="chicago" className="text-xl font-bold">
           Keys
         </h3>
-        <p>A key lets your own programs use hosted speech and your links. Keep it secret.</p>
+        <p>A key lets your own programs use hosted speech and the links in this project. Keep it secret.</p>
         {newKey === undefined ? null : (
           <ShownOnce title="Your new key" text={newKey} copyLabel="Copy the new key">
             Copy it now. We keep only a fingerprint of it, so we cannot show it again.
@@ -276,7 +274,7 @@ function YouWindow({ person }: { readonly person: AccountView }) {
   const work = useWork();
   const money = useResource(wallet);
   const lost = [
-    ...(money?.ok === true && money.gives.plan.open ? [" Your plan is cancelled now."] : []),
+    ...(money?.ok === true && money.gives.plan.open ? [" Your plan ends at once."] : []),
     ...(money?.ok === true && money.gives.left > 0
       ? [` You still have ${dollars(money.gives.left)} to spend. It goes with the account.`]
       : []),

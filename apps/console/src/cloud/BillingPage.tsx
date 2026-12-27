@@ -88,6 +88,13 @@ function BuyWindow({ offer, money, wanted }: { readonly offer: OfferView; readon
   const chosen = forSale.filter(({ item }) => item === wanted);
   const shown = chosen.length > 0 ? chosen : forSale;
   const current = money.plan.open ? money.plan.item : null;
+  if (money.frozen || money.disputed) {
+    return (
+      <SystemWindow title="Buy" ariaLabel="Buy" paneClassName="p-5 sm:p-7">
+        <p>You can buy again when this account is no longer on hold.</p>
+      </SystemWindow>
+    );
+  }
   return (
     <SystemWindow title="Buy" ariaLabel="Buy" paneClassName="flex flex-col gap-5 p-5 sm:p-7">
       {shown.length === 0 ? <p>Nothing is for sale right now.</p> : null}
