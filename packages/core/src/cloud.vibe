@@ -1,0 +1,328 @@
+// spec/core/plans.md, "Story: See what hosting costs"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import type { LinkStatus, Permission } from "../gen/core__link.ts"
+import type { Item, Meter } from "../gen/core__plans.ts"
+
+export * as Links from "../gen/core__link.effect.vibe"
+export * as Plans from "../gen/core__plans.effect.vibe"
+
+export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
+export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
+
+export const CLOUD_LIMITS = {
+  signInCodeSeconds: 600,
+  sessionSeconds: 2_592_000,
+  connectCodeSeconds: 600,
+  projectsPerAccount: 10,
+  keysPerProject: 20,
+  speechLetters: 2_000,
+  speechFileBytes: 10_000_000,
+  linkMessageBytes: 8_000_000,
+  linkRequestsAtOnce: 8,
+  linkAnswerSeconds: 55,
+  staleHoldSeconds: 600,
+} as const
+
+export const LINK_SCOPES: Readonly<Record<Permission, string>> = {
+  VoiceRead: "voice:read",
+  VoiceSpeak: "voice:speak",
+  VoiceTranscribe: "voice:transcribe",
+  CallRehearse: "call:rehearse",
+  CallPrepare: "call:prepare",
+  CallRelay: "call:relay",
+  PolicyRead: "policy:read",
+  CallDial: "call:dial",
+  VoiceClone: "voice:clone",
+  ContactsRead: "contacts:read",
+}
+
+export const CLOUD_KEY_STARTS = { api: "bbx_key_", box: "bbx_box_", agent: "bbx_agent_" } as const
+
+export const CLOUD_REFUSALS = {
+  SIGN_IN: { status: 401, message: "Sign in first." },
+  NOT_OPEN: { status: 503, message: "This is not open yet." },
+  STOPPED: { status: 503, message: "Work is stopped for now. Nothing was charged." },
+  FROZEN: { status: 403, message: "This account is on hold. Open the billing page to see why." },
+  NO_MONEY: { status: 402, message: "There is not enough money left. Add money, then try again." },
+  NO_PLAN: { status: 402, message: "This needs a plan. Pick one on the prices page." },
+  DAY_LIMIT: { status: 429, message: "Your limit for today is reached. It starts again at midnight UTC." },
+  HOUSE_LIMIT: { status: 503, message: "The service has reached its limit for today. Nothing was charged." },
+  LINK_LIMIT: { status: 429, message: "This link has reached its limit for the month. Nothing extra is charged." },
+  BUSY: { status: 429, message: "Two jobs are already running. Wait for one to finish." },
+  TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
+  OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
+  NOT_ALLOWED: { status: 403, message: "This is not allowed." },
+  NOT_FOUND: { status: 404, message: "There is nothing here." },
+  BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
+  TOO_LARGE: { status: 413, message: "This is too large." },
+  PROVIDER_FAILED: { status: 502, message: "The speech service did not answer. Nothing was charged." },
+} as const
+
+export type RefusalCode = keyof typeof CLOUD_REFUSALS
+
+export interface RefusalBody {
+  readonly error: RefusalCode
+  readonly message: string
+}
+
+export interface OfferView {
+  readonly signupsOpen: boolean
+  readonly items: readonly {
+    readonly item: Item
+    readonly priceCents: number
+    readonly creditMicros: number
+    readonly links: number
+    readonly monthly: boolean
+    readonly offered: boolean
+  }[]
+  readonly prices: readonly { readonly meter: Meter; readonly unitPriceMicros: number; readonly open: boolean }[]
+}
+
+export interface KeyView {
+  readonly id: string
+  readonly name: string
+  readonly lastFour: string
+  readonly createdAt: number
+  readonly usedAt: number | null
+}
+
+export interface LinkView {
+  readonly id: string
+  readonly name: string
+  readonly address: string
+  readonly status: LinkStatus
+  readonly claimed: boolean
+  readonly allowed: readonly Permission[]
+  readonly agents: readonly {
+    readonly id: string
+    readonly name: string
+    readonly approvedAt: number
+    readonly usedAt: number | null
+  }[]
+  readonly requestsThisMonth: number
+  readonly minutesThisMonth: number
+}
+
+export interface ProjectView {
+  readonly id: string
+  readonly name: string
+  readonly keys: readonly KeyView[]
+  readonly links: readonly LinkView[]
+}
+
+export interface AccountView {
+  readonly id: string
+  readonly email: string
+  readonly owner: boolean
+  readonly passkeys: readonly { readonly id: string; readonly name: string; readonly createdAt: number }[]
+  readonly projects: readonly ProjectView[]
+}
+
+export type WalletLineKind = "payment" | "hold" | "finish" | "release" | "setting"
+
+export interface WalletView {
+  readonly left: number
+  readonly held: number
+  readonly usedToday: number
+  readonly dayLimit: number
+  readonly dayLimitToday: number
+  readonly stopped: boolean
+  readonly frozen: boolean
+  readonly disputed: boolean
+  readonly plan: {
+    readonly item: Item | null
+    readonly paidUntil: number
+    readonly ending: boolean
+    readonly open: boolean
+  }
+  readonly lines: readonly {
+    readonly at: number
+    readonly kind: WalletLineKind
+    readonly meter: Meter | null
+    readonly units: number
+    readonly amount: number
+    readonly projectId: string | null
+  }[]
+}
+
+export interface DeskView {
+  readonly stopped: boolean
+  readonly signupsOpen: boolean
+  readonly linksOpen: boolean
+  readonly speakingOpen: boolean
+  readonly listeningOpen: boolean
+  readonly dayTotal: number
+  readonly dayLimit: number
+  readonly accounts: number
+  readonly paidIn: number
+  readonly takenOut: number
+  readonly used: number
+  readonly attention: readonly { readonly id: string; readonly at: number; readonly what: string }[]
+}
+
+export interface AskView {
+  readonly id: string
+  readonly agentName: string
+  readonly returnsTo: string
+  readonly linkId: string
+  readonly linkName: string
+  readonly permissions: readonly Permission[]
+}
+
+export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen"
+
+export interface OpenCalls {
+  readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
+  readonly "POST /api/cloud/codes": { readonly asks: { readonly email: string }; readonly gives: { readonly codeId: string } }
+  readonly "POST /api/cloud/sessions": {
+    readonly asks: { readonly codeId: string; readonly code: string }
+    readonly gives: AccountView
+  }
+  readonly "POST /api/cloud/passkeys/challenge": {
+    readonly asks: null
+    readonly gives: { readonly challenge: string; readonly rpId: string }
+  }
+  readonly "POST /api/cloud/passkeys/sign-in": {
+    readonly asks: {
+      readonly id: string
+      readonly clientData: string
+      readonly authenticatorData: string
+      readonly signature: string
+    }
+    readonly gives: AccountView
+  }
+  readonly "POST /api/cloud/links/claim": {
+    readonly asks: { readonly code: string }
+    readonly gives: { readonly linkId: string; readonly key: string; readonly socket: string }
+  }
+}
+
+export interface PersonCalls {
+  readonly "GET /api/cloud/account": { readonly asks: null; readonly gives: AccountView }
+  readonly "DELETE /api/cloud/account": { readonly asks: null; readonly gives: null }
+  readonly "DELETE /api/cloud/sessions": { readonly asks: null; readonly gives: null }
+  readonly "POST /api/cloud/passkeys": {
+    readonly asks: {
+      readonly id: string
+      readonly name: string
+      readonly clientData: string
+      readonly authenticatorData: string
+      readonly publicKey: string
+    }
+    readonly gives: AccountView
+  }
+  readonly "DELETE /api/cloud/passkeys/:id": { readonly asks: null; readonly gives: AccountView }
+  readonly "POST /api/cloud/projects": { readonly asks: { readonly name: string }; readonly gives: AccountView }
+  readonly "POST /api/cloud/projects/:id/keys": {
+    readonly asks: { readonly name: string }
+    readonly gives: { readonly key: string; readonly account: AccountView }
+  }
+  readonly "DELETE /api/cloud/keys/:id": { readonly asks: null; readonly gives: AccountView }
+  readonly "POST /api/cloud/projects/:id/links": {
+    readonly asks: { readonly name: string }
+    readonly gives: { readonly code: string; readonly account: AccountView }
+  }
+  readonly "POST /api/cloud/links/:id/code": { readonly asks: null; readonly gives: { readonly code: string } }
+  readonly "DELETE /api/cloud/links/:id": { readonly asks: null; readonly gives: AccountView }
+  readonly "DELETE /api/cloud/links/:id/agents/:agent": { readonly asks: null; readonly gives: AccountView }
+  readonly "GET /api/cloud/asks/:id": { readonly asks: null; readonly gives: AskView }
+  readonly "POST /api/cloud/asks/:id": {
+    readonly asks: { readonly allow: boolean }
+    readonly gives: { readonly returnTo: string }
+  }
+  readonly "GET /api/cloud/wallet": { readonly asks: null; readonly gives: WalletView }
+  readonly "POST /api/cloud/wallet/stopped": { readonly asks: { readonly stopped: boolean }; readonly gives: WalletView }
+  readonly "POST /api/cloud/wallet/day-limit": { readonly asks: { readonly micros: number }; readonly gives: WalletView }
+  readonly "POST /api/cloud/checkout": { readonly asks: { readonly item: Item }; readonly gives: { readonly url: string } }
+  readonly "POST /api/cloud/checkout/arrived": { readonly asks: { readonly session: string }; readonly gives: WalletView }
+  readonly "POST /api/cloud/portal": { readonly asks: null; readonly gives: { readonly url: string } }
+}
+
+export interface OwnerCalls {
+  readonly "GET /api/cloud/desk": { readonly asks: null; readonly gives: DeskView }
+  readonly "POST /api/cloud/desk/switch": {
+    readonly asks: { readonly name: DeskSwitch; readonly on: boolean }
+    readonly gives: DeskView
+  }
+  readonly "POST /api/cloud/desk/day-limit": { readonly asks: { readonly micros: number }; readonly gives: DeskView }
+  readonly "POST /api/cloud/desk/freeze": {
+    readonly asks: { readonly email: string; readonly frozen: boolean }
+    readonly gives: DeskView
+  }
+}
+
+export interface CloudCalls extends OpenCalls, PersonCalls, OwnerCalls {}
+
+export type LinkMessage =
+  | { readonly type: "hello"; readonly version: string; readonly allowed: readonly Permission[] }
+  | {
+      readonly type: "ask"
+      readonly id: string
+      readonly agent: string
+      readonly permissions: readonly Permission[]
+      readonly body: string
+    }
+  | { readonly type: "answer"; readonly id: string; readonly status: number; readonly body: string }
+  | { readonly type: "bye"; readonly reason: "removed" | "replaced" | "closing" }
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function isPermission(value: unknown): value is Permission {
+  return typeof value === "string" && Object.hasOwn(LINK_SCOPES, value)
+}
+
+function readPermissions(value: unknown): readonly Permission[] | undefined {
+  return Array.isArray(value) && value.every(isPermission) ? value : undefined
+}
+
+export function parseLinkMessage(raw: string): LinkMessage | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(value)) {
+    return undefined
+  }
+  if (value.type === "hello") {
+    const allowed = readPermissions(value.allowed)
+    return typeof value.version === "string" && allowed !== undefined
+      ? { type: "hello", version: value.version, allowed }
+      : undefined
+  }
+  if (value.type === "ask") {
+    const permissions = readPermissions(value.permissions)
+    return typeof value.id === "string" &&
+      typeof value.agent === "string" &&
+      typeof value.body === "string" &&
+      permissions !== undefined
+      ? { type: "ask", id: value.id, agent: value.agent, permissions, body: value.body }
+      : undefined
+  }
+  if (value.type === "answer") {
+    return typeof value.id === "string" &&
+      typeof value.status === "number" &&
+      Number.isInteger(value.status) &&
+      typeof value.body === "string"
+      ? { type: "answer", id: value.id, status: value.status, body: value.body }
+      : undefined
+  }
+  if (value.type === "bye") {
+    return value.reason === "removed" || value.reason === "replaced" || value.reason === "closing"
+      ? { type: "bye", reason: value.reason }
+      : undefined
+  }
+  return undefined
+}
+
+export function formatMicros(micros: number): string {
+  const sign = micros < 0 ? "-" : ""
+  const whole = Math.abs(micros)
+  const dollars = Math.floor(whole / 1_000_000)
+  const rest = String(whole % 1_000_000).padStart(6, "0")
+  const cents = rest.slice(0, 2)
+  const below = rest.slice(2).replace(/0+$/, "")
+  return `${sign}$${String(dollars)}.${cents}${below}`
+}
