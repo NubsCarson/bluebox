@@ -66,6 +66,7 @@ export {
   hangUpMacLine,
   seesEndButton,
   sessionFromRecord,
+  untilCallIsTooLong,
   untilCallStop,
   wasJustDialed,
 } from "./stop.vibe"

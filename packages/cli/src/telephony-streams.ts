@@ -12,7 +12,14 @@ import { CARRIER_STILL_ON_THE_LINE, type BlueboxStoreHandle, type ChatRelayHub }
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
-import { endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
+import {
+  TOO_LONG_GOODBYE,
+  TOO_LONG_MESSAGE,
+  TOO_LONG_OUTCOME,
+  endLiveCallRecord,
+  ensureLiveCallRecord,
+  watchCallStop,
+} from "./context.ts";
 import { createPhoneConversation } from "./phone-line.ts";
 
 export interface TwimlOptions {
@@ -327,6 +334,7 @@ function attachTelephonySocket(
   let hangUpRequest: CarrierHangUp | undefined;
   let hangingUp: Promise<void> | undefined;
   let heardOutAt = 0;
+  let overOutcome = "completed";
 
   const isOpen = () => hangingUp === undefined && ws.readyState === WebSocket.OPEN;
 
@@ -391,7 +399,7 @@ function attachTelephonySocket(
       if (!confirmed) options.onEvent?.(`[bluebox] ${call.callId}: ${CARRIER_STILL_ON_THE_LINE}`);
       await row.end({
         status: trouble !== "" ? "CallFailed" : reason === "goodbye" ? "CallCompleted" : "CallKilled",
-        outcome: confirmed ? trouble || (reason === "goodbye" ? "completed" : `stopped: ${reason}`) : CARRIER_STILL_ON_THE_LINE,
+        outcome: confirmed ? trouble || (reason === "goodbye" ? overOutcome : `stopped: ${reason}`) : CARRIER_STILL_ON_THE_LINE,
         unconfirmed: !confirmed,
       });
     })();
@@ -401,6 +409,14 @@ function attachTelephonySocket(
   activeSockets.set(ws, hangUp);
   const stopWatching = watchCallStop(options.store, () => call.callId, (signal) => {
     void hangUp(signal.reason);
+  }, {
+    sayGoodbye: () => {
+      if (!isOpen()) return;
+      options.onEvent?.(`[bluebox] ${call.callId}: ${TOO_LONG_MESSAGE}`);
+      overOutcome = TOO_LONG_OUTCOME;
+      conversation.sayGoodbye(TOO_LONG_GOODBYE);
+    },
+    hangUp: () => void hangUp("goodbye"),
   });
 
   const endCall = () => {

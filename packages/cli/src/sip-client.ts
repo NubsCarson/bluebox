@@ -15,7 +15,17 @@ import {
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
 import { chosenBrainUrl } from "./commands/brain.ts";
-import { GENERAL_CALL_TASK, STOP_SIGNALS, approveLiveDial, endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
+import {
+  GENERAL_CALL_TASK,
+  STOP_SIGNALS,
+  TOO_LONG_GOODBYE,
+  TOO_LONG_MESSAGE,
+  TOO_LONG_OUTCOME,
+  approveLiveDial,
+  endLiveCallRecord,
+  ensureLiveCallRecord,
+  watchCallStop,
+} from "./context.ts";
 import { createPhoneConversation, type PhoneConversation } from "./phone-line.ts";
 import type { CallerRelay } from "./relay.ts";
 
@@ -64,13 +74,11 @@ export interface SipCallOptions {
   readonly llmUrl?: string;
   readonly llmModel?: string;
   readonly answerTimeoutMs?: number;
-  readonly maxDurationMs?: number;
   readonly finalAnswerTimeoutMs?: number;
   readonly onEvent?: (line: string) => void;
 }
 
 const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
-const DEFAULT_SIP_MAX_DURATION_MS = 30 * 60_000;
 const SILENT_FRAME = new Uint8Array(160).fill(0xff);
 const FINAL_ANSWER_TIMEOUT_MS = 32_000;
 const FIRST_HANG_UP_WAIT_MS = 300;
@@ -683,7 +691,6 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
 function startSipTimerFiber(params: {
   readonly dialog: SipDialogContext;
   readonly answerTimeoutMs: number;
-  readonly maxDurationMs: number;
   readonly sendSip: (raw: string) => void;
   readonly hangUp: (reason: string) => void;
 }) {
@@ -703,13 +710,6 @@ function startSipTimerFiber(params: {
           params.sendSip(params.dialog.lastInviteRaw);
           nextRetryDelay = Math.min(4000, nextRetryDelay * 2);
         }
-      }
-      const remainingCall = params.maxDurationMs - (Date.now() - startedAt);
-      if (!params.dialog.ended && remainingCall > 0) {
-        yield* Effect.sleep(Duration.millis(remainingCall));
-      }
-      if (!params.dialog.ended) {
-        params.hangUp("longest call length reached");
       }
     }),
   );
@@ -870,9 +870,9 @@ export async function dialSipCall(
   const fromUri = `sip:${cleanFrom || cleanUser}@${sipHost}`;
   const voiceId = options.voiceId || DEFAULT_VOICE_ID;
   const answerTimeoutMs = Math.max(50, options.answerTimeoutMs ?? DEFAULT_SIP_ANSWER_TIMEOUT_MS);
-  const maxDurationMs = Math.max(answerTimeoutMs, options.maxDurationMs ?? DEFAULT_SIP_MAX_DURATION_MS);
   let remoteMedia: { readonly host: string; readonly port: number } | undefined;
   let stoppedBy = "";
+  let overOutcome = "completed";
   const log = (msg: string) => options.onEvent?.(msg);
 
   try {
@@ -1019,6 +1019,14 @@ export async function dialSipCall(
     const stopWatching = watchCallStop(options.store, () => sipCallId, (signal) => {
       stoppedBy = signal.reason;
       hangUp(signal.reason);
+    }, {
+      sayGoodbye: () => {
+        if (dialog.ended) return;
+        log(`[bluebox] ${TOO_LONG_MESSAGE}`);
+        overOutcome = TOO_LONG_OUTCOME;
+        voice.sayGoodbye(TOO_LONG_GOODBYE);
+      },
+      hangUp: () => hangUp("goodbye"),
     });
     if (!dialog.ended) {
       if (takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "Carrier" })) {
@@ -1034,7 +1042,6 @@ export async function dialSipCall(
     const timerFiber = startSipTimerFiber({
       dialog,
       answerTimeoutMs,
-      maxDurationMs,
       sendSip,
       hangUp,
     });
@@ -1052,7 +1059,7 @@ export async function dialSipCall(
         ...callRecord,
         status: dialog.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
         turnCount: voice.turnCount(),
-        outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : "completed"),
+        outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : overOutcome),
         unconfirmed,
       });
     }

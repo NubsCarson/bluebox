@@ -4,8 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { TOO_LONG_GOODBYE, TOO_LONG_OUTCOME } from "../src/context.ts";
 import { loadConsoleKey, withBlueboxStore } from "../src/index.ts";
 import {
   NUMBER,
@@ -15,8 +17,11 @@ import {
   latestCall,
   mcpFor,
   person,
+  spokenOn,
+  startSipCall,
   talkativeBrain,
   until,
+  withClock,
   withDataDir,
   withFakeMac,
   withPhoneCompany,
@@ -116,6 +121,107 @@ onMac('a Mac call is over only when its End button was seen and is gone (spec/ca
       fs.writeFileSync(path.join(mac.dir, "on-call"), "");
       expect((await killAll(mac)).code).toBe(0);
       expect(mac.steps().slice(-2)).toEqual(["end pressed", "mic Room Mic"]);
+    });
+  }, 60_000);
+});
+
+describe('no call on a real line lasts longer than 30 minutes, whichever way it was placed (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+  const agentTexts = async (store: BlueboxStoreHandle) => {
+    const turns = await Effect.runPromise(store.listCallTurns((await latestCall(store))?.callId ?? ""));
+    return turns.filter(({ speaker }) => speaker === "TurnAgent").map(({ text }) => text);
+  };
+
+  onMac("on the Mac", () => {
+    test('a Mac call goes on for its whole time, then says why it ends and hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+      await withClock((sinceStart) =>
+        withFakeMac(async (mac) => {
+          mac.set("caller-says", "Hello who is this");
+          const call = mac.startCall(person(true).ask);
+          await until(() => spokenOn(mac).length === 2, 15_000);
+          sinceStart(29 * 60 + 40);
+          await pause(2500);
+          expect(mac.onCall()).toBe(true);
+          expect(spokenOn(mac)).toHaveLength(2);
+          sinceStart(30 * 60 + 20);
+          expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("This call has lasted 30 minutes") as string });
+          expect(spokenOn(mac)).toHaveLength(3);
+          expect(spokenOn(mac).at(-1)).toBe(TOO_LONG_GOODBYE);
+          expect(mac.steps()).toEqual([`mic ${VIRTUAL}`, `dial tel:${NUMBER}`, "end pressed", "mic Room Mic"]);
+          await withBlueboxStore(mac.dir, async (store) => {
+            expect(await latestCall(store)).toMatchObject({ status: "CallCompleted", outcome: TOO_LONG_OUTCOME });
+            expect((await agentTexts(store)).at(-1)).toBe(TOO_LONG_GOODBYE);
+          });
+        }),
+      );
+    }, 60_000);
+
+    test('a Mac call that is too long counts as over only once End was pressed, and nobody is spoken to who never spoke (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+      await withClock((sinceStart) =>
+        withFakeMac(async (mac) => {
+          mac.set("end-fails", "yes");
+          const call = mac.startCall(person(true).ask);
+          await mac.live();
+          sinceStart(30 * 60 + 20);
+          await until(() => mac.steps().includes("end failed"), 15_000);
+          await pause(1500);
+          expect(mac.onCall()).toBe(true);
+          expect(mac.microphone()).toBe(VIRTUAL);
+          await withBlueboxStore(mac.dir, async (store) => {
+            expect(await latestCall(store)).toMatchObject({ status: "CallLive", endedAt: undefined });
+          });
+          mac.set("end-fails", undefined);
+          expect((await call).out).toContain("STILL ON THE LINE");
+          expect(mac.onCall()).toBe(false);
+          expect(spokenOn(mac)).toEqual([]);
+          expect(mac.steps().slice(-2)).toEqual(["end pressed", "mic Room Mic"]);
+        }),
+      );
+    }, 60_000);
+  });
+
+  const tooLongOverSip = (confirmsBye: boolean, fn: (call: ReturnType<typeof startSipCall>, store: BlueboxStoreHandle, methods: () => readonly string[], dir: string) => Promise<void>) =>
+    withClock((sinceStart) =>
+      withDataDir((dir) =>
+        withPhoneCompany((msg) => (confirmsBye || msg.method !== "BYE" ? { status: "200 OK" } : undefined), (company) =>
+          withBlueboxStore(dir, async (store) => {
+            const call = startSipCall(store, company.port, person(true).ask, { finalAnswerTimeoutMs: 700 });
+            await until(call.answered, 4000);
+            await vi.waitFor(async () => expect(await agentTexts(store)).toHaveLength(1), { timeout: 10_000 });
+            sinceStart(29 * 60 + 40);
+            await pause(2500);
+            expect(company.methods()).toEqual(["INVITE", "ACK"]);
+            sinceStart(30 * 60 + 20);
+            await vi.waitFor(async () => expect((await agentTexts(store)).at(-1)).toBe(TOO_LONG_GOODBYE), { timeout: 20_000 });
+            expect(company.methods()).toEqual(["INVITE", "ACK"]);
+            await fn(call, store, company.methods, dir);
+          }),
+        ),
+      ),
+    );
+
+  test('a call over a phone account goes on for its whole time, then says why it ends and hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await tooLongOverSip(true, async (call, store, methods) => {
+      expect(await call.result).toMatchObject({ ok: true, turns: 2 });
+      expect(call.events.join("\n")).toContain("This call has lasted 30 minutes");
+      expect(methods()).toEqual(["INVITE", "ACK", "BYE"]);
+      expect(await latestCall(store)).toMatchObject({ status: "CallCompleted", outcome: TOO_LONG_OUTCOME });
+    });
+  }, 60_000);
+
+  test('a call over a phone account that is too long is not reported as over while the phone company has not confirmed it (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await tooLongOverSip(false, async (call, store, methods) => {
+      expect(await call.result).toMatchObject({ ok: false, message: expect.stringContaining("STILL ON THE LINE") as string });
+      expect(methods()).toContain("BYE");
+      expect((await latestCall(store))?.outcome).toContain("STILL ON THE LINE");
+    });
+  }, 60_000);
+
+  test('stop during that goodbye hangs up at once (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await tooLongOverSip(true, async (call, store, methods, dir) => {
+      expect((await cli(["call", "kill-all", "--data-dir", dir])).code).toBe(0);
+      expect(await call.result).toMatchObject({ ok: true, stoppedBy: "stop all" });
+      expect(methods()).toEqual(["INVITE", "ACK", "BYE"]);
+      expect(await latestCall(store)).toMatchObject({ status: "CallKilled", outcome: "stopped: stop all" });
     });
   }, 60_000);
 });

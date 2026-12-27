@@ -210,7 +210,7 @@ When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS dis
    3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
    4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
    5. **1-Click Human Fallback** — Without `--auto-ui`, `bluebox call live` opens the native `tel:` banner and waits for 1 click while Bluebox drives the live audio & conversation loop. Accessibility for `BlueboxHelper` is still needed, because Bluebox must be able to press `End`.
-3. End the call with `call_hangup`. Bluebox presses `End`, checks that the button is gone, and only then releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
+3. End the call with `call_hangup`. A call also ends by itself after 30 minutes, with a goodbye that says why, so finish before that. Bluebox presses `End`, checks that the button is gone, and only then releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
 
 ### Step C: `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
 For calls through a phone carrier, without macOS permissions or an iPhone:

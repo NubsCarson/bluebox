@@ -13,6 +13,7 @@ import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
+import { TOO_LONG_GOODBYE, TOO_LONG_OUTCOME } from "../src/context.ts";
 import {
   buildSdpOffer,
   commands,
@@ -28,7 +29,7 @@ import {
 } from "../src/index.ts";
 import { createPhoneConversation } from "../src/phone-line.ts";
 import { runCliAsTestPerson } from "../src/testing.ts";
-import { person } from "./call-rig.ts";
+import { person, withClock } from "./call-rig.ts";
 import { pause, withModel, withServe, withTmpDir } from "./harness.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -359,6 +360,28 @@ describe('a real phone line follows the SIP rules and never goes silent without 
         expect((await turnsOfLatestCall(store)).call?.status).toBe("CallCompleted");
       });
     });
+  }, 30_000);
+
+  test('a media stream goes on for its whole time, then says why it ends and hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withClock((sinceStart) =>
+      withStore(async (store) => {
+        await withMediaStream(store, await Effect.runPromise(createChatRelayHub()), async ({ ws, events, marks, closed }) => {
+          sinceStart(29 * 60 + 40);
+          await pause(2500);
+          expect(ws.readyState).toBe(WebSocket.OPEN);
+          expect(marks).toHaveLength(1);
+          sinceStart(30 * 60 + 20);
+          expect(await closed).toBe(1000);
+          expect(marks).toHaveLength(2);
+          expect(events.join("\n")).toContain("This call has lasted 30 minutes");
+          await vi.waitFor(async () => {
+            const { call, turns } = await turnsOfLatestCall(store);
+            expect(turns).toEqual([DISCLOSED, { speaker: "TurnAgent", text: TOO_LONG_GOODBYE }]);
+            expect(call).toMatchObject({ status: "CallCompleted", outcome: TOO_LONG_OUTCOME });
+          });
+        });
+      }),
+    );
   }, 30_000);
 });
 

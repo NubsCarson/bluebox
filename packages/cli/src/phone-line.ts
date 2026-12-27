@@ -53,6 +53,7 @@ export interface PhoneConversation {
   readonly open: () => void;
   readonly hear: (ulaw: Uint8Array) => void;
   readonly forgetSpeech: () => void;
+  readonly sayGoodbye: (text: string) => void;
   readonly turnCount: () => number;
 }
 
@@ -107,6 +108,8 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   let history: readonly ChatTurnMessage[] = [];
   let turnCount = 0;
   let opened = false;
+  let leaving = false;
+  let saying: Promise<void> = Promise.resolve();
   let speech: Int16Array[] = [];
   let speechSamples = 0;
   let silentSamples = 0;
@@ -127,7 +130,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     await Effect.runPromise(store.recordCallTurn({ callId: call.callId, speaker, text })).catch(() => undefined);
   };
 
-  const say = async (text: string) => {
+  const speak = async (text: string) => {
     const tts = await Effect.runPromise(
       voiceClient.synthesize({
         text,
@@ -141,6 +144,19 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     if (!line.isOpen()) return;
     await recordTurn("TurnAgent", text);
     await line.sendAudio(wavToLineAudio(tts.audio));
+  };
+
+  const say = (text: string): Promise<void> => {
+    const said = saying.then(() => speak(text));
+    saying = said.catch(() => undefined);
+    return said;
+  };
+
+  const sayGoodbye = (text: string) => {
+    if (leaving) return;
+    leaving = true;
+    forgetSpeech();
+    void (turnCount > 0 ? say(text) : Promise.resolve()).catch(() => undefined).then(line.onGoodbye);
   };
 
   const openCall = async () => {
@@ -185,9 +201,9 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
     await recordTurn("TurnCaller", heard);
     const { spoken, endCall } = await askBrain(heard);
-    if (!spoken || !line.isOpen()) return;
+    if (!spoken || !line.isOpen() || leaving) return;
     await say(spoken);
-    if (endCall) line.onGoodbye();
+    if (endCall && !leaving) line.onGoodbye();
   };
 
   const turns = createTurnQueue(takeTurn, async (error, inARow) => {
@@ -199,6 +215,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   return {
     open: () => turns.start(openCall),
     hear: (ulaw) => {
+      if (leaving) return;
       const pcm = decodeMulaw(ulaw);
       const isLoud = computePcm16Rms(pcm) >= SPEECH_LOUDNESS;
       if (!isLoud && speech.length === 0) return;
@@ -212,6 +229,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
       }
     },
     forgetSpeech,
+    sayGoodbye,
     turnCount: () => turnCount,
   };
 }

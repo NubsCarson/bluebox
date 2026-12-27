@@ -49,7 +49,11 @@ import {
 import { resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 import {
   GENERAL_CALL_TASK,
+  LONGEST_GOODBYE_MS,
   STOP_SIGNALS,
+  TOO_LONG_GOODBYE,
+  TOO_LONG_MESSAGE,
+  TOO_LONG_OUTCOME,
   approveLiveDial,
   createCliVoiceClient,
   ensureLiveCallRecord,
@@ -110,7 +114,6 @@ const HANG_UP_RETRY_MS = 500;
 const LOUD_EVERY_TRIES = 5;
 const OPEN_TIMEOUT_MS = 30_000;
 const GOODBYE_TAIL_MS = 700;
-const LONGEST_GOODBYE_MS = 45_000;
 const END_LOOK_MS = 700;
 const DEFAULT_BLUEBOX_URL = "http://127.0.0.1:4290";
 
@@ -402,9 +405,10 @@ async function releaseLiveCallLifecycle(params: {
   readonly objective: string;
   readonly turnCount: number;
   readonly stoppedBy: string;
+  readonly overOutcome: string;
   readonly microphoneProblem: string;
 }): Promise<void> {
-  const { store, callId, destination, voiceId, objective, turnCount, stoppedBy, microphoneProblem } = params;
+  const { store, callId, destination, voiceId, objective, turnCount, stoppedBy, overOutcome, microphoneProblem } = params;
   const latestCalls = await Effect.runPromise(store.callMachine.get().pipe(Effect.catch(() => Effect.succeed(undefined))));
   if (
     latestCalls &&
@@ -429,7 +433,7 @@ async function releaseLiveCallLifecycle(params: {
     transport: "mac-continuity",
     status: stoppedBy === "" ? "CallCompleted" : "CallKilled",
     turnCount,
-    outcome: microphoneProblem !== "" ? microphoneProblem : stoppedBy === "" ? "completed" : `stopped: ${stoppedBy}`,
+    outcome: microphoneProblem !== "" ? microphoneProblem : stoppedBy === "" ? overOutcome : `stopped: ${stoppedBy}`,
     ended: true,
   });
 }
@@ -624,6 +628,30 @@ function watchGoodbye(hangUp: () => void) {
   };
 }
 
+function createMacSpeech(params: {
+  readonly store: BlueboxStoreHandle;
+  readonly callId: string;
+  readonly voiceId: string;
+  readonly voice: () => ReturnType<typeof spawn> | null;
+  readonly hangUp: () => void;
+}) {
+  const { store, callId, voiceId } = params;
+  const goodbye = watchGoodbye(params.hangUp);
+  let turnCount = 0;
+  return {
+    goodbye,
+    turnCount: () => turnCount,
+    recordTurn: (speaker: "TurnAgent" | "TurnCaller", text: string) => {
+      turnCount += 1;
+      void Effect.runPromise(store.recordCallTurn({ callId, speaker, text })).catch(() => undefined);
+    },
+    speak: (text: string) => {
+      goodbye.speaking();
+      writeToVoice(params.voice(), { type: "speak", text, voiceId });
+    },
+  };
+}
+
 async function runLiveDuplexSession(params: {
   readonly store: BlueboxStoreHandle;
   readonly options: LiveCallCliOptions;
@@ -666,8 +694,8 @@ async function runLiveDuplexSession(params: {
   let placed = false;
   let refused = false;
   let stoppedBy = "";
+  let overOutcome = "completed";
   let ending: Promise<void> | undefined;
-  let turnCount = 0;
   let duplex: ReturnType<typeof spawn> | null = null;
   let rl: ReturnType<typeof createInterface> | undefined;
 
@@ -688,10 +716,24 @@ async function runLiveDuplexSession(params: {
   for (const name of STOP_SIGNALS) process.on(name, onSignal);
   const stopsAtStart = store.lastStop();
   const stopAsked = () => shuttingDown || store.lastStop() !== stopsAtStart || isMarkedToStop(line);
+  const hangUpAfterGoodbye = () => void shutdown("goodbye");
+  const { goodbye, speak, recordTurn, turnCount } = createMacSpeech({ store, callId, voiceId, voice: () => duplex, hangUp: hangUpAfterGoodbye });
   const stopWatching = watchCallStop(store, () => callId, (signal) => {
     stoppedBy = signal.reason;
     line.hungUpByHand ||= signal.hungUpByHand;
     void shutdown(signal.reason);
+  }, {
+    sayGoodbye: () => {
+      if (shuttingDown || goodbye.isSaid()) return;
+      writeProgress(ctx, `[bluebox] ${TOO_LONG_MESSAGE}\n`);
+      overOutcome = TOO_LONG_OUTCOME;
+      if (turnCount() > 0) {
+        recordTurn("TurnAgent", TOO_LONG_GOODBYE);
+        speak(TOO_LONG_GOODBYE);
+      }
+      goodbye.say();
+    },
+    hangUp: hangUpAfterGoodbye,
   });
 
   try {
@@ -742,25 +784,17 @@ async function runLiveDuplexSession(params: {
     let busy = false;
     let queuedUtterance = "";
     let failure = "";
-    const goodbye = watchGoodbye(() => void shutdown("goodbye"));
     let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
       ctx.io.writeErr(`[duplex] ${chunk.toString("utf8")}`);
     });
 
-    const speak = (text: string) => {
-      goodbye.speaking();
-      writeToVoice(duplex, { type: "speak", text, voiceId });
-    };
-
     const processCallerUtterance = (heard: string) => {
       if (shuttingDown || goodbye.isSaid()) return;
       busy = true;
       history.push({ role: "user", content: heard });
-      if (history.length > MAX_LIVE_HISTORY_TURNS) {
-        history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
-      }
+      history.splice(0, Math.max(0, history.length - MAX_LIVE_HISTORY_TURNS));
       const turnPrompt = buildTurnSystemPrompt(options.objective, requireDisclosure);
       const startedAt = performance.now();
       void askConnectedAgent({ relayHub: params.relayHub, brain, callId, heard, objective: options.objective })
@@ -770,19 +804,15 @@ async function runLiveDuplexSession(params: {
             : { ...agentReply, latencyMs: Math.round(performance.now() - startedAt) },
         )
         .then(({ spoken, endCall, latencyMs }) => {
-          if (spoken !== "" && !shuttingDown) {
+          if (shuttingDown || goodbye.isSaid()) return;
+          if (spoken !== "") {
             history.push({ role: "assistant", content: spoken });
-            if (history.length > MAX_LIVE_HISTORY_TURNS) {
-              history.splice(0, history.length - MAX_LIVE_HISTORY_TURNS);
-            }
-            turnCount += 1;
-            void Effect.runPromise(
-              store.recordCallTurn({ callId, speaker: "TurnAgent", text: spoken }),
-            ).catch(() => undefined);
+            history.splice(0, Math.max(0, history.length - MAX_LIVE_HISTORY_TURNS));
+            recordTurn("TurnAgent", spoken);
             writeProgress(ctx, `[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
             speak(spoken);
           }
-          if (endCall && !shuttingDown) goodbye.say();
+          if (endCall) goodbye.say();
         })
         .catch((err: unknown) => {
           ctx.io.writeErr(`[bluebox] Brain error: ${String(err)}\n`);
@@ -820,10 +850,7 @@ async function runLiveDuplexSession(params: {
         if (evt.type === "spoke") {
           if (disclosure === "playing") {
             disclosure = "played";
-            turnCount += 1;
-            void Effect.runPromise(
-              store.recordCallTurn({ callId, speaker: "TurnAgent", text: AI_DISCLOSURE_LINE }),
-            ).catch(() => undefined);
+            recordTurn("TurnAgent", AI_DISCLOSURE_LINE);
           }
           writeProgress(ctx, `[AI] (${String(evt.ttsLatencyMs ?? 0)}ms TTS) ${evt.text ?? ""}\n`);
           return;
@@ -835,10 +862,7 @@ async function runLiveDuplexSession(params: {
             return;
           }
           writeProgress(ctx, `[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
-          turnCount += 1;
-          void Effect.runPromise(
-            store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
-          ).catch(() => undefined);
+          recordTurn("TurnCaller", heard);
 
           if (disclosure === "waiting") {
             disclosure = "playing";
@@ -870,9 +894,9 @@ async function runLiveDuplexSession(params: {
         destination,
         matchedContact: matchedContact ?? null,
         brain,
-        turns: turnCount,
+        turns: turnCount(),
       },
-      lines: [`Live call ${callId} ${stoppedBy === "" ? "finished (" : `stopped (${stoppedBy}, `}${String(turnCount)} turns).`],
+      lines: [`Live call ${callId} ${stoppedBy === "" ? "finished (" : `stopped (${stoppedBy}, `}${String(turnCount())} turns).`],
     };
   } finally {
     await shutdown("ended");
@@ -885,8 +909,9 @@ async function runLiveDuplexSession(params: {
       destination,
       voiceId,
       objective: options.objective,
-      turnCount,
+      turnCount: turnCount(),
       stoppedBy,
+      overOutcome,
       microphoneProblem: microphone.problem(),
     });
   }

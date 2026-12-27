@@ -1,9 +1,9 @@
 import {
+  Call,
   Policy,
   scrubSecrets,
   sha256Hex,
   toErrorMessage,
-  type Call,
 } from "@bluebox/core";
 import {
   askToDial,
@@ -12,6 +12,7 @@ import {
   createRehearsalTransport,
   createVoiceClientBridge,
   openBlueboxStore,
+  untilCallIsTooLong,
   untilCallStop,
   type ApprovalDesk,
   type ApprovalSubject,
@@ -27,7 +28,7 @@ import {
   resolveDataDir,
   type VoiceClient,
 } from "@bluebox/voice";
-import { Effect, Fiber } from "effect";
+import { Duration, Effect, Fiber } from "effect";
 import path from "node:path";
 import { runBlueboxHelper } from "./commands/setup.ts";
 
@@ -35,6 +36,11 @@ export { resolveDataDir };
 
 export const GENERAL_CALL_TASK = "Hold a natural, helpful phone conversation via Bluebox.";
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+export const LONGEST_GOODBYE_MS = 45_000;
+const LONGEST_CALL = `${String(Call.longestCallMinutes)} minutes`;
+export const TOO_LONG_GOODBYE = `I have to hang up now, because this call has reached its limit of ${LONGEST_CALL}. Goodbye.`;
+export const TOO_LONG_MESSAGE = `This call has lasted ${LONGEST_CALL}, the longest a call can last. Bluebox says goodbye and hangs up.`;
+export const TOO_LONG_OUTCOME = `ended by Bluebox after ${LONGEST_CALL}, the longest a call can last`;
 
 export async function withBlueboxStore<A>(
   dataDir: string,
@@ -140,9 +146,18 @@ export function watchCallStop(
   store: BlueboxStoreHandle,
   callId: () => string,
   onStop: (signal: CallStopSignal) => void,
+  tooLong: { readonly sayGoodbye: () => void; readonly hangUp: () => void },
 ): () => void {
   let watching = true;
-  const fiber = Effect.runFork(
+  const lengthFiber = Effect.runFork(
+    Effect.gen(function* () {
+      yield* untilCallIsTooLong();
+      tooLong.sayGoodbye();
+      yield* Effect.sleep(Duration.millis(LONGEST_GOODBYE_MS));
+      tooLong.hangUp();
+    }),
+  );
+  const stopFiber = Effect.runFork(
     untilCallStop(store, callId).pipe(
       Effect.matchCause({
         onFailure: () => {
@@ -156,7 +171,7 @@ export function watchCallStop(
   );
   return () => {
     watching = false;
-    void Effect.runPromise(Fiber.interrupt(fiber));
+    void Effect.runPromise(Fiber.interruptAll([stopFiber, lengthFiber]));
   };
 }
 

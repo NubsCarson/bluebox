@@ -414,3 +414,23 @@ pure val eval_witness_sometimesRehearsalCompletedWithoutLease = (
   ("completeCall", "call-1", false)
 )
 ```
+
+### No call on a real line lasts longer than 30 minutes, whichever way it was placed
+
+Every call that can reach a real phone has the same longest length: over this Mac, over a phone account and over the media stream of a phone company. The time counts from the moment Bluebox starts to call or the phone company connects. When it is over, Bluebox says a goodbye that names the reason, or nothing when nobody has spoken yet, and hangs up as soon as that was heard, at most 45 seconds later. The call counts as over only when the hang-up is confirmed, like every other call. A stop still works during the goodbye.
+
+```quint
+pure val longestCallMinutes = 30
+
+pure val callSecondsValues = Set(0, 1, 1799, 1800, 1801, 86400)
+pure val laterSecondsValues = Set(0, 1799, 1800, 86400)
+
+pure def callIsTooLong(callSeconds: int): bool =
+  callSeconds >= longestCallMinutes * 60
+
+pure def lawACallThatIsTooLongStaysTooLong(callSeconds: int, laterSeconds: int): bool =
+  (callIsTooLong(callSeconds) and laterSeconds >= callSeconds) implies callIsTooLong(laterSeconds)
+
+pure def lawACallHasItsWholeTime(callSeconds: int): bool =
+  callSeconds < longestCallMinutes * 60 implies not(callIsTooLong(callSeconds))
+```

@@ -17,7 +17,7 @@ import {
 import { executeMcpTool, makeBlueboxRuntimeMcpLayer, type RawHttpRequest } from "@bluebox/mcp";
 import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { runBlueboxHelper } from "../src/commands/setup.ts";
 import { createCliTransports } from "../src/context.ts";
 import {
@@ -58,6 +58,20 @@ export async function until(check: () => boolean, limitMs: number): Promise<numb
   const startedAt = performance.now();
   while (!check() && performance.now() - startedAt < limitMs) await pause(10);
   return performance.now() - startedAt;
+}
+
+export async function withClock<A>(fn: (sinceStart: (seconds: number) => void) => Promise<A>): Promise<A> {
+  const realNow = Date.now;
+  const startedAt = realNow();
+  let aheadMs = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + aheadMs);
+  try {
+    return await fn((seconds) => {
+      aheadMs = startedAt + seconds * 1000 - realNow();
+    });
+  } finally {
+    clock.mockRestore();
+  }
 }
 
 export function person(answer: boolean) {
