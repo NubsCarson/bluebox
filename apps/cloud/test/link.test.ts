@@ -39,7 +39,7 @@ async function payFor(accountId: string, item = "Link"): Promise<void> {
 
 class OnlineAgent implements OAuthClientProvider {
   readonly redirectUrl = BACK;
-  readonly clientMetadata = { client_name: "Travel agent", redirect_uris: [BACK] };
+  readonly clientMetadata = { client_name: "Travel\u202e agent\n", redirect_uris: [BACK] };
   sentTo: URL | undefined;
   #client: OAuthClientInformationMixed | undefined;
   #tokens: OAuthTokens | undefined;

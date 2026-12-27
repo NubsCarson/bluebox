@@ -555,7 +555,7 @@ effect function handleOAuthRegister(
       error_description: "Maximum registered OAuth clients reached",
     })
   }
-  const rawName = typeof obj.client_name === "string" ? obj.client_name.trim() : ""
+  const rawName = typeof obj.client_name === "string" ? obj.client_name.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() : ""
   if (rawName.length > MAX_OAUTH_CLIENT_NAME_CHARS) {
     return jsonResponse(400, {
       error: "invalid_client_metadata",

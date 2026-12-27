@@ -117,6 +117,7 @@ function connectOnce(
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
     };
     let openedAt = Number.POSITIVE_INFINITY;
+    let working = 0;
     let heardSincePing = true;
 
     const ended = Effect.callback<Ended>((resume) => {
@@ -134,9 +135,17 @@ function connectOnce(
           if (message.reason === "closing") lose();
           else end({ why: message.reason });
         } else if (message?.type === "ask") {
-          void answerAsk(link.allowed, message, tools).then(send, () => {
-            send({ type: "answer", id: message.id, status: 500, body: "" });
-          });
+          if (working >= CLOUD_LIMITS.linkRequestsAtOnce) {
+            send({ type: "answer", id: message.id, status: 429, body: "" });
+            return;
+          }
+          working += 1;
+          void answerAsk(link.allowed, message, tools)
+            .catch((): Answer => ({ type: "answer", id: message.id, status: 500, body: "" }))
+            .then(send)
+            .finally(() => {
+              working -= 1;
+            });
         }
       });
       socket.on("unexpected-response", (request, response) => {

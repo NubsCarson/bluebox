@@ -209,6 +209,8 @@ effect function passToComputer(asked: Asked): Response!Refused {
     when 200: rawResponse(200, answer.body, { "content-type": "application/json; charset=utf-8" });
     when 202: rawResponse(202, null);
     when 403: refusal("NOT_ALLOWED");
+    when 429: refusal("TOO_OFTEN");
+    when 500: refusal("OFFLINE");
     default: refusal("BAD_REQUEST");
   }
 }

@@ -168,6 +168,9 @@ describe("Bluebox on a person's own computer", () => {
           expect((await cloud.ask({ jsonrpc: "2.0", id: 1, method: "tools/list" })).body).not.toContain("call_dial");
           expect(await cloud.ask({ jsonrpc: "2.0", method: "notifications/initialized" })).toMatchObject({ status: 202 });
 
+          const flood = await Promise.all(Array.from({ length: 30 }, () => cloud.ask(tool("voice_speak", { text: "hi" }))));
+          expect(new Set(flood.map((answer) => answer.status))).toEqual(new Set([200, 429]));
+
           const snapshot = JSON.parse((await knock(`${url}/api/console/snapshot`)).body) as {
             readonly policy: { readonly posture: string };
             readonly call: { readonly calls: readonly { readonly status: string }[] };
