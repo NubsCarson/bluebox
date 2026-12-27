@@ -2,7 +2,9 @@ import {
   Call,
   CoreSpec,
   Policy,
+  scrubSecrets,
   sha256Hex,
+  toErrorMessage,
 } from "@bluebox/core";
 import {
   createCarrierTransport,
@@ -157,6 +159,14 @@ export async function ensureLiveCallRecord(
       })
       .pipe(Effect.catch(() => Effect.void)),
   );
+}
+
+export async function recordCallTrouble(store: BlueboxStoreHandle, callId: string, error: unknown): Promise<string> {
+  const text = `Bluebox could not answer: ${scrubSecrets(toErrorMessage(error)).text}`;
+  await Effect.runPromise(
+    store.recordCallTurn({ callId, speaker: "TurnSystem", text }).pipe(Effect.catch(() => Effect.void)),
+  );
+  return text;
 }
 
 export async function waitForShutdownSignal(

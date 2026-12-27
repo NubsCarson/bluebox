@@ -5,6 +5,7 @@ export * as Policy from "../gen/policy.effect.vibe"
 export * as Voice from "../gen/voice.effect.vibe"
 
 export {
+  AI_DISCLOSURE_LINE,
   BLUEBOX_VERSION,
   CARTESIA_API_KEY_SECRET_ID,
   DEFAULT_LOCAL_VOICES,

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
+  AI_DISCLOSURE_LINE,
   DEFAULT_VOICE_ID,
   normalizePhoneNumber,
   scrubSecrets,
@@ -18,7 +19,7 @@ import {
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./commands/brain.ts";
-import { ensureLiveCallRecord, evaluateLiveDialPolicy } from "./context.ts";
+import { ensureLiveCallRecord, evaluateLiveDialPolicy, recordCallTrouble } from "./context.ts";
 
 export interface TwimlOptions {
   readonly streamUrl: string;
@@ -35,6 +36,7 @@ export interface TelephonyStreamHandlerOptions {
   readonly webhookSecret?: string;
   readonly twilioAuthToken?: string;
   readonly telnyxPublicKey?: string;
+  readonly onEvent?: (line: string) => void;
 }
 
 export interface DialTwilioCallInput {
@@ -45,6 +47,7 @@ export interface DialTwilioCallInput {
   readonly twimlUrl: string;
 }
 
+const UNKNOWN_NUMBER = "unknown number";
 const MAX_CALL_ID_LEN = 96;
 const MAX_VOICE_ID_LEN = 64;
 const MAX_OBJECTIVE_LEN = 400;
@@ -54,6 +57,8 @@ const MAX_AUTHORIZED_STREAMS = 64;
 const STREAM_TOKEN_TTL_MS = 300_000;
 const MAX_SPEECH_SAMPLES_8K = 8000 * 15;
 const MAX_HISTORY_TURNS = 24;
+const MAX_WAITING_UTTERANCES = 4;
+export const FAILED_TURNS_BEFORE_HANGUP = 2;
 const TELNYX_REPLAY_WINDOW_SEC = 300;
 const CARRIER_FETCH_TIMEOUT_MS = 15_000;
 const MIN_WAV_SAMPLE_RATE = 8000;
@@ -487,6 +492,43 @@ export async function dialTelnyxCall(
   return { ok: true, callSid: json.sid ?? json.data?.call_sid ?? "", status: json.status ?? "queued" };
 }
 
+export function createTurnQueue(
+  takeTurn: (pcm8k: Int16Array) => Promise<void>,
+  onFailure: (error: unknown, inARow: number) => Promise<void>,
+): { readonly start: (work: () => Promise<void>) => void; readonly hear: (pcm8k: Int16Array) => void } {
+  let busy = false;
+  let waiting: Int16Array[] = [];
+  let failures = 0;
+  const run = async (work: () => Promise<void>): Promise<void> => {
+    busy = true;
+    try {
+      await work();
+      failures = 0;
+    } catch (error: unknown) {
+      failures += 1;
+      await onFailure(error, failures);
+    }
+    busy = false;
+    if (waiting.length > 0) {
+      const next = concatInt16(waiting);
+      waiting = [];
+      await run(() => takeTurn(next));
+    }
+  };
+  return {
+    start: (work) => {
+      if (!busy) void run(work);
+    },
+    hear: (pcm8k) => {
+      if (busy) {
+        waiting = [...waiting, pcm8k].slice(-MAX_WAITING_UTTERANCES);
+      } else {
+        void run(() => takeTurn(pcm8k));
+      }
+    },
+  };
+}
+
 interface TwilioWireMessage {
   readonly event?: string;
   readonly streamSid?: string;
@@ -507,6 +549,7 @@ interface TwilioWireMessage {
 
 interface AuthorizedStreamGrant {
   readonly callId: string;
+  readonly otherParty: string;
   readonly voiceId: string;
   readonly objective: string;
   readonly expiresAt: number;
@@ -567,12 +610,13 @@ function attachTelephonySocket(
   let voiceId = grant.voiceId;
   let objective = grant.objective;
   let turnCount = 0;
-  let busy = false;
   let voiced = false;
   let silentMs = 0;
   let speechSamples = 0;
   let speechChunks: Int16Array[] = [];
   let callRowCreated = false;
+  let opened = false;
+  let trouble = "";
   let cachedBrain: DiscoveredBrain | undefined;
   const history: ChatTurnMessage[] = [];
 
@@ -581,14 +625,14 @@ function attachTelephonySocket(
     callRowCreated = true;
     await ensureLiveCallRecord(options.store, {
       callId,
-      destination: "+10000000000",
+      destination: grant.otherParty,
       voiceId,
       mode: "Carrier",
       objective,
       transport: "carrier-stream",
-      status: ended ? "CallCompleted" : "CallLive",
+      status: !ended ? "CallLive" : trouble !== "" ? "CallFailed" : "CallCompleted",
       turnCount,
-      ...(ended ? { outcome: "completed", ended: true } : {}),
+      ...(ended ? { outcome: trouble || "completed", ended: true } : {}),
     });
   };
 
@@ -607,101 +651,108 @@ function attachTelephonySocket(
   ws.on("error", cleanupSocket);
   ws.on("close", cleanupSocket);
 
-  const flushUtterance = async (pcm8k: Int16Array) => {
-    if (busy || pcm8k.length < 1600 || ws.readyState !== WebSocket.OPEN) return;
-    busy = true;
-    try {
-      await ensureCallRow();
-      const pcm16k = resamplePcm16(pcm8k, 8000, 16000);
-      const wav = encodeWavPcm16(pcm16k, 16000);
-      const stt = await Effect.runPromise(
-        options.voiceClient.transcribe({
-          audio: wav,
-          sampleRate: 16000,
-          language: "en",
+  const say = async (text: string) => {
+    const tts = await Effect.runPromise(
+      options.voiceClient.synthesize({
+        text,
+        voiceId,
+        modelId: "paradee-8m",
+        sampleRate: 24000,
+        container: "wav",
+        encoding: "pcm_s16le",
+      }),
+    );
+    if (ws.readyState !== WebSocket.OPEN) return;
+    turnCount += 1;
+    await Effect.runPromise(options.store.recordCallTurn({ callId, speaker: "TurnAgent", text })).catch(() => undefined);
+
+    const decoded = decodeWavToPcm16(tts.audio);
+    const ulawOut = encodePcm16ToUlaw(resamplePcm16(decoded.pcm, decoded.sampleRate, 8000));
+    for (let offset = 0; offset < ulawOut.length && ws.readyState === WebSocket.OPEN; offset += 160) {
+      const frame = ulawOut.subarray(offset, Math.min(offset + 160, ulawOut.length));
+      ws.send(
+        JSON.stringify({
+          event: "media",
+          streamSid,
+          media: { payload: Buffer.from(frame).toString("base64") },
         }),
       );
-      const heard = stt.text.trim();
-      if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
+    }
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name: `turn-${String(turnCount)}` } }));
+    }
+  };
 
-      turnCount += 1;
-      await Effect.runPromise(
-        options.store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
-      ).catch(() => undefined);
+  const openCall = async () => {
+    if (opened) return;
+    await ensureCallRow();
+    const { requireDisclosure } = await Effect.runPromise(options.store.policyMachine.get());
+    if (requireDisclosure) await say(AI_DISCLOSURE_LINE);
+    opened = true;
+  };
 
-      const activeAgents = await Effect.runPromise(options.relayHub.activeAgentCount(callId)).catch(() => 0);
-      if (activeAgents === 0 && cachedBrain === undefined) {
-        cachedBrain = (await discoverLiveBrain()).selected;
+  const takeTurn = async (pcm8k: Int16Array) => {
+    if (pcm8k.length < 1600 || ws.readyState !== WebSocket.OPEN) return;
+    await openCall();
+    const wav = encodeWavPcm16(resamplePcm16(pcm8k, 8000, 16000), 16000);
+    const stt = await Effect.runPromise(
+      options.voiceClient.transcribe({
+        audio: wav,
+        sampleRate: 16000,
+        language: "en",
+      }),
+    );
+    const heard = stt.text.trim();
+    if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
+
+    turnCount += 1;
+    await Effect.runPromise(
+      options.store.recordCallTurn({ callId, speaker: "TurnCaller", text: heard }),
+    ).catch(() => undefined);
+
+    const activeAgents = await Effect.runPromise(options.relayHub.activeAgentCount(callId)).catch(() => 0);
+    if (activeAgents === 0 && cachedBrain === undefined) {
+      cachedBrain = (await discoverLiveBrain()).selected;
+    }
+    let replyText = "";
+    if (activeAgents > 0 || cachedBrain?.kind === "chat-relay") {
+      const relayRes = await Effect.runPromise(
+        options.relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
+      );
+      if (relayRes.status === "replied") replyText = relayRes.reply;
+    } else if (cachedBrain) {
+      history.push({ role: "user", content: heard });
+      if (history.length > MAX_HISTORY_TURNS) {
+        history.splice(0, history.length - MAX_HISTORY_TURNS);
       }
-      let replyText = "";
-      if (activeAgents > 0 || cachedBrain?.kind === "chat-relay") {
-        const relayRes = await Effect.runPromise(
-          options.relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: 25_000 }),
-        );
-        if (relayRes.status === "replied") replyText = relayRes.reply;
-      } else if (cachedBrain) {
-        history.push({ role: "user", content: heard });
+      const policy = await Effect.runPromise(options.store.policyMachine.get());
+      const sys = [
+        `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
+        policy.requireDisclosure ? `The call already opened with: "${AI_DISCLOSURE_LINE}" Do not say it again.` : "",
+        "Reply naturally in 1-2 short sentences (under 180 chars).",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const gen = await generateBrainReply(cachedBrain, sys, history.slice(-14));
+      replyText = gen.spoken;
+      if (replyText) {
+        history.push({ role: "assistant", content: replyText });
         if (history.length > MAX_HISTORY_TURNS) {
           history.splice(0, history.length - MAX_HISTORY_TURNS);
         }
-        const policy = await Effect.runPromise(options.store.policyMachine.get());
-        const sys = [
-          `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
-          policy.requireDisclosure ? "Disclose upfront on the first turn that you are an AI assistant." : "",
-          "Reply naturally in 1-2 short sentences (under 180 chars).",
-        ]
-          .filter(Boolean)
-          .join(" ");
-        const gen = await generateBrainReply(cachedBrain, sys, history.slice(-14));
-        replyText = gen.spoken;
-        if (replyText) {
-          history.push({ role: "assistant", content: replyText });
-          if (history.length > MAX_HISTORY_TURNS) {
-            history.splice(0, history.length - MAX_HISTORY_TURNS);
-          }
-        }
       }
-
-      if (!replyText || ws.readyState !== WebSocket.OPEN) return;
-
-      turnCount += 1;
-      await Effect.runPromise(
-        options.store.recordCallTurn({ callId, speaker: "TurnAgent", text: replyText }),
-      ).catch(() => undefined);
-
-      const tts = await Effect.runPromise(
-        options.voiceClient.synthesize({
-          text: replyText,
-          voiceId,
-          modelId: "paradee-8m",
-          sampleRate: 24000,
-          container: "wav",
-          encoding: "pcm_s16le",
-        }),
-      );
-      const decoded = decodeWavToPcm16(tts.audio);
-      const pcm8kOut = resamplePcm16(decoded.pcm, decoded.sampleRate, 8000);
-      const ulawOut = encodePcm16ToUlaw(pcm8kOut);
-
-      for (let offset = 0; offset < ulawOut.length && ws.readyState === WebSocket.OPEN; offset += 160) {
-        const frame = ulawOut.subarray(offset, Math.min(offset + 160, ulawOut.length));
-        ws.send(
-          JSON.stringify({
-            event: "media",
-            streamSid,
-            media: { payload: Buffer.from(frame).toString("base64") },
-          }),
-        );
-      }
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name: `turn-${String(turnCount)}` } }));
-      }
-    } catch {
-      return;
-    } finally {
-      busy = false;
     }
+    if (replyText) await say(replyText);
   };
+
+  const turns = createTurnQueue(takeTurn, async (error, inARow) => {
+    const reason = await recordCallTrouble(options.store, callId, error);
+    options.onEvent?.(`[bluebox] ${callId}: ${reason}`);
+    if (!opened || inARow >= FAILED_TURNS_BEFORE_HANGUP) {
+      trouble = reason;
+      ws.close(1011, "Bluebox could not answer");
+    }
+  });
 
   const flushCurrentSpeech = () => {
     if (speechChunks.length === 0) return;
@@ -710,7 +761,7 @@ function attachTelephonySocket(
     speechSamples = 0;
     voiced = false;
     silentMs = 0;
-    void flushUtterance(full);
+    turns.hear(full);
   };
 
   ws.on("message", (raw) => {
@@ -734,6 +785,7 @@ function attachTelephonySocket(
         voiceId = sanitizeVoiceId(pVoiceId ?? voiceId);
         objective = sanitizeObjective(pObjective, objective);
       }
+      turns.start(openCall);
       return;
     }
     if (msg.event === "media" && typeof msg.media?.payload === "string") {
@@ -801,15 +853,13 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
     }
   };
 
-  const mintStreamToken = (callId: string, voiceId: string, objective: string): string => {
+  const mintStreamToken = (grant: Pick<AuthorizedStreamGrant, "callId" | "otherParty" | "voiceId" | "objective">): string => {
     const now = Date.now();
     pruneExpiredStreams(now);
     const id = crypto.randomBytes(16).toString("base64url");
     const sig = crypto.createHmac("sha256", signingKey).update(id, "utf8").digest("base64url");
     authorizedStreams.set(id, {
-      callId,
-      voiceId,
-      objective,
+      ...grant,
       expiresAt: now + STREAM_TOKEN_TTL_MS,
       allowParamOverride: false,
     });
@@ -908,7 +958,9 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
       request.searchParams.objective,
       "Handle an automated Bluebox local-voice phone call.",
     );
-    const streamToken = mintStreamToken(callId, voiceId, objective);
+    const form = method === "POST" ? parseFormRecord(request.rawBody ?? "") : request.searchParams;
+    const otherParty = normalizePhoneNumber((form.Direction?.startsWith("outbound") ? form.To : form.From) ?? "") ?? UNKNOWN_NUMBER;
+    const streamToken = mintStreamToken({ callId, otherParty, voiceId, objective });
     const wsUrl = `${baseUrl.replace(/^http/i, "ws")}/api/telephony/stream?token=${encodeURIComponent(streamToken)}`;
     const xml =
       request.pathname === "/api/telephony/texml"
@@ -957,6 +1009,7 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
       if (sharedSecret !== "" && token !== "" && timingSafeEqualStrings(token, sharedSecret)) {
         grant = {
           callId: `stream-${String(Date.now()).slice(-6)}`,
+          otherParty: UNKNOWN_NUMBER,
           voiceId: DEFAULT_VOICE_ID,
           objective: "Hold a concise, helpful phone conversation.",
           expiresAt: Date.now() + STREAM_TOKEN_TTL_MS,

@@ -394,6 +394,13 @@ export const serveCommand = defineCommand({
         });
 
         const relayHub = await Effect.runPromise(createChatRelayHub());
+        const logLine = (line: string) => {
+          if (ctx.json) {
+            ctx.io.writeErr(line);
+          } else {
+            ctx.io.writeOut(line);
+          }
+        };
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
           store,
           voiceClient: voiceClientForMcp,
@@ -414,6 +421,7 @@ export const serveCommand = defineCommand({
           voiceClient: voiceClientForMcp,
           relayHub,
           getBaseUrl: getPublicBaseUrl,
+          onEvent: (line) => logLine(`${line}\n`),
         });
         telephonyClose = telephonyStreams.close;
 
@@ -487,13 +495,6 @@ export const serveCommand = defineCommand({
           warmupFiber = Effect.runFork(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
         }
 
-        const logLine = (line: string) => {
-          if (ctx.json) {
-            ctx.io.writeErr(line);
-          } else {
-            ctx.io.writeOut(line);
-          }
-        };
         logLine(`Bluebox daemon listening on ${running.url}\n`);
         logLine(`  Landing Page:   ${running.url}/\n`);
         logLine(`  Control Panel:  run "bluebox console" on this computer\n`);
