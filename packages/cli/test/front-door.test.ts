@@ -1,5 +1,7 @@
 // spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+import type { IncomingMessage } from "node:http";
 import { describe, expect, test } from "vitest";
+import { isFromThisComputer } from "../src/console-api.ts";
 import { knock, serveIn, withFolder } from "./throwaway.ts";
 
 const PUBLIC_ADDRESS = "https://bluebox.example.test";
@@ -18,6 +20,19 @@ const strangers: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 };
 
 describe("The front door of bluebox serve", () => {
+  test("looks at where the connection comes from, not only at what the visitor says", () => {
+    const from = (remoteAddress: string | undefined, headers: Readonly<Record<string, string>> = {}) =>
+      isFromThisComputer({ headers: { host: "127.0.0.1:4290", ...headers }, socket: { remoteAddress } } as unknown as IncomingMessage);
+    for (const own of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) expect(from(own), own).toBe(true);
+    for (const other of ["192.168.1.9", "::ffff:10.0.0.2", "fe80::1", "2001:db8::127.0.0.1", undefined]) {
+      expect(from(other), other).toBe(false);
+    }
+    for (const host of ["[::1]:4290", "localhost:4290"]) expect(from("127.0.0.1", { host }), host).toBe(true);
+    for (const host of ["127.0.0.1.evil.example", "bluebox.local:4290", "user@127.0.0.1:x", ""]) {
+      expect(from("127.0.0.1", { host }), host).toBe(false);
+    }
+  });
+
   test("opens its console, speech, relay and approval page only for this computer, also with a public address", async () => {
     await withFolder((dir) =>
       serveIn(dir, ["--issuer", PUBLIC_ADDRESS], async ({ url }) => {
