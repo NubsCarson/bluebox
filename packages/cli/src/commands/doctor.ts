@@ -151,9 +151,11 @@ export const doctorCommand = defineCommand({
       {
         id: "venv",
         label: "Voice Python Venv",
-        ok: venvExists,
+        ok: venvExists && envReport.workerProblem === undefined,
         optional: true,
-        detail: venvExists ? venvPython : `Missing (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
+        detail: envReport.workerProblem
+          ? `${venvPython} — the voice worker last stopped with: ${envReport.workerProblem}`
+          : venvExists ? venvPython : `Missing (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
       },
       {
         id: "paradee-8m",

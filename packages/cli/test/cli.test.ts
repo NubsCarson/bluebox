@@ -1213,3 +1213,55 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
     });
   });
 });
+
+describe('the server and its voice worker (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  const freePort = () =>
+    new Promise<number>((resolve) => {
+      const probe = http.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+
+  test('a worker that dies is started again, and doctor keeps its last words (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (tools) => {
+      const worker = path.join(tools, "python");
+      fs.writeFileSync(
+        worker,
+        `#!${process.execPath}
+         const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+         require("http").createServer((req, res) => {
+           if (req.url === "/die") { console.error("out of memory while loading"); process.exit(3); }
+           res.end(JSON.stringify({ ok: true, status: "ready", pid: process.pid, engines: { tts: [], stt: [] } }));
+         }).listen(port, "127.0.0.1");\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", worker);
+      const voicePort = await freePort();
+      const pid = async () => ((await (await fetch(`http://127.0.0.1:${String(voicePort)}/health`)).json()) as { readonly pid: number }).pid;
+      await withServe(["--spawn-voice", "--voice-port", String(voicePort)], async ({ dir, output }) => {
+        const before = await pid();
+        await fetch(`http://127.0.0.1:${String(voicePort)}/die`).catch(() => undefined);
+        await vi.waitFor(() => expect(output()).toContain("The voice worker stopped: out of memory while loading. Restart 1 of 5 in 1s."), { timeout: 5000 });
+        const doctor = await invokeCli(["doctor", "--data-dir", dir]);
+        expect(doctor.stdout).toContain("the voice worker last stopped with: out of memory while loading");
+        await vi.waitFor(async () => expect(await pid()).not.toBe(before), { timeout: 10_000 });
+        await vi.waitFor(() => expect(output()).toContain("The voice worker is running again."), { timeout: 5000 });
+        expect((await invokeCli(["doctor", "--data-dir", dir])).stdout).not.toContain("out of memory");
+      });
+    });
+  }, 40_000);
+
+  test('without an installed voice the server still starts and says how to add it (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (tools) => {
+      const python = path.join(tools, "python");
+      fs.writeFileSync(python, "#!/bin/sh\necho \"No module named 'fastapi'\" >&2\nexit 1\n", { mode: 0o755 });
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", python);
+      await withServe(["--spawn-voice", "--voice-port", String(await freePort())], async ({ url, output }) => {
+        expect(output()).toContain("Voice is off: Voice daemon exited prematurely (code=1): No module named 'fastapi'");
+        expect(output()).toContain("setup-voice-env.sh");
+        expect((await fetch(`${url}/health`)).status).toBe(200);
+      });
+    });
+  }, 30_000);
+});

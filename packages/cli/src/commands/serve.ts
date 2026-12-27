@@ -268,7 +268,7 @@ export const serveCommand = defineCommand({
     port: { kind: "string", short: "p", description: "Main HTTP/WS port (default 4290; 0 for ephemeral)" },
     "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
     issuer: { kind: "string", description: "Public OAuth issuer URL (e.g. Tailscale/Cloudflare Tunnel URL)" },
-    "spawn-voice": { kind: "boolean", description: "Spawn and supervise the warm local Python voice daemon" },
+    "spawn-voice": { kind: "boolean", description: "Start the local Python voice worker, and start it again when it stops (up to 5 times in a row)" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT engine (for offline dev/tests)" },
     "console-dir": { kind: "string", description: "Static directory for built apps/console/dist" },
     smoke: { kind: "boolean", description: "Start server, verify /health, /SKILL.md, /tts/bytes, Console API, and /mcp, then shut down cleanly" },
@@ -352,6 +352,7 @@ export const serveCommand = defineCommand({
         : undefined;
 
       let warmupFiber: ReturnType<typeof Effect.runFork<void, never>> | undefined;
+      let watchFiber: typeof warmupFiber;
       let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
       let telephonyClose: (() => Promise<void>) | undefined;
       let withdrawRelay: (() => void) | undefined;
@@ -361,8 +362,8 @@ export const serveCommand = defineCommand({
         if (shutdownCompleted) return;
         shutdownCompleted = true;
         withdrawRelay?.();
-        if (warmupFiber) {
-          await Effect.runPromise(Fiber.interrupt(warmupFiber).pipe(Effect.catch(() => Effect.void)));
+        for (const fiber of [watchFiber, warmupFiber]) {
+          if (fiber) await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.catch(() => Effect.void)));
         }
         if (telephonyClose) {
           await telephonyClose().catch(() => undefined);
@@ -376,8 +377,22 @@ export const serveCommand = defineCommand({
       };
 
       try {
+        const logLine = (line: string) => {
+          if (ctx.json) {
+            ctx.io.writeErr(line);
+          } else {
+            ctx.io.writeOut(line);
+          }
+        };
         if (supervisor) {
-          await Effect.runPromise(supervisor.start());
+          const failure = await Effect.runPromise(
+            supervisor.start().pipe(Effect.as(""), Effect.catch((err) => Effect.succeed(err.reason))),
+          );
+          if (failure === "") {
+            watchFiber = Effect.runFork(supervisor.keepRunning((line) => logLine(`${line}\n`)));
+          } else {
+            logLine(`Voice is off: ${failure}\n  Install it with packages/voice/native/setup-voice-env.sh, then start this command again. Everything else works.\n`);
+          }
         }
 
         const voiceClientForHttp = createCliVoiceClient({
@@ -400,13 +415,6 @@ export const serveCommand = defineCommand({
         });
 
         const relayHub = await Effect.runPromise(createChatRelayHub());
-        const logLine = (line: string) => {
-          if (ctx.json) {
-            ctx.io.writeErr(line);
-          } else {
-            ctx.io.writeOut(line);
-          }
-        };
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
           store,
           voiceClient: voiceClientForMcp,

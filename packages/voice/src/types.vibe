@@ -150,6 +150,7 @@ export interface VoiceEnvironmentReport {
   readonly fasterWhisperCached: boolean
   readonly cloneModelCached: boolean
   readonly fluidAudioBin?: string
+  readonly workerProblem?: string
 }
 
 export type PairedTokenCheck = (
@@ -223,6 +224,7 @@ export interface VoiceClient {
 export interface VoiceDaemonSupervisor {
   readonly baseUrl: string
   readonly start: () => { readonly pid: number; readonly baseUrl: string; readonly health: VoiceDaemonHealth }!VoiceError
+  readonly keepRunning: (onEvent: (line: string) => void) => void!!
   readonly stop: () => void!VoiceError
   readonly status: () => {
     readonly running: boolean
