@@ -18,7 +18,7 @@ async function turn(name: DeskSwitch, on: boolean): Promise<"accepted" | "refuse
   return (await run(setDeskSwitch(db, name, on))) ? "accepted" : "refused";
 }
 
-async function write(kind: "hold" | "release", service: string, amount: number, unspent: number, day: number) {
+async function write(kind: "hold" | "finish", service: string, amount: number, unspent: number, day: number) {
   line += 1;
   try {
     await db
@@ -70,7 +70,7 @@ export const driver: Driver = {
           return "refused";
         }
         const { dayTotal } = await run(readDesk(db));
-        const written = await write("release", "Speaking", 0, event.amount, event.day);
+        const written = await write("finish", "Speaking", 0, event.amount, event.day);
         return dayTotal === (await run(readDesk(db))).dayTotal ? "refused" : written;
       }
     }

@@ -48,7 +48,8 @@ const SAFE_HEADERS: Readonly<Record<string, string>> = {
 }
 
 export const MAX_JSON_BYTES = 64_000
-const BODY_SECONDS = 120
+const SHORTEST_WAIT_SECONDS = 60
+const SLOWEST_BYTES_A_SECOND = 40_000
 const TOO_SLOW = "This request took too long to arrive. Send it again."
 
 export function json(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {
@@ -88,7 +89,7 @@ export effect function readBytes(request: Request, most: number): Uint8Array<Arr
   const parts =
     reader === undefined
       ? []
-      : ((readParts(reader, most) |> timeout(%, `${BODY_SECONDS} seconds`)) catch effect (failure) => {
+      : ((readParts(reader, most) |> timeout(%, `${SHORTEST_WAIT_SECONDS + Math.ceil(most / SLOWEST_BYTES_A_SECOND)} seconds`)) catch effect (failure) => {
           tryPromise(() => reader.cancel()) catch () => undefined
           throw failure._tag === "Refused" ? failure : new Refused({ code: "BAD_REQUEST", why: TOO_SLOW })
         })

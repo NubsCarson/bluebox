@@ -371,7 +371,7 @@ After the one-line install they look like this:
 {
   "mcpServers": {
     "bluebox": {
-      "command": "/Users/you/.local/bin/bluebox",
+      "command": "<your home folder>/.local/bin/bluebox",
       "args": ["mcp", "--stdio"]
     }
   }

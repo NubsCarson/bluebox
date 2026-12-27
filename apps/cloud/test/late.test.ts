@@ -247,16 +247,21 @@ describe("A body that never ends", () => {
     return { request: new Request(PUBLIC_URL, { method: "POST", body, duplex: "half" }), gone: () => gone };
   };
 
-  it.effect("is given up after two minutes, and not before", () =>
+  it.effect("is given up after a minute, and a large file has four minutes longer", () =>
     Effect.gen(function* () {
+      const large = yield* Effect.forkChild(Effect.flip(readBytes(slow().request, 10_000_000)));
       const { request, gone } = slow();
       const reading = yield* Effect.forkChild(Effect.flip(readBytes(request, 10)));
       yield* TestClock.withLive(Effect.sleep("50 millis"));
-      yield* TestClock.adjust("119 seconds");
+      yield* TestClock.adjust("60 seconds");
       expect([reading.pollUnsafe(), gone()]).toEqual([undefined, false]);
       yield* TestClock.adjust("2 seconds");
       expect(yield* Fiber.join(reading)).toMatchObject({ code: "BAD_REQUEST", why: "This request took too long to arrive. Send it again." });
       expect(gone()).toBe(true);
+      yield* TestClock.adjust("240 seconds");
+      expect(large.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(large)).toMatchObject({ code: "BAD_REQUEST" });
     }),
   );
 });
