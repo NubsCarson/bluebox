@@ -16,13 +16,13 @@ export interface CallStopSignal {
 }
 
 export interface MacLineWatch {
-  readonly mustSeeEnd?: boolean
-  readonly justDialed?: boolean
+  readonly endSeen: boolean
+  readonly justDialed: boolean
 }
 
 export const STILL_ON_THE_LINE = "STILL ON THE LINE"
 export const MAY_STILL_BE_ON_THE_LINE = "MAY STILL BE ON THE LINE"
-export const MAC_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: Bluebox stopped talking but could not hang up. End the call in the Phone window or on the iPhone now. Your microphone stays disconnected until the line is closed.`
+export const MAC_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: Bluebox stopped talking but could not hang up. End the call in the Phone window or on the iPhone now, and close the Call banner if it is still on the screen. Your microphone stays disconnected until the line is closed.`
 export const CARRIER_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off, but the phone company has not confirmed the hang-up. Check the other phone or your carrier's page.`
 
 const STOP_POLL_MS = 150
@@ -32,6 +32,8 @@ const MAC_LINE_PAUSE_MS = 150
 const MAC_LINE_LOOKS = 8
 const CLEAR_LOOKS_WITHOUT_PRESS = 3
 const JUST_DIALED_CLEAR_MS = 2200
+const BANNER_CLOSED_CLEAR_MS = 2200
+const MAC_LINE_LOOKS_AFTER_BANNER = 40
 const JUST_DIALED_MS = 10_000
 const END_LABEL = /(^|\s)(end|hang up|leave|decline)(\s|$)/i
 
@@ -60,7 +62,7 @@ export function describeStrandedCall(record: CallRecord): string {
   const why = record.outcome.startsWith(STILL_ON_THE_LINE)
     ? "the hang-up was never confirmed"
     : "the program that ran this call is gone, so Bluebox cannot hang up"
-  return `${MAY_STILL_BE_ON_THE_LINE}: ${why}. Check the call with ${record.destination} on the phone or your carrier's page. Once it is over, clear it with: bluebox call hangup ${record.callId} --confirm`
+  return `${MAY_STILL_BE_ON_THE_LINE}: ${why}. Check the call with ${record.destination} on the phone or your carrier's page. Once it is over, clear it with: pnpm bluebox call hangup ${record.callId} --confirm`
 }
 
 export function wasJustDialed(dialedAt: number): boolean {
@@ -116,13 +118,23 @@ export effect function untilCallStop(
   }
 }
 
+type SeenButton = Readonly<Record<string, unknown>>
+
+function buttonsIn(seen: Readonly<Record<string, unknown>>): readonly SeenButton[] {
+  const buttons = seen.buttons ?? seen.visibleButtons
+  return Array.isArray(buttons) ? (buttons as readonly SeenButton[]) : []
+}
+
 function showsEndButton(seen: Readonly<Record<string, unknown>>): boolean {
-  const buttons = Array.isArray(seen.buttons) ? (seen.buttons as readonly Readonly<Record<string, unknown>>[]) : []
-  return buttons.some((button) =>
+  return buttonsIn(seen).some((button) =>
     [button.title, button.description, button.help, button.identifier].some(
       (label) => typeof label === "string" && END_LABEL.test(label),
     ),
   )
+}
+
+function showsCallBanner(seen: Readonly<Record<string, unknown>>): boolean {
+  return buttonsIn(seen).some((button) => button.clickToCall === true)
 }
 
 export effect function canHangUpMacLine(phoneUi: PhoneUi | undefined): boolean {
@@ -146,10 +158,14 @@ export effect function hangUpMacLine(phoneUi: PhoneUi | undefined, watch?: MacLi
   let press = true
   let pressed = false
   let seenEnd = false
+  let bannerClosedAt = 0
   let clearLooks = 0
   let enoughLooks = false
   for (let look = 0; !enoughLooks; look += 1) {
-    enoughLooks = look >= MAC_LINE_LOOKS && Date.now() >= quietAt
+    enoughLooks =
+      bannerClosedAt === 0
+        ? look >= MAC_LINE_LOOKS && (watch?.endSeen !== true || Date.now() >= quietAt)
+        : look >= MAC_LINE_LOOKS_AFTER_BANNER
     const seen = tryPromise(() => phoneUi(press ? ["press", "--action", "end"] : ["status"])) catch () => undefined
     if (seen === undefined || seen.trusted === false) {
       return "cannot-see"
@@ -160,13 +176,20 @@ export effect function hangUpMacLine(phoneUi: PhoneUi | undefined, watch?: MacLi
       press = false
     } else if (press ? seen.error !== "button_not_found" : showsEndButton(seen)) {
       seenEnd = true
+      bannerClosedAt = 0
+      clearLooks = 0
+      press = true
+    } else if (showsCallBanner(seen)) {
+      const closed = tryPromise(() => phoneUi(["press", "--action", "dismiss"])) catch () => undefined
+      bannerClosedAt = closed?.ok === true ? Date.now() : 0
       clearLooks = 0
       press = true
     } else {
       clearLooks += 1
       press = false
-      const noLine = seenEnd || (watch?.mustSeeEnd !== true && Date.now() >= quietAt)
-      if (pressed || (noLine && clearLooks >= CLEAR_LOOKS_WITHOUT_PRESS)) {
+      const endIsGone = seenEnd || (watch?.endSeen === true && Date.now() >= quietAt)
+      const neverCalled = bannerClosedAt !== 0 && Date.now() - bannerClosedAt >= BANNER_CLOSED_CLEAR_MS
+      if (pressed || neverCalled || (endIsGone && clearLooks >= CLEAR_LOOKS_WITHOUT_PRESS)) {
         return "gone"
       }
     }

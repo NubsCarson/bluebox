@@ -410,7 +410,7 @@ button{padding:10px 18px;border-radius:8px;border:1px solid #d1d5db;font-weight:
 <p><strong>${escapeHtml(params.clientName)}</strong> requests scoped access to your local Bluebox Voice OS &amp; Agent Phone.</p>
 <p>Requested scopes: <code>${escapeHtml(params.scope)}</code></p>
 <p>Redirect URI: <code>${escapeHtml(params.redirectUri)}</code></p>
-<p>Approve this code on the computer Bluebox runs on: open the Control Panel with <code>bluebox console</code> and choose Agent Pairing, or run <code>bluebox pair approve ${code}</code>. Then continue here.</p>
+<p>Approve this code on the computer Bluebox runs on: open the Control Panel with <code>pnpm bluebox console</code> and choose Agent Pairing, or run <code>pnpm bluebox pair approve ${code}</code>. Then continue here.</p>
 ${params.notice === "" ? "" : `<p class="notice" role="alert">${escapeHtml(params.notice)}</p>`}
 <form method="POST" action="/oauth/authorize">
 <input type="hidden" name="csrf_token" value="${escapeHtml(params.csrfToken)}" />

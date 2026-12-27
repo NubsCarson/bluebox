@@ -20,14 +20,15 @@ import {
   UnsupportedPlatformError,
 } from "./errors.vibe"
 import { NOT_APPROVED_MESSAGE, type PersonApproval, takeApprovalToDial } from "./approval.vibe"
-import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine, wasJustDialed } from "./stop.vibe"
+import { type RouteHelper, giveAudioBack, parseRoutePair, whyVirtualMicrophoneIsTaken } from "./microphone.vibe"
+import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine } from "./stop.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
 const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
 export const NOBODY_WOULD_TALK_MESSAGE =
-  'Nothing was dialed. On a real phone line only "bluebox call live --to <number>" can listen and talk so far.'
+  'Nothing was dialed. On a real phone line only "pnpm bluebox call live --to <number>" can listen and talk so far.'
 export const CANNOT_HANG_UP_MESSAGE =
-  "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"bluebox setup --open accessibility\" and switch BlueboxHelper on."
+  "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"pnpm bluebox setup --open accessibility\" and switch BlueboxHelper on."
 const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "Phone",
   "FaceTime",
@@ -492,38 +493,10 @@ effect function requireApprovalToDial(
   }
 }
 
-function parseRoutePair(rawStdout: string): { readonly input: string; readonly output: string } | undefined {
-  const trimmed = rawStdout.trim()
-  if (trimmed === "") {
-    return undefined
-  }
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    if (Array.isArray(parsed) && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
-      return { input: parsed[0], output: parsed[1] }
-    }
-    if (typeof parsed === "object" && parsed !== null) {
-      const obj = parsed as Record<string, unknown>
-      if (typeof obj["input"] === "string" && typeof obj["output"] === "string") {
-        return { input: obj["input"], output: obj["output"] }
-      }
-    }
-  } catch {
-    const lines = trimmed
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== "")
-    if (lines.length >= 2 && lines[0] !== undefined && lines[1] !== undefined) {
-      return { input: lines[0], output: lines[1] }
-    }
-  }
-  return undefined
-}
-
 effect function closeMacCall(
   context: TransportCallContext,
   phoneUi: PhoneUi | undefined,
-  restoreRoute: (input: string, output: string) => string!PhoneTransportError,
+  route: RouteHelper,
 ): TransportHangupResult!(PhoneTransportError | StorageError | AudioLeaseConflictError | HangupRequiredError) {
   const current = try context.store.readAudioRouteLease()
   const lease = current?.callId === context.callId ? current : undefined
@@ -531,31 +504,29 @@ effect function closeMacCall(
     return { hangupConfirmed: true, leaseReleased: false }
   }
   if (lease.needsHangup) {
-    const line = try hangUpMacLine(phoneUi, { justDialed: wasJustDialed(lease.acquiredAt) })
+    const line = try hangUpMacLine(phoneUi)
     if (line === "still-there" || (line === "cannot-see" && !context.hangupConfirmed)) {
       throw new HangupRequiredError({ callId: context.callId, detail: MAC_STILL_ON_THE_LINE })
     }
   }
-  let restoreFailure = ""
-  if (lease.previousInput !== "" && lease.previousOutput !== "") {
-    restoreFailure = effect {
-      try restoreRoute(lease.previousInput, lease.previousOutput)
-      return ""
-    } catch (err) => err.detail
-  }
-  if (restoreFailure !== "") {
+  const previous = { input: lease.previousInput, output: lease.previousOutput }
+  const given =
+    previous.input !== "" && previous.output !== ""
+      ? try giveAudioBack(route, previous, lease.activeInput)
+      : { route: previous, problem: "" }
+  if (given.problem !== "") {
     throw new PhoneTransportError({
       transport: "mac-continuity",
       operation: "restoreAudioRoute",
-      detail: `The call is over, but your microphone could not be switched back: ${restoreFailure}`,
+      detail: given.problem,
     })
   }
   const released = try context.store.releaseAudioRouteLease(context.callId, true)
   return {
     hangupConfirmed: true,
     leaseReleased: released !== undefined,
-    restoredInput: released?.previousInput,
-    restoredOutput: released?.previousOutput,
+    restoredInput: given.route.input,
+    restoredOutput: given.route.output,
   }
 }
 
@@ -709,6 +680,11 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         activeInput: virtualMicName,
         activeOutput: current.output,
       })
+      const taken = whyVirtualMicrophoneIsTaken(current, virtualMicName)
+      if (taken !== undefined) {
+        context.store.releaseAudioRouteLease(context.callId, true) catch () => undefined
+        throw new PhoneTransportError({ transport: "mac-continuity", operation: "arm", detail: taken })
+      }
       runMacCommand("switchAudioRoute", routeBin, [virtualMicName, current.output]) catch effect (err) => {
         context.store.releaseAudioRouteLease(context.callId, true) catch () => undefined
         throw err
@@ -790,8 +766,8 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         activeTaps.delete(context.callId)
         try sync(() => tap.stop())
       }
-      return try closeMacCall(context, options?.phoneUi, (input, output) =>
-        runMacCommand("restoreAudioRoute", routeBin, [input, output]),
+      return try closeMacCall(context, options?.phoneUi, (args) =>
+        runner.execFile(routeBin, args).then((done) => done.stdout),
       )
     },
   }

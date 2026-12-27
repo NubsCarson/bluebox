@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   BLUEBOX_VERSION,
@@ -9,10 +10,12 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   Voice,
   formatPhoneDisplay,
+  isCallId,
   isLocalRequest,
   isRecord,
   isSameOriginRequest,
   normalizePhoneNumber,
+  quoteForShell,
   scrubSecrets,
   sha256Hex,
   timingSafeEqualStrings,
@@ -31,6 +34,7 @@ import {
 } from "@bluebox/mcp";
 import {
   NOBODY_WOULD_TALK_MESSAGE,
+  approvedText,
   createApprovalDesk,
   createCallOrchestrator,
   describeFailure,
@@ -39,6 +43,7 @@ import {
   type ApprovalDesk,
   type BlueboxStoreHandle,
   type CallOrchestratorHandle,
+  type CallRecord,
   type CallTransport,
   type ChatRelayHub,
 } from "@bluebox/phone";
@@ -51,6 +56,7 @@ import {
 import { Effect } from "effect";
 import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
 import {
+  GENERAL_CALL_TASK,
   createCliTransports,
   describeStillRunning,
   explainLiveDialDenial,
@@ -78,6 +84,7 @@ const MAX_CONSOLE_BODY_BYTES = 64 * 1024;
 const MAX_ID_LEN = 128;
 const MAX_NAME_LEN = 80;
 const MAX_TURN_TEXT_LEN = 2000;
+const MAX_TASK_LEN = 2000;
 const MAX_SNAPSHOT_TRANSCRIPT_CALLS = 25;
 const ENV_CACHE_TTL_MS = 5_000;
 const CONSOLE_SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -151,7 +158,7 @@ function refuseConsoleRequest(request: RawHttpRequest, consoleKey: string): Http
     return consoleJson(401, {
       ok: false,
       error: "console_key_required",
-      message: 'The Control Panel is locked. Run "bluebox console" on this computer to open it.',
+      message: 'The Control Panel is locked. Run "pnpm bluebox console" on this computer to open it.',
     });
   }
 
@@ -217,7 +224,7 @@ function getCachedVoiceEnv(session: ConsoleSessionState, dataDir: string): Voice
 async function syncCallRowToStore(
   store: BlueboxStoreHandle,
   callId: string,
-  overrides?: { readonly outcome?: string },
+  overrides?: { readonly outcome?: string; readonly objective?: string },
 ): Promise<void> {
   const callState = await Effect.runPromise(store.callMachine.get());
   const session = Call.findCall(callState.calls, callId);
@@ -235,7 +242,7 @@ async function syncCallRowToStore(
         voiceId: session.voiceId,
         mode: session.mode,
         status: session.status,
-        objective: existing?.objective ?? `${session.mode} call`,
+        objective: overrides?.objective ?? existing?.objective ?? "",
         systemPrompt: existing?.systemPrompt ?? "",
         transport:
           existing?.transport ??
@@ -259,6 +266,24 @@ async function syncCallRowToStore(
         endedAt: Call.isTerminalCall(session.status) ? (existing?.endedAt ?? now) : existing?.endedAt,
       })
       .pipe(Effect.catch(() => Effect.void)),
+  );
+}
+
+function describePreparedCalls(
+  dataDir: string,
+  records: readonly CallRecord[],
+): ConsoleSnapshot["metadata"]["preparedCalls"] {
+  const folder = dataDir === path.join(os.homedir(), ".bluebox") ? "" : ` --data-dir ${quoteForShell(dataDir)}`;
+  return Object.fromEntries(
+    records
+      .filter((record) => record.status === "CallPrepared" && record.mode !== "Rehearsal" && isCallId(record.callId))
+      .map((record) => [
+        record.callId,
+        {
+          task: approvedText(record) || GENERAL_CALL_TASK,
+          command: `pnpm bluebox call live --id ${quoteForShell(record.callId)}${record.mode === "MacContinuity" ? " --auto-ui" : ""}${folder}`,
+        },
+      ]),
   );
 }
 
@@ -402,6 +427,7 @@ async function buildLiveSnapshot(
       engines,
       transcripts,
       awaitingReplyCallIds: Array.from(awaitingSet),
+      preparedCalls: describePreparedCalls(store.dataDir, snap.calls),
       auditEvents,
       integrations: {
         elizaPlugin: "available",
@@ -612,6 +638,10 @@ async function handleCallAction(
       const voiceState = await Effect.runPromise(store.voiceMachine.get());
       const reqVoice = readString(payload, "voiceId").trim();
       const voiceId = voiceState.voices.find((v) => v.voiceId === reqVoice && v.active)?.voiceId ?? DEFAULT_VOICE_ID;
+      const taskCheck = readBoundedString(payload, "objective", MAX_TASK_LEN);
+      if (!taskCheck.ok) {
+        return { ok: false, status: 400, error: "invalid_payload", message: taskCheck.message };
+      }
       session.counter += 1;
       const callId = `call-${String(Date.now())}-${String(session.counter)}`;
       const idempotencyKey = sha256Hex(`${callId}:${normalized}:${rawMode}:${voiceId}`).slice(0, 24);
@@ -621,7 +651,7 @@ async function handleCallAction(
         return { ok: false, status: 409, error: "action_rejected", message: "Unable to prepare call in current state." };
       }
       await Effect.runPromise(store.callMachine.send(ev));
-      await syncCallRowToStore(store, callId);
+      await syncCallRowToStore(store, callId, { objective: taskCheck.value });
       appendAudit(session, "call", `Prepared ${rawMode} call ${callId} to ${formatPhoneDisplay(normalized)}`, "Human Operator", `Prepared ${rawMode} session ${callId}`);
       return { ok: true };
     }

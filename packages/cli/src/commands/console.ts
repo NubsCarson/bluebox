@@ -30,7 +30,15 @@ export const consoleCommand = defineCommand({
         exitCode: 1,
         message: answer
           ? `The server on port ${String(portCheck.value)} does not know this key. If it uses another data folder, name it with --data-dir.`
-          : `Bluebox is not running on port ${String(portCheck.value)}. Start it with "bluebox serve".`,
+          : `Bluebox is not running on port ${String(portCheck.value)}. Start it with "pnpm bluebox serve".`,
+      };
+    }
+    const page = await fetch(url).catch(() => undefined);
+    if (page?.ok !== true || page.headers.get("content-type")?.includes("text/html") !== true) {
+      return {
+        ok: false,
+        exitCode: 1,
+        message: 'The Control Panel page is not built, so there is nothing to open. Run "pnpm build" until it ends without an error, then start "pnpm bluebox serve" again.',
       };
     }
     const link = `${url}#key=${key}`;

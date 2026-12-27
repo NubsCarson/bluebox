@@ -2,7 +2,9 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import fs from "node:fs";
 import path from "node:path";
+import { withBlueboxStore } from "@bluebox/cli";
 import { BLUEBOX_VERSION, type ConsoleSnapshot } from "@bluebox/core";
+import { Effect } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -497,7 +499,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     await press(container, "Engage Kill Switch");
     await vi.waitFor(() =>
       expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-        'The Control Panel is locked. Run "bluebox console" on this computer to open it.',
+        'The Control Panel is locked. Run "pnpm bluebox console" on this computer to open it.',
       ),
     );
     expect((await serverSnapshot()).policy.killSwitch).toBe(false);
@@ -531,5 +533,56 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     await vi.waitFor(() => {
       expect(unsafe.querySelector('[aria-label="Console connection mode"]')?.textContent).toBe("Offline");
     });
+  });
+
+  test('a call that an agent prepared shows its task and the whole command that Copy copies, and an unsafe stored one shows none (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    const act = (action: string, payload: Record<string, unknown>) =>
+      server.fetch("/api/console/action", {
+        method: "POST",
+        headers: { "X-Bluebox-Console": server.key, "content-type": "application/json" },
+        body: JSON.stringify({ action, payload }),
+      });
+    await act("setPosture", { nextPosture: "Supervised" });
+    await act("addAllowlistNumber", { destination: "+14155550123" });
+    await withBlueboxStore(server.dir, async (store) => {
+      for (const [callId, objective] of [["from-an-agent", "Book a table for two"], ["x'; touch owned; '", "Unsafe id"]] as const) {
+        await Effect.runPromise(
+          store.callMachine.send({ type: "prepareCall", callId, idempotencyKey: callId, destination: "+14155550123", voiceId: "af_heart; touch owned", mode: "MacContinuity", recordRequested: false }),
+        );
+        const now = Date.now();
+        await Effect.runPromise(
+          store.upsertCallRecord({
+            callId, idempotencyKey: callId, destination: "+14155550123", voiceId: "af_heart", mode: "MacContinuity", status: "CallPrepared", objective, systemPrompt: "", transport: "mac-continuity",
+            remoteCallId: "", recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 0, outcome: "", metadataJson: "{}", createdAt: now, updatedAt: now, endedAt: undefined,
+          }),
+        );
+      }
+    });
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          copied.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+    const container = openConsole(server.key);
+    await sees(container, "Live Daemon");
+    await press(container, "Call Stage & Relay");
+    await sees(container, "Task: Book a table for two");
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy call command"]');
+    expect(buttons).toHaveLength(1);
+    buttons[0]?.click();
+    await vi.waitFor(() => expect(copied).toHaveLength(1));
+    expect(copied[0]).toBe(`pnpm bluebox call live --id from-an-agent --auto-ui --data-dir ${server.dir}`);
+    expect(container.querySelector("code")?.textContent).toBe(copied[0]);
+
+    await press(container, "Mac Continuity");
+    await type(container, "Call destination", "(415) 555-0123");
+    await type(container, "Call task", "Ask when the shop opens");
+    await press(container, "Prepare MacContinuity");
+    await sees(container, "Task: Ask when the shop opens");
   });
 });

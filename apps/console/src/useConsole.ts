@@ -448,6 +448,7 @@ export interface ConsoleActions {
     readonly destination: string;
     readonly voiceId: string;
     readonly mode: Call.CallMode;
+    readonly objective: string;
   }) => void;
   readonly approveAndDial: (callId: string) => void;
   readonly sendRelayReply: (callId: string, text: string) => void;

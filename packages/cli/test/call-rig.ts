@@ -281,7 +281,7 @@ export function editStoredCall(
   db.close();
 }
 
-type MacSetting = "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says";
+type MacSetting = "gone" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says";
 
 export interface FakeMac {
   readonly dir: string;
@@ -291,6 +291,9 @@ export interface FakeMac {
   readonly arming: () => boolean;
   readonly set: (setting: MacSetting, value: string | undefined) => void;
   readonly hangUpFarSide: () => void;
+  readonly microphone: () => string;
+  readonly bannerShown: () => boolean;
+  readonly personPressesCall: (endAfterMs: number) => void;
   readonly startCall: (ask?: PersonPrompt, ...extra: readonly string[]) => ReturnType<typeof cli>;
   readonly live: (limitMs?: number) => Promise<void>;
 }
@@ -327,16 +330,25 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
         'while [ -d "$D" ]; do log speaking; /bin/sleep 0.05; done',
       ]);
       script(path.join(dir, "bin", "bluebox-audio-route"), [
-        `if [ "$1" = "--json" ] || [ $# = 0 ]; then echo '{"input":"Room Mic","output":"Speakers"}'; else log "mic $1"; fi`,
+        `OUT=Speakers; if /usr/bin/grep -qxF Speakers "$D/gone" 2> /dev/null; then OUT="Desk Speakers"; fi`,
+        `if [ "$1" = "--list" ]; then printf '['; for d in "Room Mic" "Desk Mic" "BlackHole 2ch" "Laptop Mic" Speakers "Desk Speakers"; do`,
+        `  if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then continue; fi; uid=x; in=true; out=false`,
+        `  case "$d" in Laptop*) uid=BuiltInMicrophoneDevice;; Speakers) uid=BuiltInSpeakerDevice; in=false; out=true;; "Desk Speakers") in=false; out=true;; esac`,
+        `  printf '%s{"name":"%s","uid":"%s","hasInput":%s,"hasOutput":%s}' "$sep" "$d" "$uid" "$in" "$out"; sep=,; done; echo ']'; exit 0; fi`,
+        `if [ "$1" = "--json" ] || [ $# = 0 ]; then echo "{\\"input\\":\\"$(/bin/cat "$D/mic-now" 2> /dev/null || echo Room Mic)\\",\\"output\\":\\"$OUT\\"}"; exit 0; fi`,
+        `for d in "$1" "$2"; do if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then echo "device not found: $d" >&2; exit 2; fi; done`,
+        `printf %s "$1" > "$D/mic-now"; log "mic $1"`,
       ]);
       script(path.join(dir, "bin", "bluebox-phone-ui"), [
         "nap helper-delay",
         `if [ -e "$D/blind" ]; then echo '{"ok":false,"trusted":false,"error":"accessibility_not_granted"}'; exit 3; fi`,
         `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; echo '{"ok":true,"trusted":true}'; exit 0; fi`,
-        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo '{"ok":true,"buttons":[]}'; fi; exit 0; fi`,
-        `NONE='{"ok":false,"trusted":true,"error":"button_not_found"}'`,
+        `SEEN='[]'; if [ -e "$D/banner-shown" ]; then SEEN='[{"title":"Call","inCallBanner":true,"clickToCall":true}]'; fi`,
+        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN}"; fi; exit 0; fi`,
+        `NONE="{\\"ok\\":false,\\"trusted\\":true,\\"error\\":\\"button_not_found\\",\\"visibleButtons\\":$SEEN}"`,
+        `if [ "$3" = dismiss ]; then if [ -e "$D/banner-shown" ]; then /bin/rm "$D/banner-shown"; log "banner closed"; echo '{"ok":true}'; exit 0; fi; echo "$NONE"; exit 4; fi`,
         'if [ "$3" = call ]; then',
-        '  if [ ! -e "$D/banner-shown" ]; then echo "$NONE"; exit 4; fi',
+        '  if [ ! -e "$D/banner-shown" ] || [ -e "$D/call-hidden" ]; then echo "$NONE"; exit 4; fi',
         '  /bin/rm "$D/banner-shown"; log "call pressed"',
         '  ( nap end-delay; : > "$D/on-call" ) > /dev/null 2>&1 &',
         `  echo '{"ok":true}'; exit 0`,
@@ -364,6 +376,14 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
           set: (setting, value) => {
             if (value === undefined) fs.rmSync(path.join(dir, setting), { force: true });
             else fs.writeFileSync(path.join(dir, setting), value);
+          },
+          microphone: () => (exists("mic-now") ? fs.readFileSync(path.join(dir, "mic-now"), "utf8") : "Room Mic"),
+          bannerShown: () => exists("banner-shown"),
+          personPressesCall: (endAfterMs) => {
+            fs.rmSync(path.join(dir, "banner-shown"));
+            void pause(endAfterMs).then(() => {
+              if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, "on-call"), "");
+            });
           },
           hangUpFarSide: () => fs.rmSync(path.join(dir, "on-call"), { force: true }),
           startCall: (ask, ...extra) =>

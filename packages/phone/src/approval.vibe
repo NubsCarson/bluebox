@@ -2,7 +2,7 @@
 import { type Call, formatPhoneDisplay, safeJsonStringify, toErrorMessage } from "@bluebox/core"
 
 export interface ApprovalSubject {
-  readonly action: "call" | "allowlist" | "resume" | "line-closed"
+  readonly action: "call" | "allowlist" | "resume" | "line-closed" | "pairing"
   readonly destination: string
   readonly text: string
   readonly mode?: Call.CallMode
@@ -44,7 +44,7 @@ interface ApprovalEntry {
 
 export const APPROVAL_TTL_MS = 30_000
 export const NO_PERSON_WINDOW_MESSAGE =
-  "Real calls, new allowlist numbers and turning the stop switch off are not possible here: they need a person's yes in the Mac's own Touch ID or password window, and this system does not have one. Rehearsals still work."
+  "Real calls, new allowlist numbers, turning the stop switch off and pairing from the command line are not possible here: they need a person's yes in the Mac's own Touch ID or password window, and this system does not have one. Rehearsals still work."
 export const STOPPED_BEFORE_DIAL_MESSAGE =
   "Stop was pressed after this was asked, so the answer does not count any more. Nothing was called."
 export const NOT_APPROVED_MESSAGE =
@@ -75,6 +75,9 @@ function whyNotShowable(subject: ApprovalSubject): string | undefined {
 export function describeApproval(subject: ApprovalSubject): string {
   if (subject.action === "resume") {
     return "turn Bluebox's stop switch off, so that real calls are possible again"
+  }
+  if (subject.action === "pairing") {
+    return `let the agent "${shown(subject.text)}" use Bluebox until you take that back: search your contacts, prepare and follow calls, talk in a running call, hang up, speak and listen. A real call still needs your own yes each time`
   }
   const display = formatPhoneDisplay(subject.destination)
   const number = display === subject.destination ? display : `${subject.destination} (${display})`

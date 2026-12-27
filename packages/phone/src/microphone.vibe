@@ -1,0 +1,123 @@
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"
+import { toErrorMessage } from "@bluebox/core"
+
+export type RouteHelper = (args: readonly string[]) => Promise<string>
+
+export interface AudioRoute {
+  readonly input: string
+  readonly output: string
+}
+
+export interface AudioGivenBack {
+  readonly route: AudioRoute
+  readonly problem: string
+}
+
+interface AudioDevice {
+  readonly name: string
+  readonly builtIn: boolean
+  readonly hasInput: boolean
+  readonly hasOutput: boolean
+}
+
+export const MICROPHONE_NOT_BACK = "YOUR MICROPHONE IS NOT BACK"
+const VIRTUAL_DEVICE = /blackhole|soundflower|loopback|vb-?cable|virtual|aggregate|zoomaudio|teams audio/i
+
+export function parseRoutePair(rawStdout: string): AudioRoute | undefined {
+  const trimmed = rawStdout.trim()
+  if (trimmed === "") {
+    return undefined
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (Array.isArray(parsed) && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
+      return { input: parsed[0], output: parsed[1] }
+    }
+    if (typeof parsed === "object" && parsed !== null) {
+      const obj = parsed as Record<string, unknown>
+      if (typeof obj["input"] === "string" && typeof obj["output"] === "string") {
+        return { input: obj["input"], output: obj["output"] }
+      }
+    }
+  } catch {
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+    if (lines.length >= 2 && lines[0] !== undefined && lines[1] !== undefined) {
+      return { input: lines[0], output: lines[1] }
+    }
+  }
+  return undefined
+}
+
+export function whyVirtualMicrophoneIsTaken(current: AudioRoute, virtualMic: string): string | undefined {
+  return current.input === virtualMic
+    ? `This Mac's microphone already is "${virtualMic}", Bluebox's virtual one, so yours could not be given back after a call. Choose your own microphone in System Settings > Sound > Input, then call again.`
+    : undefined
+}
+
+function parseDevices(raw: string): readonly AudioDevice[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed)
+      ? (parsed as readonly Readonly<Record<string, unknown>>[]).map((device) => ({
+          name: String(device["name"] ?? ""),
+          builtIn: String(device["uid"] ?? "").startsWith("BuiltIn"),
+          hasInput: device["hasInput"] === true,
+          hasOutput: device["hasOutput"] === true,
+        }))
+      : []
+  } catch {
+    return []
+  }
+}
+
+effect function whySwitchFailed(route: RouteHelper, next: AudioRoute): string | undefined {
+  return effect {
+    try tryPromise({ try: () => route([next.input, next.output]), catch: (cause) => toErrorMessage(cause) })
+    return undefined
+  } catch (detail) => detail
+}
+
+effect function switchRoute(route: RouteHelper, next: AudioRoute): boolean {
+  return (try whySwitchFailed(route, next)) === undefined
+}
+
+export effect function giveAudioBack(route: RouteHelper, previous: AudioRoute, virtualMic: string): AudioGivenBack {
+  const isReal = (name: string) => name !== "" && name !== virtualMic && !VIRTUAL_DEVICE.test(name)
+  const failure = previous.input === virtualMic ? "the earlier one was the virtual one" : try whySwitchFailed(route, previous)
+  if (failure === undefined) {
+    return { route: previous, problem: "" }
+  }
+  const devices = parseDevices(tryPromise(() => route(["--list"])) catch () => "").filter((device) => isReal(device.name))
+  const readNow = effect () => parseRoutePair(tryPromise(() => route(["--json"])) catch () => "")
+  let now = (try readNow()) ?? { input: virtualMic, output: previous.output }
+  const builtInFirst = [...devices].sort((a, b) => Number(b.builtIn) - Number(a.builtIn))
+  const inputs = [previous.input, ...builtInFirst.filter((device) => device.hasInput).map((device) => device.name)]
+  const outputs = [
+    previous.output,
+    ...(isReal(now.output) ? [now.output] : []),
+    ...builtInFirst.filter((device) => device.hasOutput).map((device) => device.name),
+  ]
+  for (const input of new Set(inputs)) {
+    if (input !== virtualMic && (try switchRoute(route, { input, output: now.output }))) {
+      now = { ...now, input }
+      break
+    }
+  }
+  for (const output of new Set(outputs)) {
+    if (output === now.output || (try switchRoute(route, { input: now.input, output }))) {
+      now = { ...now, output }
+      break
+    }
+  }
+  const after = (try readNow()) ?? now
+  return {
+    route: after,
+    problem:
+      after.input === virtualMic
+        ? `${MICROPHONE_NOT_BACK}: this Mac still uses "${virtualMic}", so other apps hear only silence from you. Choose your microphone in System Settings > Sound > Input. The call is over, but your microphone could not be switched back: ${failure}`
+        : "",
+  }
+}

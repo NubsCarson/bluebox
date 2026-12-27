@@ -284,7 +284,7 @@ export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig 
       try noteProblem(lastWords)
       try setDaemonStatus("DaemonDegraded")
       if (restarts === MAX_RESTARTS_IN_A_ROW) {
-        onEvent(`[bluebox] The voice worker keeps stopping, so it stays off: ${lastWords || "no output"}. See "bluebox doctor", then start the server again.`)
+        onEvent(`[bluebox] The voice worker keeps stopping, so it stays off: ${lastWords || "no output"}. See "pnpm bluebox doctor", then start the server again.`)
         return
       }
       const pauseMs = FIRST_RESTART_PAUSE_MS * 2 ** restarts

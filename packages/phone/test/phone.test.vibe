@@ -1168,7 +1168,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
             const restored = try restoring.hangup(endedCall)
             const leaseAfterRestore = try store.readAudioRouteLease()
             try Effect.try(() => {
-              assert.deepStrictEqual(failedRestore, { message: "The call is over, but your microphone could not be switched back: route helper crashed" })
+              assert.deepStrictEqual(failedRestore, { message: 'YOUR MICROPHONE IS NOT BACK: this Mac still uses "BlackHole 2ch", so other apps hear only silence from you. Choose your microphone in System Settings > Sound > Input. The call is over, but your microphone could not be switched back: route helper crashed' })
               assert.strictEqual(keptLease?.previousInput, "Room Mic")
               assert.strictEqual(restored.leaseReleased, true)
               assert.strictEqual(tapFailCommands.at(-1), "/opt/bluebox/bin/bluebox-audio-route Room Mic Room Speakers")

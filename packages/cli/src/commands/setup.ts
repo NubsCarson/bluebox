@@ -180,7 +180,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
         readyEngines.length > 0
           ? `Loaded and answering: ${readyEngines.join(", ")}.`
           : venvReady
-            ? 'Installed, but no engine is running. Start it with "bluebox serve --spawn-voice".'
+            ? 'Installed, but no engine is running. Start it with "pnpm bluebox serve --spawn-voice".'
             : "Run packages/voice/native/setup-voice-env.sh to install local voice models.",
     },
     {
@@ -235,7 +235,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       status: modelRunning ? "ready" : "optional",
       detail: modelRunning
         ? `${brain.selected.label} (${brain.selected.model}) answers. An agent waiting in call_relay_poll goes first.`
-        : "No language model is running. Start one (bluebox brain start, Ollama, LM Studio), or let an agent wait in call_relay_poll.",
+        : "No language model is running. Start one (pnpm bluebox brain start, Ollama, LM Studio), or let an agent wait in call_relay_poll.",
     },
   ];
 
