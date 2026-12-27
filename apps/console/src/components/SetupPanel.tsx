@@ -1,5 +1,6 @@
 import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { withTimeout } from "../timeout.ts";
 
 type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
 
@@ -81,13 +82,6 @@ function extractSetupError(payload: unknown, fallback: string): string {
   return fallback;
 }
 
-function withTimeout(controller: AbortController, timeoutMs: number): AbortSignal {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-  }
-  return controller.signal;
-}
-
 const setupListeners = new Set<() => void>();
 let setupState: SetupStoreState = INITIAL_SETUP_STATE;
 let setupSeq = 0;
@@ -121,7 +115,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
   try {
     const res = await fetch("/api/console/setup", {
       headers: { accept: "application/json" },
-      signal: withTimeout(controller, SETUP_TIMEOUT_MS),
+      signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
     });
     if (seq !== setupSeq) return null;
     const payload = (await res.json().catch(() => null)) as unknown;
@@ -337,7 +331,7 @@ export function SetupPanel() {
         method: "POST",
         headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
         body: JSON.stringify({ pane }),
-        signal: withTimeout(controller, SETUP_TIMEOUT_MS),
+        signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
       });
       const payload = (await res.json().catch(() => null)) as unknown;
       if (!res.ok) {

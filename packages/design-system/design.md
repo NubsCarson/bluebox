@@ -8,7 +8,7 @@ Original 1984 Apple Macintosh System 1–6 clarity meets Steve Wozniak's 1971 Bl
 - **Meaning.** `primary` is crisp 1-bit ink (`foreground` on `background`, `background` on `primary`). `info` carries Wozniak's 1971 Blue Box royal cobalt; `destructive` (vermilion), `ok` (instrument green), and `warn` (amber phosphor) indicate states, never decoration.
 - **Shape.** Crisp `radius` (`0.25rem`); three hard offset Macintosh drop shadows.
 - **Motion.** `fast` for tactile key/button press, `base` for state transitions, `slow` for window/dialog transitions.
-- **Dark.** Token values define both Classic 1984 Light and CRT Inverse Dark (`.dark` / `prefers-color-scheme: dark`, previewed in `@repo/ui` Storybook), while `apps/console` currently pins Classic 1984 Light (`class="light"` and `<meta name="color-scheme" content="light">`) to pair cleanly with `@sakun/system.css`.
+- **Dark.** Token values define both Classic 1984 Light and CRT Inverse Dark (`.dark` / `prefers-color-scheme: dark`, previewed in `@repo/ui` Storybook), and `apps/console` follows what the visitor's computer is set to. `apps/console/src/main.css` gives `@sakun/system.css`, which only knows black on white, the token colors.
 
 Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal color. Where a literal color is unavoidable, explain why on the line above:
 `// eslint-disable-next-line design-system/no-literal-colors -- <reason>`.
