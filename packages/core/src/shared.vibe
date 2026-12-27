@@ -488,7 +488,44 @@ export function containsSecretText(input: string): boolean {
 }
 
 export function toErrorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause)
+  if (typeof cause !== "object" || cause === null) {
+    return String(cause)
+  }
+  const fields = cause as Readonly<Record<string, unknown>>
+  if (fields._tag === "UnknownError" && fields.cause !== undefined) {
+    return toErrorMessage(fields.cause)
+  }
+  for (const text of [fields.message, fields.reason, fields.detail]) {
+    if (typeof text === "string" && text.trim() !== "") {
+      return text
+    }
+  }
+  if (fields.cause !== undefined) {
+    return toErrorMessage(fields.cause)
+  }
+  const name = fields._tag ?? fields.name
+  const facts = Object.entries(fields).filter(
+    ([key, value]) => key !== "_tag" && key !== "name" && ["string", "number", "boolean"].includes(typeof value),
+  )
+  return [
+    typeof name === "string" ? name : String(cause),
+    ...facts.map(([key, value]) => `${key}=${String(value)}`),
+  ].join(" ")
+}
+
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"])
+const PROXY_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "cf-connecting-ip"]
+
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+export function isLocalRequest(headers: Readonly<Record<string, unknown>>): boolean {
+  return isLoopbackUrl(`http://${String(headers.host)}`) && PROXY_HEADERS.every((name) => headers[name] === undefined)
 }
 
 export function safeJsonStringify(value: unknown, space?: number): string {

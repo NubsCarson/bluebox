@@ -16,6 +16,8 @@ export {
   base64UrlEncode,
   containsSecretText,
   formatPhoneDisplay,
+  isLocalRequest,
+  isLoopbackUrl,
   normalizePhoneNumber,
   safeJsonStringify,
   scrubSecrets,

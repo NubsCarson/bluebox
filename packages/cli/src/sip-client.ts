@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import dns from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
-import { DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
+import { DEFAULT_VOICE_ID, normalizePhoneNumber, toErrorMessage } from "@bluebox/core";
 import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
@@ -742,7 +742,7 @@ function attachSipRtpPipeline(params: {
         params.resolveDone();
       }
     } catch (error: unknown) {
-      params.log(`[bluebox] SIP utterance error: ${error instanceof Error ? error.message : String(error)}`);
+      params.log(`[bluebox] SIP utterance error: ${toErrorMessage(error)}`);
     } finally {
       busy = false;
     }

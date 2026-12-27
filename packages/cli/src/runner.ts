@@ -122,34 +122,6 @@ function extractFlags<F extends FlagSpecs>(
   return parsed as FlagValues<F>;
 }
 
-function formatCaughtError(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.message.trim().length > 0) {
-      return error.message;
-    }
-    const tagged = error as Error & { readonly _tag?: unknown; readonly detail?: unknown; readonly cause?: unknown };
-    const tag = typeof tagged._tag === "string" && tagged._tag.length > 0 ? tagged._tag : error.name;
-    if (typeof tagged.detail === "string" && tagged.detail.trim().length > 0) {
-      return `${tag}: ${tagged.detail}`;
-    }
-    if (tagged.cause instanceof Error && tagged.cause.message.trim().length > 0) {
-      return `${tag}: ${tagged.cause.message}`;
-    }
-    return tag || "Unknown error";
-  }
-  if (typeof error === "object" && error !== null) {
-    const obj = error as { readonly _tag?: unknown; readonly message?: unknown; readonly detail?: unknown };
-    if (typeof obj.message === "string" && obj.message.trim().length > 0) {
-      return obj.message;
-    }
-    if (typeof obj.detail === "string" && obj.detail.trim().length > 0) {
-      const tag = typeof obj._tag === "string" ? `${obj._tag}: ` : "";
-      return `${tag}${obj.detail}`;
-    }
-  }
-  return String(error);
-}
-
 export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
   spec: CommandSpec<F>,
 ): RegisteredCommand {
@@ -165,18 +137,15 @@ export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
     ...(spec.usage !== undefined ? { usage: spec.usage } : {}),
     flags,
     execute: async (argv, ctx) => {
-      let parsed: ReturnType<typeof parseArgs>;
+      let exitCode = 2;
       try {
-        parsed = parseArgs({
+        const parsed = parseArgs({
           args: [...argv],
           options: parseConfig,
           allowPositionals: true,
           strict: true,
         });
-      } catch (error: unknown) {
-        return { ok: false, message: formatCaughtError(error), exitCode: 2 };
-      }
-      try {
+        exitCode = 1;
         return await spec.run(
           {
             flags: extractFlags(flags, parsed.values),
@@ -185,7 +154,8 @@ export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
           ctx,
         );
       } catch (error: unknown) {
-        return { ok: false, message: formatCaughtError(error), exitCode: 1 };
+        const { toErrorMessage } = await import("@bluebox/core");
+        return { ok: false, message: toErrorMessage(error), exitCode };
       }
     },
   };

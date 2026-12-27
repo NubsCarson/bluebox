@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CARTESIA_API_KEY_SECRET_ID, base64UrlEncode, sha256Bytes } from "@bluebox/core";
-import { makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
+import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
 import { createChatRelayHub } from "@bluebox/phone";
 import { createVoiceHttpHandler } from "@bluebox/voice";
 import { Effect } from "effect";
@@ -831,5 +831,46 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
 
     const badLimitText = await invokeCli(["contacts", "search", "Samira", "--limit", "abc", "--json"], mockCommands);
     expect(badLimitText.code).toBe(2);
+  });
+});
+
+async function withTmpDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-"));
+  try {
+    return await run(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('results say what really happened (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  test('a refused dial, a voice worker that is off and a failed MCP tool all give their reason (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await withTmpDir(async (dir) => {
+      await invokeCli(["call", "prepare", "--to", "+14155550101", "--id", "refused-1", "--data-dir", dir]);
+      const dial = await invokeCli(["call", "dial", "refused-1", "--data-dir", dir]);
+      expect(dial).toMatchObject({ code: 1, stderr: "error: LocalSafe safety posture prohibits live outbound dialing\n" });
+
+      const speak = await invokeCli(["voice", "speak", "hi", "--voice-port", "9", "--data-dir", dir]);
+      expect(speak.code).toBe(1);
+      expect(speak.stderr).toContain("ECONNREFUSED 127.0.0.1:9");
+
+      await withBlueboxStore(dir, async (store) => {
+        const layer = makeBlueboxRuntimeMcpLayer({
+          store,
+          voiceClient: createCliVoiceClient({ dataDir: dir, voicePort: 9 }),
+          relayHub: await Effect.runPromise(createChatRelayHub()),
+        });
+        const heard = await Effect.runPromise(
+          Effect.provide(
+            executeMcpToolAsCallResult({ actorId: "agent", humanConfirmed: false }, "voice_transcribe", {
+              audioBase64: Buffer.from("RIFF").toString("base64"),
+            }),
+            layer,
+          ),
+        );
+        expect(heard.isError).toBe(true);
+        expect(JSON.stringify(heard.content)).toContain("Voice transcription failed: Transcription request failed: connect ECONNREFUSED");
+      });
+    });
   });
 });
