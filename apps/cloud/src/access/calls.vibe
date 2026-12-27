@@ -1,0 +1,42 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import type { Env } from "../env.vibe"
+import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
+import { Refused } from "../http.vibe"
+
+effect function closed(): never!Refused {
+  throw new Refused({ code: "NOT_OPEN" })
+}
+
+export const accessOpenCalls: OpenHandlers<
+  | "POST /api/cloud/codes"
+  | "POST /api/cloud/sessions"
+  | "POST /api/cloud/passkeys/challenge"
+  | "POST /api/cloud/passkeys/sign-in"
+> = {
+  "POST /api/cloud/codes": closed,
+  "POST /api/cloud/sessions": closed,
+  "POST /api/cloud/passkeys/challenge": closed,
+  "POST /api/cloud/passkeys/sign-in": closed,
+}
+
+export const accessPersonCalls: PersonHandlers<
+  | "GET /api/cloud/account"
+  | "DELETE /api/cloud/account"
+  | "DELETE /api/cloud/sessions"
+  | "POST /api/cloud/passkeys"
+  | "DELETE /api/cloud/passkeys/:id"
+  | "POST /api/cloud/projects"
+  | "POST /api/cloud/projects/:id/keys"
+  | "DELETE /api/cloud/keys/:id"
+> = {
+  "GET /api/cloud/account": closed,
+  "DELETE /api/cloud/account": closed,
+  "DELETE /api/cloud/sessions": closed,
+  "POST /api/cloud/passkeys": closed,
+  "DELETE /api/cloud/passkeys/:id": closed,
+  "POST /api/cloud/projects": closed,
+  "POST /api/cloud/projects/:id/keys": closed,
+  "DELETE /api/cloud/keys/:id": closed,
+}
+
+export effect function tidyAccess(_env: Env, _now: number): void!! {}

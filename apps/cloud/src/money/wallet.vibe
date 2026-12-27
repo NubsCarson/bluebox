@@ -1,0 +1,240 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
+import type { D1Database } from "@cloudflare/workers-types"
+import { Plans, type RefusalCode, type WalletLineKind } from "@bluebox/core"
+import {
+  dayTotalOn,
+  enabled,
+  initial,
+  jobsAtOnce,
+  left,
+  parseState,
+  shareReturned,
+  step,
+  type Event,
+  type Wallet,
+} from "../../gen/cloud__money.ts"
+import { Refused } from "../http.vibe"
+
+export interface Job {
+  readonly accountId: string
+  readonly projectId: string
+  readonly service: "Speaking" | "Listening"
+  readonly meter: Plans.Meter
+  readonly mostUnits: number
+}
+
+export interface Held extends Job {
+  readonly holdId: number
+  readonly amount: number
+  readonly day: number
+}
+
+export interface PaymentFacts {
+  readonly id: string
+  readonly item: Plans.Item
+  readonly charged: number
+  readonly returned: number
+  readonly disputed: boolean
+  readonly readAt: number
+}
+
+interface Line {
+  readonly kind: WalletLineKind
+  readonly amount: number
+  readonly day: number
+  readonly holdId?: number
+  readonly unspent?: number
+  readonly service?: Job["service"]
+  readonly meter?: Plans.Meter
+  readonly units?: number
+  readonly projectId?: string
+  readonly paymentId?: string
+}
+
+const TRIES_WHEN_TWO_WRITE_AT_ONCE = 8
+const DAY_SECONDS = 86_400
+
+export function dayOf(now: number): number {
+  return Math.floor(now / DAY_SECONDS)
+}
+
+effect function load(db: D1Database, accountId: string): { readonly wallet: Wallet; readonly seq: number }!! {
+  const row = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT state, seq FROM wallets WHERE account_id = ?")
+        .bind(accountId)
+        .first<{ readonly state: string; readonly seq: number }>(),
+    ),
+  )
+  if (row === null) {
+    return { wallet: initial, seq: 0 }
+  }
+  const wallet = parseState(try orDie(Effect.try(() => JSON.parse(row.state) as unknown)))
+  if (wallet === undefined) {
+    return try Effect.die(new Error(`The wallet of ${accountId} breaks a money rule`))
+  }
+  return { wallet, seq: row.seq }
+}
+
+export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
+  return (try load(db, accountId)).wallet
+}
+
+const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT"]
+
+function whyRefused(detail: string): RefusalCode | "again" | undefined {
+  if (detail.includes("UNIQUE constraint failed: wallet_lines")) {
+    return "again"
+  }
+  return DESK_REFUSALS.find((code) => detail.includes(`desk:${code}`))
+}
+
+export effect function changeWallet(
+  db: D1Database,
+  accountId: string,
+  now: number,
+  decide: (wallet: Wallet) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
+): { readonly before: Wallet; readonly after: Wallet }!Refused {
+  for (let attempt = 0; attempt < TRIES_WHEN_TWO_WRITE_AT_ONCE; attempt += 1) {
+    const { wallet, seq } = try load(db, accountId)
+    const { event, otherwise, line } = decide(wallet)
+    if (!enabled(wallet, event)) {
+      throw new Refused({ code: otherwise })
+    }
+    const after = step(wallet, event)
+    const entry = line(after)
+    const outcome =
+      (tryPromise(() =>
+        db.batch([
+          db
+            .prepare(
+              `INSERT INTO wallet_lines
+                 (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(
+              accountId,
+              seq + 1,
+              entry.kind,
+              now,
+              entry.day,
+              entry.amount,
+              entry.holdId ?? null,
+              entry.unspent ?? 0,
+              entry.service ?? null,
+              entry.meter ?? null,
+              entry.units ?? 0,
+              entry.projectId ?? null,
+              entry.paymentId ?? null,
+            ),
+          db
+            .prepare(
+              `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
+               ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
+            )
+            .bind(accountId, JSON.stringify(after), seq + 1),
+        ]),
+      ) |> Effect.as(%, "saved" as const)) catch effect (failure) => {
+        const why = whyRefused(String(failure.cause))
+        if (why === undefined) {
+          return try Effect.die(failure)
+        }
+        if (why === "again") {
+          return "again" as const
+        }
+        throw new Refused({ code: why })
+      }
+    if (outcome === "saved") {
+      return { before: wallet, after }
+    }
+  }
+  throw new Refused({ code: "BUSY" })
+}
+
+function whyNoJob(wallet: Wallet, amount: number): RefusalCode {
+  if (wallet.stopped) return "STOPPED"
+  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) return "FROZEN"
+  if (wallet.holds.length >= jobsAtOnce) return "BUSY"
+  if (amount <= 0) return "BAD_REQUEST"
+  if (amount > left(wallet)) return "NO_MONEY"
+  return "DAY_LIMIT"
+}
+
+export effect function hold(db: D1Database, job: Job, now: number): Held!Refused {
+  const amount = Plans.chargeMicros(job.meter, job.mostUnits)
+  const day = dayOf(now)
+  const { before } = try changeWallet(db, job.accountId, now, (wallet) => ({
+    event: { type: "hold", amount, day },
+    otherwise: whyNoJob(wallet, amount),
+    line: () => ({
+      kind: "hold",
+      amount,
+      day,
+      holdId: wallet.nextHold,
+      service: job.service,
+      meter: job.meter,
+      units: job.mostUnits,
+      projectId: job.projectId,
+    }),
+  }))
+  return { ...job, holdId: before.nextHold, amount, day }
+}
+
+export effect function finish(db: D1Database, held: Held, units: number, now: number): void!Refused {
+  const charge = Plans.chargeMicros(held.meter, units)
+  try changeWallet(db, held.accountId, now, () => ({
+    event: { type: "finish", holdId: held.holdId, charge },
+    otherwise: "BAD_REQUEST",
+    line: () => ({
+      kind: "finish",
+      amount: charge,
+      day: held.day,
+      holdId: held.holdId,
+      unspent: held.amount - charge,
+      service: held.service,
+      meter: held.meter,
+      units,
+      projectId: held.projectId,
+    }),
+  }))
+}
+
+export effect function release(
+  db: D1Database,
+  held: Pick<Held, "accountId" | "holdId" | "amount" | "day">,
+  now: number,
+): void!Refused {
+  try changeWallet(db, held.accountId, now, () => ({
+    event: { type: "release", holdId: held.holdId },
+    otherwise: "BAD_REQUEST",
+    line: () => ({ kind: "release", amount: 0, day: held.day, holdId: held.holdId, unspent: held.amount }),
+  }))
+}
+
+export effect function recordPayment(
+  db: D1Database,
+  accountId: string,
+  facts: PaymentFacts,
+  now: number,
+): void!Refused {
+  const credit = Plans.creditMicros(facts.item)
+  const day = dayOf(now)
+  try changeWallet(db, accountId, now, (wallet) => ({
+    event: {
+      type: "recordPayment",
+      id: facts.id,
+      credit,
+      refunded: shareReturned(credit, facts.charged, facts.returned),
+      disputed: facts.disputed,
+      asOf: facts.readAt,
+      day,
+    },
+    otherwise: "BAD_REQUEST",
+    line: (next) => ({ kind: "payment", amount: left(next) - left(wallet), day, paymentId: facts.id }),
+  }))
+}
+
+export function usedOn(wallet: Wallet, now: number): number {
+  return dayTotalOn(wallet, dayOf(now))
+}

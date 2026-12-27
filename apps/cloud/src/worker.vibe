@@ -1,0 +1,18 @@
+// spec/cloud/desk.md, "Story: Stop everything with one switch"
+import type { ExecutionContext } from "@cloudflare/workers-types"
+import { tidyAccess } from "./access/calls.vibe"
+import type { Env } from "./env.vibe"
+import { tidyMoney } from "./money/calls.vibe"
+import { answer } from "./router.vibe"
+
+export { Box } from "./links/box.vibe"
+
+export default {
+  fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
+    return runPromise(answer(request, env, (work) => context.waitUntil(work)))
+  },
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    const now = Math.floor(Date.now() / 1000)
+    await runPromise(all([tidyMoney(env, now), tidyAccess(env, now)]))
+  },
+}

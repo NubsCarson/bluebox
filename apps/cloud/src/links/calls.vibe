@@ -1,0 +1,38 @@
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
+import { Refused, type PlainRoute } from "../http.vibe"
+
+effect function closed(): never!Refused {
+  throw new Refused({ code: "NOT_OPEN" })
+}
+
+export const linkOpenCalls: OpenHandlers<"POST /api/cloud/links/claim"> = {
+  "POST /api/cloud/links/claim": closed,
+}
+
+export const linkPersonCalls: PersonHandlers<
+  | "POST /api/cloud/projects/:id/links"
+  | "POST /api/cloud/links/:id/code"
+  | "DELETE /api/cloud/links/:id"
+  | "DELETE /api/cloud/links/:id/agents/:agent"
+  | "GET /api/cloud/asks/:id"
+  | "POST /api/cloud/asks/:id"
+> = {
+  "POST /api/cloud/projects/:id/links": closed,
+  "POST /api/cloud/links/:id/code": closed,
+  "DELETE /api/cloud/links/:id": closed,
+  "DELETE /api/cloud/links/:id/agents/:agent": closed,
+  "GET /api/cloud/asks/:id": closed,
+  "POST /api/cloud/asks/:id": closed,
+}
+
+export const linkRoutes: readonly PlainRoute[] = [
+  { method: "GET", path: "/link/:link", run: closed },
+  { method: "POST", path: "/mcp/:link", run: closed },
+  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp/:link", run: closed },
+  { method: "GET", path: "/.well-known/oauth-authorization-server/oauth/:link", run: closed },
+  { method: "POST", path: "/oauth/:link/register", run: closed },
+  { method: "GET", path: "/oauth/:link/authorize", run: closed },
+  { method: "POST", path: "/oauth/:link/token", run: closed },
+  { method: "POST", path: "/oauth/:link/revoke", run: closed },
+]

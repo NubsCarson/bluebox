@@ -1,0 +1,14 @@
+import type { OpenCalls, OwnerCalls, PersonCalls } from "@bluebox/core"
+import type { Asked, Person, Refused, Reply } from "./http.vibe"
+
+export type OpenHandlers<K extends keyof OpenCalls> = {
+  readonly [P in K]: (asked: Asked) => Reply<OpenCalls[P]["gives"]>!Refused
+}
+
+export type PersonHandlers<K extends keyof PersonCalls> = {
+  readonly [P in K]: (asked: Asked, person: Person) => Reply<PersonCalls[P]["gives"]>!Refused
+}
+
+export type OwnerHandlers = {
+  readonly [P in keyof OwnerCalls]: (asked: Asked, person: Person) => Reply<OwnerCalls[P]["gives"]>!Refused
+}

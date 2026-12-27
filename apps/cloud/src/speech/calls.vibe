@@ -1,0 +1,12 @@
+// spec/core/plans.md, "Story: See what hosting costs"
+import { Refused, type PlainRoute } from "../http.vibe"
+
+effect function closed(): never!Refused {
+  throw new Refused({ code: "NOT_OPEN" })
+}
+
+export const speechRoutes: readonly PlainRoute[] = [
+  { method: "GET", path: "/v1/voices", run: closed },
+  { method: "POST", path: "/v1/audio/speech", run: closed },
+  { method: "POST", path: "/v1/audio/transcriptions", run: closed },
+]

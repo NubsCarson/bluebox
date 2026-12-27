@@ -1,0 +1,10 @@
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import { DurableObject } from "cloudflare:workers"
+import type { Env } from "../env.vibe"
+import { refusal } from "../http.vibe"
+
+export class Box extends DurableObject<Env> {
+  async fetch(_request: Request): Promise<Response> {
+    return refusal("NOT_OPEN")
+  }
+}

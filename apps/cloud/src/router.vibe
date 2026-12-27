@@ -1,0 +1,93 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import type { OpenCalls, PersonCalls } from "@bluebox/core"
+import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
+import type { Env } from "./env.vibe"
+import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
+import { json, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
+import { linkOpenCalls, linkPersonCalls, linkRoutes } from "./links/calls.vibe"
+import { moneyOpenCalls, moneyOwnerCalls, moneyPersonCalls, moneyRoutes } from "./money/calls.vibe"
+import { cameFromOurPages, readPerson } from "./session.vibe"
+import { speechRoutes } from "./speech/calls.vibe"
+
+const openCalls: OpenHandlers<keyof OpenCalls> = { ...moneyOpenCalls, ...accessOpenCalls, ...linkOpenCalls }
+
+const personCalls: PersonHandlers<keyof PersonCalls> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls }
+
+function answerWith(reply: Reply<unknown>): Response {
+  return json(200, reply.gives, reply.cookie === undefined ? {} : { "set-cookie": reply.cookie })
+}
+
+function split(name: string): { readonly method: string; readonly path: string } {
+  const [method = "", path = ""] = name.split(" ")
+  return { method, path }
+}
+
+effect function asAnyone(asked: Asked, run: (asked: Asked) => Reply<unknown>!Refused): Response!Refused {
+  return answerWith(try run(asked))
+}
+
+effect function asPerson(
+  asked: Asked,
+  run: (asked: Asked, person: Person) => Reply<unknown>!Refused,
+  ownerOnly: boolean,
+): Response!Refused {
+  const person = try readPerson(asked)
+  if (asked.request.method !== "GET" && !cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  if (ownerOnly && !person.owner) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return answerWith(try run(asked, person))
+}
+
+const routes: readonly PlainRoute[] = [
+  ...moneyRoutes,
+  ...linkRoutes,
+  ...speechRoutes,
+  ...Object.entries(openCalls).map(([name, run]): PlainRoute => ({
+    ...split(name),
+    run: (asked) => asAnyone(asked, run),
+  })),
+  ...Object.entries(personCalls).map(([name, run]): PlainRoute => ({
+    ...split(name),
+    run: (asked) => asPerson(asked, run, false),
+  })),
+  ...Object.entries(moneyOwnerCalls).map(([name, run]): PlainRoute => ({
+    ...split(name),
+    run: (asked) => asPerson(asked, run, true),
+  })),
+]
+
+function matchPath(pattern: string, pathname: string): Readonly<Record<string, string>> | undefined {
+  const wanted = pattern.split("/")
+  const given = pathname.split("/")
+  if (wanted.length !== given.length) {
+    return undefined
+  }
+  const params: Record<string, string> = {}
+  for (const [index, part] of wanted.entries()) {
+    const value = given[index] ?? ""
+    if (part.startsWith(":")) {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
+        return undefined
+      }
+      params[part.slice(1)] = value
+    } else if (part !== value) {
+      return undefined
+    }
+  }
+  return params
+}
+
+export effect function answer(request: Request, env: Env, later: Asked["later"]): Response!! {
+  const url = new URL(request.url)
+  const now = Math.floor(Date.now() / 1000)
+  for (const route of routes) {
+    const params = route.method === request.method ? matchPath(route.path, url.pathname) : undefined
+    if (params !== undefined) {
+      return route.run({ request, url, env, params, now, later }) catch (refused) => refusal(refused.code)
+    }
+  }
+  return refusal("NOT_FOUND")
+}

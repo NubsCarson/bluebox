@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bluebox-cloud",
+  "main": "dist/src/worker.js",
+  "send_metrics": false,
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../console/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/mcp/*",
+      "/link/*",
+      "/oauth/*",
+      "/v1/*",
+      "/stripe/*",
+      "/.well-known/oauth-protected-resource/*",
+      "/.well-known/oauth-authorization-server/*"
+    ]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "bluebox-cloud", "database_id": "local", "migrations_dir": "migrations" }
+  ],
+  "durable_objects": { "bindings": [{ "name": "BOX", "class_name": "Box" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "send_email": [{ "name": "MAIL" }],
+  "vars": {
+    "CLOUD_PUBLIC_URL": "http://localhost:8787",
+    "CLOUD_OWNER_EMAIL": "",
+    "CLOUD_MAIL_FROM": "",
+    "CLOUD_MAIL_API": "",
+    "CLOUD_SPEECH_API": "",
+    "CLOUD_STRIPE_API": "",
+    "STRIPE_MANAGED_PAYMENTS": "",
+    "STRIPE_PRICE_LINK_MONTHLY": "",
+    "STRIPE_PRICE_PRO_MONTHLY": "",
+    "STRIPE_PRICE_SCALE_MONTHLY": "",
+    "STRIPE_PRICE_TOPUP_10": "",
+    "STRIPE_PRICE_TOPUP_25": "",
+    "STRIPE_PRICE_TOPUP_100": ""
+  }
+}

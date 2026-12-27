@@ -1,0 +1,59 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
+import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import type { Env } from "../env.vibe"
+import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
+import { Refused, type PlainRoute } from "../http.vibe"
+
+effect function closed(): never!Refused {
+  throw new Refused({ code: "NOT_OPEN" })
+}
+
+function offer(): OfferView {
+  return {
+    signupsOpen: false,
+    items: CLOUD_ITEMS.map((item) => ({
+      item,
+      priceCents: Plans.priceCents(item),
+      creditMicros: Plans.creditMicros(item),
+      links: Plans.linksIncluded(item),
+      monthly: Plans.isMonthly(item),
+      offered: Plans.isOffered(item, false, false, false),
+    })),
+    prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter), open: false })),
+  }
+}
+
+export const moneyOpenCalls: OpenHandlers<"GET /api/cloud/offer"> = {
+  "GET /api/cloud/offer": () => succeed({ gives: offer() }),
+}
+
+export const moneyPersonCalls: PersonHandlers<
+  | "GET /api/cloud/wallet"
+  | "POST /api/cloud/wallet/stopped"
+  | "POST /api/cloud/wallet/day-limit"
+  | "POST /api/cloud/checkout"
+  | "POST /api/cloud/checkout/arrived"
+  | "POST /api/cloud/portal"
+> = {
+  "GET /api/cloud/wallet": closed,
+  "POST /api/cloud/wallet/stopped": closed,
+  "POST /api/cloud/wallet/day-limit": closed,
+  "POST /api/cloud/checkout": closed,
+  "POST /api/cloud/checkout/arrived": closed,
+  "POST /api/cloud/portal": closed,
+}
+
+export const moneyOwnerCalls: OwnerHandlers = {
+  "GET /api/cloud/desk": closed,
+  "POST /api/cloud/desk/switch": closed,
+  "POST /api/cloud/desk/day-limit": closed,
+  "POST /api/cloud/desk/freeze": closed,
+}
+
+export const moneyRoutes: readonly PlainRoute[] = [{ method: "POST", path: "/stripe/webhook", run: closed }]
+
+export effect function closeMoney(_env: Env, _accountId: string, _now: number): void!Refused {
+  throw new Refused({ code: "NOT_OPEN" })
+}
+
+export effect function tidyMoney(_env: Env, _now: number): void!! {}

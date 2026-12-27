@@ -1,0 +1,45 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { sha256Hex } from "@bluebox/core"
+import { Refused, type Asked, type Person } from "./http.vibe"
+
+export const SESSION_COOKIE = "__Host-bluebox"
+
+function readCookie(header: string | null): string | undefined {
+  const start = `${SESSION_COOKIE}=`
+  return header
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(start))
+    ?.slice(start.length)
+}
+
+export effect function readPerson(asked: Asked): Person!Refused {
+  const token = readCookie(asked.request.headers.get("cookie"))
+  if (token === undefined || token === "") {
+    throw new Refused({ code: "SIGN_IN" })
+  }
+  const sessionHash = sha256Hex(token)
+  const row = try orDie(
+    tryPromise(() =>
+      asked.env.DB.prepare(
+        `SELECT accounts.id AS accountId, accounts.email AS email
+         FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+         WHERE sessions.hash = ? AND sessions.expires_at > ? AND accounts.closed_at IS NULL`,
+      )
+        .bind(sessionHash, asked.now)
+        .first<{ readonly accountId: string; readonly email: string }>(),
+    ),
+  )
+  if (row === null) {
+    throw new Refused({ code: "SIGN_IN" })
+  }
+  const owner = asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
+  return { accountId: row.accountId, email: row.email, owner: owner !== "" && row.email === owner, sessionHash }
+}
+
+export function cameFromOurPages(asked: Asked): boolean {
+  return (
+    asked.request.headers.get("x-bluebox") === "1" &&
+    asked.request.headers.get("origin") === new URL(asked.env.CLOUD_PUBLIC_URL).origin
+  )
+}

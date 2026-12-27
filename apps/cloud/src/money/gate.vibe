@@ -1,0 +1,78 @@
+// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/desk.md, "Story: Stop everything with one switch"
+import type { D1Database } from "@cloudflare/workers-types"
+import { Plans, type WalletView } from "@bluebox/core"
+import { Refused } from "../http.vibe"
+import { readWallet } from "./wallet.vibe"
+
+export interface DeskRow {
+  readonly stopped: boolean
+  readonly signupsOpen: boolean
+  readonly linksOpen: boolean
+  readonly speakingOpen: boolean
+  readonly listeningOpen: boolean
+  readonly day: number
+  readonly dayTotal: number
+  readonly dayLimit: number
+}
+
+export type PlanRow = WalletView["plan"] & { readonly links: number }
+
+export effect function readDesk(db: D1Database): DeskRow!! {
+  const row = try orDie(
+    tryPromise(() => db.prepare("SELECT * FROM desk WHERE id = 1").first<Readonly<Record<string, number>>>()),
+  )
+  return {
+    stopped: row?.stopped !== 0,
+    signupsOpen: row?.signups_open === 1,
+    linksOpen: row?.links_open === 1,
+    speakingOpen: row?.speaking_open === 1,
+    listeningOpen: row?.listening_open === 1,
+    day: row?.day ?? 0,
+    dayTotal: row?.day_total ?? 0,
+    dayLimit: row?.day_limit ?? 0,
+  }
+}
+
+export effect function readPlan(db: D1Database, accountId: string, now: number): PlanRow!! {
+  const row = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT item, paid_until AS paidUntil, ending FROM plans WHERE account_id = ?")
+        .bind(accountId)
+        .first<{ readonly item: Plans.Item; readonly paidUntil: number; readonly ending: number }>(),
+    ),
+  )
+  if (row === null) {
+    return { item: null, paidUntil: 0, ending: false, open: false, links: 0 }
+  }
+  const open = Plans.planOpen(row.paidUntil, now)
+  return {
+    item: row.item,
+    paidUntil: row.paidUntil,
+    ending: row.ending === 1,
+    open,
+    links: open ? Plans.linksIncluded(row.item) : 0,
+  }
+}
+
+export effect function mayUseLinks(db: D1Database, accountId: string, now: number): PlanRow!Refused {
+  const desk = try readDesk(db)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!desk.linksOpen) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const wallet = try readWallet(db, accountId)
+  if (wallet.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+    throw new Refused({ code: "FROZEN" })
+  }
+  const plan = try readPlan(db, accountId, now)
+  if (!plan.open) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
+  return plan
+}

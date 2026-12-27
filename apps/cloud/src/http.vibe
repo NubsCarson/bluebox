@@ -1,0 +1,84 @@
+import { CLOUD_REFUSALS, type RefusalBody, type RefusalCode } from "@bluebox/core"
+import type { Env } from "./env.vibe"
+import { jsonResponse } from "./platform.ts"
+
+export error Refused {
+  code: RefusalCode
+}
+
+export interface Asked {
+  readonly request: Request
+  readonly url: URL
+  readonly env: Env
+  readonly params: Readonly<Record<string, string>>
+  readonly now: number
+  readonly later: (work: Promise<unknown>) => void
+}
+
+export interface Person {
+  readonly accountId: string
+  readonly email: string
+  readonly owner: boolean
+  readonly sessionHash: string
+}
+
+export interface Reply<A> {
+  readonly gives: A
+  readonly cookie?: string
+}
+
+export interface PlainRoute {
+  readonly method: string
+  readonly path: string
+  readonly run: (asked: Asked) => Response!Refused
+}
+
+const SAFE_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=utf-8",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+}
+
+const MAX_JSON_BYTES = 64_000
+
+export function json(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {
+  return jsonResponse(status, body, { ...SAFE_HEADERS, ...headers })
+}
+
+export function refusal(code: RefusalCode, headers: Readonly<Record<string, string>> = {}): Response {
+  const known = CLOUD_REFUSALS[code]
+  const body: RefusalBody = { error: code, message: known.message }
+  return json(known.status, body, headers)
+}
+
+export effect function readFields(request: Request): Readonly<Record<string, unknown>>!Refused {
+  const raw =
+    tryPromise(() => request.text()) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+  if (raw.length > MAX_JSON_BYTES) {
+    throw new Refused({ code: "TOO_LARGE" })
+  }
+  const value =
+    Effect.try(() => JSON.parse(raw === "" ? "{}" : raw) as unknown) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  return value as Readonly<Record<string, unknown>>
+}
+
+export effect function textField(
+  fields: Readonly<Record<string, unknown>>,
+  name: string,
+  longest: number,
+): string!Refused {
+  const value = fields[name]
+  if (typeof value !== "string" || value.trim() === "" || value.length > longest) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  return value.trim()
+}
