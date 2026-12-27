@@ -364,7 +364,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.strictEqual(authGet.status, 200))
           try Effect.try(() => assert.strictEqual(authGet.headers["x-content-type-options"], "nosniff"))
           try Effect.try(() => assert.strictEqual(authGet.headers["x-frame-options"], "DENY"))
-          try Effect.try(() => assert.strictEqual(authGet.headers["referrer-policy"], "no-referrer"))
+          try Effect.try(() => assert.strictEqual(authGet.headers["referrer-policy"], "same-origin"))
           try Effect.try(() => assert.ok((authGet.headers["content-security-policy"] ?? "").includes("default-src 'none'")))
           const csrfToken = extractConsentCsrfToken(authGet.text)
           try Effect.try(() => assert.ok(csrfToken.length >= 20))
@@ -397,19 +397,34 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           const forgedPost = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/authorize`, {
               method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
+              headers: { "content-type": "application/x-www-form-urlencoded", origin: server.url },
               body: "csrf_token=forged-token&decision=approve",
             }),
           )
           try Effect.try(() => assert.strictEqual(forgedPost.status, 403))
 
-          const approvedPost = try tryPromise(() =>
+          const postConsent = (consentToken: string, headers: Readonly<Record<string, string>>) =>
             httpRequest(`${server.url}/oauth/authorize`, {
               method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: `csrf_token=${encodeURIComponent(csrfToken)}&decision=approve`,
-            }),
-          )
+              headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+              body: new URLSearchParams({ csrf_token: consentToken, decision: "approve" }).toString(),
+            })
+          const noOriginPost = try tryPromise(() => postConsent(csrfToken, {}))
+          try Effect.try(() => assert.strictEqual(noOriginPost.status, 403))
+          const selfApproved = try tryPromise(() => postConsent(csrfToken, { origin: server.url }))
+          try Effect.try(() => {
+            assert.strictEqual(selfApproved.status, 403)
+            assert.strictEqual(selfApproved.headers.location, undefined)
+            assert.ok(selfApproved.text.includes(`Nobody has approved ${pendingPairing.sessions[0]?.userCode ?? ""} yet.`))
+          })
+          const beforeApproval = try oauthStore.getState()
+          try Effect.try(() => assert.strictEqual(beforeApproval.authCodes.size, 0))
+
+          const humanApproves = effect (sessionId: string) => {
+            try pairing.send({ type: "approvePairing", sessionId, humanConfirmed: true })
+          }
+          try humanApproves(pendingPairing.sessions[0]?.sessionId ?? "")
+          const approvedPost = try tryPromise(() => postConsent(csrfToken, { origin: server.url }))
           try Effect.try(() => assert.strictEqual(approvedPost.status, 302))
           const location = approvedPost.headers.location ?? ""
           const redirectUrl = try Effect.try(() => new URL(location))
@@ -579,13 +594,9 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
             ),
           )
           const shortVerifierCsrf = extractConsentCsrfToken(shortVerifierAuthGet.text)
-          const shortVerifierApprove = try tryPromise(() =>
-            httpRequest(`${server.url}/oauth/authorize`, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: `csrf_token=${encodeURIComponent(shortVerifierCsrf)}&decision=approve`,
-            }),
-          )
+          const shortVerifierPairing = (try pairing.get()).sessions.find((s) => s.status === "PairPending")
+          try humanApproves(shortVerifierPairing?.sessionId ?? "")
+          const shortVerifierApprove = try tryPromise(() => postConsent(shortVerifierCsrf, { origin: server.url }))
           const shortVerifierCode = (try Effect.try(() => new URL(shortVerifierApprove.headers.location ?? ""))).searchParams.get("code") ?? ""
           const shortVerifierTokenRes = try tryPromise(() =>
             httpRequest(`${server.url}/oauth/token`, {
@@ -601,6 +612,31 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
             }),
           )
           try Effect.try(() => assert.strictEqual(shortVerifierTokenRes.status, 400))
+
+          const clients = (try oauthStore.getState()).clients
+          const stale = {
+            clientName: "never-paired",
+            redirectUris: ["http://127.0.0.1:9999/callback"],
+            scopes: ["voice:read"],
+          }
+          const nowSec = Math.floor(Date.now() / 1000)
+          clients.set("two-days-old", { ...stale, clientId: "two-days-old", createdAt: nowSec - 2 * 86400 })
+          for (let i = 0; i < 300; i += 1) {
+            clients.set(`flood-${i}`, { ...stale, clientId: `flood-${i}`, createdAt: nowSec })
+          }
+          const afterFlood = try tryPromise(() =>
+            httpRequest(`${server.url}/oauth/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ client_name: "real-agent", redirect_uris: ["http://127.0.0.1:9999/callback"] }),
+            }),
+          )
+          try Effect.try(() => {
+            assert.strictEqual(afterFlood.status, 201)
+            assert.strictEqual(clients.size, 256)
+            assert.strictEqual(clients.has("two-days-old"), false)
+            assert.strictEqual(clients.has(clientId), true)
+          })
 
           try tryPromise(() => server.close())
         }

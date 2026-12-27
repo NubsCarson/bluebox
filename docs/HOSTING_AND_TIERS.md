@@ -14,7 +14,7 @@ When `BLUEBOX_MODE` is unset or set to `local` (the default):
 - **Consent-Gated Agent Phone (`Rehearsal` · `Carrier` · `MacContinuity`):** Zero-dial rehearsals under `LocalSafe`, direct pure-Node RFC 3261 SIP/RTP + Twilio/Telnyx Media Streams under `Carrier`, and zero-fee iPhone Continuity under `MacContinuity` with an atomic `0o600` CoreAudio route lease.
 - **Formally Proved Human Airgap (`186 / 186` Dafny 4.11 obligations):** Posture dial (`LocalSafe` / `Supervised` / `LiveAutonomous`), E.164 allowlist, instant Kill Switch, explicit recording & cloning consent, SHA-256-only token storage, and zero secret declassification.
 - **Homou CRM & AutoGTM MCP Bridge:** Connects via local `stdio` MCP (`node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio`), OAuth 2.1 PKCE `S256` Streamable HTTP (`/mcp`), and the local Console API (`/api/console/*`) while keeping Bluebox as the single source of truth for policy and human confirmation.
-- **Static Web Console (`apps/console/dist/`):** Built as a self-contained static SPA with `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` emitted directly into `dist/`. Served automatically by `bluebox serve` on `http://127.0.0.1:4290/` and `/console`, and directly hostable on any static CDN.
+- **Static Web Console (`apps/console/dist/`):** Built as a self-contained static SPA with `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` emitted directly into `dist/`. Served automatically by `bluebox serve` on `http://127.0.0.1:4290/` and `/console` (opened with `bluebox console`), and directly hostable on any static CDN.
 
 ---
 
@@ -90,7 +90,7 @@ Verify that:
 
 ### Step 2: Cloudflare Workers Static Assets & Pages (Canonical `blueboxphone.com` · `$0` Staging `bluebox-voice.pages.dev`)
 
-Cloudflare Workers Static Assets and Cloudflare Pages both honor `apps/console/dist/_headers`, serve `index.html` for `/console` SPA routes (`not_found_handling = "single-page-application"` on Workers, or automatic when no `404.html` is present on Pages), and `apps/console/src/App.tsx` automatically detects `blueboxphone.com`, `*.blueboxphone.com`, `*.pages.dev`, `*.workers.dev`, and `*.github.io` via `isStaticPublicHost()` so static hosts skip probing `/api/console/snapshot`.
+Cloudflare Workers Static Assets and Cloudflare Pages both honor `apps/console/dist/_headers`, serve `index.html` for `/console` SPA routes (`not_found_handling = "single-page-application"` on Workers, or automatic when no `404.html` is present on Pages), and `apps/console/src/App.tsx` automatically detects `blueboxphone.com`, `*.blueboxphone.com`, `*.pages.dev`, `*.workers.dev`, and `*.github.io` via `isStaticPublicHost()` so static hosts skip probing `/health`.
 
 **Option A — Direct CLI deploy (run manually only when ready to publish):**
 

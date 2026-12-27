@@ -18,6 +18,7 @@ export {
   formatPhoneDisplay,
   isLocalRequest,
   isLoopbackUrl,
+  isSameOriginRequest,
   normalizePhoneNumber,
   safeJsonStringify,
   scrubSecrets,

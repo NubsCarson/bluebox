@@ -1,6 +1,15 @@
 import type * as http from "node:http"
-import type { Duplex } from "node:stream"
-import { base64Encode, safeJsonStringify, scrubSecrets, timingSafeEqualStrings, toErrorMessage, utf8Decode } from "@bluebox/core"
+import {
+  base64Encode,
+  isLocalRequest,
+  isLoopbackUrl,
+  isSameOriginRequest,
+  safeJsonStringify,
+  scrubSecrets,
+  timingSafeEqualStrings,
+  toErrorMessage,
+  utf8Decode,
+} from "@bluebox/core"
 import {
   type WebSocketSession,
   createWebSocketUpgradeHandler,
@@ -16,6 +25,7 @@ import {
   type AudioEncoding,
   CARTESIA_DEFAULT_VERSION,
   MAX_WS_STT_BUFFER_BYTES,
+  type PairedTokenCheck,
   type SampleRate,
   type VoiceClient,
   type VoiceClientFailure,
@@ -109,21 +119,36 @@ function extractVoiceId(raw: unknown): string | undefined {
   return undefined
 }
 
-function verifyRequestAuth(
-  expectedKey: string | undefined,
-  apiKeyHeader: string | undefined,
-  authHeader: string | undefined,
-  queryKey: string | undefined,
-): boolean {
-  if (expectedKey === undefined || expectedKey.length === 0) return true
-  let candidate = apiKeyHeader?.trim() || queryKey?.trim() || ""
-  if (!candidate && authHeader !== undefined) {
-    const trimmed = authHeader.trim()
-    if (trimmed.toLowerCase().startsWith("bearer ")) {
-      candidate = trimmed.slice(7).trim()
-    }
+function scopeForRoute(method: string, pathname: string): Parameters<PairedTokenCheck>[1] {
+  if (pathname.includes("/tts/") || pathname.endsWith("/audio/speech")) return "voice:speak"
+  if (pathname.includes("/stt/") || pathname.endsWith("/audio/transcriptions")) return "voice:transcribe"
+  return method === "GET" ? "voice:read" : "voice:clone"
+}
+
+async function refuseCaller(
+  req: http.IncomingMessage,
+  url: URL,
+  apiKey: string | undefined,
+  isPairedToken: PairedTokenCheck | undefined,
+): Promise<{ readonly statusCode: 401 | 403; readonly message: string } | undefined> {
+  const isLocal = isLocalRequest(req.headers)
+  if (!isSameOriginRequest(req.headers) && !(isLocal && isLoopbackUrl(readHeader(req, "origin") ?? ""))) {
+    return { statusCode: 403, message: "Another website cannot use this voice service" }
   }
-  return candidate.length > 0 && timingSafeEqualStrings(candidate, expectedKey)
+  const bearer = /^bearer\s+(.+)$/i.exec(readHeader(req, "authorization")?.trim() ?? "")?.[1]
+  const credential = readHeader(req, "x-api-key")?.trim() || url.searchParams.get("api_key")?.trim() || bearer || ""
+  if (apiKey ? timingSafeEqualStrings(credential, apiKey) : isLocal) {
+    return undefined
+  }
+  if (credential !== "" && (await isPairedToken?.(credential, scopeForRoute(req.method ?? "GET", url.pathname)))) {
+    return undefined
+  }
+  return {
+    statusCode: 401,
+    message: apiKey
+      ? "Invalid or missing API key"
+      : "From outside this computer the voice service needs the token of a paired agent",
+  }
 }
 
 function mapFailureToHttp(error: VoiceClientFailure): { readonly statusCode: number; readonly message: string } {
@@ -307,6 +332,10 @@ effect function handleTtsRoute(
 ): void!! {
   const body = try readBodyOrReply(req, res, version, MAX_TTS_JSON_BODY_BYTES)
   if (body === undefined) return
+  if (!(readHeader(req, "content-type") ?? "").toLowerCase().includes("application/json")) {
+    jsonReply(res, 415, version, { error: "Send speech requests as application/json" })
+    return
+  }
   const payload = parseJsonBody(body)
   if (payload === undefined) {
     jsonReply(res, 400, version, { error: "Invalid JSON body" })
@@ -811,18 +840,6 @@ export function createVoiceHttpHandler(options: VoiceHttpHandlerOptions): VoiceH
     const method = (req.method ?? "GET").toUpperCase()
     const pathname = url.pathname
 
-    if (
-      !verifyRequestAuth(
-        options.apiKey,
-        readHeader(req, "x-api-key"),
-        readHeader(req, "authorization"),
-        url.searchParams.get("api_key") ?? undefined,
-      )
-    ) {
-      jsonReply(res, 401, version, { error: "Invalid or missing API key" })
-      return
-    }
-
     if (method === "GET" && (pathname === "/voice/health" || pathname === "/v1/voice/health")) {
       const result =
         options.client.health() catch (err) => {
@@ -855,18 +872,6 @@ export function createVoiceHttpHandler(options: VoiceHttpHandlerOptions): VoiceH
   const wsUpgrade = createWebSocketUpgradeHandler((session, req) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
     const version = readHeader(req, "cartesia-version") ?? url.searchParams.get("cartesia_version") ?? defaultVersion
-    if (
-      !verifyRequestAuth(
-        options.apiKey,
-        readHeader(req, "x-api-key"),
-        readHeader(req, "authorization"),
-        url.searchParams.get("api_key") ?? undefined,
-      )
-    ) {
-      session.close(4401, "Unauthorized")
-      return
-    }
-
     if (options.client.mode === "daemon") {
       const wsBase = upstreamHttpBase.replace(/^http/i, "ws")
       const upstreamHeaders: Record<string, string> = { "Cartesia-Version": version }
@@ -886,17 +891,28 @@ export function createVoiceHttpHandler(options: VoiceHttpHandlerOptions): VoiceH
   })
 
   return {
-    async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+    async handleHttp(req, res, isPairedToken) {
       const url = new URL(req.url ?? "/", "http://127.0.0.1")
       if (!isVoiceHttpPath(url.pathname)) return false
       const version = readHeader(req, "cartesia-version") ?? defaultVersion
-      await runPromise(dispatchHttp(req, res, url, version))
+      const refusal = await refuseCaller(req, url, options.apiKey, isPairedToken)
+      if (refusal === undefined) {
+        await runPromise(dispatchHttp(req, res, url, version))
+      } else {
+        jsonReply(res, refusal.statusCode, version, { error: refusal.message })
+      }
       return true
     },
-    handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    handleUpgrade(req, socket, head, isPairedToken) {
       const url = new URL(req.url ?? "/", "http://127.0.0.1")
       if (!isVoiceWsPath(url.pathname)) return false
-      wsUpgrade(req, socket, head)
+      void refuseCaller(req, url, options.apiKey, isPairedToken).then((refusal) => {
+        if (refusal === undefined) {
+          wsUpgrade(req, socket, head)
+        } else {
+          socket.end(`HTTP/1.1 ${refusal.statusCode} ${refusal.message}\r\nConnection: close\r\n\r\n`)
+        }
+      }, () => socket.destroy())
       return true
     },
   }

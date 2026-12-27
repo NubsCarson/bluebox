@@ -22,6 +22,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import AjvImport, { type ValidateFunction } from "ajv";
 import { BLUEBOX_VERSION } from "@bluebox/core";
+import type { PairedTokenCheck } from "@bluebox/voice";
 
 interface AjvConstructor {
   new (options?: { readonly allErrors?: boolean; readonly strict?: boolean }): {
@@ -462,19 +463,21 @@ export async function handleStreamableHttpMcp(
 export type RawPreBodyHandler = (
   req: IncomingMessage,
   res: ServerResponse,
-  pathname: string,
+  isPairedToken: PairedTokenCheck,
 ) => boolean | Promise<boolean>;
 
 export type HttpUpgradeHandler = (
   req: IncomingMessage,
   socket: Duplex,
   head: Buffer,
+  isPairedToken: PairedTokenCheck,
 ) => boolean | void | Promise<boolean | void>;
 
 export async function startNodeHttpServer(
   host: string,
   port: number,
   handler: (request: RawHttpRequest) => Promise<HttpResponseSpec>,
+  isPairedToken: PairedTokenCheck,
   rawPreBodyHandler?: RawPreBodyHandler,
   upgradeHandler?: HttpUpgradeHandler,
 ): Promise<RunningHttpServer> {
@@ -484,7 +487,7 @@ export async function startNodeHttpServer(
         const rawUrl = req.url ?? "/";
         const parsedUrl = new URL(rawUrl, "http://127.0.0.1");
         if (rawPreBodyHandler) {
-          const handled = await rawPreBodyHandler(req, res, parsedUrl.pathname);
+          const handled = await rawPreBodyHandler(req, res, isPairedToken);
           if (handled || res.writableEnded) {
             return;
           }
@@ -547,7 +550,7 @@ export async function startNodeHttpServer(
     server.on("upgrade", (req, socket, head) => {
       void (async () => {
         try {
-          const handled = await upgradeHandler(req, socket, head);
+          const handled = await upgradeHandler(req, socket, head, isPairedToken);
           if (handled === false && !socket.destroyed) {
             socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
             socket.destroy();

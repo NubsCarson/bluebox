@@ -33,6 +33,7 @@ import {
   generateBrainReply,
   parseDigestChallenge,
   parseSdpRemoteMedia,
+  loadConsoleKey,
   parseSipMessage,
   pcm16SampleToUlaw,
   resamplePcm16,
@@ -766,6 +767,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           getBaseUrl: () => "http://127.0.0.1:4290",
         });
 
+        const consoleKey = loadConsoleKey(tmpDir);
         const makeReq = (overrides: {
           readonly method: string;
           readonly pathname: string;
@@ -795,7 +797,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1", origin: "https://evil.example" },
+            headers: { "x-bluebox-console": consoleKey, origin: "https://evil.example" },
             rawBody: JSON.stringify({ action: "clearKillSwitch", payload: {} }),
           }),
         );
@@ -805,7 +807,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/setup/open",
-            headers: { "x-bluebox-console": "1", "sec-fetch-site": "cross-site" },
+            headers: { "x-bluebox-console": consoleKey, "sec-fetch-site": "cross-site" },
             rawBody: JSON.stringify({ pane: "accessibility" }),
           }),
         );
@@ -815,7 +817,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "doesNotExist", payload: {} }),
           }),
         );
@@ -827,7 +829,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "prepareCall", payload: { mode: "BogusMode", destination: "+14155550101" } }),
           }),
         );
@@ -837,7 +839,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           makeReq({
             method: "POST",
             pathname: "/api/console/action",
-            headers: { "x-bluebox-console": "1" },
+            headers: { "x-bluebox-console": consoleKey },
             rawBody: JSON.stringify({ action: "simulateCallerTurn", payload: { callId: "c1", text: "a".repeat(70_000) } }),
           }),
         );

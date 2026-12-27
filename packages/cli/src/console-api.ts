@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import {
   BLUEBOX_VERSION,
   CARTESIA_API_KEY_SECRET_ID,
@@ -9,10 +11,13 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   Voice,
   formatPhoneDisplay,
+  isLocalRequest,
+  isSameOriginRequest,
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
   slugify,
+  timingSafeEqualStrings,
 } from "@bluebox/core";
 import {
   jsonResponse,
@@ -164,93 +169,44 @@ function consoleJson(status: number, body: unknown): HttpResponseSpec {
   return jsonResponse(status, body, CONSOLE_SECURITY_HEADERS);
 }
 
-function parseHostHeader(rawHost: string | undefined): { readonly host: string; readonly hostname: string } | undefined {
-  if (!rawHost) return undefined;
-  const trimmed = rawHost.trim();
-  if (trimmed === "" || /[\s/@\\]/.test(trimmed)) return undefined;
+export function loadConsoleKey(dataDir: string): string {
+  const keyPath = path.join(dataDir, "console-key");
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   try {
-    const parsed = new URL(`http://${trimmed}`);
-    if (parsed.username !== "" || parsed.password !== "" || parsed.pathname !== "/") {
-      return undefined;
-    }
-    return {
-      host: parsed.host.toLowerCase(),
-      hostname: parsed.hostname.toLowerCase(),
-    };
-  } catch {
-    return undefined;
+    fs.writeFileSync(keyPath, randomOpaqueToken(32), { flag: "wx", mode: 0o600 });
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
+  return fs.readFileSync(keyPath, "utf8").trim();
 }
 
-function allowedHostnamesForBaseUrl(baseUrl: string): ReadonlySet<string> {
-  const allowed = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
-  try {
-    const parsed = new URL(baseUrl);
-    if (parsed.hostname) {
-      allowed.add(parsed.hostname.toLowerCase());
-    }
-  } catch {
-    return allowed;
-  }
-  return allowed;
-}
-
-function validateConsoleRequestOrigin(
-  request: RawHttpRequest,
-  baseUrl: string,
-  mutating: boolean,
-): HttpResponseSpec | undefined {
-  const parsedHost = parseHostHeader(request.headers.host);
-  const allowedHosts = allowedHostnamesForBaseUrl(baseUrl);
-  if (!parsedHost || !allowedHosts.has(parsedHost.hostname)) {
+function refuseConsoleRequest(request: RawHttpRequest, consoleKey: string): HttpResponseSpec | undefined {
+  if (!isLocalRequest(request.headers)) {
     return consoleJson(403, {
       ok: false,
       error: "forbidden_host",
-      message: "Disallowed Host header for Console API.",
+      message: "The Control Panel only answers on the computer Bluebox runs on.",
     });
   }
 
   const fetchSite = request.headers["sec-fetch-site"]?.trim().toLowerCase();
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+  if ((fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") || !isSameOriginRequest(request.headers)) {
     return consoleJson(403, {
       ok: false,
       error: "forbidden_origin",
-      message: "Cross-site Console API request rejected.",
+      message: "Another website cannot use the Control Panel.",
     });
   }
 
-  const originRaw = request.headers.origin?.trim();
-  if (originRaw) {
-    let originUrl: URL;
-    try {
-      originUrl = new URL(originRaw);
-    } catch {
-      return consoleJson(403, {
-        ok: false,
-        error: "forbidden_origin",
-        message: "Malformed Origin header rejected.",
-      });
-    }
-    const originHost = originUrl.host.toLowerCase();
-    const originHostname = originUrl.hostname.toLowerCase();
-    if (!allowedHosts.has(originHostname) || originHost !== parsedHost.host) {
-      return consoleJson(403, {
-        ok: false,
-        error: "forbidden_origin",
-        message: "Cross-origin Console API request rejected.",
-      });
-    }
-  }
-
-  if (mutating && request.headers["x-bluebox-console"] !== "1") {
-    return consoleJson(403, {
+  if (!timingSafeEqualStrings(request.headers["x-bluebox-console"] ?? "", consoleKey)) {
+    return consoleJson(401, {
       ok: false,
-      error: "forbidden",
-      message: "Missing required X-Bluebox-Console: 1 header",
+      error: "console_key_required",
+      message: 'The Control Panel is locked. Run "bluebox console" on this computer to open it.',
     });
   }
 
-  if (mutating && Buffer.byteLength(request.rawBody, "utf8") > MAX_CONSOLE_BODY_BYTES) {
+  if (Buffer.byteLength(request.rawBody, "utf8") > MAX_CONSOLE_BODY_BYTES) {
     return consoleJson(413, {
       ok: false,
       error: "payload_too_large",
@@ -1125,18 +1081,19 @@ export function createLiveConsoleApiHandler(options: {
     awaitingReply: new Set(),
     auditEvents: [],
   };
+  const consoleKey = loadConsoleKey(options.store.dataDir);
 
   return async (request) => {
+    if (!request.pathname.startsWith("/api/console/")) return undefined;
+    const refusal = refuseConsoleRequest(request, consoleKey);
+    if (refusal) return refusal;
+
     if (request.pathname === "/api/console/setup" && request.method === "GET") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), false);
-      if (guardErr) return guardErr;
       const report = await inspectSetupStatus(options.store.dataDir);
       return consoleJson(200, report);
     }
 
     if (request.pathname === "/api/console/setup/open" && request.method === "POST") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), true);
-      if (guardErr) return guardErr;
       const parsed = tryParseJsonRecord(request.rawBody);
       const paneRaw = typeof parsed?.pane === "string" ? parsed.pane.trim().toLowerCase() : "";
       if (
@@ -1158,8 +1115,6 @@ export function createLiveConsoleApiHandler(options: {
     }
 
     if (request.pathname === "/api/console/snapshot" && request.method === "GET") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), false);
-      if (guardErr) return guardErr;
       const snapshot = await buildLiveSnapshot(
         options.store,
         options.voiceClient,
@@ -1171,8 +1126,6 @@ export function createLiveConsoleApiHandler(options: {
     }
 
     if (request.pathname === "/api/console/action" && request.method === "POST") {
-      const guardErr = validateConsoleRequestOrigin(request, options.getBaseUrl(), true);
-      if (guardErr) return guardErr;
       const parsed = tryParseJsonRecord(request.rawBody);
       if (!parsed || typeof parsed.action !== "string" || parsed.action.trim() === "") {
         return consoleJson(400, {

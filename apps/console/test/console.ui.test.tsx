@@ -175,9 +175,9 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? init.body : "";
       requests.push({ url, method, body });
-      if (url.endsWith("/api/console/snapshot")) {
+      if (url.endsWith("/health")) {
         return Promise.resolve(
-          new Response(JSON.stringify({ mode: "live" }), {
+          new Response(JSON.stringify({ ok: true, service: "bluebox" }), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -230,6 +230,25 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(container.textContent).toContain("No Local Bluebox Daemon Connected");
     expect(container.querySelector('a[href="/"]')).not.toBeNull();
     expect(container.textContent).not.toContain("Sandbox Mode");
+  });
+
+  test("tells a person how to unlock /console when this browser has no key", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error: "console_key_required" }), { status: 401 }),
+    );
+    const runtime = createConsoleRuntime();
+    const { container, root } = mountRoot(() => {
+      void runtime.dispose();
+    });
+    await act(async () => {
+      root.render(<App runtime={runtime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      await flushMicrotasks();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toBe("Locked");
+    });
+    expect(container.textContent).toContain("Open the Control Panel From Your Terminal");
+    expect(container.querySelector("pre")?.textContent).toBe("pnpm bluebox console");
   });
 
   test("connects /console to Live Daemon, exercises all 5 airgap tabs, CSRF actions, and POST /tts/bytes audition", async () => {
@@ -328,6 +347,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       void serverRuntime.dispose();
     });
 
+    window.location.hash = "#key=console-key-from-terminal";
     await act(async () => {
       root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
       await flushMicrotasks();
@@ -336,6 +356,8 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     await vi.waitFor(() => {
       expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
     });
+    expect(window.location.hash).toBe("");
+    expect(requests[0]?.header).toBe("console-key-from-terminal");
     expect(container.textContent).toContain("/var/lib/bluebox");
 
     await act(async () => {
@@ -344,7 +366,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
     const actionReq = requests.find((r) => r.url.endsWith("/api/console/action"));
     expect(actionReq?.method).toBe("POST");
-    expect(actionReq?.header).toBe("1");
+    expect(actionReq?.header).toBe("console-key-from-terminal");
     expect(actionReq?.body).toContain('"action":"setPosture"');
     expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe("Supervised");
 
@@ -409,7 +431,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
     const ttsReq = requests.find((r) => r.url.endsWith("/tts/bytes"));
     expect(ttsReq?.method).toBe("POST");
-    expect(ttsReq?.header).toBe("1");
+    expect(ttsReq?.header).toBeNull();
     expect(ttsReq?.body).toContain('"af_heart"');
 
     await act(async () => {
@@ -452,7 +474,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     });
     const setupOpenReq = requests.find((r) => r.url.endsWith("/api/console/setup/open"));
     expect(setupOpenReq?.method).toBe("POST");
-    expect(setupOpenReq?.header).toBe("1");
+    expect(setupOpenReq?.header).toBe("console-key-from-terminal");
     expect(setupOpenReq?.body).toContain('"accessibility"');
     expect(container.textContent).toContain("Opened Accessibility settings.");
   });

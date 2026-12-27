@@ -1,5 +1,6 @@
 import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { consoleHeaders } from "../consoleKey.ts";
 
 type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
 
@@ -120,7 +121,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
   emitSetup({ loading: true, report: setupState.report, error: "" });
   try {
     const res = await fetch("/api/console/setup", {
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...consoleHeaders() },
       signal: withTimeout(controller, SETUP_TIMEOUT_MS),
     });
     if (seq !== setupSeq) return null;
@@ -335,7 +336,7 @@ export function SetupPanel() {
     try {
       const res = await fetch("/api/console/setup/open", {
         method: "POST",
-        headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+        headers: { "content-type": "application/json", ...consoleHeaders() },
         body: JSON.stringify({ pane }),
         signal: withTimeout(controller, SETUP_TIMEOUT_MS),
       });

@@ -64,14 +64,14 @@ function subscribeLiveProbe(listener: () => void): () => void {
       const gen = liveProbeGen;
       const controller = new AbortController();
       liveProbeController = controller;
-      void fetch("/api/console/snapshot", {
+      void fetch("/health", {
         headers: { accept: "application/json" },
         signal: buildProbeSignal(controller),
       })
         .then((res) => (gen === liveProbeGen && res.ok ? (res.json() as Promise<unknown>) : null))
         .then((data) => {
           if (gen !== liveProbeGen) return;
-          const next = typeof data === "object" && data !== null && "mode" in data && data.mode === "live";
+          const next = typeof data === "object" && data !== null && "service" in data && data.service === "bluebox";
           if (next !== liveProbeValue) {
             liveProbeValue = next;
             for (const notify of liveProbeListeners) notify();

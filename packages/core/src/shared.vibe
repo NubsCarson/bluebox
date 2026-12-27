@@ -528,6 +528,17 @@ export function isLocalRequest(headers: Readonly<Record<string, unknown>>): bool
   return isLoopbackUrl(`http://${String(headers.host)}`) && PROXY_HEADERS.every((name) => headers[name] === undefined)
 }
 
+export function isSameOriginRequest(headers: Readonly<Record<string, unknown>>): boolean {
+  if (headers.origin === undefined) {
+    return true
+  }
+  try {
+    return new URL(String(headers.origin)).host === String(headers.host).trim().toLowerCase()
+  } catch {
+    return false
+  }
+}
+
 export function safeJsonStringify(value: unknown, space?: number): string {
   try {
     return JSON.stringify(value, undefined, space) ?? "null"

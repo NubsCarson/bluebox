@@ -44,7 +44,7 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
   <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
 </p>
 
-> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (9 native `agent-deeplinks` buttons for **Antigravity, Codex, Claude Code, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, and Hermes** plus live `Paradee-8M` & `2600 Hz` showcase) and **`http://127.0.0.1:4290/console`** for the local **Human Airgap Console** (Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, 1-click Setup, and emergency Kill Switch).
+> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (9 native `agent-deeplinks` buttons for **Antigravity, Codex, Claude Code, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, and Hermes** plus live `Paradee-8M` & `2600 Hz` showcase) and run **`pnpm bluebox console`** for the local **Control Panel** (Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, 1-click Setup, and emergency Kill Switch).
 
 ---
 
@@ -60,7 +60,7 @@ pnpm bluebox init --posture LocalSafe --json
 pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
 ```
 
-Once running, open **`http://127.0.0.1:4290/`** for onboarding & live voice showcase and **`http://127.0.0.1:4290/console`** for the local Human Airgap Console.
+Once running, open **`http://127.0.0.1:4290/`** for onboarding & live voice showcase, and run **`pnpm bluebox console`** to open the Control Panel. The command hands your browser a key that is saved in `~/.bluebox/console-key` (only your user can read it). Without that key, and from any address other than this computer, the Control Panel stays locked.
 
 To install the unified local Python voice environment (`~/.bluebox/venv` with `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` zero-shot cloning, `Phonon-2 MLX`, `Faster-Whisper`, and `sounddevice` CoreAudio duplex):
 
@@ -283,10 +283,10 @@ For real outbound calls on macOS via iPhone Continuity (zero telephony carrier f
 Bluebox enforces a strict, formally verified boundary between what an AI agent or connected CRM can request and what only the human operator can authorize locally:
 
 - **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is mathematically blocked (`call_rehearse` dry-runs and local TTS/STT remain available with zero dialing and zero CoreAudio lease).
-- **Explicit Local Human Confirmation (`Supervised`):** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`), and draft calls (`call_prepare`), but cannot dial until the destination is on the E.164 allowlist and the human confirms in the local Airgap Console (`http://127.0.0.1:4290/console`, guarded by `Host`/`Origin`/`Sec-Fetch-Site` + `X-Bluebox-Console: 1`) or local CLI (`bluebox call live --confirm`).
+- **Explicit Local Human Confirmation (`Supervised`):** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`), and draft calls (`call_prepare`), but cannot dial until the destination is on the E.164 allowlist and the human confirms in the local Airgap Console (`pnpm bluebox console`, answered only on this computer and only with its key) or local CLI (`bluebox call live --confirm`).
 - **Kill Switch & Exclusive Audio Lease:** Engaging the Kill Switch blocks all live dialing immediately and terminates active calls. At most one `MacContinuity` call may hold `audioLeaseOwner`, and the user's real microphone is never restored prematurely (`needsHangup` guard).
 - **Explicit Consent for Voice Cloning & Recordings:** `voice_clone` requires `speakerConsent: true`; call recording persistence requires both `recordRequested: true` and `ConsentGranted` (denying or killing a call discards unconsented audio immediately).
-- **Zero Self-Approval & Zero Secret Declassification:** Pairing and OAuth 2.1 PKCE consent require `humanConfirmed: true` via `/oauth/authorize` or `bluebox pair approve`, store only SHA-256 token hashes (`0o600`), and keep sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
+- **Zero Self-Approval & Zero Secret Declassification:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `bluebox pair approve <code>`; the consent page cannot approve itself. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
 ---
 
@@ -302,7 +302,7 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ### Homou CRM Integration
 - Point Homou's local Bluebox calling provider at `BLUEBOX_BASE_URL=http://127.0.0.1:4290` (verified via `GET /health`).
-- **Call lifecycle & airgap:** Homou prepares calls and checks call/policy state (`call_prepare`, `call_status`, `policy_status`, `allowlist_list` via MCP or `/api/console/snapshot` + `POST /api/console/action` with `X-Bluebox-Console: 1` for local operator-initiated actions). Bluebox remains the source of truth for posture, allowlist, Kill Switch, CoreAudio lease, and human approval.
+- **Call lifecycle & airgap:** Homou prepares calls and checks call/policy state (`call_prepare`, `call_status`, `policy_status`, `allowlist_list` via MCP or `/api/console/snapshot` + `POST /api/console/action` for actions the person takes in Homou on the same computer; both need the header `X-Bluebox-Console` with the content of `~/.bluebox/console-key`). Bluebox remains the source of truth for posture, allowlist, Kill Switch, CoreAudio lease, and human approval.
 - **Zero-cloud-cost transcripts & voice:** Homou can sync completed Bluebox call turns and consented recordings into its call log, and optionally point local transcription at `POST /stt/transcribe` (or OpenAI-compatible `POST /v1/audio/transcriptions`) and voice synthesis at `POST /tts/bytes` (or `POST /v1/audio/speech`).
 
 ### AutoGTM & Agent Skills Integration
@@ -332,6 +332,7 @@ Every CLI command supports `--json` and `--help`:
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--spawn-voice] [--smoke] [--json]
+bluebox console [--port 4290] [--data-dir ~/.bluebox] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
 bluebox talk [--once] [--say <text>] [--listen] [--model <id>] [--wait-timeout <sec>] [--silence-ms <ms>] [--no-chime] [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]

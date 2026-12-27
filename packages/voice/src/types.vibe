@@ -152,9 +152,23 @@ export interface VoiceEnvironmentReport {
   readonly fluidAudioBin?: string
 }
 
+export type PairedTokenCheck = (
+  token: string,
+  scope: "voice:read" | "voice:speak" | "voice:transcribe" | "voice:clone",
+) => Promise<boolean>
+
 export interface VoiceHttpHandler {
-  readonly handleHttp: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>
-  readonly handleUpgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => boolean
+  readonly handleHttp: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    isPairedToken?: PairedTokenCheck,
+  ) => Promise<boolean>
+  readonly handleUpgrade: (
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    isPairedToken?: PairedTokenCheck,
+  ) => boolean
 }
 
 export error VoiceError {

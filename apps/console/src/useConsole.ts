@@ -1,6 +1,7 @@
 import { Call, Pairing, Policy, Voice, toErrorMessage } from "@bluebox/core";
 import { Effect, Stream, SubscriptionRef, type ManagedRuntime } from "effect";
 import { useMemo, useSyncExternalStore } from "react";
+import { consoleHeaders } from "./consoleKey.ts";
 import {
   ConsoleMetaStore,
   createConsoleRuntime,
@@ -12,7 +13,7 @@ import {
 } from "./runtime.vibe";
 
 type ConsoleRuntime = ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
-export type ConsoleConnectionState = "connecting" | "live" | "disconnected";
+export type ConsoleConnectionState = "connecting" | "live" | "locked" | "disconnected";
 
 export interface VoiceAuditionState {
   readonly status: "idle" | "loading" | "playing" | "disconnected" | "error";
@@ -132,7 +133,7 @@ async function postLiveAction(
   const timeoutMs = request.action === "engageKillSwitch" ? KILL_SWITCH_TIMEOUT_MS : ACTION_TIMEOUT_MS;
   const response = await fetch("/api/console/action", {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+    headers: { "content-type": "application/json", ...consoleHeaders() },
     body: JSON.stringify(request),
     signal: combineSignalWithTimeout(signal, timeoutMs),
   });
@@ -155,7 +156,7 @@ async function postLiveAction(
 async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch("/tts/bytes", {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model_id: "paradee-8m",
       transcript,
@@ -171,14 +172,14 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?
   return await response.blob();
 }
 
-async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | null> {
+async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | "locked" | "disconnected"> {
   const response = await fetch("/api/console/snapshot", {
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", ...consoleHeaders() },
     signal: combineSignalWithTimeout(signal, SNAPSHOT_TIMEOUT_MS),
   });
-  if (!response.ok) return null;
-  const payload = (await response.json().catch(() => null)) as unknown;
-  return isLiveConsoleSnapshot(payload) ? payload : null;
+  if (response.status === 401) return "locked";
+  const payload = response.ok ? ((await response.json().catch(() => null)) as unknown) : null;
+  return isLiveConsoleSnapshot(payload) ? payload : "disconnected";
 }
 
 const watchLocalChanges = Effect.gen(function* () {
@@ -451,15 +452,15 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
             const probed = yield* Effect.tryPromise({
               try: (signal) => fetchLiveSnapshot(signal),
               catch: () => null,
-            }).pipe(Effect.orElseSucceed(() => null));
-            if (active === token && probed !== null) {
+            }).pipe(Effect.orElseSucceed(() => "disconnected" as const));
+            if (active === token && typeof probed !== "string") {
               liveMode = true;
               emit({ ...state, snapshot: probed, connectionState: "live", actionError: "" });
               return;
             }
-            if (active === token) {
+            if (active === token && typeof probed === "string") {
               liveMode = false;
-              emit({ ...state, connectionState: "disconnected" });
+              emit({ ...state, connectionState: probed });
             }
           }
           const merged = yield* watchLocalChanges;

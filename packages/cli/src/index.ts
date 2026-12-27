@@ -70,6 +70,7 @@ export {
 } from "./telephony-streams.ts";
 export {
   createLiveConsoleApiHandler,
+  loadConsoleKey,
   type LiveConsoleEngineStatus,
   type LiveConsoleSnapshot,
 } from "./console-api.ts";

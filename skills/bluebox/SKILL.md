@@ -21,7 +21,7 @@ Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS*
    - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live with zero extra local LLM needed.
    - Standalone fallback (CLI or 24/7 inbound SIP/Streams): `--llm-url` (Grok / OpenAI / OpenRouter) → **ElizaOS v4** (`:3000`, first-class optional, never forced) → **Local MLX (`:4292`) / Ollama (`:11434`) / LM Studio (`:1234`)**.
 
-You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and hand the user their local Airgap Console link (`http://127.0.0.1:4290/console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
+You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and open the local Control Panel for the user (`pnpm bluebox console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
 
 ---
 
@@ -49,7 +49,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
 4. **Guide optional Mac permissions in 1 click (ONLY if the user picked Mac Continuity):**
    - If `BlackHole 2ch` is missing: help install via `brew install blackhole-2ch`.
-   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
+   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in the Control Panel → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
 5. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
@@ -59,14 +59,14 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 6. **Persist this skill & connect MCP so future chats know Bluebox automatically:**
    - Run `pnpm --silent bluebox setup --install-skill` to copy this `SKILL.md` into the user's detected global agent skill roots (`~/.agents/skills/bluebox`, `~/.claude/skills/bluebox`, `~/.gemini/antigravity/skills/bluebox`, `~/.codex/skills/bluebox`) so any future conversation automatically knows how to speak, listen, or place safe calls with Bluebox without re-explaining.
    - Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
-7. **Hand the user their local Control Panel (`http://127.0.0.1:4290/console`):**
-   `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `http://127.0.0.1:4290/console` serves the local Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
+7. **Open the local Control Panel for the user (`pnpm bluebox console`):**
+   `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `pnpm bluebox console` opens the Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
 
 ---
 
 ## Hard Safety Airgap Rules (NEVER Violate)
 
-1. **NEVER self-approve agent pairing or OAuth consent.** Pairing sessions (`Pairing.Machine`) require `humanConfirmed: true` via the human's local browser consent form (`/oauth/authorize`) or local CLI (`bluebox pair approve`).
+1. **NEVER self-approve agent pairing or OAuth consent.** A pairing shows a code. Only the person approves it, in the Control Panel or with `bluebox pair approve <code>`. The `/oauth/authorize` page cannot approve anything; it continues once the person has.
 2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name, E.164 number, prepared `callId`, and `tel:` URI for explicit human approval in the Console or CLI.
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
@@ -135,11 +135,13 @@ pnpm --silent bluebox mcp --describe --json
 
 Bluebox serves a full OAuth 2.1 PKCE (`S256`) Streamable HTTP MCP server on `http://127.0.0.1:4290` (expose over Tailscale Serve or Cloudflare Tunnel with `--issuer https://<your-host>`):
 
+Through that address the Control Panel stays closed, and the voice API needs the token of a paired agent.
+
 - `POST /mcp` — Streamable HTTP MCP (`Authorization: Bearer <token>`, returns `401` + `WWW-Authenticate` metadata otherwise)
 - `GET /.well-known/oauth-protected-resource` — RFC 9728 metadata
 - `GET /.well-known/oauth-authorization-server` — RFC 8414 metadata
 - `POST /oauth/register` — RFC 7591 dynamic client registration
-- `GET / POST /oauth/authorize` — CSRF-protected human browser consent screen wired to `Pairing.Machine`
+- `GET / POST /oauth/authorize` — shows the pairing code and continues once the person approved it on the computer Bluebox runs on
 - `POST /oauth/token` — PKCE `S256` code exchange + rotating refresh tokens (replay revokes the entire token family)
 - `POST /oauth/revoke` — Immediate token revocation
 - `GET /SKILL.md` and `GET /.well-known/agent-skills/bluebox/SKILL.md` — This skill
@@ -279,6 +281,7 @@ import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox
 ```sh
 bluebox init [--data-dir <dir>] [--posture LocalSafe|Supervised|LiveAutonomous] [--json]
 bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--console-dir <dir>] [--spawn-voice] [--smoke] [--json]
+bluebox console [--port 4290] [--data-dir ~/.bluebox] [--json]
 bluebox setup [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir ~/.bluebox] [--json]
 bluebox talk [--once] [--say <text>] [--listen] [--model <id>] [--wait-timeout <sec>] [--silence-ms <ms>] [--no-chime] [--cmd "claude -p"|"codex exec"] [--voice <id>] [--llm-url <url>] [--dry-run] [--json]
 bluebox brain <status|start> [--model <hf-id>] [--port 4292] [--llm-url <url>] [--json]

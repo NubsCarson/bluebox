@@ -172,23 +172,26 @@ async function runServeSmokeVerification(params: {
   readonly port: number;
   readonly cartesiaVersion: string;
   readonly defaultVoiceId: string;
+  readonly consoleKey: string;
 }) {
   const healthRes = await fetch(`${params.url}/health`);
   const skillRes = await fetch(`${params.url}/SKILL.md`);
   const oauthRes = await fetch(`${params.url}/.well-known/oauth-authorization-server`);
   const mcpChallengeRes = await fetch(`${params.url}/mcp`, { method: "POST", body: "{}" });
   const snapshotRes = await fetch(`${params.url}/api/console/snapshot`, {
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", "X-Bluebox-Console": params.consoleKey },
   });
+  const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
+  const { requireDisclosure } = (snapshotJson.policy ?? {}) as { readonly requireDisclosure?: boolean };
   const actionForbiddenRes = await fetch(`${params.url}/api/console/action`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: true } }),
+    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: requireDisclosure } }),
   });
   const actionOkRes = await fetch(`${params.url}/api/console/action`, {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
-    body: JSON.stringify({ action: "addAllowlistNumber", payload: { destination: "+14155550101" } }),
+    headers: { "content-type": "application/json", "X-Bluebox-Console": params.consoleKey },
+    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: requireDisclosure } }),
   });
   const ttsRes = await fetch(`${params.url}/tts/bytes`, {
     method: "POST",
@@ -202,7 +205,6 @@ async function runServeSmokeVerification(params: {
   });
   const ttsBytes = ttsRes.ok ? new Uint8Array(await ttsRes.arrayBuffer()) : new Uint8Array();
   const healthJson = (await healthRes.json()) as Record<string, unknown>;
-  const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
   const ok =
     healthRes.ok &&
     skillRes.ok &&
@@ -210,7 +212,7 @@ async function runServeSmokeVerification(params: {
     mcpChallengeRes.status === 401 &&
     snapshotRes.ok &&
     snapshotJson.mode === "live" &&
-    actionForbiddenRes.status === 403 &&
+    actionForbiddenRes.status === 401 &&
     actionOkRes.ok &&
     ttsRes.ok &&
     ttsBytes.byteLength > 44;
@@ -223,7 +225,7 @@ async function runServeSmokeVerification(params: {
     oauthStatus: oauthRes.status,
     mcpChallengeStatus: mcpChallengeRes.status,
     consoleSnapshotMode: snapshotJson.mode,
-    consoleCsrfBlockedStatus: actionForbiddenRes.status,
+    consoleLockedStatus: actionForbiddenRes.status,
     consoleActionStatus: actionOkRes.status,
     ttsStatus: ttsRes.status,
     ttsByteLength: ttsBytes.byteLength,
@@ -292,7 +294,7 @@ export const serveCommand = defineCommand({
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
       { createHostedBillingHttpHandler },
-      { createLiveConsoleApiHandler },
+      { createLiveConsoleApiHandler, loadConsoleKey },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
@@ -422,9 +424,10 @@ export const serveCommand = defineCommand({
               port,
               ...(publicIssuer ? { issuer: publicIssuer } : {}),
               skillFilePath,
-              rawHandler: (req, res) => voiceHttpHandler.handleHttp(req, res),
-              upgradeHandler: (req, socket, head) =>
-                telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
+              rawHandler: voiceHttpHandler.handleHttp,
+              upgradeHandler: (req, socket, head, isPairedToken) =>
+                telephonyStreams.handleUpgrade(req, socket, head) ||
+                voiceHttpHandler.handleUpgrade(req, socket, head, isPairedToken),
               extraHandler: async (request: RawHttpRequest) => {
                 const billingResp = billingHandler.handleHttp(request);
                 if (billingResp !== undefined) {
@@ -475,6 +478,7 @@ export const serveCommand = defineCommand({
             port: running.port,
             cartesiaVersion: CARTESIA_DEFAULT_VERSION,
             defaultVoiceId: DEFAULT_VOICE_ID,
+            consoleKey: loadConsoleKey(dataDir),
           });
           return smokeResult;
         }
@@ -492,7 +496,7 @@ export const serveCommand = defineCommand({
         };
         logLine(`Bluebox daemon listening on ${running.url}\n`);
         logLine(`  Landing Page:   ${running.url}/\n`);
-        logLine(`  Console Airgap: ${running.url}/console\n`);
+        logLine(`  Control Panel:  run "bluebox console" on this computer\n`);
         logLine(`  Cartesia Voice: ${running.url}/tts/bytes (WS: /tts/websocket, /stt/websocket)\n`);
         logLine(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
         logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);

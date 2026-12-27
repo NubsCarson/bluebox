@@ -16,6 +16,7 @@ import {
   createCliVoiceClient,
   createContactsCommand,
   createLiveConsoleApiHandler,
+  loadConsoleKey,
   runCli,
   withBlueboxStore,
   type RegisteredCommand,
@@ -243,7 +244,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       expect(smokeRes.json?.ok).toBe(true);
       const smokeData = smokeRes.json?.data as Record<string, unknown>;
       expect(smokeData.consoleSnapshotMode).toBe("live");
-      expect(smokeData.consoleCsrfBlockedStatus).toBe(403);
+      expect(smokeData.consoleLockedStatus).toBe(401);
       expect(smokeData.consoleActionStatus).toBe(200);
       expect(smokeData.ttsStatus).toBe(200);
       expect(smokeData.mcpChallengeStatus).toBe(401);
@@ -315,7 +316,8 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
           const voicesRes = await fetch(`${running.url}/voices`);
           expect(voicesRes.status).toBe(200);
 
-          const snapRes = await fetch(`${running.url}/api/console/snapshot`);
+          const consoleHeaders = { "X-Bluebox-Console": loadConsoleKey(tmpDir) };
+          const snapRes = await fetch(`${running.url}/api/console/snapshot`, { headers: consoleHeaders });
           const snapJson = (await snapRes.json()) as {
             readonly mode: string;
             readonly policy: { readonly keyring: { readonly keys: unknown[] } };
@@ -374,12 +376,19 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
             )
           ).text();
           const csrf = /name="csrf_token"\s+value="([^"]+)"/i.exec(consentHtml)?.[1] ?? "";
-          const approveRes = await fetch(`${running.url}/oauth/authorize`, {
-            method: "POST",
-            redirect: "manual",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: `csrf_token=${encodeURIComponent(csrf)}&decision=approve`,
-          });
+          const submitConsent = () =>
+            fetch(`${running.url}/oauth/authorize`, {
+              method: "POST",
+              redirect: "manual",
+              headers: { "content-type": "application/x-www-form-urlencoded", origin: running.url },
+              body: `csrf_token=${encodeURIComponent(csrf)}&decision=approve`,
+            });
+          const selfApproved = await submitConsent();
+          expect(selfApproved.status).toBe(403);
+          expect(selfApproved.headers.get("location")).toBeNull();
+          const userCode = /BLUE-[A-Z0-9]+/.exec(consentHtml)?.[0] ?? "";
+          expect((await invokeCli(["pair", "approve", userCode, "--data-dir", tmpDir])).code).toBe(0);
+          const approveRes = await submitConsent();
           const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
           const tokenJson = (await (
             await fetch(`${running.url}/oauth/token`, {
@@ -416,7 +425,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
           await Effect.runPromise(
             store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", "sk_car_test_console_check"),
           );
-          const syncedSnap = (await (await fetch(`${running.url}/api/console/snapshot`)).json()) as {
+          const syncedSnap = (await (await fetch(`${running.url}/api/console/snapshot`, { headers: consoleHeaders })).json()) as {
             readonly voice: { readonly daemonStatus: string };
             readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
           };
@@ -426,7 +435,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
           const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
             const res = await fetch(`${running.url}/api/console/action`, {
               method: "POST",
-              headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+              headers: { "content-type": "application/json", ...consoleHeaders },
               body: JSON.stringify({ action, payload }),
             });
             expect(res.status).toBe(200);
@@ -909,5 +918,140 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       model.closeAllConnections();
       model.close();
     }
+  });
+});
+
+function requestAs(
+  url: string,
+  init: { readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string },
+): Promise<{ readonly status: number; readonly body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: init.method ?? "GET", headers: init.headers }, (res) => {
+      let body = "";
+      res.on("data", (chunk: Buffer) => {
+        body += chunk.toString("utf8");
+      });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("upgrade", (res, socket) => {
+      socket.destroy();
+      resolve({ status: res.statusCode ?? 0, body: "" });
+    });
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}
+
+async function withServe<T>(
+  args: readonly string[],
+  run: (server: { readonly url: string; readonly dir: string; readonly output: () => string }) => Promise<T>,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<T> {
+  return withTmpDir(async (dir) => {
+    const child = spawn(
+      process.execPath,
+      [path.join(REPO_ROOT, "packages/cli/src/main.ts"), "serve", "--port", "0", "--data-dir", dir, ...args],
+      { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], env },
+    );
+    let output = "";
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        const read = (chunk: Buffer) => {
+          output += chunk.toString("utf8");
+          const listening = /listening on (http:\S+)[\s\S]*Telephony/.exec(output)?.[1];
+          if (listening) resolve(listening);
+        };
+        child.stdout.on("data", read);
+        child.stderr.on("data", read);
+        child.once("exit", () => reject(new Error(`bluebox serve stopped: ${output}`)));
+      });
+      return await run({ url, dir, output: () => output });
+    } finally {
+      child.kill("SIGTERM");
+      await exited;
+    }
+  });
+}
+
+describe('only the owner on this computer controls Bluebox (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  test('a published server refuses strangers and websites, and still serves this computer and paired agents (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withServe(["--test-voice", "--issuer", "https://bluebox.example.test"], async ({ url, dir, output }) => {
+      const key = loadConsoleKey(dir);
+      expect(fs.statSync(path.join(dir, "console-key")).mode & 0o777).toBe(0o600);
+      expect(output()).not.toContain(key);
+
+      const tunnel = { host: "bluebox.example.test" };
+      const post = (route: string, headers: Record<string, string>, body: unknown) =>
+        requestAs(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+      const action = { action: "setPosture", payload: { nextPosture: "LiveAutonomous" } };
+      const speech = { transcript: "hello", voice: "af_heart" };
+
+      expect((await requestAs(`${url}/api/console/snapshot`, { headers: { ...tunnel, "x-bluebox-console": key } })).status).toBe(403);
+      expect((await post("/api/console/action", { "x-forwarded-for": "203.0.113.9", "x-bluebox-console": key }, action)).status).toBe(403);
+      expect((await requestAs(`${url}/api/console/snapshot`, {})).status).toBe(401);
+      expect((await post("/api/console/action", { "x-bluebox-console": "1" }, action)).status).toBe(401);
+      const own = await requestAs(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": key } });
+      expect(own.status).toBe(200);
+      expect((JSON.parse(own.body) as { readonly policy: { readonly posture: string } }).policy.posture).toBe("LocalSafe");
+
+      expect((await post("/tts/bytes", tunnel, speech)).status).toBe(401);
+      expect((await post("/tts/bytes", { origin: "https://evil.example" }, speech)).status).toBe(403);
+      expect((await post("/tts/bytes", { "content-type": "text/plain" }, speech)).status).toBe(415);
+      expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: tunnel })).status).toBe(401);
+      expect((await post("/tts/bytes", {}, speech)).status).toBe(200);
+      expect((await post("/tts/bytes", { origin: "http://localhost:3000" }, speech)).status).toBe(200);
+
+      const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+      const socketStatus = async (headers: Record<string, string>) =>
+        (await requestAs(`${url}/tts/websocket`, { headers: { ...upgrade, ...headers } })).status;
+      expect(await socketStatus({ origin: "https://evil.example" })).toBe(403);
+      expect(await socketStatus(tunnel)).toBe(401);
+      expect(await socketStatus({})).toBe(101);
+
+      const started = await invokeCli(["pair", "start", "--client", "phone-agent", "--data-dir", dir, "--json"]);
+      const { sessionId } = (started.json?.data as { readonly session: { readonly sessionId: string } }).session;
+      const approved = await invokeCli(["pair", "approve", sessionId, "--collect", "--data-dir", dir, "--json"]);
+      const authorization = `Bearer ${(approved.json?.data as { readonly bearerToken: string }).bearerToken}`;
+      expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
+      expect(await socketStatus({ ...tunnel, authorization })).toBe(101);
+      expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: { ...tunnel, authorization } })).status).toBe(401);
+    });
+  });
+
+  test('bluebox console opens the unlocked Control Panel without printing its key (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const opened = path.join(dir, "opened.txt");
+      fs.writeFileSync(path.join(dir, "open"), `#!/bin/sh\nprintf %s "$1" > ${opened}\n`, { mode: 0o755 });
+      vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
+      try {
+        const { port } = new URL(url);
+        const res = await invokeCli(["console", "--port", port, "--data-dir", dir]);
+        expect(res.code).toBe(0);
+        const link = process.platform === "darwin" ? fs.readFileSync(opened, "utf8") : (res.stdout.split(": ")[1] ?? "").trim();
+        expect(link).toBe(`${url}/console#key=${loadConsoleKey(dir)}`);
+        if (process.platform === "darwin") expect(res.stdout).not.toContain(loadConsoleKey(dir));
+
+        await withTmpDir(async (otherDir) => {
+          const wrongFolder = await invokeCli(["console", "--port", port, "--data-dir", otherDir]);
+          expect(wrongFolder).toMatchObject({ code: 1, stderr: expect.stringContaining("--data-dir") as string });
+        });
+        const notRunning = await invokeCli(["console", "--port", "9", "--data-dir", dir]);
+        expect(notRunning).toMatchObject({ code: 1, stderr: expect.stringContaining("bluebox serve") as string });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
+  test('serve --smoke checks the server without changing a setting (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (dir) => {
+      const smoke = await invokeCli(["serve", "--port", "0", "--test-voice", "--smoke", "--data-dir", dir, "--json"]);
+      expect(smoke.json).toMatchObject({ ok: true, data: { consoleActionStatus: 200, consoleLockedStatus: 401 } });
+      const list = await invokeCli(["allowlist", "list", "--data-dir", dir, "--json"]);
+      expect(list.json).toMatchObject({ data: { allowlist: [] } });
+      const init = await invokeCli(["init", "--data-dir", dir, "--json"]);
+      expect(init.json).toMatchObject({ data: { posture: "LocalSafe", requireDisclosure: true } });
+    });
   });
 });

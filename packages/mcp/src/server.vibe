@@ -178,6 +178,10 @@ export effect function startHttpMcpServer(
 
         return jsonResponse(404, { error: "not_found", pathname: request.pathname })
       },
+      async (token, scope) => {
+        const caller = await runPromise(Effect.provide(authenticateBearerHeader(`Bearer ${token}`), runtimeLayer))
+        return caller?.scopes?.includes(scope) === true
+      },
       options?.rawHandler,
       options?.upgradeHandler,
     ),

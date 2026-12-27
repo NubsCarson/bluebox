@@ -37,28 +37,27 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
       className="btn inline-flex items-center gap-1.5 text-foreground"
     >
       {connectionState === "live" ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
-      {connectionState === "live" ? "Live Daemon" : connectionState === "connecting" ? "Connecting" : "Offline"}
+      {{ live: "Live Daemon", connecting: "Connecting", locked: "Locked", disconnected: "Offline" }[connectionState]}
     </span>
   );
 }
 
-function ConsoleOfflineView({ statusBadge }: { readonly statusBadge: React.ReactNode }) {
+function ConsoleOfflineView({ statusBadge, locked }: { readonly statusBadge: React.ReactNode; readonly locked: boolean }) {
   return (
     <AppShell onConsolePage statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
-        <SystemWindow title="Daemon Offline" className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
+        <SystemWindow title={locked ? "Control Panel Locked" : "Daemon Offline"} className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
           <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
-            No Local Bluebox Daemon Connected
+            {locked ? "Open the Control Panel From Your Terminal" : "No Local Bluebox Daemon Connected"}
           </h1>
           <pre
             role="region"
-            aria-label="Start local bluebox daemon"
+            aria-label={locked ? "Unlock the Control Panel" : "Start local bluebox daemon"}
             tabIndex={0}
             data-sys="monaco"
             className="overflow-x-auto border-2 border-border bg-card p-3.5 text-xs text-foreground"
           >
-            <code>{`pnpm bluebox serve --spawn-voice
-# then open http://127.0.0.1:4290/console`}</code>
+            <code>{locked ? "pnpm bluebox console" : "pnpm bluebox serve --spawn-voice\npnpm bluebox console"}</code>
           </pre>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <a href="/" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
@@ -158,7 +157,7 @@ export default function ConsolePage({
   }
 
   if (connectionState !== "live") {
-    return <ConsoleOfflineView statusBadge={statusBadge} />;
+    return <ConsoleOfflineView statusBadge={statusBadge} locked={connectionState === "locked"} />;
   }
 
   const resolvedOrigin = snapshot.baseUrl ?? nodeOrigin;

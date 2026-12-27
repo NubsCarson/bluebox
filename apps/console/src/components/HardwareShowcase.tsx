@@ -220,7 +220,7 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
     try {
       const response = await fetch("/tts/bytes", {
         method: "POST",
-        headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           model_id: "paradee-8m",
           transcript: "Bluebox online. Local voice on your Mac, zero cloud bills.",
