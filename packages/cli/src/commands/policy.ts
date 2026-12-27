@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const policyCommand = defineCommand({
   name: "policy",
-  summary: "Inspect calling safety posture, switch posture, or engage/clear the emergency kill switch",
+  summary: "Inspect calling safety posture, switch posture, engage the emergency kill switch, or clear it (a person confirms with Touch ID or password)",
   usage: "bluebox policy <status|posture|kill|resume> [<LocalSafe|Supervised|LiveAutonomous>] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
@@ -19,8 +19,14 @@ export const policyCommand = defineCommand({
       }
     }
 
-    const [{ Policy }, { Effect }, { resolveDataDir, withBlueboxStore }] = await Promise.all([
+    const [
+      { Policy },
+      { createApprovalDesk, createCallOrchestrator, spendApproval },
+      { Effect },
+      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
+    ] = await Promise.all([
       import("@bluebox/core"),
+      import("@bluebox/phone"),
       import("effect"),
       import("../context.ts"),
     ]);
@@ -64,18 +70,36 @@ export const policyCommand = defineCommand({
       }
 
       if (sub === "kill") {
-        if (Policy.canEngageKillSwitch(state)) {
-          state = await Effect.runPromise(store.policyMachine.send({ type: "engageKillSwitch" }));
+        const orchestrator = createCallOrchestrator({
+          store,
+          transports: createCliTransports(dataDir, createCliVoiceClient({ dataDir })),
+        });
+        const result = await Effect.runPromise(orchestrator.emergencyKillAll("killed"));
+        state = await Effect.runPromise(store.policyMachine.get());
+        const data = { posture: state.posture, killSwitch: state.killSwitch, ...result };
+        if (result.stillRunning.length > 0) {
+          return { ok: false, exitCode: 1, message: describeStillRunning(result.stillRunning), data };
         }
         return {
           ok: true,
-          data: { posture: state.posture, killSwitch: state.killSwitch },
-          lines: ["Emergency kill switch ENGAGED — all live outbound dialing blocked."],
+          data,
+          lines: [
+            `Emergency kill switch ENGAGED — all live outbound dialing blocked, ${String(result.killedCallIds.length)} call(s) ended.`,
+          ],
         };
       }
 
-      if (Policy.canClearKillSwitch(state)) {
-        state = await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch" }));
+      if (Policy.canClearKillSwitch(state, true)) {
+        const subject = { action: "resume" as const, destination: "", text: "" };
+        const answer = await Effect.runPromise((ctx.makeApprovalDesk ?? createApprovalDesk)(store).request(subject));
+        if (!answer.approved || !spendApproval(answer.approval, subject)) {
+          return {
+            ok: false,
+            exitCode: 1,
+            message: `The kill switch stays on. ${answer.approved ? "Stop was pressed again." : answer.detail}`,
+          };
+        }
+        state = await Effect.runPromise(store.policyMachine.send({ type: "clearKillSwitch", humanConfirmed: true }));
       }
       return {
         ok: true,

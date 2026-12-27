@@ -19,6 +19,7 @@ import {
 } from "./platform.ts"
 import {
   captureBlueboxMcpLayer,
+  countRunningCalls,
   executeMcpToolAsCallResult,
   type BlueboxMcpCoreServices,
   type McpCallContext,
@@ -90,14 +91,14 @@ export effect function startHttpMcpServer(
           resolvedIssuer !== "" ? resolvedIssuer : `http://${fallbackHost}:${String(port)}`
 
         if (request.pathname === "/health" && request.method === "GET") {
-          const [voiceState, policyState, callState, pairingState] = await runPromise(
+          const [voiceState, policyState, callState, pairingState, runningCalls] = await runPromise(
             Effect.provide(
               effect {
                 const v = try (try Voice.Machine).get()
                 const p = try (try Policy.Machine).get()
                 const c = try (try Call.Machine).get()
                 const pa = try (try Pairing.Machine).get()
-                return [v, p, c, pa] as const
+                return [v, p, c, pa, try countRunningCalls(c)] as const
               },
               runtimeLayer,
             ),
@@ -110,7 +111,7 @@ export effect function startHttpMcpServer(
             posture: policyState.posture,
             killSwitch: policyState.killSwitch,
             activeVoices: voiceState.voices.filter((v) => v.active).length,
-            activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+            activeCalls: runningCalls,
             audioLeaseOwner: callState.audioLeaseOwner,
             activePairingTokens: pairingState.tokens.filter((t) => t.status === "TokenActive").length,
           })

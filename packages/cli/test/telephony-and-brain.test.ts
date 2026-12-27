@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createChatRelayHub } from "@bluebox/phone";
+import { createChatRelayHub, createTestApprovalDesk } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
@@ -28,11 +28,11 @@ import {
   parseSdpRemoteMedia,
   loadConsoleKey,
   parseSipMessage,
-  runCli,
   tryServeStatic,
   validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
+import { runCliAsTestPerson } from "../src/testing.ts";
 
 vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
 
@@ -72,6 +72,8 @@ function runRealProcess(
   });
 }
 
+const personSaysYes = () => Promise.resolve({ approved: true, detail: "test person" });
+
 async function invokeCli(argv: readonly string[]): Promise<{
   readonly code: number;
   readonly stdout: string;
@@ -80,20 +82,23 @@ async function invokeCli(argv: readonly string[]): Promise<{
 }> {
   let stdout = "";
   let stderr = "";
-  const code = await runCli({
-    argv,
-    commands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
+  const code = await runCliAsTestPerson(
+    {
+      argv,
+      commands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: {
+        writeOut: (text) => {
+          stdout += text;
+        },
+        writeErr: (text) => {
+          stderr += text;
+        },
       },
     },
-  });
+    personSaysYes,
+  );
   let json: Record<string, unknown> | undefined;
   if (stdout.trim().startsWith("{")) {
     try {
@@ -379,6 +384,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(allowed.json?.ok).toBe(true);
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
+      expect(data?.needsPerson).toBe(true);
       expect(data?.destination).toBe("+14155550101");
 
       const policyRes = await invokeCli(["policy", "status", "--data-dir", tmpDir, "--json"]);
@@ -388,7 +394,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       };
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
-      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(true);
+      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -504,8 +510,9 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 120,
+          finalAnswerTimeoutMs: 300,
         });
         expect(timedOut.ok).toBe(false);
         if (!timedOut.ok) expect(timedOut.message).toContain("timed out");
@@ -603,7 +610,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(busyResult.ok).toBe(false);
@@ -624,7 +631,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createTestApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(okResult.ok).toBe(true);

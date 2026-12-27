@@ -2,6 +2,7 @@ export {
   AudioLeaseConflictError,
   CallBrainError,
   CallNotFoundError,
+  CallNotPlacedError,
   ChatRelayError,
   HangupRequiredError,
   InvalidDestinationError,
@@ -11,7 +12,55 @@ export {
   SecretVaultError,
   StorageError,
   UnsupportedPlatformError,
+  describeFailure,
 } from "./errors.vibe"
+
+export {
+  type ApprovalDesk,
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  NOT_APPROVED_MESSAGE,
+  NO_PERSON_WINDOW_MESSAGE,
+  type PersonAnswer,
+  type PersonApproval,
+  type PersonPrompt,
+  type StopLog,
+  createApprovalDesk,
+  describeApproval,
+  spendApproval,
+  takeApprovalToDial,
+} from "./approval.vibe"
+
+export { createTestApprovalDesk } from "./testing.vibe"
+
+export {
+  type CallPlan,
+  type DialDecision,
+  type PlacedCall,
+  approvedText,
+  askToDial,
+  placeCall,
+  planCall,
+  planMatches,
+} from "./dial.vibe"
+
+export {
+  CARRIER_STILL_ON_THE_LINE,
+  type CallStopSignal,
+  MAC_STILL_ON_THE_LINE,
+  type MacLine,
+  type MacLineWatch,
+  type PhoneUi,
+  type StopAsk,
+  askOwnerToStop,
+  canHangUpMacLine,
+  describeStrandedCall,
+  hangUpMacLine,
+  seesEndButton,
+  sessionFromRecord,
+  untilCallStop,
+  wasJustDialed,
+} from "./stop.vibe"
 
 export {
   type AudioRouteLeasePayload,
@@ -50,6 +99,7 @@ export {
 } from "./brain.vibe"
 
 export {
+  CANNOT_HANG_UP_MESSAGE,
   type CallTransport,
   type CarrierTransport,
   type CarrierTransportOptions,

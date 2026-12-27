@@ -21,14 +21,14 @@ lemma storeSecret_ensures(s: PolicyState, secretId: string, apiKey: string)
   }
 }
 
-lemma addAllowlistNumber_ensures(s: PolicyState, destination: string)
-  ensures (inv(s) ==> canAddAllowlistNumber(s, destination) ==> alwaysPolicyIdentifiersNonEmpty(addAllowlistNumber(s, destination)))
-  ensures (inv(s) ==> canAddAllowlistNumber(s, destination) ==> alwaysAuditLogStrictlySequenced(addAllowlistNumber(s, destination)))
-  ensures (inv(s) ==> canAddAllowlistNumber(s, destination) ==> stepClockNeverRegresses(s, addAllowlistNumber(s, destination)))
-  ensures (inv(s) ==> canAddAllowlistNumber(s, destination) ==> stepAuditLogIsAppendOnly(s, "addAllowlistNumber", addAllowlistNumber(s, destination)))
+lemma addAllowlistNumber_ensures(s: PolicyState, destination: string, humanConfirmed: bool)
+  ensures (inv(s) ==> canAddAllowlistNumber(s, destination, humanConfirmed) ==> alwaysPolicyIdentifiersNonEmpty(addAllowlistNumber(s, destination, humanConfirmed)))
+  ensures (inv(s) ==> canAddAllowlistNumber(s, destination, humanConfirmed) ==> alwaysAuditLogStrictlySequenced(addAllowlistNumber(s, destination, humanConfirmed)))
+  ensures (inv(s) ==> canAddAllowlistNumber(s, destination, humanConfirmed) ==> stepClockNeverRegresses(s, addAllowlistNumber(s, destination, humanConfirmed)))
+  ensures (inv(s) ==> canAddAllowlistNumber(s, destination, humanConfirmed) ==> stepAuditLogIsAppendOnly(s, "addAllowlistNumber", addAllowlistNumber(s, destination, humanConfirmed)))
 {
-  if inv(s) && canAddAllowlistNumber(s, destination) {
-    var after := addAllowlistNumber(s, destination);
+  if inv(s) && canAddAllowlistNumber(s, destination, humanConfirmed) {
+    var after := addAllowlistNumber(s, destination, humanConfirmed);
     assert after.allowlist == s.allowlist + ProofLib.Filter((set_x: string) => !((set_x in s.allowlist)), [destination]);
     AddOneStr(s.allowlist, destination);
   }

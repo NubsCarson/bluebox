@@ -290,7 +290,7 @@ export const serveCommand = defineCommand({
     const [
       { DEFAULT_VOICE_ID, resolveHostedBillingConfig, tryParseJsonRecord },
       { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer },
-      { createChatRelayHub },
+      { createApprovalDesk, createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
       { createHostedBillingHttpHandler },
@@ -298,7 +298,7 @@ export const serveCommand = defineCommand({
       { createLiveConsoleApiHandler, loadConsoleKey },
       { publishRelay },
       { createTelephonyStreamHandler },
-      { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
+      { createCliTransports, createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/mcp"),
@@ -415,11 +415,15 @@ export const serveCommand = defineCommand({
         });
 
         const relayHub = await Effect.runPromise(createChatRelayHub());
+        const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);
+        const transports = createCliTransports(dataDir, voiceClientForMcp);
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
           brain: await createLiveCallBrain(),
+          approvals,
+          transports,
         });
 
         let boundUrl = `http://${host}:${String(port)}`;
@@ -428,6 +432,8 @@ export const serveCommand = defineCommand({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
+          approvals,
+          transports,
           getBaseUrl: getPublicBaseUrl,
         });
         const billingHandler = createHostedBillingHttpHandler({ env: process.env });

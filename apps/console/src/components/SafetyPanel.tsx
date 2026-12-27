@@ -18,13 +18,13 @@ const POSTURE_OPTIONS: readonly {
   {
     posture: "Supervised",
     label: "Supervised",
-    summary: "Allowlisted destinations require explicit human approval.",
+    summary: "Allowlisted numbers only. You approve each call with Touch ID or your Mac password.",
     tone: "bg-warn",
   },
   {
     posture: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "Allowlisted destinations may dial while kill switch is clear.",
+    summary: "You still approve each call yourself. After that the agent talks on its own.",
     tone: "bg-info",
   },
 ];
@@ -39,7 +39,7 @@ function AllowlistCard({
   const [phoneInput, setPhoneInput] = useState("");
   const normalizedPreview = normalizePhoneNumber(phoneInput);
   const canAdd =
-    normalizedPreview !== undefined && Policy.canAddAllowlistNumber(snapshot.policy, normalizedPreview);
+    normalizedPreview !== undefined && Policy.canAddAllowlistNumber(snapshot.policy, normalizedPreview, true);
 
   const handleAddAllowlist = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -177,7 +177,7 @@ export function SafetyPanel({
   readonly actions: ConsoleActions;
 }) {
   const canEngageKill = Policy.canEngageKillSwitch(snapshot.policy);
-  const canClearKill = Policy.canClearKillSwitch(snapshot.policy);
+  const canClearKill = Policy.canClearKillSwitch(snapshot.policy, true);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -256,8 +256,8 @@ export function SafetyPanel({
               </span>
               <span className="text-xs text-muted-foreground">
                 {snapshot.policy.killSwitch
-                  ? "All live dialing is hard-blocked until cleared by a human."
-                  : "Immediately blocks live dialing and terminates active calls."}
+                  ? "All live dialing is hard-blocked until you clear it with Touch ID or your password."
+                  : "Blocks new calls, stops the voice and hangs up every running call."}
               </span>
             </div>
             {snapshot.policy.killSwitch ? (

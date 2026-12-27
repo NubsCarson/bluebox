@@ -17,10 +17,10 @@ import {
   createContactsCommand,
   createLiveConsoleApiHandler,
   loadConsoleKey,
-  runCli,
   withBlueboxStore,
   type RegisteredCommand,
 } from "../src/index.ts";
+import { runCliAsTestPerson } from "../src/testing.ts";
 import { startModel, withServe, withTmpDir } from "./harness.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -36,20 +36,23 @@ async function invokeCli(
 }> {
   let stdout = "";
   let stderr = "";
-  const code = await runCli({
-    argv,
-    commands: customCommands,
-    rootDir: REPO_ROOT,
-    cwd: REPO_ROOT,
-    io: {
-      writeOut: (text) => {
-        stdout += text;
-      },
-      writeErr: (text) => {
-        stderr += text;
+  const code = await runCliAsTestPerson(
+    {
+      argv,
+      commands: customCommands,
+      rootDir: REPO_ROOT,
+      cwd: REPO_ROOT,
+      io: {
+        writeOut: (text) => {
+          stdout += text;
+        },
+        writeErr: (text) => {
+          stderr += text;
+        },
       },
     },
-  });
+    () => Promise.resolve({ approved: true, detail: "test person" }),
+  );
   let json: Record<string, unknown> | undefined;
   try {
     const parsed: unknown = JSON.parse(stdout);
@@ -419,7 +422,11 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
         });
         const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
         expect(createdCallId.length).toBeGreaterThan(0);
+        const activeCalls = async () =>
+          ((await (await fetch(`${url}/health`)).json()) as { readonly activeCalls: number }).activeCalls;
+        expect(await activeCalls()).toBe(0);
         await postConsoleAction("approveAndDial", { callId: createdCallId });
+        expect(await activeCalls()).toBe(1);
         await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
         await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
         await postConsoleAction("completeCall", { callId: createdCallId });
@@ -805,7 +812,7 @@ async function callTool(store: BlueboxStoreHandle, name: string, args: Record<st
     relayHub: await Effect.runPromise(createChatRelayHub()),
   });
   return Effect.runPromise(
-    Effect.provide(executeMcpToolAsCallResult({ actorId: "agent", humanConfirmed: true }, name, args), layer),
+    Effect.provide(executeMcpToolAsCallResult({ actorId: "agent" }, name, args), layer),
   );
 }
 
@@ -975,7 +982,7 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
         for (const [mode, dial] of [
           ["Carrier", (id: string) => post("approveAndDial", { callId: id })],
           ["MacContinuity", (id: string) => post("approveAndDial", { callId: id })],
-          ["Carrier", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--confirm", "--data-dir", dir])).stderr })],
+          ["Carrier", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--data-dir", dir])).stderr })],
           ["Carrier", async (id: string) => ({ body: JSON.stringify(await callTool(store, "call_dial", { callId: id })) })],
         ] as const) {
           const callId = `real-${String(Math.random()).slice(2)}`;

@@ -23,6 +23,10 @@ function loadSettings(file: string): void {
 const rootDir = resolveCliRoot(import.meta.dirname);
 loadSettings(path.join(rootDir, ".env"));
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", () => undefined);
+}
+
 process.exitCode = await runCli({
   argv: process.argv.slice(2),
   commands,

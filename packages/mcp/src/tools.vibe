@@ -130,7 +130,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_dial",
-    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'bluebox call live' command can place the call so far.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'bluebox call live' command can place the call so far. That command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -153,7 +153,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_hangup",
-    description: "End or emergency-kill an active call and release the CoreAudio route lease after hangup confirmation.",
+    description: "Hang up a running call for real, give the microphone back only once the line is closed, and clear unconsented recordings. hangupConfirmed has no effect: an agent cannot vouch that a call is over. If it answers STILL ON THE LINE, tell the person at once to end the call by hand.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

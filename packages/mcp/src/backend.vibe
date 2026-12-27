@@ -15,6 +15,16 @@ import {
   scrubSecrets,
   toErrorMessage,
 } from "@bluebox/core"
+import {
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  type CallPlan,
+  type PersonApproval,
+  approvedText,
+  askToDial,
+  planCall,
+  planMatches,
+} from "@bluebox/phone"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import {
   clampContactsLimit,
@@ -33,7 +43,8 @@ export type McpErrorCode =
   | "NOT_ALLOWLISTED"
   | "HUMAN_CONFIRMATION_REQUIRED"
   | "AUDIO_LEASE_BUSY"
-  | "HANGUP_CONFIRMATION_REQUIRED"
+  | "STILL_ON_THE_LINE"
+  | "CALL_STOPPED"
   | "NOT_FOUND"
   | "SECRET_BLOCKED"
   | "STATE_REJECTED"
@@ -49,7 +60,6 @@ export error McpToolError {
 export interface McpCallContext {
   readonly actorId: string
   readonly tokenId?: string
-  readonly humanConfirmed: boolean
   readonly scopes?: readonly string[]
 }
 
@@ -62,6 +72,7 @@ export interface CallTranscriptTurn {
 export interface CallMetaRecord {
   readonly callId: string
   readonly objective: string
+  readonly systemPrompt?: string
   readonly turns: readonly CallTranscriptTurn[]
   readonly createdAt: string
   readonly updatedAt: string
@@ -128,6 +139,8 @@ export service BlueboxMcpBackend {
   getCallMetadata(callId: string): (CallMetaRecord | undefined)!!
   listCallMetadata(): Readonly<Record<string, CallMetaRecord>>!!
   listCallSummaries?(): Readonly<Record<string, CallSummaryRecord>>!!
+  listOwnedCallIds(): readonly string[]!!
+  approveLiveCall(subject: ApprovalSubject): ApprovalOutcome!!
   runRehearsal(input: {
     readonly callId: string
     readonly destination: string
@@ -136,19 +149,14 @@ export service BlueboxMcpBackend {
     readonly callerTurns: readonly string[]
     readonly maxTurns: number
   }): { readonly turns: readonly CallTranscriptTurn[]; readonly summary: string; readonly synthesizedBytes?: number }!McpToolError
-  explainUnavailableDial?(mode: Call.CallMode): string | undefined
-  armPreparedCall?(input: {
-    readonly call: Call.CallSession
-    readonly objective: string
-  }): { readonly armed: boolean; readonly detail?: string }!McpToolError
-  dialPreparedCall(input: {
-    readonly call: Call.CallSession
-    readonly objective: string
+  explainUnavailableDial(mode: Call.CallMode): string | undefined
+  placeCall(input: {
+    readonly plan: CallPlan
+    readonly approval?: PersonApproval
   }): { readonly launched: boolean; readonly detail: string }!McpToolError
   hangupCallTransport(input: {
     readonly callId: string
     readonly kill: boolean
-    readonly hangupConfirmed: boolean
     readonly reason?: string
   }): { readonly confirmed: boolean }!McpToolError
   enqueueRelayCallerTurn(callId: string, heard: string): PendingRelayTurn!!
@@ -435,7 +443,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
       call: existing,
       telUri: `tel:${existing.destination}`,
       policyPosture: policyState.posture,
-      requiresHumanApproval: existing.mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+      requiresHumanApproval: existing.mode !== "Rehearsal",
     }
   }
   if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, false)) {
@@ -467,7 +475,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
     call: session,
     telUri: `tel:${session.destination}`,
     policyPosture: policyState.posture,
-    requiresHumanApproval: mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+    requiresHumanApproval: mode !== "Rehearsal",
   }
 }
 
@@ -577,107 +585,67 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
     })
   }
 
-  if (session.mode !== "Rehearsal") {
-    let policyBefore = try policyMachine.get()
-    const nextClock = Math.max(policyBefore.clock, Math.floor(Date.now() / 1000))
-    if (Policy.canAdvanceClock(policyBefore, nextClock)) {
-      policyBefore = policyMachine.send({ type: "advanceClock", nextClock }) catch () => policyBefore
-    }
-    const policyAfter = policyMachine.send({
-      type: "evaluateDial",
-      destination: session.destination,
-      humanConfirmed: ctx.humanConfirmed,
+  const meta = try backend.getCallMetadata(callId)
+  const plan = planCall(session, approvedText(meta))
+  let approval: PersonApproval | undefined = undefined
+  if (plan.mode !== "Rehearsal") {
+    const unavailable = backend.explainUnavailableDial(plan.mode)
+    const decision = askToDial({
+      policyMachine,
+      unavailable,
+      ask: (subject) => backend.approveLiveCall(subject),
+      subject: { action: "call", destination: plan.destination, text: plan.objective, mode: plan.mode },
+      unchanged: effect () => {
+        const stored = Call.findCall((try callMachine.get()).calls, callId)
+        return planMatches(plan, stored, approvedText(try backend.getCallMetadata(callId)))
+      },
     }) catch effect (err) => {
       throw new McpToolError({ code: "POLICY_DENIED", message: scrubSecrets(toErrorMessage(err)).text })
     }
-    const latestAudit = policyAfter.auditLog[policyAfter.auditLog.length - 1]
-    if (!latestAudit || !latestAudit.permitted) {
-      if (policyBefore.killSwitch) {
+    if (!decision.allowed) {
+      const details = { posture: decision.policy.posture, destination: plan.destination }
+      if (decision.policy.killSwitch) {
         throw new McpToolError({
           code: "KILL_SWITCH_ENGAGED",
           message: "Emergency kill switch is engaged; all live outbound dialing is blocked.",
-          details: { posture: policyBefore.posture, destination: session.destination },
+          details,
         })
       }
-      if (policyBefore.posture === "LocalSafe") {
+      if (decision.policy.posture === "LocalSafe") {
         throw new McpToolError({
           code: "POLICY_DENIED",
           message: "Live dialing is blocked under LocalSafe posture. Use call_rehearse or switch posture in the local Console/CLI.",
-          details: { posture: policyBefore.posture, destination: session.destination },
+          details,
         })
       }
-      if (!policyBefore.allowlist.includes(session.destination)) {
+      if (!decision.policy.allowlist.includes(plan.destination)) {
         throw new McpToolError({
           code: "NOT_ALLOWLISTED",
-          message: `Destination ${session.destination} is not on the Bluebox allowlist.`,
-          details: { posture: policyBefore.posture, destination: session.destination },
+          message: `Destination ${plan.destination} is not on the Bluebox allowlist.`,
+          details,
         })
+      }
+      if (unavailable !== undefined) {
+        throw new McpToolError({ code: "NOT_AVAILABLE", message: unavailable, details })
       }
       throw new McpToolError({
         code: "HUMAN_CONFIRMATION_REQUIRED",
-        message: "Supervised posture requires explicit human confirmation in the local Bluebox Console or CLI before dialing.",
-        details: { posture: policyBefore.posture, callId, telUri: `tel:${session.destination}` },
+        message: `A person has to approve this call on the Mac itself. ${decision.detail}`,
+        details: { posture: decision.policy.posture, callId, telUri: `tel:${plan.destination}` },
       })
     }
+    approval = decision.approval
   }
-  const unavailable = backend.explainUnavailableDial?.(session.mode)
-  if (unavailable !== undefined) {
-    throw new McpToolError({ code: "NOT_AVAILABLE", message: unavailable, details: { callId, destination: session.destination } })
-  }
-
-  if (!Call.canArmCall(callState, callId)) {
+  const latest = try callMachine.get()
+  if (!Call.canArmCall(latest, callId)) {
     throw new McpToolError({
       code: "AUDIO_LEASE_BUSY",
-      message: `CoreAudio route lease is currently held by call "${callState.audioLeaseOwner}".`,
-      details: { audioLeaseOwner: callState.audioLeaseOwner },
+      message: `CoreAudio route lease is currently held by call "${latest.audioLeaseOwner}".`,
+      details: { audioLeaseOwner: latest.audioLeaseOwner },
     })
   }
-
-  const armingState = callMachine.send({ type: "armCall", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
-  }
-  const armingSession = Call.findCall(armingState.calls, callId)
-  const meta = try backend.getCallMetadata(callId)
-  if (backend.armPreparedCall) {
-    backend.armPreparedCall({
-      call: armingSession,
-      objective: meta?.objective ?? "",
-    }) catch effect (err) => {
-      callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => armingState
-      const failedNow = new Date().toISOString()
-      try backend.saveCallMetadata({
-        callId,
-        objective: meta?.objective ?? "",
-        turns: meta?.turns ?? [],
-        createdAt: meta?.createdAt ?? failedNow,
-        updatedAt: failedNow,
-      })
-      throw err
-    }
-  }
-  const armedState = callMachine.send({ type: "markArmed", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
-  }
-  const armedSession = Call.findCall(armedState.calls, callId)
-  const dialed = backend.dialPreparedCall({
-    call: armedSession,
-    objective: meta?.objective ?? "",
-  }) catch effect (err) => {
-    callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => armedState
-    const failedNow = new Date().toISOString()
-    try backend.saveCallMetadata({
-      callId,
-      objective: meta?.objective ?? "",
-      turns: meta?.turns ?? [],
-      createdAt: meta?.createdAt ?? failedNow,
-      updatedAt: failedNow,
-    })
-    throw err
-  }
-  const liveState = callMachine.send({ type: "startLive", callId }) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
-  }
-  const liveSession = Call.findCall(liveState.calls, callId)
+  const dialed = try backend.placeCall({ plan, approval })
+  const liveSession = Call.findCall((try callMachine.get()).calls, callId)
   const liveNow = new Date().toISOString()
   try backend.saveCallMetadata({
     callId,
@@ -688,7 +656,7 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
   })
   return {
     call: liveSession,
-    telUri: `tel:${liveSession.destination}`,
+    telUri: `tel:${plan.destination}`,
     launched: dialed.launched,
     detail: dialed.detail,
   }
@@ -756,42 +724,35 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
   const reason = typeof input.reason === "string" ? input.reason : undefined
   const current = try callMachine.get()
   const found = Call.findCall(current.calls, callId)
+  const owned = try backend.listOwnedCallIds()
+  if (found.callId === "" && owned.includes(callId)) {
+    try backend.hangupCallTransport({ callId, kill: true })
+    return { callId, stopped: true, alreadyTerminal: false }
+  }
   if (found.callId === "") {
     throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
   }
   if (Call.isTerminalCall(found.status)) {
     return { call: found, alreadyTerminal: true }
   }
-  const explicitConfirmed = typeof input.hangupConfirmed === "boolean" ? input.hangupConfirmed : undefined
-  if (found.needsHangup && explicitConfirmed !== true) {
-    throw new McpToolError({
-      code: "HANGUP_CONFIRMATION_REQUIRED",
-      message: "MacContinuity live call requires confirmed hangup before releasing the CoreAudio route lease.",
-      details: { callId, needsHangup: true },
-    })
-  }
-  const hangupConfirmed = explicitConfirmed ?? !found.needsHangup
   const transportRes = try backend.hangupCallTransport({
     callId,
     kill,
-    hangupConfirmed,
     ...(reason ? { reason } : {}),
   })
-  const finalConfirmed = hangupConfirmed && transportRes.confirmed
-  if (found.needsHangup && !finalConfirmed) {
+  if (!transportRes.confirmed) {
     throw new McpToolError({
-      code: "HANGUP_CONFIRMATION_REQUIRED",
-      message: "Transport could not confirm hangup before releasing the CoreAudio route lease.",
-      details: { callId, needsHangup: true },
+      code: "STILL_ON_THE_LINE",
+      message: "STILL ON THE LINE: the hang-up is not confirmed. Tell the person at once to end the call by hand.",
+      details: { callId },
     })
   }
-  const next = callMachine.send(
-    kill
-      ? { type: "killCall", callId, hangupConfirmed: finalConfirmed }
-      : { type: "endCall", callId, hangupConfirmed: finalConfirmed },
-  ) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
-  }
+  const closed = try callMachine.get()
+  const next = Call.isTerminalCall(Call.findCall(closed.calls, callId).status)
+    ? closed
+    : callMachine.send({ type: kill ? "killCall" : "endCall", callId, hangupConfirmed: true }) catch effect (err) => {
+        throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
+      }
   const meta = try backend.getCallMetadata(callId)
   const endedNow = new Date().toISOString()
   try backend.saveCallMetadata({
@@ -871,7 +832,6 @@ effect function handleCallRelayReply(ctx: McpCallContext, input: Record<string, 
         try backend.hangupCallTransport({
           callId,
           kill: false,
-          hangupConfirmed: true,
           reason: "relay_end_call",
         })
         callState = callMachine.send(
@@ -901,6 +861,13 @@ effect function handleCallRelayReply(ctx: McpCallContext, input: Record<string, 
   }
 }
 
+export effect function countRunningCalls(callState: Call.CallState): number!!BlueboxMcpBackend {
+  const backend = try BlueboxMcpBackend
+  const owned = try backend.listOwnedCallIds()
+  const running = callState.calls.filter((call) => Call.isRunningCall(call.status)).map((call) => call.callId)
+  return new Set([...running, ...owned]).size
+}
+
 effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireScope(ctx, "policy:read")
   const policyMachine = try Policy.Machine
@@ -918,7 +885,7 @@ effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, un
     configuredSecretIds: policyState.configuredSecretIds,
     clock: policyState.clock,
     audioLeaseOwner: callState.audioLeaseOwner,
-    activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+    activeCalls: try countRunningCalls(callState),
     activePairingTokens: pairingState.tokens.filter((t) => CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pairingState.clock)).length,
     recentAudit: policyState.auditLog.slice(-auditLimit),
   }

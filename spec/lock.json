@@ -9,16 +9,16 @@
         "ea7418671037"
       ],
       "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
-        "52aed037f512",
-        "9b0e58282dce"
+        "de32bd6879f7",
+        "fb924584f114"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
-        "9eb508d01cfc"
+        "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "4ed1a733dd66",
+        "363264a7513c",
         "c8fbce248764",
-        "06a5a8cdb4de"
+        "30561654e714"
       ]
     },
     "spec/console/index.md": {
@@ -48,22 +48,22 @@
     },
     "spec/policy/index.md": {
       "@document": [
-        "0e741fee16ee"
+        "173eaa768443"
       ],
       "## Story: Isolate provider secrets and govern outbound dialing safety postures": [
-        "0009b5efa380"
+        "c6820f6f9cfa"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "0b142952f7d7",
-        "34fd1e130a36"
+        "1ff3524163dd",
+        "287fce49f441"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
         "b81447d1a293"
       ],
       "Story: Evaluate outbound dial attempts and record an immutable audit trail / Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record": [
-        "6547a6245d2d",
-        "79cf494d552b",
-        "2fe476ccb0e5"
+        "3bdf983d3a7a",
+        "dd168e6e8e1a",
+        "eb8e35cbd2ed"
       ]
     },
     "spec/pairing/index.md": {
@@ -88,7 +88,7 @@
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
         "16a49c2d3b22",
         "4836e90230e4",
-        "20da63c73570"
+        "71fbc5d83dda"
       ]
     },
     "spec/index.md": {

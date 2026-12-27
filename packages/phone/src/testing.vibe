@@ -1,0 +1,24 @@
+// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+import { type ApprovalDesk, type PersonPrompt, type StopLog, makeApprovalDesk } from "./approval.vibe"
+
+module node {
+  /** @throws {never} */
+  export function insideTestRunner(): boolean {
+    return process.env["VITEST"] !== undefined
+  }
+}
+
+import { insideTestRunner } from node
+
+const NOT_A_TEST = "Only a test run can answer for a person."
+
+export function createTestApprovalDesk(
+  prompt: PersonPrompt,
+  stops: StopLog = { lastStop: () => "" },
+  now?: () => number,
+): ApprovalDesk {
+  const answer: PersonPrompt = insideTestRunner()
+    ? prompt
+    : () => Promise.resolve({ approved: false, detail: NOT_A_TEST })
+  return makeApprovalDesk(answer, stops, now)
+}

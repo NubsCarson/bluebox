@@ -134,7 +134,7 @@ function CallSessionItem({
             <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
               Start it in your terminal:
               <CopyButton
-                text={`pnpm bluebox call live --mode ${call.mode} --to ${call.destination} --voice ${call.voiceId} --confirm`}
+                text={`pnpm bluebox call live --mode ${call.mode} --to ${call.destination} --voice ${call.voiceId}`}
                 ariaLabel="Copy call command"
                 variant="subtle"
               />

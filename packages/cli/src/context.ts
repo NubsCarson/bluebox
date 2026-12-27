@@ -1,19 +1,24 @@
 import {
-  Call,
-  CoreSpec,
   Policy,
   scrubSecrets,
   sha256Hex,
   toErrorMessage,
+  type Call,
 } from "@bluebox/core";
 import {
+  askToDial,
   createCarrierTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   createVoiceClientBridge,
   openBlueboxStore,
+  untilCallStop,
+  type ApprovalDesk,
+  type ApprovalSubject,
   type BlueboxStoreHandle,
+  type CallStopSignal,
   type CallTransport,
+  type PersonApproval,
 } from "@bluebox/phone";
 import {
   DEFAULT_VOICE_DAEMON_HOST,
@@ -22,10 +27,13 @@ import {
   resolveDataDir,
   type VoiceClient,
 } from "@bluebox/voice";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import path from "node:path";
+import { runBlueboxHelper } from "./commands/setup.ts";
 
 export { resolveDataDir };
+
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export async function withBlueboxStore<A>(
   dataDir: string,
@@ -71,6 +79,7 @@ export function createCliTransports(
       voiceBridge,
       dataDir,
       binDir: path.join(dataDir, "bin"),
+      phoneUi: (args) => runBlueboxHelper(dataDir, args),
     }),
     Carrier: createCarrierTransport({ voiceBridge }),
   };
@@ -85,27 +94,68 @@ export function describeStillRunning(
   ].join(" ");
 }
 
-export async function evaluateLiveDialPolicy(
-  store: BlueboxStoreHandle,
-  destination: string,
-  humanConfirmed: boolean,
-  mode: Call.CallMode,
-): Promise<{ readonly allowed: boolean; readonly policy: Policy.PolicyState }> {
-  let policy = await Effect.runPromise(store.policyMachine.get());
-  if (mode !== "Rehearsal" && Policy.canEvaluateDial(policy, destination, humanConfirmed)) {
-    policy = await Effect.runPromise(
-      store.policyMachine.send({ type: "evaluateDial", destination, humanConfirmed }),
-    );
+export function explainLiveDialDenial(policy: Policy.PolicyState, destination: string): string | undefined {
+  if (policy.killSwitch) return "Kill switch is engaged.";
+  if (policy.posture === "LocalSafe") {
+    return 'Posture is LocalSafe (switch to Supervised or LiveAutonomous via "bluebox policy posture Supervised").';
   }
-  const allowed = CoreSpec.liveDialAllowedByPolicy(
-    policy.posture,
-    policy.killSwitch,
-    policy.allowlist,
-    destination,
-    humanConfirmed,
-    mode,
+  if (!policy.allowlist.includes(destination)) {
+    return `Destination ${destination} is not allowlisted (run "bluebox allowlist add ${destination}").`;
+  }
+  return undefined;
+}
+
+export async function recordDialWithoutYes(store: BlueboxStoreHandle, destination: string): Promise<Policy.PolicyState> {
+  const policy = await Effect.runPromise(store.policyMachine.get());
+  if (!Policy.canEvaluateDial(policy, destination, false)) return policy;
+  return Effect.runPromise(store.policyMachine.send({ type: "evaluateDial", destination, humanConfirmed: false }));
+}
+
+export async function approveLiveDial(
+  store: BlueboxStoreHandle,
+  approvals: ApprovalDesk,
+  subject: ApprovalSubject,
+): Promise<
+  | { readonly allowed: true; readonly approval: PersonApproval }
+  | { readonly allowed: false; readonly reason: string }
+> {
+  const decision = await Effect.runPromise(
+    askToDial({
+      policyMachine: store.policyMachine,
+      ask: (asked) => approvals.request(asked),
+      subject,
+      unchanged: () => Effect.succeed(true),
+    }),
   );
-  return { allowed, policy };
+  if (decision.allowed) return decision;
+  return {
+    allowed: false,
+    reason: explainLiveDialDenial(decision.policy, subject.destination) ?? decision.detail,
+  };
+}
+
+export function watchCallStop(
+  store: BlueboxStoreHandle,
+  callId: () => string,
+  onStop: (signal: CallStopSignal) => void,
+): () => void {
+  let watching = true;
+  const fiber = Effect.runFork(
+    untilCallStop(store, callId).pipe(
+      Effect.matchCause({
+        onFailure: () => {
+          if (watching) onStop({ reason: "the stop switch could not be read", hungUpByHand: false });
+        },
+        onSuccess: (signal) => {
+          if (watching) onStop(signal);
+        },
+      }),
+    ),
+  );
+  return () => {
+    watching = false;
+    void Effect.runPromise(Fiber.interrupt(fiber));
+  };
 }
 
 export async function ensureLiveCallRecord(
@@ -129,6 +179,7 @@ export async function ensureLiveCallRecord(
   );
   const now = Date.now();
   const status = input.status ?? existing?.status ?? "CallLive";
+  const starting = status === "CallLive" && input.ended !== true;
   await Effect.runPromise(
     store
       .upsertCallRecord({
@@ -151,11 +202,11 @@ export async function ensureLiveCallRecord(
         audioRouteLeased: existing?.audioRouteLeased ?? false,
         needsHangup: input.ended ? false : (existing?.needsHangup ?? false),
         turnCount: input.turnCount ?? existing?.turnCount ?? 0,
-        outcome: input.outcome ?? existing?.outcome ?? "",
-        metadataJson: existing?.metadataJson ?? "{}",
+        outcome: input.outcome ?? (starting ? "" : (existing?.outcome ?? "")),
+        metadataJson: starting ? JSON.stringify({ ownerPid: process.pid }) : (existing?.metadataJson ?? "{}"),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
-        endedAt: input.ended || Call.isTerminalCall(status) ? (existing?.endedAt ?? now) : existing?.endedAt,
+        endedAt: starting ? undefined : (existing?.endedAt ?? now),
       })
       .pipe(Effect.catch(() => Effect.void)),
   );
@@ -167,6 +218,31 @@ export async function recordCallTrouble(store: BlueboxStoreHandle, callId: strin
     store.recordCallTurn({ callId, speaker: "TurnSystem", text }).pipe(Effect.catch(() => Effect.void)),
   );
   return text;
+}
+
+export async function endLiveCallRecord(
+  store: BlueboxStoreHandle,
+  input: Parameters<typeof ensureLiveCallRecord>[1] & { readonly outcome: string; readonly unconfirmed: boolean },
+): Promise<void> {
+  if (!input.unconfirmed) {
+    await ensureLiveCallRecord(store, { ...input, ended: true });
+    return;
+  }
+  const record = await Effect.runPromise(
+    store.getCallRecord(input.callId).pipe(Effect.catch(() => Effect.succeed(undefined))),
+  );
+  if (record?.outcome === "hung-up-by-hand") {
+    await ensureLiveCallRecord(store, {
+      ...input,
+      status: "CallKilled",
+      outcome: "a person confirmed that the call is over",
+      ended: true,
+    });
+    return;
+  }
+  await Effect.runPromise(
+    store.markCallUnconfirmed(input.callId, input.outcome).pipe(Effect.catch(() => Effect.void)),
+  );
 }
 
 export async function waitForShutdownSignal(
@@ -184,8 +260,7 @@ export async function waitForShutdownSignal(
     const done = () => {
       if (settled) return;
       settled = true;
-      process.off("SIGINT", done);
-      process.off("SIGTERM", done);
+      for (const name of STOP_SIGNALS) process.off(name, done);
       if (watchStdinEof) {
         process.stdin.off("end", done);
         process.stdin.off("close", done);
@@ -195,8 +270,7 @@ export async function waitForShutdownSignal(
       }
       resolve();
     };
-    process.on("SIGINT", done);
-    process.on("SIGTERM", done);
+    for (const name of STOP_SIGNALS) process.on(name, done);
     if (watchStdinEof) {
       process.stdin.on("end", done);
       process.stdin.on("close", done);
