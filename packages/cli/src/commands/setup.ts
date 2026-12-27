@@ -38,14 +38,19 @@ const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
 
-function runQuickCmdAsync(cmd: string, args: readonly string[], timeoutMs = 4000): Promise<string | undefined> {
+function runQuickCmdAsync(
+  cmd: string,
+  args: readonly string[],
+  timeoutMs = 4000,
+  keepOutputOnFailure = false,
+): Promise<string | undefined> {
   return new Promise((resolve) => {
     execFile(
       cmd,
       [...args],
       { encoding: "utf8", timeout: timeoutMs, maxBuffer: 256 * 1024 },
       (err, stdout) => {
-        if (err) {
+        if (err && !keepOutputOnFailure) {
           resolve(undefined);
           return;
         }
@@ -79,17 +84,14 @@ export async function runBlueboxHelper(
       fs.closeSync(fd);
 
       const { Duration, Effect } = await import("effect");
-      const launched = await new Promise<boolean>((resolve) => {
+      await new Promise<void>((resolve) => {
         execFile(
           "open",
           ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args],
           { encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 },
-          (err) => resolve(err === null),
+          () => resolve(),
         );
       });
-      if (!launched) {
-        return undefined;
-      }
 
       for (let attempt = 0; attempt < 15; attempt += 1) {
         if (fs.existsSync(outFile)) {
@@ -108,7 +110,7 @@ export async function runBlueboxHelper(
     }
   }
 
-  const raw = await runQuickCmdAsync(binPath, args, 4000);
+  const raw = await runQuickCmdAsync(binPath, args, 4000, true);
   if (!raw || !raw.startsWith("{")) return undefined;
   try {
     return JSON.parse(raw) as Record<string, unknown>;
@@ -207,14 +209,14 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
     {
       id: "mac-accessibility",
       layer: "phone-mac",
-      label: "BlueboxHelper.app Accessibility (Auto-Click Banner)",
+      label: "BlueboxHelper.app Accessibility (Presses End for You)",
       status: process.platform !== "darwin" ? "optional" : accessibilityTrusted ? "ready" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
           : accessibilityTrusted
             ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
-            : "Optional (for hands-free iPhone Continuity): toggle BlueboxHelper ON in Accessibility.",
+            : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
       ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
     },
     {

@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const allowlistCommand = defineCommand({
   name: "allowlist",
-  summary: "List, add, or remove normalized E.164 phone numbers on the Bluebox outbound dial allowlist",
+  summary: "List, add (a person confirms each number with Touch ID or password), or remove E.164 numbers on the outbound dial allowlist",
   usage: "bluebox allowlist <list|add|remove> [<number>] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
@@ -13,8 +13,17 @@ export const allowlistCommand = defineCommand({
       return { ok: false, exitCode: 2, message: `Unknown allowlist subcommand "${sub}". Expected list, add, or remove.` };
     }
 
-    const [{ Policy, formatPhoneDisplay, normalizePhoneNumber }, { Effect }, { resolveDataDir, withBlueboxStore }] =
-      await Promise.all([import("@bluebox/core"), import("effect"), import("../context.ts")]);
+    const [
+      { Policy, formatPhoneDisplay, normalizePhoneNumber },
+      { createApprovalDesk },
+      { Effect },
+      { resolveDataDir, withBlueboxStore },
+    ] = await Promise.all([
+      import("@bluebox/core"),
+      import("@bluebox/phone"),
+      import("effect"),
+      import("../context.ts"),
+    ]);
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
@@ -40,9 +49,19 @@ export const allowlistCommand = defineCommand({
       }
 
       if (sub === "add") {
-        if (Policy.canAddAllowlistNumber(state, normalized)) {
+        if (Policy.canAddAllowlistNumber(state, normalized, true)) {
+          const approvals = createApprovalDesk(ctx.askPerson);
+          const subject = { action: "allowlist" as const, destination: normalized, text: "" };
+          const answer = await Effect.runPromise(approvals.request(subject));
+          if (!answer.approved) {
+            return { ok: false, exitCode: 1, message: `${normalized} was not added. ${answer.detail}` };
+          }
           state = await Effect.runPromise(
-            store.policyMachine.send({ type: "addAllowlistNumber", destination: normalized }),
+            store.policyMachine.send({
+              type: "addAllowlistNumber",
+              destination: normalized,
+              humanConfirmed: approvals.spend(answer.approval, subject),
+            }),
           );
         }
         return {

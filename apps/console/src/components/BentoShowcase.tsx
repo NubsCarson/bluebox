@@ -17,12 +17,12 @@ const POSTURE_MODES: readonly {
   {
     id: "Supervised",
     label: "Supervised",
-    summary: "Allowlisted destinations require your explicit approval click before dialing.",
+    summary: "Allowlisted numbers only. You approve each call with Touch ID or your Mac password.",
   },
   {
     id: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "Trusted allowlisted numbers dial smoothly while the hardware kill switch is clear.",
+    summary: "You still approve each call yourself. Then the agent talks on its own while the hardware kill switch is clear.",
   },
 ];
 

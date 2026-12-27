@@ -37,6 +37,7 @@ async function invokeCli(
     commands: customCommands,
     rootDir: REPO_ROOT,
     cwd: REPO_ROOT,
+    askPerson: () => Promise.resolve({ approved: true, detail: "test person" }),
     io: {
       writeOut: (text) => {
         stdout += text;
@@ -439,7 +440,11 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
           });
           const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
           expect(createdCallId.length).toBeGreaterThan(0);
+          const activeCalls = async () =>
+            ((await (await fetch(`${running.url}/health`)).json()) as { readonly activeCalls: number }).activeCalls;
+          expect(await activeCalls()).toBe(0);
           await postConsoleAction("approveAndDial", { callId: createdCallId });
+          expect(await activeCalls()).toBe(1);
           await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
           await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
           await postConsoleAction("completeCall", { callId: createdCallId });

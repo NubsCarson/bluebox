@@ -19,6 +19,7 @@ import {
   type StdioServerOptions,
 } from "./platform.ts"
 import {
+  BlueboxMcpBackend,
   captureBlueboxMcpLayer,
   executeMcpToolAsCallResult,
   type BlueboxMcpCoreServices,
@@ -91,14 +92,17 @@ export effect function startHttpMcpServer(
           resolvedIssuer !== "" ? resolvedIssuer : `http://${fallbackHost}:${String(port)}`
 
         if (request.pathname === "/health" && request.method === "GET") {
-          const [voiceState, policyState, callState, pairingState] = await runPromise(
+          const [voiceState, policyState, callState, pairingState, runningCalls] = await runPromise(
             Effect.provide(
               effect {
                 const v = try (try Voice.Machine).get()
                 const p = try (try Policy.Machine).get()
                 const c = try (try Call.Machine).get()
                 const pa = try (try Pairing.Machine).get()
-                return [v, p, c, pa] as const
+                const backend = try BlueboxMcpBackend
+                const owned = backend.listOwnedCallIds === undefined ? [] : try backend.listOwnedCallIds()
+                const machineCallIds = c.calls.filter((call) => Call.isRunningCall(call.status)).map((call) => call.callId)
+                return [v, p, c, pa, new Set([...machineCallIds, ...owned]).size] as const
               },
               runtimeLayer,
             ),
@@ -111,7 +115,7 @@ export effect function startHttpMcpServer(
             posture: policyState.posture,
             killSwitch: policyState.killSwitch,
             activeVoices: voiceState.voices.filter((v) => v.active).length,
-            activeCalls: callState.calls.filter((c) => !Call.isTerminalCall(c.status)).length,
+            activeCalls: runningCalls,
             audioLeaseOwner: callState.audioLeaseOwner,
             activePairingTokens: pairingState.tokens.filter((t) => t.status === "TokenActive").length,
           })

@@ -19,8 +19,14 @@ export const policyCommand = defineCommand({
       }
     }
 
-    const [{ Policy }, { Effect }, { resolveDataDir, withBlueboxStore }] = await Promise.all([
+    const [
+      { Policy },
+      { createCallOrchestrator },
+      { Effect },
+      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
+    ] = await Promise.all([
       import("@bluebox/core"),
+      import("@bluebox/phone"),
       import("effect"),
       import("../context.ts"),
     ]);
@@ -64,13 +70,22 @@ export const policyCommand = defineCommand({
       }
 
       if (sub === "kill") {
-        if (Policy.canEngageKillSwitch(state)) {
-          state = await Effect.runPromise(store.policyMachine.send({ type: "engageKillSwitch" }));
+        const orchestrator = createCallOrchestrator({
+          store,
+          transports: createCliTransports(dataDir, createCliVoiceClient({ dataDir })),
+        });
+        const result = await Effect.runPromise(orchestrator.emergencyKillAll("killed"));
+        state = await Effect.runPromise(store.policyMachine.get());
+        const data = { posture: state.posture, killSwitch: state.killSwitch, ...result };
+        if (result.stillRunning.length > 0) {
+          return { ok: false, exitCode: 1, message: describeStillRunning(result.stillRunning), data };
         }
         return {
           ok: true,
-          data: { posture: state.posture, killSwitch: state.killSwitch },
-          lines: ["Emergency kill switch ENGAGED — all live outbound dialing blocked."],
+          data,
+          lines: [
+            `Emergency kill switch ENGAGED — all live outbound dialing blocked, ${String(result.killedCallIds.length)} call(s) ended.`,
+          ],
         };
       }
 

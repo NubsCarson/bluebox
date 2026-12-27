@@ -1,13 +1,21 @@
 import {
-  Call,
   CoreSpec,
   Policy,
   sha256Hex,
+  type Call,
 } from "@bluebox/core";
 import {
+  createCarrierTransport,
+  createMacContinuityTransport,
+  createRehearsalTransport,
+  createVoiceClientBridge,
   openBlueboxStore,
   resolveDataDir,
+  untilCallStop,
+  type ApprovalDesk,
   type BlueboxStoreHandle,
+  type CallStopSignal,
+  type CallTransport,
 } from "@bluebox/phone";
 import {
   DEFAULT_VOICE_DAEMON_HOST,
@@ -15,7 +23,9 @@ import {
   createVoiceClient,
   type VoiceClient,
 } from "@bluebox/voice";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import path from "node:path";
+import { runBlueboxHelper } from "./commands/setup.ts";
 
 export { resolveDataDir };
 
@@ -52,6 +62,43 @@ export function createCliVoiceClient(options: {
   });
 }
 
+export function createCliTransports(
+  dataDir: string,
+  voiceClient: VoiceClient,
+): Readonly<Record<Call.CallMode, CallTransport>> {
+  const voiceBridge = createVoiceClientBridge(voiceClient);
+  return {
+    Rehearsal: createRehearsalTransport({ voiceBridge }),
+    MacContinuity: createMacContinuityTransport({
+      voiceBridge,
+      dataDir,
+      binDir: path.join(dataDir, "bin"),
+      phoneUi: (args) => runBlueboxHelper(dataDir, args),
+    }),
+    Carrier: createCarrierTransport({ voiceBridge }),
+  };
+}
+
+export function describeStillRunning(
+  stillRunning: readonly { readonly callId: string; readonly detail: string }[],
+): string {
+  return [
+    `New calls are blocked, but ${String(stillRunning.length)} call(s) could not be ended:`,
+    ...stillRunning.map((call) => `${call.callId}: ${call.detail}`),
+  ].join(" ");
+}
+
+export function explainLiveDialDenial(policy: Policy.PolicyState, destination: string): string | undefined {
+  if (policy.killSwitch) return "Kill switch is engaged.";
+  if (policy.posture === "LocalSafe") {
+    return 'Posture is LocalSafe (switch to Supervised or LiveAutonomous via "bluebox policy posture Supervised").';
+  }
+  if (!policy.allowlist.includes(destination)) {
+    return `Destination ${destination} is not allowlisted (run "bluebox allowlist add ${destination}").`;
+  }
+  return undefined;
+}
+
 export async function evaluateLiveDialPolicy(
   store: BlueboxStoreHandle,
   destination: string,
@@ -75,6 +122,55 @@ export async function evaluateLiveDialPolicy(
   return { allowed, policy };
 }
 
+export async function approveLiveDial(
+  store: BlueboxStoreHandle,
+  approvals: ApprovalDesk,
+  destination: string,
+  text: string,
+): Promise<{ readonly allowed: true } | { readonly allowed: false; readonly reason: string }> {
+  const before = await Effect.runPromise(store.policyMachine.get());
+  const denied = explainLiveDialDenial(before, destination);
+  if (denied !== undefined) {
+    await evaluateLiveDialPolicy(store, destination, false, "Carrier");
+    return { allowed: false, reason: denied };
+  }
+  const subject = { action: "call" as const, destination, text };
+  const answer = await Effect.runPromise(approvals.request(subject));
+  const confirmed = answer.approved && approvals.spend(answer.approval, subject);
+  const { allowed, policy } = await evaluateLiveDialPolicy(store, destination, confirmed, "Carrier");
+  if (allowed) return { allowed: true };
+  return {
+    allowed: false,
+    reason: answer.approved
+      ? (explainLiveDialDenial(policy, destination) ?? "The approval ran out before the call could start.")
+      : answer.detail,
+  };
+}
+
+export function watchCallStop(
+  store: BlueboxStoreHandle,
+  callId: () => string,
+  onStop: (signal: CallStopSignal) => void,
+): () => void {
+  let watching = true;
+  const fiber = Effect.runFork(
+    untilCallStop(store, callId).pipe(
+      Effect.matchCause({
+        onFailure: () => {
+          if (watching) onStop({ reason: "the stop switch could not be read", hungUpByHand: false });
+        },
+        onSuccess: (signal) => {
+          if (watching) onStop(signal);
+        },
+      }),
+    ),
+  );
+  return () => {
+    watching = false;
+    void Effect.runPromise(Fiber.interrupt(fiber));
+  };
+}
+
 export async function ensureLiveCallRecord(
   store: BlueboxStoreHandle,
   input: {
@@ -96,6 +192,7 @@ export async function ensureLiveCallRecord(
   );
   const now = Date.now();
   const status = input.status ?? existing?.status ?? "CallLive";
+  const starting = status === "CallLive" && input.ended !== true;
   await Effect.runPromise(
     store
       .upsertCallRecord({
@@ -118,11 +215,11 @@ export async function ensureLiveCallRecord(
         audioRouteLeased: existing?.audioRouteLeased ?? false,
         needsHangup: input.ended ? false : (existing?.needsHangup ?? false),
         turnCount: input.turnCount ?? existing?.turnCount ?? 0,
-        outcome: input.outcome ?? existing?.outcome ?? "",
-        metadataJson: existing?.metadataJson ?? "{}",
+        outcome: input.outcome ?? (starting ? "" : (existing?.outcome ?? "")),
+        metadataJson: starting ? JSON.stringify({ ownerPid: process.pid }) : (existing?.metadataJson ?? "{}"),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
-        endedAt: input.ended || Call.isTerminalCall(status) ? (existing?.endedAt ?? now) : existing?.endedAt,
+        endedAt: starting ? undefined : (existing?.endedAt ?? now),
       })
       .pipe(Effect.catch(() => Effect.void)),
   );

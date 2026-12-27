@@ -19,16 +19,19 @@ import {
 } from "./brain.vibe"
 import {
   type AudioLeaseConflictError,
-  type HangupRequiredError,
+  HangupRequiredError,
   PhoneTransportError,
   type SecretVaultError,
   type StorageError,
   UnsupportedPlatformError,
 } from "./errors.vibe"
+import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine } from "./stop.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
 export { CARTESIA_API_KEY_SECRET_ID }
 export const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
+export const CANNOT_HANG_UP_MESSAGE =
+  "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"bluebox setup --open accessibility\" and switch BlueboxHelper on."
 export const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "Phone",
   "FaceTime",
@@ -78,6 +81,7 @@ export interface MacCommandRunner {
     file: string,
     args: readonly string[],
     stdin: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<{ readonly stdout: string; readonly stderr: string }>
   spawnTap?(
     file: string,
@@ -322,6 +326,7 @@ module node {
     file: string,
     args: readonly string[],
     stdinBytes: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<{ readonly stdout: string; readonly stderr: string }> {
     return new Promise((resolve, reject) => {
       let settled = false
@@ -332,7 +337,10 @@ module node {
       }
       const child = cpSpawn(file, [...args], {
         stdio: ["pipe", "pipe", "pipe"],
-        signal: AbortSignal.timeout(DEFAULT_EXEC_TIMEOUT_MS),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(DEFAULT_EXEC_TIMEOUT_MS),
+          ...(signal === undefined ? [] : [signal]),
+        ]),
       })
       const outChunks: Buffer[] = []
       const errChunks: Buffer[] = []
@@ -763,6 +771,7 @@ export interface MacContinuityTransportOptions {
   readonly onTapAudioChunk?: (chunk: Uint8Array) => void
   readonly platformOverride?: string
   readonly runner?: MacCommandRunner
+  readonly phoneUi?: PhoneUi
 }
 
 export interface MacContinuityTransport extends CallTransport {
@@ -797,6 +806,45 @@ function parseRoutePair(rawStdout: string): { readonly input: string; readonly o
   return undefined
 }
 
+effect function closeMacCall(
+  context: TransportCallContext,
+  phoneUi: PhoneUi | undefined,
+  restoreRoute: (input: string, output: string) => string!PhoneTransportError,
+): TransportHangupResult!(PhoneTransportError | StorageError | AudioLeaseConflictError | HangupRequiredError) {
+  const current = try context.store.readAudioRouteLease()
+  const lease = current?.callId === context.callId ? current : undefined
+  if (lease === undefined) {
+    return { hangupConfirmed: true, leaseReleased: false }
+  }
+  if (lease.needsHangup) {
+    const line = try hangUpMacLine(phoneUi)
+    if (line === "still-there" || (line === "cannot-see" && !context.hangupConfirmed)) {
+      throw new HangupRequiredError({ callId: context.callId, detail: MAC_STILL_ON_THE_LINE })
+    }
+  }
+  let restoreFailure = ""
+  if (lease.previousInput !== "" && lease.previousOutput !== "") {
+    restoreFailure = effect {
+      try restoreRoute(lease.previousInput, lease.previousOutput)
+      return ""
+    } catch (err) => err.detail
+  }
+  const released = try context.store.releaseAudioRouteLease(context.callId, true)
+  if (restoreFailure !== "") {
+    throw new PhoneTransportError({
+      transport: "mac-continuity",
+      operation: "restoreAudioRoute",
+      detail: `The call is over, but your microphone could not be switched back: ${restoreFailure}`,
+    })
+  }
+  return {
+    hangupConfirmed: true,
+    leaseReleased: released !== undefined,
+    restoredInput: released?.previousInput,
+    restoredOutput: released?.previousOutput,
+  }
+}
+
 export function createMacContinuityTransport(options?: MacContinuityTransportOptions): MacContinuityTransport {
   const binDir = options?.binDir ?? defaultBlueboxBinDir()
   const routeBin = joinBinPath(binDir, "bluebox-audio-route")
@@ -821,6 +869,7 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
     options?.playAudioToVirtualMic ??
     (!hasCustomRunner && checkFileExists(duplexScript) && checkFileExists(pythonBin))
   const activeTaps = new Map<string, TapProcessHandle>()
+  const activeSpeech = new Map<string, AbortController>()
 
   effect function ensureMacOs(): void!UnsupportedPlatformError {
     const platform = options?.platformOverride ?? currentPlatform()
@@ -847,6 +896,7 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
   }
 
   effect function playWavToVirtualMic(
+    callId: string,
     operation: string,
     wavBytes: Uint8Array,
     tailMs: number,
@@ -888,8 +938,13 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         detail: "Custom MacCommandRunner does not implement execFileWithStdin for virtual mic playback",
       })
     }
+    const speech = new AbortController()
+    activeSpeech.set(callId, speech)
     try tryPromise({
-      try: () => execStdin(pythonBin, playArgs, wavBytes),
+      try: () =>
+        execStdin(pythonBin, playArgs, wavBytes, speech.signal).finally(() => {
+          activeSpeech.delete(callId)
+        }),
       catch: (cause) =>
         new PhoneTransportError({
           transport: "mac-continuity",
@@ -917,6 +972,13 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
     },
     effect arm(context) {
       try ensureMacOs()
+      if (!(try canHangUpMacLine(options?.phoneUi))) {
+        throw new PhoneTransportError({
+          transport: "mac-continuity",
+          operation: "arm",
+          detail: CANNOT_HANG_UP_MESSAGE,
+        })
+      }
       const currentRaw = try runMacCommand("readAudioRoute", routeBin, [])
       const current = parseRoutePair(currentRaw)
       if (current === undefined) {
@@ -1001,32 +1063,25 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         container: "wav",
       })
       const padded = appendSilenceTailWav(rawWav, 48000, 150)
-      try playWavToVirtualMic("speak", padded, 0)
+      try playWavToVirtualMic(context.callId, "speak", padded, 0)
       return { audio: padded, byteLength: padded.byteLength }
     },
-    effect sendDtmf(_context, digits) {
+    effect sendDtmf(context, digits) {
       try ensureMacOs()
       const wav = try encodeDtmfWav("mac-continuity", digits, 48000)
-      try playWavToVirtualMic("sendDtmf", wav, 150)
+      try playWavToVirtualMic(context.callId, "sendDtmf", wav, 150)
       return wav
     },
     effect hangup(context) {
-      try ensureMacOs()
-      const released = try context.store.releaseAudioRouteLease(context.callId, context.hangupConfirmed)
+      activeSpeech.get(context.callId)?.abort()
       const tap = activeTaps.get(context.callId)
       if (tap !== undefined) {
         activeTaps.delete(context.callId)
         try sync(() => tap.stop())
       }
-      if (released !== undefined && released.previousInput !== "" && released.previousOutput !== "") {
-        try runMacCommand("restoreAudioRoute", routeBin, [released.previousInput, released.previousOutput])
-      }
-      return {
-        hangupConfirmed: context.hangupConfirmed,
-        leaseReleased: released !== undefined,
-        restoredInput: released?.previousInput,
-        restoredOutput: released?.previousOutput,
-      }
+      return try closeMacCall(context, options?.phoneUi, (input, output) =>
+        runMacCommand("restoreAudioRoute", routeBin, [input, output]),
+      )
     },
   }
 }

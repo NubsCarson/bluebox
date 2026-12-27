@@ -19,6 +19,14 @@ process.exitCode = await runCli({
   commands,
   rootDir,
   cwd: process.cwd(),
+  ...(process.platform === "darwin"
+    ? {
+        askPerson: async (question: string) => {
+          const { NO_PERSON_WINDOW_MESSAGE, macPersonPrompt } = await import("@bluebox/phone");
+          return macPersonPrompt()?.(question) ?? { approved: false, detail: NO_PERSON_WINDOW_MESSAGE };
+        },
+      }
+    : {}),
   io: {
     writeOut: (text) => {
       process.stdout.write(text);

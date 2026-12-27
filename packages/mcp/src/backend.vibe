@@ -16,6 +16,7 @@ import {
   slugify,
   toErrorMessage,
 } from "@bluebox/core"
+import { type ApprovalDesk, createApprovalDesk } from "@bluebox/phone"
 import { encodePcm16ToWav, pcm16ToBytes, synthesizeTestSpeechPcm16 } from "@bluebox/voice"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import {
@@ -51,7 +52,6 @@ export error McpToolError {
 export interface McpCallContext {
   readonly actorId: string
   readonly tokenId?: string
-  readonly humanConfirmed: boolean
   readonly scopes?: readonly string[]
 }
 
@@ -131,6 +131,11 @@ export service BlueboxMcpBackend {
   getCallMetadata(callId: string): (CallMetaRecord | undefined)!!
   listCallMetadata(): Readonly<Record<string, CallMetaRecord>>!!
   listCallSummaries?(): Readonly<Record<string, CallSummaryRecord>>!!
+  listOwnedCallIds?(): readonly string[]!!
+  approveLiveCall(input: {
+    readonly destination: string
+    readonly objective: string
+  }): { readonly approved: boolean; readonly detail: string }!!
   runRehearsal(input: {
     readonly callId: string
     readonly destination: string
@@ -172,6 +177,20 @@ export service BlueboxMcpBackend {
 
 export interface InMemoryBlueboxBackendOptions {
   readonly searchContacts?: ContactsSearchExecutor
+  readonly approvals?: ApprovalDesk
+}
+
+export effect function askPersonAboutCall(
+  approvals: ApprovalDesk,
+  input: { readonly destination: string; readonly objective: string },
+): { readonly approved: boolean; readonly detail: string }!! {
+  const subject = { action: "call" as const, destination: input.destination, text: input.objective }
+  const answer = try approvals.request(subject)
+  if (!answer.approved) {
+    return answer
+  }
+  const approved = approvals.spend(answer.approval, subject)
+  return { approved, detail: approved ? "" : "The approval ran out before the call could start." }
 }
 
 export type BlueboxMcpCoreServices =
@@ -188,6 +207,7 @@ export effect function makeInMemoryBlueboxBackend(
   const metadata = new Map<string, CallMetaRecord>()
   const relayQueue: PendingRelayTurn[] = []
   const relayReplies = new Map<string, { readonly text: string; readonly endCall: boolean }>()
+  const approvals = options?.approvals ?? createApprovalDesk()
 
   return {
     effect getVoiceHealth() {
@@ -272,6 +292,7 @@ export effect function makeInMemoryBlueboxBackend(
         summary: `Completed ${String(turns.length)} rehearsal turns for ${input.destination}.`,
       }
     },
+    approveLiveCall: (input) => askPersonAboutCall(approvals, input),
     effect dialPreparedCall(input) {
       return {
         launched: true,
@@ -610,7 +631,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
       call: existing,
       telUri: `tel:${existing.destination}`,
       policyPosture: policyState.posture,
-      requiresHumanApproval: existing.mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+      requiresHumanApproval: existing.mode !== "Rehearsal",
     }
   }
   if (!Call.canPrepareCall(current, callId, idempotencyKey, normalized, voiceId, mode, recordRequested)) {
@@ -642,7 +663,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
     call: session,
     telUri: `tel:${session.destination}`,
     policyPosture: policyState.posture,
-    requiresHumanApproval: mode !== "Rehearsal" && policyState.posture !== "LiveAutonomous",
+    requiresHumanApproval: mode !== "Rehearsal",
   }
 }
 
@@ -759,16 +780,28 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
     if (Policy.canAdvanceClock(policyBefore, nextClock)) {
       policyBefore = policyMachine.send({ type: "advanceClock", nextClock }) catch () => policyBefore
     }
+    const answer = Policy.liveDialPermitted(
+      policyBefore.posture,
+      policyBefore.killSwitch,
+      policyBefore.allowlist,
+      session.destination,
+      true,
+    )
+      ? try backend.approveLiveCall({
+          destination: session.destination,
+          objective: (try backend.getCallMetadata(callId))?.objective ?? "",
+        })
+      : { approved: false, detail: "" }
     const policyAfter = policyMachine.send({
       type: "evaluateDial",
       destination: session.destination,
-      humanConfirmed: ctx.humanConfirmed,
+      humanConfirmed: answer.approved,
     }) catch effect (err) => {
       throw new McpToolError({ code: "POLICY_DENIED", message: scrubSecrets(toErrorMessage(err)).text })
     }
     const latestAudit = policyAfter.auditLog[policyAfter.auditLog.length - 1]
     if (!latestAudit || !latestAudit.permitted) {
-      if (policyBefore.killSwitch) {
+      if (policyAfter.killSwitch) {
         throw new McpToolError({
           code: "KILL_SWITCH_ENGAGED",
           message: "Emergency kill switch is engaged; all live outbound dialing is blocked.",
@@ -791,7 +824,7 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
       }
       throw new McpToolError({
         code: "HUMAN_CONFIRMATION_REQUIRED",
-        message: "Supervised posture requires explicit human confirmation in the local Bluebox Console or CLI before dialing.",
+        message: `A person has to approve this call on the Mac itself. ${answer.detail}`,
         details: { posture: policyBefore.posture, callId, telUri: `tel:${session.destination}` },
       })
     }
@@ -928,6 +961,11 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
   const reason = typeof input.reason === "string" ? input.reason : undefined
   const current = try callMachine.get()
   const found = Call.findCall(current.calls, callId)
+  const owned = backend.listOwnedCallIds === undefined ? [] : try backend.listOwnedCallIds()
+  if (found.callId === "" && owned.includes(callId)) {
+    try backend.hangupCallTransport({ callId, kill: true, hangupConfirmed: false })
+    return { callId, stopped: true, alreadyTerminal: false }
+  }
   if (found.callId === "") {
     throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
   }
@@ -935,7 +973,7 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
     return { call: found, alreadyTerminal: true }
   }
   const explicitConfirmed = typeof input.hangupConfirmed === "boolean" ? input.hangupConfirmed : undefined
-  if (found.needsHangup && explicitConfirmed !== true) {
+  if (found.needsHangup && explicitConfirmed !== true && !kill) {
     throw new McpToolError({
       code: "HANGUP_CONFIRMATION_REQUIRED",
       message: "MacContinuity live call requires confirmed hangup before releasing the CoreAudio route lease.",
@@ -949,21 +987,20 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
     hangupConfirmed,
     ...(reason ? { reason } : {}),
   })
-  const finalConfirmed = hangupConfirmed && transportRes.confirmed
-  if (found.needsHangup && !finalConfirmed) {
+  const finalConfirmed = transportRes.confirmed
+  if (!finalConfirmed) {
     throw new McpToolError({
       code: "HANGUP_CONFIRMATION_REQUIRED",
       message: "Transport could not confirm hangup before releasing the CoreAudio route lease.",
       details: { callId, needsHangup: true },
     })
   }
-  const next = callMachine.send(
-    kill
-      ? { type: "killCall", callId, hangupConfirmed: finalConfirmed }
-      : { type: "endCall", callId, hangupConfirmed: finalConfirmed },
-  ) catch effect (err) => {
-    throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
-  }
+  const closed = try callMachine.get()
+  const next = Call.isTerminalCall(Call.findCall(closed.calls, callId).status)
+    ? closed
+    : callMachine.send({ type: kill ? "killCall" : "endCall", callId, hangupConfirmed: finalConfirmed }) catch effect (err) => {
+        throw new McpToolError({ code: "STATE_REJECTED", message: scrubSecrets(toErrorMessage(err)).text })
+      }
   const meta = try backend.getCallMetadata(callId)
   const endedNow = new Date().toISOString()
   try backend.saveCallMetadata({

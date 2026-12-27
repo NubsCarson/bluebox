@@ -384,7 +384,7 @@ export function SetupPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Local voice needs zero permissions. Carrier SIP works zero-click anywhere; Mac Continuity uses optional macOS toggles below.
+          Local voice needs zero permissions. Carrier SIP works zero-click anywhere; Calls from this Mac need the toggles below, so Bluebox can also hang up for you.
         </p>
         <button
           type="button"
@@ -470,7 +470,7 @@ pnpm bluebox talk --cmd "claude -p" --voice af_heart
 
 # Zero-click Carrier SIP (Telnyx, Twilio SIP, VoIP.ms, SignalWire)
 BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \\
-  pnpm bluebox call live --mode Carrier --to +14155550101 --confirm`}</code>
+  pnpm bluebox call live --mode Carrier --to +14155550101`}</code>
         </pre>
       </div>
 

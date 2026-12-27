@@ -2,7 +2,6 @@ import {
   BLUEBOX_VERSION,
   CARTESIA_API_KEY_SECRET_ID,
   Call,
-  CoreSpec,
   DEFAULT_VOICE_ID,
   Pairing,
   Policy,
@@ -22,7 +21,17 @@ import {
   type HttpResponseSpec,
   type RawHttpRequest,
 } from "@bluebox/mcp";
-import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
+import {
+  createApprovalDesk,
+  createCallOrchestrator,
+  describeFailure,
+  sessionFromRecord,
+  type ApprovalDesk,
+  type BlueboxStoreHandle,
+  type CallOrchestratorHandle,
+  type CallTransport,
+  type ChatRelayHub,
+} from "@bluebox/phone";
 import {
   inspectVoiceEnvironment,
   type VoiceClient,
@@ -31,6 +40,7 @@ import {
 } from "@bluebox/voice";
 import { Effect } from "effect";
 import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
+import { approveLiveDial, createCliTransports, describeStillRunning } from "./context.ts";
 
 export interface LiveConsoleEngineStatus {
   readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio" | "cartesia";
@@ -94,6 +104,11 @@ interface ConsoleSessionState {
     readonly timestamp: string;
   }[];
   envCache?: { readonly report: VoiceEnvironmentReport; readonly expiresAt: number };
+}
+
+interface CallControls {
+  readonly approvals: ApprovalDesk;
+  readonly orchestrator: CallOrchestratorHandle;
 }
 
 type ActionOutcome =
@@ -445,16 +460,24 @@ async function buildLiveSnapshot(
     },
   ];
 
-  const activeCallIds = new Set(
-    snap.call.calls.filter((c) => !Call.isTerminalCall(c.status)).map((c) => c.callId),
-  );
+  const machineCallIds = new Set(snap.call.calls.map((c) => c.callId));
+  const ownedCalls = (await Effect.runPromise(store.listOwnedRunningCalls()))
+    .filter((record) => !machineCallIds.has(record.callId))
+    .map(sessionFromRecord);
+  const callState: Call.CallState = {
+    ...snap.call,
+    callIds: [...snap.call.callIds, ...ownedCalls.map((c) => c.callId)],
+    idempotencyKeys: [...snap.call.idempotencyKeys, ...ownedCalls.map((c) => c.idempotencyKey)],
+    calls: [...snap.call.calls, ...ownedCalls],
+  };
+  const activeCallIds = new Set(callState.calls.filter((c) => Call.isRunningCall(c.status)).map((c) => c.callId));
   for (const callId of session.awaitingReply) {
     if (!activeCallIds.has(callId)) {
       session.awaitingReply.delete(callId);
     }
   }
 
-  const callsNeedingTranscripts = snap.call.calls
+  const callsNeedingTranscripts = callState.calls
     .filter((c) => c.turnCount > 0 || !Call.isTerminalCall(c.status))
     .slice(-MAX_SNAPSHOT_TRANSCRIPT_CALLS);
   const turnLists = await Promise.all(
@@ -511,7 +534,7 @@ async function buildLiveSnapshot(
     baseUrl,
     voice: voiceState,
     policy: { ...snap.policy, keyring: Policy.emptyKeyring },
-    call: snap.call,
+    call: callState,
     pairing: { ...snap.pairing, vault: Pairing.emptyTokenVault },
     metadata: {
       engines,
@@ -529,9 +552,36 @@ async function buildLiveSnapshot(
   };
 }
 
+async function endCall(
+  store: BlueboxStoreHandle,
+  session: ConsoleSessionState,
+  controls: CallControls,
+  callId: string,
+  how: { readonly kill?: true; readonly complete?: true },
+): Promise<ActionOutcome> {
+  const before = Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId);
+  if (before.callId !== "" && (Call.isTerminalCall(before.status) || (how.complete && before.status !== "CallLive"))) {
+    return { ok: false, status: 409, error: "action_rejected", message: `Call ${callId} is not running.` };
+  }
+  const failure = await Effect.runPromise(
+    controls.orchestrator.hangupCall({ callId, ...how }).pipe(
+      Effect.as(undefined),
+      Effect.catch((err) =>
+        Effect.succeed(err._tag === "CallNotFoundError" ? `Unknown callId "${callId}".` : describeFailure(err)),
+      ),
+    ),
+  );
+  if (failure !== undefined) {
+    appendAudit(session, "call", `Call ${callId} could not be ended`, "Call Guard", failure);
+    return { ok: false, status: 409, error: "not_ended", message: failure };
+  }
+  session.awaitingReply.delete(callId);
+  return { ok: true };
+}
+
 async function handlePolicyAction(
   store: BlueboxStoreHandle,
-  relayHub: ChatRelayHub,
+  controls: CallControls,
   session: ConsoleSessionState,
   action: string,
   payload: Readonly<Record<string, unknown>> | undefined,
@@ -564,26 +614,16 @@ async function handlePolicyAction(
       return { ok: true };
     }
     case "engageKillSwitch": {
-      const curPolicy = await Effect.runPromise(store.policyMachine.get());
-      if (Policy.enabled(curPolicy, { type: "engageKillSwitch" })) {
-        await Effect.runPromise(store.policyMachine.send({ type: "engageKillSwitch" }));
+      const result = await Effect.runPromise(controls.orchestrator.emergencyKillAll("killed"));
+      for (const callId of result.killedCallIds) {
+        session.awaitingReply.delete(callId);
       }
-      const curCalls = await Effect.runPromise(store.callMachine.get());
-      let killed = 0;
-      for (const c of curCalls.calls) {
-        const latest = await Effect.runPromise(store.callMachine.get());
-        if (Call.enabled(latest, { type: "killCall", callId: c.callId, hangupConfirmed: true })) {
-          await Effect.runPromise(store.callMachine.send({ type: "killCall", callId: c.callId, hangupConfirmed: true }));
-          await Effect.runPromise(store.releaseAudioRouteLease(c.callId, true).pipe(Effect.catch(() => Effect.void)));
-          if (!CoreSpec.recordingAllowed(c.recordRequested, c.recordingConsent)) {
-            await Effect.runPromise(store.deleteRecordingFile(c.callId).pipe(Effect.catch(() => Effect.void)));
-          }
-          await Effect.runPromise(relayHub.cancelCallTurns(c.callId));
-          await syncCallRowToStore(store, c.callId, { outcome: "killed" });
-          session.awaitingReply.delete(c.callId);
-          killed += 1;
-        }
+      if (result.stillRunning.length > 0) {
+        const message = describeStillRunning(result.stillRunning);
+        appendAudit(session, "policy", "Kill switch engaged; a call could not be ended", "Policy Guard", message);
+        return { ok: false, status: 409, error: "still_on_the_line", message };
       }
+      const killed = result.killedCallIds.length;
       const msg = killed > 0 ? `Kill switch engaged; terminated ${String(killed)} call(s)` : "Kill switch engaged; live dialing blocked";
       appendAudit(session, "policy", msg, "Human Operator", msg);
       return { ok: true };
@@ -636,10 +676,20 @@ async function handlePolicyAction(
       if (cur.allowlist.includes(normalized)) {
         return { ok: true };
       }
-      if (!Policy.enabled(cur, { type: "addAllowlistNumber", destination: normalized })) {
+      const subject = { action: "allowlist" as const, destination: normalized, text: "" };
+      const answer = await Effect.runPromise(controls.approvals.request(subject));
+      if (!answer.approved) {
+        appendAudit(session, "policy", `Nobody approved ${formatPhoneDisplay(normalized)}`, "Policy Guard", answer.detail);
+        return { ok: false, status: 409, error: "person_required", message: answer.detail };
+      }
+      const humanConfirmed = controls.approvals.spend(answer.approval, subject);
+      const latest = await Effect.runPromise(store.policyMachine.get());
+      if (!Policy.enabled(latest, { type: "addAllowlistNumber", destination: normalized, humanConfirmed })) {
         return { ok: false, status: 409, error: "action_rejected", message: `Cannot add ${normalized} to allowlist.` };
       }
-      await Effect.runPromise(store.policyMachine.send({ type: "addAllowlistNumber", destination: normalized }));
+      await Effect.runPromise(
+        store.policyMachine.send({ type: "addAllowlistNumber", destination: normalized, humanConfirmed }),
+      );
       appendAudit(session, "policy", `Allowlisted ${formatPhoneDisplay(normalized)}`, "Human Operator", `Added ${formatPhoneDisplay(normalized)} to allowlist`);
       return { ok: true };
     }
@@ -665,6 +715,7 @@ async function handlePolicyAction(
 async function handleCallAction(
   store: BlueboxStoreHandle,
   relayHub: ChatRelayHub,
+  controls: CallControls,
   session: ConsoleSessionState,
   action: string,
   payload: Readonly<Record<string, unknown>> | undefined,
@@ -720,24 +771,15 @@ async function handleCallAction(
       if (found.callId === "") {
         return { ok: false, status: 409, error: "not_found", message: `Unknown callId "${callId}".` };
       }
-      const policyState = await Effect.runPromise(store.policyMachine.get());
       if (found.mode !== "Rehearsal") {
-        if (Policy.enabled(policyState, { type: "evaluateDial", destination: found.destination, humanConfirmed: true })) {
-          await Effect.runPromise(store.policyMachine.send({ type: "evaluateDial", destination: found.destination, humanConfirmed: true }));
-        }
-        const allowed = CoreSpec.liveDialAllowedByPolicy(
-          policyState.posture,
-          policyState.killSwitch,
-          policyState.allowlist,
-          found.destination,
-          true,
-          found.mode,
-        );
-        if (!allowed) {
-          const msg = `Live dial blocked for ${formatPhoneDisplay(found.destination)} under ${policyState.posture}`;
-          appendAudit(session, "policy", `Blocked live dial for ${callId} under ${policyState.posture}`, "Policy Guard", msg);
+        const record = await Effect.runPromise(store.getCallRecord(callId));
+        const decision = await approveLiveDial(store, controls.approvals, found.destination, record?.objective ?? "");
+        if (!decision.allowed) {
+          const msg = `Live dial blocked for ${formatPhoneDisplay(found.destination)}: ${decision.reason}`;
+          appendAudit(session, "policy", `Blocked live dial for ${callId}`, "Policy Guard", msg);
           return { ok: false, status: 409, error: "policy_denied", message: msg };
         }
+        callState = await Effect.runPromise(store.callMachine.get());
       }
       if (found.status === "CallPrepared") {
         if (!Call.canArmCall(callState, callId)) {
@@ -860,19 +902,8 @@ async function handleCallAction(
         return { ok: false, status: 400, error: "invalid_payload", message: "Expected non-empty callId." };
       }
       const callId = idCheck.value;
-      const cur = await Effect.runPromise(store.callMachine.get());
-      const found = Call.findCall(cur.calls, callId);
-      if (!Call.enabled(cur, { type: "completeCall", callId, hangupConfirmed: true })) {
-        return { ok: false, status: 409, error: "action_rejected", message: `Cannot complete call ${callId}.` };
-      }
-      await Effect.runPromise(store.callMachine.send({ type: "completeCall", callId, hangupConfirmed: true }));
-      await Effect.runPromise(store.releaseAudioRouteLease(callId, true).pipe(Effect.catch(() => Effect.void)));
-      if (found.callId !== "" && !CoreSpec.recordingAllowed(found.recordRequested, found.recordingConsent)) {
-        await Effect.runPromise(store.deleteRecordingFile(callId).pipe(Effect.catch(() => Effect.void)));
-      }
-      await Effect.runPromise(relayHub.cancelCallTurns(callId));
-      await syncCallRowToStore(store, callId, { outcome: "completed" });
-      session.awaitingReply.delete(callId);
+      const outcome = await endCall(store, session, controls, callId, { complete: true });
+      if (!outcome.ok) return outcome;
       appendAudit(session, "call", `Completed call ${callId} and released audio lease`, "Human Operator", `Completed ${callId}`);
       return { ok: true };
     }
@@ -882,19 +913,8 @@ async function handleCallAction(
         return { ok: false, status: 400, error: "invalid_payload", message: "Expected non-empty callId." };
       }
       const callId = idCheck.value;
-      const cur = await Effect.runPromise(store.callMachine.get());
-      const found = Call.findCall(cur.calls, callId);
-      if (!Call.enabled(cur, { type: "killCall", callId, hangupConfirmed: true })) {
-        return { ok: false, status: 409, error: "action_rejected", message: `Cannot kill call ${callId}.` };
-      }
-      await Effect.runPromise(store.callMachine.send({ type: "killCall", callId, hangupConfirmed: true }));
-      await Effect.runPromise(store.releaseAudioRouteLease(callId, true).pipe(Effect.catch(() => Effect.void)));
-      if (found.callId !== "" && !CoreSpec.recordingAllowed(found.recordRequested, found.recordingConsent)) {
-        await Effect.runPromise(store.deleteRecordingFile(callId).pipe(Effect.catch(() => Effect.void)));
-      }
-      await Effect.runPromise(relayHub.cancelCallTurns(callId));
-      await syncCallRowToStore(store, callId, { outcome: "killed" });
-      session.awaitingReply.delete(callId);
+      const outcome = await endCall(store, session, controls, callId, { kill: true });
+      if (!outcome.ok) return outcome;
       appendAudit(session, "call", `Killed call ${callId} immediately`, "Human Operator", `Hung up and killed ${callId}`);
       return { ok: true };
     }
@@ -1098,15 +1118,16 @@ async function handleAction(
   store: BlueboxStoreHandle,
   voiceClient: VoiceClient,
   relayHub: ChatRelayHub,
+  controls: CallControls,
   session: ConsoleSessionState,
   action: string,
   payload: Readonly<Record<string, unknown>> | undefined,
 ): Promise<ActionOutcome> {
-  const policyOutcome = await handlePolicyAction(store, relayHub, session, action, payload);
+  const policyOutcome = await handlePolicyAction(store, controls, session, action, payload);
   if (policyOutcome !== undefined) {
     return policyOutcome;
   }
-  const callOutcome = await handleCallAction(store, relayHub, session, action, payload);
+  const callOutcome = await handleCallAction(store, relayHub, controls, session, action, payload);
   if (callOutcome !== undefined) {
     return callOutcome;
   }
@@ -1117,6 +1138,8 @@ export function createLiveConsoleApiHandler(options: {
   readonly store: BlueboxStoreHandle;
   readonly voiceClient: VoiceClient;
   readonly relayHub: ChatRelayHub;
+  readonly approvals?: ApprovalDesk;
+  readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>;
   readonly getBaseUrl: () => string;
 }): (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined> {
   const session: ConsoleSessionState = {
@@ -1124,6 +1147,16 @@ export function createLiveConsoleApiHandler(options: {
     lastNotice: "",
     awaitingReply: new Set(),
     auditEvents: [],
+  };
+  const approvals = options.approvals ?? createApprovalDesk();
+  const controls: CallControls = {
+    approvals,
+    orchestrator: createCallOrchestrator({
+      store: options.store,
+      relayHub: options.relayHub,
+      approvals,
+      transports: options.transports ?? createCliTransports(options.store.dataDir, options.voiceClient),
+    }),
   };
 
   return async (request) => {
@@ -1189,6 +1222,7 @@ export function createLiveConsoleApiHandler(options: {
         options.store,
         options.voiceClient,
         options.relayHub,
+        controls,
         session,
         parsed.action.trim(),
         payload,

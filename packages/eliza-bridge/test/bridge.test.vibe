@@ -47,7 +47,6 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
 
       const localInvoker = try createLocalBlueboxInvoker({
         actorId: "eliza-v4-agent",
-        humanConfirmed: false,
       })
       const plugin = createBlueboxElizaPlugin({ invoker: localInvoker })
 
@@ -273,7 +272,7 @@ describe('ElizaOS v4 Bluebox Plugin (spec/voice/index.md, "Story: Run synthesis 
           try Effect.try(() => assert.ok(arrayBufferTranscript.length > 0))
 
           let capturedVoiceId = ""
-          const localInvoker = try createLocalBlueboxInvoker({ actorId: "voice-default-check", humanConfirmed: false })
+          const localInvoker = try createLocalBlueboxInvoker({ actorId: "voice-default-check" })
           const defaultVoicePlugin = createBlueboxElizaPlugin({
             defaultVoiceId: "bf_isabella",
             invoker: {

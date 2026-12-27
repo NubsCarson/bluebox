@@ -45,11 +45,11 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - **Phone Mode:**
      1. *Local Voice OS only* ($0 TTS/STT/cloning/Cartesia drop-in — zero Mac permissions needed)
      2. *Zero-Click Carrier SIP / Streams* (Telnyx, Twilio SIP, VoIP.ms, SignalWire — zero popups, zero Mac permissions, works anywhere, ~$0.005–$0.01/min)
-     3. *Free Mac iPhone Continuity* (uses your own iPhone via `BlackHole 2ch` + optional `BlueboxHelper.app` Accessibility auto-click)
-   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* (allowlisted numbers only + explicit human confirmation per call), or *Live Autonomous* (allowlisted numbers only while kill switch is clear)?
+     3. *Free Mac iPhone Continuity* (uses your own iPhone via `BlackHole 2ch` + `BlueboxHelper.app` Accessibility, which Bluebox needs to press `End`)
+   - **Calling Safety Posture:** *Local Safe* (default — voice + local rehearsals only, zero live dialing), *Supervised* or *Live Autonomous* (allowlisted numbers only; in both, the human approves every call with Touch ID or their Mac password)?
 4. **Guide optional Mac permissions in 1 click (ONLY if the user picked Mac Continuity):**
    - If `BlackHole 2ch` is missing: help install via `brew install blackhole-2ch`.
-   - For hands-free auto-click of Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
+   - So Bluebox can hang up (it will not start a Mac call without this) and auto-click Apple's `Click to Call` banner: run `pnpm --silent bluebox setup --open accessibility` to open macOS **System Settings → Privacy & Security → Accessibility** directly for the user, and ask them to toggle **BlueboxHelper** (`~/.bluebox/BlueboxHelper.app`) ON (or click **Enable…** → **1. Open Accessibility** in `http://127.0.0.1:4290/console` → **Setup**). Verify with `~/.bluebox/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui doctor`.
 5. **Initialize and start the unified local daemon (`127.0.0.1:4290`):**
    ```sh
    pnpm bluebox init --posture LocalSafe --json
@@ -67,7 +67,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 ## Hard Safety Airgap Rules (NEVER Violate)
 
 1. **NEVER self-approve agent pairing or OAuth consent.** Pairing sessions (`Pairing.Machine`) require `humanConfirmed: true` via the human's local browser consent form (`/oauth/authorize`) or local CLI (`bluebox pair approve`).
-2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name, E.164 number, prepared `callId`, and `tel:` URI for explicit human approval in the Console or CLI.
+2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. In every other posture, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then tell the human the exact name, E.164 number and task. `call_dial`, `bluebox call live` and `bluebox allowlist add` open the Mac's Touch ID or password window; only the human answers it. Tell them before it opens. If they say no, stop. `--confirm` and `--human-confirmed` approve nothing.
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
@@ -164,9 +164,9 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 ### Agent Phone & Rehearsal
 - `call_rehearse` — Run a zero-dialing multi-turn local rehearsal (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). Works under `LocalSafe` with no CoreAudio lease.
 - `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `recordRequested`, `callId`, `idempotencyKey`).
-- `call_dial` — Evaluate `Policy.Machine` posture/allowlist/kill-switch/human confirmation and arm a prepared call (`callId`).
+- `call_dial` — Check posture, allowlist and kill switch, then ask the human in the Mac's Touch ID or password window and dial a prepared call (`callId`).
 - `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`.
-- `call_hangup` — End or kill an active call (`callId`, optional `kill`, `hangupConfirmed`, `reason`).
+- `call_hangup` — Hang up a running call for real (`callId`, optional `kill`, `hangupConfirmed`, `reason`). With `kill: true` it cuts the voice and hangs up at once. If the answer says `STILL ON THE LINE`, tell the human right away to end the call by hand.
 
 ### Live Agent Chat-Relay
 - `call_relay_poll` — Poll the next waiting caller utterance (`callId`, `timeoutMs`).
@@ -191,13 +191,13 @@ When a user asks to call someone by name (for example, *"Call Harbor Dental"* or
 ### Step B: Native macOS Phone Continuity Dialog Handoff (`BlueboxHelper.app` & Open-Source CU Ladder)
 When a human-approved `MacContinuity` call launches `open tel:<e164>`, macOS displays a native `NotificationCenter` confirmation banner (`Click to Call`) before dialing and an OS `End` button to conclude the call.
 
-1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (`Supervised` human confirmation or human-enabled `LiveAutonomous` on an allowlisted number with Kill Switch clear).
+1. **Verify Bluebox Safety Airgap approval FIRST:** Only interact with the macOS Phone Continuity dialog **after** the human has approved the call under Bluebox's Safety Airgap (Touch ID or password window, on an allowlisted number with Kill Switch clear).
 2. **Preferred Open-Source Handoff Ladder (strictly public APIs, zero cursor hijack):**
    1. **Built-in MIT `BlueboxHelper.app` (`bluebox-phone-ui`, `AXPress`)** — Compiled automatically at `~/.bluebox/BlueboxHelper.app` (`packages/voice/native/bluebox-phone-ui.swift`). Strictly scoped to `com.apple.notificationcenterui`, `com.apple.mobilephone`, and `com.apple.FaceTime` (`call` / `end` / `status` / `doctor` / `setup`). Run `bluebox setup --open accessibility` (or click **Enable…** → **1. Open Accessibility** in `/console` → **Setup**) once to toggle `BlueboxHelper` ON in *System Settings → Privacy & Security → Accessibility*. Activated via `--auto-ui`.
    2. **Agent's built-in Computer Use** — If the host agent runtime already provides desktop UI control.
    3. **MIT Open-Source macOS Computer Use:** **[`trycua/cua`](https://github.com/trycua/cua)** (`cua-driver`) or **[`steipete/Peekaboo`](https://github.com/steipete/Peekaboo)**.
    4. **[`amontlabs/lcu`](https://github.com/amontlabs/lcu)** — Local Computer Use MCP fallback when running alongside ChatGPT Desktop's computer-use service.
-   5. **1-Click Human Fallback** — When Accessibility is not granted, `bluebox call live` opens the native `tel:` banner cleanly and waits for 1 click while Bluebox drives the live audio & conversation loop.
+   5. **1-Click Human Fallback** — Without `--auto-ui`, `bluebox call live` opens the native `tel:` banner and waits for 1 click while Bluebox drives the live audio & conversation loop. Accessibility for `BlueboxHelper` is still needed, because Bluebox must be able to press `End`.
 3. Only confirm hangup (`call_hangup` with `hangupConfirmed: true`) once the FaceTime/Phone call has actually ended so Bluebox safely releases the exclusive `BlackHole 2ch` CoreAudio route lease and restores the user's real microphone.
 
 ### Step C: Zero-Click `Carrier` Mode (Direct SIP/RTP & Twilio/Telnyx Media Streams)
@@ -206,7 +206,7 @@ For completely headless, zero-click PSTN calling with zero macOS permissions and
 - **Direct Pure-Node SIP/RTP (Zero Tunnels, Works Behind NAT):**
   ```sh
   BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
-    pnpm bluebox call live --mode Carrier --to +14155550101 --confirm
+    pnpm bluebox call live --mode Carrier --to +14155550101
   ```
   Works with **Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk** using RFC 3261 Digest auth + UDP G.711 μ-law RTP straight into your local Bluebox voice & brain.
 - **Bidirectional Media Streams HTTP+WS (Twilio & Telnyx):**

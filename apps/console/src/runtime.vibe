@@ -380,7 +380,11 @@ export effect function addAllowlistDestination(rawDestination: string) {
     return try readSnapshot()
   }
   const policyMachine = try Policy.Machine
-  const res = try trySend(policyMachine, Policy.enabled, { type: "addAllowlistNumber", destination: normalized })
+  const res = try trySend(policyMachine, Policy.enabled, {
+    type: "addAllowlistNumber",
+    destination: normalized,
+    humanConfirmed: true,
+  })
   if (res.applied) {
     try appendConsoleAudit(
       "policy",

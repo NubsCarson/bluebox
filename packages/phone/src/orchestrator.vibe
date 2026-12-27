@@ -10,6 +10,7 @@ import {
   sha256Hex,
   toErrorMessage,
 } from "@bluebox/core"
+import { type ApprovalDesk, createApprovalDesk } from "./approval.vibe"
 import {
   type CallBrain,
   type CallBrainHistoryEntry,
@@ -28,7 +29,9 @@ import {
   type SecretVaultError,
   StorageError,
   type UnsupportedPlatformError,
+  describeFailure,
 } from "./errors.vibe"
+import { CARRIER_STILL_ON_THE_LINE, MAC_STILL_ON_THE_LINE, askOwnerToStop, sessionFromRecord } from "./stop.vibe"
 import type { BlueboxStoreHandle, CallRecord, CallTurnRecord } from "./store.vibe"
 import {
   type CallTransport,
@@ -110,6 +113,7 @@ export interface HangupCallResult {
 export interface EmergencyKillAllResult {
   readonly killSwitchEngaged: boolean
   readonly killedCallIds: readonly string[]
+  readonly stillRunning: readonly { readonly callId: string; readonly detail: string }[]
   readonly releasedLease: boolean
 }
 
@@ -118,6 +122,7 @@ export interface CallOrchestratorOptions {
   readonly brain?: CallBrain
   readonly relayHub?: ChatRelayHub
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>
+  readonly approvals?: ApprovalDesk
 }
 
 export interface CallOrchestratorHandle {
@@ -141,7 +146,6 @@ export interface CallOrchestratorHandle {
   )
   dialCall(input: {
     readonly callId: string
-    readonly humanConfirmed?: boolean
   }): DialCallResult!(
     CallNotFoundError |
       PolicyDeniedError |
@@ -170,6 +174,7 @@ export interface CallOrchestratorHandle {
     readonly hangupConfirmed?: boolean
     readonly outcome?: string
     readonly complete?: boolean
+    readonly kill?: boolean
   }): HangupCallResult!(
     CallNotFoundError |
       HangupRequiredError |
@@ -192,12 +197,16 @@ interface OrchestratorRuntime {
   readonly defaultBrain: CallBrain
   readonly relayHub: ChatRelayHub | undefined
   readonly transports: Readonly<Record<Call.CallMode, CallTransport>>
+  readonly approvals: ApprovalDesk
 }
+
+const KILL_ALL_PASSES = 3
+const KILL_ALL_BUDGET_MS = 4000
 
 function explainPolicyDenial(
   policy: Policy.PolicyState,
   destination: string,
-  humanConfirmed: boolean,
+  approvalDetail: string,
 ): string {
   if (policy.killSwitch) {
     return "Emergency kill switch is engaged"
@@ -208,10 +217,7 @@ function explainPolicyDenial(
   if (!policy.allowlist.includes(destination)) {
     return `Destination ${destination} is not on the approved allowlist`
   }
-  if (policy.posture === "Supervised" && !humanConfirmed) {
-    return "Supervised safety posture requires explicit human confirmation before dialing"
-  }
-  return "Outbound dialing denied by calling safety policy"
+  return approvalDetail !== "" ? approvalDetail : "Outbound dialing denied by calling safety policy"
 }
 
 effect function syncCallRecord(
@@ -443,7 +449,7 @@ effect function runPersistRecording(
 
 effect function runDialCall(
   rt: OrchestratorRuntime,
-  input: { readonly callId: string; readonly humanConfirmed?: boolean },
+  input: { readonly callId: string },
 ): DialCallResult!(
   CallNotFoundError |
     PolicyDeniedError |
@@ -457,9 +463,20 @@ effect function runDialCall(
 ) {
   const prepared = try requireCallSession(rt.store, input.callId)
   const record = try rt.store.getCallRecord(input.callId)
-  const humanConfirmed = input.humanConfirmed === true
 
   if (prepared.mode !== "Rehearsal") {
+    const subject = { action: "call" as const, destination: prepared.destination, text: record?.objective ?? "" }
+    const before = try rt.store.policyMachine.get()
+    const answer = Policy.liveDialPermitted(
+      before.posture,
+      before.killSwitch,
+      before.allowlist,
+      prepared.destination,
+      true,
+    )
+      ? try rt.approvals.request(subject)
+      : { approved: false as const, detail: "" }
+    const humanConfirmed = answer.approved && rt.approvals.spend(answer.approval, subject)
     const policyBefore = try rt.store.policyMachine.get()
     const nowSec = Math.floor((try Clock.currentTimeMillis) / 1000)
     if (Policy.canAdvanceClock(policyBefore, nowSec)) {
@@ -486,7 +503,7 @@ effect function runDialCall(
         destination: prepared.destination,
         posture: evaluated.posture,
         killSwitch: evaluated.killSwitch,
-        reason: explainPolicyDenial(evaluated, prepared.destination, humanConfirmed),
+        reason: explainPolicyDenial(evaluated, prepared.destination, answer.approved ? "" : answer.detail),
       })
     }
   }
@@ -541,6 +558,7 @@ effect function runHangupCall(
     readonly hangupConfirmed?: boolean
     readonly outcome?: string
     readonly complete?: boolean
+    readonly kill?: boolean
   },
 ): HangupCallResult!(
   CallNotFoundError |
@@ -552,30 +570,48 @@ effect function runHangupCall(
     AudioLeaseConflictError |
     SecretVaultError
 ) {
-  const session = try requireCallSession(rt.store, input.callId)
   const record = try rt.store.getCallRecord(input.callId)
-  const hangupConfirmed = input.hangupConfirmed ?? !session.needsHangup
-  if (session.needsHangup && !hangupConfirmed) {
-    throw new HangupRequiredError({
-      callId: input.callId,
-      detail: `Call ${input.callId} requires hangupConfirmed=true before releasing the CoreAudio lease`,
-    })
-  }
   if (rt.relayHub !== undefined) {
     try rt.relayHub.cancelCallTurns(input.callId)
   }
+  const asked = try askOwnerToStop(rt.store, input.callId, input.hangupConfirmed === true)
+  if (asked.state === "still-running") {
+    throw new HangupRequiredError({ callId: input.callId, detail: asked.detail })
+  }
+  if (asked.state === "ended") {
+    const ended = try rt.store.getCallRecord(input.callId)
+    if (ended === undefined) {
+      throw new CallNotFoundError({ callId: input.callId })
+    }
+    return {
+      session: sessionFromRecord(ended),
+      record: ended,
+      hangupResult: { hangupConfirmed: true, leaseReleased: ended.mode === "MacContinuity" },
+    }
+  }
+  const session = try requireCallSession(rt.store, input.callId)
   const transport = rt.transports[session.mode]
-  const hangupResult = try transport.hangup(makeTransportContext(rt.store, session, record, hangupConfirmed))
+  const hangupResult = try transport.hangup(
+    makeTransportContext(rt.store, session, record, input.hangupConfirmed === true),
+  )
+  if (!hangupResult.hangupConfirmed) {
+    throw new HangupRequiredError({
+      callId: input.callId,
+      detail: session.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
+    })
+  }
   if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
     try rt.store.deleteRecordingFile(input.callId, record?.recordingPath)
   }
-  const nextState =
-    input.complete === true && session.status === "CallLive"
-      ? try rt.store.callMachine.send({ type: "completeCall", callId: input.callId, hangupConfirmed })
-      : try rt.store.callMachine.send({ type: "endCall", callId: input.callId, hangupConfirmed })
+  const nextState = try rt.store.callMachine.send({
+    type: input.kill === true ? "killCall" : input.complete === true && session.status === "CallLive" ? "completeCall" : "endCall",
+    callId: input.callId,
+    hangupConfirmed: true,
+  })
   const finalSession = Call.findCall(nextState.calls, input.callId)
   const finalRecord = try syncCallRecord(rt.store, finalSession, {
-    outcome: input.outcome ?? (input.complete === true ? "completed" : "ended"),
+    outcome: input.outcome ?? (input.complete === true ? "completed" : input.kill === true ? "killed" : "ended"),
+    ...(finalSession.recordingSaved ? {} : { recordingPath: "" }),
     endedAt: try Clock.currentTimeMillis,
   })
   return { session: finalSession, record: finalRecord, hangupResult }
@@ -690,52 +726,54 @@ effect function runEmergencyKillAll(
   if (!policyState.killSwitch) {
     try rt.store.policyMachine.send({ type: "engageKillSwitch" })
   }
-  const callState = try rt.store.callMachine.get()
+  const sessions = (try rt.store.callMachine.get()).calls.filter((call) => !Call.isTerminalCall(call.status))
+  const owned = try rt.store.listOwnedRunningCalls()
   const killedCallIds: string[] = []
+  const failures = new Map<string, string>()
   let releasedLease = false
-
-  for (const session of callState.calls) {
-    if (Call.isTerminalCall(session.status)) {
-      continue
+  let waiting = [...new Set([...sessions, ...owned].map((call) => call.callId))]
+  const askedOwners = new Set<string>()
+  for (const callId of waiting) {
+    if (try rt.store.requestCallStop(callId, false)) {
+      askedOwners.add(callId)
     }
-    if (rt.relayHub !== undefined) {
-      try rt.relayHub.cancelCallTurns(session.callId)
+  }
+  const startedAt = try Clock.currentTimeMillis
+  for (let pass = 0; pass < KILL_ALL_PASSES && waiting.length > 0; pass += 1) {
+    if ((try Clock.currentTimeMillis) - startedAt > KILL_ALL_BUDGET_MS) {
+      break
     }
-    const record = try rt.store.getCallRecord(session.callId)
-    const transport = rt.transports[session.mode]
-    const hung = transport.hangup(makeTransportContext(rt.store, session, record, true)) catch () => undefined
-    if (hung?.leaseReleased === true) {
-      releasedLease = true
+    const again: string[] = []
+    for (const callId of waiting) {
+      if (pass > 0 && askedOwners.has(callId)) {
+        again.push(callId)
+        continue
+      }
+      const stopped = runHangupCall(rt, { callId, kill: true, outcome: reason }) catch (err) => {
+        failures.set(callId, describeFailure(err))
+        return undefined
+      }
+      if (stopped === undefined) {
+        again.push(callId)
+      } else {
+        killedCallIds.push(callId)
+        releasedLease ||= stopped.hangupResult.leaseReleased
+      }
     }
-    const extraReleased = rt.store.releaseAudioRouteLease(session.callId, true) catch () => undefined
-    if (extraReleased !== undefined) {
-      releasedLease = true
-    }
-    if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
-      try rt.store.deleteRecordingFile(session.callId, record?.recordingPath)
-    }
-    const afterKill = try rt.store.callMachine.send({
-      type: "killCall",
-      callId: session.callId,
-      hangupConfirmed: true,
-    })
-    const killedSession = Call.findCall(afterKill.calls, session.callId)
-    try syncCallRecord(rt.store, killedSession, {
-      outcome: reason,
-      recordingPath: killedSession.recordingSaved ? (record?.recordingPath ?? "") : "",
-      endedAt: try Clock.currentTimeMillis,
-    })
-    killedCallIds.push(session.callId)
+    waiting = again
   }
 
-  const staleRecovery = rt.store.recoverStaleAudioRouteLease() catch () => undefined
-  if (staleRecovery?.recovered === true) {
-    releasedLease = true
+  if (waiting.length === 0) {
+    const staleRecovery = rt.store.recoverStaleAudioRouteLease() catch () => undefined
+    if (staleRecovery?.recovered === true) {
+      releasedLease = true
+    }
   }
 
   return {
     killSwitchEngaged: true,
     killedCallIds,
+    stillRunning: waiting.map((callId) => ({ callId, detail: failures.get(callId) ?? MAC_STILL_ON_THE_LINE })),
     releasedLease,
   }
 }
@@ -745,6 +783,7 @@ export function createCallOrchestrator(options: CallOrchestratorOptions): CallOr
     store: options.store,
     defaultBrain: options.brain ?? createScriptedBrain(),
     relayHub: options.relayHub,
+    approvals: options.approvals ?? createApprovalDesk(),
     transports: {
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),
       MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport(),

@@ -251,7 +251,7 @@ For headless, zero-click PSTN calling with zero macOS permissions:
 
 ```sh
 BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
-  pnpm bluebox call live --mode Carrier --to +14155550101 --confirm
+  pnpm bluebox call live --mode Carrier --to +14155550101
 ```
 
 - **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP, and Asterisk — zero tunnels required).
@@ -269,10 +269,10 @@ For real outbound calls on macOS via iPhone Continuity (zero telephony carrier f
    pnpm bluebox policy posture Supervised --json
    pnpm bluebox call rehearse --to +14155550101 --objective "Confirm business hours" --json
    pnpm bluebox call prepare --to +14155550101 --objective "Confirm appointment" --mode MacContinuity --json
-   pnpm bluebox call live --mode MacContinuity --to +14155550101 --confirm --auto-ui
+   pnpm bluebox call live --mode MacContinuity --to +14155550101 --auto-ui
    ```
 4. **Native macOS Continuity Dialogs (`BlueboxHelper.app` or Open-Source Computer Use):** When `open tel:<e164>` triggers macOS Phone Continuity's native OS banner (`Click to Call`) or FaceTime/Phone `End` button:
-   - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`, OR your agent's built-in Computer Use / [`trycua/cua`](https://github.com/trycua/cua) / [`steipete/Peekaboo`](https://github.com/steipete/Peekaboo) / [`amontlabs/lcu`](https://github.com/amontlabs/lcu).
+   - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`. Bluebox also uses it to press `End`, so without it no call from the Mac is started. For the `Click to Call` banner you can also use your agent's built-in Computer Use / [`trycua/cua`](https://github.com/trycua/cua) / [`steipete/Peekaboo`](https://github.com/steipete/Peekaboo) / [`amontlabs/lcu`](https://github.com/amontlabs/lcu).
    - Strictly **after** the human approved the call under Bluebox's Safety Airgap — never use UI automation to bypass Bluebox's Human Airgap, pairing consent, allowlist, or Kill Switch.
 5. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
 
@@ -283,8 +283,8 @@ For real outbound calls on macOS via iPhone Continuity (zero telephony carrier f
 Bluebox enforces a strict, formally verified boundary between what an AI agent or connected CRM can request and what only the human operator can authorize locally:
 
 - **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is mathematically blocked (`call_rehearse` dry-runs and local TTS/STT remain available with zero dialing and zero CoreAudio lease).
-- **Explicit Local Human Confirmation (`Supervised`):** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`), and draft calls (`call_prepare`), but cannot dial until the destination is on the E.164 allowlist and the human confirms in the local Airgap Console (`http://127.0.0.1:4290/console`, guarded by `Host`/`Origin`/`Sec-Fetch-Site` + `X-Bluebox-Console: 1`) or local CLI (`bluebox call live --confirm`).
-- **Kill Switch & Exclusive Audio Lease:** Engaging the Kill Switch blocks all live dialing immediately and terminates active calls. At most one `MacContinuity` call may hold `audioLeaseOwner`, and the user's real microphone is never restored prematurely (`needsHangup` guard).
+- **A person says yes to every real call:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`), and draft calls (`call_prepare`). Every real call, in every posture, and every new allowlist number opens the Mac's own Touch ID or password window with the number and the agent's task in it. The yes counts once, for that number and that task, for 30 seconds. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work. This keeps an agent from approving itself through Bluebox. It cannot stop a program on your computer that changes Bluebox's own code or uses your phone app directly.
+- **Kill Switch & Exclusive Audio Lease:** The Kill Switch, `bluebox call kill-all` and the stop button on one call block new calls, cut the voice and hang up, on SIP, Twilio and Telnyx streams, and Mac calls. If a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again. At most one `MacContinuity` call may hold `audioLeaseOwner`, and your real microphone comes back only after the line is closed (`needsHangup` guard).
 - **Explicit Consent for Voice Cloning & Recordings:** `voice_clone` requires `speakerConsent: true`; call recording persistence requires both `recordRequested: true` and `ConsentGranted` (denying or killing a call discards unconsented audio immediately).
 - **Zero Self-Approval & Zero Secret Declassification:** Pairing and OAuth 2.1 PKCE consent require `humanConfirmed: true` via `/oauth/authorize` or `bluebox pair approve`, store only SHA-256 token hashes (`0o600`), and keep sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
@@ -318,7 +318,7 @@ Every core safety, consent, audio-lease, and agent-pairing invariant is modeled 
 | Formal Spec | Proved Obligations | Key Proved Invariants |
 | --- | --- | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | **34 / 34** | Unique voice & job IDs, cloned voices strictly require `speakerConsent == true`, active synthesis jobs block voice deletion, terminal jobs stay terminal, local vs cloud engine separation. |
-| [`spec/policy/index.md`](spec/policy/index.md) | **42 / 42** | Zero-declassification `SecretApiKey` / `SecretKeyring`, `LocalSafe` & `killSwitch` unconditionally block live dialing, `Supervised` requires allowlist + human confirmation, strictly sequenced append-only dial audit log. |
+| [`spec/policy/index.md`](spec/policy/index.md) | **42 / 42** | Zero-declassification `SecretApiKey` / `SecretKeyring`, `LocalSafe` & `killSwitch` unconditionally block live dialing, live dialing in any posture requires allowlist + a person's confirmation, new allowlist numbers too, strictly sequenced append-only dial audit log. |
 | [`spec/call/index.md`](spec/call/index.md) | **65 / 65** | Unique `callId` & `idempotencyKey`, exclusive `MacContinuity` `audioLeaseOwner`, `needsHangup` lease protection, recording persistence strictly gated on `recordRequested && ConsentGranted`, monotonic turns & frozen terminal calls. |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | **40 / 40** | Zero-declassification `SecretTokenVault`, agents never self-approve (`humanConfirmed == true` required), single-use pairing collection, monotonic clock expiration, permanent token revocation. |
 | [`spec/core/index.md`](spec/core/index.md) | **5 / 5** | Cross-machine laws uniting audio lease ownership, local streaming engines, policy dial gating, recording consent, and pairing token usability. |

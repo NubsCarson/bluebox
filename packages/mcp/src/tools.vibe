@@ -132,7 +132,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_dial",
-    description: "Evaluate Policy posture, kill switch, allowlist, and human confirmation before arming and dialing a prepared call.",
+    description: "Check posture, kill switch and allowlist, ask the person at this Mac to approve the call with Touch ID or password, then dial a prepared call. Rehearsals need no approval.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -155,7 +155,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_hangup",
-    description: "End or emergency-kill an active call, release the CoreAudio route lease after hangup confirmation, and clear unconsented recordings.",
+    description: "Hang up a running call for real, give the microphone back only once the line is closed, and clear unconsented recordings. If it answers STILL ON THE LINE, tell the person at once to end the call by hand.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

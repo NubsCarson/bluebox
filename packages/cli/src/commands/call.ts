@@ -26,7 +26,7 @@ export const callCommand = defineCommand({
     "dry-run": { kind: "boolean", description: "Verify contact, policy, and brain latency without dialing" },
     "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
     record: { kind: "boolean", description: "Request consent-gated recording" },
-    confirm: { kind: "boolean", description: "Explicit human confirmation (for Supervised dial or hangup confirmation)" },
+    confirm: { kind: "boolean", description: "For hangup: you closed the phone line by hand. It never approves a call; a person does that with Touch ID or password" },
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
@@ -48,9 +48,9 @@ export const callCommand = defineCommand({
 
     const [
       { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
-      { createCallOrchestrator, createScriptedBrain },
+      { createApprovalDesk, createCallOrchestrator, createScriptedBrain },
       { Effect },
-      { resolveDataDir, withBlueboxStore },
+      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
@@ -64,6 +64,10 @@ export const callCommand = defineCommand({
       const orchestrator = createCallOrchestrator({
         store,
         brain: createScriptedBrain(),
+        approvals: createApprovalDesk(ctx.askPerson),
+        transports: {
+          MacContinuity: createCliTransports(dataDir, createCliVoiceClient({ dataDir })).MacContinuity,
+        },
       });
 
       if (sub === "status") {
@@ -153,10 +157,10 @@ export const callCommand = defineCommand({
       if (sub === "dial") {
         const callId = flags.id ?? positionals[1] ?? "";
         if (callId === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox call dial <callId> [--confirm]" };
+          return { ok: false, exitCode: 2, message: "Usage: bluebox call dial <callId>" };
         }
         const result = await Effect.runPromise(
-          orchestrator.dialCall({ callId, humanConfirmed: flags.confirm }),
+          orchestrator.dialCall({ callId }),
         );
         return {
           ok: true,
@@ -187,7 +191,6 @@ export const callCommand = defineCommand({
             ...(flags["sip-from"] ? { sipFrom: flags["sip-from"] } : {}),
             ...(flags["llm-url"] ? { llmUrl: flags["llm-url"] } : {}),
             ...(flags["llm-model"] ? { llmModel: flags["llm-model"] } : {}),
-            confirm: flags.confirm === true,
             dryRun: flags["dry-run"] === true,
             autoUi: flags["auto-ui"] === true,
             audibleTap: flags["audible-tap"] === true,
@@ -215,6 +218,9 @@ export const callCommand = defineCommand({
 
       if (sub === "kill-all") {
         const result = await Effect.runPromise(orchestrator.emergencyKillAll("CLI emergency kill-all"));
+        if (result.stillRunning.length > 0) {
+          return { ok: false, exitCode: 1, message: describeStillRunning(result.stillRunning), data: result };
+        }
         return {
           ok: true,
           data: result,

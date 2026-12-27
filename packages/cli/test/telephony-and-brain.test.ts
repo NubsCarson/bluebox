@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createChatRelayHub } from "@bluebox/phone";
+import { createApprovalDesk, createChatRelayHub } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import WebSocket from "ws";
@@ -79,6 +79,8 @@ function runRealProcess(
   });
 }
 
+const personSaysYes = () => Promise.resolve({ approved: true, detail: "test person" });
+
 async function invokeCli(argv: readonly string[]): Promise<{
   readonly code: number;
   readonly stdout: string;
@@ -92,6 +94,7 @@ async function invokeCli(argv: readonly string[]): Promise<{
     commands,
     rootDir: REPO_ROOT,
     cwd: REPO_ROOT,
+    askPerson: personSaysYes,
     io: {
       writeOut: (text) => {
         stdout += text;
@@ -421,6 +424,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(allowed.json?.ok).toBe(true);
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
+      expect(data?.needsPerson).toBe(true);
       expect(data?.destination).toBe("+14155550101");
 
       const policyRes = await invokeCli(["policy", "status", "--data-dir", tmpDir, "--json"]);
@@ -430,7 +434,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       };
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
-      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(true);
+      expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(false);
 
       await withBlueboxStore(tmpDir, async (store) => {
         const badTwilio = await dialTwilioCall(
@@ -442,7 +446,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
             toNumber: "+14155550101",
             twimlUrl: "http://127.0.0.1:4290/api/telephony/twiml",
           },
-          true,
+          createApprovalDesk(personSaysYes),
         );
         expect(badTwilio.ok).toBe(false);
 
@@ -455,7 +459,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
             toNumber: "+14155550101",
             texmlUrl: "https://169.254.169.254/api/telephony/texml",
           },
-          true,
+          createApprovalDesk(personSaysYes),
         );
         expect(badTelnyx.ok).toBe(false);
       });
@@ -574,7 +578,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createApprovalDesk(personSaysYes),
           answerTimeoutMs: 120,
         });
         expect(timedOut.ok).toBe(false);
@@ -673,7 +677,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(busyResult.ok).toBe(false);
@@ -694,7 +698,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           sipPassword: "secret",
           fromNumber: "+14155550199",
           toNumber: "+14155550101",
-          humanConfirmed: true,
+          approvals: createApprovalDesk(personSaysYes),
           answerTimeoutMs: 2000,
         });
         expect(okResult.ok).toBe(true);

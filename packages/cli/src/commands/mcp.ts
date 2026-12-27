@@ -10,7 +10,7 @@ export const mcpCommand = defineCommand({
     actor: { kind: "string", short: "a", description: "Local stdio client actor label (default stdio-agent)" },
     stdio: { kind: "boolean", description: "Run MCP over stdin/stdout (default mode when --describe is not set)" },
     describe: { kind: "boolean", description: "Print MCP server descriptor and 14-tool catalog without starting stdio loop" },
-    "human-confirmed": { kind: "boolean", description: "Mark local stdio session as human-confirmed" },
+    "human-confirmed": { kind: "boolean", description: "Has no effect any more: a person approves each real call with Touch ID or password on this Mac" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
   },
   run: async ({ flags }, ctx) => {
@@ -36,7 +36,7 @@ export const mcpCommand = defineCommand({
       return { ok: false, exitCode: 2, message: voicePortCheck.message };
     }
 
-    const [{ createChatRelayHub }, { Effect }, { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore }] =
+    const [{ createApprovalDesk, createChatRelayHub }, { Effect }, { createCliTransports, createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore }] =
       await Promise.all([import("@bluebox/phone"), import("effect"), import("../context.ts")]);
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
@@ -49,12 +49,17 @@ export const mcpCommand = defineCommand({
         testMode: flags["test-voice"],
       });
       const relayHub = await Effect.runPromise(createChatRelayHub());
-      const layer = makeBlueboxRuntimeMcpLayer({ store, voiceClient, relayHub });
+      const layer = makeBlueboxRuntimeMcpLayer({
+        store,
+        voiceClient,
+        relayHub,
+        approvals: createApprovalDesk(ctx.askPerson),
+        transports: createCliTransports(dataDir, voiceClient),
+      });
       const stdio = await Effect.runPromise(
         Effect.provide(
           startStdioMcpServer({
             actorId: flags.actor ?? "stdio-agent",
-            humanConfirmed: flags["human-confirmed"],
           }),
           layer,
         ),

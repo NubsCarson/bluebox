@@ -4,7 +4,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import os from "node:os";
 import { DEFAULT_VOICE_ID, normalizePhoneNumber } from "@bluebox/core";
-import type { BlueboxStoreHandle, ChatRelayHub } from "@bluebox/phone";
+import { CARRIER_STILL_ON_THE_LINE, type ApprovalDesk, type BlueboxStoreHandle, type ChatRelayHub } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
 import {
@@ -13,7 +13,7 @@ import {
   type ChatTurnMessage,
   type DiscoveredBrain,
 } from "./commands/brain.ts";
-import { ensureLiveCallRecord, evaluateLiveDialPolicy } from "./context.ts";
+import { approveLiveDial, ensureLiveCallRecord, watchCallStop } from "./context.ts";
 import {
   concatInt16,
   decodeUlawToPcm16,
@@ -63,7 +63,7 @@ export interface SipCallOptions {
   readonly toNumber: string;
   readonly voiceId?: string;
   readonly objective?: string;
-  readonly humanConfirmed: boolean;
+  readonly approvals: ApprovalDesk;
   readonly llmUrl?: string;
   readonly llmModel?: string;
   readonly answerTimeoutMs?: number;
@@ -75,6 +75,8 @@ const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
 const DEFAULT_SIP_MAX_DURATION_MS = 30 * 60_000;
 const MAX_RTP_SPEECH_SAMPLES_8K = 8000 * 15;
 const MAX_SIP_HISTORY_TURNS = 24;
+const HANG_UP_WAITS_MS = [300, 500, 1000, 2000, 4000, 4000, 4000, 4000, 4000, 4000];
+const NEVER_CONNECTED_TRIES = 2;
 
 function assertNoCrlf(value: string, field: string): string {
   if (/[\r\n\0]/.test(value)) {
@@ -258,6 +260,7 @@ export function buildSipRequest(params: {
   readonly fromTag: string;
   readonly toUri: string;
   readonly toTag?: string;
+  readonly routes?: readonly string[];
   readonly callId: string;
   readonly cseq: number;
   readonly authHeaderName?: "Authorization" | "Proxy-Authorization";
@@ -285,6 +288,7 @@ export function buildSipRequest(params: {
     `CSeq: ${String(params.cseq)} ${params.method}`,
     `Contact: <sip:bluebox@${localIp}:${String(localSipPort)}>`,
     "User-Agent: Bluebox/0.1.0",
+    ...(params.routes ?? []).map((route) => `Route: ${assertNoCrlf(route, "route")}`),
   ];
   if (params.authHeaderName && params.authHeaderValue) {
     lines.push(`${params.authHeaderName}: ${assertNoCrlf(params.authHeaderValue, "authHeaderValue")}`);
@@ -437,21 +441,141 @@ interface SipDialogContext {
   readonly sdpOffer: string;
   readonly sendSip: (raw: string) => void;
   readonly log: (msg: string) => void;
-  readonly onDone: () => void;
+  readonly onLineClosed: () => void;
   readonly onAnswered: (media: { readonly host: string; readonly port: number } | undefined) => void;
   cseq: number;
   inviteCseq: number;
   inviteBranch: string;
   lastInviteRaw: string;
   toTag?: string;
+  remoteTarget?: string;
+  routes: readonly string[];
+  hangUpRaw: string;
+  heardFromServer: boolean;
+  cancelAccepted: boolean;
   answered: boolean;
   ended: boolean;
+  lineClosed: boolean;
   authTried: boolean;
+  byeAuthTried: boolean;
   failureMessage?: string;
 }
 
+function makeSignal(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function closeSipLine(ctx: SipDialogContext): void {
+  ctx.ended = true;
+  ctx.lineClosed = true;
+  ctx.onLineClosed();
+}
+
+function rememberRemoteTarget(ctx: SipDialogContext, msg: SipParsedMessage): void {
+  const contact = msg.headers.contact ?? "";
+  const target = /<(sips?:[^>\s]+)>/i.exec(contact)?.[1] ?? /^(sips?:[^;\s]+)/i.exec(contact)?.[1];
+  if (target) ctx.remoteTarget = target;
+  ctx.routes = (msg.headers["record-route"] ?? "").match(/<[^>\s]+>[^,]*/g)?.reverse() ?? [];
+}
+
+function sendInviteAck(ctx: SipDialogContext, branch: string): void {
+  ctx.sendSip(
+    buildSipRequest({
+      method: "ACK",
+      uri: ctx.targetUri,
+      localIp: ctx.localIp,
+      localSipPort: ctx.localSipPort,
+      branch,
+      fromUri: ctx.fromUri,
+      fromTag: ctx.fromTag,
+      toUri: ctx.targetUri,
+      ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
+      callId: ctx.sipCallId,
+      cseq: ctx.inviteCseq,
+    }),
+  );
+}
+
+function sendSipHangUp(
+  ctx: SipDialogContext,
+  auth?: { readonly name: "Authorization" | "Proxy-Authorization"; readonly challenge: SipDigestChallenge },
+): void {
+  if (ctx.hangUpRaw === "" || auth) {
+    const byeUri = ctx.remoteTarget ?? ctx.targetUri;
+    if (ctx.answered) ctx.cseq += 1;
+    ctx.hangUpRaw = buildSipRequest({
+      method: ctx.answered ? "BYE" : "CANCEL",
+      uri: ctx.answered ? byeUri : ctx.targetUri,
+      localIp: ctx.localIp,
+      localSipPort: ctx.localSipPort,
+      branch: ctx.answered ? `z9hG4bK-${crypto.randomBytes(6).toString("hex")}` : ctx.inviteBranch,
+      fromUri: ctx.fromUri,
+      fromTag: ctx.fromTag,
+      toUri: ctx.targetUri,
+      ...(ctx.answered && ctx.toTag ? { toTag: ctx.toTag } : {}),
+      ...(ctx.answered ? { routes: ctx.routes } : {}),
+      callId: ctx.sipCallId,
+      cseq: ctx.answered ? ctx.cseq : ctx.inviteCseq,
+      ...(auth
+        ? {
+            authHeaderName: auth.name,
+            authHeaderValue: computeSipDigestAuth({
+              username: ctx.sipUser,
+              password: ctx.sipPassword,
+              method: "BYE",
+              uri: byeUri,
+              challenge: auth.challenge,
+            }),
+          }
+        : {}),
+    });
+  }
+  ctx.sendSip(ctx.hangUpRaw);
+}
+
+function handleHangUpResponse(ctx: SipDialogContext, msg: SipParsedMessage): void {
+  const method = /\b(INVITE|BYE|CANCEL)\b/i.exec(msg.headers.cseq ?? "")?.[1]?.toUpperCase();
+  if (method === "BYE") {
+    const proxy = msg.statusCode === 407;
+    if ((msg.statusCode === 401 || proxy) && !ctx.byeAuthTried) {
+      ctx.byeAuthTried = true;
+      const challenge = parseDigestChallenge(msg.headers[proxy ? "proxy-authenticate" : "www-authenticate"] ?? "");
+      try {
+        if (challenge) sendSipHangUp(ctx, { name: proxy ? "Proxy-Authorization" : "Authorization", challenge });
+      } catch (error: unknown) {
+        ctx.log(`[bluebox] Hang-up password check failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      return;
+    }
+    if ((msg.statusCode >= 200 && msg.statusCode < 300) || msg.statusCode === 408 || msg.statusCode === 481) {
+      closeSipLine(ctx);
+    }
+    return;
+  }
+  if (method === "CANCEL") {
+    ctx.cancelAccepted ||= msg.statusCode === 200;
+    if (msg.statusCode === 481) closeSipLine(ctx);
+    return;
+  }
+  if (method !== "INVITE" || ctx.answered) return;
+  if (msg.statusCode >= 200 && msg.statusCode < 300) {
+    ctx.answered = true;
+    rememberRemoteTarget(ctx, msg);
+    sendInviteAck(ctx, `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`);
+    ctx.hangUpRaw = "";
+    sendSipHangUp(ctx);
+  } else if (msg.statusCode >= 300) {
+    sendInviteAck(ctx, ctx.inviteBranch);
+    closeSipLine(ctx);
+  }
+}
+
 function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
-  if (ctx.ended) return;
+  if (ctx.lineClosed) return;
   const msg = parseSipMessage(raw);
   const incomingCallId = msg.headers["call-id"]?.trim() ?? "";
   if (incomingCallId !== ctx.sipCallId) {
@@ -464,7 +588,6 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     if (byeToTag !== ctx.fromTag && byeFromTag !== ctx.fromTag) {
       return;
     }
-    ctx.ended = true;
     const safeVia = (msg.headers.via ?? "").replace(/[\r\n\0]/g, "");
     const safeFrom = (msg.headers.from ?? "").replace(/[\r\n\0]/g, "");
     const safeTo = (msg.headers.to ?? "").replace(/[\r\n\0]/g, "");
@@ -482,7 +605,7 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
         "",
       ].join("\r\n"),
     );
-    ctx.onDone();
+    closeSipLine(ctx);
     return;
   }
 
@@ -492,30 +615,20 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     return;
   }
   ctx.toTag = extractHeaderTag(msg.headers.to) ?? ctx.toTag;
+  ctx.heardFromServer = true;
+  if (ctx.ended) {
+    handleHangUpResponse(ctx, msg);
+    return;
+  }
 
   if ((msg.statusCode === 401 || msg.statusCode === 407) && !ctx.authTried) {
     ctx.authTried = true;
-    ctx.sendSip(
-      buildSipRequest({
-        method: "ACK",
-        uri: ctx.targetUri,
-        localIp: ctx.localIp,
-        localSipPort: ctx.localSipPort,
-        branch: ctx.inviteBranch,
-        fromUri: ctx.fromUri,
-        fromTag: ctx.fromTag,
-        toUri: ctx.targetUri,
-        ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
-        callId: ctx.sipCallId,
-        cseq: ctx.inviteCseq,
-      }),
-    );
+    sendInviteAck(ctx, ctx.inviteBranch);
     const challengeHeader = msg.statusCode === 407 ? msg.headers["proxy-authenticate"] : msg.headers["www-authenticate"];
     const challenge = challengeHeader ? parseDigestChallenge(challengeHeader) : undefined;
     if (!challenge) {
       ctx.failureMessage = `SIP authentication challenge missing or malformed (${msg.startLine})`;
-      ctx.ended = true;
-      ctx.onDone();
+      closeSipLine(ctx);
       return;
     }
     let authVal: string;
@@ -529,8 +642,7 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
       });
     } catch (error: unknown) {
       ctx.failureMessage = error instanceof Error ? error.message : String(error);
-      ctx.ended = true;
-      ctx.onDone();
+      closeSipLine(ctx);
       return;
     }
     ctx.cseq += 1;
@@ -560,45 +672,17 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     ctx.answered = true;
     const media = parseSdpRemoteMedia(msg.body);
     ctx.log(`[bluebox] SIP answered (${media ? `${media.host}:${String(media.port)}` : "no-sdp"})`);
+    rememberRemoteTarget(ctx, msg);
     ctx.onAnswered(media);
-    ctx.sendSip(
-      buildSipRequest({
-        method: "ACK",
-        uri: ctx.targetUri,
-        localIp: ctx.localIp,
-        localSipPort: ctx.localSipPort,
-        branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
-        fromUri: ctx.fromUri,
-        fromTag: ctx.fromTag,
-        toUri: ctx.targetUri,
-        ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
-        callId: ctx.sipCallId,
-        cseq: ctx.inviteCseq,
-      }),
-    );
+    sendInviteAck(ctx, `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`);
     return;
   }
 
   if (msg.statusCode >= 400) {
-    ctx.sendSip(
-      buildSipRequest({
-        method: "ACK",
-        uri: ctx.targetUri,
-        localIp: ctx.localIp,
-        localSipPort: ctx.localSipPort,
-        branch: ctx.inviteBranch,
-        fromUri: ctx.fromUri,
-        fromTag: ctx.fromTag,
-        toUri: ctx.targetUri,
-        ...(ctx.toTag ? { toTag: ctx.toTag } : {}),
-        callId: ctx.sipCallId,
-        cseq: ctx.inviteCseq,
-      }),
-    );
+    sendInviteAck(ctx, ctx.inviteBranch);
     ctx.log(`[bluebox] SIP rejected: ${msg.startLine}`);
     ctx.failureMessage = `SIP rejected: ${msg.startLine}`;
-    ctx.ended = true;
-    ctx.onDone();
+    closeSipLine(ctx);
   }
 }
 
@@ -607,9 +691,7 @@ function startSipTimerFiber(params: {
   readonly answerTimeoutMs: number;
   readonly maxDurationMs: number;
   readonly sendSip: (raw: string) => void;
-  readonly sendTerminate: () => void;
-  readonly resolveDone: () => void;
-  readonly log: (msg: string) => void;
+  readonly hangUp: (reason: string) => void;
 }) {
   return Effect.runFork(
     Effect.gen(function* () {
@@ -619,8 +701,7 @@ function startSipTimerFiber(params: {
         const remaining = params.answerTimeoutMs - (Date.now() - startedAt);
         if (remaining <= 0) {
           params.dialog.failureMessage = `SIP call timed out waiting for answer after ${String(params.answerTimeoutMs)}ms`;
-          params.sendTerminate();
-          params.resolveDone();
+          params.hangUp("no answer");
           return;
         }
         yield* Effect.sleep(Duration.millis(Math.min(nextRetryDelay, remaining)));
@@ -634,9 +715,7 @@ function startSipTimerFiber(params: {
         yield* Effect.sleep(Duration.millis(remainingCall));
       }
       if (!params.dialog.ended) {
-        params.log("[bluebox] SIP call reached max duration; sending BYE.");
-        params.sendTerminate();
-        params.resolveDone();
+        params.hangUp("longest call length reached");
       }
     }),
   );
@@ -651,8 +730,7 @@ function attachSipRtpPipeline(params: {
   readonly objective: string;
   readonly getRemoteMedia: () => { readonly host: string; readonly port: number } | undefined;
   readonly onTurnIncrement: () => void;
-  readonly sendTerminate: () => void;
-  readonly resolveDone: () => void;
+  readonly hangUp: (reason: string) => void;
   readonly log: (msg: string) => void;
 }): void {
   const ssrc = crypto.randomBytes(4).readUInt32BE(0);
@@ -738,8 +816,7 @@ function attachSipRtpPipeline(params: {
       const decoded = decodeWavToPcm16(tts.audio);
       await streamUlawOut(encodePcm16ToUlaw(resamplePcm16(decoded.pcm, decoded.sampleRate, 8000)));
       if (endCall) {
-        params.sendTerminate();
-        params.resolveDone();
+        params.hangUp("goodbye");
       }
     } catch (error: unknown) {
       params.log(`[bluebox] SIP utterance error: ${error instanceof Error ? error.message : String(error)}`);
@@ -789,7 +866,10 @@ function attachSipRtpPipeline(params: {
 
 export async function dialSipCall(
   options: SipCallOptions,
-): Promise<{ readonly ok: true; readonly callId: string; readonly turns: number } | { readonly ok: false; readonly message: string }> {
+): Promise<
+  | { readonly ok: true; readonly callId: string; readonly turns: number; readonly stoppedBy?: string }
+  | { readonly ok: false; readonly message: string }
+> {
   const normalized = normalizePhoneNumber(options.toNumber);
   if (!normalized) {
     return { ok: false, message: `Invalid E.164 destination: ${options.toNumber}` };
@@ -808,14 +888,10 @@ export async function dialSipCall(
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
 
-  const { allowed, policy } = await evaluateLiveDialPolicy(
-    options.store,
-    normalized,
-    options.humanConfirmed,
-    "Carrier",
-  );
-  if (!allowed) {
-    return { ok: false, message: `SIP dial to ${normalized} denied by Bluebox policy (${policy.posture}).` };
+  const objective = options.objective ?? "Hold a natural, helpful phone conversation via Bluebox.";
+  const decision = await approveLiveDial(options.store, options.approvals, normalized, objective);
+  if (!decision.allowed) {
+    return { ok: false, message: `SIP dial to ${normalized} blocked by policy: ${decision.reason}` };
   }
 
   let resolvedSipIp: string;
@@ -840,27 +916,19 @@ export async function dialSipCall(
   const cleanUser = sipUser.replace(/[^+0-9a-zA-Z_.-]/g, "") || "bluebox";
   const fromUri = `sip:${cleanFrom || cleanUser}@${sipHost}`;
   const voiceId = options.voiceId || DEFAULT_VOICE_ID;
-  const objective = options.objective ?? "Hold a natural, helpful phone conversation via Bluebox.";
   const answerTimeoutMs = Math.max(50, options.answerTimeoutMs ?? DEFAULT_SIP_ANSWER_TIMEOUT_MS);
   const maxDurationMs = Math.max(answerTimeoutMs, options.maxDurationMs ?? DEFAULT_SIP_MAX_DURATION_MS);
   let remoteMedia: { readonly host: string; readonly port: number } | undefined;
   let turnCount = 0;
+  let stoppedBy = "";
   const log = (msg: string) => options.onEvent?.(msg);
 
   try {
     const [localSipPort, localRtpPort] = await Promise.all([bindUdpSocket(sipSock), bindUdpSocket(rtpSock)]);
     const sdpOffer = buildSdpOffer(localIp, localRtpPort);
 
-    let settled = false;
-    let resolveRaw: (() => void) | undefined;
-    const donePromise = new Promise<void>((r) => {
-      resolveRaw = r;
-    });
-    const resolveDone = () => {
-      if (settled) return;
-      settled = true;
-      resolveRaw?.();
-    };
+    const lineClosed = makeSignal();
+    const done = makeSignal();
 
     const initialBranch = `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`;
     const initialInvite = buildSipRequest({
@@ -910,7 +978,10 @@ export async function dialSipCall(
       sdpOffer,
       sendSip,
       log,
-      onDone: resolveDone,
+      onLineClosed: () => {
+        lineClosed.resolve();
+        done.resolve();
+      },
       onAnswered: (media) => {
         remoteMedia = media;
       },
@@ -918,16 +989,21 @@ export async function dialSipCall(
       inviteCseq: 1,
       inviteBranch: initialBranch,
       lastInviteRaw: initialInvite,
+      routes: [],
+      hangUpRaw: "",
+      heardFromServer: false,
+      cancelAccepted: false,
       answered: false,
       ended: false,
+      lineClosed: false,
       authTried: false,
+      byeAuthTried: false,
     };
 
     sipSock.on("error", (err) => {
       log(`[bluebox] SIP socket error: ${err.message}`);
       dialog.failureMessage ??= `SIP socket error: ${err.message}`;
-      dialog.ended = true;
-      resolveDone();
+      closeSipLine(dialog);
     });
 
     rtpSock.on("error", (err) => {
@@ -944,48 +1020,30 @@ export async function dialSipCall(
       status: "CallLive",
     });
 
-    const sendTerminate = () => {
-      if (dialog.ended) return;
-      dialog.ended = true;
-      if (dialog.answered) {
-        dialog.cseq += 1;
-        sendSip(
-          buildSipRequest({
-            method: "BYE",
-            uri: targetUri,
-            localIp,
-            localSipPort,
-            branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
-            fromUri,
-            fromTag,
-            toUri: targetUri,
-            ...(dialog.toTag ? { toTag: dialog.toTag } : {}),
-            callId: sipCallId,
-            cseq: dialog.cseq,
-          }),
-        );
-      } else {
-        sendSip(
-          buildSipRequest({
-            method: "CANCEL",
-            uri: targetUri,
-            localIp,
-            localSipPort,
-            branch: dialog.inviteBranch,
-            fromUri,
-            fromTag,
-            toUri: targetUri,
-            callId: sipCallId,
-            cseq: dialog.inviteCseq,
-          }),
-        );
+    let invited = false;
+    const closeLine = async () => {
+      if (!invited) return;
+      for (const [index, waitMs] of HANG_UP_WAITS_MS.entries()) {
+        const neverConnected = !dialog.answered && (dialog.cancelAccepted || !dialog.heardFromServer);
+        if (dialog.lineClosed || (neverConnected && index >= NEVER_CONNECTED_TRIES)) return;
+        if (index > 1) log(`[bluebox] ${CARRIER_STILL_ON_THE_LINE} Trying again.`);
+        sendSipHangUp(dialog);
+        await Promise.race([lineClosed.promise, Effect.runPromise(Effect.sleep(Duration.millis(waitMs)))]);
       }
+      if (!dialog.lineClosed) dialog.failureMessage = CARRIER_STILL_ON_THE_LINE;
     };
 
-    const onSignal = () => {
-      sendTerminate();
-      resolveDone();
+    const hangUp = (reason: string) => {
+      if (dialog.ended) return;
+      dialog.ended = true;
+      log(`[bluebox] Hanging up (${reason}).`);
+      if (options.relayHub) {
+        void Effect.runPromise(options.relayHub.cancelCallTurns(sipCallId)).catch(() => undefined);
+      }
+      void closeLine().finally(done.resolve);
     };
+
+    const onSignal = () => hangUp("signal");
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
 
@@ -1000,8 +1058,7 @@ export async function dialSipCall(
       onTurnIncrement: () => {
         turnCount += 1;
       },
-      sendTerminate,
-      resolveDone,
+      hangUp,
       log,
     });
 
@@ -1010,22 +1067,28 @@ export async function dialSipCall(
       handleSipDatagram(dialog, buf.toString("utf8"));
     });
 
-    log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
-    sendSip(initialInvite);
+    const stopWatching = watchCallStop(options.store, () => sipCallId, (signal) => {
+      stoppedBy = signal.reason;
+      hangUp(signal.reason);
+    });
+    if (!dialog.ended) {
+      log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
+      invited = true;
+      sendSip(initialInvite);
+    }
 
     const timerFiber = startSipTimerFiber({
       dialog,
       answerTimeoutMs,
       maxDurationMs,
       sendSip,
-      sendTerminate,
-      resolveDone,
-      log,
+      hangUp,
     });
 
     try {
-      await donePromise;
+      await done.promise;
     } finally {
+      stopWatching();
       await Effect.runPromise(Fiber.interrupt(timerFiber).pipe(Effect.catch(() => Effect.void)));
       if (pendingSipSends.size > 0) {
         await Promise.allSettled([...pendingSipSends]);
@@ -1039,9 +1102,9 @@ export async function dialSipCall(
         mode: "Carrier",
         objective,
         transport: "carrier-sip",
-        status: dialog.failureMessage ? "CallFailed" : "CallCompleted",
+        status: dialog.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
         turnCount,
-        outcome: dialog.failureMessage ?? "completed",
+        outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : "completed"),
         ended: true,
       });
     }
@@ -1049,7 +1112,7 @@ export async function dialSipCall(
     if (dialog.failureMessage) {
       return { ok: false, message: dialog.failureMessage };
     }
-    return { ok: true, callId: sipCallId, turns: turnCount };
+    return { ok: true, callId: sipCallId, turns: turnCount, ...(stoppedBy !== "" ? { stoppedBy } : {}) };
   } finally {
     safeCloseUdp(sipSock);
     safeCloseUdp(rtpSock);

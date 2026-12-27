@@ -19,13 +19,13 @@ const POSTURE_OPTIONS: readonly {
   {
     posture: "Supervised",
     label: "Supervised",
-    summary: "Allowlisted destinations require explicit human approval.",
+    summary: "Allowlisted numbers only. You approve each call with Touch ID or your Mac password.",
     tone: "bg-warn",
   },
   {
     posture: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "Allowlisted destinations may dial while kill switch is clear.",
+    summary: "You still approve each call yourself. After that the agent talks on its own.",
     tone: "bg-info",
   },
 ];
@@ -40,7 +40,7 @@ function AllowlistCard({
   const [phoneInput, setPhoneInput] = useState("");
   const normalizedPreview = normalizePhoneNumber(phoneInput);
   const canAdd =
-    normalizedPreview !== undefined && Policy.canAddAllowlistNumber(snapshot.policy, normalizedPreview);
+    normalizedPreview !== undefined && Policy.canAddAllowlistNumber(snapshot.policy, normalizedPreview, true);
 
   const handleAddAllowlist = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -263,7 +263,7 @@ export function SafetyPanel({
               <span className="text-xs text-muted-foreground">
                 {snapshot.policy.killSwitch
                   ? "All live dialing is hard-blocked until cleared by a human."
-                  : "Immediately blocks live dialing and terminates active calls."}
+                  : "Blocks new calls, stops the voice and hangs up every running call."}
               </span>
             </div>
             {snapshot.policy.killSwitch ? (

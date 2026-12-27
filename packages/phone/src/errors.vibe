@@ -1,4 +1,4 @@
-import type { Call, Policy } from "@bluebox/core"
+import { type Call, type Policy, toErrorMessage } from "@bluebox/core"
 
 export error StorageError {
   operation: string
@@ -65,4 +65,15 @@ export error RecordingConsentError {
   callId: string
   recordRequested: boolean
   recordingConsent: Call.ConsentStatus
+}
+
+export function describeFailure(error: { readonly _tag: string }): string {
+  const { detail, reason } = error as { readonly detail?: unknown; readonly reason?: unknown }
+  if (typeof detail === "string" && detail !== "") {
+    return detail
+  }
+  if (typeof reason === "string" && reason !== "") {
+    return reason
+  }
+  return toErrorMessage(error) || error._tag
 }

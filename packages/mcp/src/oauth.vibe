@@ -1017,7 +1017,6 @@ export effect function authenticateBearerHeader(
     return {
       actorId: record.actorId,
       tokenId: record.tokenId,
-      humanConfirmed: false,
       scopes: record.scope.split(/\s+/).filter((s) => s.length > 0),
     }
   }
@@ -1031,7 +1030,6 @@ export effect function authenticateBearerHeader(
   return {
     actorId: session.clientName !== "" ? session.clientName : "paired-agent",
     tokenId: direct.tokenId,
-    humanConfirmed: false,
     scopes: [...DEFAULT_OAUTH_SCOPES],
   }
 }

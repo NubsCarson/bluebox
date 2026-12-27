@@ -180,15 +180,17 @@ async function runServeSmokeVerification(params: {
   const snapshotRes = await fetch(`${params.url}/api/console/snapshot`, {
     headers: { accept: "application/json" },
   });
+  const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
+  const { requireDisclosure } = (snapshotJson.policy ?? {}) as { readonly requireDisclosure?: boolean };
   const actionForbiddenRes = await fetch(`${params.url}/api/console/action`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: true } }),
+    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: requireDisclosure } }),
   });
   const actionOkRes = await fetch(`${params.url}/api/console/action`, {
     method: "POST",
     headers: { "content-type": "application/json", "X-Bluebox-Console": "1" },
-    body: JSON.stringify({ action: "addAllowlistNumber", payload: { destination: "+14155550101" } }),
+    body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: requireDisclosure } }),
   });
   const ttsRes = await fetch(`${params.url}/tts/bytes`, {
     method: "POST",
@@ -202,7 +204,6 @@ async function runServeSmokeVerification(params: {
   });
   const ttsBytes = ttsRes.ok ? new Uint8Array(await ttsRes.arrayBuffer()) : new Uint8Array();
   const healthJson = (await healthRes.json()) as Record<string, unknown>;
-  const snapshotJson = snapshotRes.ok ? ((await snapshotRes.json()) as Record<string, unknown>) : {};
   const ok =
     healthRes.ok &&
     skillRes.ok &&
@@ -288,13 +289,13 @@ export const serveCommand = defineCommand({
     const [
       { DEFAULT_VOICE_ID, resolveHostedBillingConfig },
       { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
-      { createChatRelayHub },
+      { createApprovalDesk, createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
       { createHostedBillingHttpHandler },
       { createLiveConsoleApiHandler },
       { createTelephonyStreamHandler },
-      { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
+      { createCliTransports, createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/mcp"),
@@ -392,10 +393,21 @@ export const serveCommand = defineCommand({
         });
 
         const relayHub = await Effect.runPromise(createChatRelayHub());
+        const approvals = createApprovalDesk(ctx.askPerson);
+        const transports = createCliTransports(dataDir, voiceClientForMcp);
+        const logLine = (line: string) => {
+          if (ctx.json) {
+            ctx.io.writeErr(line);
+          } else {
+            ctx.io.writeOut(line);
+          }
+        };
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
+          approvals,
+          transports,
         });
 
         let boundUrl = `http://${host}:${String(port)}`;
@@ -404,6 +416,8 @@ export const serveCommand = defineCommand({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
+          approvals,
+          transports,
           getBaseUrl: getPublicBaseUrl,
         });
         const billingHandler = createHostedBillingHttpHandler({ env: process.env });
@@ -412,6 +426,7 @@ export const serveCommand = defineCommand({
           voiceClient: voiceClientForMcp,
           relayHub,
           getBaseUrl: getPublicBaseUrl,
+          onEvent: (line) => logLine(`${line}\n`),
         });
         telephonyClose = telephonyStreams.close;
 
@@ -483,13 +498,6 @@ export const serveCommand = defineCommand({
           warmupFiber = Effect.runFork(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
         }
 
-        const logLine = (line: string) => {
-          if (ctx.json) {
-            ctx.io.writeErr(line);
-          } else {
-            ctx.io.writeOut(line);
-          }
-        };
         logLine(`Bluebox daemon listening on ${running.url}\n`);
         logLine(`  Landing Page:   ${running.url}/\n`);
         logLine(`  Console Airgap: ${running.url}/console\n`);

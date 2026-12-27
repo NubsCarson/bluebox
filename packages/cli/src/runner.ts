@@ -1,3 +1,4 @@
+import type { PersonPrompt } from "@bluebox/phone";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 export type FlagKind = "boolean" | "string";
@@ -24,6 +25,7 @@ export interface CliContext {
   readonly cwd: string;
   readonly json: boolean;
   readonly io: CliIo;
+  readonly askPerson?: PersonPrompt;
 }
 
 export type CommandResult =
@@ -82,6 +84,7 @@ export interface RunCliOptions {
   readonly rootDir: string;
   readonly cwd: string;
   readonly io: CliIo;
+  readonly askPerson?: PersonPrompt;
 }
 
 function buildParseConfig(flags: FlagSpecs): ParseArgsOptionsConfig {
@@ -127,10 +130,16 @@ function formatCaughtError(error: unknown): string {
     if (error.message.trim().length > 0) {
       return error.message;
     }
-    const tagged = error as Error & { readonly _tag?: unknown; readonly detail?: unknown; readonly cause?: unknown };
+    const tagged = error as Error & {
+      readonly _tag?: unknown;
+      readonly detail?: unknown;
+      readonly reason?: unknown;
+      readonly cause?: unknown;
+    };
     const tag = typeof tagged._tag === "string" && tagged._tag.length > 0 ? tagged._tag : error.name;
-    if (typeof tagged.detail === "string" && tagged.detail.trim().length > 0) {
-      return `${tag}: ${tagged.detail}`;
+    const detail = tagged.detail ?? tagged.reason;
+    if (typeof detail === "string" && detail.trim().length > 0) {
+      return `${tag}: ${detail}`;
     }
     if (tagged.cause instanceof Error && tagged.cause.message.trim().length > 0) {
       return `${tag}: ${tagged.cause.message}`;
@@ -382,6 +391,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     cwd: options.cwd,
     json,
     io: options.io,
+    ...(options.askPerson ? { askPerson: options.askPerson } : {}),
   };
   const result = await command.execute(tail, ctx);
   if (!result.ok) {

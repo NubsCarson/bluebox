@@ -11,7 +11,35 @@ export {
   SecretVaultError,
   StorageError,
   UnsupportedPlatformError,
+  describeFailure,
 } from "./errors.vibe"
+
+export {
+  type ApprovalDesk,
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  NO_PERSON_WINDOW_MESSAGE,
+  type PersonAnswer,
+  type PersonApproval,
+  type PersonPrompt,
+  createApprovalDesk,
+  describeApproval,
+  macPersonPrompt,
+} from "./approval.vibe"
+
+export {
+  CARRIER_STILL_ON_THE_LINE,
+  type CallStopSignal,
+  MAC_STILL_ON_THE_LINE,
+  type MacLine,
+  type PhoneUi,
+  type StopAsk,
+  askOwnerToStop,
+  canHangUpMacLine,
+  hangUpMacLine,
+  sessionFromRecord,
+  untilCallStop,
+} from "./stop.vibe"
 
 export {
   type AudioRouteLeasePayload,
@@ -60,6 +88,7 @@ export {
 } from "./brain.vibe"
 
 export {
+  CANNOT_HANG_UP_MESSAGE,
   CARTESIA_API_KEY_SECRET_ID,
   type CallTransport,
   type CarrierTransport,

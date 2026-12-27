@@ -565,6 +565,31 @@ module node {
     return rows.map(rowToCallRecord)
   }
 
+  function hasLiveOwner(record: CallRecord): boolean {
+    const metadata = JSON.parse(record.metadataJson) as { readonly ownerPid?: unknown }
+    return typeof metadata.ownerPid === "number" && isPidAlive(metadata.ownerPid)
+  }
+
+  /** @throws {Error} */
+  export function requestCallStopRow(handle: SqliteHandle, callId: string, hungUpByHand: boolean): boolean {
+    handle.db
+      .prepare(
+        `UPDATE calls SET outcome = ?, updated_at = ?
+         WHERE call_id = ? AND ended_at IS NULL AND status = 'CallLive' AND outcome != 'hung-up-by-hand'`,
+      )
+      .run(hungUpByHand ? "hung-up-by-hand" : "stop-requested", Date.now(), callId)
+    const record = getCallRow(handle, callId)
+    return record !== undefined && record.endedAt === undefined && hasLiveOwner(record)
+  }
+
+  /** @throws {Error} */
+  export function listOwnedRunningCallRows(handle: SqliteHandle): readonly CallRecord[] {
+    const rows = handle.db
+      .prepare("SELECT * FROM calls WHERE ended_at IS NULL AND status = 'CallLive' ORDER BY created_at ASC")
+      .all() as Record<string, unknown>[]
+    return rows.map(rowToCallRecord).filter(hasLiveOwner)
+  }
+
   /** @throws {Error} */
   export function insertCallTurnRow(
     handle: SqliteHandle,
@@ -1080,6 +1105,7 @@ import {
   listAudioLeaseRows,
   listCallRows,
   listCallTurnRows,
+  listOwnedRunningCallRows,
   listSavedContextRows,
   listSecretMetadataRows,
   loadMachineStateJson,
@@ -1090,6 +1116,7 @@ import {
   readSchemaVersion,
   recoverStaleAudioLeaseSync,
   releaseAudioLeaseSync,
+  requestCallStopRow,
   resolveDataDir,
   saveMachineStateJson,
   storeEncryptedSecretRow,
@@ -1140,6 +1167,8 @@ export interface BlueboxStoreHandle {
   getCallRecord(callId: string): (CallRecord | undefined)!StorageError
   getCallByIdempotencyKey(idempotencyKey: string): (CallRecord | undefined)!StorageError
   listCalls(limit?: number): readonly CallRecord[]!StorageError
+  listOwnedRunningCalls(): readonly CallRecord[]!StorageError
+  requestCallStop(callId: string, hungUpByHand: boolean): boolean!StorageError
   recordCallTurn(input: {
     readonly callId: string
     readonly speaker: Call.TurnSpeaker
@@ -1395,6 +1424,18 @@ export effect function openBlueboxStore(
     },
     effect listCalls(limit = 50) {
       return try Effect.try({ try: () => listCallRows(handle, limit), catch: toStorageError("listCalls") })
+    },
+    effect listOwnedRunningCalls() {
+      return try Effect.try({
+        try: () => listOwnedRunningCallRows(handle),
+        catch: toStorageError("listOwnedRunningCalls"),
+      })
+    },
+    effect requestCallStop(callId: string, hungUpByHand: boolean) {
+      return try Effect.try({
+        try: () => requestCallStopRow(handle, callId, hungUpByHand),
+        catch: toStorageError("requestCallStop"),
+      })
     },
     effect recordCallTurn(input) {
       return try Effect.try({
