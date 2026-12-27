@@ -16,7 +16,7 @@
         "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "448b11b38e4e",
+        "1e82dffa576c",
         "c8fbce248764",
         "30561654e714"
       ]
@@ -29,11 +29,11 @@
         "7469d901ce56"
       ],
       "Story: Open an account and keep my keys to myself / A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open": [
-        "dc3c0b8ec87a",
+        "58c597af35a5",
         "2ccb71aa09e1"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "a8cd15c59a69",
+        "5598946faee5",
         "08f52c9319a9",
         "2d8c3ec157cb"
       ]
@@ -50,8 +50,8 @@
         "c492749536d6"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "abb31e99b56a",
-        "4d5bd57b0002",
+        "6c5581f634e0",
+        "6a4bc3d2ae8d",
         "7d332f6ca2ba"
       ]
     },
@@ -77,7 +77,7 @@
         "8186e334eb27"
       ],
       "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once": [
-        "031000b29627",
+        "854b26dc215d",
         "dabf0244e0e1",
         "8186e334eb27"
       ],
@@ -152,7 +152,7 @@
         "c6820f6f9cfa"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "186cdcecfbe5",
+        "cd94c4c069ec",
         "287fce49f441"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
@@ -166,7 +166,7 @@
     },
     "spec/pairing/index.md": {
       "@document": [
-        "f565f35f2fe8"
+        "2374227f06db"
       ],
       "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
         "1181816457ba"
@@ -205,8 +205,12 @@
         "abdc53542fe8",
         "99112ada1d7a"
       ],
+      "Story: Reach my own Bluebox from an online agent / An agent on a link sees only the calls it prepared, and never what was said in them": [
+        "cf0b7233b70d",
+        "6ff0f44a950d"
+      ],
       "Story: Reach my own Bluebox from an online agent / A request passes only from an agent the person approved, to a connected computer, within the month's limits": [
-        "92dd1a5432fd",
+        "d2c1f7a055a9",
         "758eee4ddde7",
         "99112ada1d7a"
       ]
