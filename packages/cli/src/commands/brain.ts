@@ -10,7 +10,7 @@ export interface DiscoveredBrain {
   readonly label: string;
   readonly baseUrl: string;
   readonly model: string;
-  readonly apiKey?: string;
+  readonly hasApiKey?: boolean;
 }
 
 export interface BrainProbeEntry {
@@ -24,7 +24,6 @@ export interface BrainProbeEntry {
 export interface DiscoverBrainOptions {
   readonly explicitUrl?: string;
   readonly explicitModel?: string;
-  readonly explicitApiKey?: string;
   readonly timeoutMs?: number;
 }
 
@@ -69,14 +68,22 @@ export function validateBrainUrl(
   return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
 }
 
-async function probeJsonEndpoint(url: string, timeoutMs: number, apiKey?: string): Promise<Record<string, unknown> | undefined> {
+function readBrainKey(kind: BrainBackendKind): string | undefined {
+  if (kind === "custom") return process.env.BLUEBOX_LLM_API_KEY?.trim();
+  return kind === "eliza" ? process.env.ELIZA_API_KEY?.trim() : undefined;
+}
+
+function brainHeaders(kind: BrainBackendKind): Record<string, string> {
+  const apiKey = readBrainKey(kind);
+  return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
+}
+
+async function probeJsonEndpoint(url: string, timeoutMs: number, kind: BrainBackendKind): Promise<Record<string, unknown> | undefined> {
   const checked = validateBrainUrl(url);
   if (!checked.ok) return undefined;
   try {
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (apiKey) headers.authorization = `Bearer ${apiKey}`;
     const res = await fetch(checked.url, {
-      headers,
+      headers: { accept: "application/json", ...brainHeaders(kind) },
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -114,11 +121,10 @@ export async function discoverLiveBrain(
 
   const explicitUrl = options.explicitUrl ?? process.env.BLUEBOX_LLM_URL;
   const explicitModel = options.explicitModel ?? process.env.BLUEBOX_LLM_MODEL;
-  const explicitApiKey = options.explicitApiKey ?? process.env.BLUEBOX_LLM_API_KEY;
 
   if (explicitUrl && explicitUrl.trim() !== "") {
     const baseUrl = normalizeOpenAiBase(explicitUrl);
-    const payload = await probeJsonEndpoint(`${baseUrl}/models`, timeoutMs, explicitApiKey);
+    const payload = await probeJsonEndpoint(`${baseUrl}/models`, timeoutMs, "custom");
     const model = explicitModel && explicitModel.trim() !== "" ? explicitModel.trim() : firstModelId(payload, DEFAULT_LOCAL_MLX_MODEL);
     probes.push({ kind: "custom", label: "Custom LLM", url: baseUrl, reachable: payload !== undefined, model });
     return {
@@ -127,7 +133,7 @@ export async function discoverLiveBrain(
         label: "Custom OpenAI-compatible LLM",
         baseUrl,
         model,
-        ...(explicitApiKey ? { apiKey: explicitApiKey } : {}),
+        hasApiKey: Boolean(readBrainKey("custom")),
       },
       probes,
     };
@@ -149,8 +155,8 @@ export async function discoverLiveBrain(
   ];
 
   const [elizaProbe, ...candidatePayloads] = await Promise.all([
-    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, process.env.ELIZA_API_KEY) : Promise.resolve(undefined),
-    ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs)),
+    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, "eliza") : Promise.resolve(undefined),
+    ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs, candidate.kind)),
   ]);
 
   probes.push({ kind: "eliza", label: "ElizaOS v4", url: rawElizaBase, reachable: elizaProbe !== undefined });
@@ -161,7 +167,7 @@ export async function discoverLiveBrain(
         label: "ElizaOS v4 Runtime",
         baseUrl: elizaBase,
         model: explicitModel ?? "eliza-runtime",
-        ...(process.env.ELIZA_API_KEY ? { apiKey: process.env.ELIZA_API_KEY } : {}),
+        hasApiKey: Boolean(readBrainKey("eliza")),
       },
       probes,
     };
@@ -224,8 +230,7 @@ export async function generateBrainReply(
     throw new Error(checked.message);
   }
   const t0 = performance.now();
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (brain.apiKey) headers.authorization = `Bearer ${brain.apiKey}`;
+  const headers = { "content-type": "application/json", ...brainHeaders(brain.kind) };
   const signal = AbortSignal.timeout(Math.max(100, timeoutMs));
 
   if (brain.kind === "eliza") {

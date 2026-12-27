@@ -1,6 +1,8 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { CARTESIA_API_KEY_SECRET_ID, base64UrlEncode, sha256Bytes } from "@bluebox/core";
@@ -8,7 +10,7 @@ import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpSer
 import { createChatRelayHub } from "@bluebox/phone";
 import { createVoiceHttpHandler } from "@bluebox/voice";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   commands,
   createCliVoiceClient,
@@ -872,5 +874,40 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
         expect(JSON.stringify(heard.content)).toContain("Voice transcription failed: Transcription request failed: connect ECONNREFUSED");
       });
     });
+  });
+
+  test('no command prints the language model key, and the model still gets it (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    const seenAuth: (string | undefined)[] = [];
+    const model = http.createServer((req, res) => {
+      seenAuth.push(req.headers.authorization);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(req.url === "/v1/models" ? { data: [{ id: "tiny" }] } : { choices: [{ message: { content: "Hello there." } }] }));
+    });
+    await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
+    const { port } = model.address() as AddressInfo;
+    vi.stubEnv("BLUEBOX_LLM_URL", `http://127.0.0.1:${String(port)}`);
+    vi.stubEnv("BLUEBOX_LLM_API_KEY", "fixture-llm-key-123456");
+    try {
+      await withTmpDir(async (dir) => {
+        await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", dir]);
+        await invokeCli(["policy", "posture", "LiveAutonomous", "--data-dir", dir]);
+        const outputs = await Promise.all([
+          invokeCli(["brain", "status", "--json"]),
+          invokeCli(["doctor", "--data-dir", dir, "--json"]),
+          invokeCli(["setup", "--data-dir", dir, "--json"]),
+          invokeCli(["call", "live", "--to", "+14155550101", "--dry-run", "--data-dir", dir, "--json"]),
+        ]);
+        for (const { stdout, stderr } of outputs) {
+          expect(stdout + stderr).not.toContain("fixture-llm-key");
+        }
+        expect(outputs[0].json).toMatchObject({ data: { selected: { model: "tiny", hasApiKey: true } } });
+        expect(outputs[3].json).toMatchObject({ data: { sampleReply: { spoken: "Hello there." } } });
+        expect(new Set(seenAuth)).toEqual(new Set(["Bearer fixture-llm-key-123456"]));
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      model.closeAllConnections();
+      model.close();
+    }
   });
 });
