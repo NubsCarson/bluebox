@@ -13,31 +13,32 @@ import argparse
 import collections
 import io
 import ipaddress
-import json
 import math
 import os
 import re
 import signal
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import wave
 from typing import Any
 
-_NP_MOD: Any = None
-_SD_MOD: Any = None
-
+from bluebox_client import (
+    decode_wav,
+    emit_json,
+    isolate_json_output,
+    require_numpy,
+    require_sounddevice,
+    resolve_device,
+    synthesize,
+    transcribe,
+)
 
 DEFAULT_VOICE_URL = os.environ.get("BLUEBOX_VOICE_URL", "http://127.0.0.1:4291")
 DEFAULT_VOICE_ID = "af_heart"
 DEFAULT_MODEL_ID = "kokoro"
 DEFAULT_STT_MODEL = "parakeet-v3"
 DEFAULT_API_KEY_ENV = "BLUEBOX_API_KEY"
-CARTESIA_VERSION = "2026-08-14"
-MAX_TTS_RESPONSE_BYTES = 20 * 1024 * 1024
-MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
 SAFE_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BLOCKED_HOSTS = frozenset({
     "0.0.0.0",
@@ -47,82 +48,8 @@ BLOCKED_HOSTS = frozenset({
     "metadata.goog",
 })
 
-_JSON_STDOUT: Any = None
-
-
 class ValidationError(ValueError):
     """Raised when CLI flags, URLs, or numeric parameters fail validation."""
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> None:
-        raise urllib.error.HTTPError(
-            req.full_url,
-            code,
-            f"Redirects are disabled for voice endpoint requests ({code})",
-            headers,
-            fp,
-        )
-
-
-_HTTP_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-
-
-def _isolate_json_stdout() -> None:
-    """Duplicate fd 1 for clean JSON output and route stray C-library stdout to stderr."""
-    global _JSON_STDOUT
-    if _JSON_STDOUT is not None:
-        return
-    try:
-        dup_fd = os.dup(1)
-        os.dup2(2, 1)
-        _JSON_STDOUT = os.fdopen(dup_fd, "w", encoding="utf-8", buffering=1)
-    except OSError:
-        _JSON_STDOUT = sys.stdout
-
-
-def _emit_json(payload: dict[str, Any]) -> None:
-    target = _JSON_STDOUT if _JSON_STDOUT is not None else sys.stdout
-    target.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n")
-    target.flush()
-
-
-def _require_numpy() -> Any:
-    global _NP_MOD
-    if _NP_MOD is not None:
-        return _NP_MOD
-    try:
-        import numpy as np
-    except ImportError as exc:
-        raise RuntimeError(
-            f"numpy is required for audio processing ({exc}). "
-            "Run with Bluebox's Python venv (~/.bluebox/venv/bin/python)."
-        ) from exc
-    _NP_MOD = np
-    return _NP_MOD
-
-
-def _require_sounddevice() -> Any:
-    global _SD_MOD
-    if _SD_MOD is not None:
-        return _SD_MOD
-    try:
-        import sounddevice as sd
-    except ImportError as exc:
-        raise RuntimeError(
-            f"sounddevice is required for CoreAudio playback/capture ({exc}). "
-            "Run with Bluebox's Python venv (~/.bluebox/venv/bin/python)."
-        ) from exc
-    _SD_MOD = sd
-    return _SD_MOD
 
 
 def validate_voice_url(raw: str) -> str:
@@ -179,79 +106,8 @@ def _sanitize_error(message: str, api_key: str | None) -> str:
     return clean or "Voice turn failed."
 
 
-def _read_stream_bounded(stream: Any, max_bytes: int) -> bytes:
-    buf = bytearray()
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            break
-        if len(buf) + len(chunk) > max_bytes:
-            raise RuntimeError(f"HTTP response exceeded maximum allowed size ({max_bytes} bytes).")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def _http_post(
-    url: str,
-    body: bytes,
-    headers: dict[str, str],
-    *,
-    timeout: float = 30.0,
-    max_bytes: int = MAX_TTS_RESPONSE_BYTES,
-) -> tuple[int, dict[str, str], bytes, float]:
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    started = time.perf_counter()
-    try:
-        with _HTTP_OPENER.open(req, timeout=timeout) as resp:
-            raw = _read_stream_bounded(resp, max_bytes=max_bytes)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            hdrs = {k.lower(): v for k, v in resp.headers.items()}
-            return int(resp.status), hdrs, raw, elapsed_ms
-    except urllib.error.HTTPError as err:
-        raw = _read_stream_bounded(err, max_bytes=min(max_bytes, 1024 * 1024))
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        hdrs = {k.lower(): v for k, v in err.headers.items()} if err.headers else {}
-        return int(err.code), hdrs, raw, elapsed_ms
-
-
-def resolve_device(query: str | None, *, need_input: bool = False, need_output: bool = False) -> int | None:
-    if query is None or not query.strip():
-        return None
-    audio = _require_sounddevice()
-    devices = list(audio.query_devices())
-    target = query.strip()
-
-    def matches_direction(dev: dict[str, Any]) -> bool:
-        if need_input and int(dev.get("max_input_channels", 0)) <= 0:
-            return False
-        if need_output and int(dev.get("max_output_channels", 0)) <= 0:
-            return False
-        return True
-
-    if target.isdigit():
-        idx = int(target)
-        if 0 <= idx < len(devices) and matches_direction(devices[idx]):
-            return idx
-
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and str(dev.get("name", "")) == target:
-            return idx
-
-    low = target.lower()
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and str(dev.get("name", "")).lower() == low:
-            return idx
-
-    for idx, dev in enumerate(devices):
-        if matches_direction(dev) and low in str(dev.get("name", "")).lower():
-            return idx
-
-    kind = "input" if need_input else "output" if need_output else "audio"
-    raise RuntimeError(f"Audio {kind} device not found: {query!r}.")
-
-
 def make_chime(freqs: list[tuple[float, float]], sample_rate: int = 24000, amp: float = 0.12) -> Any:
-    numpy = _require_numpy()
+    numpy = require_numpy()
     parts = []
     for freq, dur in freqs:
         n = int(sample_rate * dur)
@@ -265,65 +121,12 @@ def make_chime(freqs: list[tuple[float, float]], sample_rate: int = 24000, amp: 
 def play_float32(samples: Any, sample_rate: int, output_device: int | None = None) -> None:
     if samples.size == 0:
         return
-    audio = _require_sounddevice()
+    audio = require_sounddevice()
     audio.play(samples, samplerate=sample_rate, device=output_device, blocking=True)
 
 
-def speak_tts(
-    text: str,
-    *,
-    voice_url: str,
-    voice_id: str = DEFAULT_VOICE_ID,
-    model_id: str = DEFAULT_MODEL_ID,
-    output_device: int | None = None,
-    api_key: str | None = None,
-) -> tuple[float, str]:
-    payload = json.dumps({
-        "model_id": model_id,
-        "transcript": text,
-        "voice": {"mode": "id", "id": voice_id},
-        "output_format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 24000},
-    }).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Cartesia-Version": CARTESIA_VERSION,
-    }
-    if api_key:
-        headers["X-API-Key"] = api_key
-
-    status, hdrs, wav_bytes, client_ms = _http_post(
-        f"{voice_url}/tts/bytes",
-        payload,
-        headers,
-        timeout=30.0,
-        max_bytes=MAX_TTS_RESPONSE_BYTES,
-    )
-    if status != 200:
-        detail = wav_bytes[:300].decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"TTS request failed HTTP {status}: {detail or 'no error body'}")
-
-    numpy = _require_numpy()
-    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        width = wf.getsampwidth()
-        frames = wf.readframes(wf.getnframes())
-    if width == 2:
-        pcm = numpy.frombuffer(frames, dtype="<i2").astype(numpy.float32) / 32768.0
-    elif width == 4:
-        pcm = numpy.frombuffer(frames, dtype="<i4").astype(numpy.float32) / 2147483648.0
-    elif width == 1:
-        pcm = (numpy.frombuffer(frames, dtype=numpy.uint8).astype(numpy.float32) - 128.0) / 128.0
-    else:
-        raise RuntimeError(f"Unsupported WAV sample width from TTS: {width}")
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch)
-    play_float32(pcm, sr, output_device=output_device)
-    return round(client_ms, 1), hdrs.get("x-bluebox-engine", model_id)
-
-
 def speech_band_rms(mono: Any, sample_rate: int) -> float:
-    numpy = _require_numpy()
+    numpy = require_numpy()
     if mono.size == 0:
         return 0.0
     spec = numpy.fft.rfft(mono * numpy.hanning(mono.size))
@@ -345,8 +148,8 @@ def listen_utterance(
     max_speech_sec: float = 20.0,
     chime: bool = True,
 ) -> tuple[bytes | None, float, bool, dict[str, float]]:
-    numpy = _require_numpy()
-    audio_mod = _require_sounddevice()
+    numpy = require_numpy()
+    audio_mod = require_sounddevice()
     silence_secs = silence_ms / 1000.0
     block_ms = 30
     block_size = int(sample_rate * block_ms / 1000)
@@ -422,36 +225,6 @@ def listen_utterance(
     return buf.getvalue(), speech_ms, False, {"threshold": round(threshold, 4), "peakBand": round(peak_band, 4)}
 
 
-def transcribe_wav(
-    wav_bytes: bytes,
-    *,
-    voice_url: str,
-    api_key: str | None = None,
-    stt_model: str = DEFAULT_STT_MODEL,
-) -> tuple[str, float, str]:
-    query = urllib.parse.urlencode({"model": stt_model, "language": "en"})
-    headers = {"Content-Type": "audio/wav"}
-    if api_key:
-        headers["X-API-Key"] = api_key
-
-    status, _hdrs, raw, client_ms = _http_post(
-        f"{voice_url}/stt/transcribe?{query}",
-        wav_bytes,
-        headers,
-        timeout=30.0,
-        max_bytes=MAX_JSON_RESPONSE_BYTES,
-    )
-    if status != 200:
-        detail = raw[:300].decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"STT request failed HTTP {status}: {detail or 'no error body'}")
-
-    data = json.loads(raw.decode("utf-8"))
-    if not isinstance(data, dict):
-        raise RuntimeError("Invalid JSON object returned by STT endpoint.")
-    stt_ms = float(data.get("latencyMs", data.get("latency_ms", round(client_ms, 1))))
-    return str(data.get("text", "")).strip(), round(stt_ms, 1), str(data.get("engine", stt_model))
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bluebox_voice_turn.py",
@@ -499,10 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         code = int(exc.code) if isinstance(exc.code, int) else 2
         if code != 0:
-            _emit_json({"ok": False, "error": "Invalid command-line arguments."})
+            emit_json({"ok": False, "error": "Invalid command-line arguments."})
         return code
 
-    _isolate_json_stdout()
+    isolate_json_output()
 
     api_key: str | None = None
     try:
@@ -518,20 +291,16 @@ def main(argv: list[str] | None = None) -> int:
 
         voice_id = args.voice.strip() or DEFAULT_VOICE_ID
         model_id = args.model.strip() or DEFAULT_MODEL_ID
-        out_dev = resolve_device(args.output_device, need_output=True) if args.output_device else None
-        in_dev = resolve_device(args.input_device, need_input=True) if args.input_device else None
+        out_dev = resolve_device(args.output_device, need_output=True)[0] if args.output_device else None
+        in_dev = resolve_device(args.input_device, need_input=True)[0] if args.input_device else None
 
         result: dict[str, Any] = {"ok": True, "voice": voice_id, "model": model_id}
 
         if say_text:
-            result["ttsLatencyMs"], result["ttsEngine"] = speak_tts(
-                say_text,
-                voice_url=voice_url,
-                voice_id=voice_id,
-                model_id=model_id,
-                output_device=out_dev,
-                api_key=api_key,
-            )
+            speech = synthesize(voice_url, say_text, voice_id=voice_id, model_id=model_id, api_key=api_key)
+            play_float32(*decode_wav(speech.wav), output_device=out_dev)
+            result["ttsLatencyMs"] = round(speech.client_ms, 1)
+            result["ttsEngine"] = speech.engine
             if args.listen:
                 time.sleep(0.18)
 
@@ -548,27 +317,23 @@ def main(argv: list[str] | None = None) -> int:
             result["timedOut"] = timed_out
             result["vad"] = vad_stats
             if wav_bytes:
-                text, stt_ms, engine = transcribe_wav(
-                    wav_bytes,
-                    voice_url=voice_url,
-                    api_key=api_key,
-                )
-                result["heard"] = text
-                result["sttLatencyMs"] = stt_ms
-                result["sttEngine"] = engine
+                heard = transcribe(voice_url, wav_bytes, model=DEFAULT_STT_MODEL, api_key=api_key)
+                result["heard"] = heard.text
+                result["sttLatencyMs"] = round(heard.server_ms, 1)
+                result["sttEngine"] = heard.engine
             else:
                 result["heard"] = ""
 
-        _emit_json(result)
+        emit_json(result)
         return 0
     except ValidationError as exc:
-        _emit_json({"ok": False, "error": _sanitize_error(str(exc), api_key)})
+        emit_json({"ok": False, "error": _sanitize_error(str(exc), api_key)})
         return 2
     except KeyboardInterrupt:
-        _emit_json({"ok": False, "error": "Voice turn interrupted."})
+        emit_json({"ok": False, "error": "Voice turn interrupted."})
         return 130
     except Exception as exc:
-        _emit_json({"ok": False, "error": _sanitize_error(str(exc), api_key)})
+        emit_json({"ok": False, "error": _sanitize_error(str(exc), api_key)})
         return 1
 
 
