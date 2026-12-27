@@ -277,7 +277,7 @@ def speak_tts(
     model_id: str = DEFAULT_MODEL_ID,
     output_device: int | None = None,
     api_key: str | None = None,
-) -> float:
+) -> tuple[float, str]:
     payload = json.dumps({
         "model_id": model_id,
         "transcript": text,
@@ -291,7 +291,7 @@ def speak_tts(
     if api_key:
         headers["X-API-Key"] = api_key
 
-    status, _hdrs, wav_bytes, client_ms = _http_post(
+    status, hdrs, wav_bytes, client_ms = _http_post(
         f"{voice_url}/tts/bytes",
         payload,
         headers,
@@ -319,7 +319,7 @@ def speak_tts(
     if ch > 1:
         pcm = pcm.reshape(-1, ch)
     play_float32(pcm, sr, output_device=output_device)
-    return round(client_ms, 1)
+    return round(client_ms, 1), hdrs.get("x-bluebox-engine", model_id)
 
 
 def speech_band_rms(mono: Any, sample_rate: int) -> float:
@@ -524,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         result: dict[str, Any] = {"ok": True, "voice": voice_id, "model": model_id}
 
         if say_text:
-            result["ttsLatencyMs"] = speak_tts(
+            result["ttsLatencyMs"], result["ttsEngine"] = speak_tts(
                 say_text,
                 voice_url=voice_url,
                 voice_id=voice_id,

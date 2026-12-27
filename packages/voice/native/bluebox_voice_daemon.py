@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -1541,6 +1542,34 @@ def verify_auth(state: VoiceDaemonState, api_key_header: str | None, auth_header
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
+def is_loopback_url(url: str) -> bool:
+    try:
+        return urlsplit(url).hostname in {"127.0.0.1", "localhost", "::1"}
+    except ValueError:
+        return False
+
+
+class LocalCallersOnly:
+    """Refuses websites and other computers; the Bluebox server is the only public door."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope["headers"]}
+            origin = headers.get("origin")
+            if not is_loopback_url(f"//{headers.get('host', '')}") or (origin is not None and not is_loopback_url(origin)):
+                if scope["type"] == "websocket":
+                    await receive()
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await send({"type": "http.response.start", "status": 403, "headers": [(b"content-type", b"application/json")]})
+                    await send({"type": "http.response.body", "body": b'{"detail":"This voice worker only answers programs on this computer"}'})
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = False) -> FastAPI:
     allow_test_synth = parse_bool_flag(os.environ.get("BLUEBOX_VOICE_TEST_SYNTH", "0"))
     state = VoiceDaemonState(
@@ -1576,6 +1605,7 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
             state.stt_executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="Bluebox Local Voice Daemon", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(LocalCallersOnly)
 
     @app.middleware("http")
     async def cartesia_headers(request: Request, call_next):

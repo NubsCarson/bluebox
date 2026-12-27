@@ -1,10 +1,11 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
 import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
@@ -1264,4 +1265,66 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       });
     });
   }, 30_000);
+
+  test('the worker itself refuses websites and other computers (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
+    await withTmpDir(async (dir) => {
+      fs.mkdirSync(path.join(dir, "fastapi"));
+      fs.writeFileSync(path.join(dir, "numpy.py"), "");
+      fs.writeFileSync(
+        path.join(dir, "fastapi", "__init__.py"),
+        ["FastAPI", "File", "Form", "HTTPException", "Request", "Response", "UploadFile", "WebSocket", "WebSocketDisconnect"]
+          .map((name) => `class ${name}(Exception): pass`)
+          .join("\n"),
+      );
+      fs.writeFileSync(path.join(dir, "fastapi", "responses.py"), "class JSONResponse: pass\nclass PlainTextResponse: pass\n");
+      const script = `
+import asyncio, json, sys
+from bluebox_voice_daemon import LocalCallersOnly
+
+async def inner(scope, receive, send):
+    await send({"answered": True})
+
+def ask(kind, **headers):
+    sent = []
+    async def send(message): sent.append(message)
+    async def receive(): return {"type": "websocket.connect"}
+    raw = [(key.encode(), value.encode()) for key, value in headers.items()]
+    asyncio.run(LocalCallersOnly(inner)({"type": kind, "headers": raw}, receive, send))
+    return sent[0].get("answered") or sent[0].get("status") or sent[0]["type"]
+
+here = {"host": "127.0.0.1:4291"}
+print(json.dumps([
+    ask("http", **here), ask("http", **here, origin="http://localhost:3000"), ask("websocket", **here),
+    ask("http", **here, origin="https://evil.example"), ask("http", host="voice.example.test"),
+    ask("websocket", **here, origin="https://evil.example"),
+]))
+`;
+      const { stdout } = await promisify(execFile)("python3", ["-c", script], {
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: `${dir}:${path.join(REPO_ROOT, "packages/voice/native")}` },
+      });
+      expect(JSON.parse(stdout)).toEqual([true, true, true, 403, 403, "websocket.close"]);
+    });
+  });
+
+  test('voice setup keeps a model file only when its checksum is right, and talk says when another engine spoke (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const models = path.join(dir, "kokoro");
+      const fetchKokoro = path.join(REPO_ROOT, "packages/voice/native/fetch-kokoro.sh");
+      fs.writeFileSync(path.join(dir, "curl"), `#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf 'not the model' > "$2"\n`, { mode: 0o755 });
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` };
+      await expect(promisify(execFile)("bash", [fetchKokoro, models], { env })).rejects.toMatchObject({
+        stderr: expect.stringContaining("kokoro-v1.0.onnx does not match its expected SHA-256") as string,
+      });
+      expect(fs.readdirSync(models)).toEqual([]);
+      for (const file of ["kokoro-v1.0.onnx", "voices-v1.0.bin"]) fs.writeFileSync(path.join(models, file), "already here");
+      expect((await promisify(execFile)("bash", [fetchKokoro, models], { env })).stdout).toContain("Kokoro-82M model files are in");
+
+      const python = path.join(dir, "python");
+      fs.writeFileSync(python, `#!/bin/sh\necho '{"ok": true, "voice": "af_heart", "model": "kokoro", "ttsLatencyMs": 9, "ttsEngine": "paradee-8m"}'\n`, { mode: 0o755 });
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", python);
+      const spoke = await invokeCli(["talk", "--once", "--say", "Hi", "--data-dir", dir]);
+      expect(spoke.stdout).toContain("model=paradee-8m");
+      expect(spoke.stdout).toContain("Kokoro is not installed here, so Paradee-8M spoke.");
+    });
+  });
 });

@@ -20,6 +20,7 @@ interface VoiceTurnPayload {
   readonly voice?: string;
   readonly model?: string;
   readonly ttsLatencyMs?: number;
+  readonly ttsEngine?: string;
   readonly speechMs?: number;
   readonly timedOut?: boolean;
   readonly heard?: string;
@@ -408,8 +409,11 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
   const lines: string[] = [];
   if (typeof parsed.ttsLatencyMs === "number") {
     lines.push(
-      `Spoke (${String(parsed.ttsLatencyMs)}ms, voice=${parsed.voice ?? options.voiceId}, model=${parsed.model ?? options.modelId}).`,
+      `Spoke (${String(parsed.ttsLatencyMs)}ms, voice=${parsed.voice ?? options.voiceId}, model=${parsed.ttsEngine ?? options.modelId}).`,
     );
+    if (options.modelId.startsWith("kokoro") && parsed.ttsEngine?.startsWith("paradee")) {
+      lines.push('Kokoro is not installed here, so Paradee-8M spoke. Run "bluebox doctor" to see what is missing.');
+    }
   }
   if (options.shouldListen) {
     if (parsed.timedOut === true) {
