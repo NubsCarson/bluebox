@@ -81,6 +81,7 @@ function CallSessionItem({
   );
   const canDialNow =
     call.status === "CallPrepared" && policyPermitsLive && Call.canArmCall(snapshot.call, call.callId);
+  const prepared = call.status === "CallPrepared" ? snapshot.metadata.preparedCalls[call.callId] : undefined;
   const canComplete = Call.canCompleteCall(snapshot.call, call.callId, true);
   const canKill = Call.canKillCall(snapshot.call, call.callId, true);
 
@@ -128,16 +129,19 @@ function CallSessionItem({
         </div>
       </div>
 
+      {prepared ? (
+        <p className="text-xs break-words whitespace-pre-wrap text-foreground">
+          Task: {prepared.task} <span className="text-muted-foreground">(voice {call.voiceId})</span>
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {call.status === "CallPrepared" && call.mode !== "Rehearsal" && policyPermitsLive ? (
+          {prepared && policyPermitsLive ? (
             <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
               Start it in your terminal:
-              <CopyButton
-                text={`pnpm bluebox call live --mode ${call.mode} --to ${call.destination} --voice ${call.voiceId}`}
-                ariaLabel="Copy call command"
-                variant="subtle"
-              />
+              <code className="break-all text-foreground">{prepared.command}</code>
+              <CopyButton text={prepared.command} ariaLabel="Copy call command" variant="subtle" />
             </span>
           ) : null}
           {call.status === "CallPrepared" && call.mode === "Rehearsal" ? (
@@ -319,6 +323,7 @@ export function CallStagePanel({
   const activeVoices = snapshot.voice.voices.filter((v) => v.active);
   const voiceChoices = activeVoices.length > 0 ? activeVoices : DEFAULT_LOCAL_VOICES;
   const [destinationInput, setDestinationInput] = useState("");
+  const [taskInput, setTaskInput] = useState("");
   const [selectedVoiceId, setSelectedVoiceId] = useState(voiceChoices[0]?.voiceId ?? DEFAULT_VOICE_ID);
   const [selectedMode, setSelectedMode] = useState<Call.CallMode>("Rehearsal");
   const [selectedCallId, setSelectedCallId] = useState("");
@@ -345,6 +350,7 @@ export function CallStagePanel({
       destination: normalizedDestination,
       voiceId: effectiveVoiceId,
       mode: selectedMode,
+      objective: taskInput.trim(),
     });
   };
 
@@ -353,6 +359,7 @@ export function CallStagePanel({
       destination: normalizedDestination ?? REHEARSAL_DEFAULT_DESTINATION,
       voiceId: effectiveVoiceId,
       mode: "Rehearsal",
+      objective: taskInput.trim(),
     });
   };
 
@@ -420,6 +427,21 @@ export function CallStagePanel({
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="bluebox-call-task" className="text-xs text-muted-foreground">
+                Task
+              </Label>
+              <Textarea
+                id="bluebox-call-task"
+                aria-label="Call task"
+                placeholder="What should the agent do on this call?"
+                value={taskInput}
+                maxLength={300}
+                onChange={(event) => setTaskInput(event.target.value)}
+                rows={2}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">

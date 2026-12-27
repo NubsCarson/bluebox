@@ -15,7 +15,7 @@ export const policyCommand = defineCommand({
     if (sub === "posture") {
       const nextPosture = positionals[1];
       if (nextPosture !== "LocalSafe" && nextPosture !== "Supervised" && nextPosture !== "LiveAutonomous") {
-        return { ok: false, exitCode: 2, message: "Usage: bluebox policy posture <LocalSafe|Supervised|LiveAutonomous>" };
+        return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox policy posture <LocalSafe|Supervised|LiveAutonomous>" };
       }
     }
 

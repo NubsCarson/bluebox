@@ -75,6 +75,7 @@ export interface AudioRouteLeasePayload {
   readonly activeOutput: string
   readonly needsHangup: boolean
   readonly acquiredAt: number
+  readonly dataDir: string
 }
 
 export interface StaleLeaseRecoveryResult {
@@ -343,11 +344,13 @@ module node {
     const recordingsDir = path.join(dataDir, "recordings")
     const dbPath = path.join(dataDir, "bluebox.db")
     const keyFilePath = path.join(stateDir, "master.key")
-    const audioLeasePath = path.join(stateDir, "audio-route-lease.json")
+    const stopDir = resolveStopDir(stateDir)
+    const audioLeasePath = path.join(stopDir, "audio-route-lease.json")
 
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     fs.mkdirSync(recordingsDir, { recursive: true, mode: 0o700 })
+    fs.mkdirSync(stopDir, { recursive: true, mode: 0o700 })
     try {
       fs.chmodSync(dataDir, 0o700)
       fs.chmodSync(stateDir, 0o700)
@@ -376,7 +379,7 @@ module node {
         recordingsDir,
         keyFilePath,
         audioLeasePath,
-        stopDir: resolveStopDir(stateDir),
+        stopDir,
         masterKeyHex,
         secretAesKey,
         closed: false,
@@ -866,6 +869,7 @@ module node {
           activeOutput: parsed.activeOutput,
           needsHangup: parsed.needsHangup,
           acquiredAt: parsed.acquiredAt,
+          dataDir: typeof parsed.dataDir === "string" ? parsed.dataDir : "",
         }
       }
       return undefined
@@ -932,6 +936,7 @@ module node {
       activeOutput,
       needsHangup: false,
       acquiredAt: now,
+      dataDir: handle.dataDir,
     }
     if (!tryWriteExclusiveLease(handle.audioLeasePath, payload)) {
       const existingRaw = fs.existsSync(handle.audioLeasePath)
@@ -1027,6 +1032,10 @@ module node {
     return existing
   }
 
+  function belongsToOtherFolder(handle: SqliteHandle, lease: AudioRouteLeasePayload): boolean {
+    return lease.dataDir !== "" && lease.dataDir !== handle.dataDir && fs.existsSync(path.join(lease.dataDir, "bluebox.db"))
+  }
+
   /** @throws {Error} */
   export function recoverStaleAudioLeaseSync(handle: SqliteHandle): StaleLeaseRecoveryResult {
     if (!fs.existsSync(handle.audioLeasePath)) {
@@ -1043,7 +1052,7 @@ module node {
       }
       return { recovered: true, restoreSafe: true }
     }
-    if (isPidAlive(existing.pid)) {
+    if (isPidAlive(existing.pid) || belongsToOtherFolder(handle, existing)) {
       return {
         recovered: false,
         activeLease: existing,

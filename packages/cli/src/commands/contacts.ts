@@ -49,7 +49,7 @@ export function createContactsCommand(searchProvider?: ContactsSearchExecutor): 
         return {
           ok: false,
           exitCode: 2,
-          message: 'Usage: bluebox contacts search <query> [--limit <n>] [--json]',
+          message: 'Usage: pnpm bluebox contacts search <query> [--limit <n>] [--json]',
         };
       }
 

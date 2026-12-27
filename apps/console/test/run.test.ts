@@ -52,7 +52,7 @@ describe("Running Bluebox yourself", () => {
       const install = (says: string) => {
         const source = path.join(home, "bluebox-main");
         fs.mkdirSync(path.join(source, "packages/cli/src"), { recursive: true });
-        fs.writeFileSync(path.join(source, "packages/cli/src/main.ts"), `process.stdout.write(${JSON.stringify(says)});`);
+        fs.writeFileSync(path.join(source, "packages/cli/src/main.ts"), `process.stdout.write(${JSON.stringify(says)} + " " + process.env.BLUEBOX_COMMAND);`);
         execFileSync("tar", ["-czf", path.join(home, "source.tar.gz"), "-C", home, "bluebox-main"]);
         return execFileSync("sh", [path.join(root, "scripts/install.sh")], {
           encoding: "utf8",
@@ -67,7 +67,7 @@ describe("Running Bluebox yourself", () => {
       expect(install("one")).toContain(`${home}/.local/bin/bluebox console\n`);
       fs.writeFileSync(path.join(place, "current/.env"), "BLUEBOX_SIP_HOST=sip.example.com\n", { mode: 0o600 });
       install("two");
-      expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two");
+      expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two ~/.local/bin/bluebox");
       expect(fs.readFileSync(path.join(place, "current/.env"), "utf8")).toBe("BLUEBOX_SIP_HOST=sip.example.com\n");
       expect(fs.statSync(path.join(place, "current/.env")).mode & 0o777).toBe(0o600);
     } finally {

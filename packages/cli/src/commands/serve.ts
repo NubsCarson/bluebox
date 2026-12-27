@@ -520,7 +520,7 @@ export const serveCommand = defineCommand({
 
         logLine(`Bluebox daemon listening on ${running.url}\n`);
         logLine(`  Landing Page:   ${running.url}/\n`);
-        logLine(`  Control Panel:  run "bluebox console" on this computer\n`);
+        logLine(`  Control Panel:  run "pnpm bluebox console" on this computer\n`);
         logLine(`  Cartesia Voice: ${running.url}/tts/bytes${voiceClientForHttp.mode === "daemon" ? " (WS: /tts/websocket, /stt/websocket)" : ""}\n`);
         logLine(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
         logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);

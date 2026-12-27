@@ -718,8 +718,7 @@ effect function prepareMachineForSynthesis(
     return { jobId, jobStarted: false }
   }
   const current = try ctx.machine.get()
-  const hasCloudFallback = ctx.cartesiaApiKey !== undefined && ctx.cartesiaApiKey.length > 0
-  if (current.daemonStatus === "DaemonCold" || (current.daemonStatus === "DaemonDegraded" && hasCloudFallback)) {
+  if (current.daemonStatus === "DaemonCold" || current.daemonStatus === "DaemonDegraded") {
     try setDaemonStatusIfChanged(ctx, ctx.mode === "test" ? "DaemonReady" : "DaemonWarming")
   }
   const afterStatus = try ctx.machine.get()

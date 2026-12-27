@@ -242,7 +242,7 @@ function stayConnected(
         sayOnce("Link: connected.");
       }).pipe(Effect.ensuring(Effect.sync(() => see(false))));
       if (ended.why === "removed" || (ended.why === "refused" && (ended.code === "NOT_ALLOWED" || ended.code === "NOT_FOUND"))) {
-        say('Link: this link no longer works. Make a new code on your account page, then run "bluebox connect <code>".');
+        say('Link: this link no longer works. Make a new code on your account page, then run "pnpm bluebox connect <code>".');
         return;
       }
       if (ended.why === "replaced") {

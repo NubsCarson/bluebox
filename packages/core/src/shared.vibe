@@ -427,6 +427,21 @@ export function formatPhoneDisplay(input: string): string {
   return normalized
 }
 
+export const VOICE_ID_PATTERN = "^[A-Za-z0-9_-]{1,128}$"
+export const CALL_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$"
+
+export function isVoiceId(raw: string): boolean {
+  return new RegExp(VOICE_ID_PATTERN).test(raw)
+}
+
+export function isCallId(raw: string): boolean {
+  return new RegExp(CALL_ID_PATTERN).test(raw)
+}
+
+export function quoteForShell(raw: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(raw) ? raw : `'${raw.replaceAll("'", "'\\''")}'`
+}
+
 export function slugify(input: string, fallback = "item", maxLen = 64): string {
   const cleaned = input
     .trim()

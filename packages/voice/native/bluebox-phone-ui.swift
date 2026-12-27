@@ -25,6 +25,8 @@ private let endLabels: [String] = [
     "decline",
 ]
 
+private let clickToCallText = "click to call"
+
 private let closeLabels: Set<String> = [
     "close",
     "cancel",
@@ -74,6 +76,7 @@ private struct ButtonCandidate {
     let help: String
     let identifier: String
     let inCallBanner: Bool
+    let clickToCall: Bool
 
     var json: [String: Any] {
         [
@@ -84,6 +87,7 @@ private struct ButtonCandidate {
             "help": help,
             "identifier": identifier,
             "inCallBanner": inCallBanner,
+            "clickToCall": clickToCall,
         ]
     }
 }
@@ -124,6 +128,8 @@ private func collectWindowButtons(
         $0.contains("click to call") || $0.contains("incoming call") || $0.contains("facetime") || $0.contains("calling")
     }
 
+    let bannerAsksToCall = isNotificationCenter && staticTexts.contains { $0.contains(clickToCallText) }
+
     return rawButtons.map { (el, title, desc, help, ident) in
         ButtonCandidate(
             element: el,
@@ -133,7 +139,8 @@ private func collectWindowButtons(
             description: desc,
             help: help,
             identifier: ident,
-            inCallBanner: isNotificationCenter && bannerMentionsCall
+            inCallBanner: isNotificationCenter && bannerMentionsCall,
+            clickToCall: bannerAsksToCall
         )
     }
 }
@@ -185,6 +192,68 @@ private func isCloseLike(_ candidate: ButtonCandidate) -> Bool {
     return fields.contains { f in closeLabels.contains(f) || f.contains("close") || f.contains("dismiss") || f.contains("cancel") }
 }
 
+private func mentionsClickToCall(_ element: AXUIElement, maxNodes: Int = 200) -> Bool {
+    var queue: [AXUIElement] = [element]
+    var visited = 0
+    while !queue.isEmpty && visited < maxNodes {
+        let current = queue.removeFirst()
+        visited += 1
+        let texts = [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].map { axString(current, $0).lowercased() }
+        if texts.contains(where: { $0.contains(clickToCallText) }) { return true }
+        queue.append(contentsOf: axChildren(current))
+    }
+    return false
+}
+
+private func closeAction(of element: AXUIElement) -> String? {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success, let actions = names as? [String] else { return nil }
+    return actions.first { $0.lowercased().hasPrefix("name:close") }
+}
+
+private func callBannerWindows() -> [AXUIElement] {
+    runningTelephonyApps()
+        .filter { $0.bundleIdentifier == "com.apple.notificationcenterui" }
+        .flatMap { app -> [AXUIElement] in
+            var windowsRef: CFTypeRef?
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success else { return [] }
+            return (windowsRef as? [AXUIElement]) ?? []
+        }
+        .filter { mentionsClickToCall($0, maxNodes: 600) }
+}
+
+private func closeCallBanner(in window: AXUIElement) -> Bool {
+    var queue: [AXUIElement] = [window]
+    var target: (AXUIElement, String)?
+    while !queue.isEmpty {
+        let current = queue.removeFirst()
+        guard mentionsClickToCall(current) else { continue }
+        if let action = closeAction(of: current) { target = (current, action) }
+        queue.append(contentsOf: axChildren(current))
+    }
+    guard let (element, action) = target else { return false }
+    return AXUIElementPerformAction(element, action as CFString) == .success
+}
+
+private func dismissCallBanner() -> Never {
+    let windows = callBannerWindows()
+    if windows.isEmpty {
+        emitJson(["ok": false, "trusted": true, "error": "button_not_found", "action": "dismiss"], exitCode: 4)
+    }
+    let closed = windows.filter { closeCallBanner(in: $0) }.count == windows.count
+    for _ in 0..<10 where closed && !callBannerWindows().isEmpty {
+        usleep(100_000)
+    }
+    let gone = closed && callBannerWindows().isEmpty
+    emitJson(
+        gone
+            ? ["ok": true, "action": "dismiss"]
+            : ["ok": false, "trusted": true, "error": "banner_not_closed", "action": "dismiss"],
+        exitCode: gone ? 0 : 5
+    )
+}
+
 private func matchesWordBoundary(_ field: String, target: String) -> Bool {
     if field == target || field.hasPrefix(target + " ") || field.hasSuffix(" " + target) {
         return true
@@ -222,7 +291,7 @@ private func main() {
     let sub = args.first ?? "doctor"
 
     if sub == "--help" || sub == "-h" {
-        print("Usage: bluebox-phone-ui <doctor|setup|open-pane <accessibility|contacts|microphone|audio>|status|press --action call|end>")
+        print("Usage: bluebox-phone-ui <doctor|setup|open-pane <accessibility|contacts|microphone|audio>|status|press --action call|end|dismiss>")
         exit(0)
     }
 
@@ -301,6 +370,9 @@ private func main() {
         } else if args.count >= 2 {
             action = args[1].lowercased()
         }
+        if action == "dismiss" {
+            dismissCallBanner()
+        }
         let targets: [String]
         let allowBannerFallback: Bool
         switch action {
@@ -311,7 +383,7 @@ private func main() {
             targets = endLabels
             allowBannerFallback = false
         default:
-            emitJson(["ok": false, "error": "invalid_action", "hint": "Use --action call or --action end"], exitCode: 2)
+            emitJson(["ok": false, "error": "invalid_action", "hint": "Use --action call, --action end or --action dismiss"], exitCode: 2)
         }
 
         let match =

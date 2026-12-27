@@ -15,7 +15,7 @@ import {
 import type { VoiceClient } from "@bluebox/voice";
 import { Duration, Effect, Fiber } from "effect";
 import { chosenBrainUrl } from "./commands/brain.ts";
-import { STOP_SIGNALS, approveLiveDial, endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
+import { GENERAL_CALL_TASK, STOP_SIGNALS, approveLiveDial, endLiveCallRecord, ensureLiveCallRecord, watchCallStop } from "./context.ts";
 import { createPhoneConversation, type PhoneConversation } from "./phone-line.ts";
 import type { CallerRelay } from "./relay.ts";
 
@@ -52,6 +52,8 @@ export interface SipCallOptions {
   readonly relayHub?: CallerRelay;
   readonly sipHost: string;
   readonly hostPickedForThisCall?: boolean;
+  readonly voicePickedForThisCall?: boolean;
+  readonly unchanged?: () => boolean;
   readonly sipPort?: number;
   readonly sipUser: string;
   readonly sipPassword: string;
@@ -808,6 +810,7 @@ function describeSipCall(
     picked: [
       ...(brainUrl === undefined ? [] : [`language model ${brainUrl}`]),
       ...(options.hostPickedForThisCall === true ? [`phone company ${sipHost}`] : []),
+      ...(options.voicePickedForThisCall === true ? [`voice ${options.voiceId ?? DEFAULT_VOICE_ID}`] : []),
     ],
   };
 }
@@ -836,11 +839,12 @@ export async function dialSipCall(
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
 
-  const objective = options.objective ?? "Hold a natural, helpful phone conversation via Bluebox.";
+  const objective = options.objective ?? GENERAL_CALL_TASK;
   const decision = await approveLiveDial(
     options.store,
     options.approvals,
     describeSipCall(options, normalized, objective, sipHost),
+    options.unchanged,
   );
   if (!decision.allowed) {
     return { ok: false, message: `SIP dial to ${normalized} blocked by policy: ${decision.reason}` };

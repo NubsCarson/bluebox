@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { commands } from "./commands/index.ts";
-import { runCli } from "./runner.ts";
+import { nameCommand, runCli } from "./runner.ts";
 
 function resolveCliRoot(dir: string): string {
   const parent = path.resolve(dir, "..");
@@ -34,10 +34,10 @@ process.exitCode = await runCli({
   cwd: process.cwd(),
   io: {
     writeOut: (text) => {
-      process.stdout.write(text);
+      process.stdout.write(nameCommand(text));
     },
     writeErr: (text) => {
-      process.stderr.write(text);
+      process.stderr.write(nameCommand(text));
     },
   },
 });

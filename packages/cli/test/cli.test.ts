@@ -808,7 +808,7 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
 
       const speak = await invokeCli(["voice", "speak", "hi", "--voice-port", "9", "--data-dir", dir]);
       expect(speak.code).toBe(1);
-      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: bluebox serve --spawn-voice");
+      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: pnpm bluebox serve --spawn-voice");
 
       await withBlueboxStore(dir, async (store) => {
         const heard = await callTool(store, "voice_transcribe", { audioBase64: Buffer.from("RIFF").toString("base64") });
@@ -1102,12 +1102,16 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
   });
 
   test('bluebox console opens the unlocked Control Panel without printing its key (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
-    await withServe(["--test-voice"], async ({ url, dir }) => {
+    await withTmpDir((pageDir) => withServe(["--test-voice", "--console-dir", pageDir], async ({ url, dir }) => {
       const opened = path.join(dir, "opened.txt");
       fs.writeFileSync(path.join(dir, "open"), `#!/bin/sh\nprintf %s "$1" > ${opened}\n`, { mode: 0o755 });
       vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
       try {
         const { port } = new URL(url);
+        const notBuilt = await invokeCli(["console", "--port", port, "--data-dir", dir]);
+        expect(notBuilt).toMatchObject({ code: 1, stderr: expect.stringContaining("pnpm build") as string });
+        expect(fs.existsSync(opened)).toBe(false);
+        fs.writeFileSync(path.join(pageDir, "index.html"), "<!doctype html><title>Bluebox</title>");
         const res = await invokeCli(["console", "--port", port, "--data-dir", dir]);
         expect(res.code).toBe(0);
         const link = process.platform === "darwin" ? fs.readFileSync(opened, "utf8") : (res.stdout.split(": ")[1] ?? "").trim();
@@ -1119,11 +1123,11 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
           expect(wrongFolder).toMatchObject({ code: 1, stderr: expect.stringContaining("--data-dir") as string });
         });
         const notRunning = await invokeCli(["console", "--port", "9", "--data-dir", dir]);
-        expect(notRunning).toMatchObject({ code: 1, stderr: expect.stringContaining("bluebox serve") as string });
+        expect(notRunning).toMatchObject({ code: 1, stderr: expect.stringContaining("pnpm bluebox serve") as string });
       } finally {
         vi.unstubAllEnvs();
       }
-    });
+    }));
   });
 
   test('serve --smoke checks the server without changing a setting (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {

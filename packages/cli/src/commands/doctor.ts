@@ -24,7 +24,7 @@ async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boole
     ok: trusted,
     detail: trusted
       ? `Accessibility granted (${displayPath})`
-      : `Compiled at ${displayPath}; macOS Accessibility not yet granted (run 'bluebox setup --open accessibility')`,
+      : `Compiled at ${displayPath}; macOS Accessibility not yet granted (run 'pnpm bluebox setup --open accessibility')`,
   };
 }
 

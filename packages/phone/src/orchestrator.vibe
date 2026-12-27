@@ -6,6 +6,8 @@ import {
   DEFAULT_VOICE_ID,
   type Policy,
   REHEARSAL_DEFAULT_DESTINATION,
+  isCallId,
+  isVoiceId,
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
@@ -25,6 +27,7 @@ import {
   CallNotFoundError,
   type CallNotPlacedError,
   HangupRequiredError,
+  InvalidCallInputError,
   InvalidDestinationError,
   PhoneTransportError,
   PolicyDeniedError,
@@ -34,6 +37,7 @@ import {
   type UnsupportedPlatformError,
   describeFailure,
 } from "./errors.vibe"
+import { MICROPHONE_NOT_BACK } from "./microphone.vibe"
 import {
   CARRIER_STILL_ON_THE_LINE,
   MAC_STILL_ON_THE_LINE,
@@ -139,11 +143,12 @@ export interface CallOrchestratorOptions {
 export interface CallOrchestratorHandle {
   prepareCall(
     input: PrepareCallInput,
-  ): PrepareCallResult!(InvalidDestinationError | StorageError | Call.Rejected)
+  ): PrepareCallResult!(InvalidDestinationError | InvalidCallInputError | StorageError | Call.Rejected)
   rehearseCall(
     input: RehearseCallInput,
   ): RehearseCallResult!(
     InvalidDestinationError |
+      InvalidCallInputError |
       StorageError |
       Call.Rejected |
       CallBrainError |
@@ -260,13 +265,26 @@ effect function requireCallSession(
 effect function runPrepareCall(
   rt: OrchestratorRuntime,
   input: PrepareCallInput,
-): PrepareCallResult!(InvalidDestinationError | StorageError | Call.Rejected) {
+): PrepareCallResult!(InvalidDestinationError | InvalidCallInputError | StorageError | Call.Rejected) {
   const normalized = normalizePhoneNumber(input.destination)
   if (normalized === undefined) {
     throw new InvalidDestinationError({ destination: input.destination })
   }
   const mode: Call.CallMode = input.mode ?? "Rehearsal"
   const voiceId = input.voiceId?.trim() || DEFAULT_VOICE_ID
+  if (!isVoiceId(voiceId)) {
+    throw new InvalidCallInputError({
+      field: "voiceId",
+      detail: "A voice name has only letters, digits, - and _. Nothing was prepared.",
+    })
+  }
+  const askedCallId = input.callId?.trim() ?? ""
+  if (askedCallId !== "" && !isCallId(askedCallId)) {
+    throw new InvalidCallInputError({
+      field: "callId",
+      detail: "A call id has only letters, digits and . _ : @ -, and starts with a letter or digit. Nothing was prepared.",
+    })
+  }
   const now = try Clock.currentTimeMillis
   const idempotencyKey =
     input.idempotencyKey?.trim() ||
@@ -279,7 +297,7 @@ effect function runPrepareCall(
     return { session: existingSession, record, deduplicated: true }
   }
 
-  const callId = input.callId?.trim() || `call-${sha256Hex(`${idempotencyKey}:${String(now)}`).slice(0, 12)}`
+  const callId = askedCallId || `call-${sha256Hex(`${idempotencyKey}:${String(now)}`).slice(0, 12)}`
   const nextState = try rt.store.callMachine.send({
     type: "prepareCall",
     callId,
@@ -520,6 +538,9 @@ effect function runHangupCall(
     if (ended === undefined) {
       throw new CallNotFoundError({ callId: input.callId })
     }
+    if (asked.detail.startsWith(MICROPHONE_NOT_BACK)) {
+      throw new PhoneTransportError({ transport: ended.transport, operation: "restoreAudioRoute", detail: asked.detail })
+    }
     return {
       session: sessionFromRecord(ended),
       record: ended,
@@ -563,6 +584,7 @@ effect function runRehearseCall(
   input: RehearseCallInput,
 ): RehearseCallResult!(
   InvalidDestinationError |
+    InvalidCallInputError |
     StorageError |
     Call.Rejected |
     CallBrainError |

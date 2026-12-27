@@ -20,7 +20,7 @@ export const billingCommand = defineCommand({
   run: ({ positionals }) => {
     const wanted = (positionals[0] ?? "plans").toLowerCase();
     if (wanted !== "plans") {
-      return { ok: false, exitCode: 2, message: `Unknown billing command "${wanted}". Try: bluebox billing plans` };
+      return { ok: false, exitCode: 2, message: `Unknown billing command "${wanted}". Try: pnpm bluebox billing plans` };
     }
     return {
       ok: true,

@@ -222,6 +222,10 @@ function commandManifest(command: RegisteredCommand) {
   };
 }
 
+export function nameCommand(text: string): string {
+  return text.replaceAll("pnpm bluebox", process.env.BLUEBOX_COMMAND || "pnpm bluebox");
+}
+
 function emitJson(io: CliIo, payload: unknown): void {
   io.writeOut(`${JSON.stringify(payload, null, 2)}\n`);
 }

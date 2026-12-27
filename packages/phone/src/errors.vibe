@@ -47,6 +47,11 @@ export error InvalidDestinationError {
   destination: string
 }
 
+export error InvalidCallInputError {
+  field: "callId" | "voiceId"
+  detail: string
+}
+
 export error PolicyDeniedError {
   destination: string
   posture: Policy.SafetyPosture

@@ -374,7 +374,7 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
       `Spoke (${String(parsed.ttsLatencyMs)}ms, voice=${parsed.voice ?? options.voiceId}, model=${parsed.ttsEngine ?? options.modelId}).`,
     );
     if (options.modelId.startsWith("kokoro") && parsed.ttsEngine?.startsWith("paradee")) {
-      lines.push('Kokoro is not installed here, so Paradee-8M spoke. Run "bluebox doctor" to see what is missing.');
+      lines.push('Kokoro is not installed here, so Paradee-8M spoke. Run "pnpm bluebox doctor" to see what is missing.');
     }
   }
   if (options.shouldListen) {

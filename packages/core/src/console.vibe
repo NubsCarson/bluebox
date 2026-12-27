@@ -28,6 +28,11 @@ export interface ConsoleAuditEvent {
   readonly timestamp: string
 }
 
+export interface PreparedCall {
+  readonly task: string
+  readonly command: string
+}
+
 export interface IssuedToken {
   readonly tokenId: string
   readonly bearerToken: string
@@ -47,6 +52,7 @@ export interface ConsoleSnapshot {
     readonly engines: readonly ConsoleEngineStatus[]
     readonly transcripts: Readonly<Record<string, readonly ConsoleTranscriptTurn[]>>
     readonly awaitingReplyCallIds: readonly string[]
+    readonly preparedCalls: Readonly<Record<string, PreparedCall>>
     readonly auditEvents: readonly ConsoleAuditEvent[]
     readonly integrations: {
       readonly elizaPlugin: "available"
@@ -72,6 +78,7 @@ export type ConsoleActionRequest =
         readonly destination: string
         readonly voiceId: string
         readonly mode: Call.CallMode
+        readonly objective: string
       }
     }
   | { readonly action: "approveAndDial"; readonly payload: { readonly callId: string } }

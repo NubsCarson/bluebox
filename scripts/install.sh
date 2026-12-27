@@ -126,6 +126,7 @@ main() {
   ln -sfn "$app" "$HOME_DIR/current"
   cat >"$BIN_DIR/bluebox" <<END
 #!/bin/sh
+export BLUEBOX_COMMAND="~/.local/bin/bluebox"
 exec "$NODE_DIR/node" "$HOME_DIR/current/packages/cli/src/main.ts" "\$@"
 END
   chmod 755 "$BIN_DIR/bluebox"

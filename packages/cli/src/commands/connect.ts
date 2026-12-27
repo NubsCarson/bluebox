@@ -48,7 +48,7 @@ export const connectCommand = defineCommand({
     const [what] = positionals;
     const extra = readChoices(flags.allow);
     if (positionals.length > 1 || extra === undefined || (what === undefined && flags.allow === undefined)) {
-      return failed("Use: bluebox connect <code|status|off> [--allow calls,relay,safety|none]", 2);
+      return failed("Use: pnpm bluebox connect <code|status|off> [--allow calls,relay,safety|none]", 2);
     }
     const allowed = [...Links.initial.allowed, ...new Set(extra)];
     const link = readLink(dataDir);
@@ -71,7 +71,7 @@ export const connectCommand = defineCommand({
     if (what === undefined || what === "status") {
       if (link === undefined) {
         return what === undefined
-          ? failed("No link is set up. Get a code on your account page, then run: bluebox connect <code>")
+          ? failed("No link is set up. Get a code on your account page, then run: pnpm bluebox connect <code>")
           : { ok: true, data: { connected: false }, lines: ["No link is set up. This computer connects to nothing."] };
       }
       const address = `${link.cloud}/mcp/${link.linkId}`;

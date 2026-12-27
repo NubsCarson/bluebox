@@ -33,7 +33,7 @@ export function connectToRelay(
       try: async (signal) => {
         const relay = tryParseJsonRecord(readTextIfExists(relayFile(dataDir)) ?? "");
         if (relay === undefined) {
-          throw new Error('Bluebox is not running, so there is no call to follow. Start it with "bluebox serve".');
+          throw new Error('Bluebox is not running, so there is no call to follow. Start it with "pnpm bluebox serve".');
         }
         const res = await fetch(`${String(relay.url)}/api/relay/${route}`, {
           method,

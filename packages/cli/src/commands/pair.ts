@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const pairCommand = defineCommand({
   name: "pair",
-  summary: "Manage human-confirmed agent pairing sessions and revocable capability tokens",
+  summary: "Manage agent pairing sessions (a person approves each one with Touch ID or password) and revocable capability tokens",
   usage: "bluebox pair <start|approve|tokens|revoke> [<id>] [--data-dir <dir>] [--client <name>] [--collect] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
@@ -15,10 +15,17 @@ export const pairCommand = defineCommand({
       return { ok: false, exitCode: 2, message: `Unknown pair subcommand "${sub}". Expected start, approve, tokens, or revoke.` };
     }
 
-    const [{ CoreSpec, Pairing, sha256Hex }, { randomOpaqueToken, randomUserCode }, { Effect }, { resolveDataDir, withBlueboxStore }] =
+    const [
+      { CoreSpec, Pairing, sha256Hex },
+      { randomOpaqueToken, randomUserCode },
+      { createApprovalDesk, spendApproval },
+      { Effect },
+      { resolveDataDir, withBlueboxStore },
+    ] =
       await Promise.all([
         import("@bluebox/core"),
         import("@bluebox/mcp"),
+        import("@bluebox/phone"),
         import("effect"),
         import("../context.ts"),
       ]);
@@ -51,7 +58,7 @@ export const pairCommand = defineCommand({
           data: { session: created },
           lines: [
             `Pairing started for ${clientName}: sessionId=${sessionId} userCode=${userCode}`,
-            `  Approve locally with: bluebox pair approve ${sessionId} --collect`,
+            `  Approve locally with: pnpm bluebox pair approve ${sessionId} --collect`,
           ],
         };
       }
@@ -59,7 +66,7 @@ export const pairCommand = defineCommand({
       if (sub === "approve") {
         const target = positionals[1] ?? "";
         if (target === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox pair approve <sessionId|userCode> [--collect]" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox pair approve <sessionId|userCode> [--collect]" };
         }
         const match = state.sessions.find((s) => s.sessionId === target || s.userCode === target);
         if (!match) {
@@ -68,8 +75,18 @@ export const pairCommand = defineCommand({
         if (!Pairing.canApprovePairing(state, match.sessionId, true)) {
           return { ok: false, exitCode: 1, message: `Pairing session "${match.sessionId}" cannot be approved (status=${match.status}).` };
         }
+        const subject = { action: "pairing" as const, destination: match.sessionId, text: match.clientName };
+        const answer = await Effect.runPromise((ctx.makeApprovalDesk ?? createApprovalDesk)(store).request(subject));
+        const humanConfirmed = answer.approved && spendApproval(answer.approval, subject);
+        if (!humanConfirmed) {
+          return {
+            ok: false,
+            exitCode: 1,
+            message: `"${match.clientName}" was not paired. ${answer.approved ? "Stop was pressed again." : answer.detail}`,
+          };
+        }
         state = await Effect.runPromise(
-          store.pairingMachine.send({ type: "approvePairing", sessionId: match.sessionId, humanConfirmed: true }),
+          store.pairingMachine.send({ type: "approvePairing", sessionId: match.sessionId, humanConfirmed }),
         );
         if (flags.collect) {
           const tokenId = `tok-${randomOpaqueToken(8).slice(0, 12)}`;
@@ -124,7 +141,7 @@ export const pairCommand = defineCommand({
 
       const target = positionals[1] ?? "";
       if (target === "") {
-        return { ok: false, exitCode: 2, message: "Usage: bluebox pair revoke <tokenId|sessionId>" };
+        return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox pair revoke <tokenId|sessionId>" };
       }
       if (Pairing.canRevokeToken(state, target)) {
         state = await Effect.runPromise(store.pairingMachine.send({ type: "revokeToken", tokenId: target }));

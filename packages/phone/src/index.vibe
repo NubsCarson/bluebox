@@ -5,6 +5,7 @@ export {
   CallNotPlacedError,
   ChatRelayError,
   HangupRequiredError,
+  InvalidCallInputError,
   InvalidDestinationError,
   PhoneTransportError,
   PolicyDeniedError,
@@ -41,6 +42,15 @@ export {
   planCall,
   planMatches,
 } from "./dial.vibe"
+
+export {
+  type AudioGivenBack,
+  type AudioRoute,
+  type RouteHelper,
+  giveAudioBack,
+  parseRoutePair,
+  whyVirtualMicrophoneIsTaken,
+} from "./microphone.vibe"
 
 export {
   CARRIER_STILL_ON_THE_LINE,

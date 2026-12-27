@@ -19,7 +19,8 @@ RUN find . -name node_modules -prune -exec rm -rf {} + \
   && rm -rf .turbo .cache .spec-cache apps/cloud spec gen
 
 FROM node:26.13.0-bookworm-slim
-ENV NODE_ENV=production BLUEBOX_DATA_DIR=/data HF_HOME=/data/voices BLUEBOX_VOICE_PYTHON=/opt/voice/bin/python BLUEBOX_KOKORO_DIR=/opt/kokoro
+ENV NODE_ENV=production BLUEBOX_DATA_DIR=/data HF_HOME=/data/voices BLUEBOX_VOICE_PYTHON=/opt/voice/bin/python BLUEBOX_KOKORO_DIR=/opt/kokoro \
+  BLUEBOX_COMMAND="docker compose exec bluebox bluebox"
 COPY --from=voice --chown=node:node /opt /opt
 COPY --from=build /bluebox /bluebox
 RUN ln -s /bluebox/packages/cli/src/main.ts /usr/local/bin/bluebox \

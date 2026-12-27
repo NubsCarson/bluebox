@@ -133,7 +133,7 @@ export const voiceCommand = defineCommand({
       if (sub === "speak") {
         const text = positionals.slice(1).join(" ").trim();
         if (text === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox voice speak <text> [--voice <id>] [--out <file>]" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox voice speak <text> [--voice <id>] [--out <file>]" };
         }
         const result = await Effect.runPromise(
           client.synthesize({
@@ -171,7 +171,7 @@ export const voiceCommand = defineCommand({
       if (sub === "transcribe") {
         const fileArg = flags.file ?? positionals[1];
         if (!fileArg) {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox voice transcribe --file <audio.wav>" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox voice transcribe --file <audio.wav>" };
         }
         const filePath = path.isAbsolute(fileArg) ? fileArg : path.resolve(ctx.cwd, fileArg);
         const readRes = readBoundedAudioFile(filePath, "Audio file");
@@ -197,7 +197,7 @@ export const voiceCommand = defineCommand({
         const fileArg = flags.file ?? positionals[1];
         const name = flags.name?.trim() ?? "";
         if (!fileArg || name === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox voice clone --file <clip.wav> --name <name> --consent" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox voice clone --file <clip.wav> --name <name> --consent" };
         }
         if (!flags.consent) {
           return { ok: false, exitCode: 2, message: "Refused: --consent is required to record explicit speaker consent before cloning." };

@@ -5,7 +5,7 @@ import type { IncomingMessage } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { isFromThisComputer } from "@bluebox/voice";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { loadConsoleKey } from "../src/index.ts";
 import { REPO_ROOT, invokeCli, knock, withServe, withTmpDir } from "./harness.ts";
 
@@ -131,6 +131,20 @@ describe("When Bluebox cannot start or speak", () => {
     });
   }, 60_000);
 
+  test("it names the command this copy was installed with", async () => {
+    vi.stubEnv("BLUEBOX_COMMAND", "~/.local/bin/bluebox");
+    try {
+      await withServe(["--test-voice"], async ({ url, output }) => {
+        expect(output()).toContain('run "~/.local/bin/bluebox console" on this computer');
+        const locked = await knock(`${url}/api/console/snapshot`);
+        expect(locked.status).toBe(401);
+        expect(locked.body).toContain('Run \\"~/.local/bin/bluebox console\\" on this computer to open it.');
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
+
   test("it says that the voices are not running, and what to do", async () => {
     await withTmpDir(async (dir) => {
       const python = path.join(dir, "bin/python3");
@@ -145,7 +159,9 @@ describe("When Bluebox cannot start or speak", () => {
       const noVoices = { HOME: dir, PATH: `${path.dirname(python)}:/usr/bin:/bin`, BLUEBOX_VOICE_PYTHON: "", BLUEBOX_VOICE_TEST_SYNTH: "" };
       const speak = start(dir, ["voice", "speak", "hello", "--voice-port", free, "--out", path.join(dir, "hello.wav")], noVoices);
       expect(speak.status).toBe(1);
-      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: bluebox serve --spawn-voice");
+      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: pnpm bluebox serve --spawn-voice");
+      const again = start(dir, ["voice", "speak", "hello", "--voice-port", free], noVoices);
+      expect(again.stderr).toBe(speak.stderr);
       const fresh = path.join(dir, "fresh");
       expect(start(fresh, ["voice", "speak", "hello", "--test-voice", "--out", path.join(dir, "hello.wav")], noVoices).status).toBe(0);
     });

@@ -1,3 +1,4 @@
+import { CALL_ID_PATTERN, VOICE_ID_PATTERN } from "@bluebox/core"
 import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 import { compileStrictSchema, type ValidationOutcome } from "./platform.ts"
 
@@ -97,11 +98,11 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       required: ["destination", "objective"],
       properties: {
-        callId: { type: "string", minLength: 1, maxLength: 128 },
+        callId: { type: "string", pattern: CALL_ID_PATTERN },
         idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
         destination: { type: "string", minLength: 1, maxLength: 64 },
         objective: { type: "string", minLength: 1, maxLength: 2000 },
-        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        voiceId: { type: "string", pattern: VOICE_ID_PATTERN },
         callerTurns: {
           type: "array",
           maxItems: 16,
@@ -119,18 +120,18 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       required: ["destination", "objective"],
       properties: {
-        callId: { type: "string", minLength: 1, maxLength: 128 },
+        callId: { type: "string", pattern: CALL_ID_PATTERN },
         idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
         destination: { type: "string", minLength: 1, maxLength: 64 },
         objective: { type: "string", minLength: 1, maxLength: 2000 },
-        voiceId: { type: "string", minLength: 1, maxLength: 128 },
+        voiceId: { type: "string", pattern: VOICE_ID_PATTERN },
         mode: { type: "string", enum: [...CALL_MODE_ENUM] },
       },
     },
   },
   {
     name: "call_dial",
-    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'bluebox call live' command can place the call so far. That command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'pnpm bluebox call live' command can place the call so far. That command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

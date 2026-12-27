@@ -418,7 +418,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
         expect(refused).toMatchObject({ code: 1, out: expect.stringContaining("Nobody could answer on this call.") as string });
         expect(await Effect.runPromise(store.listCalls(5))).toEqual([]);
         const poll = await Effect.runPromise(connectToRelay(store.dataDir).pollPendingTurn().pipe(Effect.flip));
-        expect(poll.detail).toContain('Start it with "bluebox serve"');
+        expect(poll.detail).toContain('Start it with "pnpm bluebox serve"');
       });
     } finally {
       vi.unstubAllGlobals();

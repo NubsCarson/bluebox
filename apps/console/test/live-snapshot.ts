@@ -14,6 +14,7 @@ export const LIVE_SNAPSHOT: ConsoleSnapshot = {
     engines: [],
     transcripts: {},
     awaitingReplyCallIds: [],
+    preparedCalls: {},
     auditEvents: [],
     integrations: { elizaPlugin: "available", mcpTransport: "stdio+http", agentSkill: "available" },
     lastNotice: "",

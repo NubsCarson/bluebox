@@ -33,6 +33,7 @@ import { runBlueboxHelper } from "./commands/setup.ts";
 
 export { resolveDataDir };
 
+export const GENERAL_CALL_TASK = "Hold a natural, helpful phone conversation via Bluebox.";
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export async function withBlueboxStore<A>(
@@ -95,12 +96,12 @@ export function describeStillRunning(
 }
 
 export function explainLiveDialDenial(policy: Policy.PolicyState, destination: string): string | undefined {
-  if (policy.killSwitch) return "Kill switch is engaged.";
+  if (policy.killSwitch) return "Kill switch is engaged. To call again, a person turns it off with: pnpm bluebox policy resume";
   if (policy.posture === "LocalSafe") {
-    return 'Posture is LocalSafe (switch to Supervised or LiveAutonomous via "bluebox policy posture Supervised").';
+    return 'Posture is LocalSafe (switch to Supervised or LiveAutonomous via "pnpm bluebox policy posture Supervised").';
   }
   if (!policy.allowlist.includes(destination)) {
-    return `Destination ${destination} is not allowlisted (run "bluebox allowlist add ${destination}").`;
+    return `Destination ${destination} is not allowlisted (run "pnpm bluebox allowlist add ${destination}").`;
   }
   return undefined;
 }
@@ -115,6 +116,7 @@ export async function approveLiveDial(
   store: BlueboxStoreHandle,
   approvals: ApprovalDesk,
   subject: ApprovalSubject,
+  unchanged: () => boolean = () => true,
 ): Promise<
   | { readonly allowed: true; readonly approval: PersonApproval }
   | { readonly allowed: false; readonly reason: string }
@@ -124,7 +126,7 @@ export async function approveLiveDial(
       policyMachine: store.policyMachine,
       ask: (asked) => approvals.request(asked),
       subject,
-      unchanged: () => Effect.succeed(true),
+      unchanged: () => Effect.sync(unchanged),
     }),
   );
   if (decision.allowed) return decision;

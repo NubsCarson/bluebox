@@ -10,7 +10,7 @@ export const callCommand = defineCommand({
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
     mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier" },
-    id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare)" },
+    id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare). For live: a prepared call, whose number, task, voice and kind are used" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
     "llm-url": { kind: "string", description: "Explicit OpenAI-compatible brain URL (for call live and rehearse)" },
@@ -46,11 +46,11 @@ export const callCommand = defineCommand({
     }
 
     const [
-      { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION },
+      { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION, isVoiceId },
       { createApprovalDesk, createCallOrchestrator, describeStrandedCall, spendApproval },
       { createLiveCallBrain },
       { Effect },
-      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
+      { GENERAL_CALL_TASK, createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
@@ -59,6 +59,9 @@ export const callCommand = defineCommand({
       import("../context.ts"),
     ]);
 
+    if (flags.voice !== undefined && !isVoiceId(flags.voice)) {
+      return { ok: false, exitCode: 2, message: "A voice name has only letters, digits, - and _." };
+    }
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     return withBlueboxStore(dataDir, async (store) => {
@@ -133,7 +136,7 @@ export const callCommand = defineCommand({
         const destination = flags.to ?? positionals[1] ?? "";
         const objective = flags.objective ?? "Prepared call";
         if (destination === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox call prepare --to <number> --objective <text>" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call prepare --to <number> --objective <text>" };
         }
         const modeRaw = flags.mode ?? "MacContinuity";
         if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "Carrier") {
@@ -161,7 +164,7 @@ export const callCommand = defineCommand({
       if (sub === "dial") {
         const callId = flags.id ?? positionals[1] ?? "";
         if (callId === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox call dial <callId>" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call dial <callId>" };
         }
         const result = await Effect.runPromise(
           orchestrator.dialCall({ callId }),
@@ -174,7 +177,19 @@ export const callCommand = defineCommand({
       }
 
       if (sub === "live") {
-        const { runLiveCallCommand } = await import("./call-live.ts");
+        const { runLiveCallCommand, takePreparedCall } = await import("./call-live.ts");
+        const destination = flags.to ?? positionals[1];
+        if (flags.id !== undefined && [destination, flags.objective, flags.voice, flags.mode].some((given) => given !== undefined)) {
+          return {
+            ok: false,
+            exitCode: 2,
+            message: "--id takes the number, task, voice and kind from the prepared call. Leave out --to, --objective, --voice and --mode, or prepare the call again.",
+          };
+        }
+        const prepared = flags.id === undefined ? undefined : takePreparedCall(store, flags.id);
+        if (prepared !== undefined && !prepared.ok) {
+          return { ok: false, exitCode: 1, message: prepared.message };
+        }
         const modeChoice =
           flags.mode === "Carrier" || flags.mode === "MacContinuity" ? flags.mode : undefined;
         const sipPortRes = flags["sip-port"]
@@ -183,9 +198,9 @@ export const callCommand = defineCommand({
         return runLiveCallCommand(
           store,
           {
-            to: flags.to ?? positionals[1] ?? "",
+            to: destination ?? "",
             voiceId: flags.voice ?? DEFAULT_VOICE_ID,
-            objective: flags.objective ?? "Hold a natural, helpful phone conversation via Bluebox.",
+            objective: flags.objective ?? GENERAL_CALL_TASK,
             blueboxUrl: flags["bluebox-url"] ?? process.env.BLUEBOX_URL ?? "http://127.0.0.1:4290",
             dataDir,
             ...(modeChoice ? { mode: modeChoice } : {}),
@@ -200,6 +215,7 @@ export const callCommand = defineCommand({
             audibleTap: flags["audible-tap"] === true,
             ...(flags.monitor ? { monitorDevice: flags.monitor } : {}),
             outputDevice: flags.output ?? "BlackHole 2ch",
+            ...prepared?.options,
           },
           ctx,
         );
@@ -208,7 +224,7 @@ export const callCommand = defineCommand({
       if (sub === "hangup") {
         const callId = flags.id ?? positionals[1] ?? "";
         if (callId === "") {
-          return { ok: false, exitCode: 2, message: "Usage: bluebox call hangup <callId> [--confirm]" };
+          return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call hangup <callId> [--confirm]" };
         }
         const hangUp = (hangupConfirmed: boolean) => orchestrator.hangupCall({ callId, hangupConfirmed });
         const result = await Effect.runPromise(
