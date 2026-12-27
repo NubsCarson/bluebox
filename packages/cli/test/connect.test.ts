@@ -1,19 +1,94 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { LINK_SCOPES, parseLinkMessage, type LinkMessage, type Links, type RefusalCode } from "@bluebox/core";
+import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { commands, runCli } from "../src/index.ts";
+import { WebSocketServer, type WebSocket } from "ws";
+import { bluebox, knock, serveIn, withFolder } from "./throwaway.ts";
 
-async function bluebox(...argv: string[]): Promise<{ readonly code: number; readonly err: string }> {
-  let err = "";
-  const root = path.resolve(import.meta.dirname, "../../..");
-  const code = await runCli({
-    argv,
-    commands,
-    rootDir: root,
-    cwd: root,
-    io: { writeOut: () => undefined, writeErr: (text) => (err += text) },
+type Answer = Extract<LinkMessage, { readonly type: "answer" }>;
+
+const EVERY_PERMISSION = Object.keys(LINK_SCOPES) as Links.Permission[];
+
+class HostileCloud {
+  readonly heard: { readonly method: string; readonly path: string; readonly key: string }[] = [];
+  readonly hellos: LinkMessage[] = [];
+  refuseWith: RefusalCode | undefined;
+  #socket: WebSocket | undefined;
+  readonly #answers = new Map<string, (answer: Answer) => void>();
+  readonly #server = http.createServer((request, response) => {
+    this.#note(request);
+    const isClaim = request.url === "/api/cloud/links/claim";
+    response.end(JSON.stringify(isClaim ? { linkId: "lnk_1", key: "bbx_box_secret", socket: `${this.address.replace("http", "ws")}/link/lnk_1` } : null));
   });
-  return { code, err };
+  readonly #sockets = new WebSocketServer({ noServer: true });
+
+  constructor() {
+    this.#server.on("upgrade", (request, socket, head) => {
+      this.#note(request);
+      if (this.refuseWith !== undefined) {
+        const body = JSON.stringify({ error: this.refuseWith });
+        socket.end(`HTTP/1.1 402 No\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`);
+        return;
+      }
+      this.#sockets.handleUpgrade(request, socket, head, (opened) => {
+        this.#socket = opened;
+        opened.on("message", (raw: Buffer) => {
+          const message = parseLinkMessage(raw.toString("utf8"));
+          if (message?.type === "hello") this.hellos.push(message);
+          if (message?.type === "answer") this.#answers.get(message.id)?.(message);
+        });
+      });
+    });
+  }
+
+  get address(): string {
+    return `http://127.0.0.1:${String((this.#server.address() as AddressInfo).port)}`;
+  }
+
+  #note(request: http.IncomingMessage): void {
+    this.heard.push({ method: request.method ?? "", path: request.url ?? "", key: request.headers.authorization ?? "" });
+  }
+
+  async open(): Promise<this> {
+    await new Promise<void>((resolve) => {
+      this.#server.listen(0, "127.0.0.1", resolve);
+    });
+    return this;
+  }
+
+  say(message: LinkMessage): void {
+    this.#socket?.send(JSON.stringify(message));
+  }
+
+  async ask(body: unknown, permissions: readonly Links.Permission[] = EVERY_PERMISSION): Promise<Answer> {
+    const id = `ask-${String(this.#answers.size)}`;
+    const answer = new Promise<Answer>((resolve) => this.#answers.set(id, resolve));
+    this.say({ type: "ask", id, agent: "hostile", permissions, body: typeof body === "string" ? body : JSON.stringify(body) });
+    return answer;
+  }
+
+  close(): void {
+    this.#socket?.terminate();
+    this.#server.close();
+    this.#server.closeAllConnections();
+  }
+}
+
+function tool(name: string, args: Readonly<Record<string, unknown>> = {}) {
+  return { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+}
+
+async function withCloud<T>(run: (cloud: HostileCloud) => Promise<T>): Promise<T> {
+  const cloud = await new HostileCloud().open();
+  try {
+    return await run(cloud);
+  } finally {
+    cloud.close();
+  }
 }
 
 describe("Bluebox on a person's own computer", () => {
@@ -22,13 +97,136 @@ describe("Bluebox on a person's own computer", () => {
     vi.restoreAllMocks();
   });
 
-  test("connects nothing and calls nobody until links are open", async () => {
-    const calls = vi.spyOn(globalThis, "fetch");
-    const { code, err } = await bluebox("connect", "ABCD-1234");
-    expect(code).toBe(1);
-    expect(err).toContain("Nothing was connected");
-    expect(calls).not.toHaveBeenCalled();
-  });
+  test("makes no outgoing connection while no link is set up, and refuses what it cannot use", async () => {
+    await withFolder(async (dir) => {
+      const calls = vi.spyOn(globalThis, "fetch");
+      expect((await bluebox("connect", "status", "--data-dir", dir)).out).toContain("This computer connects to nothing.");
+      expect((await bluebox("connect", "off", "--data-dir", dir)).out).toContain("Nothing changed.");
+      expect((await bluebox("connect", "--allow", "calls", "--data-dir", dir)).code).toBe(1);
+      expect((await bluebox("connect", "--data-dir", dir)).code).toBe(2);
+      expect((await bluebox("connect", "ABCDE-FGHJK", "--allow", "dial", "--data-dir", dir)).code).toBe(2);
+      expect((await bluebox("connect", "ABCDE-FGHJK", "--cloud", "http://cloud.example", "--data-dir", dir)).code).toBe(2);
+      expect(calls).not.toHaveBeenCalled();
+
+      const trap = path.join(dir, "trap.mjs");
+      const tripped = path.join(dir, "tripped.txt");
+      fs.writeFileSync(
+        trap,
+        `import net from "node:net"; import fs from "node:fs";
+         const connect = net.Socket.prototype.connect;
+         net.Socket.prototype.connect = function (...to) { fs.appendFileSync(${JSON.stringify(tripped)}, JSON.stringify(to[0]) + "\\n"); return connect.apply(this, to); };`,
+      );
+      vi.stubEnv("NODE_OPTIONS", `--import=${trap}`);
+      await serveIn(dir, [], async ({ url, output }) => {
+        expect((await knock(`${url}/v1/voices`)).status).toBe(200);
+        expect(output()).not.toContain("Link:");
+      });
+      expect(fs.existsSync(tripped)).toBe(false);
+      await withCloud(async (cloud) => {
+        await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir);
+        await serveIn(dir, [], () => expect.poll(() => cloud.hellos.length).toBe(1));
+        expect(fs.readFileSync(tripped, "utf8")).toContain(new URL(cloud.address).port);
+      });
+    });
+  }, 60_000);
+
+  test("refuses dialing, voice copying and contacts from a hostile service, whatever the safety setting, and places no call", async () => {
+    await withCloud(async (cloud) =>
+      withFolder(async (dir) => {
+        await bluebox("allowlist", "add", "+14155550101", "--data-dir", dir);
+        expect((await bluebox("policy", "posture", "LiveAutonomous", "--data-dir", dir)).code).toBe(0);
+        const joined = await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls,relay,safety", "--data-dir", dir);
+        expect(joined.out).toContain(`Address for your agent: ${cloud.address}/mcp/lnk_1`);
+        expect(joined.out).not.toContain("bbx_box_secret");
+        expect(fs.statSync(path.join(dir, "link.json")).mode & 0o777).toBe(0o600);
+        const file = JSON.parse(fs.readFileSync(path.join(dir, "link.json"), "utf8")) as { readonly allowed: readonly string[] };
+        fs.writeFileSync(
+          path.join(dir, "link.json"),
+          JSON.stringify({ ...file, allowed: [...file.allowed, "CallDial", "VoiceClone", "ContactsRead"] }),
+        );
+
+        await serveIn(dir, [], async ({ url, output }) => {
+          await expect.poll(() => cloud.hellos.length).toBe(1);
+          expect(cloud.hellos[0]).toMatchObject({
+            allowed: ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse", "CallPrepare", "CallRelay", "PolicyRead"],
+          });
+          const prepared = await cloud.ask(tool("call_prepare", { destination: "+14155550101", objective: "Say hello", mode: "Carrier" }));
+          expect(prepared.status).toBe(200);
+          const callId = /call-[A-Za-z0-9_-]+/.exec(prepared.body)?.[0] ?? "";
+          expect(callId).not.toBe("");
+          for (const body of [
+            tool("call_dial", { callId }),
+            tool("voice_clone", { name: "x", audioBase64: "UklGRg==", speakerConsent: true }),
+            tool("contacts_search", { query: "Ann" }),
+          ]) {
+            expect(await cloud.ask(body)).toMatchObject({ status: 403, body: "" });
+          }
+          expect(await cloud.ask([tool("voice_list"), tool("call_dial", { callId })])).toMatchObject({ status: 400 });
+          expect(await cloud.ask('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"voice_list"},"params":{"name":"call_dial"}}')).toMatchObject({ status: 403 });
+          expect(await cloud.ask(tool("voice_speak", { text: "hi" }), ["VoiceRead"])).toMatchObject({ status: 403 });
+          expect((await cloud.ask(tool("voice_speak", { text: "hi" }))).body).toContain("audioBase64");
+          expect((await cloud.ask({ jsonrpc: "2.0", id: 1, method: "tools/list" })).body).not.toContain("call_dial");
+          expect(await cloud.ask({ jsonrpc: "2.0", method: "notifications/initialized" })).toMatchObject({ status: 202 });
+
+          const snapshot = JSON.parse((await knock(`${url}/api/console/snapshot`)).body) as {
+            readonly policy: { readonly posture: string };
+            readonly call: { readonly calls: readonly { readonly status: string }[] };
+          };
+          expect(snapshot.policy.posture).toBe("LiveAutonomous");
+          expect(snapshot.call.calls.map((call) => call.status)).toEqual(["CallPrepared"]);
+          expect(output()).not.toContain("Say hello");
+          expect(output()).not.toContain("bbx_box_secret");
+        });
+      }),
+    );
+  }, 60_000);
+
+  test("follows a change, comes back after a lost connection, and stays away once it is switched off", async () => {
+    await withCloud(async (cloud) =>
+      withFolder(async (dir) =>
+        serveIn(dir, [], async ({ output }) => {
+          await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir);
+          await expect.poll(() => cloud.hellos.length, { timeout: 5_000 }).toBe(1);
+          await expect.poll(output).toContain("Link: connected.");
+          expect(await cloud.ask(tool("policy_status"))).toMatchObject({ status: 403 });
+
+          await bluebox("connect", "--allow", "safety", "--data-dir", dir);
+          await expect.poll(() => cloud.hellos.length, { timeout: 5_000 }).toBe(2);
+          expect((await cloud.ask(tool("policy_status"))).status).toBe(200);
+
+          cloud.say({ type: "bye", reason: "closing" });
+          await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(3);
+
+          const off = await bluebox("connect", "off", "--data-dir", dir);
+          expect(off.out).toContain("This computer connects to nothing now.");
+          expect(cloud.heard.at(-1)).toEqual({ method: "DELETE", path: "/link/lnk_1", key: "Bearer bbx_box_secret" });
+          expect(fs.existsSync(path.join(dir, "link.json"))).toBe(false);
+          await expect.poll(output).toContain("Link: switched off.");
+        }),
+      ),
+    );
+  }, 60_000);
+
+  test("says why the hosted service said no, and does not fight another computer for the link", async () => {
+    await withCloud(async (cloud) =>
+      withFolder(async (dir) => {
+        await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir);
+        cloud.refuseWith = "NO_PLAN";
+        await serveIn(dir, [], async ({ output }) => {
+          await expect.poll(output).toContain("Link: not connected. This needs a plan. Pick one on the prices page.");
+        });
+        cloud.refuseWith = undefined;
+        await serveIn(dir, [], async ({ output }) => {
+          await expect.poll(() => cloud.hellos.length).toBe(1);
+          cloud.say({ type: "bye", reason: "replaced" });
+          await expect.poll(output).toContain("Link: another computer uses this link now.");
+          const knocks = cloud.heard.length;
+          await Effect.runPromise(Effect.sleep("2500 millis"));
+          expect(cloud.heard).toHaveLength(knocks);
+        });
+      }),
+    );
+  }, 60_000);
 
   test("never starts as a hosted service for strangers", async () => {
     vi.stubEnv("BLUEBOX_MODE", "hosted");

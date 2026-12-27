@@ -7,8 +7,6 @@ export {
   handleOAuthRequest,
   makeOAuthServerStore,
   revokeSession,
-  type OAuthSite,
-  type OAuthStorage,
 } from "./oauth.vibe"
 export { permissionOfMessage, permissionsIn, scopesOf } from "./permissions.vibe"
-export { randomOpaqueToken, tryParseJsonRecord, type HttpResponseSpec } from "./web.ts"
+export { randomOpaqueToken, tryParseJsonRecord } from "./web.ts"

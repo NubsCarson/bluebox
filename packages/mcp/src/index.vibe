@@ -71,11 +71,15 @@ export {
   authenticateBearerHeader,
   buildAuthorizationServerMetadata,
   buildProtectedResourceMetadata,
+  findConsent,
   handleOAuthRequest,
   makeOAuthServerStore,
   oauthServerStoreLayer,
   ownSite,
+  revokeSession,
   type HashedTokenRecord,
+  type OAuthSite,
+  type OAuthStorage,
   type OAuthStoreState,
   type RegisteredOAuthClient,
 } from "./oauth.vibe"
@@ -112,4 +116,4 @@ export {
 
 export { jsonResponse, randomOpaqueToken, randomUserCode, tryParseJsonRecord, type HttpResponseSpec } from "./web.ts"
 
-export { permissionOfMessage } from "./permissions.vibe"
+export { permissionOfMessage, permissionsIn, scopesOf } from "./permissions.vibe"
