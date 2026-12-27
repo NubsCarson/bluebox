@@ -7,7 +7,7 @@
 - [ ] `pnpm build` passes
 - [ ] `pnpm lint` passes (`0` warnings)
 - [ ] `pnpm quick` passes
-- [ ] `pnpm check` passes (`186/186` Dafny proofs + Bombadil)
+- [ ] `pnpm check` says `next: all green`
 - [ ] `pnpm bluebox doctor --json` passes
 
 ## Voice & Model Speed Evidence

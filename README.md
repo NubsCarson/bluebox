@@ -7,7 +7,7 @@
 Drop-in Cartesia-compatible local speech synthesis & transcription, consented local `Pocket-TTS` voice cloning, read-only macOS Contacts lookup, macOS Phone Continuity calling, ElizaOS v4 plugin, and OAuth 2.1 MCP — **works with every AI agent, never locked to any single runtime, while you hold the safety airgap.**
 
 <p>
-  <a href="spec/lock.json"><img src="https://img.shields.io/badge/Dafny_Proofs-186%2F186_Proved-15803d?style=for-the-badge" alt="186/186 Dafny Proved" /></a>
+  <a href="#formal-verification"><img src="https://img.shields.io/badge/Rules-Proved_in_Dafny-15803d?style=for-the-badge" alt="Rules proved in Dafny" /></a>
   <a href="docs/BENCHMARKS.md"><img src="https://img.shields.io/badge/Speed-33--96ms_TTS_%C2%B7_31--47ms_STT-0f766e?style=for-the-badge" alt="Verified Local Speed Benchmarks" /></a>
   <a href="https://vibestack.fun"><img src="https://img.shields.io/badge/Built_on-Vibestack-18181b?style=for-the-badge" alt="Built on Vibestack" /></a>
   <a href="https://vibelang.sh"><img src="https://img.shields.io/badge/Written_in-VibeLang-18181b?style=for-the-badge" alt="Written in VibeLang" /></a>
@@ -48,25 +48,43 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
 
 ---
 
-## Quickstart
+## Run It Yourself
 
-Requirements: **Node 26+** and **pnpm 10+**.
+Free and complete. No account, and it does not call us. Pick one way.
+
+### One line, on a Mac or Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
+~/.local/bin/bluebox serve --spawn-voice
+```
+
+[`scripts/install.sh`](scripts/install.sh) puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. It never asks for a password. Run it again to update. `BLUEBOX_VOICES=no` leaves the voices out.
+
+### In a container
+
+```sh
+git clone https://github.com/NubsCarson/bluebox
+cd bluebox
+docker compose up -d
+```
+
+The port is open to your own computer only ([`compose.yaml`](compose.yaml)). Leave the `127.0.0.1` in front of it, because the console has no password. The container cannot make calls through your iPhone, use the voices that need an Apple chip, copy a voice, use your microphone or loudspeaker, or look up Mac contacts.
+
+### From the source
+
+You need **Node 26+**, **pnpm 10+** and, for the voices, [uv](https://docs.astral.sh/uv/).
 
 ```sh
 pnpm install
 pnpm build
-pnpm bluebox doctor --json
-pnpm bluebox init --posture LocalSafe --json
-pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice
-```
-
-Once running, open **`http://127.0.0.1:4290/`** for onboarding & live voice showcase and **`http://127.0.0.1:4290/console`** for the local Human Airgap Console.
-
-To install the unified local Python voice environment (`~/.bluebox/venv` with `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` zero-shot cloning, `Phonon-2 MLX`, `Faster-Whisper`, and `sounddevice` CoreAudio duplex):
-
-```sh
 bash packages/voice/native/setup-voice-env.sh
+pnpm bluebox serve --spawn-voice
 ```
+
+### Then
+
+Open **`http://127.0.0.1:4290/console`** for your voices, safety settings and calls. It starts in the safe setting: practice calls only, no real phone rings. In this README `pnpm bluebox` means the copy from the source. With the one-line install, write `bluebox`.
 
 ---
 
@@ -135,7 +153,7 @@ flowchart LR
   end
 
   subgraph Daemon["Bluebox Unified Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
-    CORE["@bluebox/core\n186/186 Dafny Proved Specs\nVoice · Policy · Call · Pairing"]
+    CORE["@bluebox/core\nRules proved in Dafny\nVoice · Policy · Call · Pairing"]
     MCP["@bluebox/mcp\n14 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
     PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nCarrier SIP/Streams · Mac Continuity"]
     UI["apps/console\nHuman Airgap Deck, Voice Lab & Setup"]
@@ -311,17 +329,23 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ---
 
-## Formal Verification (**186 / 186 Dafny 4.11 Obligations Proved**)
+## Formal Verification
 
-Every core safety, consent, audio-lease, and agent-pairing invariant is modeled in Quint (`spec/*/index.md`) and **100% mathematically proved in Dafny 4.11** (zero unproved obligations, zero trusted skips):
+Every rule about safety, consent, money and links is written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **426 proofs**, none left out and none taken on trust.
 
-| Formal Spec | Proved Obligations | Key Proved Invariants |
-| --- | --- | --- |
-| [`spec/voice/index.md`](spec/voice/index.md) | **34 / 34** | Unique voice & job IDs, cloned voices strictly require `speakerConsent == true`, active synthesis jobs block voice deletion, terminal jobs stay terminal, local vs cloud engine separation. |
-| [`spec/policy/index.md`](spec/policy/index.md) | **42 / 42** | Zero-declassification `SecretApiKey` / `SecretKeyring`, `LocalSafe` & `killSwitch` unconditionally block live dialing, `Supervised` requires allowlist + human confirmation, strictly sequenced append-only dial audit log. |
-| [`spec/call/index.md`](spec/call/index.md) | **65 / 65** | Unique `callId` & `idempotencyKey`, exclusive `MacContinuity` `audioLeaseOwner`, `needsHangup` lease protection, recording persistence strictly gated on `recordRequested && ConsentGranted`, monotonic turns & frozen terminal calls. |
-| [`spec/pairing/index.md`](spec/pairing/index.md) | **40 / 40** | Zero-declassification `SecretTokenVault`, agents never self-approve (`humanConfirmed == true` required), single-use pairing collection, monotonic clock expiration, permanent token revocation. |
-| [`spec/core/index.md`](spec/core/index.md) | **5 / 5** | Cross-machine laws uniting audio lease ownership, local streaming engines, policy dial gating, recording consent, and pairing token usability. |
+| Rules | Proofs | What is proved |
+| --- | ---: | --- |
+| [`spec/voice/index.md`](spec/voice/index.md) | 34 | A copied voice needs the speaker's consent. A voice in use cannot be deleted |
+| [`spec/policy/index.md`](spec/policy/index.md) | 42 | `LocalSafe` and the kill switch block every real call. `Supervised` needs an allowed number and a person's yes. Every dial attempt is logged |
+| [`spec/call/index.md`](spec/call/index.md) | 65 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to |
+| [`spec/pairing/index.md`](spec/pairing/index.md) | 40 | An agent can never approve itself. A pairing works once, and a removed token stays removed |
+| [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
+| [`spec/core/plans.md`](spec/core/plans.md) | 9 | Each price is above what it costs. Nothing is sold while it is switched off |
+| [`spec/core/link.md`](spec/core/link.md) | 67 | Dialing, copying a voice and reading contacts never pass a link |
+| [`spec/cloud/money.md`](spec/cloud/money.md) | 94 | Nobody spends more than they paid. Each payment counts once |
+| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 34 | One switch stops all paid work |
+| [`spec/cloud/access.md`](spec/cloud/access.md) | 32 | A sign-in code works once. A removed key never works again |
+| [`spec/console/index.md`](spec/console/index.md) | 4 | A copy on your own computer sells nothing and never asks the hosted service |
 
 ---
 
@@ -342,7 +366,8 @@ bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]
 bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
-bluebox billing <status|plans|check> [--json]
+bluebox connect <code|status|off> [--allow calls,relay,safety] [--json]
+bluebox billing plans [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
 
@@ -372,29 +397,31 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 
 | Path | Package | Role |
 | --- | --- | --- |
-| `spec/` | Formal Specs | Quint + Dafny 4.11 specs (`186/186` proved) for `voice`, `policy`, `call`, `pairing`, `core`, `console` |
+| `spec/` | Rules | Written in Quint and proved in Dafny: voice, policy, call, pairing, core, console and the hosted service |
 | `packages/core` | `@bluebox/core` | Generated Effect 4 / VibeLang state machines & zero-dependency pure utilities |
 | `packages/voice` | `@bluebox/voice` | Warm Python voice daemon (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, `FluidAudio Parakeet-v3`), Swift CoreAudio helpers + `bluebox_mac_duplex.py`, Cartesia/OpenAI HTTP+WS router |
 | `packages/phone` | `@bluebox/phone` | Node 26 `node:sqlite` WAL store, encrypted secrets, CallBrain + Chat-Relay, Rehearsal / Carrier / Mac Continuity transports |
 | `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 14 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
-| `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` landing (`/`) & Human Airgap Console (`/console`) |
+| `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, and the local console (`/console`) |
+| `apps/cloud` | `@bluebox/cloud` | The hosted service, off unless its owner switches it on. Running Bluebox yourself does not need it |
+| `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
 | `skills/bluebox/SKILL.md` | Agent Skill | 100% agent-agnostic onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
-| `docs/HOSTING_AND_TIERS.md` | Hosting & Billing | Local-first `BLUEBOX_MODE=local` default vs opt-in env-gated `BLUEBOX_MODE=hosted` billing, canonical `blueboxphone.com` / `bluebox-voice.pages.dev` hosting, and dry-run console verification |
-| `.env.example` | Safe Env Template | All optional local and env-gated hosted billing variables documented with empty secret values |
-| `scripts/verify-console-dist.mjs` | Dry-Run Dist Audit | `pnpm console:check` verifies `apps/console/dist/` required files, headers, and 0 personal/secret leaks |
+| `docs/HOSTING_AND_TIERS.md` | Hosting | What is free, what hosting sells, how it is built and how the site is published |
+| `.env.example` | Settings | Every setting with an empty value |
+| `scripts/verify-console-dist.mjs` | Site check | `pnpm console:check` looks for missing files and for private data in the built pages |
 
-## Hosting, Domains & Env-Gated Billing
+## Hosting
 
-Bluebox runs **100% local-first by default** (`BLUEBOX_MODE=local`) with **zero Stripe keys** and **zero cloud calls**. Operators deploying a managed instance can opt into the MIT-licensed, strictly env-gated hosted billing & cost-safety layer (`BLUEBOX_MODE=hosted`, documented in [`.env.example`](.env.example) and [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md)):
+Nothing here is needed to run Bluebox yourself.
 
-- **Canonical Domain:** `https://blueboxphone.com` (configurable via `BLUEBOX_PUBLIC_URL`), with `$0` Cloudflare Pages staging/preview fallback at `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`).
-- **Transparent Dollars-Only Tiers:** Free Local (`$0`), Pro (`$20/mo`), Scale (`$60/mo`), plus non-expiring rollover top-ups (`$10`, `$25`, `$100`) — inspect offline with `pnpm bluebox billing plans --json`.
-- **Hard Cost-Safety Guardrails:** `ENFORCE_NET_INFLOW_POOL` (prepaid net-funded admission gate), `PROJECT_DAILY_SPEND_CAP_CENTS`, `GLOBAL_AI_KILL_SWITCH`, configurable dispute-reversal reserve buffer (`BLUEBOX_DISPUTE_RESERVE_BPS` / `BLUEBOX_DISPUTE_RESERVE_MIN_CENTS`), and strict `node:crypto` `timingSafeEqual` HMAC-SHA256 `Stripe-Signature` webhook verification (`POST /api/billing/webhooks/stripe`, disabled with `404` in `local` mode).
+A hosted service is being built in [`apps/cloud`](apps/cloud). **It is not open, and nothing is for sale.** When it opens it will sell two things: a *link*, one web address that lets online agents use the Bluebox on your own computer, and prepaid hosted speech. It makes no real phone calls and does not copy voices, and a link works only while your computer is awake.
 
-Run verification locally:
+Prices, limits and how it works are in [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md). `pnpm bluebox billing plans` prints the prices without going online.
+
+To check your copy of the source:
 
 ```sh
 pnpm build
