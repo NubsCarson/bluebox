@@ -17,6 +17,7 @@ export {
   containsSecretText,
   formatPhoneDisplay,
   normalizePhoneNumber,
+  safeJsonStringify,
   scrubSecrets,
   sha256Bytes,
   sha256Hex,

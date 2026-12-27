@@ -1202,10 +1202,12 @@ effect function loadMachineJson(handle: SqliteHandle, name: MachineName): unknow
 }
 
 effect function saveMachineJson(handle: SqliteHandle, name: MachineName, state: unknown): void!! {
-  const serialized = JSON.stringify(state)
   try orDie(
     Effect.try({
-      try: () => saveMachineStateJson(handle, name, serialized),
+      try: () => {
+        const serialized = JSON.stringify(state)
+        saveMachineStateJson(handle, name, serialized)
+      },
       catch: toStorageError(`saveMachine:${name}`),
     }),
   )

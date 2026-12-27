@@ -11,6 +11,7 @@ import {
   containsSecretText,
   formatPhoneDisplay,
   normalizePhoneNumber,
+  safeJsonStringify,
   scrubSecrets,
   slugify,
   toErrorMessage,
@@ -1166,20 +1167,19 @@ export effect function executeMcpToolAsCallResult(
   return effect {
     const data = try executeMcpTool(ctx, toolName, rawArgs)
     return {
-      content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+      content: [{ type: "text" as const, text: safeJsonStringify(data, 2) }],
       isError: false,
     }
   } catch (err) => ({
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify(
+        text: safeJsonStringify(
           {
             error: err.code,
             message: err.message,
             ...(err.details !== undefined ? { details: err.details } : {}),
           },
-          null,
           2,
         ),
       },

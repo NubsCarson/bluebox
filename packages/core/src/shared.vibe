@@ -482,3 +482,11 @@ export function containsSecretText(input: string): boolean {
 export function toErrorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
+
+export function safeJsonStringify(value: unknown, space?: number): string {
+  try {
+    return JSON.stringify(value, undefined, space) ?? "null"
+  } catch {
+    return "{}"
+  }
+}

@@ -8,6 +8,7 @@ import {
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
+  toErrorMessage,
 } from "@bluebox/core"
 import {
   type CallBrain,
@@ -25,7 +26,7 @@ import {
   PolicyDeniedError,
   RecordingConsentError,
   type SecretVaultError,
-  type StorageError,
+  StorageError,
   type UnsupportedPlatformError,
 } from "./errors.vibe"
 import type { BlueboxStoreHandle, CallRecord, CallTurnRecord } from "./store.vibe"
@@ -318,11 +319,15 @@ effect function runPrepareCall(
     recordRequested: input.recordRequested === true,
   })
   const session = Call.findCall(nextState.calls, callId)
+  const metadataJson = try Effect.try({
+    try: () => JSON.stringify(input.metadata ?? {}),
+    catch: (cause) => new StorageError({ operation: "prepareCall:metadata", detail: toErrorMessage(cause) }),
+  })
   const record = try syncCallRecord(rt.store, session, {
     objective: input.objective ?? "",
     systemPrompt: input.systemPrompt ?? "",
     transport: rt.transports[mode].name,
-    metadataJson: JSON.stringify(input.metadata ?? {}),
+    metadataJson,
   })
   return { session, record, deduplicated: false }
 }

@@ -1,6 +1,6 @@
 import type * as http from "node:http"
 import type { Duplex } from "node:stream"
-import { base64Encode, scrubSecrets, timingSafeEqualStrings, toErrorMessage, utf8Decode } from "@bluebox/core"
+import { base64Encode, safeJsonStringify, scrubSecrets, timingSafeEqualStrings, toErrorMessage, utf8Decode } from "@bluebox/core"
 import {
   type WebSocketSession,
   createWebSocketUpgradeHandler,
@@ -153,7 +153,7 @@ function jsonReply(res: http.ServerResponse, statusCode: number, version: string
     res,
     statusCode,
     { ...baseSecurityHeaders(version), "Content-Type": "application/json; charset=utf-8" },
-    JSON.stringify(payload),
+    safeJsonStringify(payload),
   )
 }
 
@@ -209,7 +209,7 @@ effect function readBodyOrReply(
           "Content-Type": "application/json; charset=utf-8",
           ...(status === 413 ? { Connection: "close" } : {}),
         },
-        JSON.stringify({ error: scrubSecrets(err.reason).text }),
+        safeJsonStringify({ error: scrubSecrets(err.reason).text }),
       )
       return undefined
     }
@@ -494,7 +494,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
       }
       payload = parsed
     } catch {
-      session.sendText(JSON.stringify({ type: "error", status_code: 400, done: true, error: "Invalid JSON frame" }))
+      session.sendText(safeJsonStringify({ type: "error", status_code: 400, done: true, error: "Invalid JSON frame" }))
       return
     }
     const contextId = typeof payload.context_id === "string" && payload.context_id ? payload.context_id : "ctx-1"
@@ -503,13 +503,13 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
       contextDefaults.delete(contextId)
       flushCounters.delete(contextId)
       contextQueues.delete(contextId)
-      session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
+      session.sendText(safeJsonStringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
       return
     }
 
     if (!contextQueues.has(contextId) && !contextDefaults.has(contextId) && contextQueues.size + contextDefaults.size >= MAX_TTS_WS_CONTEXTS) {
       session.sendText(
-        JSON.stringify({
+        safeJsonStringify({
           type: "error",
           context_id: contextId,
           status_code: 429,
@@ -587,7 +587,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
                   if (!closed && (contextGenerations.get(contextId) ?? 0) === generation) {
                     const mapped = mapFailureToHttp(err)
                     session.sendText(
-                      JSON.stringify({
+                      safeJsonStringify({
                         type: "error",
                         context_id: contextId,
                         status_code: mapped.statusCode,
@@ -603,7 +603,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
                 if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
                 const slice = res.audio.subarray(offset, Math.min(offset + 8192, res.audio.byteLength))
                 session.sendText(
-                  JSON.stringify({
+                  safeJsonStringify({
                     type: "chunk",
                     context_id: contextId,
                     status_code: 206,
@@ -617,7 +617,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
               if (wantTimestamps && res.words !== undefined && res.words.length > 0) {
                 if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
                 session.sendText(
-                  JSON.stringify({
+                  safeJsonStringify({
                     type: "timestamps",
                     context_id: contextId,
                     status_code: 206,
@@ -635,7 +635,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
             if (closed || (contextGenerations.get(contextId) ?? 0) !== generation) return
             if (flushId !== undefined) {
               session.sendText(
-                JSON.stringify({
+                safeJsonStringify({
                   type: "flush_done",
                   context_id: contextId,
                   status_code: 200,
@@ -646,7 +646,7 @@ function attachInProcessTtsWs(client: VoiceClient, session: WebSocketSession): v
             }
             if (!isContinue) {
               flushCounters.delete(contextId)
-              session.sendText(JSON.stringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
+              session.sendText(safeJsonStringify({ type: "done", context_id: contextId, status_code: 200, done: true }))
             }
           },
         ),
@@ -668,7 +668,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
   const sampleRate = parseStrictSampleRateQuery(url.searchParams.get("sample_rate"), 16000)
   if (sampleRate === undefined) {
     session.sendText(
-      JSON.stringify({
+      safeJsonStringify({
         type: "error",
         request_id: requestId,
         status_code: 400,
@@ -681,7 +681,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
   const encoding = parseStrictEncodingQuery(url.searchParams.get("encoding"))
   if (encoding === undefined) {
     session.sendText(
-      JSON.stringify({
+      safeJsonStringify({
         type: "error",
         request_id: requestId,
         status_code: 400,
@@ -714,7 +714,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
         chunks.length = 0
         bufferedBytes = 0
         session.sendText(
-          JSON.stringify({
+          safeJsonStringify({
             type: "error",
             request_id: requestId,
             status_code: 413,
@@ -764,7 +764,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
               client.transcribe({ audio: merged, encoding, sampleRate, model, language: langSnapshot }) catch (err) => {
                 if (!closed) {
                   session.sendText(
-                    JSON.stringify({
+                    safeJsonStringify({
                       type: "error",
                       request_id: requestId,
                       status_code: err.statusCode ?? 500,
@@ -776,7 +776,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
               }
             if (!closed && res !== undefined) {
               session.sendText(
-                JSON.stringify({
+                safeJsonStringify({
                   type: "transcript",
                   request_id: requestId,
                   is_final: true,
@@ -789,7 +789,7 @@ function attachInProcessSttWs(client: VoiceClient, session: WebSocketSession, ur
             }
           }
           if (!closed && shouldClose) {
-            session.sendText(JSON.stringify({ type: "done", request_id: requestId }))
+            session.sendText(safeJsonStringify({ type: "done", request_id: requestId }))
             session.close(1000)
           }
         },

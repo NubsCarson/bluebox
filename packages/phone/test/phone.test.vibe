@@ -353,9 +353,9 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               const recordedTurns = try store1.listCallTurns("call-turns-atomic")
 
               const snapshot = try store1.getSnapshot()
-              const serializedSnapshot = JSON.stringify(snapshot)
 
               try Effect.try(() => {
+                const serializedSnapshot = JSON.stringify(snapshot)
                 assert.strictEqual(LATEST_SCHEMA_VERSION, 2)
                 assert.strictEqual(decrypted, rawApiKey)
                 assert.strictEqual(rawCipher.includes(rawApiKey), false)

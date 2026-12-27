@@ -3,6 +3,7 @@ import {
   Pairing,
   Policy,
   base64UrlEncode,
+  safeJsonStringify,
   sha256Bytes,
   sha256Hex,
   timingSafeEqualStrings,
@@ -193,13 +194,12 @@ export effect function makeOAuthServerStore(persistPath?: string): OAuthServerSt
     if (!persistPath) {
       return
     }
-    const serialized = JSON.stringify(
+    const serialized = safeJsonStringify(
       {
         version: 1,
         clients: Array.from(loaded.clients.values()),
         tokens: Array.from(loaded.tokens.values()),
       },
-      null,
       2,
     )
     writeUtf8Atomic(persistPath, `${serialized}\n`)

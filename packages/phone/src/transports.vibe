@@ -1,5 +1,5 @@
 // spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
-import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, scrubSecrets, toErrorMessage } from "@bluebox/core"
+import { CARTESIA_API_KEY_SECRET_ID, type Call, normalizePhoneNumber, safeJsonStringify, scrubSecrets, toErrorMessage } from "@bluebox/core"
 import {
   type SampleRate,
   type VoiceClient,
@@ -1360,7 +1360,7 @@ export effect function startLiveDuplexSession(
         }
         pushHistory({ speaker: "TurnAgent", text: reply })
         handleRef?.writeLine(
-          JSON.stringify({
+          safeJsonStringify({
             type: "speak",
             text: reply,
             voiceId: options.voiceId,
@@ -1393,7 +1393,7 @@ export effect function startLiveDuplexSession(
         return
       }
       proc.writeLine(
-        JSON.stringify({
+        safeJsonStringify({
           type: "speak",
           text,
           voiceId: speakOpts?.voiceId ?? options.voiceId,
@@ -1405,7 +1405,7 @@ export effect function startLiveDuplexSession(
       if (stopped || digits.trim() === "") {
         return
       }
-      proc.writeLine(JSON.stringify({ type: "dtmf", digits }))
+      proc.writeLine(safeJsonStringify({ type: "dtmf", digits }))
     },
     stop() {
       if (stopped) {
@@ -1420,7 +1420,7 @@ export effect function startLiveDuplexSession(
       if (options.relayHub !== undefined) {
         void runPromise(Effect.ignore(options.relayHub.cancelCallTurns(options.callId)))
       }
-      proc.writeLine(JSON.stringify({ type: "stop" }))
+      proc.writeLine(safeJsonStringify({ type: "stop" }))
       proc.stop()
     },
   }

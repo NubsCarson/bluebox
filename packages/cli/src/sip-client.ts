@@ -852,14 +852,15 @@ export async function dialSipCall(
     const sdpOffer = buildSdpOffer(localIp, localRtpPort);
 
     let settled = false;
-    let resolveDone!: () => void;
+    let resolveRaw: (() => void) | undefined;
     const donePromise = new Promise<void>((r) => {
-      resolveDone = () => {
-        if (settled) return;
-        settled = true;
-        r();
-      };
+      resolveRaw = r;
     });
+    const resolveDone = () => {
+      if (settled) return;
+      settled = true;
+      resolveRaw?.();
+    };
 
     const initialBranch = `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`;
     const initialInvite = buildSipRequest({

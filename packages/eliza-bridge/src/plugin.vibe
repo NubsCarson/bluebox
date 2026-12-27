@@ -907,11 +907,16 @@ export function createElizaCallBrain(
   const timeoutMs = target.timeoutMs ?? 20000
   const phoneBrain =
     target.kind === "runtime"
-      ? target.runtime.useModel
-        ? createElizaRuntimeBrain({
+      ? (() => {
+          const runtimeUseModel = target.runtime.useModel
+          if (!runtimeUseModel) {
+            return undefined
+          }
+          const boundUseModel = runtimeUseModel.bind(target.runtime)
+          return createElizaRuntimeBrain({
             runtime: {
               useModel: async (modelType, params) => {
-                const raw = await target.runtime.useModel!(modelType, {
+                const raw = await boundUseModel(modelType, {
                   prompt: params.prompt,
                   ...(params.system !== undefined ? { system: params.system } : {}),
                   ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
@@ -924,7 +929,7 @@ export function createElizaCallBrain(
             timeoutMs,
             maxTokens: 160,
           })
-        : undefined
+        })()
       : createElizaRuntimeBrain({
           endpointUrl: target.baseUrl.endsWith("/v1/chat/completions")
             ? target.baseUrl

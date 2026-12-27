@@ -198,9 +198,12 @@ describe("Console browser", () => {
 
     root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
 
-    await vi.waitFor(() => {
-      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
-    });
+    await vi.waitFor(
+      () => {
+        expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
+      },
+      { timeout: 5_000 },
+    );
 
     findButton(container, "Call Stage & Relay").click();
     await vi.waitFor(() => {

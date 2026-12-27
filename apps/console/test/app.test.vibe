@@ -1,6 +1,10 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/core/index.md, "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems"
 import { assert, it } from "@effect/vitest"
 import { CARTESIA_API_KEY_SECRET_ID, DEFAULT_LOCAL_VOICES, Pairing, Policy, Voice, containsSecretText } from "@bluebox/core"
+
+error TestEventError {
+  message: string
+}
 import {
   addAllowlistDestination,
   approveAgentPairing,
@@ -107,7 +111,7 @@ it.effect(
         apiKey: "sk_car_secret_value_123456",
       })
       if (storeSecretEvent === undefined || storeSecretEvent.type !== "storeSecret") {
-        throw new Error("Expected valid storeSecret event")
+        throw new TestEventError({ message: "Expected valid storeSecret event" })
       }
       try policyMachine.send(storeSecretEvent)
       const safeSnap = try readSnapshot()

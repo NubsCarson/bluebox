@@ -1,6 +1,6 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon"
 import { assert, describe, it } from "@effect/vitest"
-import { DEFAULT_LOCAL_VOICES, DEFAULT_VOICE_ID, Voice, base64Decode } from "@bluebox/core"
+import { DEFAULT_LOCAL_VOICES, DEFAULT_VOICE_ID, Voice, base64Decode, safeJsonStringify } from "@bluebox/core"
 import {
   CARTESIA_DEFAULT_VERSION,
   MAX_WS_STT_BUFFER_BYTES,
@@ -488,17 +488,17 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
               lastUpstreamSttContentType = String(req.headers["content-type"] ?? "")
               if (lastUpstreamSttContentType.toLowerCase().includes("multipart/form-data")) {
                 res.writeHead(400, { "Content-Type": "application/json" })
-                res.end(JSON.stringify({ detail: "Invalid multipart data." }))
+                res.end(safeJsonStringify({ detail: "Invalid multipart data." }))
                 return
               }
               res.writeHead(200, { "Content-Type": "application/json" })
-              res.end(JSON.stringify({ text: "proxied multipart ok", engine: "phonon-2", latency_ms: 12, duration: 0.5, language: "en" }))
+              res.end(safeJsonStringify({ text: "proxied multipart ok", engine: "phonon-2", latency_ms: 12, duration: 0.5, language: "en" }))
               return
             }
             if (req.method === "DELETE" && req.url === `/voices/${DEFAULT_VOICE_ID}`) {
               if (!allowRemoteDelete) {
                 res.writeHead(500, { "Content-Type": "application/json" })
-                res.end(JSON.stringify({ detail: "upstream delete failed" }))
+                res.end(safeJsonStringify({ detail: "upstream delete failed" }))
                 return
               }
               res.writeHead(204)

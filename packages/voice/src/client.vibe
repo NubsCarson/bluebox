@@ -473,7 +473,11 @@ effect function runGetVoice(ctx: ClientContext, voiceId: string): VoiceObject!(V
   }
 
   const forCloud = ctx.mode === "cloud"
-  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodeURIComponent(cleanId)}`
+  const encodedId = try Effect.try({
+    try: () => encodeURIComponent(cleanId),
+    catch: (cause) => new VoiceError({ reason: `Invalid voice id ${cleanId}: ${toErrorMessage(cause)}`, statusCode: 400 }),
+  })
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodedId}`
   const response = try tryPromise({
     try: () =>
       httpRequest({
@@ -547,7 +551,11 @@ effect function runDeleteVoice(
   }
 
   const forCloud = ctx.mode === "cloud"
-  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodeURIComponent(cleanId)}`
+  const encodedId = try Effect.try({
+    try: () => encodeURIComponent(cleanId),
+    catch: (cause) => new VoiceError({ reason: `Invalid voice id ${cleanId}: ${toErrorMessage(cause)}`, statusCode: 400 }),
+  })
+  const targetUrl = `${forCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/voices/${encodedId}`
   const response = try tryPromise({
     try: () =>
       httpRequest({
@@ -810,18 +818,27 @@ effect function runSynthesize(
     }
   }
 
-  const buildTtsPayload = (forCloud: boolean) =>
-    JSON.stringify({
-      model_id: forCloud ? resolveCloudModelId(request.modelId) : (request.modelId ?? "paradee-8m"),
-      transcript,
-      voice: { mode: "id", id: voiceId },
-      output_format: { container, encoding, sample_rate: sampleRate },
-      language: request.language,
-      generation_config:
-        request.speed !== undefined || request.volume !== undefined
-          ? { speed: request.speed, volume: request.volume }
-          : undefined,
+  effect function buildTtsPayload(forCloud: boolean): string!VoiceError {
+    return try Effect.try({
+      try: () =>
+        JSON.stringify({
+          model_id: forCloud ? resolveCloudModelId(request.modelId) : (request.modelId ?? "paradee-8m"),
+          transcript,
+          voice: { mode: "id", id: voiceId },
+          output_format: { container, encoding, sample_rate: sampleRate },
+          language: request.language,
+          generation_config:
+            request.speed !== undefined || request.volume !== undefined
+              ? { speed: request.speed, volume: request.volume }
+              : undefined,
+        }),
+      catch: (cause) =>
+        new VoiceError({
+          reason: `Failed to serialize TTS payload: ${toErrorMessage(cause)}`,
+          statusCode: 400,
+        }),
     })
+  }
 
   const requestCloud =
     ctx.mode === "cloud" ||
@@ -831,7 +848,7 @@ effect function runSynthesize(
 
   let usedCloud = requestCloud
   const primaryUrl = `${requestCloud ? ctx.cartesiaBaseUrl : ctx.baseUrl}/tts/bytes`
-  const primaryPayload = buildTtsPayload(requestCloud)
+  const primaryPayload = try buildTtsPayload(requestCloud)
   const response =
     tryPromise({
       try: () =>
@@ -851,6 +868,7 @@ effect function runSynthesize(
     }) catch effect (err) => {
       if (!requestCloud && ctx.cartesiaApiKey !== undefined && ctx.cartesiaApiKey.length > 0) {
         usedCloud = true
+        const cloudPayload = try buildTtsPayload(true)
         return (
           tryPromise({
             try: () =>
@@ -858,7 +876,7 @@ effect function runSynthesize(
                 url: `${ctx.cartesiaBaseUrl}/tts/bytes`,
                 method: "POST",
                 headers: { ...makeAuthHeaders(ctx, true), "Content-Type": "application/json" },
-                body: buildTtsPayload(true),
+                body: cloudPayload,
                 timeoutMs: ctx.timeoutMs,
               }),
             catch: (cloudCause) =>
