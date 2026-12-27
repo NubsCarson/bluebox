@@ -1,5 +1,5 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
-import { Links, type AskView } from "@bluebox/core";
+import { Links, PERMISSION_WORDS, type AskView } from "@bluebox/core";
 import { useState } from "react";
 import { SystemWindow } from "../components/shared.tsx";
 import type { PageProps } from "../pages.ts";
@@ -8,7 +8,7 @@ import { callCloud, type Reply } from "./client.ts";
 import { leaveTo } from "./leave.ts";
 import { Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { useWork } from "./state.ts";
-import { NEVER_THROUGH_A_LINK, PERMISSION_WORDS } from "./words.ts";
+import { NEVER_THROUGH_A_LINK } from "./words.ts";
 
 function whereItGoes(address: string): string {
   if (!URL.canParse(address)) return "an address we cannot read";

@@ -63,7 +63,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    Verify `GET http://127.0.0.1:4290/health` returns HTTP `200`.
 6. **Persist this skill & connect MCP so future chats know Bluebox automatically:**
    - Run `pnpm --silent bluebox setup --install-skill` to copy this `SKILL.md` into the user's detected global agent skill roots (`~/.agents/skills/bluebox`, `~/.claude/skills/bluebox`, `~/.gemini/antigravity/skills/bluebox`, `~/.codex/skills/bluebox`) so any future conversation automatically knows how to speak, listen, or place safe calls with Bluebox without re-explaining.
-   - Register the `stdio` server (Section 1) in your agent runtime using `node packages/cli/src/main.ts mcp --stdio` or `pnpm --silent bluebox mcp --stdio` (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
+   - Register the `stdio` server (Section 1) in your agent runtime with the settings that `bluebox mcp --settings` prints (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
 7. **Open the local Control Panel for the user (`pnpm bluebox console`):**
    `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `pnpm bluebox console` opens the Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
 
@@ -111,24 +111,27 @@ Test configuration silently without opening audio hardware anytime using `--dry-
 
 ### Local Agents (Any MCP Client: Antigravity, Claude Code, Codex, Cursor, OpenClaw, Hermes, Homou CRM, AutoGTM)
 
-Configure Bluebox via `stdio` using `node` directly or `pnpm --silent` (never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC `stdio` clients):
+Print the finished settings with the right paths for this computer, then put them into your MCP client:
+
+```sh
+~/.local/bin/bluebox mcp --settings    # after the one-line install
+pnpm --silent bluebox mcp --settings   # from the source, in its folder
+```
+
+After the one-line install they look like this:
 
 ```json
 {
   "mcpServers": {
     "bluebox": {
-      "command": "node",
-      "args": ["packages/cli/src/main.ts", "mcp", "--stdio", "--data-dir", "~/.bluebox"]
+      "command": "/Users/you/.local/bin/bluebox",
+      "args": ["mcp", "--stdio"]
     }
   }
 }
 ```
 
-Or via silent pnpm from the workspace root:
-
-```sh
-pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
-```
+Use whole paths: an MCP client does not start in the folder of Bluebox and does not know `~`. Never use bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC `stdio` clients.
 
 Inspect the 14-tool catalog without starting the stdio loop:
 
@@ -174,12 +177,12 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 - `call_rehearse` — Practise a call without dialing (`destination`, `objective`, optional `voiceId`, `callerTurns`, `maxTurns`, `callId`, `idempotencyKey`). The language model that runs on this computer answers each line in `callerTurns` and the local voice speaks it, so you hear what a real call would sound like. Without a running model or voice it stops and says which one is missing. Works under `LocalSafe` with no CoreAudio lease.
 - `call_prepare` — Draft an idempotent `CallPrepared` session without dialing (`destination`, `objective`, optional `voiceId`, `mode`, `callId`, `idempotencyKey`).
 - `call_dial` — Start a prepared rehearsal (`callId`). For a real phone line it checks the safety policy and then answers `NOT_AVAILABLE`: only the person's `bluebox call live` command can listen and talk on a real line so far.
-- `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`.
+- `call_status` — Inspect one call (`callId`) or list all calls, transcripts, and `audioLeaseOwner`. Over a hosted link it shows only calls you prepared, without what was said.
 - `call_hangup` — Hang up a running call for real (`callId`, optional `kill`, `reason`). `hangupConfirmed` has no effect. If the answer says `STILL ON THE LINE` or `MAY STILL BE ON THE LINE`, tell the human right away to end the call by hand; they clear it with `bluebox call hangup <id> --confirm`.
 
 ### Live Agent Chat-Relay
 - `call_relay_poll` — Poll the next waiting caller utterance (`callId`, `timeoutMs`).
-- `call_relay_reply` — Speak a secret-scrubbed reply back to the live caller (`callId`, `text`, optional `turnId`, `endCall`). Spoken cap: 400 characters.
+- `call_relay_reply` — Speak a secret-scrubbed reply back to the live caller (`callId`, `text`, optional `turnId`, `endCall`). Spoken cap: 400 characters. With `endCall: true` the call says your text and then hangs up. The answer says `hangsUpAfterSpeaking: true`.
 
 ### Safety Policy & Allowlist
 - `policy_status` — Inspect active posture, `killSwitch`, `requireDisclosure`, `configuredSecretIds` (never raw secrets), and recent dial audit records (`auditLimit`).

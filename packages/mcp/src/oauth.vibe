@@ -5,6 +5,7 @@ import {
   base64UrlEncode,
   isLocalRequest,
   isSameOriginRequest,
+  rightsInWords,
   safeJsonStringify,
   sha256Bytes,
   sha256Hex,
@@ -19,6 +20,7 @@ import {
   type HttpResponseSpec,
 } from "./web.ts"
 import type { McpCallContext } from "./backend.vibe"
+import { permissionsIn } from "./permissions.vibe"
 import type { RawHttpRequest } from "./platform.ts"
 
 export type OAuthRequest = Pick<RawHttpRequest, "method" | "pathname" | "searchParams" | "headers" | "rawBody">
@@ -163,6 +165,15 @@ function readStored(raw: string | undefined): Omit<OAuthStoreState, "persist"> {
     authCodes: readEntries<AuthCode>(stored.authCodes, "codeHash"),
     tokens: readEntries<HashedTokenRecord>(stored.tokens, "tokenHash"),
   }
+}
+
+// spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+export function rightsAskedFor(stored: string | undefined, sessionId: string): readonly string[] | undefined {
+  if (!sessionId.startsWith("oauth-")) {
+    return rightsInWords(permissionsIn(DEFAULT_OAUTH_SCOPES))
+  }
+  const question = Array.from(readStored(stored).consents.values()).find((consent) => consent.sessionId === sessionId)
+  return question === undefined ? undefined : rightsInWords(permissionsIn(question.scope.split(" ")))
 }
 
 export service OAuthServerStore {
@@ -810,6 +821,7 @@ effect function handleOAuthAuthorizeGet(store: OAuthStoreState, site: OAuthSite,
     codeChallengeMethod: "S256",
     expiresAt,
   })
+  Effect.try(() => store.persist()) catch () => undefined
   if (site.approvalPage !== undefined) {
     return redirectWithParams(site.approvalPage(csrfToken), {})
   }

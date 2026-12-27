@@ -81,6 +81,7 @@ export function PairingPanel({
                   snapshot.pairing.clock + 10,
                 );
                 const canRevoke = Pairing.canRevokePairing(snapshot.pairing, session.sessionId);
+                const rights = snapshot.metadata.pairingRights[session.sessionId] ?? [];
 
                 return (
                   <li
@@ -95,6 +96,9 @@ export function PairingPanel({
                       <span className="font-mono text-xs text-muted-foreground">
                         {pairingStatusLabel(session.status)} · expires T+{session.expiresAt}
                       </span>
+                      {rights.length > 0 ? (
+                        <span className="text-xs text-foreground">If you approve, it may: {rights.join("; ").toLowerCase()}.</span>
+                      ) : null}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -63,7 +63,7 @@ export interface McpCallContext {
   readonly actorId: string
   readonly tokenId?: string
   readonly scopes?: readonly string[]
-  readonly overLink?: boolean
+  readonly linkAgent?: string
 }
 
 export interface CallTranscriptTurn {
@@ -75,6 +75,7 @@ export interface CallTranscriptTurn {
 export interface CallMetaRecord {
   readonly callId: string
   readonly objective: string
+  readonly preparedBy?: string
   readonly systemPrompt?: string
   readonly turns: readonly CallTranscriptTurn[]
   readonly createdAt: string
@@ -83,6 +84,7 @@ export interface CallMetaRecord {
 
 export interface CallSummaryRecord {
   readonly objective: string
+  readonly preparedBy?: string
   readonly transcriptCount: number
 }
 
@@ -172,7 +174,7 @@ export service BlueboxMcpBackend {
     readonly turnId?: string
     readonly text: string
     readonly endCall: boolean
-  }): { readonly delivered: boolean; readonly turnId?: string }!McpToolError
+  }): { readonly delivered: boolean; readonly spokenByCall: boolean; readonly turnId?: string }!McpToolError
   searchContacts(input: {
     readonly query: string
     readonly limit: number
@@ -233,6 +235,17 @@ export effect function ensureDefaultVoicesRegistered() {
   return state
 }
 
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent / An agent on a link sees only the calls it prepared, and never what was said in them"
+function mayShowCall(ctx: McpCallContext, call: { readonly preparedBy?: string } | undefined): boolean {
+  return ctx.linkAgent === undefined || Links.callShows(call?.preparedBy ?? "", ctx.linkAgent)
+}
+
+effect function shownCall(ctx: McpCallContext, call: Call.CallSession) {
+  return mayShowCall(ctx, try (try BlueboxMcpBackend).getCallMetadata(call.callId))
+    ? call
+    : { callId: call.callId, status: call.status }
+}
+
 effect function syncDaemonReadyStatus() {
   const voice = try Voice.Machine
   const backend = try BlueboxMcpBackend
@@ -252,7 +265,7 @@ effect function handleVoiceList(ctx: McpCallContext, input: Record<string, unkno
   const languageFilter = typeof input.language === "string" ? input.language.toLowerCase() : undefined
   const voices = state.voices.filter((v) => {
     if (!includeInactive && !v.active) return false
-    if (ctx.overLink === true && !Links.voicePasses("VoiceRead", v.access === "VoicePrivate")) return false
+    if (ctx.linkAgent !== undefined && !Links.voicePasses("VoiceRead", v.access === "VoicePrivate")) return false
     if (languageFilter && !v.language.toLowerCase().startsWith(languageFilter)) return false
     return true
   })
@@ -441,6 +454,9 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
   const current = try callMachine.get()
   const existing = current.calls.find((c) => c.idempotencyKey === idempotencyKey || c.callId === callId)
   if (existing) {
+    if (!mayShowCall(ctx, try backend.getCallMetadata(existing.callId))) {
+      throw new McpToolError({ code: "STATE_REJECTED", message: "This callId or idempotencyKey is taken. Choose another one." })
+    }
     const policyState = try policyMachine.get()
     return {
       deduplicated: true,
@@ -468,6 +484,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
   try backend.saveCallMetadata({
     callId,
     objective,
+    preparedBy: ctx.linkAgent,
     turns: [],
     createdAt: now,
     updatedAt: now,
@@ -482,6 +499,9 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
     requiresHumanApproval: mode !== "Rehearsal",
   }
 }
+
+const REHEARSAL_STOPPED_OVER_LINK =
+  "The practice call stopped, because the voice or the language model on that computer did not answer. Its owner can run bluebox doctor there to see why."
 
 effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireScope(ctx, "call:rehearse")
@@ -547,7 +567,7 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
     maxTurns,
   }) catch effect (err) => {
     callMachine.send({ type: "failCall", callId, hangupConfirmed: false }) catch () => current
-    throw err
+    throw ctx.linkAgent === undefined ? err : new McpToolError({ code: err.code, message: REHEARSAL_STOPPED_OVER_LINK })
   }
 
   for (const turn of rehearsal.turns) {
@@ -560,6 +580,7 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
   try backend.saveCallMetadata({
     callId,
     objective,
+    preparedBy: ctx.linkAgent,
     turns: rehearsal.turns,
     createdAt: now,
     updatedAt: now,
@@ -678,14 +699,14 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
   const callId = typeof input.callId === "string" ? input.callId : undefined
   if (callId) {
     const found = Call.findCall(callState.calls, callId)
-    if (found.callId === "") {
+    const meta = try backend.getCallMetadata(callId)
+    if (found.callId === "" || !mayShowCall(ctx, meta)) {
       throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
     }
-    const meta = try backend.getCallMetadata(callId)
     return {
       call: found,
       objective: meta?.objective ?? "",
-      turns: meta?.turns ?? [],
+      ...(ctx.linkAgent === undefined ? { turns: meta?.turns ?? [] } : {}),
       audioLeaseOwner: callState.audioLeaseOwner,
       policyPosture: policyState.posture,
       killSwitch: policyState.killSwitch,
@@ -697,7 +718,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
       audioLeaseOwner: callState.audioLeaseOwner,
       policyPosture: policyState.posture,
       killSwitch: policyState.killSwitch,
-      calls: callState.calls.map((c) => ({
+      calls: callState.calls.filter((c) => mayShowCall(ctx, summaries[c.callId])).map((c) => ({
         ...c,
         objective: summaries[c.callId]?.objective ?? "",
         transcriptCount: summaries[c.callId]?.transcriptCount ?? c.turnCount,
@@ -709,7 +730,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
     audioLeaseOwner: callState.audioLeaseOwner,
     policyPosture: policyState.posture,
     killSwitch: policyState.killSwitch,
-    calls: callState.calls.map((c) => ({
+    calls: callState.calls.filter((c) => mayShowCall(ctx, allMeta[c.callId])).map((c) => ({
       ...c,
       objective: allMeta[c.callId]?.objective ?? "",
       transcriptCount: allMeta[c.callId]?.turns.length ?? 0,
@@ -737,7 +758,7 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
     throw new McpToolError({ code: "NOT_FOUND", message: `Unknown callId "${callId}"` })
   }
   if (Call.isTerminalCall(found.status)) {
-    return { call: found, alreadyTerminal: true }
+    return { call: try shownCall(ctx, found), alreadyTerminal: true }
   }
   const transportRes = try backend.hangupCallTransport({
     callId,
@@ -767,7 +788,7 @@ effect function handleCallHangup(ctx: McpCallContext, input: Record<string, unkn
     updatedAt: endedNow,
   })
   return {
-    call: Call.findCall(next.calls, callId),
+    call: try shownCall(ctx, Call.findCall(next.calls, callId)),
     audioLeaseOwner: next.audioLeaseOwner,
     alreadyTerminal: false,
   }
@@ -811,6 +832,16 @@ effect function handleCallRelayReply(ctx: McpCallContext, input: Record<string, 
     text: spokenText,
     endCall,
   })
+  if (delivered.spokenByCall) {
+    return {
+      delivered: true,
+      ...(delivered.turnId ? { turnId: delivered.turnId } : {}),
+      spokenText,
+      endCall,
+      callEnded: false,
+      ...(endCall ? { hangsUpAfterSpeaking: true } : {}),
+    }
+  }
   let callState = try callMachine.get()
   let latestMeta = try backend.getCallMetadata(callId)
   if (delivered.delivered && Call.canAppendTurn(callState, callId, "TurnAgent")) {
@@ -952,7 +983,7 @@ export effect function executeMcpTool(
     })
   }
   const input = (rawArgs ?? {}) as Record<string, unknown>
-  if (ctx.overLink === true && typeof input.voiceId === "string") {
+  if (ctx.linkAgent !== undefined && typeof input.voiceId === "string") {
     try requireSharedVoice(toolName, input.voiceId)
   }
   return match (toolName as McpToolName) {

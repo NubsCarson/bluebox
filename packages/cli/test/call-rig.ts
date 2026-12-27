@@ -23,6 +23,7 @@ import { createCliTransports } from "../src/context.ts";
 import {
   buildSdpOffer,
   commands,
+  type connectToRelay,
   createCliVoiceClient,
   createLiveConsoleApiHandler,
   dialSipCall,
@@ -248,12 +249,12 @@ export function listeningLine(dataDir: string) {
   };
 }
 
-export async function mcpFor(store: BlueboxStoreHandle, ask: PersonPrompt) {
+export async function mcpFor(store: BlueboxStoreHandle, ask: PersonPrompt, relayHub?: ReturnType<typeof connectToRelay>) {
   const voiceClient = createCliVoiceClient({ dataDir: store.dataDir, testMode: true });
   const layer = makeBlueboxRuntimeMcpLayer({
     store,
     voiceClient,
-    relayHub: await Effect.runPromise(createChatRelayHub()),
+    relayHub: relayHub ?? (await Effect.runPromise(createChatRelayHub())),
     approvals: createTestApprovalDesk(ask, store),
     transports: listeningLine(store.dataDir),
   });
@@ -280,6 +281,11 @@ export function editStoredCall(
   if (text !== undefined) db.prepare("UPDATE calls SET objective = ? WHERE call_id = ?").run(text, callId);
   db.close();
 }
+
+export const spokenOn = (mac: FakeMac): readonly string[] => {
+  const file = path.join(mac.dir, "said");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { readonly text: string }).text) : [];
+};
 
 type MacSetting = "gone" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says";
 
@@ -325,9 +331,14 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
       ]);
       script(path.join(fakePath, "python"), [
         "trap '' TERM",
+        "exec 3<&0",
+        `( while read -r line; do case "$line" in *'"speak"'*) echo "$line" >> "$D/said"; /bin/sleep 0.3; echo '{"type":"spoke","text":""}';; esac; done ) <&3 &`,
         `echo '{"type":"ready"}'`,
-        `if [ -e "$D/caller-says" ]; then /bin/sleep 0.5; echo "{\\"type\\":\\"heard\\",\\"audioMs\\":900,\\"text\\":\\"$(/bin/cat "$D/caller-says")\\"}"; fi`,
-        'while [ -d "$D" ]; do log speaking; /bin/sleep 0.05; done',
+        "/bin/sleep 0.5",
+        'while [ -d "$D" ]; do',
+        `  if [ -e "$D/caller-says" ]; then echo "{\\"type\\":\\"heard\\",\\"audioMs\\":900,\\"text\\":\\"$(/bin/cat "$D/caller-says")\\"}"; /bin/rm "$D/caller-says"; fi`,
+        "  log speaking; /bin/sleep 0.05",
+        "done",
       ]);
       script(path.join(dir, "bin", "bluebox-audio-route"), [
         `OUT=Speakers; if /usr/bin/grep -qxF Speakers "$D/gone" 2> /dev/null; then OUT="Desk Speakers"; fi`,

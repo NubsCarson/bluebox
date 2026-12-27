@@ -53,6 +53,7 @@ export interface ConsoleSnapshot {
     readonly transcripts: Readonly<Record<string, readonly ConsoleTranscriptTurn[]>>
     readonly awaitingReplyCallIds: readonly string[]
     readonly preparedCalls: Readonly<Record<string, PreparedCall>>
+    readonly pairingRights: Readonly<Record<string, readonly string[]>>
     readonly auditEvents: readonly ConsoleAuditEvent[]
     readonly integrations: {
       readonly elizaPlugin: "available"

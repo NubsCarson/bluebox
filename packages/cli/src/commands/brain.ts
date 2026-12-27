@@ -49,10 +49,17 @@ export function validateBrainUrl(
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, message: `Invalid brain URL "${raw}".` };
+    return { ok: false, message: "Invalid brain URL. Write it like http://127.0.0.1:11434/v1" };
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, message: `Brain URL must use http:// or https:// (got "${parsed.protocol}").` };
+    return { ok: false, message: "Brain URL must use http:// or https://." };
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") {
+    return {
+      ok: false,
+      message:
+        'This address has a user name, a password or something after "?" or "#" in it. Take that out. The key of a language model goes into BLUEBOX_LLM_API_KEY.',
+    };
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
@@ -140,9 +147,11 @@ export async function discoverLiveBrain(
     };
   }
 
-  const rawElizaBase = (process.env.ELIZA_API_URL ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
-  const elizaCheck = validateBrainUrl(rawElizaBase);
-  const elizaBase = elizaCheck.ok ? elizaCheck.url : "";
+  const elizaCheck = validateBrainUrl(process.env.ELIZA_API_URL?.trim() || "http://127.0.0.1:3000");
+  if (!elizaCheck.ok) {
+    throw new Error(`ELIZA_API_URL: ${elizaCheck.message}`);
+  }
+  const elizaBase = elizaCheck.url;
 
   const localCandidates: readonly {
     readonly kind: "mlx-lm" | "ollama" | "lm-studio";
@@ -157,12 +166,12 @@ export async function discoverLiveBrain(
   ];
 
   const [elizaProbe, ...candidatePayloads] = await Promise.all([
-    elizaBase !== "" ? probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, "eliza") : Promise.resolve(undefined),
+    probeJsonEndpoint(`${elizaBase}/api/agents`, timeoutMs, "eliza"),
     ...localCandidates.map((candidate) => probeJsonEndpoint(`${candidate.baseUrl}/models`, timeoutMs, candidate.kind)),
   ]);
 
-  probes.push({ kind: "eliza", label: "ElizaOS v4", url: rawElizaBase, reachable: elizaProbe !== undefined });
-  if (elizaProbe !== undefined && elizaBase !== "") {
+  probes.push({ kind: "eliza", label: "ElizaOS v4", url: elizaBase, reachable: elizaProbe !== undefined });
+  if (elizaProbe !== undefined) {
     return {
       selected: {
         kind: "eliza",
@@ -283,7 +292,7 @@ function formatReplyOutput(
 }
 
 export async function createLiveCallBrain(options: DiscoverBrainOptions = {}): Promise<CallBrain> {
-  const [{ toErrorMessage }, { CallBrainError, NO_BRAIN_MESSAGE }, { Effect }] = await Promise.all([
+  const [{ scrubSecrets, toErrorMessage }, { CallBrainError, NO_BRAIN_MESSAGE }, { Effect }] = await Promise.all([
     import("@bluebox/core"),
     import("@bluebox/phone"),
     import("effect"),
@@ -310,7 +319,7 @@ export async function createLiveCallBrain(options: DiscoverBrainOptions = {}): P
           if (spoken === "") throw new Error(`${selected.label} gave an empty answer.`);
           return spoken;
         },
-        catch: (cause) => new CallBrainError({ adapter: "live", detail: toErrorMessage(cause) }),
+        catch: (cause) => new CallBrainError({ adapter: "live", detail: scrubSecrets(toErrorMessage(cause)).text }),
       }),
   };
 }

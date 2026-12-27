@@ -1,8 +1,7 @@
 import { Alert, cn, focusRing } from "@repo/ui";
-import type { ConsoleSnapshot, OwnLinkView } from "@bluebox/core";
+import { PERMISSION_WORDS, type ConsoleSnapshot, type OwnLinkView } from "@bluebox/core";
 import { lazy, Suspense, useState } from "react";
 import { AskTwice } from "./cloud/parts.tsx";
-import { PERMISSION_WORDS } from "./cloud/words.ts";
 import { CONSOLE_LINE, START_LINE } from "./commands.ts";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";

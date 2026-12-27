@@ -66,6 +66,7 @@ export type ChatRelayCallerResult =
       readonly turnId: string
       readonly callId: string
       readonly reply: string
+      readonly endCall: boolean
     }
   | {
       readonly status: "interrupted"
@@ -83,6 +84,7 @@ export interface ChatRelayReplyAck {
   readonly turnId: string
   readonly callId: string
   readonly reply: string
+  readonly spokenByCall: boolean
 }
 
 export interface RelayHttpRequest {
@@ -105,16 +107,18 @@ export interface ChatRelayHubOptions {
   readonly defaultTimeoutMs?: number
 }
 
+interface QueuedTurn {
+  readonly callId: string
+  readonly heard: string
+  readonly objective?: string
+  readonly history?: readonly CallBrainHistoryEntry[]
+  readonly maxChars?: number
+}
+
 export interface ChatRelayHub {
   readonly callerKey: string
   readonly chatKey: string
-  enqueuePendingTurn(input: {
-    readonly callId: string
-    readonly heard: string
-    readonly objective?: string
-    readonly history?: readonly CallBrainHistoryEntry[]
-    readonly maxChars?: number
-  }): ChatRelayPendingTurn!ChatRelayError
+  enqueuePendingTurn(input: QueuedTurn): ChatRelayPendingTurn!ChatRelayError
   submitCallerTurn(input: {
     readonly callId: string
     readonly heard: string
@@ -133,6 +137,7 @@ export interface ChatRelayHub {
     readonly turnId?: string
     readonly callId?: string
     readonly reply: string
+    readonly endCall?: boolean
   }): ChatRelayReplyAck!ChatRelayError
   cancelCallTurns(callId: string): number!!
   handleHttpRequest(req: RelayHttpRequest): RelayHttpResponse!!
@@ -297,6 +302,7 @@ function jsonResponse(status: number, body: unknown): RelayHttpResponse {
 interface PendingTurnSlot {
   readonly turn: ChatRelayPendingTurn
   readonly deferred: Deferred.Deferred<ChatRelayCallerResult>
+  readonly spokenByCall: boolean
 }
 
 interface WaiterSlot {
@@ -381,7 +387,7 @@ effect function dispatchRelayHttp(
     const reply = typeof payload["reply"] === "string" ? payload["reply"] : ""
     return (
       effect {
-        const ack = try submitAgentReply({ turnId, callId, reply })
+        const ack = try submitAgentReply({ turnId, callId, reply, endCall: payload["endCall"] === true })
         return jsonResponse(200, ack)
       } catch (err) =>
         jsonResponse(err.code === "not_found" ? 404 : 400, { error: err.code, detail: err.detail })
@@ -407,13 +413,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     readonly waiters: readonly WaiterSlot[]
   }>({ pending: [], waiters: [] })
 
-  effect function enqueueTurnSlot(input: {
-    readonly callId: string
-    readonly heard: string
-    readonly objective?: string
-    readonly history?: readonly CallBrainHistoryEntry[]
-    readonly maxChars?: number
-  }): PendingTurnSlot!ChatRelayError {
+  effect function enqueueTurnSlot(input: QueuedTurn, spokenByCall: boolean): PendingTurnSlot!ChatRelayError {
     const callId = input.callId.trim()
     const heard = input.heard.trim()
     if (callId === "" || heard === "") {
@@ -433,7 +433,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
       createdAt: try Clock.currentTimeMillis,
     }
     const deferred = try Deferred.make<ChatRelayCallerResult>()
-    const slot: PendingTurnSlot = { turn, deferred }
+    const slot: PendingTurnSlot = { turn, deferred, spokenByCall }
     const transition = try Ref.modify(stateRef, (state) => {
       const interrupted: PendingTurnSlot[] = []
       const remainingPending: PendingTurnSlot[] = []
@@ -473,14 +473,8 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     return slot
   }
 
-  effect function enqueuePendingTurn(input: {
-    readonly callId: string
-    readonly heard: string
-    readonly objective?: string
-    readonly history?: readonly CallBrainHistoryEntry[]
-    readonly maxChars?: number
-  }): ChatRelayPendingTurn!ChatRelayError {
-    const slot = try enqueueTurnSlot(input)
+  effect function enqueuePendingTurn(input: QueuedTurn): ChatRelayPendingTurn!ChatRelayError {
+    const slot = try enqueueTurnSlot(input, false)
     return slot.turn
   }
 
@@ -492,7 +486,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     readonly maxChars?: number
     readonly timeoutMs?: number
   }): ChatRelayCallerResult!ChatRelayError {
-    const slot = try enqueueTurnSlot(input)
+    const slot = try enqueueTurnSlot(input, true)
     const { turn, deferred } = slot
     const waitMs = clampRelayTimeoutMs(input.timeoutMs, defaultTimeoutMs)
     const outcome = try ensuring(
@@ -569,6 +563,7 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
     readonly turnId?: string
     readonly callId?: string
     readonly reply: string
+    readonly endCall?: boolean
   }): ChatRelayReplyAck!ChatRelayError {
     const rawReply = input.reply.trim()
     if (rawReply === "") {
@@ -602,12 +597,14 @@ export effect function createChatRelayHub(options?: ChatRelayHubOptions): ChatRe
       turnId: matched.turn.turnId,
       callId: matched.turn.callId,
       reply: spoken,
+      endCall: input.endCall === true,
     })
     return {
       ok: true,
       turnId: matched.turn.turnId,
       callId: matched.turn.callId,
       reply: spoken,
+      spokenByCall: matched.spokenByCall,
     }
   }
 

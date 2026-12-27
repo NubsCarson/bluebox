@@ -43,7 +43,7 @@ export interface PhoneLine {
   readonly isOpen: () => boolean;
   readonly sendAudio: (ulaw: Uint8Array) => Promise<void> | void;
   readonly giveUp: (trouble: string) => void;
-  readonly onGoodbye?: () => void;
+  readonly onGoodbye: () => void;
   readonly onOpen?: () => Promise<void>;
   readonly onTurn?: (speaker: "TurnAgent" | "TurnCaller", text: string) => void;
   readonly onTrouble: (trouble: string) => void;
@@ -155,14 +155,14 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     const { callId, objective } = call;
     brain ??= (await discoverLiveBrain(line.brain)).selected;
     const agentReply = await askConnectedAgent({ relayHub: line.relayHub, brain, callId, heard, objective });
-    if (agentReply !== undefined) return { spoken: agentReply, endCall: false };
+    if (agentReply !== undefined) return agentReply;
     remember("user", heard);
     const { requireDisclosure } = await Effect.runPromise(store.policyMachine.get());
     const systemPrompt = [
       `You are an AI voice assistant on a live phone call. Objective: ${objective}`,
       requireDisclosure ? `The call already opened with: "${AI_DISCLOSURE_LINE}" Do not say it again.` : "",
       "Respond naturally in 1-2 short sentences (under 180 characters), zero markdown.",
-      line.onGoodbye ? "Append [END_CALL] when saying goodbye." : "",
+      "Append [END_CALL] when saying goodbye.",
     ]
       .filter(Boolean)
       .join(" ");
@@ -187,7 +187,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     const { spoken, endCall } = await askBrain(heard);
     if (!spoken || !line.isOpen()) return;
     await say(spoken);
-    if (endCall) line.onGoodbye?.();
+    if (endCall) line.onGoodbye();
   };
 
   const turns = createTurnQueue(takeTurn, async (error, inARow) => {

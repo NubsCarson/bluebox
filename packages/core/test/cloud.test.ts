@@ -38,9 +38,10 @@ describe("What the Mac program, the website and the hosted service agree on", ()
   });
 
   test("reads link messages strictly and never offers to dial, copy a voice or read contacts", () => {
-    const ask = { type: "ask", id: "1", agent: "agt_1", permissions: ["VoiceSpeak"], body: "{}" };
+    const ask = { type: "ask", id: "1", agent: { id: "agt_1", name: "Robot" }, permissions: ["VoiceSpeak"], body: "{}" };
     expect(parseLinkMessage(JSON.stringify({ ...ask, extra: true }))).toEqual(ask);
     expect(parseLinkMessage(JSON.stringify({ ...ask, permissions: ["Everything"] }))).toBeUndefined();
+    expect(parseLinkMessage(JSON.stringify({ ...ask, agent: "Robot" }))).toBeUndefined();
     expect(parseLinkMessage(JSON.stringify({ type: "answer", id: "1", status: "200", body: "" }))).toBeUndefined();
     expect(parseLinkMessage("not json")).toBeUndefined();
     expect(isPermission("toString")).toBe(false);

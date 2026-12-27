@@ -166,4 +166,7 @@ if ! command -v fluidaudiocli >/dev/null 2>&1 && [[ ! -x "$BIN_DIR/fluidaudiocli
   printf '          Bluebox listens with Phonon-2 on Apple Silicon and with Faster-Whisper elsewhere.\n'
 fi
 
-printf '[bluebox] Setup complete. Start Bluebox with its voice worker:\n  pnpm bluebox serve --spawn-voice\n'
+printf '[bluebox] The voices are set up.\n'
+if [[ -z "${BLUEBOX_COMMAND:-}" ]]; then
+  printf 'Start Bluebox with its voice worker:\n  pnpm bluebox serve --spawn-voice\n'
+fi

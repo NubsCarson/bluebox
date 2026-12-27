@@ -428,7 +428,7 @@ describe("A link to a Bluebox at home", () => {
       (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "Robot" }, { id: project })).body.key;
     const key = await keyIn(linked.project);
     expect((await send(linked.address, key)).status).toBe(200);
-    expect(computer.asks[0]).toMatchObject({ agent: "Robot" });
+    expect(computer.asks[0]).toMatchObject({ agent: { name: "Robot" } });
     const [agent] = (await viewLink(linked))?.agents ?? [];
     expect(agent?.name).toBe("Robot");
 

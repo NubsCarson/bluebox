@@ -54,7 +54,7 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
 
 function MoneyWindow({ view }: { readonly view: DeskView }) {
   const facts: readonly (readonly [string, string])[] = [
-    ["Used today by everybody", `${dollars(view.dayTotal)} of ${dollars(view.dayLimit)}`],
+    ["Used today by everybody, with failed jobs", `${dollars(view.dayTotal)} of ${dollars(view.dayLimit)}`],
     ["Accounts", String(view.accounts)],
     ["Paid in", dollars(view.paidIn)],
     ["Taken back out", dollars(view.takenOut)],

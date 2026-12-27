@@ -75,7 +75,7 @@ export effect function connectInMemoryMcpClient(
 
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
 export effect function answerLinkedAgent(
-  agent: string,
+  agent: { readonly id: string; readonly name: string },
   permissions: readonly Links.Permission[],
   raw: string,
 ): { readonly status: 200 | 202 | 400; readonly body: string }!unknown!BlueboxMcpCoreServices {
@@ -84,7 +84,7 @@ export effect function answerLinkedAgent(
     return { status: 400, body: "" }
   }
   const tools = MCP_SDK_TOOLS.filter((tool) => permissions.some((allowed) => allowed === permissionOfTool(tool.name)))
-  const ctx = { actorId: agent, scopes: scopesOf(permissions), overLink: true }
+  const ctx = { actorId: agent.name, scopes: scopesOf(permissions), linkAgent: agent.id }
   const server = try buildScopedSdkServer(ctx, tools)
   const answer = try tryPromise(() => answerOnce(server, message))
   return answer === undefined ? { status: 202, body: "" } : { status: 200, body: try Effect.try(() => JSON.stringify(answer)) }

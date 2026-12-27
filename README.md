@@ -50,7 +50,7 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
 
 ## Run It Yourself
 
-Free and complete. No account, and it does not call us. Pick one way.
+Free and complete. No account, and it does not call us. Pick one way. **Real calls need a Mac.** On Linux and in the container you get voices and practice calls.
 
 ### One line, on a Mac or Linux
 
@@ -69,7 +69,7 @@ cd bluebox
 docker compose up -d
 ```
 
-The port is open to your own computer only ([`compose.yaml`](compose.yaml)). Leave the `127.0.0.1` in front of it. `docker compose exec bluebox bluebox console` prints the link to the Control Panel. The container cannot make calls through your iPhone, use the voices that need an Apple chip, copy a voice, use your microphone or loudspeaker, or look up Mac contacts.
+The port is open to your own computer only ([`compose.yaml`](compose.yaml)). Leave the `127.0.0.1` in front of it. `docker compose exec bluebox bluebox console` prints the link to the Control Panel. The container cannot make real calls, use the voices that need an Apple chip, copy a voice, use your microphone or loudspeaker, or look up Mac contacts.
 
 ### From the source
 
@@ -285,11 +285,11 @@ For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
 Bluebox enforces a strict, formally verified boundary between what an AI agent or connected CRM can request and what only the human operator can authorize locally:
 
 - **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is blocked by a proved rule (`call_rehearse` and local speech still work, because they dial nobody).
-- **A person says yes to every real call:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`) and draft calls (`call_prepare`), but only `bluebox call live` places a real call. The Control Panel (`pnpm bluebox console`, answered only on this computer and only with its key) shows the task and the whole command for a prepared call: `pnpm bluebox call live --id <call>` takes the number, task, voice and kind from it. In every posture it opens the Mac's own Touch ID or password window with the number and the agent's whole task (up to 300 characters; a longer task is refused), and with any language model, voice server, voice or phone company address picked for that call. The yes counts once, for that number and that task, for 30 seconds, and Bluebox dials only what the window showed. Pressing stop cancels every question asked before it. A new allowlist number and turning the stop switch off need the same yes. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work.
+- **A person says yes to every real call:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`) and draft calls (`call_prepare`), but only `bluebox call live` places a real call. The Control Panel (`pnpm bluebox console`, answered only on this computer and only with its key) shows the task and the whole command for a prepared call: `pnpm bluebox call live --id <call>` takes the number, task, voice and kind from it. In every posture it opens the Mac's own Touch ID or password window with the number and the agent's whole task (up to 300 characters; a longer task is refused), and with any language model, voice server, voice, phone company, phone account or caller number picked for that call. The yes counts once, for that number and that task, for 30 seconds, and Bluebox dials only what the window showed. Pressing stop cancels every question asked before it. A new allowlist number and turning the stop switch off need the same yes. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work.
 - **What this cannot do:** It keeps an agent from approving itself through Bluebox's commands, MCP tools and Control Panel. It is not a wall against other programs on your computer. Any program that runs as you, for example a script written by an agent with a terminal, can get around the question: it can change Bluebox's code or files, load parts of it and answer in your place, or use your phone app directly. Give a terminal only to agents you trust with your phone.
 - **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio and Telnyx streams, and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
 - **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls are not recorded. The proved rules already say that a recording would need a request and a given consent.
-- **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
+- **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name and everything it may do. The Control Panel shows the same list. An agent from outside can never delete a voice; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
 ---
 
@@ -301,7 +301,7 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 | --- | --- | --- |
 | **Unified Daemon** | `http://127.0.0.1:4290` (`bluebox serve --spawn-voice`) | Health (`/health`), Cartesia/OpenAI voice API (`/tts/bytes`, `/stt/transcribe`, `/v1/audio/*`, WS `/tts/websocket`, `/stt/websocket`), Live Console API (`/api/console/{snapshot,action,setup,setup/open}`), Chat-Relay (`/api/relay/{caller,next,reply}`), Telephony Media Streams (`/api/telephony/{twiml,texml,stream}`), OAuth 2.1 PKCE HTTP MCP (`/mcp`), and `/SKILL.md`. |
 | **Warm Voice Worker** | `http://127.0.0.1:4291` (loopback-only, supervised by `:4290`) | Dedicated Python FastAPI worker keeping `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, and `Parakeet-v3` warm in memory. External clients should talk to `:4290` rather than `:4291` directly. |
-| **Local `stdio` MCP** | `node packages/cli/src/main.ts mcp --stdio --data-dir ~/.bluebox` | 14 Ajv-validated tools (`additionalProperties: false`) for local MCP runtimes (or `pnpm --silent bluebox mcp --stdio`). |
+| **Local `stdio` MCP** | `bluebox mcp --settings` prints the settings to paste | 14 Ajv-validated tools (`additionalProperties: false`) for local MCP runtimes. |
 
 ### Homou CRM Integration
 - Point Homou's local Bluebox calling provider at `BLUEBOX_BASE_URL=http://127.0.0.1:4290` (verified via `GET /health`).
@@ -351,28 +351,34 @@ bluebox contacts search <query> [--limit <n>] [--json]
 bluebox allowlist <list|add|remove> [<number>] [--json]
 bluebox policy <status|posture|kill|resume> [<posture>] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]
-bluebox mcp [--stdio|--describe] [--data-dir ~/.bluebox] [--json]
+bluebox mcp [--stdio|--describe|--settings] [--data-dir ~/.bluebox] [--json]
 bluebox connect <code|status|off> [--allow calls,relay,safety] [--json]
 bluebox billing plans [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
 ```
 
-**Local `stdio` MCP Client Config** (works in any MCP client — use `node` directly or `pnpm --silent`; never bare `pnpm bluebox mcp --stdio`, which prints pnpm's 2-line script banner to `stdout` and breaks strict JSON-RPC clients):
+**MCP settings for any agent on this computer:** this prints them with the right paths, ready to paste. It works after each way of installing.
+
+```sh
+~/.local/bin/bluebox mcp --settings                  # after the one-line install
+pnpm --silent bluebox mcp --settings                 # from the source
+docker compose exec bluebox bluebox mcp --settings   # in the container
+```
+
+After the one-line install they look like this:
 
 ```json
 {
   "mcpServers": {
     "bluebox": {
-      "command": "node",
-      "args": ["packages/cli/src/main.ts", "mcp", "--stdio", "--data-dir", "~/.bluebox"]
+      "command": "/Users/you/.local/bin/bluebox",
+      "args": ["mcp", "--stdio"]
     }
   }
 }
 ```
 
-```sh
-pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
-```
+Write whole paths. An agent does not start in the folder of Bluebox and does not know `~`. Never use bare `pnpm bluebox mcp --stdio`: pnpm prints two lines of its own first, and strict clients stop there.
 
 **14 Strictly Validated MCP Tools (`additionalProperties: false`):**
 `voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `allowlist_list` · `contacts_search`

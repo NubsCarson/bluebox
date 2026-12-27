@@ -7,18 +7,6 @@ const CHOICES: Readonly<Record<string, Links.Permission>> = {
   relay: "CallRelay",
   safety: "PolicyRead",
 };
-const WORDS: Readonly<Record<Links.Permission, string>> = {
-  VoiceRead: "list voices",
-  VoiceSpeak: "speak",
-  VoiceTranscribe: "transcribe",
-  CallRehearse: "practice calls",
-  CallPrepare: "prepare calls and see their state",
-  CallRelay: "talk in a live call and end it",
-  PolicyRead: "read your safety settings",
-  CallDial: "place a real call",
-  VoiceClone: "copy a voice",
-  ContactsRead: "read your contacts",
-};
 
 function readChoices(raw: string | undefined): readonly Links.Permission[] | undefined {
   const names = (raw ?? "").split(",").map((name) => name.trim().toLowerCase()).filter((name) => name !== "" && name !== "none");
@@ -36,13 +24,13 @@ export const connectCommand = defineCommand({
   flags: {
     allow: {
       kind: "string",
-      description: "Also allow: calls (prepare a call), relay (talk in a live call), safety (read safety settings), or none",
+      description: "Also allow: calls (prepare a call), relay (hear, answer and end a live call), safety (read safety settings and their numbers), or none",
     },
     cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at blueboxphone.com" },
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags, positionals }, ctx) => {
-    const [{ CLOUD_ADDRESS, Links }, { askCloud: ask, describeSwitchOff, isSafeCloudAddress, readLink, saveLink, switchOffLink }, { resolveDataDir }] =
+    const [{ CLOUD_ADDRESS, Links, PERMISSION_WORDS }, { askCloud: ask, describeSwitchOff, isSafeCloudAddress, readLink, saveLink, switchOffLink }, { resolveDataDir }] =
       await Promise.all([import("@bluebox/core"), import("../link-client.ts"), import("../context.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const [what] = positionals;
@@ -55,8 +43,8 @@ export const connectCommand = defineCommand({
 
     const describe = (address: string, permissions: readonly Links.Permission[]) => [
       `Address for your agent: ${address}`,
-      `Allowed: ${permissions.map((permission) => WORDS[permission]).join(", ")}.`,
-      "Never allowed through a link: place a real call, copy a voice, read your contacts.",
+      `Allowed: ${permissions.map((permission) => PERMISSION_WORDS[permission].toLowerCase()).join("; ")}.`,
+      "Never allowed through a link: dial a call; copy a voice; read your contacts.",
     ];
 
     if (what === "off") {

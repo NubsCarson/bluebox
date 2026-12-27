@@ -3,6 +3,7 @@ import {
   CLOUD_ADDRESS,
   CLOUD_LIMITS,
   CLOUD_VOICES,
+  PERMISSION_WORDS,
   type AccountView,
   type KeyView,
   type LinkView,
@@ -21,7 +22,7 @@ import { AskTwice, Command, LinkButton, Loaded, NameForm, Page, PageTitle, Press
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { arrivals, showAccount, showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { PERMISSION_WORDS, SPEECH_LIMITS, chargeWords, counted, dayWords, dollars, momentWords, usedWords } from "./words.ts";
+import { SPEECH_LIMITS, chargeWords, counted, dayWords, dollars, momentWords, usedWords } from "./words.ts";
 
 const LINK_STATUS: Readonly<Record<LinkView["status"], string>> = {
   LinkOnline: "Connected",

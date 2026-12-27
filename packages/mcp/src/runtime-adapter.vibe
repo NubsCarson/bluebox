@@ -6,14 +6,17 @@ import {
   Pairing,
   Policy,
   Voice,
+  safeJsonStringify,
   scrubSecrets,
   toErrorMessage,
+  tryParseJsonRecord,
 } from "@bluebox/core"
 import {
   type ApprovalDesk,
   type BlueboxStoreHandle,
   type CallBrain,
   type CallPlan,
+  type CallRecord,
   type CallTransport,
   type ChatRelayHub,
   type PersonApproval,
@@ -43,7 +46,7 @@ import {
   type PendingRelayTurn,
 } from "./backend.vibe"
 import { searchContacts, type ContactsSearchExecutor } from "./contacts.ts"
-import { oauthServerStoreLayer } from "./oauth.vibe"
+import { oauthServerStoreLayer, rightsAskedFor } from "./oauth.vibe"
 import { fileStorage } from "./platform.ts"
 
 function computeAudioDurationMs(
@@ -69,6 +72,7 @@ effect function upsertStoreCallRecord(
   callId: string,
   overrides: {
     readonly objective?: string
+    readonly preparedBy?: string
     readonly transport?: string
     readonly remoteCallId?: string
     readonly fallbackTurnCount?: number
@@ -97,11 +101,19 @@ effect function upsertStoreCallRecord(
     needsHangup: session.callId !== "" ? session.needsHangup : false,
     turnCount: session.callId !== "" ? session.turnCount : (overrides.fallbackTurnCount ?? existing?.turnCount ?? 0),
     outcome: existing?.outcome ?? "",
-    metadataJson: existing?.metadataJson ?? "{}",
+    metadataJson:
+      overrides.preparedBy === undefined
+        ? (existing?.metadataJson ?? "{}")
+        : safeJsonStringify({ ...tryParseJsonRecord(existing?.metadataJson ?? ""), preparedBy: overrides.preparedBy }),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     endedAt: session.callId !== "" && Call.isTerminalCall(session.status) ? now : existing?.endedAt,
   }) catch () => undefined
+}
+
+function preparedByOf(record: CallRecord): string | undefined {
+  const by = tryParseJsonRecord(record.metadataJson)?.preparedBy
+  return typeof by === "string" ? by : undefined
 }
 
 effect function placeViaStoreTransport(
@@ -326,6 +338,7 @@ export effect function makeStoreBlueboxBackend(
     effect saveCallMetadata(meta) {
       try upsertStoreCallRecord(store, meta.callId, {
         objective: meta.objective,
+        preparedBy: meta.preparedBy,
         fallbackTurnCount: meta.turns.length,
       })
       const existingTurns = store.listCallTurns(meta.callId) catch () => []
@@ -347,6 +360,7 @@ export effect function makeStoreBlueboxBackend(
       return {
         callId: record.callId,
         objective: record.objective,
+        preparedBy: preparedByOf(record),
         systemPrompt: record.systemPrompt,
         turns: turns.map((t) => ({
           speaker: t.speaker,
@@ -365,6 +379,7 @@ export effect function makeStoreBlueboxBackend(
         out[record.callId] = {
           callId: record.callId,
           objective: record.objective,
+          preparedBy: preparedByOf(record),
           turns: turns.map((t) => ({
             speaker: t.speaker,
             text: t.text,
@@ -382,6 +397,7 @@ export effect function makeStoreBlueboxBackend(
       for (const record of records) {
         out[record.callId] = {
           objective: record.objective,
+          preparedBy: preparedByOf(record),
           transcriptCount: record.turnCount,
         }
       }
@@ -443,16 +459,16 @@ export effect function makeStoreBlueboxBackend(
         ...(input.turnId ? { turnId: input.turnId } : {}),
         callId: input.callId,
         reply: input.text,
+        endCall: input.endCall,
       }) catch effect (err) => {
         if (err.code === "unreachable") {
           throw new McpToolError({ code: "BACKEND_ERROR", message: err.detail })
         }
         return undefined
       }
-      if (!ack) {
-        return { delivered: false }
-      }
-      return { delivered: true, turnId: ack.turnId }
+      return ack === undefined
+        ? { delivered: false, spokenByCall: false }
+        : { delivered: true, spokenByCall: ack.spokenByCall, turnId: ack.turnId }
     },
     effect searchContacts(input) {
       const executor: ContactsSearchExecutor =
@@ -467,8 +483,16 @@ export effect function makeStoreBlueboxBackend(
   }
 }
 
+function oauthPathIn(dataDir: string): string {
+  return `${dataDir}/oauth-state.json`
+}
+
+export function rightsOfPairing(dataDir: string, sessionId: string): readonly string[] | undefined {
+  return rightsAskedFor(fileStorage(oauthPathIn(dataDir)).load(), sessionId)
+}
+
 export function makeBlueboxRuntimeMcpLayer(options: StoreBlueboxBackendOptions) {
-  const oauthPath = options.oauthPersistPath ?? `${options.store.dataDir}/oauth-state.json`
+  const oauthPath = options.oauthPersistPath ?? oauthPathIn(options.store.dataDir)
   return Layer.mergeAll(
     Layer.succeed(Voice.Machine, options.store.voiceMachine),
     Layer.succeed(Policy.Machine, options.store.policyMachine),

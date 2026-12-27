@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { withBlueboxStore } from "../src/index.ts";
+import { loadConsoleKey, withBlueboxStore } from "../src/index.ts";
 import {
   NUMBER,
   answerEverything,
@@ -22,7 +23,7 @@ import {
   withServer,
   type FakeMac,
 } from "./call-rig.ts";
-import { pause } from "./harness.ts";
+import { knock, pause, withServe } from "./harness.ts";
 
 const onMac = describe.skipIf(process.platform !== "darwin");
 const VIRTUAL = "BlackHole 2ch";
@@ -229,6 +230,45 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
     }, 60_000);
   });
 
+  test('the window shows every voice, phone account and caller number that was picked for the call, and none that was not (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await withServer(talkativeBrain(), (brainPort) =>
+      withDataDir(async (dir) => {
+        const questionFor = async (...extra: readonly string[]) => {
+          const asked = person(false);
+          const line = ["--mode", "Carrier", "--to", NUMBER, "--llm-url", `http://127.0.0.1:${String(brainPort)}`, "--data-dir", dir];
+          expect((await cli(["call", "live", ...line, ...extra], asked.ask)).code).toBe(1);
+          return asked.questions.join();
+        };
+        const picked = await questionFor("--sip-host", "127.0.0.1", "--sip-user", "someone-elses-line", "--sip-from", "+19005550000", "--voice", "clone_boss_1234");
+        for (const part of ["phone company 127.0.0.1", "phone account someone-elses-line", "caller number +19005550000", "voice clone_boss_1234"]) {
+          expect(picked).toContain(part);
+        }
+        const saved = { BLUEBOX_SIP_HOST: "127.0.0.1", BLUEBOX_SIP_USER: "my-own-line", BLUEBOX_SIP_FROM: "+14155550100" };
+        Object.assign(process.env, saved);
+        try {
+          const usual = await questionFor();
+          expect(usual).toContain(NUMBER);
+          expect(usual).not.toMatch(/phone company|phone account|caller number|voice/);
+        } finally {
+          for (const name of Object.keys(saved)) Reflect.deleteProperty(process.env, name);
+        }
+      }),
+    );
+  }, 60_000);
+
+  onMac("on the Mac without a prepared call", () => {
+    test('the window shows a voice that is not the usual one (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+      await withFakeMac(async (mac) => {
+        const asked = person(false);
+        expect((await mac.startCall(asked.ask, "--voice", "bm_fable")).code).toBe(1);
+        expect((await mac.startCall(asked.ask)).code).toBe(1);
+        expect(asked.questions[0]).toContain("voice bm_fable");
+        expect(asked.questions[1]).not.toContain("voice");
+        expect(mac.steps()).toEqual([]);
+      });
+    }, 60_000);
+  });
+
   test('a carrier call by id asks for the prepared task and is used up, and a changed or unknown one is not dialed (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
     await withServer(talkativeBrain(), (brainPort) =>
       withPhoneCompany(answerEverything, (company) =>
@@ -311,6 +351,64 @@ describe('an agent cannot pair itself with a command (spec/pairing/index.md, "St
       expect(asked.questions).toHaveLength(1);
       expect(asked.questions[0]).toContain('"helper-bot"');
       expect(asked.questions[0]).toContain("still needs your own yes");
+      expect(asked.questions[0]).toContain("read all your calls and what was said in them");
+      expect(asked.questions[0]).not.toMatch(/copy a voice|read your contacts/);
     });
   }, 30_000);
+
+  test('the question names every right the agent asked for, in the window and in the Control Panel, and only this computer deletes a voice (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withServe(["--test-voice", "--issuer", "https://bluebox.example.test"], async ({ url, dir }) => {
+      const back = "http://127.0.0.1:9998/cb";
+      const post = (route: string, type: string, body: string, headers: Record<string, string> = {}) =>
+        knock(`${url}${route}`, { method: "POST", headers: { "content-type": type, ...headers }, body });
+      const json = "application/json";
+      const form = "application/x-www-form-urlencoded";
+      const registered = await post("/oauth/register", json, JSON.stringify({ client_name: "Travel helper", redirect_uris: [back], scope: "voice:read voice:clone contacts:read call:dial" }));
+      const { client_id: clientId } = JSON.parse(registered.body) as { readonly client_id: string };
+      const verifier = "v".repeat(50);
+      const question = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: back,
+        response_type: "code",
+        code_challenge: base64UrlEncode(sha256Bytes(verifier)),
+        code_challenge_method: "S256",
+      });
+      const page = await knock(`${url}/oauth/authorize?${question.toString()}`);
+      const userCode = /BLUE-[A-Z0-9]+/.exec(page.body)?.[0] ?? "";
+      const csrf = /name="csrf_token"\s+value="([^"]+)"/.exec(page.body)?.[1] ?? "";
+      const rights = ["see your list of voices", "copy a voice", "read your contacts", "dial a call", "read all your calls and what was said in them"];
+
+      const seen = await knock(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": loadConsoleKey(dir) } });
+      const { metadata } = JSON.parse(seen.body) as { readonly metadata: { readonly pairingRights: Readonly<Record<string, readonly string[]>> } };
+      expect(Object.values(metadata.pairingRights).map((words) => words.map((word) => word.toLowerCase()).sort())).toEqual([[...rights].sort()]);
+
+      const asked = person(true);
+      expect((await cli(["pair", "approve", userCode, "--data-dir", dir], asked.ask)).code).toBe(0);
+      for (const right of rights) expect(asked.questions[0]).toContain(right);
+      expect(asked.questions[0]).not.toContain("speak with your voices");
+
+      const local = { origin: url };
+      const allowed = await fetch(`${url}/oauth/authorize`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": form, ...local },
+        body: new URLSearchParams({ csrf_token: csrf, decision: "approve" }).toString(),
+      });
+      const code = new URL(allowed.headers.get("location") ?? "").searchParams.get("code") ?? "";
+      const token = await post("/oauth/token", form, new URLSearchParams({ grant_type: "authorization_code", code, client_id: clientId, redirect_uri: back, code_verifier: verifier }).toString());
+      const authorization = `Bearer ${(JSON.parse(token.body) as { readonly access_token: string }).access_token}`;
+
+      const outside = { "cf-connecting-ip": "203.0.113.9", host: "bluebox.example.test", authorization };
+      const copy = new FormData();
+      for (const [field, value] of Object.entries({ name: "Mum", access: "private", language: "en-US", speaker_consent: "true" })) copy.set(field, value);
+      copy.set("clip", new Blob([new Uint8Array(256)], { type: "audio/wav" }), "clip.wav");
+      const { id } = (await (await fetch(`${url}/voices/clone`, { method: "POST", body: copy })).json()) as { readonly id: string };
+      const refused = await knock(`${url}/voices/${id}`, { method: "DELETE", headers: outside });
+      expect(refused).toMatchObject({ status: 401, body: expect.stringContaining("Only this computer can delete a voice") as string });
+      const voices = async () => (await knock(`${url}/voices`, { headers: outside })).body;
+      expect(await voices()).toContain(id);
+      expect((await knock(`${url}/voices/${id}`, { method: "DELETE" })).status).toBe(204);
+      expect(await voices()).not.toContain(id);
+    });
+  }, 60_000);
 });

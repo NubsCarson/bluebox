@@ -86,6 +86,7 @@ export {
 export {
   makeBlueboxRuntimeMcpLayer,
   makeStoreBlueboxBackend,
+  rightsOfPairing,
   type StoreBlueboxBackendOptions,
 } from "./runtime-adapter.vibe"
 

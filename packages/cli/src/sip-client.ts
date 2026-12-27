@@ -51,8 +51,7 @@ export interface SipCallOptions {
   readonly voiceClient: VoiceClient;
   readonly relayHub?: CallerRelay;
   readonly sipHost: string;
-  readonly hostPickedForThisCall?: boolean;
-  readonly voicePickedForThisCall?: boolean;
+  readonly picked?: readonly string[];
   readonly unchanged?: () => boolean;
   readonly sipPort?: number;
   readonly sipUser: string;
@@ -799,7 +798,6 @@ function describeSipCall(
   options: SipCallOptions,
   destination: string,
   text: string,
-  sipHost: string,
 ): ApprovalSubject {
   const brainUrl = chosenBrainUrl(options.llmUrl);
   return {
@@ -809,8 +807,7 @@ function describeSipCall(
     mode: "Carrier",
     picked: [
       ...(brainUrl === undefined ? [] : [`language model ${brainUrl}`]),
-      ...(options.hostPickedForThisCall === true ? [`phone company ${sipHost}`] : []),
-      ...(options.voicePickedForThisCall === true ? [`voice ${options.voiceId ?? DEFAULT_VOICE_ID}`] : []),
+      ...(options.picked ?? []),
     ],
   };
 }
@@ -843,7 +840,7 @@ export async function dialSipCall(
   const decision = await approveLiveDial(
     options.store,
     options.approvals,
-    describeSipCall(options, normalized, objective, sipHost),
+    describeSipCall(options, normalized, objective),
     options.unchanged,
   );
   if (!decision.allowed) {

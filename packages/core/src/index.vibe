@@ -49,6 +49,7 @@ export {
   CLOUD_REFUSALS,
   CLOUD_VOICES,
   LINK_SCOPES,
+  PERMISSION_WORDS,
   Links,
   Plans,
   type AccountView,
@@ -72,6 +73,7 @@ export {
   formatMicros,
   isPermission,
   parseLinkMessage,
+  rightsInWords,
 } from "./cloud.vibe"
 
 export type {

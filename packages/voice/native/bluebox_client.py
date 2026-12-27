@@ -65,7 +65,13 @@ def require_numpy() -> Any:
 
 
 def require_sounddevice() -> Any:
-    return _require("sounddevice")
+    try:
+        return _require("sounddevice")
+    except OSError as exc:
+        raise RuntimeError(
+            "Bluebox cannot use your microphone and loudspeaker, because PortAudio is missing. "
+            "On Debian or Ubuntu run: sudo apt install libportaudio2"
+        ) from exc
 
 
 def isolate_json_output() -> None:

@@ -196,7 +196,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     open("/approve/ask_1");
     await expect.element(words("Let Travel helper use Desk Mac?")).toBeVisible();
     await expect.element(words("agent.example")).toBeVisible();
-    await expect.element(words("Prepare a call, without dialing it, but only if you also allowed that")).toBeVisible();
+    await expect.element(words("Prepare calls, without dialing them, and see how those calls end, but only if you also allowed that")).toBeVisible();
     for (const never of ["Dial a call", "Copy a voice", "Read your contacts"]) {
       await expect.element(page.getByText(never, { exact: true })).toBeVisible();
     }
@@ -575,7 +575,7 @@ describe("On a person's own computer", () => {
     const says = (text: string) => expect.element(status.getByText(text, { exact: false })).toBeVisible();
     await says("Online agents can reach this computer through a link");
     await says("https://cloud.example.com/mcp/lnk_1");
-    await says("Allowed: see your list of voices; speak with your voices; read your safety settings.");
+    await says("Allowed: see your list of voices; speak with your voices; read your safety settings and the numbers in them.");
     await looksRight();
     await button("Agent Pairing").click();
     await expect.element(status).toBeVisible();

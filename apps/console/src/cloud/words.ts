@@ -1,22 +1,9 @@
-import { CLOUD_LIMITS, Links, Plans, formatMicros, type LinkView, type WalletView } from "@bluebox/core";
+import { CLOUD_LIMITS, Links, PERMISSION_WORDS, Plans, formatMicros, type LinkView, type WalletView } from "@bluebox/core";
 
 type Permission = LinkView["allowed"][number];
 type WalletLine = WalletView["lines"][number];
 
 export const CENT = 10_000;
-
-export const PERMISSION_WORDS: Readonly<Record<Permission, string>> = {
-  VoiceRead: "See your list of voices",
-  VoiceSpeak: "Speak with your voices",
-  VoiceTranscribe: "Turn speech into text",
-  CallRehearse: "Run practice calls, where no phone rings",
-  CallPrepare: "Prepare a call, without dialing it",
-  CallRelay: "Talk in a call that is already running",
-  PolicyRead: "Read your safety settings",
-  CallDial: "Dial a call",
-  VoiceClone: "Copy a voice",
-  ContactsRead: "Read your contacts",
-};
 
 export const NEVER_THROUGH_A_LINK = (Object.keys(PERMISSION_WORDS) as Permission[]).filter((permission) =>
   Links.neverPasses(permission),

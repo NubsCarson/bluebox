@@ -125,14 +125,17 @@ async function refuseCaller(
   if (apiKey ? timingSafeEqualStrings(credential, apiKey) : isLocal) {
     return undefined
   }
-  if (credential !== "" && (await isPairedToken?.(credential, scopeForRoute(req.method ?? "GET", url.pathname)))) {
+  const isDelete = req.method === "DELETE"
+  if (!isDelete && credential !== "" && (await isPairedToken?.(credential, scopeForRoute(req.method ?? "GET", url.pathname)))) {
     return undefined
   }
   return {
     statusCode: 401,
     message: apiKey
       ? "Invalid or missing API key"
-      : "From outside this computer the voice service needs the token of a paired agent",
+      : isDelete
+        ? "Only this computer can delete a voice"
+        : "From outside this computer the voice service needs the token of a paired agent",
   }
 }
 

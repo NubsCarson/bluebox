@@ -86,7 +86,7 @@ get_voices() {
     UV_UNMANAGED_INSTALL=$HOME_DIR/tools/bin sh "$work/uv.sh" >/dev/null
   fi
   say "Setting up the voices in ${BLUEBOX_DATA_DIR:-$HOME/.bluebox}"
-  bash "$app/packages/voice/native/setup-voice-env.sh"
+  BLUEBOX_COMMAND=$BIN_DIR/bluebox bash "$app/packages/voice/native/setup-voice-env.sh"
 }
 
 main() {

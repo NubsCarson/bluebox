@@ -7,7 +7,7 @@ import { LINK_SCOPES, parseLinkMessage, type LinkMessage, type Links, type Refus
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { loadConsoleKey } from "../src/index.ts";
+import { loadConsoleKey, withBlueboxStore } from "../src/index.ts";
 import { invokeCli, knock, serveIn, withTmpDir } from "./harness.ts";
 
 type Answer = Extract<LinkMessage, { readonly type: "answer" }>;
@@ -65,10 +65,10 @@ class HostileCloud {
     this.#socket?.send(JSON.stringify(message));
   }
 
-  async ask(body: unknown, permissions: readonly Links.Permission[] = EVERY_PERMISSION): Promise<Answer> {
+  async ask(body: unknown, permissions: readonly Links.Permission[] = EVERY_PERMISSION, agentId = "agt_1"): Promise<Answer> {
     const id = `ask-${String(this.#answers.size)}`;
     const answer = new Promise<Answer>((resolve) => this.#answers.set(id, resolve));
-    this.say({ type: "ask", id, agent: "hostile", permissions, body: typeof body === "string" ? body : JSON.stringify(body) });
+    this.say({ type: "ask", id, agent: { id: agentId, name: "hostile" }, permissions, body: typeof body === "string" ? body : JSON.stringify(body) });
     return answer;
   }
 
@@ -229,6 +229,70 @@ describe("Bluebox on a person's own computer", () => {
           const spoken = await cloud.ask(tool("voice_speak", { text: "Hello", voiceId: shared }));
           expect(spoken.body).toContain("Voice synthesis failed: ");
         });
+      }),
+    );
+  }, 60_000);
+
+  // spec/core/link.md, "Story: Reach my own Bluebox from an online agent / An agent on a link sees only the calls it prepared, and never what was said in them"
+  test("shows an agent the calls it prepared, and nothing of the calls of the person or of another agent", async () => {
+    await withCloud(async (cloud) =>
+      withTmpDir(async (dir) => {
+        await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls,relay", "--data-dir", dir]);
+        await serveIn(dir, ["--test-voice"], async ({ url }) => {
+          await expect.poll(() => cloud.hellos.length).toBe(1);
+          const voice = await copyVoice(url, "Boss", "private");
+          const mine = ["--to", "+14155550142", "--objective", "Ask about my card", "--voice", voice, "--idempotency-key", "my-own-key"];
+          expect((await invokeCli(["call", "prepare", "--id", "call-of-the-person", ...mine, "--data-dir", dir])).code).toBe(0);
+          await withBlueboxStore(dir, async (store) => {
+            const [call] = await Effect.runPromise(store.listCalls(1));
+            await Effect.runPromise(
+              store.recordCallTurn({ callId: call?.callId ?? "", speaker: "TurnCaller", text: "My card number ends in 4242" }),
+            );
+          });
+          const secrets = ["+14155550142", "4242", "Ask about my card", voice];
+          const ask = (name: string, args: Readonly<Record<string, unknown>> = {}, agentId = "agt_1") =>
+            cloud.ask(tool(name, args), EVERY_PERMISSION, agentId);
+          const own = { destination: "+14155550101", objective: "Book a table", callId: "call-of-the-agent" };
+          expect((await ask("call_prepare", own)).body).toContain("call-of-the-agent");
+
+          const shown = (await ask("call_status")).body;
+          expect(shown).toContain("call-of-the-agent");
+          expect(shown).toContain("Book a table");
+          const asked = await Promise.all([
+            ask("call_status", {}, "agt_2"),
+            ask("call_status", { callId: "call-of-the-person" }),
+            ask("call_status", { callId: "call-of-the-agent" }, "agt_2"),
+            ask("call_prepare", { ...own, callId: "call-of-the-person" }),
+            ask("call_prepare", { ...own, callId: "another", idempotencyKey: "my-own-key" }),
+            ask("call_hangup", { callId: "call-of-the-person" }),
+          ]);
+          for (const text of [shown, ...asked.map(({ body }) => body)]) {
+            for (const secret of secrets) expect(text).not.toContain(secret);
+          }
+          expect(asked.slice(0, 3).map(({ body }) => body).join()).not.toContain("Book a table");
+          expect(asked[1]?.body).toContain("NOT_FOUND");
+          expect(asked[2]?.body).toContain("NOT_FOUND");
+          expect((await ask("call_status", { callId: "call-of-the-agent" })).body).toContain("+14155550101");
+          expect((await invokeCli(["call", "status", "--data-dir", dir])).stdout).toContain("+14155550142");
+        });
+      }),
+    );
+  }, 60_000);
+
+  test("keeps the address of its language model to itself when a practice call fails", async () => {
+    await withCloud(async (cloud) =>
+      withTmpDir(async (dir) => {
+        await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
+        for (const address of ["https://nubs:planted-password@llm.example.test/v1", "http://127.0.0.1:9/v1"]) {
+          vi.stubEnv("BLUEBOX_LLM_URL", address);
+          const greeted = cloud.hellos.length;
+          await serveIn(dir, ["--test-voice"], async () => {
+            await expect.poll(() => cloud.hellos.length).toBe(greeted + 1);
+            const { body } = await cloud.ask(tool("call_rehearse", { destination: "+14155550101", objective: "Say hello" }));
+            expect(body).toContain("The practice call stopped");
+            for (const secret of ["planted-password", "llm.example.test", "127.0.0.1"]) expect(body).not.toContain(secret);
+          });
+        }
       }),
     );
   }, 60_000);

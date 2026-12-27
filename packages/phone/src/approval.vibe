@@ -7,6 +7,7 @@ export interface ApprovalSubject {
   readonly text: string
   readonly mode?: Call.CallMode
   readonly picked?: readonly string[]
+  readonly rights?: readonly string[]
 }
 
 export interface PersonAnswer {
@@ -77,7 +78,8 @@ export function describeApproval(subject: ApprovalSubject): string {
     return "turn Bluebox's stop switch off, so that real calls are possible again"
   }
   if (subject.action === "pairing") {
-    return `let the agent "${shown(subject.text)}" use Bluebox until you take that back: search your contacts, prepare and follow calls, talk in a running call, hang up, speak and listen. A real call still needs your own yes each time`
+    const rights = (subject.rights ?? []).join("; ").toLowerCase()
+    return `let the agent "${shown(subject.text)}" use Bluebox until you take that back. It may: ${rights}. A real call still needs your own yes each time`
   }
   const display = formatPhoneDisplay(subject.destination)
   const number = display === subject.destination ? display : `${subject.destination} (${display})`
@@ -93,7 +95,7 @@ export function describeApproval(subject: ApprovalSubject): string {
 }
 
 function subjectKey(subject: ApprovalSubject): string {
-  return safeJsonStringify([subject.action, subject.destination, subject.text, subject.mode ?? "", subject.picked ?? []])
+  return safeJsonStringify([subject.action, subject.destination, subject.text, subject.mode ?? "", subject.picked ?? [], subject.rights ?? []])
 }
 
 function dialKey(

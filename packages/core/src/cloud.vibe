@@ -51,6 +51,27 @@ export const LINK_SCOPES: Readonly<Record<Permission, string>> = {
   ContactsRead: "contacts:read",
 }
 
+export const PERMISSION_WORDS: Readonly<Record<Permission, string>> = {
+  VoiceRead: "See your list of voices",
+  VoiceSpeak: "Speak with your voices",
+  VoiceTranscribe: "Turn speech into text",
+  CallRehearse: "Run practice calls, where no phone rings",
+  CallPrepare: "Prepare calls, without dialing them, and see how those calls end",
+  CallRelay: "Hear, answer and end a call that is already running",
+  PolicyRead: "Read your safety settings and the numbers in them",
+  CallDial: "Dial a call",
+  VoiceClone: "Copy a voice",
+  ContactsRead: "Read your contacts",
+}
+
+export function rightsInWords(permissions: readonly Permission[]): readonly string[] {
+  const readsCalls = permissions.some((permission) => permission === "PolicyRead" || permission.startsWith("Call"))
+  return [
+    ...permissions.map((permission) => PERMISSION_WORDS[permission]),
+    ...(readsCalls ? ["Read all your calls and what was said in them"] : []),
+  ]
+}
+
 export const CLOUD_KEY_STARTS = { api: "bbx_key_", box: "bbx_box_", agent: "bbx_agent_" } as const
 
 export const CLOUD_REFUSALS = {
@@ -300,7 +321,7 @@ export type LinkMessage =
   | {
       readonly type: "ask"
       readonly id: string
-      readonly agent: string
+      readonly agent: { readonly id: string; readonly name: string }
       readonly permissions: readonly Permission[]
       readonly body: string
     }
@@ -337,11 +358,14 @@ export function parseLinkMessage(raw: string): LinkMessage | undefined {
   }
   if (value.type === "ask") {
     const permissions = readPermissions(value.permissions)
+    const { agent } = value
     return typeof value.id === "string" &&
-      typeof value.agent === "string" &&
+      isRecord(agent) &&
+      typeof agent.id === "string" &&
+      typeof agent.name === "string" &&
       typeof value.body === "string" &&
       permissions !== undefined
-      ? { type: "ask", id: value.id, agent: value.agent, permissions, body: value.body }
+      ? { type: "ask", id: value.id, agent: { id: agent.id, name: agent.name }, permissions, body: value.body }
       : undefined
   }
   if (value.type === "answer") {

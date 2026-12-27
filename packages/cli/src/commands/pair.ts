@@ -17,7 +17,7 @@ export const pairCommand = defineCommand({
 
     const [
       { CoreSpec, Pairing, sha256Hex },
-      { randomOpaqueToken, randomUserCode },
+      { randomOpaqueToken, randomUserCode, rightsOfPairing },
       { createApprovalDesk, spendApproval },
       { Effect },
       { resolveDataDir, withBlueboxStore },
@@ -75,7 +75,11 @@ export const pairCommand = defineCommand({
         if (!Pairing.canApprovePairing(state, match.sessionId, true)) {
           return { ok: false, exitCode: 1, message: `Pairing session "${match.sessionId}" cannot be approved (status=${match.status}).` };
         }
-        const subject = { action: "pairing" as const, destination: match.sessionId, text: match.clientName };
+        const rights = rightsOfPairing(dataDir, match.sessionId);
+        if (rights === undefined) {
+          return { ok: false, exitCode: 1, message: `The question of "${match.clientName}" is not open any more. Let the agent ask again.` };
+        }
+        const subject = { action: "pairing" as const, destination: match.sessionId, text: match.clientName, rights };
         const answer = await Effect.runPromise((ctx.makeApprovalDesk ?? createApprovalDesk)(store).request(subject));
         const humanConfirmed = answer.approved && spendApproval(answer.approval, subject);
         if (!humanConfirmed) {

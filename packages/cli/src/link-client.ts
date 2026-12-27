@@ -128,9 +128,9 @@ export async function answerAsk(
   tools: Layer.Layer<BlueboxMcpCoreServices>,
 ): Promise<Answer> {
   const answer = (status: number, body = ""): Answer => ({ type: "answer", id: ask.id, status, body });
-  const here: Links.LinkState = { ...Links.initial, status: "LinkOnline", allowed: [...allowed], agents: [ask.agent] };
+  const here: Links.LinkState = { ...Links.initial, status: "LinkOnline", allowed: [...allowed], agents: [ask.agent.id] };
   const mayPass = (permission: Links.Permission) =>
-    ask.permissions.includes(permission) && Links.canPass(here, ask.agent, permission, here.month);
+    ask.permissions.includes(permission) && Links.canPass(here, ask.agent.id, permission, here.month);
   const wanted = permissionOfMessage(ask.body);
   if (wanted === undefined) return answer(400);
   if (!mayPass(wanted)) return answer(403);

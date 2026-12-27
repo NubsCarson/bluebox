@@ -31,6 +31,7 @@ import {
   jsonResponse,
   randomOpaqueToken,
   randomUserCode,
+  rightsOfPairing,
   type HttpResponseSpec,
   type RawHttpRequest,
 } from "@bluebox/mcp";
@@ -489,6 +490,11 @@ async function buildLiveSnapshot(
       transcripts,
       awaitingReplyCallIds: Array.from(awaitingSet),
       preparedCalls: describePreparedCalls(store.dataDir, snap.calls),
+      pairingRights: Object.fromEntries(
+        snap.pairing.sessions
+          .filter((session) => session.status === "PairPending")
+          .map((session) => [session.sessionId, rightsOfPairing(store.dataDir, session.sessionId) ?? []]),
+      ),
       auditEvents,
       integrations: {
         elizaPlugin: "available",
@@ -793,11 +799,13 @@ async function handleCallAction(
       if (!Call.enabled(cur, { type: "appendTurn", callId, speaker: "TurnAgent" })) {
         return { ok: false, status: 409, error: "action_rejected", message: `Call ${callId} is not accepting agent replies.` };
       }
-      await Effect.runPromise(store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnAgent" }));
-      await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnAgent", text: scrubbed.text }));
-      await Effect.runPromise(
-        relayHub.submitAgentReply({ callId, reply: scrubbed.text }).pipe(Effect.catch(() => Effect.void)),
+      const sent = await Effect.runPromise(
+        relayHub.submitAgentReply({ callId, reply: scrubbed.text }).pipe(Effect.catch(() => Effect.succeed(undefined))),
       );
+      if (sent?.spokenByCall !== true) {
+        await Effect.runPromise(store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnAgent" }));
+        await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnAgent", text: scrubbed.text }));
+      }
       await syncCallRowToStore(store, callId);
       session.awaitingReply.delete(callId);
       appendAudit(session, "call", `Sent relay reply on ${callId}`, "Agent Relay", `Sent relay reply on ${callId}`);
@@ -915,6 +923,9 @@ async function handleVoiceAndPairingAction(
       const cur = await Effect.runPromise(store.pairingMachine.get());
       if (!Pairing.enabled(cur, { type: "approvePairing", sessionId, humanConfirmed: true })) {
         return { ok: false, status: 409, error: "action_rejected", message: `Cannot approve pairing session ${sessionId}.` };
+      }
+      if (rightsOfPairing(store.dataDir, sessionId) === undefined) {
+        return { ok: false, status: 409, error: "action_rejected", message: "This question is not open any more. Let the agent ask again." };
       }
       await Effect.runPromise(store.pairingMachine.send({ type: "approvePairing", sessionId, humanConfirmed: true }));
       appendAudit(session, "pairing", `Human approved pairing ${sessionId}`, "Human Operator", `Approved pairing ${sessionId}`);

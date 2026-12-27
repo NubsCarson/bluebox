@@ -181,7 +181,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_relay_reply",
-    description: "Send a secret-scrubbed spoken reply back to a live call waiting on the Agent Chat-Relay.",
+    description: "Send a secret-scrubbed spoken reply back to a live call waiting on the Agent Chat-Relay. With endCall the call says it and then hangs up.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

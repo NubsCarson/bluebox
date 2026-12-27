@@ -109,6 +109,8 @@ const VOICE_KILL_GRACE_MS = 400;
 const HANG_UP_RETRY_MS = 500;
 const LOUD_EVERY_TRIES = 5;
 const OPEN_TIMEOUT_MS = 30_000;
+const GOODBYE_TAIL_MS = 700;
+const LONGEST_GOODBYE_MS = 45_000;
 const END_LOOK_MS = 700;
 const DEFAULT_BLUEBOX_URL = "http://127.0.0.1:4290";
 
@@ -602,6 +604,26 @@ async function closeMacLine(line: MacLineState): Promise<void> {
   }
 }
 
+function watchGoodbye(hangUp: () => void) {
+  let unspoken = 0;
+  let isSaid = false;
+  const hangUpAfter = (ms: number) => void Effect.runPromise(Effect.sleep(Duration.millis(ms))).then(hangUp);
+  return {
+    isSaid: () => isSaid,
+    speaking: () => {
+      unspoken += 1;
+    },
+    spoken: () => {
+      unspoken -= 1;
+      if (isSaid && unspoken <= 0) hangUpAfter(GOODBYE_TAIL_MS);
+    },
+    say: () => {
+      isSaid = true;
+      hangUpAfter(unspoken <= 0 ? GOODBYE_TAIL_MS : LONGEST_GOODBYE_MS);
+    },
+  };
+}
+
 async function runLiveDuplexSession(params: {
   readonly store: BlueboxStoreHandle;
   readonly options: LiveCallCliOptions;
@@ -720,14 +742,20 @@ async function runLiveDuplexSession(params: {
     let busy = false;
     let queuedUtterance = "";
     let failure = "";
+    const goodbye = watchGoodbye(() => void shutdown("goodbye"));
     let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
       ctx.io.writeErr(`[duplex] ${chunk.toString("utf8")}`);
     });
 
+    const speak = (text: string) => {
+      goodbye.speaking();
+      writeToVoice(duplex, { type: "speak", text, voiceId });
+    };
+
     const processCallerUtterance = (heard: string) => {
-      if (shuttingDown) return;
+      if (shuttingDown || goodbye.isSaid()) return;
       busy = true;
       history.push({ role: "user", content: heard });
       if (history.length > MAX_LIVE_HISTORY_TURNS) {
@@ -739,7 +767,7 @@ async function runLiveDuplexSession(params: {
         .then((agentReply) =>
           agentReply === undefined
             ? generateBrainReply(brain, turnPrompt, history.slice(-12), 42)
-            : { spoken: agentReply, endCall: false, latencyMs: Math.round(performance.now() - startedAt) },
+            : { ...agentReply, latencyMs: Math.round(performance.now() - startedAt) },
         )
         .then(({ spoken, endCall, latencyMs }) => {
           if (spoken !== "" && !shuttingDown) {
@@ -752,13 +780,9 @@ async function runLiveDuplexSession(params: {
               store.recordCallTurn({ callId, speaker: "TurnAgent", text: spoken }),
             ).catch(() => undefined);
             writeProgress(ctx, `[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
-            writeToVoice(duplex, { type: "speak", text: spoken, voiceId });
+            speak(spoken);
           }
-          if (endCall && !shuttingDown) {
-            void Effect.runPromise(Effect.sleep(Duration.millis(3500)))
-              .then(() => shutdown("caller-goodbye"))
-              .catch(() => undefined);
-          }
+          if (endCall && !shuttingDown) goodbye.say();
         })
         .catch((err: unknown) => {
           ctx.io.writeErr(`[bluebox] Brain error: ${String(err)}\n`);
@@ -792,6 +816,7 @@ async function runLiveDuplexSession(params: {
           void shutdown(stoppedBy);
           return;
         }
+        if (evt.type === "spoke" || (evt.type === "error" && evt.stage === "speak")) goodbye.spoken();
         if (evt.type === "spoke") {
           if (disclosure === "playing") {
             disclosure = "played";
@@ -817,7 +842,7 @@ async function runLiveDuplexSession(params: {
 
           if (disclosure === "waiting") {
             disclosure = "playing";
-            writeToVoice(duplex, { type: "speak", text: AI_DISCLOSURE_LINE, voiceId });
+            speak(AI_DISCLOSURE_LINE);
           }
           if (busy) {
             const combined = queuedUtterance ? `${queuedUtterance} ${heard}` : heard;
@@ -972,6 +997,9 @@ export async function runLiveCallCommand(
     };
   }
 
+  const pickedVoice =
+    options.prepared !== undefined || options.voiceId !== DEFAULT_VOICE_ID ? [`voice ${options.voiceId}`] : [];
+
   if (resolvedMode === "Carrier") {
     if (!sipHost || !sipUser) {
       return {
@@ -994,8 +1022,13 @@ export async function runLiveCallCommand(
       voiceId: options.voiceId || DEFAULT_VOICE_ID,
       objective: options.objective,
       approvals: (ctx.makeApprovalDesk ?? createApprovalDesk)(store),
-      ...(options.sipHost ? { hostPickedForThisCall: true } : {}),
-      ...(options.prepared ? { voicePickedForThisCall: true, unchanged: options.prepared.unchanged } : {}),
+      picked: [
+        ...(options.sipHost ? [`phone company ${options.sipHost}`] : []),
+        ...(options.sipUser ? [`phone account ${options.sipUser}`] : []),
+        ...(options.sipFrom ? [`caller number ${options.sipFrom}`] : []),
+        ...pickedVoice,
+      ],
+      ...(options.prepared ? { unchanged: options.prepared.unchanged } : {}),
       ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
       ...(options.llmModel ? { llmModel: options.llmModel } : {}),
       onEvent: (line) => writeProgress(ctx, `${line}\n`),
@@ -1048,7 +1081,7 @@ export async function runLiveCallCommand(
     picked: [
       ...(brainWasPicked ? [`language model ${discovery.selected.baseUrl}`] : []),
       ...(options.blueboxUrl === DEFAULT_BLUEBOX_URL ? [] : [`voice server ${options.blueboxUrl}`]),
-      ...(options.prepared ? [`voice ${options.voiceId}`] : []),
+      ...pickedVoice,
     ],
   };
   const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);

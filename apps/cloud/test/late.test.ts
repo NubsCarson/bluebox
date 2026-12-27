@@ -251,7 +251,7 @@ describe("A body that never ends", () => {
     Effect.gen(function* () {
       const { request, gone } = slow();
       const reading = yield* Effect.forkChild(Effect.flip(readBytes(request, 10)));
-      yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+      yield* TestClock.withLive(Effect.sleep("50 millis"));
       yield* TestClock.adjust("119 seconds");
       expect([reading.pollUnsafe(), gone()]).toEqual([undefined, false]);
       yield* TestClock.adjust("2 seconds");

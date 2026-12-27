@@ -21,7 +21,7 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 
 `bluebox serve` is for one person on their own computer. `bluebox console` opens the Control Panel and hands your browser its key. The Control Panel, the relay and the page that approves an agent answer only that computer, also when a tunnel is in front of it. From outside, an agent reaches `/mcp` and the speech addresses, and only with the token of an agent you approved. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
-Two ways to start, both in the [README](../README.md#run-it-yourself): the one-line install in [`scripts/install.sh`](../scripts/install.sh) for a Mac or Linux, and a container with [`compose.yaml`](../compose.yaml). The container publishes its port to `127.0.0.1` only. It has no iPhone calls, no voices that need an Apple chip, no voice copying, no microphone or loudspeaker and no Mac contacts.
+Two ways to start, both in the [README](../README.md#run-it-yourself): the one-line install in [`scripts/install.sh`](../scripts/install.sh) for a Mac or Linux, and a container with [`compose.yaml`](../compose.yaml). The container publishes its port to `127.0.0.1` only. Real calls need a Mac: on Linux and in the container there are voices and practice calls. The container also has no voices that need an Apple chip, no voice copying, no microphone or loudspeaker and no Mac contacts.
 
 ---
 
@@ -54,10 +54,12 @@ Each of these is written in `spec/` and proved by `pnpm check`.
 - **Count once.** A payment is known by its Stripe payment id. A message that comes twice, late or in the wrong order changes nothing.
 - **Charge only finished work.** The highest price is set aside, the real price is charged after the work succeeds, and the rest goes back.
 - **Refunds and disputes come back out.** An open dispute takes the whole payment out and refuses new work.
-- **Limits.** $25 a day for each account, $10 a day until seven days after its first payment, two jobs at the same time, and $50 a day for all customers together until the owner changes it. What a link used in a month stays with the account when the link is removed.
+- **Limits.** $25 a day for each account, $10 a day until seven days after its first payment, two jobs at the same time, and $50 a day for all customers together until the owner changes it. A job that failed costs the customer nothing, but it counts in those $50, because Cloudflare may bill it. An account with 100 failed jobs on one day waits until the next day. What a link used in a month stays with the account when the link is removed.
 - **One switch stops everything.** The next job after it is refused, and nobody new can open an account.
 - **A hold stays.** Somebody who deletes an account that is on hold or owes money finds the hold again under the same email.
 - **A private voice stays at home.** An agent on a link does not see it and cannot speak with it.
+- **Your calls stay at home.** An agent on a link sees only the calls it prepared itself, and never what was said in them. It hears a call only while it runs, when you allowed that.
+- **A removed key does nothing any more.** That is also true for a request that began before the key was removed and ended after it.
 - **Dialing, copying a voice and reading contacts never pass a link.** A real call still needs your yes in your Mac's own window.
 - **Sign-ups start closed.** Only the owner can sign in until sign-ups are opened.
 
@@ -163,7 +165,7 @@ node scripts/deploy-cloud.mjs
 | Object class `Box` (Durable Objects) | $0 |
 | Address `cloud.blueboxphone.com` with its DNS record and certificate | $0 |
 
-All of it fits in Cloudflare's free plan while only the owner uses it. The free plan has two limits that matter: it sends email only to addresses you verified yourself, and it stops a request after 10 milliseconds of computing. We have not measured if that is enough. **Before other people can sign in, the account needs the Workers Paid plan, $5 a month.** It includes 3,000 emails a month. Set a spending limit there too.
+All of it fits in Cloudflare's free plan while only the owner uses it. The owner has one link without a plan, so you need no Stripe to use your own service: open links on `/desk`, then make a link on `/account`. The free plan has two limits that matter: it sends email only to addresses you verified yourself, and it stops a request after 10 milliseconds of computing. We have not measured if that is enough. **Before other people can sign in, the account needs the Workers Paid plan, $5 a month.** It includes 3,000 emails a month. Set a spending limit there too.
 
 **Before the first publish**, in the Cloudflare dashboard: Email Service, Email Sending, Onboard Domain, `blueboxphone.com`. This adds DNS records under `cf-bounce` and, if there is none yet, a DMARC record that tells others to refuse mail that only pretends to come from you. Add your own address as a verified destination.
 
@@ -192,7 +194,7 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 ### What is not done
 
 - No real Stripe, Cloudflare or email yet. Everything above was tried with stand-ins.
-- No protection against robots at sign-up beyond limits: for each visitor, for each email, 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached. Add a robot check, such as Cloudflare Turnstile, before you open sign-ups widely.
+- No protection against robots at sign-up beyond limits: for each visitor, for each mailbox (a plus sign or dots in the address do not make a new one), 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached. Add a robot check, such as Cloudflare Turnstile, before you open sign-ups widely.
 - A person on hold can still come back with another email address. A rule in Stripe Radar can catch the same card.
 - The passkey check is our own code. Somebody else should review it.
 - Nobody can move from Link to Pro directly. They cancel and wait until the paid month ends.

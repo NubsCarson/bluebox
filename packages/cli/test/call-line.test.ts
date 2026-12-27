@@ -164,7 +164,69 @@ async function turnsOfLatestCall(store: BlueboxStoreHandle) {
   return { call, turns: turns.map((turn) => ({ speaker: turn.speaker, text: turn.text })) };
 }
 
+interface HeardTurn {
+  readonly callId: string;
+  readonly turnId: string;
+  readonly heard: string;
+}
+
 const DISCLOSED = { speaker: "TurnAgent", text: AI_DISCLOSURE_LINE };
+
+async function withMediaStream(
+  store: BlueboxStoreHandle,
+  relayHub: Parameters<typeof createTelephonyStreamHandler>[0]["relayHub"],
+  run: (line: {
+    readonly ws: WebSocket;
+    readonly events: readonly string[];
+    readonly marks: readonly string[];
+    readonly closed: Promise<number>;
+    readonly talk: (ms: number) => void;
+  }) => Promise<void>,
+): Promise<void> {
+  const events: string[] = [];
+  const streams = createTelephonyStreamHandler({
+    store,
+    voiceClient: createCliVoiceClient({ dataDir: store.dataDir, testMode: true }),
+    relayHub,
+    webhookSecret: "stream-test-secret",
+    getBaseUrl: () => "https://bluebox.example.test",
+    onEvent: (line) => events.push(line),
+  });
+  const server = http.createServer();
+  server.on("upgrade", (req, socket, head) => streams.handleUpgrade(req, socket, head));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const twiml = streams.handleHttp({
+      method: "POST",
+      pathname: "/api/telephony/twiml",
+      headers: { "x-bluebox-telephony-token": "stream-test-secret" },
+      rawBody: new URLSearchParams({ From: "+14155550123", To: "+14155550199", Direction: "inbound" }).toString(),
+      searchParams: { callId: "stream-1" },
+    });
+    const token = /token=([^"&]+)/.exec(String(twiml?.body))?.[1] ?? "";
+    const ws = new WebSocket(`ws://127.0.0.1:${String((server.address() as AddressInfo).port)}/api/telephony/stream?token=${token}`);
+    await new Promise<void>((resolve) => ws.once("open", resolve));
+    const marks: string[] = [];
+    const closed = new Promise<number>((resolve) => ws.once("close", resolve));
+    ws.on("message", (raw: Buffer) => {
+      const msg = JSON.parse(raw.toString("utf8")) as { readonly event: string; readonly mark?: { readonly name: string } };
+      if (msg.mark) marks.push(msg.mark.name);
+    });
+    const talk = (ms: number) => {
+      const audio = speech(ms);
+      for (let off = 0; off < audio.length; off += 160) {
+        ws.send(JSON.stringify({ event: "media", media: { payload: Buffer.from(audio.subarray(off, off + 160)).toString("base64") } }));
+      }
+    };
+    ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } }));
+    await until(() => marks.length === 1);
+    await run({ ws, events, marks, closed, talk });
+  } finally {
+    await streams.close();
+    server.closeAllConnections();
+    server.close();
+  }
+}
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -253,43 +315,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
     await withModel(() => status, (llmUrl) =>
       withStore(async (store) => {
         vi.stubEnv("BLUEBOX_LLM_URL", llmUrl);
-        const events: string[] = [];
-        const streams = createTelephonyStreamHandler({
-          store,
-          voiceClient: createCliVoiceClient({ dataDir: store.dataDir, testMode: true }),
-          relayHub: await Effect.runPromise(createChatRelayHub()),
-          webhookSecret: "stream-test-secret",
-          getBaseUrl: () => "https://bluebox.example.test",
-          onEvent: (line) => events.push(line),
-        });
-        const server = http.createServer();
-        server.on("upgrade", (req, socket, head) => streams.handleUpgrade(req, socket, head));
-        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-        try {
-          const twiml = streams.handleHttp({
-            method: "POST",
-            pathname: "/api/telephony/twiml",
-            headers: { "x-bluebox-telephony-token": "stream-test-secret" },
-            rawBody: new URLSearchParams({ From: "+14155550123", To: "+14155550199", Direction: "inbound" }).toString(),
-            searchParams: { callId: "stream-1" },
-          });
-          const token = /token=([^"&]+)/.exec(String(twiml?.body))?.[1] ?? "";
-          const ws = new WebSocket(`ws://127.0.0.1:${String((server.address() as AddressInfo).port)}/api/telephony/stream?token=${token}`);
-          await new Promise<void>((resolve) => ws.once("open", resolve));
-          const marks: string[] = [];
-          const closed = new Promise<number>((resolve) => ws.once("close", resolve));
-          ws.on("message", (raw: Buffer) => {
-            const msg = JSON.parse(raw.toString("utf8")) as { readonly event: string; readonly mark?: { readonly name: string } };
-            if (msg.mark) marks.push(msg.mark.name);
-          });
-          const talk = (ms: number) => {
-            const audio = speech(ms);
-            for (let off = 0; off < audio.length; off += 160) {
-              ws.send(JSON.stringify({ event: "media", media: { payload: Buffer.from(audio.subarray(off, off + 160)).toString("base64") } }));
-            }
-          };
-          ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } }));
-          await until(() => marks.length === 1);
+        await withMediaStream(store, await Effect.runPromise(createChatRelayHub()), async ({ ws, events, closed, talk }) => {
           talk(400);
           await pause(60);
           talk(500);
@@ -307,13 +333,32 @@ describe('a real phone line follows the SIP rules and never goes silent without 
           expect(await closed).toBe(1011);
           expect(events[0]).toContain("stream-1: Bluebox could not answer: Local brain HTTP 500");
           await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).call).toMatchObject({ status: "CallFailed" }));
-        } finally {
-          await streams.close();
-          server.closeAllConnections();
-          server.close();
-        }
+        });
       }),
     );
+  }, 30_000);
+
+  test('a media stream says the goodbye of a connected agent and then hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withStore(async (store) => {
+      const hub = await Effect.runPromise(createChatRelayHub());
+      await withMediaStream(store, hub, async ({ ws, marks, closed, talk }) => {
+        const answer = async (reply: string, endCall: boolean) => {
+          const heard = Effect.runPromise(hub.pollPendingTurn({ waitMs: 15_000 }));
+          await pause(50);
+          talk(400);
+          await Effect.runPromise(hub.submitAgentReply({ turnId: (await heard)?.turnId, reply, endCall }));
+        };
+        await answer("We open at nine.", false);
+        await until(() => marks.length === 2);
+        await pause(1500);
+        expect(ws.readyState).toBe(WebSocket.OPEN);
+        await answer("Goodbye then.", true);
+        expect(await closed).toBe(1000);
+        expect(marks).toHaveLength(3);
+        await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("Goodbye then."));
+        expect((await turnsOfLatestCall(store)).call?.status).toBe("CallCompleted");
+      });
+    });
   }, 30_000);
 });
 
@@ -340,6 +385,7 @@ describe('what the voice made becomes phone sound (spec/voice/index.md, "Story: 
             isOpen: () => true,
             onTrouble: (trouble) => reject(new Error(trouble)),
             giveUp: () => undefined,
+            onGoodbye: () => undefined,
             sendAudio: (ulaw) => resolve(ulaw.length),
           }).open();
         });
@@ -352,16 +398,21 @@ describe('what the voice made becomes phone sound (spec/voice/index.md, "Story: 
 });
 
 describe('a connected agent answers real calls (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
-  test('an agent on the stdio MCP server hears the caller of "bluebox call live" and its reply is spoken (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+  async function withCallAndAgent(
+    run: (line: {
+      readonly dir: string;
+      readonly company: Parameters<Parameters<typeof withPhoneCompany>[0]>[0];
+      readonly call: () => ReturnType<typeof bluebox>;
+      readonly tool: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      readonly waitForCaller: () => Promise<{ readonly heard: Promise<HeardTurn> }>;
+    }) => Promise<void>,
+  ): Promise<void> {
     vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
     await withServe(["--test-voice"], ({ dir }) =>
-      withPhoneCompany(async ({ port, requests, respond, hangUp, talk }) => {
+      withPhoneCompany(async (company) => {
         const relayFile = path.join(dir, "relay.json");
         expect(fs.statSync(relayFile).mode & 0o777).toBe(0o600);
         await withBlueboxStore(dir, allowCalls);
-        const call = () =>
-          bluebox(["call", "live", "--mode", "Carrier", "--to", "+14155550101", "--sip-host", "127.0.0.1", "--sip-port", String(port), "--sip-user", "t", "--data-dir", dir]);
-
         const agent = spawn(process.execPath, [path.join(REPO_ROOT, "packages/cli/src/main.ts"), "mcp", "--stdio", "--data-dir", dir], {
           stdio: ["pipe", "pipe", "inherit"],
         });
@@ -372,7 +423,10 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
             answers[msg.id] = JSON.parse(msg.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
           });
           const send = (message: Record<string, unknown>) => agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-          const tool = async (id: number, name: string, args: Record<string, unknown>) => {
+          let asked = 1;
+          const tool = async (name: string, args: Record<string, unknown>) => {
+            asked += 1;
+            const id = asked;
             send({ id, method: "tools/call", params: { name, arguments: args } });
             await until(() => answers[id] !== undefined);
             return answers[id] ?? {};
@@ -385,29 +439,79 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
           const waitingAgents = async () =>
             ((await (await fetch(`${String(url)}/api/relay/agents`, { headers: { authorization: `Bearer ${String(callerKey)}` } })).json()) as { readonly count: number }).count;
           expect((await fetch(`${String(url)}/api/relay/agents`, { headers: { authorization: `Bearer ${String(chatKey)}` } })).status).toBe(401);
-          const heard = tool(2, "call_relay_poll", { timeoutMs: 7000 });
-          await vi.waitFor(async () => expect(await waitingAgents()).toBe(1), { timeout: 5000 });
-
-          const finished = call();
-          await until(() => requests.length === 1);
-          respond(requests[0], "200 OK");
-          await pause(100);
-          talk(400);
-          const { turn } = (await heard) as { readonly turn?: { readonly callId: string; readonly turnId: string; readonly heard: string } };
-          expect(turn?.heard.length).toBeGreaterThan(0);
-          expect(await tool(3, "call_relay_reply", { callId: turn?.callId, turnId: turn?.turnId, text: "We open at nine." })).toMatchObject({ delivered: true });
-          await withBlueboxStore(dir, async (store) => {
-            await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 20_000 });
-            expect((await turnsOfLatestCall(store)).turns[0]).toEqual(DISCLOSED);
+          await run({
+            dir,
+            company,
+            tool,
+            call: () =>
+              bluebox(["call", "live", "--mode", "Carrier", "--to", "+14155550101", "--sip-host", "127.0.0.1", "--sip-port", String(company.port), "--sip-user", "t", "--data-dir", dir]),
+            waitForCaller: async () => {
+              const heard = tool("call_relay_poll", { timeoutMs: 15_000 }).then(({ turn }) => turn as HeardTurn);
+              await vi.waitFor(async () => expect(await waitingAgents()).toBe(1), { timeout: 5000 });
+              return { heard };
+            },
           });
-          hangUp(requests[0]);
-          expect((await finished).code).toBe(0);
         } finally {
           agent.stdin.end();
           await new Promise<void>((resolve) => agent.once("exit", () => resolve()));
         }
       }),
     );
+  }
+
+  test('an agent on the stdio MCP server hears the caller of "bluebox call live" and its reply is spoken (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withCallAndAgent(async ({ dir, company: { requests, respond, hangUp, talk }, call, tool, waitForCaller }) => {
+      const { heard } = await waitForCaller();
+      const finished = call();
+      await until(() => requests.length === 1);
+      respond(requests[0], "200 OK");
+      await pause(100);
+      talk(400);
+      const turn = await heard;
+      expect(turn.heard.length).toBeGreaterThan(0);
+      expect(await tool("call_relay_reply", { callId: turn.callId, turnId: turn.turnId, text: "We open at nine." })).toMatchObject({ delivered: true });
+      await withBlueboxStore(dir, async (store) => {
+        await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 20_000 });
+        expect((await turnsOfLatestCall(store)).turns[0]).toEqual(DISCLOSED);
+      });
+      hangUp(requests[0]);
+      expect((await finished).code).toBe(0);
+    });
+  }, 60_000);
+
+  test('an agent that says goodbye with endCall is heard out and then the call is hung up, and an ordinary answer keeps it open (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withCallAndAgent(async ({ dir, company: { requests, respond, talk }, call, tool, waitForCaller }) => {
+      const first = await waitForCaller();
+      const finished = call();
+      await until(() => requests.length === 1);
+      respond(requests[0], "200 OK");
+      await pause(100);
+      talk(400);
+      const { callId, turnId } = await first.heard;
+      expect(await tool("call_relay_reply", { callId, turnId, text: "We open at nine." })).toMatchObject({ delivered: true, endCall: false, callEnded: false });
+      const agentTexts = async (store: BlueboxStoreHandle) =>
+        (await turnsOfLatestCall(store)).turns.filter(({ speaker }) => speaker === "TurnAgent").map(({ text }) => text);
+      await withBlueboxStore(dir, async (store) => {
+        await vi.waitFor(async () => expect((await agentTexts(store)).at(-1)).toBe("We open at nine."), { timeout: 20_000 });
+        await pause(2000);
+        expect(requests.map(({ method }) => method)).toEqual(["INVITE", "ACK"]);
+
+        const second = await waitForCaller();
+        talk(400);
+        const last = await second.heard;
+        expect(await tool("call_relay_reply", { callId, turnId: last.turnId, text: "Goodbye then.", endCall: true })).toMatchObject({
+          delivered: true,
+          endCall: true,
+          hangsUpAfterSpeaking: true,
+        });
+        await until(() => requests.some(({ method }) => method === "BYE"));
+        const [bye = requests[0]] = requests.filter(({ method }) => method === "BYE");
+        respond(bye, "200 OK");
+        expect(await finished).toMatchObject({ code: 0, out: expect.stringContaining("finished (") as string });
+        expect(await agentTexts(store)).toEqual([AI_DISCLOSURE_LINE, "We open at nine.", "Goodbye then."]);
+        expect((await turnsOfLatestCall(store)).call).toMatchObject({ status: "CallCompleted", outcome: "completed" });
+      });
+    });
   }, 60_000);
 
   test('without a model or a waiting agent nobody is called, and the agent is told when Bluebox is off (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {

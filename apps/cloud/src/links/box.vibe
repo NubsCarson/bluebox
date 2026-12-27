@@ -215,7 +215,7 @@ export class Box extends DurableObject<Env> {
     const answered = await runPromise(
       Effect.callback<BoxAnswer>((resume) => {
         this.#waiting.set(id, { agentId: agent.id, answer: (answer) => resume(succeed(answer)) })
-        if (!tell(computer, { type: "ask", id, agent: agent.name, permissions: agent.permissions, body })) {
+        if (!tell(computer, { type: "ask", id, agent: { id: agent.id, name: agent.name }, permissions: agent.permissions, body })) {
           resume(succeed({ refused: "OFFLINE" }))
         }
       }) |> timeoutOption(%, `${CLOUD_LIMITS.linkAnswerSeconds} seconds`),

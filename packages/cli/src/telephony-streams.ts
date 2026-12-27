@@ -47,6 +47,8 @@ const TELNYX_REPLAY_WINDOW_SEC = 300;
 const CARRIER_HANG_UP_TIMEOUT_MS = 3000;
 const CARRIER_HANG_UP_WAITS_MS = [500, 1000, 2000, 4000, 8000];
 const STREAM_CLOSE_GRACE_MS = 300;
+const LINE_BYTES_PER_MS = 8;
+const GOODBYE_TAIL_MS = 500;
 const SHUTDOWN_HANG_UP_BUDGET_MS = 3000;
 const CARRIER_ALREADY_OVER = /"code":\s*"?(21220|90018)"?/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -324,6 +326,7 @@ function attachTelephonySocket(
   let isTelnyx = false;
   let hangUpRequest: CarrierHangUp | undefined;
   let hangingUp: Promise<void> | undefined;
+  let heardOutAt = 0;
 
   const isOpen = () => hangingUp === undefined && ws.readyState === WebSocket.OPEN;
 
@@ -347,7 +350,13 @@ function attachTelephonySocket(
     giveUp: (trouble) => {
       void hangUp("the call could not go on", trouble);
     },
+    onGoodbye: () => {
+      void Effect.runPromise(Effect.sleep(Duration.millis(Math.max(0, heardOutAt - Date.now()) + GOODBYE_TAIL_MS))).then(() =>
+        hangUp("goodbye"),
+      );
+    },
     sendAudio: (ulaw) => {
+      heardOutAt = Math.max(heardOutAt, Date.now()) + ulaw.length / LINE_BYTES_PER_MS;
       for (let offset = 0; offset < ulaw.length && isOpen(); offset += 160) {
         const payload = Buffer.from(ulaw.subarray(offset, offset + 160)).toString("base64");
         ws.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
@@ -381,8 +390,8 @@ function attachTelephonySocket(
       const confirmed = await closeCarrierLine();
       if (!confirmed) options.onEvent?.(`[bluebox] ${call.callId}: ${CARRIER_STILL_ON_THE_LINE}`);
       await row.end({
-        status: trouble === "" ? "CallKilled" : "CallFailed",
-        outcome: confirmed ? trouble || `stopped: ${reason}` : CARRIER_STILL_ON_THE_LINE,
+        status: trouble !== "" ? "CallFailed" : reason === "goodbye" ? "CallCompleted" : "CallKilled",
+        outcome: confirmed ? trouble || (reason === "goodbye" ? "completed" : `stopped: ${reason}`) : CARRIER_STILL_ON_THE_LINE,
         unconfirmed: !confirmed,
       });
     })();

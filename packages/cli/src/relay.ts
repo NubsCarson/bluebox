@@ -83,14 +83,14 @@ export async function askConnectedAgent(turn: {
   readonly callId: string;
   readonly heard: string;
   readonly objective: string;
-}): Promise<string | undefined> {
+}): Promise<{ readonly spoken: string; readonly endCall: boolean } | undefined> {
   const { relayHub, callId, heard, objective } = turn;
   const agentOnly = turn.brain.kind === "chat-relay";
   if (relayHub !== undefined && (agentOnly || (await Effect.runPromise(relayHub.activeAgentCount(callId))) > 0)) {
     const answer = await Effect.runPromise(
       relayHub.submitCallerTurn({ callId, heard, objective, timeoutMs: AGENT_REPLY_TIMEOUT_MS }),
     );
-    if (answer.status === "replied") return answer.reply;
+    if (answer.status === "replied") return { spoken: answer.reply, endCall: answer.endCall };
   }
   if (agentOnly) {
     throw new Error("No connected agent answered, and no language model is running.");

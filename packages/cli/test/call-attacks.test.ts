@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { AI_DISCLOSURE_LINE } from "@bluebox/core";
 import {
   createCallOrchestrator,
   createChatRelayHub,
@@ -14,7 +15,7 @@ import {
   type PersonPrompt,
 } from "@bluebox/phone";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import * as cliExports from "../src/index.ts";
 import {
@@ -27,6 +28,7 @@ import {
   listeningLine,
   mcpFor,
   person,
+  spokenOn,
   startSipCall,
   talkativeBrain,
   until,
@@ -37,9 +39,9 @@ import {
   type FakeMac,
   type PhoneAnswer,
 } from "./call-rig.ts";
-import { pause } from "./harness.ts";
+import { pause, serveIn } from "./harness.ts";
 
-const { commands, createCliVoiceClient, createTelephonyStreamHandler, dialSipCall, runCli, withBlueboxStore } = cliExports;
+const { commands, connectToRelay, createCliVoiceClient, createTelephonyStreamHandler, dialSipCall, runCli, withBlueboxStore } = cliExports;
 const OTHER_NUMBER = "+14155550142";
 const onMac = describe.skipIf(process.platform !== "darwin");
 const auditOf = async (store: BlueboxStoreHandle) => (await Effect.runPromise(store.policyMachine.get())).auditLog;
@@ -338,6 +340,46 @@ onMac('Bluebox presses Call only while nobody has stopped it, and an agent canno
         ),
       );
     });
+  }, 60_000);
+
+  test('a connected agent that says goodbye with endCall is heard out and then hung up on a Mac call, and each answer is written down once (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withFakeMac((mac) =>
+      serveIn(mac.dir, ["--test-voice"], () =>
+        withBlueboxStore(mac.dir, async (store) => {
+          const relay = connectToRelay(mac.dir);
+          const mcp = await mcpFor(store, person(false).ask, relay);
+          const waitForCaller = async (says: string) => {
+            const heard = mcp("call_relay_poll", { timeoutMs: 25_000 });
+            await vi.waitFor(async () => expect(await Effect.runPromise(relay.activeAgentCount())).toBe(1), { timeout: 5_000 });
+            mac.set("caller-says", says);
+            return heard as Promise<{ readonly turn: { readonly callId: string; readonly turnId: string; readonly heard: string } }>;
+          };
+          const first = waitForCaller("Hello who is this");
+          await until(() => fs.existsSync(path.join(mac.dir, "caller-says")), 5_000);
+          const call = mac.startCall(person(true).ask, "--objective", "Ask for the opening hours");
+          const { turn } = await first;
+          const normal = await mcp("call_relay_reply", { callId: turn.callId, turnId: turn.turnId, text: "We open at nine." });
+          expect(normal).toMatchObject({ delivered: true, endCall: false, callEnded: false });
+          expect(normal).not.toHaveProperty("hangsUpAfterSpeaking");
+          await until(() => spokenOn(mac).includes("We open at nine."), 10_000);
+          await pause(1500);
+          expect(mac.onCall()).toBe(true);
+
+          const { turn: last } = await waitForCaller("Thank you and bye");
+          expect(
+            await mcp("call_relay_reply", { callId: last.callId, turnId: last.turnId, text: "Goodbye then.", endCall: true }),
+          ).toMatchObject({ delivered: true, endCall: true, hangsUpAfterSpeaking: true });
+          expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("finished (") as string });
+          expect(spokenOn(mac).at(-1)).toBe("Goodbye then.");
+          expect(mac.steps()).toEqual(["mic BlackHole 2ch", `dial tel:${NUMBER}`, "end pressed", "mic Room Mic"]);
+          expect(await latestCall(store)).toMatchObject({ callId: turn.callId, status: "CallCompleted", outcome: "completed" });
+          const { turns } = (await mcp("call_status", { callId: turn.callId })) as { readonly turns: readonly { readonly text: string }[] };
+          expect(turns.map(({ text }) => text).sort()).toEqual(
+            ["Hello who is this", AI_DISCLOSURE_LINE, "We open at nine.", "Thank you and bye", "Goodbye then."].sort(),
+          );
+        }),
+      ),
+    );
   }, 60_000);
 
   test('a claim that the call was hung up by hand never replaces pressing End (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {

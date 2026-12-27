@@ -33,6 +33,7 @@ import {
   withBlueboxStore,
 } from "../src/index.ts";
 import { runCliAsTestPerson } from "../src/testing.ts";
+import { withTmpDir } from "./harness.ts";
 
 vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
 
@@ -298,6 +299,18 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
     expect(validateBrainUrl("http://metadata.google.internal/v1").ok).toBe(false);
     expect(validateBrainUrl("http://127.0.0.1:4292/v1").ok).toBe(true);
     expect(validateBrainUrl("https://api.example.test/v1").ok).toBe(true);
+    for (const address of [
+      "https://nubs:planted-password@api.example.test/v1",
+      "https://planted-password@api.example.test/v1",
+      "https://api.example.test/v1?api_key=planted-password",
+      "https://api.example.test/v1#planted-password",
+      "https://nubs:planted-password@api example.test/v1",
+      "planted-password://api.example.test/v1",
+    ]) {
+      const refused = validateBrainUrl(address);
+      expect(refused.ok, address).toBe(false);
+      expect(JSON.stringify(refused), address).not.toContain("planted-password");
+    }
 
     const originalFetch = globalThis.fetch;
     try {
@@ -318,6 +331,33 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       globalThis.fetch = originalFetch;
     }
   });
+
+  test('a password or a key in the address of a language model is refused and shown nowhere (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (dir) => {
+      for (const name of ["BLUEBOX_LLM_URL", "ELIZA_API_URL"]) {
+        for (const address of ["https://nubs:planted-password@llm.example.test/v1", "https://llm.example.test/v1?api_key=planted-password"]) {
+          vi.stubEnv(name, address);
+          for (const argv of [
+            ["brain", "status"],
+            ["doctor"],
+            ["call", "rehearse", "--caller-turn", "Hello"],
+            ["call", "live", "--to", "+14155550101", "--dry-run"],
+            ["talk", "--dry-run"],
+          ]) {
+            const told = await invokeCli([...argv, "--data-dir", dir]);
+            expect(told.code, argv.join(" ")).not.toBe(0);
+            expect(`${told.stdout}${told.stderr}`, argv.join(" ")).not.toContain("planted-password");
+          }
+          expect((await invokeCli(["brain", "status"])).stderr).toContain("BLUEBOX_LLM_API_KEY");
+          vi.stubEnv(name, "");
+        }
+      }
+      vi.stubEnv("BLUEBOX_LLM_URL", "http://127.0.0.1:9/v1");
+      const told = await invokeCli(["brain", "status"]);
+      expect(told).toMatchObject({ code: 0, stdout: expect.stringContaining("http://127.0.0.1:9/v1") as string });
+      vi.stubEnv("BLUEBOX_LLM_URL", "");
+    });
+  }, 60_000);
 
   test('discoverLiveBrain selects explicit URL and falls back to Chat-Relay when offline (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const originalFetch = globalThis.fetch;

@@ -23,7 +23,8 @@ export default function RunPage() {
       </SystemWindow>
 
       <Way title="On your Mac or Linux computer">
-        <p>Best on a Mac with an Apple chip. Paste this into a terminal:</p>
+        <p>Best on a Mac with an Apple chip. Real calls need a Mac. On Linux you get voices and practice calls.</p>
+        <p>Paste this into a terminal:</p>
         <Command name="Install" text={INSTALL_LINE} />
         <p>
           It downloads what it needs, builds Bluebox and sets up the voices. It never asks for your password.{" "}
@@ -45,14 +46,14 @@ export default function RunPage() {
       </Way>
 
       <Way title="In a container">
-        <p>For Linux, or to try it without installing anything. You need Docker.</p>
+        <p>For Linux, or to try it without installing anything. You get voices and practice calls. You need Docker.</p>
         <Command name="Start the container" text={"git clone https://github.com/NubsCarson/bluebox\ncd bluebox\ndocker compose up -d"} />
         <p>The first start builds it and downloads the voices, so it takes a while. This then prints the link to the Control Panel:</p>
         <Command name="Link to the Control Panel" text="docker compose exec bluebox bluebox console" />
         <div>
           <h2 className="font-bold">What the container cannot do</h2>
           <ul className="list-disc pl-5">
-            <li>Calls through your iPhone</li>
+            <li>Real calls, through your iPhone or through a phone company. They need a Mac</li>
             <li>The voices and listening that need an Apple chip, and copying a voice</li>
             <li>Hear your microphone or play through your loudspeaker</li>
             <li>Look up your Mac contacts</li>

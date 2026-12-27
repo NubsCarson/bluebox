@@ -323,7 +323,9 @@ export const setupCommand = defineCommand({
         return {
           ok: false,
           exitCode: 1,
-          message: `Could not install SKILL.md (source=${skillSrc}).`,
+          message: fs.existsSync(skillSrc)
+            ? "No agent was found (looked for ~/.agents, ~/.claude, ~/.codex and ~/.gemini/antigravity). Install an agent first, then run this again."
+            : `The skill file is missing: ${skillSrc}`,
         };
       }
       return {

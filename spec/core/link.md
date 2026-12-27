@@ -51,6 +51,20 @@ pure def lawAPrivateVoiceNeverPasses(permission: Permission): bool =
   not(voicePasses(permission, true))
 ```
 
+### An agent on a link sees only the calls it prepared, and never what was said in them
+
+Calls the person or another agent made do not show over a link: no number, no task, no voice and no words. Of a call it prepared itself an agent sees the number, the task and how it ended. It hears what is said only while the call runs, when the person allowed it to talk in calls. The person's own computer checks this, so the hosted service cannot see the person's own calls either.
+
+```quint
+pure val preparedByValues = Set("agent-1", "agent-2", "")
+
+pure def callShows(preparedBy: str, agentId: str): bool =
+  agentId != "" and preparedBy == agentId
+
+pure def lawACallOfThePersonNeverShows(agentId: str): bool =
+  not(callShows("", agentId))
+```
+
 ### A request passes only from an agent the person approved, to a connected computer, within the month's limits
 
 The person approves each agent and can remove each one. When too many agents ask at once, the oldest question makes room for the newest, and an approved agent stays. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed. What it used in the month stays with the account, and the next link starts from there.

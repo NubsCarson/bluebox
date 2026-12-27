@@ -1193,6 +1193,58 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
     });
   }, 30_000);
 
+  test('the printed MCP settings start Bluebox from any folder, for the source, the one-line install and the container (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withTmpDir(async (dir) => {
+      const settings = async () => {
+        const printed = await invokeCli(["mcp", "--settings", "--data-dir", dir]);
+        const { mcpServers } = JSON.parse(printed.stdout) as {
+          readonly mcpServers: { readonly bluebox: { readonly command: string; readonly args: readonly string[]; readonly url?: string } };
+        };
+        return mcpServers.bluebox;
+      };
+      const { command, args } = await settings();
+      const agent = spawn(command, [...args], { cwd: os.homedir(), stdio: ["pipe", "pipe", "inherit"] });
+      const exited = new Promise<void>((resolve) => agent.once("exit", () => resolve()));
+      const answer = new Promise<string>((resolve) => agent.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8"))));
+      agent.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agent", version: "1" } } })}\n`,
+      );
+      expect(JSON.parse(await answer)).toMatchObject({ id: 1, result: { serverInfo: { name: "bluebox" } } });
+      agent.stdin.end();
+      await exited;
+
+      vi.stubEnv("BLUEBOX_COMMAND", "~/.local/bin/bluebox");
+      expect(await settings()).toEqual({ command: path.join(os.homedir(), ".local/bin/bluebox"), args: ["mcp", "--stdio", "--data-dir", dir] });
+      vi.stubEnv("BLUEBOX_COMMAND", "docker compose exec bluebox bluebox");
+      expect((await settings()).url).toBe("http://127.0.0.1:4290/mcp");
+      vi.unstubAllEnvs();
+    });
+  }, 30_000);
+
+  test('messages on a fresh computer say what to do (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      vi.stubEnv("HOME", dir);
+      const none = await invokeCli(["setup", "--install-skill"]);
+      expect(none).toMatchObject({ code: 1, stderr: expect.stringContaining("No agent was found (looked for ~/.agents, ~/.claude,") as string });
+      fs.mkdirSync(path.join(dir, ".claude"));
+      expect((await invokeCli(["setup", "--install-skill"])).stdout).toContain(path.join(dir, ".claude/skills/bluebox/SKILL.md"));
+      vi.unstubAllEnvs();
+
+      fs.writeFileSync(path.join(dir, "sounddevice.py"), 'raise OSError("PortAudio library not found")\n');
+      const native = path.join(REPO_ROOT, "packages/voice/native");
+      const script = "import bluebox_client\ntry:\n    bluebox_client.require_sounddevice()\nexcept RuntimeError as exc:\n    print(exc)";
+      const { stdout } = await promisify(execFile)("python3", ["-c", script], {
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: `${dir}:${native}` },
+      });
+      expect(stdout).toContain("sudo apt install libportaudio2");
+
+      const lastWords = fs.readFileSync(path.join(native, "setup-voice-env.sh"), "utf8").trimEnd().split("\n").slice(-4).join("\n");
+      const says = async (env: Record<string, string>) => (await promisify(execFile)("bash", ["-c", lastWords], { env: { PATH: process.env.PATH, ...env } })).stdout;
+      expect(await says({})).toContain("pnpm bluebox serve --spawn-voice");
+      expect(await says({ BLUEBOX_COMMAND: "/home/ann/.local/bin/bluebox" })).not.toContain("pnpm");
+    });
+  }, 30_000);
+
   test('the worker itself refuses websites and other computers (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
     await withTmpDir(async (dir) => {
       fs.mkdirSync(path.join(dir, "fastapi"));
