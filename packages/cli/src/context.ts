@@ -51,7 +51,7 @@ export function createCliVoiceClient(options: {
   const testMode =
     options.testMode === true || process.env.BLUEBOX_VOICE_TEST_SYNTH === "1";
   const host = options.voiceHost ?? DEFAULT_VOICE_DAEMON_HOST;
-  const port = options.voicePort ?? DEFAULT_VOICE_DAEMON_PORT;
+  const port = options.voicePort ?? (Number(process.env.BLUEBOX_VOICE_PORT) || DEFAULT_VOICE_DAEMON_PORT);
   return createVoiceClient({
     mode: testMode ? "test" : "daemon",
     baseUrl: `http://${host}:${String(port)}`,

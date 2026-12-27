@@ -117,7 +117,7 @@ it.effect(
       const safeSnap = try readSnapshot()
       try Effect.try(() => {
         assert.deepStrictEqual(safeSnap.policy.configuredSecretIds, [CARTESIA_API_KEY_SECRET_ID])
-        assert.strictEqual(safeSnap.metadata.engines.find((e) => e.id === "cartesia")?.ready, true)
+        assert.deepStrictEqual(safeSnap.metadata.engines.map((e) => e.id), ["paradee", "kokoro", "phonon2", "fluidaudio"])
         assert.deepStrictEqual(safeSnap.policy.keyring, Policy.emptyKeyring)
         assert.strictEqual(JSON.stringify(safeSnap).includes("sk_car_secret_value_123456"), false)
       })

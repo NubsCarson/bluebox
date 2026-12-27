@@ -42,7 +42,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "voice_speak",
-    description: "Synthesize speech audio using the local Bluebox voice daemon (Paradee-8M, Kokoro-82M, or Cartesia-compatible backend).",
+    description: "Synthesize speech audio using the local Bluebox voice daemon (Paradee-8M or Kokoro-82M, or Pocket-TTS for a cloned voice).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -80,7 +80,6 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       required: ["name", "audioBase64", "speakerConsent"],
       properties: {
-        voiceId: { type: "string", minLength: 1, maxLength: 128 },
         name: { type: "string", minLength: 1, maxLength: 120 },
         description: { type: "string", maxLength: 500 },
         language: { type: "string", minLength: 1, maxLength: 32 },

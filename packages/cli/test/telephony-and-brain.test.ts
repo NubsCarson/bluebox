@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createChatRelayHub } from "@bluebox/phone";
 import { Duration, Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import {
   buildSdpOffer,
@@ -43,6 +43,8 @@ import {
   validateBrainUrl,
   withBlueboxStore,
 } from "../src/index.ts";
+
+vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const CLI_MAIN = path.join(REPO_ROOT, "packages/cli/src/main.ts");

@@ -10,6 +10,7 @@ import {
   type ConsoleActionRequest,
   type ConsoleServices,
   type ConsoleSnapshot,
+  type IssuedToken,
 } from "./runtime.vibe";
 
 type ConsoleRuntime = ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
@@ -26,13 +27,23 @@ interface ConsoleStoreState {
   readonly connectionState: ConsoleConnectionState;
   readonly audition: VoiceAuditionState;
   readonly actionError: string;
+  readonly issuedToken: IssuedToken | undefined;
 }
 
 interface ConsoleStore {
   readonly get: () => ConsoleStoreState;
   readonly dispatch: (request: ConsoleActionRequest) => void;
   readonly auditionVoice: (voiceId: string, transcript: string) => void;
+  readonly cloneVoice: (sample: VoiceSample) => void;
+  readonly hideIssuedToken: () => void;
   readonly subscribe: (listener: () => void) => () => void;
+}
+
+export interface VoiceSample {
+  readonly clip: File;
+  readonly name: string;
+  readonly language: string;
+  readonly access: Voice.VoiceAccess;
 }
 
 const IDLE_AUDITION: VoiceAuditionState = { status: "idle", voiceId: "", message: "" };
@@ -40,6 +51,7 @@ const SNAPSHOT_TIMEOUT_MS = 8_000;
 const ACTION_TIMEOUT_MS = 15_000;
 const KILL_SWITCH_TIMEOUT_MS = 8_000;
 const AUDITION_TIMEOUT_MS = 20_000;
+const CLONE_TIMEOUT_MS = 120_000;
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -172,6 +184,29 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?
   return await response.blob();
 }
 
+async function postVoiceSample(sample: VoiceSample, signal: AbortSignal): Promise<ConsoleSnapshot> {
+  const form = new FormData();
+  form.set("clip", sample.clip);
+  form.set("name", sample.name);
+  form.set("language", sample.language);
+  form.set("access", sample.access === "VoicePublic" ? "public" : "private");
+  form.set("speaker_consent", "true");
+  const response = await fetch("/voices/clone", {
+    method: "POST",
+    body: form,
+    signal: combineSignalWithTimeout(signal, CLONE_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as unknown;
+    throw new Error(extractErrorMessage(payload, `The voice was not cloned (HTTP ${String(response.status)})`));
+  }
+  const snapshot = await fetchLiveSnapshot(signal);
+  if (typeof snapshot === "string") {
+    throw new Error("The voice was cloned, but the Control Panel lost its connection.");
+  }
+  return snapshot;
+}
+
 async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | "locked" | "disconnected"> {
   const response = await fetch("/api/console/snapshot", {
     headers: { accept: "application/json", ...consoleHeaders() },
@@ -206,6 +241,7 @@ function isSameStoreState(prev: ConsoleStoreState, next: ConsoleStoreState): boo
   return (
     prev.connectionState === next.connectionState &&
     prev.actionError === next.actionError &&
+    prev.issuedToken === next.issuedToken &&
     Object.is(prev.audition, next.audition) &&
     prev.snapshot.mode === next.snapshot.mode &&
     prev.snapshot.dataDir === next.snapshot.dataDir &&
@@ -284,6 +320,7 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
     connectionState: probeEnabled ? "connecting" : "disconnected",
     audition: IDLE_AUDITION,
     actionError: "",
+    issuedToken: undefined,
   };
   let liveMode = false;
   let auditionSeq = 0;
@@ -334,7 +371,13 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
 
         if (gen !== dispatchGen) return;
         if (outcome.ok) {
-          emit({ ...state, snapshot: outcome.snapshot, connectionState: "live", actionError: "" });
+          emit({
+            ...state,
+            snapshot: outcome.snapshot,
+            connectionState: "live",
+            actionError: "",
+            issuedToken: outcome.snapshot.issuedToken ?? state.issuedToken,
+          });
         } else {
           emit({
             ...state,
@@ -438,10 +481,26 @@ function storeFor(runtime: ConsoleRuntime): ConsoleStore {
     };
   };
 
+  const cloneVoice = (sample: VoiceSample) => {
+    runtime.runFork(
+      Effect.tryPromise({
+        try: (signal) => postVoiceSample(sample, signal),
+        catch: (cause) => toErrorMessage(cause),
+      }).pipe(
+        Effect.match({
+          onFailure: (actionError) => emit({ ...state, actionError }),
+          onSuccess: (snapshot) => emit({ ...state, snapshot, actionError: "" }),
+        }),
+      ),
+    );
+  };
+
   const store: ConsoleStore = {
     get: () => state,
     dispatch,
     auditionVoice,
+    cloneVoice,
+    hideIssuedToken: () => emit({ ...state, issuedToken: undefined }),
     subscribe: (listener) => {
       listeners.add(listener);
       if (!active) {
@@ -522,13 +581,8 @@ export interface ConsoleActions {
   readonly completeCall: (callId: string) => void;
   readonly killCall: (callId: string) => void;
   readonly setDaemonStatus: (nextStatus: Voice.DaemonStatus) => void;
-  readonly cloneVoice: (input: {
-    readonly name: string;
-    readonly engine: Voice.VoiceEngineKind;
-    readonly language: string;
-    readonly access: Voice.VoiceAccess;
-    readonly speakerConsent: boolean;
-  }) => void;
+  readonly cloneVoice: (sample: VoiceSample) => void;
+  readonly hideIssuedToken: () => void;
   readonly deleteVoice: (voiceId: string) => void;
   readonly auditionVoice: (voiceId: string, transcript: string) => void;
   readonly startPairing: (clientName: string) => void;
@@ -543,6 +597,7 @@ export function useConsole(runtime?: ConsoleRuntime): {
   readonly connectionState: ConsoleConnectionState;
   readonly audition: VoiceAuditionState;
   readonly actionError: string;
+  readonly issuedToken: IssuedToken | undefined;
   readonly actions: ConsoleActions;
 } {
   const store = storeFor(runtime ?? getDefaultConsoleRuntime());
@@ -564,7 +619,8 @@ export function useConsole(runtime?: ConsoleRuntime): {
       completeCall: (callId) => store.dispatch({ action: "completeCall", payload: { callId } }),
       killCall: (callId) => store.dispatch({ action: "killCall", payload: { callId } }),
       setDaemonStatus: (nextStatus) => store.dispatch({ action: "setDaemonStatus", payload: { nextStatus } }),
-      cloneVoice: (payload) => store.dispatch({ action: "cloneVoice", payload }),
+      cloneVoice: store.cloneVoice,
+      hideIssuedToken: store.hideIssuedToken,
       deleteVoice: (voiceId) => store.dispatch({ action: "deleteVoice", payload: { voiceId } }),
       auditionVoice: store.auditionVoice,
       startPairing: (clientName) => store.dispatch({ action: "startPairing", payload: { clientName } }),
@@ -581,6 +637,7 @@ export function useConsole(runtime?: ConsoleRuntime): {
     connectionState: storeState.connectionState,
     audition: storeState.audition,
     actionError: storeState.actionError,
+    issuedToken: storeState.issuedToken,
     actions,
   };
 }

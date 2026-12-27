@@ -14,9 +14,8 @@ Bluebox is a **100% MIT-licensed, 100% agent-agnostic**, local-first **Voice OS*
    - `Rehearsal` — Free local dry-run, zero real dialing.
    - `Carrier` — Zero-click PSTN calling via **Direct pure-Node SIP/RTP** (zero tunnels/webhooks — works with Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS) **or** **Twilio / Telnyx Media Streams WebSocket** (`/api/telephony/{twiml,texml,stream}`).
    - `MacContinuity` — Free outbound calling through your own iPhone (`BlackHole 2ch` + CoreAudio tap + `BlueboxHelper.app` Accessibility auto-press for macOS NotificationCenter `Click to Call` banners, or 1-click manual).
-2. **Voice Engine (Local-First $0 + Optional Cloud Fallback):**
+2. **Voice Engine (Local, $0):**
    - Local default: `Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` (local zero-shot cloning), `Phonon-2 MLX`, `Parakeet-v3`, `Faster-Whisper`.
-   - Optional Cloud fallback: `Cartesia Cloud` / `OpenAI Audio` only if the user explicitly seals a key in the Control Panel.
 3. **Call Brain (Connected Agent MCP First):**
    - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live with zero extra local LLM needed.
    - Standalone fallback (CLI or 24/7 inbound SIP/Streams): `--llm-url` (Grok / OpenAI / OpenRouter) → **ElizaOS v4** (`:3000`, first-class optional, never forced) → **Local MLX (`:4292`) / Ollama (`:11434`) / LM Studio (`:1234`)**.
@@ -69,7 +68,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 1. **NEVER self-approve agent pairing or OAuth consent.** A pairing shows a code. Only the person approves it, in the Control Panel or with `bluebox pair approve <code>`. The `/oauth/authorize` page cannot approve anything; it continues once the person has.
 2. **NEVER self-approve live outbound calls or auto-allowlist contacts.** Under `LocalSafe`, live dialing is mathematically blocked. Under `Supervised`, agents may look up contacts read-only (`contacts_search`), call `call_rehearse` and `call_prepare`, then present the exact matched name and E.164 number, and give the person the `bluebox call live` command to run.
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox — never to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
-4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Provider keys (optional Cartesia Cloud or LLM keys) are sealed locally at rest and never exposed in tool outputs or snapshots. Never pass raw secrets into call objectives or `call_relay_reply`.
+4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Keys belong in environment variables on the person's computer (see `.env.example`). Bluebox never prints them; `brain status` and `doctor` only say `hasApiKey`. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
 6. **NEVER say that a call was recorded.** Bluebox keeps the written turns of a call and no audio.
 7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard).
@@ -158,7 +157,7 @@ Every tool validates inputs with Ajv (`additionalProperties: false`) and execute
 - `voice_list` — List active built-in & cloned voices plus daemon readiness (`includeInactive`, `language`).
 - `voice_speak` — Synthesize speech audio (`text`, optional `voiceId`, `modelId`, `format`, `sampleRate`, `speed`).
 - `voice_transcribe` — Transcribe base64 WAV/PCM audio (`audioBase64`, optional `mimeType`, `language`, `model`).
-- `voice_clone` — Clone a custom voice locally via `Pocket-TTS` (`name`, `audioBase64`, `speakerConsent: true`, optional `voiceId`, `description`, `language`, `access`).
+- `voice_clone` — Clone a custom voice locally via `Pocket-TTS` (`name`, `audioBase64`, `speakerConsent: true`, optional `description`, `language`, `access`). The result carries the new `voiceId`.
 
 ### Contacts (Read-Only macOS Lookup)
 - `contacts_search` — Search local macOS `Contacts.app` read-only by name, nickname, organization, or note (`query`, optional `limit` `1..25`, default `10`). Returns matched display names and phone numbers normalized to E.164 (`{ label, raw, e164 }`). On non-macOS or when Contacts permission is denied, degrades gracefully (`supported: false` + remediation hint). **Strictly read-only:** NEVER auto-allowlists or auto-dials; always confirm the exact name and E.164 number with the human before preparing a call. Requires `contacts:read` scope on remote OAuth tokens.
@@ -265,13 +264,13 @@ Keep spoken replies concise, natural, free of markdown/code/secrets, and under 4
 
 ## 6. ElizaOS v4 Plugin (`@elizaos/plugin-bluebox`)
 
-Drop `blueboxPlugin` into any ElizaOS v4 (`@elizaos/core >= 4.0.0-alpha.0`) `AgentRuntime`:
+The plugin is not on npm. Use it from this repository (`packages/eliza-bridge`, after `pnpm build`) in an ElizaOS v4 (`@elizaos/core >= 4.0.0-alpha.0`) `AgentRuntime`:
 
 ```ts
 import { blueboxPlugin, createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox";
 ```
 
-- Automatically registers `TEXT_TO_SPEECH` and `TRANSCRIPTION` at priority `-50` (outranking `plugin-localinference`'s `-100` while yielding to cloud providers at `0+`) with `modelMetadata: { local: true, streamable: true }` so `agent-host` discovers Bluebox as local ASR/TTS automatically.
+- Automatically registers `TEXT_TO_SPEECH` and `TRANSCRIPTION` at priority `-50` (outranking `plugin-localinference`'s `-100` while yielding to cloud providers at `0+`) with `modelMetadata: { local: true }` so `agent-host` discovers Bluebox as local ASR/TTS automatically. Speech comes back as one clip.
 - Registers `BlueboxService` (`"bluebox"`), `BlueboxTranscriptionService` (`"transcription"`, `ITranscriptionService`), `BLUEBOX_STATUS` provider, and 4 actions (`BLUEBOX_SPEAK`, `BLUEBOX_LIST_VOICES`, `BLUEBOX_PREPARE_CALL`, `BLUEBOX_CALL_STATUS`).
 - Configure with `BLUEBOX_BASE_URL` (default `http://127.0.0.1:4290`), optional `BLUEBOX_BEARER_TOKEN`, and `BLUEBOX_VOICE_ID` (default `af_heart`).
 

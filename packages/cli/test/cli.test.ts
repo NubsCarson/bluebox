@@ -67,6 +67,7 @@ afterAll(model.stop);
 beforeEach(() => {
   vi.stubEnv("BLUEBOX_LLM_URL", model.url);
   vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+  vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
 });
 
 describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
@@ -445,7 +446,12 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
             readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
           };
           expect(syncedSnap.voice.daemonStatus).toBe("DaemonReady");
-          expect(syncedSnap.metadata.engines.find((e) => e.id === "cartesia")?.ready).toBe(true);
+          expect(syncedSnap.metadata.engines).toMatchObject([
+            { id: "paradee", ready: false },
+            { id: "kokoro", ready: false },
+            { id: "phonon2", ready: false },
+            { id: "fluidaudio", ready: false },
+          ]);
 
           const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
             const res = await fetch(`${running.url}/api/console/action`, {
@@ -975,6 +981,32 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
     });
   });
 
+  test('setup reports only what was measured (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const items = async () => {
+        const { json } = await invokeCli(["setup", "--data-dir", dir, "--json"]);
+        const found = (json?.data as { readonly items: readonly { readonly id: string; readonly status: string; readonly detail: string }[] }).items;
+        return Object.fromEntries(found.map((item) => [item.id, item]));
+      };
+      vi.stubEnv("TELNYX_API_KEY", "x");
+      vi.stubEnv("TWILIO_ACCOUNT_SID", "x");
+      const running = await items();
+      expect(running["voice-local"]).toMatchObject({ status: "ready", detail: "Loaded and answering: test-synth, test-stt." });
+      expect(running["call-brain"]).toMatchObject({ status: "ready", detail: expect.stringContaining("tiny") as string });
+      expect(running["carrier-sip"]?.status).toBe("optional");
+
+      vi.stubEnv("BLUEBOX_TELEPHONY_SECRET", "x");
+      vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", process.execPath);
+      vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+      const nothing = await items();
+      vi.unstubAllGlobals();
+      expect(nothing["voice-local"]).toMatchObject({ status: "optional", detail: expect.stringContaining("no engine is running") as string });
+      expect(nothing["carrier-sip"]?.status).toBe("ready");
+      expect(nothing["call-brain"]).toMatchObject({ status: "optional", detail: expect.stringContaining("No language model is running") as string });
+    });
+  });
+
   test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     await withTmpDir(async (dir) => {
       await withBlueboxStore(dir, async (store) => {
@@ -1117,6 +1149,31 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
       expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
       expect(await socketStatus({ ...tunnel, authorization })).toBe(101);
       expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: { ...tunnel, authorization } })).status).toBe(401);
+    });
+  });
+
+  test('the Control Panel hands out a new token exactly once, and it works (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const headers = { "content-type": "application/json", "x-bluebox-console": loadConsoleKey(dir) };
+      const act = async (action: string, payload: Record<string, unknown>) =>
+        JSON.parse((await requestAs(`${url}/api/console/action`, { method: "POST", headers, body: JSON.stringify({ action, payload }) })).body) as {
+          readonly pairing: { readonly sessions: readonly { readonly sessionId: string }[] };
+          readonly issuedToken?: { readonly tokenId: string; readonly bearerToken: string };
+        };
+      const { pairing } = await act("startPairing", { clientName: "claude-code" });
+      const sessionId = pairing.sessions[0]?.sessionId;
+      expect((await act("approvePairing", { sessionId })).issuedToken).toBeUndefined();
+      const { issuedToken } = await act("collectPairing", { sessionId });
+      expect(issuedToken?.bearerToken).toMatch(/^bbx_/);
+      expect((await requestAs(`${url}/api/console/snapshot`, { headers })).body).not.toContain("bbx_");
+
+      const mcp = await requestAs(`${url}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${String(issuedToken?.bearerToken)}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "policy_status", arguments: {} } }),
+      });
+      expect(mcp.status).toBe(200);
+      expect(mcp.body).toContain("LocalSafe");
     });
   });
 

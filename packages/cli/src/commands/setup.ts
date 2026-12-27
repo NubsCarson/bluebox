@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { VoiceClient } from "@bluebox/voice";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
@@ -34,6 +35,7 @@ export interface SetupStatusReport {
   readonly items: readonly SetupCheckItem[];
 }
 
+const STREAM_SECRETS = ["TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"];
 const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
@@ -145,14 +147,14 @@ export function openMacSystemSettingsPane(
   return { ok: true, detail: `Opened macOS System Settings (${url}).` };
 }
 
-async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
-  const { inspectVoiceEnvironment } = await import("@bluebox/voice");
+async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
+  const [{ inspectVoiceEnvironment }, { Effect }] = await Promise.all([import("@bluebox/voice"), import("effect")]);
   const env = inspectVoiceEnvironment(dataDir);
   const helperAppPath = path.join(dataDir, "BlueboxHelper.app");
   const helperBin = resolvePhoneUiBin(dataDir);
   const helperAppExists = fs.existsSync(helperAppPath) || fs.existsSync(helperBin);
 
-  const [helperParsed, routeListOut, brain] = await Promise.all([
+  const [helperParsed, routeListOut, brain, voiceHealth] = await Promise.all([
     process.platform === "darwin" && helperAppExists
       ? runBlueboxHelper(dataDir, ["doctor"])
       : Promise.resolve(undefined),
@@ -160,6 +162,7 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
       ? runQuickCmdAsync(env.audioRouteBin, ["--list"], 4000)
       : Promise.resolve(undefined),
     discoverLiveBrain({ timeoutMs: 400 }),
+    Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
   ]);
 
   const accessibilityTrusted = Boolean(helperParsed?.trusted);
@@ -167,18 +170,26 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
   const sipHost = process.env.BLUEBOX_SIP_HOST?.trim() ?? "";
   const sipUser = process.env.BLUEBOX_SIP_USER?.trim() ?? "";
   const carrierSipReady = sipHost !== "" && sipUser !== "";
-  const carrierStreamsReady = Boolean(process.env.TWILIO_ACCOUNT_SID || process.env.TELNYX_API_KEY);
+  const carrierStreamsReady = STREAM_SECRETS.some((name) => (process.env[name] ?? "").trim() !== "");
   const venvReady = fs.existsSync(process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython);
+  const readyEngines = voiceHealth
+    ? [...voiceHealth.engines.tts, ...voiceHealth.engines.stt].filter((engine) => engine.ready).map((engine) => engine.id)
+    : [];
+  const modelRunning =
+    brain.selected.kind !== "chat-relay" && brain.probes.some((probe) => probe.kind === brain.selected.kind && probe.reachable);
 
   const items: SetupCheckItem[] = [
     {
       id: "voice-local",
       layer: "voice",
       label: "Local Voice Engine ($0)",
-      status: venvReady ? "ready" : "action_needed",
-      detail: venvReady
-        ? "Paradee-8M, Kokoro-82M, Pocket-TTS cloning, and Phonon-2 MLX ready locally."
-        : "Run packages/voice/native/setup-voice-env.sh to install local voice models.",
+      status: readyEngines.length > 0 ? "ready" : venvReady ? "optional" : "action_needed",
+      detail:
+        readyEngines.length > 0
+          ? `Loaded and answering: ${readyEngines.join(", ")}.`
+          : venvReady
+            ? 'Installed, but no engine is running. Start it with "bluebox serve --spawn-voice".'
+            : "Run packages/voice/native/setup-voice-env.sh to install local voice models.",
     },
     {
       id: "carrier-sip",
@@ -188,8 +199,8 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
       detail: carrierSipReady
         ? `Direct SIP configured (${sipHost}) — zero popups, zero tunnels.`
         : carrierStreamsReady
-          ? "Twilio / Telnyx Media Streams configured at /api/telephony/{twiml,texml,stream}."
-          : "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for zero-click PSTN.",
+          ? "Twilio / Telnyx webhooks are checked and accepted at /api/telephony/{twiml,texml,stream}. They need a public address (serve --issuer)."
+          : "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for zero-click PSTN, or TWILIO_AUTH_TOKEN, TELNYX_PUBLIC_KEY or BLUEBOX_TELEPHONY_SECRET for Media Streams.",
     },
     {
       id: "mac-blackhole",
@@ -229,8 +240,10 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
       id: "call-brain",
       layer: "brain",
       label: "Call Brain (Agent MCP First)",
-      status: "ready",
-      detail: `Connected MCP agent drives calls automatically; standalone fallback: ${brain.selected.label} (${brain.selected.model}).`,
+      status: modelRunning ? "ready" : "optional",
+      detail: modelRunning
+        ? `${brain.selected.label} (${brain.selected.model}) answers. An agent waiting in call_relay_poll goes first.`
+        : "No language model is running. Start one (bluebox brain start, Ollama, LM Studio), or let an agent wait in call_relay_poll.",
     },
   ];
 
@@ -248,6 +261,7 @@ async function computeSetupStatus(dataDir: string): Promise<SetupStatusReport> {
 
 export async function inspectSetupStatus(
   dataDir: string,
+  voiceClient: VoiceClient,
   options?: { readonly bypassCache?: boolean },
 ): Promise<SetupStatusReport> {
   const now = Date.now();
@@ -261,7 +275,7 @@ export async function inspectSetupStatus(
       return pending;
     }
   }
-  const task = computeSetupStatus(dataDir)
+  const task = computeSetupStatus(dataDir, voiceClient)
     .then((report) => {
       setupReportCache.set(dataDir, { report, expiresAt: Date.now() + SETUP_CACHE_TTL_MS });
       return report;
@@ -305,7 +319,7 @@ export const setupCommand = defineCommand({
     "install-skill": { kind: "boolean", description: "Install Bluebox SKILL.md into detected local agent skill roots (~/.agents, ~/.claude, ~/.gemini/antigravity, ~/.codex)" },
   },
   run: async ({ flags }, ctx) => {
-    const { resolveDataDir } = await import("../context.ts");
+    const { createCliVoiceClient, resolveDataDir } = await import("../context.ts");
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
     if (flags["install-skill"] === true) {
@@ -361,7 +375,7 @@ export const setupCommand = defineCommand({
       };
     }
 
-    const report = await inspectSetupStatus(dataDir, { bypassCache: true });
+    const report = await inspectSetupStatus(dataDir, createCliVoiceClient({ dataDir }), { bypassCache: true });
     return {
       ok: true,
       data: report,

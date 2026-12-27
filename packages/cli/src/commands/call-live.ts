@@ -703,13 +703,7 @@ export async function runLiveCallCommand(
         message: "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).",
       };
     }
-    const voicePort = Number.parseInt(process.env.BLUEBOX_VOICE_PORT ?? "4291", 10) || 4291;
-    const voiceClient = createCliVoiceClient({
-      dataDir: options.dataDir,
-      voiceHost: "127.0.0.1",
-      voicePort,
-      testMode: false,
-    });
+    const voiceClient = createCliVoiceClient({ dataDir: options.dataDir });
     const sipRes = await dialSipCall({
       store,
       voiceClient,

@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BLUEBOX_VERSION,
-  CARTESIA_API_KEY_SECRET_ID,
   Call,
   CoreSpec,
   DEFAULT_VOICE_ID,
@@ -16,7 +15,6 @@ import {
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
-  slugify,
   timingSafeEqualStrings,
   toErrorMessage,
 } from "@bluebox/core";
@@ -47,10 +45,9 @@ import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.
 import { createCliTransports, describeStillRunning } from "./context.ts";
 
 export interface LiveConsoleEngineStatus {
-  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio" | "cartesia";
+  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio";
   readonly label: string;
-  readonly role: "tts" | "stt" | "tts+stt";
-  readonly local: boolean;
+  readonly role: "tts" | "stt";
   readonly ready: boolean;
   readonly detail: string;
 }
@@ -87,7 +84,7 @@ export interface LiveConsoleSnapshot {
       readonly timestamp: string;
     }[];
     readonly integrations: {
-      readonly elizaPlugin: "ready" | "detected" | "available";
+      readonly elizaPlugin: "available";
       readonly mcpTransport: "stdio+http" | "stdio";
       readonly agentSkill: "connected" | "available";
     };
@@ -111,13 +108,12 @@ interface ConsoleSessionState {
 }
 
 type ActionOutcome =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly issuedToken?: { readonly tokenId: string; readonly bearerToken: string } }
   | { readonly ok: false; readonly status: 400 | 409; readonly error: string; readonly message: string };
 
 const MAX_CONSOLE_BODY_BYTES = 64 * 1024;
 const MAX_ID_LEN = 128;
 const MAX_NAME_LEN = 80;
-const MAX_LANGUAGE_LEN = 24;
 const MAX_TURN_TEXT_LEN = 2000;
 const MAX_SNAPSHOT_TRANSCRIPT_CALLS = 25;
 const ENV_CACHE_TTL_MS = 5_000;
@@ -142,17 +138,6 @@ const VALID_DAEMON_STATUSES: ReadonlySet<Voice.DaemonStatus> = new Set([
   "DaemonReady",
   "DaemonDegraded",
 ]);
-const VALID_VOICE_ENGINES: ReadonlySet<Voice.VoiceEngineKind> = new Set([
-  "EngineParadee",
-  "EngineKokoro",
-  "EngineQwenClone",
-  "EngineFluidAudio",
-  "EngineCartesiaCloud",
-]);
-const VALID_VOICE_ACCESS: ReadonlySet<Voice.VoiceAccess> = new Set([
-  "VoicePublic",
-  "VoicePrivate",
-]);
 
 function isPosture(value: string): value is Policy.SafetyPosture {
   return VALID_POSTURES.has(value as Policy.SafetyPosture);
@@ -164,14 +149,6 @@ function isCallMode(value: string): value is Call.CallMode {
 
 function isDaemonStatus(value: string): value is Voice.DaemonStatus {
   return VALID_DAEMON_STATUSES.has(value as Voice.DaemonStatus);
-}
-
-function isVoiceEngine(value: string): value is Voice.VoiceEngineKind {
-  return VALID_VOICE_ENGINES.has(value as Voice.VoiceEngineKind);
-}
-
-function isVoiceAccess(value: string): value is Voice.VoiceAccess {
-  return VALID_VOICE_ACCESS.has(value as Voice.VoiceAccess);
 }
 
 function consoleJson(status: number, body: unknown): HttpResponseSpec {
@@ -229,10 +206,6 @@ function refuseConsoleRequest(request: RawHttpRequest, consoleKey: string): Http
 function readString(obj: Readonly<Record<string, unknown>> | undefined, key: string): string {
   const value = obj?.[key];
   return typeof value === "string" ? value : "";
-}
-
-function readBool(obj: Readonly<Record<string, unknown>> | undefined, key: string): boolean {
-  return obj?.[key] === true;
 }
 
 function readBoundedString(
@@ -364,49 +337,37 @@ async function buildLiveSnapshot(
   const paradeeInfo = ttsList.find((e) => e.id.includes("paradee"));
   const kokoroInfo = ttsList.find((e) => e.id.includes("kokoro"));
   const phononInfo = sttList.find((e) => e.id.includes("phonon"));
-  const fluidInfo = sttList.find((e) => e.id.includes("fluid")) ?? ttsList.find((e) => e.id.includes("fluid"));
-  const cloudReady = snap.policy.configuredSecretIds.includes(CARTESIA_API_KEY_SECRET_ID);
+  const parakeetInfo = sttList.find((e) => e.id.includes("parakeet"));
+  const notRunning = voiceHealth === undefined ? "Voice worker is off" : "Not loaded by the voice worker";
 
   const engines: readonly LiveConsoleEngineStatus[] = [
     {
       id: "paradee",
       label: "Paradee-8M",
       role: "tts",
-      local: true,
-      ready: Boolean(paradeeInfo?.ready || voiceState.daemonStatus === "DaemonReady"),
-      detail: paradeeInfo?.detail ?? (voiceHealth?.ok ? "Warm · local loopback" : "Standby · start --spawn-voice"),
+      ready: paradeeInfo?.ready === true,
+      detail: paradeeInfo?.detail ?? notRunning,
     },
     {
       id: "kokoro",
       label: "Kokoro-82M",
       role: "tts",
-      local: true,
       ready: Boolean(kokoroInfo?.ready),
-      detail: kokoroInfo?.detail ?? (envReport.kokoroCached ? "Models cached locally" : "Optional local ONNX TTS"),
+      detail: kokoroInfo?.detail ?? `${notRunning} · model files ${envReport.kokoroCached ? "found" : "not found"}`,
     },
     {
       id: "phonon2",
       label: "Phonon-2 MLX",
       role: "stt",
-      local: true,
       ready: Boolean(phononInfo?.ready),
-      detail: phononInfo?.detail ?? (envReport.phonon2Cached ? "MLX weights cached locally" : "Optional Apple Silicon STT"),
+      detail: phononInfo?.detail ?? `${notRunning} · model files ${envReport.phonon2Cached ? "found" : "not found"}`,
     },
     {
       id: "fluidaudio",
-      label: "FluidAudio",
-      role: "tts+stt",
-      local: true,
-      ready: Boolean(fluidInfo?.ready || envReport.fluidAudioBin),
-      detail: envReport.fluidAudioBin ? "CoreML CLI detected" : "Optional Apple Silicon CoreML",
-    },
-    {
-      id: "cartesia",
-      label: "Cartesia Cloud",
-      role: "tts+stt",
-      local: false,
-      ready: cloudReady,
-      detail: cloudReady ? "API key sealed in encrypted store" : "Optional cloud fallback",
+      label: "FluidAudio Parakeet-v3",
+      role: "stt",
+      ready: parakeetInfo?.ready === true,
+      detail: parakeetInfo?.detail ?? `${notRunning} · fluidaudiocli ${envReport.fluidAudioBin ? "found" : "not found"}`,
     },
   ];
 
@@ -469,12 +430,13 @@ async function buildLiveSnapshot(
 
   const auditEvents = [...session.auditEvents, ...policyAuditEvents].slice(0, 40);
 
+  const runningJobs = voiceState.jobs.filter((job) => job.status === "JobActive");
   return {
     mode: "live",
     version: BLUEBOX_VERSION,
     dataDir: store.dataDir,
     baseUrl,
-    voice: voiceState,
+    voice: { ...voiceState, jobs: runningJobs, jobIds: runningJobs.map((job) => job.jobId) },
     policy: { ...snap.policy, keyring: Policy.emptyKeyring },
     call: snap.call,
     pairing: { ...snap.pairing, vault: Pairing.emptyTokenVault },
@@ -484,7 +446,7 @@ async function buildLiveSnapshot(
       awaitingReplyCallIds: Array.from(awaitingSet),
       auditEvents,
       integrations: {
-        elizaPlugin: "ready",
+        elizaPlugin: "available",
         mcpTransport: "stdio+http",
         agentSkill: "available",
       },
@@ -845,49 +807,6 @@ async function handleVoiceAndPairingAction(
       appendAudit(session, "voice", `Voice daemon status set to ${rawStatus}`, "Voice Lab", `Voice daemon ${rawStatus}`);
       return { ok: true };
     }
-    case "cloneVoice": {
-      const nameCheck = readBoundedString(payload, "name", MAX_NAME_LEN);
-      const langCheck = readBoundedString(payload, "language", MAX_LANGUAGE_LEN);
-      const rawEngine = readString(payload, "engine").trim() || "EngineQwenClone";
-      const rawAccess = readString(payload, "access").trim() || "VoicePrivate";
-      const speakerConsent = readBool(payload, "speakerConsent");
-      if (!nameCheck.ok || nameCheck.value === "") {
-        return { ok: false, status: 400, error: "invalid_payload", message: "Voice name must be 1-80 characters." };
-      }
-      if (!langCheck.ok) {
-        return { ok: false, status: 400, error: "invalid_payload", message: langCheck.message };
-      }
-      if (!isVoiceEngine(rawEngine)) {
-        return { ok: false, status: 400, error: "invalid_engine", message: `Invalid voice engine "${rawEngine}".` };
-      }
-      if (!isVoiceAccess(rawAccess)) {
-        return { ok: false, status: 400, error: "invalid_access", message: "Use VoicePublic or VoicePrivate." };
-      }
-      if (!speakerConsent) {
-        appendAudit(session, "voice", "Refused voice clone without explicit speaker consent", "Voice Guard", "Speaker consent is required");
-        return { ok: false, status: 400, error: "consent_required", message: "Explicit speaker consent is required to clone a voice." };
-      }
-      const language = langCheck.value || "en-US";
-      session.counter += 1;
-      const voiceId = `clone_${slugify(nameCheck.value, "voice", 24)}_${String(session.counter)}`;
-      const cur = await Effect.runPromise(store.voiceMachine.get());
-      const ev: Voice.Event = {
-        type: "cloneVoice",
-        voiceId,
-        name: nameCheck.value,
-        engine: rawEngine,
-        language,
-        access: rawAccess,
-        speakerConsent,
-      };
-      if (!Voice.enabled(cur, ev)) {
-        return { ok: false, status: 409, error: "action_rejected", message: "Unable to register cloned voice." };
-      }
-      await Effect.runPromise(store.voiceMachine.send(ev));
-      session.envCache = undefined;
-      appendAudit(session, "voice", `Cloned voice ${nameCheck.value} (${voiceId})`, "Voice Lab", `Registered cloned voice ${nameCheck.value}`);
-      return { ok: true };
-    }
     case "deleteVoice": {
       const idCheck = readBoundedString(payload, "voiceId", MAX_ID_LEN);
       if (!idCheck.ok || idCheck.value === "") {
@@ -971,7 +890,7 @@ async function handleVoiceAndPairingAction(
       }
       await Effect.runPromise(store.pairingMachine.send(ev));
       appendAudit(session, "pairing", `Collected pairing token ${tokenId}`, "Pairing Vault", `Token ${tokenId} active`);
-      return { ok: true };
+      return { ok: true, issuedToken: { tokenId, bearerToken: rawToken } };
     }
     case "revokePairing": {
       const idCheck = readBoundedString(payload, "sessionId", MAX_ID_LEN);
@@ -1052,7 +971,7 @@ export function createLiveConsoleApiHandler(options: {
     if (refusal) return refusal;
 
     if (request.pathname === "/api/console/setup" && request.method === "GET") {
-      const report = await inspectSetupStatus(options.store.dataDir);
+      const report = await inspectSetupStatus(options.store.dataDir, options.voiceClient);
       return consoleJson(200, report);
     }
 
@@ -1073,7 +992,7 @@ export function createLiveConsoleApiHandler(options: {
         });
       }
       const opened = openMacSystemSettingsPane(paneRaw, options.store.dataDir);
-      const report = await inspectSetupStatus(options.store.dataDir, { bypassCache: true });
+      const report = await inspectSetupStatus(options.store.dataDir, options.voiceClient, { bypassCache: true });
       return consoleJson(200, { opened, report });
     }
 
@@ -1120,7 +1039,7 @@ export function createLiveConsoleApiHandler(options: {
         options.getBaseUrl(),
         session,
       );
-      return consoleJson(200, snapshot);
+      return consoleJson(200, { ...snapshot, ...(outcome.issuedToken ? { issuedToken: outcome.issuedToken } : {}) });
     }
 
     return undefined;

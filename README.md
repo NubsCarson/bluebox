@@ -207,14 +207,10 @@ curl -s http://127.0.0.1:4290/v1/audio/speech \
 
 ## ElizaOS v4 Plugin (`@elizaos/plugin-bluebox`)
 
-`@elizaos/plugin-bluebox` implements the structural **ElizaOS v4 (`@elizaos/core >= 4.0.0-alpha.0`)** plugin contract with optional peer dependency and zero local path coupling:
+`@elizaos/plugin-bluebox` implements the structural **ElizaOS v4 (`@elizaos/core >= 4.0.0-alpha.0`)** plugin contract. It is not published on npm yet: clone this repository, run `pnpm build`, and add `packages/eliza-bridge` to your workspace. Then:
 
 ```ts
-import {
-  blueboxPlugin,
-  createBlueboxElizaPlugin,
-  createElizaCallBrain,
-} from "@elizaos/plugin-bluebox";
+import { createBlueboxElizaPlugin } from "@elizaos/plugin-bluebox";
 
 export const agentPlugins = [
   createBlueboxElizaPlugin({
@@ -224,10 +220,10 @@ export const agentPlugins = [
 ];
 ```
 
-- **Automatic Local ASR/TTS Discovery:** Registers `TEXT_TO_SPEECH` and `TRANSCRIPTION` at priority `-50` (beating `plugin-localinference`'s `-100` while yielding to cloud API keys at `0+`) with `modelMetadata: { local: true, streamable: true }`, matching ElizaOS v4 `agent-host` discovery.
+- **Automatic Local ASR/TTS Discovery:** Registers `TEXT_TO_SPEECH` and `TRANSCRIPTION` at priority `-50` (beating `plugin-localinference`'s `-100` while yielding to cloud API keys at `0+`) with `modelMetadata: { local: true }`, matching ElizaOS v4 `agent-host` discovery. Speech comes back as one clip.
 - **Services:** `BlueboxService` (`serviceType = "bluebox"`) and `BlueboxTranscriptionService` (`serviceType = "transcription"`, implementing `ITranscriptionService`).
 - **Actions & Provider:** `BLUEBOX_SPEAK`, `BLUEBOX_LIST_VOICES`, `BLUEBOX_PREPARE_CALL`, `BLUEBOX_CALL_STATUS`, and `BLUEBOX_STATUS`.
-- **Call Brain:** `createElizaCallBrain` connects an embedded ElizaOS v4 `AgentRuntime` (`useModel("RESPONSE_HANDLER", ...)`) or HTTP endpoint directly to Bluebox phone calls with automatic secret scrubbing and a 400-character spoken cap.
+- **ElizaOS on a call:** when ElizaOS runs on this computer, `bluebox call live` finds it by itself (`ELIZA_API_URL`, default `http://127.0.0.1:3000`). `createElizaCallBrain` wraps an `AgentRuntime` for your own code, with secret scrubbing and a 400-character limit; it fails with a clear error instead of speaking a stock line, and Bluebox's own calls do not use it.
 
 ---
 
@@ -257,7 +253,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 - **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (made for Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP and Asterisk, no tunnel needed). It is tested against a local SIP peer and has not been tried with a real carrier yet.
 - **Your agent on the line:** keep `bluebox serve` running and let your agent wait in `call_relay_poll`. It then hears the caller and its replies are spoken, over `stdio` MCP as well as `/mcp`. Without a waiting agent a local model answers, and without either the call is not placed.
 - **AI disclosure:** while "Require AI voice disclosure" is on, Bluebox speaks a fixed line itself before anything else on every real call, whoever answers.
-- **Bidirectional Media Streams:** `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
+- **Bidirectional Media Streams:** need a public address (`serve --issuer`) and one of `TWILIO_AUTH_TOKEN`, `TELNYX_PUBLIC_KEY` or `BLUEBOX_TELEPHONY_SECRET`, so that nobody else can start one. `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
 
 ### Mac Phone Continuity, CoreAudio Duplex & `BlueboxHelper.app`
 

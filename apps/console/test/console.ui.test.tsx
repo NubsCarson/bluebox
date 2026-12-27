@@ -289,6 +289,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       ],
     };
 
+    let sentForm: FormData | undefined;
     const requests: { readonly url: string; readonly method: string; readonly header: string | null; readonly body: string }[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -296,6 +297,10 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       const headers = new Headers(init?.headers);
       const body = typeof init?.body === "string" ? init.body : "";
       requests.push({ url, method, header: headers.get("X-Bluebox-Console"), body });
+      if (url.endsWith("/voices/clone")) {
+        sentForm = init?.body as FormData;
+        return Promise.resolve(new Response(JSON.stringify({ id: "clone_studio" }), { status: 201 }));
+      }
       if (url.endsWith("/api/console/snapshot")) {
         return Promise.resolve(
           new Response(JSON.stringify(toLiveSnapshot()), {
@@ -307,8 +312,9 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       if (url.endsWith("/api/console/action")) {
         const parsed = JSON.parse(body) as ConsoleActionRequest;
         serverRuntime.runSync(dispatchConsoleAction(parsed));
+        const issued = parsed.action === "collectPairing" ? { issuedToken: { tokenId: "tok-new", bearerToken: "bbx_only_once" } } : {};
         return Promise.resolve(
-          new Response(JSON.stringify(toLiveSnapshot()), {
+          new Response(JSON.stringify({ ...toLiveSnapshot(), ...issued }), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -434,6 +440,26 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(ttsReq?.header).toBeNull();
     expect(ttsReq?.body).toContain('"af_heart"');
 
+    const cloneButton = findButton(container, "Clone Voice");
+    act(() => {
+      setInputValue(container.querySelector('input[aria-label="Cloned voice name"]') as HTMLInputElement, "Studio Host");
+      (container.querySelector("#bluebox-speaker-consent") as HTMLButtonElement).click();
+    });
+    expect(cloneButton.disabled).toBe(true);
+    const sample = new File(["RIFF-audio"], "me.wav", { type: "audio/wav" });
+    const picker = container.querySelector('input[aria-label="Voice sample audio file"]') as HTMLInputElement;
+    Object.defineProperty(picker, "files", { configurable: true, value: [sample] });
+    act(() => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(cloneButton.disabled).toBe(false);
+    await act(async () => {
+      cloneButton.click();
+      await flushMicrotasks();
+    });
+    expect(sentForm?.get("clip")).toMatchObject({ name: "me.wav" });
+    expect([sentForm?.get("name"), sentForm?.get("access"), sentForm?.get("speaker_consent")]).toEqual(["Studio Host", "private", "true"]);
+
     await act(async () => {
       findButton(container, "Agent Pairing").click();
       await flushMicrotasks();
@@ -455,6 +481,18 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       await flushMicrotasks();
     });
     expect(container.textContent).toContain("sha256:");
+    expect(container.textContent).toContain("Token tok-new, shown once.");
+    expect(container.textContent).toContain("bbx_only_once");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await act(async () => {
+      (container.querySelector('button[aria-label="Copy bearer token"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    expect(writeText).toHaveBeenCalledWith("bbx_only_once");
+    act(() => {
+      findButton(container, "Done").click();
+    });
     expect(container.textContent).not.toContain("bbx_");
     expect(container.textContent).toContain("@elizaos/plugin-bluebox");
 

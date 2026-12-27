@@ -121,7 +121,6 @@ export service BlueboxMcpBackend {
     readonly model?: string
   }): TranscribeResult!McpToolError
   storeVoiceClip(input: {
-    readonly voiceId?: string
     readonly name: string
     readonly audioBytes: Uint8Array
     readonly description?: string
@@ -229,7 +228,7 @@ export effect function makeInMemoryBlueboxBackend(
     },
     effect storeVoiceClip(input) {
       const suffix = (try orDie(Effect.try(() => randomOpaqueToken(6)))).slice(0, 8).toLowerCase()
-      const voiceId = input.voiceId ?? `clone_${slugify(input.name, "voice", 32)}_${suffix}`
+      const voiceId = `clone_${slugify(input.name, "voice", 32)}_${suffix}`
       clips.set(voiceId, input.audioBytes)
       return { stored: true, voiceId, clipPath: `memory://voices/${voiceId}.wav` }
     },
@@ -529,18 +528,7 @@ effect function handleVoiceClone(ctx: McpCallContext, input: Record<string, unkn
       message: "Voice cloning requires explicit recorded speakerConsent=true",
     })
   }
-  const requestedVoiceId = typeof input.voiceId === "string" && input.voiceId.trim().length > 0 ? input.voiceId.trim() : undefined
-  if (requestedVoiceId !== undefined) {
-    const before = try voice.get()
-    if (!Voice.canCloneVoice(before, requestedVoiceId, name, "EngineQwenClone", language, access, speakerConsent)) {
-      throw new McpToolError({
-        code: "STATE_REJECTED",
-        message: `Cannot clone voice "${requestedVoiceId}" (duplicate ID or missing consent)`,
-      })
-    }
-  }
   const stored = try backend.storeVoiceClip({
-    ...(requestedVoiceId !== undefined ? { voiceId: requestedVoiceId } : {}),
     name,
     audioBytes,
     ...(description ? { description } : {}),

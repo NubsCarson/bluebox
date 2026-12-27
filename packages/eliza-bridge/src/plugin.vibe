@@ -16,7 +16,6 @@ import {
 } from "@bluebox/mcp"
 import {
   createElizaRuntimeBrain,
-  formatSpokenReply,
   type CallBrainHistoryEntry,
 } from "@bluebox/phone"
 import {
@@ -68,7 +67,6 @@ export interface TranscriptionParams {
 
 export interface ModelRegistrationMetadata {
   readonly local?: boolean
-  readonly streamable?: boolean
   readonly displayModel?: string
 }
 
@@ -505,7 +503,6 @@ export class BlueboxTranscriptionService implements BlueboxServiceInstance {
 export const BLUEBOX_MODEL_METADATA: Record<string, ModelRegistrationMetadata> = {
   TEXT_TO_SPEECH: {
     local: true,
-    streamable: true,
     displayModel: "bluebox-local-tts",
   },
   TRANSCRIPTION: {
@@ -526,31 +523,31 @@ function makeStatusProvider(
       const invoker = resolveRuntimeInvoker(options, runtime, getInitConfig)
       try {
         const [health, voices] = await Promise.all([
-          invoker.health().catch((): Readonly<Record<string, unknown>> => ({ ok: false })),
+          invoker.health(),
           invoker.listVoices().catch(() => []),
         ])
-        const posture = typeof health.posture === "string" ? health.posture : "LocalSafe"
-        const killSwitch = health.killSwitch === true
-        const activeCalls = typeof health.activeCalls === "number" ? health.activeCalls : 0
+        const posture = typeof health.posture === "string" ? health.posture : "unknown"
+        const killSwitch = typeof health.killSwitch === "boolean" ? (health.killSwitch ? "ENGAGED" : "clear") : "unknown"
+        const activeCalls = typeof health.activeCalls === "number" ? String(health.activeCalls) : "unknown"
         const lines = [
           `Bluebox Local Voice OS (${invoker.baseUrl})`,
-          `Posture: ${posture} | Kill Switch: ${killSwitch ? "ENGAGED" : "clear"} | Active Calls: ${String(activeCalls)}`,
+          `Posture: ${posture} | Kill Switch: ${killSwitch} | Active Calls: ${activeCalls}`,
           `Local Voices (${String(voices.length)}): ${voices.slice(0, 8).map((v) => v.id).join(", ") || "none"}`,
         ]
         return {
           text: lines.join("\n"),
           values: {
+            blueboxAvailable: true,
             blueboxPosture: posture,
-            blueboxKillSwitch: killSwitch,
+            blueboxKillSwitch: killSwitch !== "clear",
             blueboxVoiceCount: voices.length,
-            blueboxActiveCalls: activeCalls,
           },
           data: { health, voices },
         }
       } catch (cause) {
         const safeError = scrubSecrets(toErrorMessage(cause)).text
         return {
-          text: `Bluebox unavailable: ${safeError}`,
+          text: `Bluebox is offline, so its posture, kill switch and calls are unknown: ${safeError}`,
           values: { blueboxAvailable: false },
           data: { error: safeError },
         }
@@ -716,8 +713,8 @@ function makePrepareCallAction(
       }
       const payload = (typeof res.data === "object" && res.data !== null ? res.data : {}) as Record<string, unknown>
       const callObj = (typeof payload.call === "object" && payload.call !== null ? payload.call : {}) as { readonly callId?: string }
-      const reviewUrl = `${invoker.baseUrl}/#calls`
-      const text = `Prepared call ${callObj.callId ?? ""} (${String(payload.telUri ?? "")}). Review and approve at ${reviewUrl}.`
+      const reviewUrl = `${invoker.baseUrl}/console`
+      const text = `Prepared call ${callObj.callId ?? ""} (${String(payload.telUri ?? "")}). Review it in the Bluebox Control Panel at ${reviewUrl}.`
       if (callback) {
         await callback({ text, data: { ...payload, reviewUrl } }, "BLUEBOX_PREPARE_CALL")
       }
@@ -943,13 +940,13 @@ export function createElizaCallBrain(
   return {
     reply: async (turn) => {
       if (inFlight.has(turn.callId)) {
-        return "One moment please, I am still processing your previous message."
+        throw new Error("The previous words of this call are still being answered.")
       }
       inFlight.add(turn.callId)
       const maxChars = Math.min(400, Math.max(40, turn.maxChars ?? 360))
       try {
         if (!phoneBrain) {
-          return formatSpokenReply(`Understood. Regarding ${turn.objective}, could you please confirm?`, maxChars)
+          throw new Error("This ElizaOS runtime has no useModel, so it cannot answer a call.")
         }
         return await runPromise(
           phoneBrain.reply({

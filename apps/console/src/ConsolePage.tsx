@@ -140,7 +140,7 @@ export default function ConsolePage({
   readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
   readonly nodeOrigin: string;
 }) {
-  const { snapshot, connectionState, audition, actionError, actions } = useConsole(runtime);
+  const { snapshot, connectionState, audition, actionError, issuedToken, actions } = useConsole(runtime);
   const [activeTab, setActiveTab] = useState<DeckTab>("safety");
   const statusBadge = <ConsoleStatusBadge connectionState={connectionState} />;
 
@@ -229,7 +229,12 @@ export default function ConsolePage({
                 />
               ) : null}
               {activeTab === "pairing" ? (
-                <LazyPairingPanel snapshot={snapshot} nodeOrigin={resolvedOrigin} actions={actions} />
+                <LazyPairingPanel
+                  snapshot={snapshot}
+                  nodeOrigin={resolvedOrigin}
+                  issuedToken={issuedToken}
+                  actions={actions}
+                />
               ) : null}
               {activeTab === "setup" ? <LazySetupPanel /> : null}
             </Suspense>

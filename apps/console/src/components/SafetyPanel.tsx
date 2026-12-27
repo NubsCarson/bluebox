@@ -234,12 +234,7 @@ export function SafetyPanel({
         </Card>
 
         <Card className="gap-3 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle>Hardware Airgap Switches</CardTitle>
-            <span className="font-mono text-xs text-muted-foreground">
-              {snapshot.policy.configuredSecretIds.length} sealed key(s)
-            </span>
-          </div>
+          <CardTitle>Safety Switches</CardTitle>
 
           <div
             className={cn(

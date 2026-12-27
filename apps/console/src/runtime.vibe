@@ -1,6 +1,5 @@
 import {
   BLUEBOX_VERSION,
-  CARTESIA_API_KEY_SECRET_ID,
   Call,
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
@@ -17,10 +16,9 @@ import {
 } from "@bluebox/core"
 
 export interface EngineStatusInfo {
-  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio" | "cartesia"
+  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio"
   readonly label: string
-  readonly role: "tts" | "stt" | "tts+stt"
-  readonly local: boolean
+  readonly role: "tts" | "stt"
   readonly ready: boolean
   readonly detail: string
 }
@@ -47,12 +45,17 @@ export interface ConsoleMetadata {
   readonly awaitingReplyCallIds: readonly string[]
   readonly auditEvents: readonly ConsoleAuditEntry[]
   readonly integrations: {
-    readonly elizaPlugin: "ready" | "detected" | "available"
+    readonly elizaPlugin: "available"
     readonly mcpTransport: "stdio+http" | "stdio"
     readonly agentSkill: "connected" | "available"
   }
   readonly lastNotice: string
   readonly counter: number
+}
+
+export interface IssuedToken {
+  readonly tokenId: string
+  readonly bearerToken: string
 }
 
 export interface ConsoleSnapshot {
@@ -65,6 +68,7 @@ export interface ConsoleSnapshot {
   readonly call: Call.CallState
   readonly pairing: Pairing.PairingState
   readonly metadata: ConsoleMetadata
+  readonly issuedToken?: IssuedToken
 }
 
 export type ConsoleActionRequest =
@@ -88,16 +92,6 @@ export type ConsoleActionRequest =
   | { readonly action: "completeCall"; readonly payload: { readonly callId: string } }
   | { readonly action: "killCall"; readonly payload: { readonly callId: string } }
   | { readonly action: "setDaemonStatus"; readonly payload: { readonly nextStatus: Voice.DaemonStatus } }
-  | {
-      readonly action: "cloneVoice"
-      readonly payload: {
-        readonly name: string
-        readonly engine: Voice.VoiceEngineKind
-        readonly language: string
-        readonly access: Voice.VoiceAccess
-        readonly speakerConsent: boolean
-      }
-    }
   | { readonly action: "deleteVoice"; readonly payload: { readonly voiceId: string } }
   | { readonly action: "startPairing"; readonly payload: { readonly clientName: string } }
   | { readonly action: "approvePairing"; readonly payload: { readonly sessionId: string } }
@@ -105,10 +99,7 @@ export type ConsoleActionRequest =
   | { readonly action: "revokePairing"; readonly payload: { readonly sessionId: string } }
   | { readonly action: "revokeToken"; readonly payload: { readonly tokenId: string } }
 
-function deriveLocalEngines(
-  voice: Voice.VoiceState,
-  policy: Policy.PolicyState,
-): readonly EngineStatusInfo[] {
+function deriveLocalEngines(voice: Voice.VoiceState): readonly EngineStatusInfo[] {
   const localReady = voice.daemonStatus === "DaemonReady"
   const localDetail =
     voice.daemonStatus === "DaemonReady"
@@ -118,13 +109,11 @@ function deriveLocalEngines(
         : voice.daemonStatus === "DaemonDegraded"
           ? "Degraded · check bluebox doctor"
           : "Cold · start bluebox serve"
-  const cloudReady = policy.configuredSecretIds.includes(CARTESIA_API_KEY_SECRET_ID)
   return [
     {
       id: "paradee",
       label: "Paradee-8M",
       role: "tts",
-      local: true,
       ready: localReady,
       detail: localDetail,
     },
@@ -132,7 +121,6 @@ function deriveLocalEngines(
       id: "kokoro",
       label: "Kokoro-82M",
       role: "tts",
-      local: true,
       ready: localReady,
       detail: localDetail,
     },
@@ -140,25 +128,15 @@ function deriveLocalEngines(
       id: "phonon2",
       label: "Phonon-2 MLX",
       role: "stt",
-      local: true,
       ready: localReady,
       detail: localDetail,
     },
     {
       id: "fluidaudio",
-      label: "FluidAudio",
-      role: "tts+stt",
-      local: true,
+      label: "FluidAudio Parakeet-v3",
+      role: "stt",
       ready: localReady,
       detail: localReady ? "Apple Silicon CoreML ready" : "Idle · Apple Silicon CoreML",
-    },
-    {
-      id: "cartesia",
-      label: "Cartesia Cloud",
-      role: "tts+stt",
-      local: false,
-      ready: cloudReady,
-      detail: cloudReady ? "API key sealed in keyring" : "Optional cloud fallback",
     },
   ]
 }
@@ -185,7 +163,7 @@ function emptyMetadata(): ConsoleMetadata {
     awaitingReplyCallIds: [],
     auditEvents: [],
     integrations: {
-      elizaPlugin: "ready",
+      elizaPlugin: "available",
       mcpTransport: "stdio+http",
       agentSkill: "available",
     },
@@ -216,7 +194,7 @@ export effect function readSnapshot(): ConsoleSnapshot!!(
   const pairing: Pairing.PairingState = { ...rawPairing, vault: Pairing.emptyTokenVault }
   const metadata: ConsoleMetadata = {
     ...rawMeta,
-    engines: rawMeta.engines.length > 0 ? rawMeta.engines : deriveLocalEngines(voice, policy),
+    engines: rawMeta.engines.length > 0 ? rawMeta.engines : deriveLocalEngines(voice),
   }
   return {
     mode: "disconnected",
@@ -767,8 +745,6 @@ export effect function dispatchConsoleAction(request: ConsoleActionRequest) {
       return try killCallSession(request.payload.callId)
     case "setDaemonStatus":
       return try updateVoiceDaemonStatus(request.payload.nextStatus)
-    case "cloneVoice":
-      return try cloneLocalVoice(request.payload)
     case "deleteVoice":
       return try retireLocalVoice(request.payload.voiceId)
     case "startPairing":

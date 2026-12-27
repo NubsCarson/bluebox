@@ -203,14 +203,16 @@ export const doctorCommand = defineCommand({
       {
         id: "brain",
         label: "Conversational Call Brain",
-        ok: true,
+        ok:
+          brainDiscovery.selected.kind !== "chat-relay" &&
+          brainDiscovery.probes.some((probe) => probe.kind === brainDiscovery.selected.kind && probe.reachable),
         optional: true,
         detail: `${brainDiscovery.selected.label} (${brainDiscovery.selected.model} @ ${brainDiscovery.selected.baseUrl})`,
       },
       {
         id: "fluidaudio",
         label: "FluidAudio CoreML",
-        ok: Boolean(envReport.fluidAudioBin || fluidModelCached),
+        ok: envReport.fluidAudioBin !== undefined,
         optional: true,
         detail: `cli=${envReport.fluidAudioBin ?? "not built"}, parakeetModel=${String(fluidModelCached)}`,
       },

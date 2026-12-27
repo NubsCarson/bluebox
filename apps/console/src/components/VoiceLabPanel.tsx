@@ -4,12 +4,6 @@ import { useState, type FormEvent } from "react";
 import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions, ConsoleConnectionState, VoiceAuditionState } from "../useConsole.ts";
 
-const CLONE_ENGINES: readonly { readonly engine: Voice.VoiceEngineKind; readonly label: string }[] = [
-  { engine: "EngineQwenClone", label: "Pocket-TTS / Qwen3-TTS Local Clone" },
-  { engine: "EngineParadee", label: "Paradee-8M" },
-  { engine: "EngineKokoro", label: "Kokoro-82M" },
-];
-
 const DAEMON_STATES: readonly Voice.DaemonStatus[] = [
   "DaemonCold",
   "DaemonWarming",
@@ -41,11 +35,12 @@ function VoiceCloneCard({
 }) {
   const [cloneName, setCloneName] = useState("");
   const [cloneLang, setCloneLang] = useState("en-US");
-  const [cloneEngine, setCloneEngine] = useState<Voice.VoiceEngineKind>("EngineQwenClone");
+  const [clip, setClip] = useState<File | null>(null);
   const [cloneAccess, setCloneAccess] = useState<Voice.VoiceAccess>("VoicePrivate");
   const [speakerConsent, setSpeakerConsent] = useState(false);
 
   const canCloneNow =
+    clip !== null &&
     cloneName.trim() !== "" &&
     cloneLang.trim() !== "" &&
     speakerConsent &&
@@ -53,7 +48,7 @@ function VoiceCloneCard({
       snapshot.voice,
       `clone_preview_${String(snapshot.voice.voices.length + 1)}`,
       cloneName.trim(),
-      cloneEngine,
+      "EngineQwenClone",
       cloneLang.trim(),
       cloneAccess,
       speakerConsent,
@@ -63,14 +58,15 @@ function VoiceCloneCard({
     event.preventDefault();
     if (!canCloneNow) return;
     actions.cloneVoice({
+      clip,
       name: cloneName.trim(),
-      engine: cloneEngine,
       language: cloneLang.trim(),
       access: cloneAccess,
-      speakerConsent,
     });
     setCloneName("");
+    setClip(null);
     setSpeakerConsent(false);
+    event.currentTarget.reset();
   };
 
   return (
@@ -112,24 +108,13 @@ function VoiceCloneCard({
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <select
-            aria-label="Clone engine"
-            value={cloneEngine}
-            onChange={(event) => {
-              const found = CLONE_ENGINES.find((item) => item.engine === event.target.value);
-              if (found) setCloneEngine(found.engine);
-            }}
-            className={cn(
-              "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
-              focusRing,
-            )}
-          >
-            {CLONE_ENGINES.map((item) => (
-              <option key={item.engine} value={item.engine}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+          <Input
+            type="file"
+            accept="audio/*"
+            aria-label="Voice sample audio file"
+            onChange={(event) => setClip(event.target.files?.[0] ?? null)}
+            className="text-xs"
+          />
 
           <select
             aria-label="Clone access visibility"
@@ -153,11 +138,11 @@ function VoiceCloneCard({
             checked={speakerConsent}
             onCheckedChange={(checked) => setSpeakerConsent(checked === true)}
           />
-          <span>Explicit speaker consent recorded for this voice sample</span>
+          <span>The speaker agreed to this copy of their voice</span>
         </Label>
 
         <Button type="submit" size="sm" disabled={!canCloneNow}>
-          Register Cloned Voice
+          Clone Voice
         </Button>
       </form>
     </Card>
@@ -175,7 +160,7 @@ export function VoiceLabPanel({
   readonly audition: VoiceAuditionState;
   readonly actions: ConsoleActions;
 }) {
-  const [auditionText, setAuditionText] = useState("Bluebox local Cartesia voice check.");
+  const [auditionText, setAuditionText] = useState("Bluebox local voice check.");
   const activeVoices = snapshot.voice.voices.filter((v) => v.active);
 
   return (
@@ -230,9 +215,6 @@ export function VoiceLabPanel({
                 <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs">
                   <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-secondary-foreground">
                     {engine.role.toUpperCase()}
-                  </span>
-                  <span className={engine.local ? "text-ok" : "text-info"}>
-                    {engine.local ? "Local" : "Cloud"}
                   </span>
                 </div>
               </li>
