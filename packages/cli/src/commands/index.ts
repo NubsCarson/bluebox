@@ -3,6 +3,7 @@ import { allowlistCommand } from "./allowlist.ts";
 import { billingCommand } from "./billing.ts";
 import { brainCommand } from "./brain.ts";
 import { callCommand } from "./call.ts";
+import { connectCommand } from "./connect.ts";
 import { contactsCommand } from "./contacts.ts";
 import { doctorCommand } from "./doctor.ts";
 import { initCommand } from "./init.ts";
@@ -27,6 +28,7 @@ export const commands: readonly RegisteredCommand[] = [
   policyCommand,
   pairCommand,
   mcpCommand,
+  connectCommand,
   billingCommand,
   doctorCommand,
 ];

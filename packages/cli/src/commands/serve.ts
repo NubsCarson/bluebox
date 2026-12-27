@@ -280,18 +280,25 @@ export const serveCommand = defineCommand({
     if (!voicePortCheck.ok) {
       return { ok: false, exitCode: 2, message: voicePortCheck.message };
     }
+    if (process.env.BLUEBOX_MODE?.trim().toLowerCase() === "hosted") {
+      return {
+        ok: false,
+        exitCode: 2,
+        message:
+          "bluebox serve is for one person on their own computer and has no hosted mode. The hosted service is a separate program in apps/cloud. Unset BLUEBOX_MODE to start.",
+      };
+    }
     const issuerCheck = validateIssuerUrl(flags.issuer);
     if (!issuerCheck.ok) {
       return { ok: false, exitCode: 2, message: issuerCheck.message };
     }
 
     const [
-      { DEFAULT_VOICE_ID, resolveHostedBillingConfig },
+      { DEFAULT_VOICE_ID },
       { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
       { createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
-      { createHostedBillingHttpHandler },
       { createLiveConsoleApiHandler },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
@@ -301,7 +308,6 @@ export const serveCommand = defineCommand({
       import("@bluebox/phone"),
       import("@bluebox/voice"),
       import("effect"),
-      import("../billing.ts"),
       import("../console-api.ts"),
       import("../telephony-streams.ts"),
       import("../context.ts"),
@@ -323,9 +329,7 @@ export const serveCommand = defineCommand({
     const host = flags.host ?? "127.0.0.1";
     const port = portCheck.value;
     const voicePort = voicePortCheck.value;
-    const billingConfig = resolveHostedBillingConfig(process.env);
-    const publicIssuer =
-      issuerCheck.url ?? (billingConfig.mode === "hosted" ? billingConfig.publicUrl : undefined);
+    const publicIssuer = issuerCheck.url;
 
     const monorepoSkill = path.join(ctx.rootDir, "skills/bluebox/SKILL.md");
     const packagedSkill = path.join(ctx.rootDir, "SKILL.md");
@@ -406,7 +410,6 @@ export const serveCommand = defineCommand({
           relayHub,
           getBaseUrl: getPublicBaseUrl,
         });
-        const billingHandler = createHostedBillingHttpHandler({ env: process.env });
         const telephonyStreams = createTelephonyStreamHandler({
           store,
           voiceClient: voiceClientForMcp,
@@ -426,10 +429,6 @@ export const serveCommand = defineCommand({
               upgradeHandler: (req, socket, head) =>
                 telephonyStreams.handleUpgrade(req, socket, head) || voiceHttpHandler.handleUpgrade(req, socket, head),
               extraHandler: async (request: RawHttpRequest) => {
-                const billingResp = billingHandler.handleHttp(request);
-                if (billingResp !== undefined) {
-                  return billingResp;
-                }
                 const telephonyResp = telephonyStreams.handleHttp(request);
                 if (telephonyResp !== undefined) {
                   return telephonyResp;
