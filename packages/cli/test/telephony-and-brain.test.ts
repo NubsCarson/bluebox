@@ -300,11 +300,11 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
     expect(validateBrainUrl("http://127.0.0.1:4292/v1").ok).toBe(true);
     expect(validateBrainUrl("https://api.example.test/v1").ok).toBe(true);
     for (const address of [
-      "https://nubs:planted-password@api.example.test/v1",
+      "https://ann:planted-password@api.example.test/v1",
       "https://planted-password@api.example.test/v1",
       "https://api.example.test/v1?api_key=planted-password",
       "https://api.example.test/v1#planted-password",
-      "https://nubs:planted-password@api example.test/v1",
+      "https://ann:planted-password@api example.test/v1",
       "planted-password://api.example.test/v1",
     ]) {
       const refused = validateBrainUrl(address);
@@ -335,7 +335,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
   test('a password or a key in the address of a language model is refused and shown nowhere (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
     await withTmpDir(async (dir) => {
       for (const name of ["BLUEBOX_LLM_URL", "ELIZA_API_URL"]) {
-        for (const address of ["https://nubs:planted-password@llm.example.test/v1", "https://llm.example.test/v1?api_key=planted-password"]) {
+        for (const address of ["https://ann:planted-password@llm.example.test/v1", "https://llm.example.test/v1?api_key=planted-password"]) {
           vi.stubEnv(name, address);
           for (const argv of [
             ["brain", "status"],

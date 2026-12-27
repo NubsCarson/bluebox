@@ -283,7 +283,7 @@ describe("Bluebox on a person's own computer", () => {
     await withCloud(async (cloud) =>
       withTmpDir(async (dir) => {
         await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
-        for (const address of ["https://nubs:planted-password@llm.example.test/v1", "http://127.0.0.1:9/v1"]) {
+        for (const address of ["https://ann:planted-password@llm.example.test/v1", "http://127.0.0.1:9/v1"]) {
           vi.stubEnv("BLUEBOX_LLM_URL", address);
           const greeted = cloud.hellos.length;
           await serveIn(dir, ["--test-voice"], async () => {

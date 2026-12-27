@@ -4,17 +4,19 @@ import path from "node:path";
 import process from "node:process";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { verifyConsoleDist } from "./verify-console-dist.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLOUD = path.join(ROOT, "apps/cloud");
 const CONFIG = path.join(CLOUD, ".cache/deploy.json");
-const USAGE = `node scripts/deploy-cloud.mjs            Show the plan and check it on this computer. Nothing is sent.
-node scripts/deploy-cloud.mjs --publish  Publish it, after you type "publish".
-  --speech                               Also connect the Cloudflare speech models. They cost money only when used.`;
+const USAGE = `node scripts/deploy-cloud.mjs --owner you@example.com            Show the plan and check it on this computer. Nothing is sent.
+node scripts/deploy-cloud.mjs --owner you@example.com --publish  Publish it, after you type "publish".
+  --owner   The email address of your Cloudflare sign-in. It also becomes the owner of the service.
+  --speech  Also connect the Cloudflare speech models. They cost money only when used.`;
+const NO_OWNER = "Missing: --owner you@example.com, the email address of the Cloudflare sign-in that publishes and owns the service.";
 
 export const TARGET = {
-  accountEmail: "nubs@nubs.site",
   worker: "bluebox-cloud",
   database: "bluebox-cloud",
   zone: "blueboxphone.com",
@@ -32,16 +34,16 @@ const RESOURCES = [
   [`Address ${TARGET.host}, with a DNS record and a certificate`, "$0"],
 ];
 
-const YOURS = [
+const yours = (owner) => [
   `Email: Cloudflare, Email Service, Email Sending, Onboard Domain, ${TARGET.zone}. This adds DNS records. $0.`,
-  `Your own address ${TARGET.accountEmail} as a verified destination, so that codes reach you on the free plan. $0.`,
+  `Your own address ${owner} as a verified destination, so that codes reach you on the free plan. $0.`,
   `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
   "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
   `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
 ];
 
-export function deployConfig(base, { accountId, databaseId, speech = false }) {
+export function deployConfig(base, { owner, accountId, databaseId, speech = false }) {
   const { vars, assets, d1_databases: databases, ...rest } = base;
   return {
     ...rest,
@@ -63,19 +65,19 @@ export function deployConfig(base, { accountId, databaseId, speech = false }) {
     vars: {
       ...Object.fromEntries(Object.entries(vars).filter(([name]) => !SET_BY_HAND.test(name))),
       CLOUD_PUBLIC_URL: `https://${TARGET.host}`,
-      CLOUD_OWNER_EMAIL: TARGET.accountEmail,
+      CLOUD_OWNER_EMAIL: owner,
       CLOUD_MAIL_FROM: TARGET.mailFrom,
     },
     ...(speech ? { ai: { binding: "AI" } } : {}),
   };
 }
 
-export function pickAccount(who, wantedId) {
+export function pickAccount(who, owner, wantedId) {
   if (who?.loggedIn !== true) {
     throw new Error("Nobody is signed in to Cloudflare here. Run: npx wrangler login");
   }
-  if (String(who.email ?? "").toLowerCase() !== TARGET.accountEmail) {
-    throw new Error(`Only ${TARGET.accountEmail} may publish this. Signed in now: ${who.email ?? "a token without an email"}.`);
+  if (String(who.email ?? "").toLowerCase() !== owner) {
+    throw new Error(`Only ${owner} may publish this. Signed in now: ${who.email ?? "a token without an email"}.`);
   }
   const accounts = who.accounts ?? [];
   const fitting = wantedId === undefined ? accounts : accounts.filter(({ id }) => id === wantedId);
@@ -98,8 +100,8 @@ export function whatIsOpen(offer) {
   ];
 }
 
-export async function publish({ wrangler, writeConfig, look, ask, say, accountId, speech = false }) {
-  const account = pickAccount(JSON.parse(wrangler(["whoami", "--json"]) || "{}"), accountId);
+export async function publish({ wrangler, writeConfig, look, ask, say, owner, accountId, speech = false }) {
+  const account = pickAccount(JSON.parse(wrangler(["whoami", "--json"]) || "{}"), owner, accountId);
   const before = await look();
   const openBefore = before === undefined ? [] : whatIsOpen(before);
   say(`Account: ${account.name}, ${account.id}`);
@@ -119,7 +121,7 @@ export async function publish({ wrangler, writeConfig, look, ask, say, accountId
   if (databaseId === undefined) {
     throw new Error("The new database cannot be found, so nothing was published. Run this again.");
   }
-  const config = writeConfig({ accountId: account.id, databaseId, speech });
+  const config = writeConfig({ owner, accountId: account.id, databaseId, speech });
   inAccount("d1", "migrations", "apply", "DB", "--remote", "--config", config);
   inAccount("deploy", "--config", config);
 
@@ -193,14 +195,20 @@ async function ask(question) {
 }
 
 async function main(args) {
-  const unknown = args.filter((arg) => arg !== "--publish" && arg !== "--speech");
-  if (unknown.length > 0) {
+  const { values: asked } = parseArgs({
+    args,
+    options: { owner: { type: "string", default: "" }, publish: { type: "boolean" }, speech: { type: "boolean" }, help: { type: "boolean" } },
+  });
+  if (asked.help) {
     say(USAGE);
-    process.exitCode = args.includes("--help") ? 0 : 2;
     return;
   }
-  const speech = args.includes("--speech");
-  say(`This publishes the hosted service to the Cloudflare account of ${TARGET.accountEmail}, and to no other.\n`);
+  const owner = asked.owner.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner)) {
+    throw new Error(NO_OWNER);
+  }
+  const speech = asked.speech === true;
+  say(`This publishes the hosted service to the Cloudflare account of ${owner}, and to no other.\n`);
   say("It makes, if they are not there yet:");
   for (const [what, idle] of [...RESOURCES, ...(speech ? [["Connection to Workers AI for speech, paid only when used", "$0"]] : [])]) {
     say(`  ${idle} a month when idle  ${what}`);
@@ -208,7 +216,7 @@ async function main(args) {
   say("\nIt opens nothing: sign-ups, links and speech stay closed, and without Stripe keys nothing is for sale.");
   say("It never sets a secret, and never changes the site at blueboxphone.com.\n");
   say("Yours to do:");
-  for (const step of YOURS) say(`  - ${step}`);
+  for (const step of yours(owner)) say(`  - ${step}`);
 
   say("\nChecking on this computer:");
   run("pnpm", ["--dir", ROOT, "build"]);
@@ -217,17 +225,17 @@ async function main(args) {
     throw new Error(site.errors.join("\n"));
   }
   say(`  The pages are complete, and ${String(site.checkedFiles)} files hold no private data.`);
-  const trial = writeConfig({ databaseId: "00000000-0000-0000-0000-000000000000", speech });
+  const trial = writeConfig({ owner, databaseId: "00000000-0000-0000-0000-000000000000", speech });
   wrangler(["deploy", "--dry-run", "--config", trial, "--outdir", path.join(CLOUD, ".cache/deploy")]);
-  if (!args.includes("--publish")) {
-    say("\nThis was a dry run. Nothing was sent. To publish: node scripts/deploy-cloud.mjs --publish");
+  if (!asked.publish) {
+    say("\nThis was a dry run. Nothing was sent. To publish it, add --publish.");
     return;
   }
   const changes = run("git", ["-C", ROOT, "status", "--porcelain"]);
   if (changes !== "") {
     throw new Error("There are changes that are not committed. Commit them first, so that what is online can be found again.");
   }
-  await publish({ wrangler, writeConfig, look, ask, say, accountId: process.env.CLOUDFLARE_ACCOUNT_ID, speech });
+  await publish({ wrangler, writeConfig, look, ask, say, owner, accountId: process.env.CLOUDFLARE_ACCOUNT_ID, speech });
 }
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,4 +1,5 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches"
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,7 @@ interface Offer {
 }
 
 interface Choices {
+  readonly owner: string;
   readonly accountId?: string;
   readonly databaseId: string;
   readonly speech?: boolean;
@@ -23,11 +25,12 @@ interface Tools {
   readonly look: () => Promise<Offer | undefined>;
   readonly ask: (question: string) => Promise<string>;
   readonly say: (text: string) => void;
+  readonly owner: string;
   readonly accountId?: string | undefined;
 }
 
 interface Script {
-  readonly TARGET: { readonly accountEmail: string; readonly host: string };
+  readonly TARGET: { readonly host: string };
   readonly deployConfig: (
     base: unknown,
     choices: Choices,
@@ -44,7 +47,8 @@ const CLOSED: Offer = {
   items: [{ item: "Link", offered: false }],
   prices: [{ meter: "SpokenLetters", open: false }],
 };
-const ME = { loggedIn: true, email: "Nubs@nubs.site", accounts: [{ id: "acc_1", name: "Mine" }] };
+const OWNER = "owner@example.com";
+const ME = { loggedIn: true, email: "Owner@example.com", accounts: [{ id: "acc_1", name: "Mine" }] };
 
 function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | undefined)[]; readonly typed?: string; readonly accountId?: string } = {}) {
   const did: string[] = [];
@@ -67,17 +71,26 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
       look: () => Promise.resolve(offers.shift()),
       ask: () => Promise.resolve(options.typed ?? "publish"),
       say: (text) => said.push(text),
+      owner: OWNER,
       accountId: options.accountId,
     });
   return { did, said, configs, publish };
 }
 
 describe("Publishing the service", () => {
+  test("names nobody by itself, and says in one line that the owner is missing", () => {
+    for (const args of [[], ["--publish"], ["--owner", "somebody"]]) {
+      const run = spawnSync(process.execPath, [path.join(root, "scripts/deploy-cloud.mjs"), ...args], { encoding: "utf8" });
+      expect(run).toMatchObject({ status: 1, stdout: "" });
+      expect(run.stderr).toMatch(/^Missing: --owner you@example\.com[^\n]*\n$/);
+    }
+  });
+
   test("changes nothing for another person, an unclear account or a person who does not say yes", async () => {
     const two = { ...ME, accounts: [...ME.accounts, { id: "acc_2", name: "Somebody else's" }] };
     for (const [who, accountId, why] of [
       [{ loggedIn: false }, undefined, "Nobody is signed in"],
-      [{ ...ME, email: "someone@example.com" }, undefined, "Only nubs@nubs.site may publish"],
+      [{ ...ME, email: "someone@example.com" }, undefined, `Only ${OWNER} may publish`],
       [{ ...ME, email: undefined }, undefined, "a token without an email"],
       [two, undefined, "acc_2  Somebody else's"],
       [two, "acc_3", "Set CLOUDFLARE_ACCOUNT_ID"],
@@ -98,7 +111,7 @@ describe("Publishing the service", () => {
     const list = "d1 list --json in acc_1";
     const rest = ["d1 migrations apply DB --remote --config deploy.json in acc_1", "deploy --config deploy.json in acc_1"];
     expect(trial.did).toEqual(["whoami --json", list, "d1 create bluebox-cloud in acc_1", list, ...rest]);
-    expect(trial.configs).toEqual([{ accountId: "acc_1", databaseId: "db_1", speech: false }]);
+    expect(trial.configs).toEqual([{ owner: OWNER, accountId: "acc_1", databaseId: "db_1", speech: false }]);
     expect(trial.said.at(-1)).toBe("Published. Open there now: nothing.");
     trial.did.length = 0;
     expect(await trial.publish()).toBe(true);
@@ -115,7 +128,7 @@ describe("Publishing the service", () => {
   });
 
   test("publishes to one address, with no price, no stand-in and no speech model unless asked", () => {
-    const config = script.deployConfig(base, { accountId: "acc_1", databaseId: "db_1" });
+    const config = script.deployConfig(base, { owner: OWNER, accountId: "acc_1", databaseId: "db_1" });
     expect(`https://${script.TARGET.host}`).toBe(CLOUD_ADDRESS);
     expect(config).toMatchObject({
       name: "bluebox-cloud",
@@ -125,10 +138,10 @@ describe("Publishing the service", () => {
       keep_vars: true,
       routes: [{ pattern: "cloud.blueboxphone.com", custom_domain: true }],
       d1_databases: [{ binding: "DB", database_id: "db_1" }],
-      vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
+      vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_OWNER_EMAIL: OWNER, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
     });
     expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE") || name.includes("SUPPORT"))).toEqual([]);
     expect(config).not.toHaveProperty("ai");
-    expect(script.deployConfig(base, { databaseId: "db_1", speech: true })).toMatchObject({ ai: { binding: "AI" } });
+    expect(script.deployConfig(base, { owner: OWNER, databaseId: "db_1", speech: true })).toMatchObject({ ai: { binding: "AI" } });
   });
 });
