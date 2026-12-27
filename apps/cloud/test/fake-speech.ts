@@ -8,7 +8,7 @@ export interface FakeSpeech extends StandIn {
   readonly feel: (mood: Mood) => void;
 }
 
-export async function startSpeech(): Promise<FakeSpeech> {
+export async function startSpeech(port = 0): Promise<FakeSpeech> {
   const asked: { readonly model: string; readonly input: Readonly<Record<string, unknown>> }[] = [];
   let mood: Mood = "well";
   const server = await standIn(async ({ path, body }) => {
@@ -20,7 +20,7 @@ export async function startSpeech(): Promise<FakeSpeech> {
       return { body: JSON.stringify(mood === "says nothing" ? {} : { text: " Hello from the file. ", word_count: 4 }) };
     }
     return { type: "audio/mpeg", body: mood === "says nothing" ? new Uint8Array(0) : new Uint8Array(4_800).fill(7) };
-  });
+  }, port);
   return {
     ...server,
     asked,

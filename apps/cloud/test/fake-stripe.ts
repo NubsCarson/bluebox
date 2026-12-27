@@ -79,6 +79,8 @@ const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
 export class FakeStripe {
   readonly calls: string[] = [];
   address = "";
+  checkoutPage = "https://checkout.stripe.com/c/pay/";
+  portalPage = "https://billing.stripe.com/p/session/";
   down = false;
   cutAfter: string | undefined;
   secondsAgo = 0;
@@ -624,7 +626,7 @@ export class FakeStripe {
             created: this.now(),
             customer,
             return_url: fields.get("return_url"),
-            url: `https://billing.stripe.com/p/session/${session}`,
+            url: `${this.portalPage}${session}`,
           }),
         );
       }
@@ -682,7 +684,7 @@ export class FakeStripe {
           success_url: fields.get("success_url"),
           total_details: { amount_discount: 0, amount_shipping: 0, amount_tax: 0 },
           ui_mode: "hosted_page",
-          url: `https://checkout.stripe.com/c/pay/${id}`,
+          url: `${this.checkoutPage}${id}`,
         }),
         [],
       ),

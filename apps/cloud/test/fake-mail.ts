@@ -14,14 +14,14 @@ export interface FakeMail extends StandIn {
   readonly codeFor: (email: string) => Promise<string>;
 }
 
-export async function startMail(): Promise<FakeMail> {
+export async function startMail(port = 0): Promise<FakeMail> {
   const letters: Letter[] = [];
   let refusing = false;
   const server = await standIn(({ body }) => {
     if (refusing) return { status: 500 };
     letters.push(JSON.parse(body.toString("utf8")) as Letter);
     return {};
-  });
+  }, port);
   return {
     ...server,
     letters,

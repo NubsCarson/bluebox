@@ -10,7 +10,9 @@
     "typecheck": "vibelang --noEmit -p .",
     "test": "vibelang -p tsconfig.build.json && vitest run",
     "migrate:local": "wrangler d1 migrations apply DB --local",
-    "dev:cloud": "wrangler dev --local"
+    "dev:cloud": "wrangler dev --local",
+    "try": "node test/try.ts",
+    "walk": "node test/walk.ts"
   },
   "dependencies": {
     "@bluebox/core": "workspace:*",
@@ -24,6 +26,7 @@
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "playwright": "catalog:",
     "typescript": "catalog:",
     "vibelang": "catalog:",
     "vibelang-vite": "catalog:",
