@@ -1,8 +1,10 @@
-import type { AccountView, DeskView, WalletView } from "@bluebox/core";
+import type { AccountView, CloudCalls, DeskView, WalletView } from "@bluebox/core";
+import { Effect } from "effect";
 import { useState, useTransition } from "react";
 import { createResource } from "../resource.ts";
 import { callCloud, type Reply, type Sending } from "./client.ts";
-import type { CloudCalls } from "@bluebox/core";
+
+const LOOKS_AFTER_A_CODE_IS_USED = 5;
 
 export const account = createResource<Reply<AccountView> | null>(null, (signal) =>
   callCloud("GET /api/cloud/account", { signal }),
@@ -15,6 +17,27 @@ export const desk = createResource<Reply<DeskView> | null>(null, (signal) => cal
 export function showAccount(gives: AccountView): void {
   account.set({ ok: true, gives });
 }
+
+function aCodeWaits(): boolean {
+  const reply = account.get();
+  return reply?.ok === true && reply.gives.projects.some(({ links }) => links.some(({ codeWaiting }) => codeWaiting));
+}
+
+const lookForTheComputer = Effect.gen(function* () {
+  let looks = aCodeWaits() ? LOOKS_AFTER_A_CODE_IS_USED : 0;
+  while (looks > 0) {
+    yield* Effect.sleep("3 seconds");
+    const before = account.get();
+    const reply = yield* Effect.promise((signal) => callCloud("GET /api/cloud/account", { signal }));
+    if (reply.ok && account.get() === before) showAccount(reply.gives);
+    looks = reply.ok && aCodeWaits() ? LOOKS_AFTER_A_CODE_IS_USED : looks - 1;
+  }
+});
+
+export const arrivals = createResource<null>(null, async (signal) => {
+  await Effect.runPromiseExit(lookForTheComputer, { signal });
+  return null;
+});
 
 export function showWallet(gives: WalletView): void {
   wallet.set({ ok: true, gives });

@@ -3,10 +3,13 @@ import type { D1Database } from "@cloudflare/workers-types"
 import type { WalletView } from "@bluebox/core"
 import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
-import { Refused, readFields, textField, type PlainRoute } from "../http.vibe"
+import { countTry } from "../access/tries.vibe"
+import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
+import { hangUpLinks } from "../links/links.vibe"
 import { deskView, finishNote, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
 import { readDesk, readPlan } from "./gate.vibe"
-import { arrived, buy, customerPage, offer } from "./sale.vibe"
+import { arrived, buy, customerPage, hasArrived, offer } from "./sale.vibe"
+import { paymentsAreTests } from "./stripe.vibe"
 import { dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
 import { hearStripe } from "./webhook.vibe"
 
@@ -21,6 +24,15 @@ effect function flag(fields: Readonly<Record<string, unknown>>, name: string): b
     throw new Refused({ code: "BAD_REQUEST" })
   }
   return value
+}
+
+effect function mayAskStripe(
+  asked: Asked,
+  person: Person,
+  kind: "stripe-arrived" | "stripe-portal" | "stripe-checkout",
+): void!Refused {
+  try countTry(asked, kind, person.accountId)
+  try countTry(asked, "stripe-people", "everybody")
 }
 
 effect function walletView(db: D1Database, accountId: string, now: number): WalletView!! {
@@ -89,26 +101,42 @@ export const moneyPersonCalls: PersonHandlers<
     }
     return { gives: wallet }
   },
-  "POST /api/cloud/checkout": effect ({ env, now, request }, person) => {
+  "POST /api/cloud/checkout": effect (asked, person) => {
+    const { env, now, request } = asked
     const { item } = try readFields(request)
+    try mayAskStripe(asked, person, "stripe-checkout")
     return { gives: { url: try buy(env, person, item, now) } }
   },
-  "POST /api/cloud/checkout/arrived": effect ({ env, now, request }, person) => {
-    try arrived(env, person, try textField(try readFields(request), "session", 200), now)
+  "POST /api/cloud/checkout/arrived": effect (asked, person) => {
+    const { env, now, request } = asked
+    const session = try textField(try readFields(request), "session", 200)
+    if (!(try hasArrived(env.DB, person, session))) {
+      try mayAskStripe(asked, person, "stripe-arrived")
+      try arrived(env, session, now)
+    }
     return { gives: try walletView(env.DB, person.accountId, now) }
   },
-  "POST /api/cloud/portal": effect ({ env }, person) => ({ gives: { url: try customerPage(env, person) } }),
+  "POST /api/cloud/portal": effect (asked, person) => {
+    try mayAskStripe(asked, person, "stripe-portal")
+    return { gives: { url: try customerPage(asked.env, person) } }
+  },
 }
 
 export const moneyOwnerCalls: OwnerHandlers = {
-  "GET /api/cloud/desk": effect ({ env, now }) => ({ gives: try deskView(env.DB, now) }),
-  "POST /api/cloud/desk/switch": effect ({ env, now, request }) => {
+  "GET /api/cloud/desk": effect ({ env, now }) => ({ gives: try deskView(env, now) }),
+  "POST /api/cloud/desk/switch": effect (asked) => {
+    const { env, now, request } = asked
     const fields = try readFields(request)
     if (!isDeskSwitch(fields.name)) {
       throw new Refused({ code: "BAD_REQUEST" })
     }
-    try setDeskSwitch(env.DB, fields.name, try flag(fields, "on"))
-    return { gives: try deskView(env.DB, now) }
+    const on = try flag(fields, "on")
+    if (fields.name === "signupsOpen" && on && paymentsAreTests(env)) {
+      throw new Refused({ code: "TEST_PAYMENTS" })
+    }
+    try setDeskSwitch(env.DB, fields.name, on)
+    afterwards(asked, hangUpLinks(env, now))
+    return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/day-limit": effect ({ env, now, request }) => {
     const { micros } = try readFields(request)
@@ -119,16 +147,17 @@ export const moneyOwnerCalls: OwnerHandlers = {
     if ((try readDesk(env.DB)).dayLimit !== micros) {
       throw new Refused({ code: "BAD_REQUEST" })
     }
-    return { gives: try deskView(env.DB, now) }
+    return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/freeze": effect ({ env, now, request }) => {
     const fields = try readFields(request)
-    try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
-    return { gives: try deskView(env.DB, now) }
+    const accountId = try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
+    try hangUpLinks(env, now, accountId)
+    return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/done": effect ({ env, now, request }) => {
     try finishNote(env.DB, try textField(try readFields(request), "id", 200), now)
-    return { gives: try deskView(env.DB, now) }
+    return { gives: try deskView(env, now) }
   },
 }
 

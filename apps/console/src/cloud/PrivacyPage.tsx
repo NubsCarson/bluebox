@@ -11,6 +11,10 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     what: "Fingerprints (hashes) of your internet address and email, for up to two days",
     why: "To stop people from guessing codes.",
   },
+  {
+    what: "A fingerprint (hash) of your email after you delete an account that ever paid or was on hold, for 180 days",
+    why: "So that a hold or a debt does not go away with the account. If there is one, we keep it until that is settled.",
+  },
   { what: "Your passkeys' public halves", why: "To check your sign-in. The private half never leaves your device." },
   { what: "Names you give to projects, keys, links and passkeys", why: "So you can tell them apart." },
   { what: "Agents you approved, and how much a link was used this month", why: "To let them in, and to pause at the limit." },
@@ -24,7 +28,7 @@ export default function PrivacyPage() {
   return (
     <Draft title="What we keep about you">
       <h2>Running Bluebox yourself</h2>
-      <p>Nothing. Your own copy has no account and does not call us.</p>
+      <p>Nothing. Your own copy has no account and does not call us, unless you link it to the hosted service.</p>
 
       <h2>What the hosted service keeps</h2>
       <ul>

@@ -1,0 +1,63 @@
+// spec/cloud/money.md, "Story: Pay first, then use / A hold or a debt comes back with the person"
+import type { D1Database } from "@cloudflare/workers-types"
+import { sha256Hex } from "@bluebox/core"
+import { followsThePerson, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
+import { many, one, sql, together } from "../db.vibe"
+import type { Refused } from "../http.vibe"
+import { tellOwner } from "../money/attention.vibe"
+import { DAY_SECONDS, dayOf, readWallet, setWallet } from "../money/wallet.vibe"
+
+const FIRST_RUN_OF_THE_DAY = 300
+
+export effect function markOf(db: D1Database, email: string): string!! {
+  const key = try one<{ readonly value: string }>(db, "SELECT value FROM mark_key WHERE id = 1")
+  return sha256Hex(`${key?.value ?? ""}:${email}`)
+}
+
+export effect function bringBackAHold(db: D1Database, openAccount: string, mark: string, now: number): void!Refused {
+  const closed = try many<{ readonly id: string }>(
+    db,
+    "SELECT id FROM accounts WHERE email_mark = ? AND closed_at IS NOT NULL",
+    mark,
+  )
+  for (const { id } of closed) {
+    if (followsThePerson(try readWallet(db, id))) {
+      try setWallet(db, openAccount, { type: "freeze" }, now)
+      try tellOwner(
+        db,
+        `${openAccount}:back`,
+        "Somebody deleted an account that was on hold or owed money, and has a new one with the same email. The new one is on hold until you lift it.",
+        now,
+      )
+      try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
+    }
+  }
+}
+
+export effect function passAHoldOn(db: D1Database, closedAccount: string, now: number): void!Refused {
+  const open = try one<{ readonly id: string; readonly mark: string }>(
+    db,
+    `SELECT open.id AS id, open.email_mark AS mark FROM accounts AS open JOIN accounts AS closed ON closed.email_mark = open.email_mark
+     WHERE closed.id = ? AND open.closed_at IS NULL`,
+    closedAccount,
+  )
+  if (open !== null) {
+    try bringBackAHold(db, open.id, open.mark, now)
+  }
+}
+
+export effect function forgetOldMarks(db: D1Database, now: number): void!! {
+  if (now % DAY_SECONDS >= FIRST_RUN_OF_THE_DAY) {
+    return
+  }
+  const old = try many<{ readonly id: string; readonly closedAt: number }>(
+    db,
+    "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark IS NOT NULL AND closed_at <= ?",
+    now - (rememberedDays - 1) * DAY_SECONDS,
+  )
+  for (const { id, closedAt } of old) {
+    if (!staysRemembered(dayOf(closedAt), dayOf(now), followsThePerson(try readWallet(db, id)))) {
+      try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
+    }
+  }
+}

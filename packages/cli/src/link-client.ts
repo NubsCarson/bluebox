@@ -10,6 +10,7 @@ import {
   isLoopbackUrl,
   parseLinkMessage,
   type LinkMessage,
+  type OwnLinkView,
   type RefusalCode,
 } from "@bluebox/core";
 import {
@@ -28,6 +29,7 @@ const LONGEST_MESSAGE = 2 * CLOUD_LIMITS.linkMessageBytes + 100_000;
 const FIRST_WAIT_SECONDS = 1;
 const LONGEST_WAIT_SECONDS = 60;
 const QUIET_SECONDS = 30;
+const PLAIN_REASON = /^[\x20-\x7e]{1,200}$/;
 
 export interface SavedLink {
   readonly cloud: string;
@@ -77,6 +79,48 @@ export function saveLink(dataDir: string, link: SavedLink): void {
 
 export function forgetLink(dataDir: string): void {
   fs.rmSync(path.join(dataDir, LINK_FILE), { force: true });
+}
+
+export interface CloudAnswer {
+  readonly ok: boolean;
+  readonly body: Readonly<Record<string, unknown>> | undefined;
+  readonly why: string;
+  readonly code: unknown;
+}
+
+export async function askCloud(address: string, init: RequestInit): Promise<CloudAnswer> {
+  const response = await fetch(address, { ...init, signal: AbortSignal.timeout(20_000), redirect: "error" }).catch(() => undefined);
+  const body = tryParseJsonRecord((await response?.text().catch(() => "")) ?? "");
+  const code = body?.error;
+  const said = typeof body?.message === "string" && PLAIN_REASON.test(body.message) ? body.message : undefined;
+  const why =
+    response === undefined
+      ? "The hosted service did not answer. Check your connection, then try again."
+      : isRefusalCode(code)
+        ? (said ?? CLOUD_REFUSALS[code].message)
+        : "The hosted service gave an answer Bluebox does not understand.";
+  return { ok: response?.ok === true, body, why, code };
+}
+
+export async function switchOffLink(dataDir: string): Promise<CloudAnswer | undefined> {
+  const link = readLink(dataDir);
+  if (link === undefined) return undefined;
+  forgetLink(dataDir);
+  return askCloud(`${link.cloud}/link/${link.linkId}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${link.key}` },
+  });
+}
+
+export function describeSwitchOff(told: CloudAnswer | undefined): readonly string[] {
+  return told === undefined
+    ? ["No link is set up. Nothing changed."]
+    : [
+        "The link is off. This computer connects to nothing now.",
+        told.ok
+          ? "Its key no longer works."
+          : `Its key could not be switched off online: ${told.why} Remove the link on your account page to be sure.`,
+      ];
 }
 
 export async function answerAsk(
@@ -184,6 +228,7 @@ function stayConnected(
   link: SavedLink,
   tools: Layer.Layer<BlueboxMcpCoreServices>,
   say: (line: string) => void,
+  see: (connected: boolean) => void,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     let wait = FIRST_WAIT_SECONDS;
@@ -193,7 +238,10 @@ function stayConnected(
       lastSaid = line;
     };
     for (;;) {
-      const ended = yield* connectOnce(link, tools, () => sayOnce("Link: connected."));
+      const ended = yield* connectOnce(link, tools, () => {
+        see(true);
+        sayOnce("Link: connected.");
+      }).pipe(Effect.ensuring(Effect.sync(() => see(false))));
       if (ended.why === "removed" || (ended.why === "refused" && (ended.code === "NOT_ALLOWED" || ended.code === "NOT_FOUND"))) {
         say('Link: this link no longer works. Make a new code on your account page, then run "bluebox connect <code>".');
         return;
@@ -218,8 +266,9 @@ export function keepLinked(options: {
   readonly dataDir: string;
   readonly tools: Layer.Layer<BlueboxMcpCoreServices>;
   readonly say: (line: string) => void;
-}): { readonly close: () => Promise<void> } {
+}): { readonly close: () => Promise<void>; readonly view: () => OwnLinkView | null } {
   let known = "";
+  let connected = false;
   let running = Effect.runFork(Effect.void);
   const refresh = () => {
     const link = readLink(options.dataDir);
@@ -231,7 +280,11 @@ export function keepLinked(options: {
     running = Effect.runFork(
       Effect.gen(function* () {
         yield* Fiber.interrupt(before);
-        if (link !== undefined) yield* stayConnected(link, options.tools, options.say);
+        if (link !== undefined) {
+          yield* stayConnected(link, options.tools, options.say, (now) => {
+            connected = now;
+          });
+        }
       }),
     );
   };
@@ -243,6 +296,10 @@ export function keepLinked(options: {
   });
   refresh();
   return {
+    view: () => {
+      const link = readLink(options.dataDir);
+      return link === undefined ? null : { address: `${link.cloud}/mcp/${link.linkId}`, connected, allowed: link.allowed };
+    },
     close: async () => {
       watcher.close();
       await Effect.runPromise(Fiber.interrupt(running));

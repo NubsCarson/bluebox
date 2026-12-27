@@ -1,11 +1,14 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { AccountView } from "@bluebox/core"
+import { isFresh } from "../../gen/cloud__access.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
 import { Refused, readFields, textField, type Asked, type Person, type Reply } from "../http.vibe"
 import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
+import { countTry } from "./tries.vibe"
+import { forgetOldMarks } from "./marks.vibe"
 import { addKey, addProject, closeAccess, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
 import { cameFromOurPages } from "../session.vibe"
@@ -15,7 +18,13 @@ const LONGEST_TEXT = 320
 const LONGEST_WINDOW = 86_400
 
 effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
-  return { gives: try viewAccount(asked.env, person) }
+  return { gives: try viewAccount(asked.env, person, asked.now) }
+}
+
+effect function signedInJustNow(asked: Asked, person: Person): void!Refused {
+  if (!isFresh(person.signedInAt, asked.now)) {
+    throw new Refused({ code: "SIGN_IN_AGAIN" })
+  }
 }
 
 effect function fromOurPages(asked: Asked): void!Refused {
@@ -35,7 +44,7 @@ effect function enter(asked: Asked, accountId: string): Reply<AccountView>!Refus
   }
   const owner = row.email === asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
   return {
-    gives: try viewAccount(asked.env, { accountId, email: row.email, owner }),
+    gives: try viewAccount(asked.env, { accountId, email: row.email, owner, signedInAt: asked.now }, asked.now),
     cookie: try openSession(asked.env, accountId, asked.now),
   }
 }
@@ -72,6 +81,7 @@ export const accessPersonCalls: PersonHandlers<
   | "GET /api/cloud/account"
   | "DELETE /api/cloud/account"
   | "DELETE /api/cloud/sessions"
+  | "DELETE /api/cloud/sessions/all"
   | "POST /api/cloud/passkeys"
   | "DELETE /api/cloud/passkeys/:id"
   | "POST /api/cloud/projects"
@@ -80,6 +90,7 @@ export const accessPersonCalls: PersonHandlers<
 > = {
   "GET /api/cloud/account": show,
   "DELETE /api/cloud/account": effect (asked, person) => {
+    try countTry(asked, "stripe-close", person.accountId)
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
     return { gives: null, cookie: NO_COOKIE }
@@ -88,7 +99,12 @@ export const accessPersonCalls: PersonHandlers<
     try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE hash = ?", person.sessionHash)])
     return { gives: null, cookie: NO_COOKIE }
   },
+  "DELETE /api/cloud/sessions/all": effect (asked, person) => {
+    try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE account_id = ?", person.accountId)])
+    return { gives: null, cookie: NO_COOKIE }
+  },
   "POST /api/cloud/passkeys": effect (asked, person) => {
+    try signedInJustNow(asked, person)
     try addPasskey(asked, person)
     return try show(asked, person)
   },
@@ -102,12 +118,13 @@ export const accessPersonCalls: PersonHandlers<
     return try show(asked, person)
   },
   "POST /api/cloud/projects/:id/keys": effect (asked, person) => {
+    try signedInJustNow(asked, person)
     const projectId = asked.params.id ?? ""
     const fields = try readFields(asked.request)
     const name = try readName(fields.name)
     try ownProject(asked.env.DB, person.accountId, projectId)
     const key = try addKey(asked.env.DB, projectId, name, asked.now)
-    return { gives: { key, account: try viewAccount(asked.env, person) } }
+    return { gives: { key, account: try viewAccount(asked.env, person, asked.now) } }
   },
   "DELETE /api/cloud/keys/:id": effect (asked, person) => {
     const keyId = asked.params.id ?? ""
@@ -125,4 +142,5 @@ export effect function tidyAccess(env: Env, now: number): void!! {
     sql(env.DB, "DELETE FROM tries WHERE window <= ?", now - LONGEST_WINDOW),
     sql(env.DB, "UPDATE links SET code_hash = NULL, code_expires_at = NULL WHERE code_expires_at <= ?", now),
   ])
+  try forgetOldMarks(env.DB, now)
 }

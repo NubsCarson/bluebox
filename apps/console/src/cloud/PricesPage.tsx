@@ -1,11 +1,11 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
-import { CLOUD_ITEMS, CLOUD_METERS, Links, Plans } from "@bluebox/core";
+import { CLOUD_ITEMS, CLOUD_METERS, CLOUD_VOICES, Links, Plans } from "@bluebox/core";
 import { linksToHosted, sells } from "../../gen/console.ts";
 import { hostedAddress, surroundings, type Surroundings } from "../place.ts";
 import { useResource } from "../resource.ts";
 import { SystemWindow } from "../components/shared.tsx";
 import { HostedLink, LinkButton, Note, Page, PageTitle } from "./parts.tsx";
-import { ITEM_NAMES, counted, dollars, priceOf, whatYouGet } from "./words.ts";
+import { DAY_LIMITS, ITEM_NAMES, SPEECH_LIMITS, counted, dollars, priceOf, whatYouGet } from "./words.ts";
 
 const ABOUT: Readonly<Partial<Record<Plans.Item, string>>> = {
   Link: `One web address that lets online agents use the Bluebox on your own computer. ${counted(Links.requestsPerMonth, "request")} and ${counted(Links.minutesPerMonth, "minute")} in use a month. A minute counts when an agent uses the link in it. Then it pauses. It never bills extra.`,
@@ -29,7 +29,7 @@ const COMPARED: readonly { readonly what: string; readonly own: string; readonly
     own: "It stays on your computer, unless you set up a cloud voice",
     hosted: "Through our service and Cloudflare. We do not store it",
   },
-  { what: "Fast local voices", own: "Yes, on a Mac with an Apple chip", hosted: "No. Hosted speech uses another English voice" },
+  { what: "Fast local voices", own: "Yes, on a Mac with an Apple chip", hosted: `No. Hosted speech has ${counted(CLOUD_VOICES.length, "other English voice")}` },
   { what: "Copying your own voice", own: "Yes, with consent", hosted: "No" },
   { what: "Practice calls", own: "Yes", hosted: "Through a link to your own Bluebox" },
   { what: "Real calls", own: "Yes, from your own computer", hosted: "No" },
@@ -62,7 +62,11 @@ function ItemRow({ item, here }: { readonly item: Plans.Item; readonly here: Sur
 function WhereYouAre({ here }: { readonly here: Surroundings }) {
   if (!here.settled) return null;
   if (here.place === "OwnComputer") {
-    return <p>You are looking at your own copy. It sells nothing and never calls us.</p>;
+    return here.linked ? (
+      <p>You are looking at your own copy. It sells nothing. It is linked to the hosted service, because you set that up.</p>
+    ) : (
+      <p>You are looking at your own copy. It sells nothing and never calls us.</p>
+    );
   }
   if (here.place === "PublicSite") {
     return linksToHosted(here.place, hostedAddress() !== undefined) ? (
@@ -114,6 +118,13 @@ export default function PricesPage() {
         </ul>
         <p>You pay first and spend after. At zero, work stops. You never get a bill for more.</p>
         <p>Work that fails costs nothing. $20 paid is $20 to spend, and it does not expire.</p>
+        <p>{DAY_LIMITS} Two jobs can run at the same time.</p>
+        <p>
+          All customers together can use{" "}
+          {here.offer === null ? "only so much each day" : `${dollars(here.offer.dayLimit)} a day`}. When that is reached, new work
+          waits until midnight UTC.
+        </p>
+        <p>{SPEECH_LIMITS}</p>
       </SystemWindow>
 
       <Note title="What hosting does not do">

@@ -22,6 +22,8 @@ export const TARGET = {
   mailFrom: "codes@blueboxphone.com",
 };
 
+const SET_BY_HAND = /^(?:STRIPE_|CLOUD_SUPPORT_EMAIL$)/;
+
 const RESOURCES = [
   [`Worker ${TARGET.worker}, with the pages in it`, "$0"],
   ["A timer for it, every five minutes", "$0"],
@@ -33,8 +35,9 @@ const RESOURCES = [
 const YOURS = [
   `Email: Cloudflare, Email Service, Email Sending, Onboard Domain, ${TARGET.zone}. This adds DNS records. $0.`,
   `Your own address ${TARGET.accountEmail} as a verified destination, so that codes reach you on the free plan. $0.`,
+  `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
-  "Before you sell: the two Stripe secrets and the price ids. The steps are in docs/HOSTING_AND_TIERS.md.",
+  "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
   `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
 ];
 
@@ -58,7 +61,7 @@ export function deployConfig(base, { accountId, databaseId, speech = false }) {
     keep_vars: true,
     observability: { logs: { enabled: true, invocation_logs: false } },
     vars: {
-      ...Object.fromEntries(Object.entries(vars).filter(([name]) => !name.startsWith("STRIPE_"))),
+      ...Object.fromEntries(Object.entries(vars).filter(([name]) => !SET_BY_HAND.test(name))),
       CLOUD_PUBLIC_URL: `https://${TARGET.host}`,
       CLOUD_OWNER_EMAIL: TARGET.accountEmail,
       CLOUD_MAIL_FROM: TARGET.mailFrom,

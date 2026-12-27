@@ -1,15 +1,27 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/money.md, "Story: Pay first, then use"
-import { CLOUD_ADDRESS, CLOUD_LIMITS, type AccountView, type KeyView, type LinkView, type ProjectView, type WalletView } from "@bluebox/core";
+import {
+  CLOUD_ADDRESS,
+  CLOUD_LIMITS,
+  CLOUD_VOICES,
+  type AccountView,
+  type KeyView,
+  type LinkView,
+  type OfferView,
+  type ProjectView,
+  type WalletView,
+} from "@bluebox/core";
+import { cn, focusRing } from "@repo/ui";
 import { useState } from "react";
+import { OWN_BLUEBOX } from "../commands.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { SystemWindow } from "../components/shared.tsx";
 import { useResource } from "../resource.ts";
 import { leaveTo } from "./leave.ts";
-import { AskTwice, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignedIn } from "./parts.tsx";
+import { AskTwice, Command, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignedIn } from "./parts.tsx";
 import { addPasskey, passkeysWork } from "./passkeys.ts";
-import { showAccount, showWallet, useWork, wallet } from "./state.ts";
+import { arrivals, showAccount, showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { PERMISSION_WORDS, chargeWords, counted, dayWords, dollars, momentWords, usedWords } from "./words.ts";
+import { PERMISSION_WORDS, SPEECH_LIMITS, chargeWords, counted, dayWords, dollars, momentWords, usedWords } from "./words.ts";
 
 const LINK_STATUS: Readonly<Record<LinkView["status"], string>> = {
   LinkOnline: "Connected",
@@ -17,12 +29,12 @@ const LINK_STATUS: Readonly<Record<LinkView["status"], string>> = {
   LinkRemoved: "Removed",
 };
 
-function MoneyWindow({ money }: { readonly money: WalletView }) {
+function MoneyWindow({ money, offer }: { readonly money: WalletView; readonly offer: OfferView }) {
   const work = useWork();
   return (
     <section aria-label="Money" data-story='spec/cloud/money.md, "Story: Pay first, then use"'>
       <SystemWindow title="Money" paneClassName="flex flex-col items-start gap-4 p-5 sm:p-7">
-        <dl className="grid w-full grid-cols-2 gap-4">
+        <dl className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <dt>Left to spend</dt>
             <dd data-sys="chicago" className="text-3xl font-bold">
@@ -37,7 +49,7 @@ function MoneyWindow({ money }: { readonly money: WalletView }) {
           </div>
         </dl>
         {money.held > 0 ? <p>{dollars(money.held)} is set aside for work that is running now.</p> : null}
-        <WalletNotices money={money} />
+        <WalletNotices money={money} offer={offer} />
         <div className="flex flex-wrap gap-2">
           <PressButton
             busy={work.busy}
@@ -77,18 +89,61 @@ function KeyRow({ apiKey }: { readonly apiKey: KeyView }) {
 
 function ConnectSteps({ code }: { readonly code: string }) {
   const { origin } = window.location;
-  const command = `bluebox connect ${code}${origin === CLOUD_ADDRESS ? "" : ` --cloud ${origin}`}`;
+  const command = `${OWN_BLUEBOX} connect ${code}${origin === CLOUD_ADDRESS ? "" : ` --cloud ${origin}`}`;
   return (
     <ShownOnce title="Run this on your own computer" text={command} copyLabel="Copy the connect command">
-      It works once, for {String(CLOUD_LIMITS.connectCodeSeconds / 60)} minutes. Bluebox must be running there.
+      It works once, for {String(CLOUD_LIMITS.connectCodeSeconds / 60)} minutes. Bluebox must be running there. This page
+      shows it when your computer is connected. From the source, write <code data-sys="monaco">pnpm bluebox</code> in place of{" "}
+      <code data-sys="monaco">{OWN_BLUEBOX}</code>. In the container, write{" "}
+      <code data-sys="monaco">docker compose exec bluebox bluebox</code>.
     </ShownOnce>
+  );
+}
+
+function KeyHelp({ open }: { readonly open: boolean }) {
+  const { origin } = window.location;
+  return (
+    <details open={open} className="border-2 border-border p-3">
+      <summary className={cn("cursor-pointer font-bold", focusRing)}>How to use a key</summary>
+      <div className="flex flex-col items-start gap-3 pt-3">
+        <p>
+          Send the key with each request to <code data-sys="monaco">{origin}/v1</code>. Paste one of these into a terminal and
+          put your key in place of YOUR_KEY.
+        </p>
+        <Command
+          name="Turn text into sound"
+          text={`curl ${origin}/v1/audio/speech -H "Authorization: Bearer YOUR_KEY" -d '{"voice": "luna", "input": "Hello"}' -o hello.wav`}
+        />
+        <Command
+          name="Turn a sound file into text"
+          text={`curl ${origin}/v1/audio/transcriptions -H "Authorization: Bearer YOUR_KEY" -F file=@hello.wav`}
+        />
+        <p>Voices: {CLOUD_VOICES.join(", ")}.</p>
+        <p>{SPEECH_LIMITS}</p>
+      </div>
+    </details>
+  );
+}
+
+function SignInAgain({ what }: { readonly what: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p>{what} needs a sign-in from the last hour.</p>
+      <LinkButton href="/sign-in?next=/account">Sign in again</LinkButton>
+    </div>
   );
 }
 
 function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshCode: string | undefined }) {
   const [code, setCode] = useState<string>();
   const work = useWork();
-  const shownCode = code ?? freshCode;
+  const shownCode = link.codeWaiting ? (code ?? freshCode) : undefined;
+  const newCode = () =>
+    work.run("POST /api/cloud/links/:id/code", { params: { id: link.id } }, (gives) => {
+      setCode(gives.code);
+      showAccount(gives.account);
+      arrivals.reload();
+    });
   return (
     <li className="flex flex-col gap-3 border-t border-border py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
@@ -149,12 +204,19 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
       {shownCode === undefined ? null : <ConnectSteps code={shownCode} />}
 
       <div className="flex flex-wrap gap-2">
-        <PressButton
-          busy={work.busy}
-          onPress={() => work.run("POST /api/cloud/links/:id/code", { params: { id: link.id } }, (gives) => setCode(gives.code))}
-        >
-          {link.claimed ? "Connect another computer" : "New connect command"}
-        </PressButton>
+        {link.claimed ? (
+          <AskTwice
+            action="Move this link to another computer"
+            question={`Move the link ${link.name} to another computer? The computer connected now stops as soon as the new one connects.`}
+            yes="Yes, show the command"
+            busy={work.busy}
+            onYes={newCode}
+          />
+        ) : (
+          <PressButton busy={work.busy} onPress={newCode}>
+            New connect command
+          </PressButton>
+        )}
         <AskTwice
           action="Remove the link"
           question={`Remove the link ${link.name}? Its address and every agent on it stop at once.`}
@@ -168,7 +230,7 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
   );
 }
 
-function ProjectWindow({ project }: { readonly project: ProjectView }) {
+function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView; readonly mayAddKeys: boolean }) {
   const [newKey, setNewKey] = useState<string>();
   const [newLink, setNewLink] = useState<{ readonly id: string | undefined; readonly code: string }>();
   const keyWork = useWork();
@@ -200,6 +262,7 @@ function ProjectWindow({ project }: { readonly project: ProjectView }) {
               const made = gives.account.projects.flatMap(({ links }) => links).find(({ id }) => !before.has(id));
               setNewLink({ id: made?.id, code: gives.code });
               showAccount(gives.account);
+              arrivals.reload();
             })
           }
         />
@@ -225,18 +288,23 @@ function ProjectWindow({ project }: { readonly project: ProjectView }) {
             <KeyRow key={apiKey.id} apiKey={apiKey} />
           ))}
         </ul>
-        <NameForm
-          label="Name of the key"
-          button="Make a key"
-          hint="Laptop"
-          busy={keyWork.busy}
-          onName={(name) =>
-            keyWork.run("POST /api/cloud/projects/:id/keys", { params: { id: project.id }, asks: { name } }, (gives) => {
-              setNewKey(gives.key);
-              showAccount(gives.account);
-            })
-          }
-        />
+        <KeyHelp open={newKey !== undefined} />
+        {mayAddKeys ? (
+          <NameForm
+            label="Name of the key"
+            button="Make a key"
+            hint="Laptop"
+            busy={keyWork.busy}
+            onName={(name) =>
+              keyWork.run("POST /api/cloud/projects/:id/keys", { params: { id: project.id }, asks: { name } }, (gives) => {
+                setNewKey(gives.key);
+                showAccount(gives.account);
+              })
+            }
+          />
+        ) : (
+          <SignInAgain what="A new key" />
+        )}
         <Problem message={keyWork.problem} />
       </section>
     </SystemWindow>
@@ -307,7 +375,9 @@ function YouWindow({ person }: { readonly person: AccountView }) {
               </li>
             ))}
           </ul>
-          {passkeysWork() ? (
+          {!passkeysWork() ? null : !person.mayAddKeys ? (
+            <SignInAgain what="A new passkey" />
+          ) : (
             <NameForm
               label="Name of the passkey"
               button="Add a passkey"
@@ -322,11 +392,14 @@ function YouWindow({ person }: { readonly person: AccountView }) {
                 })
               }
             />
-          ) : null}
+          )}
         </div>
         <div className="flex flex-wrap gap-2 border-t-2 border-border pt-4">
           <PressButton busy={work.busy} onPress={() => work.run("DELETE /api/cloud/sessions", {}, () => leaveTo("/"))}>
             Sign out
+          </PressButton>
+          <PressButton busy={work.busy} onPress={() => work.run("DELETE /api/cloud/sessions/all", {}, () => leaveTo("/"))}>
+            Sign out on every device
           </PressButton>
           {person.owner ? <LinkButton href="/desk">Owner page</LinkButton> : null}
           <AskTwice
@@ -360,18 +433,24 @@ function NewProjectWindow() {
   );
 }
 
+function LookForComputers() {
+  useResource(arrivals);
+  return null;
+}
+
 export default function AccountPage() {
   return (
     <Page>
       <SignedIn next="/account">
-        {(person) => (
+        {(person, offer) => (
           <>
+            <LookForComputers />
             <PageTitle>Your account</PageTitle>
             <Loaded from={wallet} next="/account">
-              {(money) => <MoneyWindow money={money} />}
+              {(money) => <MoneyWindow money={money} offer={offer} />}
             </Loaded>
             {person.projects.map((project) => (
-              <ProjectWindow key={project.id} project={project} />
+              <ProjectWindow key={project.id} project={project} mayAddKeys={person.mayAddKeys} />
             ))}
             <NewProjectWindow />
             <ChargesWindow />

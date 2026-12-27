@@ -1,0 +1,5 @@
+// spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+export const INSTALL_SCRIPT = "https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh";
+export const OWN_BLUEBOX = "~/.local/bin/bluebox";
+export const INSTALL_LINE = `curl -fsSL ${INSTALL_SCRIPT} | sh`;
+export const START_LINE = `${OWN_BLUEBOX} serve --spawn-voice`;

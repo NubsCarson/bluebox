@@ -42,8 +42,8 @@ export const connectCommand = defineCommand({
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags, positionals }, ctx) => {
-    const [{ CLOUD_ADDRESS, CLOUD_REFUSALS, Links }, { tryParseJsonRecord }, { forgetLink, isSafeCloudAddress, readLink, saveLink }, { resolveDataDir }] =
-      await Promise.all([import("@bluebox/core"), import("@bluebox/mcp"), import("../link-client.ts"), import("../context.ts")]);
+    const [{ CLOUD_ADDRESS, Links }, { askCloud: ask, describeSwitchOff, isSafeCloudAddress, readLink, saveLink, switchOffLink }, { resolveDataDir }] =
+      await Promise.all([import("@bluebox/core"), import("../link-client.ts"), import("../context.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const [what] = positionals;
     const extra = readChoices(flags.allow);
@@ -53,19 +53,6 @@ export const connectCommand = defineCommand({
     const allowed = [...Links.initial.allowed, ...new Set(extra)];
     const link = readLink(dataDir);
 
-    const ask = async (address: string, init: RequestInit) => {
-      const response = await fetch(address, { ...init, signal: AbortSignal.timeout(20_000), redirect: "error" }).catch(() => undefined);
-      const body = tryParseJsonRecord((await response?.text().catch(() => "")) ?? "");
-      const code = body?.error;
-      const why =
-        response === undefined
-          ? "The hosted service did not answer. Check your connection, then try again."
-          : typeof code === "string" && Object.hasOwn(CLOUD_REFUSALS, code)
-            ? CLOUD_REFUSALS[code as keyof typeof CLOUD_REFUSALS].message
-            : "The hosted service gave an answer Bluebox does not understand.";
-      return { ok: response?.ok === true, body, why, code };
-    };
-
     const describe = (address: string, permissions: readonly Links.Permission[]) => [
       `Address for your agent: ${address}`,
       `Allowed: ${permissions.map((permission) => WORDS[permission]).join(", ")}.`,
@@ -73,23 +60,11 @@ export const connectCommand = defineCommand({
     ];
 
     if (what === "off") {
-      if (link === undefined) {
-        return { ok: true, data: { connected: false }, lines: ["No link is set up. Nothing changed."] };
-      }
-      forgetLink(dataDir);
-      const told = await ask(`${link.cloud}/link/${link.linkId}`, {
-        method: "DELETE",
-        headers: { authorization: `Bearer ${link.key}` },
-      });
+      const told = await switchOffLink(dataDir);
       return {
         ok: true,
-        data: { connected: false, keyRevoked: told.ok },
-        lines: [
-          "The link is off. This computer connects to nothing now.",
-          told.ok
-            ? "Its key no longer works."
-            : `Its key could not be switched off online: ${told.why} Remove the link on your account page to be sure.`,
-        ],
+        data: { connected: false, ...(told === undefined ? {} : { keyRevoked: told.ok }) },
+        lines: describeSwitchOff(told),
       };
     }
 

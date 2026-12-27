@@ -18,6 +18,7 @@ import {
   scrubSecrets,
   sha256Hex,
   slugify,
+  type OwnLinkView,
 } from "@bluebox/core";
 import {
   jsonResponse,
@@ -51,6 +52,7 @@ export interface LiveConsoleSnapshot {
   readonly version: string;
   readonly dataDir: string;
   readonly baseUrl: string;
+  readonly link: OwnLinkView | null;
   readonly voice: Voice.VoiceState;
   readonly policy: Policy.PolicyState;
   readonly call: Call.CallState;
@@ -383,6 +385,7 @@ async function buildLiveSnapshot(
   relayHub: ChatRelayHub,
   baseUrl: string,
   session: ConsoleSessionState,
+  link: OwnLinkView | null,
 ): Promise<LiveConsoleSnapshot> {
   const [snap, pendingTurns, voiceHealth] = await Promise.all([
     Effect.runPromise(store.getSnapshot(100)),
@@ -518,6 +521,7 @@ async function buildLiveSnapshot(
     version: BLUEBOX_VERSION,
     dataDir: store.dataDir,
     baseUrl,
+    link,
     voice: voiceState,
     policy: { ...snap.policy, keyring: Policy.emptyKeyring },
     call: snap.call,
@@ -1127,6 +1131,7 @@ export function createLiveConsoleApiHandler(options: {
   readonly voiceClient: VoiceClient;
   readonly relayHub: ChatRelayHub;
   readonly getBaseUrl: () => string;
+  readonly link?: { readonly view: () => OwnLinkView | null; readonly switchOff: () => Promise<string> };
 }): (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined> {
   const session: ConsoleSessionState = {
     counter: 0,
@@ -1175,6 +1180,7 @@ export function createLiveConsoleApiHandler(options: {
         options.relayHub,
         options.getBaseUrl(),
         session,
+        options.link?.view() ?? null,
       );
       return consoleJson(200, snapshot);
     }
@@ -1194,14 +1200,13 @@ export function createLiveConsoleApiHandler(options: {
         typeof parsed.payload === "object" && parsed.payload !== null && !Array.isArray(parsed.payload)
           ? (parsed.payload as Readonly<Record<string, unknown>>)
           : undefined;
-      const outcome = await handleAction(
-        options.store,
-        options.voiceClient,
-        options.relayHub,
-        session,
-        parsed.action.trim(),
-        payload,
-      );
+      const action = parsed.action.trim();
+      const switchOff = action === "switchOffLink" ? options.link?.switchOff : undefined;
+      if (switchOff !== undefined) session.lastNotice = await switchOff();
+      const outcome =
+        switchOff === undefined
+          ? await handleAction(options.store, options.voiceClient, options.relayHub, session, action, payload)
+          : { ok: true as const };
       if (!outcome.ok) {
         return consoleJson(outcome.status, outcome);
       }
@@ -1211,6 +1216,7 @@ export function createLiveConsoleApiHandler(options: {
         options.relayHub,
         options.getBaseUrl(),
         session,
+        options.link?.view() ?? null,
       );
       return consoleJson(200, snapshot);
     }

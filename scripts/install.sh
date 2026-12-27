@@ -8,6 +8,7 @@ SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/r
 HOME_DIR=${BLUEBOX_HOME:-$HOME/.local/share/bluebox}
 BIN_DIR=$HOME/.local/bin
 voices=${BLUEBOX_VOICES:-yes}
+given_path=$PATH
 
 say() { printf '%s\n' "$*"; }
 stop() {
@@ -113,7 +114,7 @@ main() {
   say "Building it. This takes a few minutes."
   (
     cd "$app"
-    if ! { pnpm install --frozen-lockfile && pnpm build; } >"$HOME_DIR/install.log" 2>&1; then
+    if ! { pnpm install --frozen-lockfile --store-dir "$HOME_DIR/packages" && pnpm build; } >"$HOME_DIR/install.log" 2>&1; then
       tail -n 20 "$HOME_DIR/install.log" >&2
       exit 1
     fi
@@ -136,6 +137,10 @@ END
   say "Bluebox is installed. Start it with:"
   say "  $BIN_DIR/bluebox $start"
   say "Then open http://127.0.0.1:4290/console"
+  case ":$given_path:" in
+    *":$BIN_DIR:"*) ;;
+    *) say "To write only bluebox, add this line to your ~/.zshrc or ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  esac
 }
 
 main "$@"

@@ -24,6 +24,8 @@ export default function SignInPage({ address }: PageProps) {
   const next = nextPage(address.searchParams.get("next"));
 
   const enter = (reply: Reply<AccountView>) => (reply.ok ? leaveTo(next) : reply.refusal.message);
+  const sendCode = (email: string) =>
+    work.run("POST /api/cloud/codes", { asks: { email } }, ({ codeId }) => setSent({ email, codeId }));
 
   return (
     <Page>
@@ -42,10 +44,7 @@ export default function SignInPage({ address }: PageProps) {
                 aria-label="Get a code"
                 data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
                 data-quint="askCode"
-                action={(fields) => {
-                  const email = fieldText(fields, "email");
-                  work.run("POST /api/cloud/codes", { asks: { email } }, ({ codeId }) => setSent({ email, codeId }));
-                }}
+                action={(fields) => sendCode(fieldText(fields, "email"))}
                 className="flex flex-col gap-2"
               >
                 <label htmlFor="email">Your email</label>
@@ -62,7 +61,7 @@ export default function SignInPage({ address }: PageProps) {
                 data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
                 data-quint="tryCode"
                 action={(fields) => {
-                  const code = fieldText(fields, "code").replace(/\s/g, "");
+                  const code = fieldText(fields, "code");
                   work.attempt(async () => {
                     const reply = await callCloud("POST /api/cloud/sessions", { asks: { codeId: sent.codeId, code } });
                     return !reply.ok && reply.refusal.error === "NOT_ALLOWED" ? WRONG_CODE : enter(reply);
@@ -71,24 +70,28 @@ export default function SignInPage({ address }: PageProps) {
                 className="flex flex-col gap-2"
               >
                 <p role="status">
-                  If {sent.email} can sign in, a six-digit code is on its way. It works once, for{" "}
+                  If {sent.email} can sign in, a code is on its way. It works once, for{" "}
                   {String(CLOUD_LIMITS.signInCodeSeconds / 60)} minutes.
                 </p>
-                <label htmlFor="code">Six-digit code</label>
+                <label htmlFor="code">Code from the email</label>
                 <Input
                   id="code"
                   name="code"
                   required
                   autoFocus
-                  inputMode="numeric"
                   autoComplete="one-time-code"
-                  pattern="\s*(?:\d\s*){6}"
-                  title="Six digits"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  pattern="\s*(?:[A-Za-z2-9][\s\-]*){8}"
+                  title="Eight letters and digits"
                   className="max-w-48"
                 />
                 <div className="flex flex-wrap gap-2">
                   <PressButton submit strong busy={work.busy}>
                     Sign in
+                  </PressButton>
+                  <PressButton busy={work.busy} onPress={() => sendCode(sent.email)}>
+                    Send a new code
                   </PressButton>
                   <PressButton onPress={() => setSent(null)}>Use another email</PressButton>
                 </div>

@@ -10,9 +10,9 @@ import { leaveTo } from "./leave.ts";
 import { AmountForm, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { ITEM_NAMES, dayWords, dollars, priceOf, whatYouGet } from "./words.ts";
+import { DAY_LIMITS, ITEM_NAMES, dayWords, dollars, priceOf, whatYouGet } from "./words.ts";
 
-function PlanWindow({ money }: { readonly money: WalletView }) {
+function PlanWindow({ money, offer }: { readonly money: WalletView; readonly offer: OfferView }) {
   const work = useWork();
   const { item, paidUntil, ending, open } = money.plan;
   const hasPaid = item !== null || money.lines.some(({ kind }) => kind === "payment");
@@ -37,7 +37,7 @@ function PlanWindow({ money }: { readonly money: WalletView }) {
         </>
       )}
       <p>Left to spend: {dollars(money.left)}</p>
-      <WalletNotices money={money} />
+      <WalletNotices money={money} offer={offer} />
       <p>Stripe keeps your card and invoices. We never see your card number.</p>
       {hasPaid ? (
         <PressButton
@@ -118,7 +118,7 @@ function LimitWindow({ money }: { readonly money: WalletView }) {
         Your limit is {dollars(money.dayLimit)} a day. Today it is {dollars(money.dayLimitToday)}, and{" "}
         {dollars(money.usedToday)} is used. The day starts at midnight UTC.
       </p>
-      <p>The highest limit is $25 a day, and $10 a day in your first seven days.</p>
+      <p>{DAY_LIMITS}</p>
       <AmountForm
         label="New limit in dollars"
         set={(micros) => callCloud("POST /api/cloud/wallet/day-limit", { asks: { micros } })}
@@ -168,7 +168,7 @@ export default function BillingPage({ address }: PageProps) {
             <Loaded from={wallet} next="/billing">
               {(money) => (
                 <>
-                  <PlanWindow money={money} />
+                  <PlanWindow money={money} offer={offer} />
                   <BuyWindow offer={offer} money={money} wanted={address.searchParams.get("item")} />
                   <LimitWindow money={money} />
                 </>

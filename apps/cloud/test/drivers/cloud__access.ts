@@ -59,7 +59,7 @@ async function makeKey(kind: KeyKind, accountId: string, project: string): Promi
       session += 1;
       const signedIn = await signIn(cloud.env, accountId, `session-${String(session)}`);
       const { challenge } = await run(newChallenge(asking({}, signedIn)));
-      const person = { accountId, email: "", owner: false, sessionHash: "" };
+      const person = { accountId, email: "", owner: false, sessionHash: "", signedInAt: clock };
       await run(addPasskey(asking(device.add(challenge)), person));
       return device.id;
     }
@@ -120,7 +120,7 @@ export const driver: Driver = {
         const tries = async () =>
           (await db.prepare("SELECT tries FROM sign_in_codes WHERE id = ?").bind(known.id).first<{ readonly tries: number }>())?.tries;
         const before = await tries();
-        const wrong = known.code === "000000" ? "111111" : "000000";
+        const wrong = known.code === "AAAA-AAAA" ? "BBBB-BBBB" : "AAAA-AAAA";
         const answer = await codeOf(tryCode(asking(), known.id, event.right ? known.code : wrong));
         return answer === "done" || (await tries()) !== before ? "accepted" : "refused";
       }

@@ -1,15 +1,30 @@
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
-import { CLOUD_LIMITS, sha256Hex, type LinkView } from "@bluebox/core"
+import { CLOUD_LIMITS, Links, Plans, sha256Hex, type LinkView, type RefusalCode } from "@bluebox/core"
 import { newConnectCode, newId } from "../access/secrets.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { mayUseLinks } from "../money/gate.vibe"
+import { linksMayWork } from "../../gen/cloud__desk.ts"
+import { deskState, mayUseLinks, readDesk } from "../money/gate.vibe"
+import { monthOf, type MonthUse } from "./book.vibe"
 import type { Box } from "./box.vibe"
+
+const MOST_HUNG_UP_AT_ONCE = 400
+const JUST_CONNECTED_SECONDS = 60
 
 type BoxCalls = Pick<
   Box,
-  "fetch" | "view" | "whoIs" | "pass" | "signIn" | "findAsk" | "answerAsk" | "removeAgent" | "replaceComputer" | "remove"
+  | "fetch"
+  | "view"
+  | "whoIs"
+  | "pass"
+  | "signIn"
+  | "findAsk"
+  | "answerAsk"
+  | "removeAgent"
+  | "replaceComputer"
+  | "hangUp"
+  | "remove"
 >
 
 export interface LinkRow {
@@ -18,10 +33,15 @@ export interface LinkRow {
   readonly projectId: string
   readonly accountId: string
   readonly keyHash: string | null
+  readonly codeExpiresAt: number | null
   readonly older: number
+  readonly startMonth: number
+  readonly startRequests: number
+  readonly startMinutes: number
 }
 
 const LINK_ROWS = `SELECT links.id, links.name, project_id AS projectId, projects.account_id AS accountId, key_hash AS keyHash,
+    code_expires_at AS codeExpiresAt, start_month AS startMonth, start_requests AS startRequests, start_minutes AS startMinutes,
     ROW_NUMBER() OVER (PARTITION BY projects.account_id ORDER BY links.rowid) - 1 AS older
   FROM links JOIN projects ON projects.id = links.project_id
   WHERE links.removed_at IS NULL`
@@ -34,9 +54,14 @@ export function linkAddress(env: Env, linkId: string): string {
   return `${new URL(env.CLOUD_PUBLIC_URL).origin}/mcp/${linkId}`
 }
 
+export function startOf(link: LinkRow): MonthUse {
+  return { month: link.startMonth, requests: link.startRequests, minutes: link.startMinutes }
+}
+
 export effect function viewLinks(
   env: Env,
   accountId: string,
+  now: number,
 ): readonly (LinkView & { readonly projectId: string })[]!! {
   const rows = try many<LinkRow>(env.DB, `${LINK_ROWS} AND projects.account_id = ? ORDER BY links.rowid`, accountId)
   return try Effect.forEach(
@@ -47,6 +72,7 @@ export effect function viewLinks(
       projectId: row.projectId,
       address: linkAddress(env, row.id),
       claimed: row.keyHash !== null,
+      codeWaiting: (row.codeExpiresAt ?? 0) > now,
       ...(try orDie(tryPromise(() => boxOf(env, row.id).view()))),
     }),
     { concurrency: 5 },
@@ -78,8 +104,62 @@ export effect function findOwnLink(env: Env, linkId: string, accountId: string):
 export effect function mayUseLink(env: Env, link: LinkRow, now: number): void!Refused {
   const plan = try mayUseLinks(env.DB, link.accountId, now)
   if (link.older >= plan.links) {
-    throw new Refused({ code: "NO_PLAN" })
+    throw new Refused({ code: "NO_PLAN", why: allInUse(plan.links) })
   }
+}
+
+function allInUse(links: number): string {
+  return links === 1
+    ? "Your plan has one link, and you are using it. Remove it to make a new one."
+    : `Your plan has ${links} links, and you are using all of them. Remove one to make a new one.`
+}
+
+export effect function whyNoLink(env: Env, linkId: string, now: number): (RefusalCode | undefined)!! {
+  return effect {
+    try mayUseLink(env, try findLink(env, linkId), now)
+    return undefined
+  } catch (refused) => refused.code
+}
+
+export effect function hangUpLinks(env: Env, now: number, accountId?: string): void!! {
+  const desk = try readDesk(env.DB)
+  const allClosed = !linksMayWork(deskState(desk))
+  const connected = try many<{ readonly id: string }>(
+    env.DB,
+    `SELECT links.id FROM links
+     JOIN projects ON projects.id = links.project_id
+     LEFT JOIN plans ON plans.account_id = projects.account_id
+     LEFT JOIN wallets ON wallets.account_id = projects.account_id
+     WHERE links.connected_at IS NOT NULL AND links.removed_at IS NULL
+       AND (projects.account_id = ?1 OR (?1 IS NULL AND (
+         ?2 = 1 OR COALESCE(plans.paid_until, 0) <= ?3 OR json_extract(wallets.state, '$.frozen') = 1
+         OR EXISTS (SELECT 1 FROM json_each(wallets.state, '$.payments') WHERE json_extract(value, '$.disputed') = 1)
+       )))
+     ORDER BY links.connected_at LIMIT ?4`,
+    accountId ?? null,
+    allClosed ? 1 : 0,
+    now - Plans.graceSeconds,
+    MOST_HUNG_UP_AT_ONCE,
+  )
+  try Effect.forEach(
+    connected,
+    effect ({ id }) => {
+      const why = allClosed ? (desk.stopped ? "STOPPED" : "NOT_OPEN") : try whyNoLink(env, id, now)
+      if (why === undefined) {
+        return
+      }
+      try orDie(tryPromise(() => boxOf(env, id).hangUp(why)))
+      try together(env.DB, [
+        sql(
+          env.DB,
+          "UPDATE links SET connected_at = NULL WHERE id = ? AND connected_at < ?",
+          id,
+          now - JUST_CONNECTED_SECONDS,
+        ),
+      ])
+    },
+    { concurrency: 5, discard: true },
+  )
 }
 
 export effect function addLink(
@@ -91,25 +171,49 @@ export effect function addLink(
 ): string!Refused {
   const plan = try mayUseLinks(env.DB, accountId, now)
   const code = newConnectCode()
+  const linkId = newId("lnk")
+  const month = monthOf(now)
+  const carried = (try one<Pick<MonthUse, "requests" | "minutes">>(
+    env.DB,
+    "SELECT requests, minutes FROM link_use WHERE account_id = ? AND month = ?",
+    accountId,
+    month,
+  )) ?? { requests: 0, minutes: 0 }
+  const requests = Links.startsWith(carried.requests, Links.requestsPerMonth)
+  const minutes = Links.startsWith(carried.minutes, Links.minutesPerMonth)
   const [added] = try together(env.DB, [
     sql(
       env.DB,
-      `INSERT INTO links (id, project_id, name, code_hash, code_expires_at, created_at)
-       SELECT ?, ?, ?, ?, ?, ?
+      `INSERT INTO links
+         (id, project_id, name, code_hash, code_expires_at, created_at, start_month, start_requests, start_minutes)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM links JOIN projects ON projects.id = links.project_id
               WHERE projects.account_id = ? AND links.removed_at IS NULL) < ?`,
-      newId("lnk"),
+      linkId,
       projectId,
       name,
       sha256Hex(code),
       now + CLOUD_LIMITS.connectCodeSeconds,
       now,
+      month,
+      requests,
+      minutes,
       accountId,
       plan.links,
     ),
+    sql(
+      env.DB,
+      `UPDATE link_use SET requests = requests - ?, minutes = minutes - ?
+       WHERE account_id = ? AND month = ? AND EXISTS (SELECT 1 FROM links WHERE id = ?)`,
+      requests,
+      minutes,
+      accountId,
+      month,
+      linkId,
+    ),
   ])
   if (added !== 1) {
-    throw new Refused({ code: "NO_PLAN" })
+    throw new Refused({ code: "NO_PLAN", why: allInUse(plan.links) })
   }
   return code
 }
@@ -136,7 +240,24 @@ export effect function forgetKey(env: Env, accountId: string, keyId: string): vo
 }
 
 export effect function dropLink(env: Env, linkId: string, now: number): void!! {
+  const link = findLink(env, linkId) catch () => null
+  if (link === null) {
+    return
+  }
+  const used = try orDie(tryPromise(() => boxOf(env, linkId).remove(startOf(link))))
   try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO link_use (account_id, month, requests, minutes)
+       SELECT ?1, ?2, ?3, ?4 WHERE ?3 + ?4 > 0 AND EXISTS (SELECT 1 FROM links WHERE id = ?5 AND removed_at IS NULL)
+       ON CONFLICT (account_id, month) DO UPDATE SET
+         requests = requests + excluded.requests, minutes = minutes + excluded.minutes`,
+      link.accountId,
+      used.month,
+      used.requests,
+      used.minutes,
+      linkId,
+    ),
     sql(
       env.DB,
       `UPDATE links SET removed_at = ?, name = '', code_hash = NULL, code_expires_at = NULL, key_hash = NULL
@@ -145,5 +266,9 @@ export effect function dropLink(env: Env, linkId: string, now: number): void!! {
       linkId,
     ),
   ])
-  try orDie(tryPromise(() => boxOf(env, linkId).remove()))
+}
+
+export effect function tidyLinks(env: Env, now: number): void!! {
+  try together(env.DB, [sql(env.DB, "DELETE FROM link_use WHERE month < ?", monthOf(now))])
+  try hangUpLinks(env, now)
 }

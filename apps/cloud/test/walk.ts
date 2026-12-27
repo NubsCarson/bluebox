@@ -87,10 +87,10 @@ class Someone {
   async signIn(email: string): Promise<void> {
     await this.write("Your email", email);
     await this.press("Send code");
-    await this.page.getByLabel("Six-digit code").waitFor();
+    await this.page.getByLabel("Code from the email").waitFor();
     await this.outside.goto(OUTSIDE);
     const letter = await this.outside.getByRole("region", { name: "Letters" }).locator("pre").first().textContent();
-    await this.write("Six-digit code", /\d{6}/.exec(letter ?? "")?.[0] ?? "");
+    await this.write("Code from the email", /[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(letter ?? "")?.[0] ?? "");
     await this.press("Sign in");
   }
 
@@ -129,7 +129,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.shoot("sign-in-closed");
   await ann.write("Your email", "ann@example.com");
   await ann.press("Send code");
-  await ann.page.getByLabel("Six-digit code").waitFor();
+  await ann.page.getByLabel("Code from the email").waitFor();
   assert.equal(town.mail.letters.length, 0);
   say("closed: nothing is for sale, and a stranger gets no code");
 
@@ -171,7 +171,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   const key = (await ann.page.getByText(/^bbx_key_/).textContent()) ?? "";
   await project.getByLabel("Name of the computer").fill("Desk Mac");
   await project.getByRole("button", { name: "Make a link", exact: true }).click();
-  const command = (await ann.page.getByText(/^bluebox connect /).textContent()) ?? "";
+  const command = (await ann.page.getByText(/bluebox connect \S+ --cloud/).textContent()) ?? "";
   await ann.shoot("account-new");
   say("ann: made a project, a key and a link");
 
@@ -180,10 +180,8 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await outside.getByLabel("Command").fill(command);
   await outside.getByRole("button", { name: "Run it" }).click();
   await outside.getByText("This Bluebox is linked.").waitFor();
-  for (let look = 0; look < 40 && (await ann.page.getByText("Connected", { exact: true }).count()) === 0; look += 1) {
-    await ann.page.reload();
-    await ann.sees("Desk Mac");
-  }
+  await ann.page.getByText("Connected", { exact: true }).waitFor();
+  assert.equal(await ann.page.getByText(command).count(), 0);
   const address = (await ann.page.getByText(/\/mcp\/lnk_/).textContent()) ?? "";
 
   await ann.page.goto(OUTSIDE);
@@ -237,9 +235,12 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.shoot("billing-disputed");
   await owner.open("/desk");
   await owner.sees("is disputed. The account is on hold until you lift it.");
+  await owner.sees("ann@example.com");
   await owner.press("Stop everything");
   await owner.sees("Everything is stopped.");
   await owner.shoot("desk-stopped");
+  await ann.open("/account");
+  await ann.sees("Work is stopped for everybody right now.");
   await owner.press("Let work go on");
   await owner.button("Stop everything").waitFor();
   say("dispute: the link stopped at once, the owner was told, and one switch stopped and resumed all work");
@@ -261,24 +262,38 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await owner.sees("Accounts");
   await owner.shoot("desk");
   say("deleted: ann is signed out, her key and link are dead, and her plan is cancelled at Stripe");
+
+  await ann.open("/sign-in?next=/billing");
+  await ann.signIn("ann@example.com");
+  await ann.sees("This account is on hold.", "help@example.com", "You can buy again when this account is no longer on hold.");
+  await owner.open("/desk");
+  await owner.sees("Somebody deleted an account that was on hold or owed money");
+  await owner.press("Take ann@example.com off hold");
+  await owner.sees("ann@example.com is not on hold now.");
+  await ann.open("/billing");
+  await ann.button("Pay for Link at Stripe").waitFor();
+  say("back: the same email starts on hold until the owner lifts it");
 }
 
 if (pictures !== undefined) fs.mkdirSync(pictures, { recursive: true });
 const troubles: string[] = [];
-const town = await openTown();
-const outside = await openOutside(town);
 const browser = await chromium.launch();
 try {
-  await walk(town, browser, troubles);
-} catch (cause) {
-  troubles.push(cause instanceof Error ? cause.message : String(cause));
-  for (const [index, page] of browser.contexts().flatMap((context) => context.pages()).entries()) {
-    troubles.push(`page ${String(index)} ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 1_500)}`);
+  const town = await openTown();
+  const outside = await openOutside(town);
+  try {
+    await walk(town, browser, troubles);
+  } catch (cause) {
+    troubles.push(cause instanceof Error ? cause.message : String(cause));
+    for (const [index, page] of browser.contexts().flatMap((context) => context.pages()).entries()) {
+      troubles.push(`page ${String(index)} ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 1_500)}`);
+    }
+  } finally {
+    await outside.close();
+    await town.close();
   }
 } finally {
   await browser.close();
-  await outside.close();
-  await town.close();
 }
 if (troubles.length > 0) {
   process.stderr.write(`${troubles.join("\n\n")}\n`);

@@ -1,9 +1,8 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { standInAddress, type Env } from "../env.vibe"
 import { tellOwner } from "../money/attention.vibe"
+import { DAY_SECONDS } from "../money/wallet.vibe"
 import { postJson } from "../reply.ts"
-
-const DAY = 86_400
 
 export function mailWorks(env: Env): boolean {
   return env.CLOUD_MAIL_FROM !== "" && (standInAddress(env.CLOUD_MAIL_API) !== undefined || env.MAIL !== undefined)
@@ -33,7 +32,7 @@ export effect function sendCode(env: Env, to: string, code: string, now: number)
   if (!sent) {
     try tellOwner(
       env.DB,
-      `mail-${Math.floor(now / DAY)}`,
+      `mail-${Math.floor(now / DAY_SECONDS)}`,
       "A sign-in email could not be sent. People may not be able to sign in.",
       now,
     )

@@ -13,12 +13,17 @@ import {
 } from "../../gen/cloud__access.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
-import { Refused, type Asked } from "../http.vibe"
-import { readDesk } from "../money/gate.vibe"
+import { Refused, afterwards, type Asked } from "../http.vibe"
+import { deskState, readDesk } from "../money/gate.vibe"
 import { SESSION_COOKIE } from "../session.vibe"
+import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
+import { tellOwner } from "../money/attention.vibe"
+import { paymentsAreTests } from "../money/stripe.vibe"
+import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailWorks, sendCode } from "./mail.vibe"
-import { newId, newSecret, newSignInCode } from "./secrets.ts"
-import { countTry } from "./tries.vibe"
+import { bringBackAHold, markOf } from "./marks.vibe"
+import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
+import { countTry, hasRoom } from "./tries.vibe"
 
 const EMAIL = /^[^\s@<>",;:\\()[\]]{1,64}@[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\.[a-z]{2,63}$/
 
@@ -39,17 +44,13 @@ effect function accessNow(env: Env, now: number, email: string): Access!! {
   return {
     ...initial,
     clock: now,
-    signupsOpen: (try readDesk(env.DB)).signupsOpen,
+    signupsOpen: newPeopleMayEnter(deskState(try readDesk(env.DB))) && !paymentsAreTests(env),
     accounts: known === null ? [] : [nameInRules(env, email)],
   }
 }
 
 function hashOf(codeId: string, code: string): string {
   return sha256Hex(`${codeId}:${code}`)
-}
-
-function afterwards(asked: Asked, work: void!!): void {
-  asked.later(runPromise(work))
 }
 
 export effect function askCode(asked: Asked, rawEmail: string): { readonly codeId: string }!Refused {
@@ -69,6 +70,21 @@ export effect function askCode(asked: Asked, rawEmail: string): { readonly codeI
 effect function mailCode(env: Env, now: number, codeId: string, email: string): void!! {
   const access = try accessNow(env, now, email)
   if (!enabled(access, { type: "askCode", codeId, email: nameInRules(env, email) })) {
+    return
+  }
+  const isNew = access.accounts.length === 0 && nameInRules(env, email) !== ownerEmail
+  const full =
+    (isNew && !(try hasRoom(env.DB, "letters-new-day", "everybody", now))) ||
+    (nameInRules(env, email) !== ownerEmail && !(try hasRoom(env.DB, "letters-day", "everybody", now)))
+  if (full) {
+    try tellOwner(
+      env.DB,
+      `letters-${Math.floor(now / DAY_SECONDS)}`,
+      isNew
+        ? "New people asked for so many sign-in codes that no more are sent to them today. Somebody may be attacking. You can close sign-ups."
+        : "So many sign-in codes were sent that no more are sent today. A passkey still works.",
+      now,
+    )
     return
   }
   const code = newSignInCode()
@@ -115,19 +131,21 @@ export effect function tryCode(asked: Asked, codeId: string, code: string): stri
     expiresAt: taken.expiresAt,
   }
   const access = { ...before, codeIds: [codeId], codes: { [codeId]: status } }
-  const right = timingSafeEqualStrings(hashOf(codeId, code.trim()), taken.codeHash)
+  const right = timingSafeEqualStrings(hashOf(codeId, readSignInCode(code)), taken.codeHash)
   const event = { type: "tryCode", codeId, right } as const
   if (!enabled(access, event) || codeOf(step(access, event), codeId).status !== "CodeUsed") {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
+  const mark = try markOf(env.DB, taken.email)
   const [used] = try together(env.DB, [
     sql(env.DB, "UPDATE sign_in_codes SET used_at = ?, tries = tries - 1 WHERE id = ? AND used_at IS NULL", now, codeId),
     sql(
       env.DB,
-      "INSERT INTO accounts (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING",
+      "INSERT INTO accounts (id, email, created_at, email_mark) VALUES (?, ?, ?, ?) ON CONFLICT (email) DO NOTHING",
       newId("acc"),
       taken.email,
       now,
+      mark,
     ),
     sql(
       env.DB,
@@ -143,6 +161,7 @@ export effect function tryCode(asked: Asked, codeId: string, code: string): stri
   if (used !== 1 || account === null) {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
+  try bringBackAHold(env.DB, account.id, mark, now)
   return account.id
 }
 

@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
+`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 ```quint
 type Service = Links | Speaking | Listening
@@ -45,6 +45,10 @@ pure def resume(d: Desk): Desk = { ...d, stopped: false }
 
 pure def canSetSignups(d: Desk, signupsOpen: bool): bool = signupsOpen != d.signupsOpen
 pure def setSignups(d: Desk, signupsOpen: bool): Desk = { ...d, signupsOpen: signupsOpen }
+
+pure def newPeopleMayEnter(d: Desk): bool = not(d.stopped) and d.signupsOpen
+
+pure def lawAStoppedDeskLetsNobodyNewIn(d: Desk): bool = d.stopped implies not(newPeopleMayEnter(d))
 
 pure def canOpenService(d: Desk, service: Service): bool = not(d.open.contains(service))
 pure def openService(d: Desk, service: Service): Desk = { ...d, open: d.open.union(Set(service)) }

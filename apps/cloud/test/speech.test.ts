@@ -1,4 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Pay first, then use"
+import { CLOUD_VOICES } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
 import { readWallet, recordPayment } from "../src/money/wallet.vibe";
@@ -153,6 +154,43 @@ describe("Hosted speech", () => {
     expect(speech.asked).toHaveLength(asked);
     expect(await moneyLeft()).toBe(before);
     expect((await run(readWallet(cloud.env.DB, accountId))).holds).toEqual([]);
+  });
+
+  test("says what is wrong with a request in words a person can act on", async () => {
+    const why = ({ body }: Answer) => (JSON.parse(body.toString("utf8")) as { readonly message: string }).message;
+    const loud = Buffer.from(wav(1));
+    loud.writeUInt16LE(24, 34);
+    for (const [answer, words] of [
+      [await speak("Hello", {}, "bbx_key_wrong"), "This key does not work. Send it as: Authorization: Bearer <your key>"],
+      [await speak("Hello", { voice: "alloy" }), `There is no such voice here. "voice" can be: ${CLOUD_VOICES.join(", ")}.`],
+      [await speak("Hello", { response_format: "mp3" }), 'Only WAV works here. Leave out "response_format" or set it to "wav".'],
+      [await speak(""), 'Put the text to speak in "input".'],
+      [await speak("a".repeat(2_001)), "This text has 2001 letters. The most in one request is 2000."],
+      [await hear(loud), "Only 16-bit WAV files work here, with one or two channels and 8,000 to 48,000 samples a second."],
+      [await hear(wav(1), { response_format: "verbose_json" }), '"response_format" can be "json" or "text".'],
+      [await hear(wav(400)), "This file is too large. The most is 10 MB."],
+    ] as const) {
+      expect(why(answer)).toBe(words);
+    }
+    expect((await speak("Hello", { voice: "zeus", response_format: "wav" })).status).toBe(200);
+  });
+
+  // spec/cloud/desk.md, "Story: Stop everything with one switch"
+  test("writes nothing for a request it refuses while everything is stopped, and the last use of a key once an hour", async () => {
+    const db = cloud.env.DB;
+    const usedAt = async () => (await db.prepare("SELECT used_at AS at FROM api_keys").first<{ at: number | null }>())?.at ?? 0;
+    const longAgo = Math.floor(Date.now() / 1000) - 7_200;
+    await db.prepare("UPDATE api_keys SET used_at = ?").bind(longAgo).run();
+    await db.prepare("UPDATE desk SET stopped = 1").run();
+    expect([(await speak("Hello")).error, (await speak("Hello", {}, "bbx_key_wrong")).error]).toEqual(["STOPPED", "STOPPED"]);
+    expect(await usedAt()).toBe(longAgo);
+    await db.prepare("UPDATE desk SET stopped = 0").run();
+    expect((await speak("Hello")).status).toBe(200);
+    expect(await usedAt()).toBeGreaterThan(longAgo);
+    await db.prepare("UPDATE api_keys SET used_at = used_at - 60").run();
+    const recent = await usedAt();
+    expect((await speak("Hello")).status).toBe(200);
+    expect(await usedAt()).toBe(recent);
   });
 
   test("lets two jobs run at once, not three, and spends the last cent once", async () => {

@@ -1,4 +1,4 @@
-import { Links, Plans, formatMicros, type LinkView, type WalletView } from "@bluebox/core";
+import { CLOUD_LIMITS, Links, Plans, formatMicros, type LinkView, type WalletView } from "@bluebox/core";
 
 type Permission = LinkView["allowed"][number];
 type WalletLine = WalletView["lines"][number];
@@ -53,6 +53,10 @@ const COUNT = new Intl.NumberFormat("en");
 export function counted(count: number, thing: string): string {
   return `${COUNT.format(count)} ${thing}${count === 1 ? "" : "s"}`;
 }
+
+export const SPEECH_LIMITS = `Up to ${counted(CLOUD_LIMITS.speechLetters, "letter")} in one request. Sound is WAV only, and a file can have up to ${String(CLOUD_LIMITS.speechFileBytes / 1_000_000)} MB.`;
+
+export const DAY_LIMITS = "The highest limit is $25 a day, and $10 a day until seven days after your first payment.";
 
 export function parseDollars(text: string): number | undefined {
   const [, whole, cents = ""] = /^\$?(\d{1,5})(?:\.(\d{1,2}))?$/.exec(text.trim()) ?? [];

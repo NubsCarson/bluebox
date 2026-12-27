@@ -1,7 +1,7 @@
 // spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
 import type { Env } from "../env.vibe"
-import { Refused, json, type Asked } from "../http.vibe"
+import { Refused, json, readBytes, type Asked } from "../http.vibe"
 import { settlePayment, syncPlanOfCustomer } from "./payments.vibe"
 import { InvoicePayment, StripeEvent, listStripe, signedByStripe, type ToldAbout } from "./stripe.vibe"
 
@@ -22,13 +22,15 @@ effect function paymentsBehind(env: Env, about: ToldAbout): readonly string[]!Re
   return bills.flatMap((bill) => bill.payment.payment_intent ?? [])
 }
 
-export effect function lookAgain(env: Env, about: ToldAbout, now: number): void!Refused {
-  for (const paymentId of try paymentsBehind(env, about)) {
+export effect function lookAgain(env: Env, about: ToldAbout, now: number): readonly string[]!Refused {
+  const payments = try paymentsBehind(env, about)
+  for (const paymentId of payments) {
     try settlePayment(env, paymentId, now)
   }
   if (about.object === "subscription" && typeof about.customer === "string") {
     try syncPlanOfCustomer(env, about.customer, now)
   }
+  return payments
 }
 
 effect function alreadyDone(db: D1Database, event: StripeEvent, now: number): boolean!! {
@@ -48,14 +50,7 @@ export effect function hearStripe(asked: Asked): Response!Refused {
   if (!env.STRIPE_WEBHOOK_SECRET) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  const body = new Uint8Array(
-    tryPromise(() => request.arrayBuffer()) catch effect () => {
-      throw new Refused({ code: "BAD_REQUEST" })
-    },
-  )
-  if (body.byteLength > MOST_EVENT_BYTES) {
-    throw new Refused({ code: "TOO_LARGE" })
-  }
+  const body = try readBytes(request, MOST_EVENT_BYTES)
   if (!(try signedByStripe(env.STRIPE_WEBHOOK_SECRET, request.headers.get("stripe-signature"), body, now))) {
     throw new Refused({ code: "BAD_REQUEST" })
   }

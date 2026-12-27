@@ -84,7 +84,8 @@ export effect function answerLinkedAgent(
     return { status: 400, body: "" }
   }
   const tools = MCP_SDK_TOOLS.filter((tool) => permissions.some((allowed) => allowed === permissionOfTool(tool.name)))
-  const server = try buildScopedSdkServer({ actorId: agent, humanConfirmed: false, scopes: scopesOf(permissions) }, tools)
+  const ctx = { actorId: agent, humanConfirmed: false, scopes: scopesOf(permissions), overLink: true }
+  const server = try buildScopedSdkServer(ctx, tools)
   const answer = try tryPromise(() => answerOnce(server, message))
   return answer === undefined ? { status: 202, body: "" } : { status: 200, body: try Effect.try(() => JSON.stringify(answer)) }
 }

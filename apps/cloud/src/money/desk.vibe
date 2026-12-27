@@ -2,7 +2,10 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, type DeskSwitch, type DeskView } from "@bluebox/core"
 import { shareReturned } from "../../gen/cloud__money.ts"
+import { many } from "../db.vibe"
+import { supportEmail, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
+import { paymentsAreTests } from "./stripe.vibe"
 import { isDoneByHand, settledForOwner, waitingForOwner, whatOwnerWasTold } from "./attention.vibe"
 import { readDesk } from "./gate.vibe"
 import { dayOf, setWallet } from "./wallet.vibe"
@@ -14,6 +17,8 @@ const SWITCH_COLUMNS: Readonly<Record<DeskSwitch, string>> = {
   speakingOpen: "speaking_open",
   listeningOpen: "listening_open",
 }
+
+const MOST_HELD_SHOWN = 100
 
 interface PaymentGroup {
   readonly item: Plans.Item
@@ -47,22 +52,23 @@ export effect function setHouseLimit(db: D1Database, micros: number): boolean!! 
   return meta.changes > 0
 }
 
-export effect function setHold(db: D1Database, email: string, frozen: boolean, now: number): void!Refused {
+export effect function setHold(db: D1Database, email: string, frozen: boolean, now: number): string!Refused {
   const account = try orDie(
     tryPromise(() =>
       db.prepare("SELECT id FROM accounts WHERE email = ?").bind(email.trim().toLowerCase()).first<{ readonly id: string }>(),
     ),
   )
   if (account === null) {
-    throw new Refused({ code: "NOT_FOUND" })
+    throw new Refused({ code: "NOT_FOUND", why: "No account has this email." })
   }
   try setWallet(db, account.id, { type: frozen ? "freeze" : "unfreeze" }, now)
   if (!frozen) {
     const { results } = try orDie(
       tryPromise(() => db.prepare("SELECT id FROM payments WHERE account_id = ?").bind(account.id).all<{ readonly id: string }>()),
     )
-    try settledForOwner(db, results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`]), now)
+    try settledForOwner(db, [`${account.id}:back`, ...results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`])], now)
   }
+  return account.id
 }
 
 export effect function finishNote(db: D1Database, id: string, now: number): void!Refused {
@@ -72,8 +78,15 @@ export effect function finishNote(db: D1Database, id: string, now: number): void
   try settledForOwner(db, [id], now)
 }
 
-export effect function deskView(db: D1Database, now: number): DeskView!! {
+export effect function deskView(env: Env, now: number): DeskView!! {
+  const { DB: db } = env
   const desk = try readDesk(db)
+  const held = try many<DeskView["held"][number]>(
+    db,
+    `SELECT accounts.email FROM wallets JOIN accounts ON accounts.id = wallets.account_id
+     WHERE json_extract(wallets.state, '$.frozen') = 1 AND accounts.closed_at IS NULL ORDER BY accounts.email LIMIT ?`,
+    MOST_HELD_SHOWN,
+  )
   const totals = try orDie(
     tryPromise(() =>
       db
@@ -109,6 +122,9 @@ export effect function deskView(db: D1Database, now: number): DeskView!! {
       0,
     ),
     used: totals?.used ?? 0,
+    held,
+    testPayments: paymentsAreTests(env),
+    supportEmail: supportEmail(env),
     attention: try waitingForOwner(db),
   }
 }

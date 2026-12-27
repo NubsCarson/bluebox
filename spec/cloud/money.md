@@ -179,7 +179,8 @@ pure def dayTotalOn(w: Wallet, day: int): int =
   if (day == w.day) w.dayTotal else 0
 
 pure def dayLimitOn(w: Wallet, day: int): int =
-  if (day < w.firstDay + 7 and w.dayLimit > firstWeekDayLimit) firstWeekDayLimit else w.dayLimit
+  if ((w.payments.length() == 0 or day < w.firstDay + 7) and w.dayLimit > firstWeekDayLimit) firstWeekDayLimit
+  else w.dayLimit
 
 pure def findHold(holds: List[Hold], holdId: int): Hold =
   holds.select(h => h.id == holdId).nthOr(0, { id: 0, amount: 0, day: 0 })
@@ -283,7 +284,7 @@ pure val eval_witness_sometimesTwoJobsRunAtOnce = (
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
-An account may use $25 a day, and $10 a day in the seven days after its first payment. The customer can choose a lower limit. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money.
+An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money.
 
 ```quint
 pure def canSetDayLimit(w: Wallet, limit: int): bool =
@@ -319,13 +320,36 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
     left(after) == left(before)
 ```
 
+### A hold or a debt comes back with the person
+
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid or was held is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+
+```quint
+pure val rememberedDays = 180
+pure val closedDayValues = Set(0, 1, 100)
+pure val todayValues = Set(0, 1, 180, 181, 280, 400)
+pure val followsValues = Set(true, false)
+
+pure def followsThePerson(w: Wallet): bool =
+  w.frozen or w.payments.some(p => p.disputed) or left(w) < 0
+
+pure def staysRemembered(closedDay: int, today: int, follows: bool): bool =
+  follows or today < closedDay + rememberedDays
+
+pure def lawAHoldIsNeverForgotten(closedDay: int, today: int): bool =
+  staysRemembered(closedDay, today, true)
+
+pure def lawAPersonWhoOwesNothingIsForgotten(closedDay: int, today: int): bool =
+  today >= closedDay + rememberedDays implies not(staysRemembered(closedDay, today, false))
+```
+
 ## Story: Buy a plan or a top-up and get exactly that
 
 > As a customer, I want one payment on Stripe's page to give me the one thing I bought, and a refund or a dispute to take exactly that thing away, so that what I can use always matches what I really paid.
 
 ### Only the whole price of one thing counts
 
-Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner, until the owner says it is taken care of. What a payment bought is decided once and never again.
+Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner, until the owner says it is taken care of. What a payment bought is decided once and never again. What a plan is, is kept from the order that opened it. So a price that is taken out of the settings or replaced is no longer sold, and a person who already has that plan keeps getting what they pay for.
 
 ```quint
 pure val listPriceValues = Set(0, 500, 2000)
@@ -349,6 +373,16 @@ pure def isWholePrice(
   discount == 0 and
   total > 0 and
   received >= total
+
+pure val rememberedValues = Set("", "Pro", "Link")
+pure val soldNowValues = Set("", "Pro", "Link")
+pure val soldLaterValues = Set("", "Pro", "Link")
+
+pure def boughtAs(remembered: str, soldNow: str): str =
+  if (remembered != "") remembered else soldNow
+
+pure def lawAPlanStaysWhatItWasWhenBought(remembered: str, soldNow: str, soldLater: str): bool =
+  remembered != "" implies boughtAs(remembered, soldNow) == boughtAs(remembered, soldLater)
 
 pure def lawNothingReceivedCountsForNothing(
   listPrice: int,
@@ -405,6 +439,21 @@ pure def lawNoMoreIsReturnedThanWasCharged(charged: int, returned: int, dispute:
 
 pure def lawAPaymentWithoutADisputeHoldsNobody(givesMoney: bool): bool =
   not(putsOnHold(NoDispute, givesMoney))
+```
+
+### Test payments buy only for the owner
+
+Stripe has test keys that take test cards. While a test key is in use only the owner can buy, and sign-ups cannot open. The owner page says that payments are tests.
+
+```quint
+pure def mayBuy(testPayments: bool, isOwner: bool): bool =
+  not(testPayments) or isOwner
+
+pure def lawATestCardBuysNothingForAStranger(testPayments: bool): bool =
+  testPayments implies not(mayBuy(testPayments, false))
+
+pure def lawRealPaymentsAreForEverybody(isOwner: bool): bool =
+  mayBuy(false, isOwner)
 ```
 
 ### Plan time is paid time that was not given back

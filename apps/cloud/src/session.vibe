@@ -22,19 +22,19 @@ export effect function readPerson(asked: Asked): Person!Refused {
   const row = try orDie(
     tryPromise(() =>
       asked.env.DB.prepare(
-        `SELECT accounts.id AS accountId, accounts.email AS email
+        `SELECT accounts.id AS accountId, accounts.email AS email, sessions.created_at AS signedInAt
          FROM sessions JOIN accounts ON accounts.id = sessions.account_id
          WHERE sessions.hash = ? AND sessions.expires_at > ? AND accounts.closed_at IS NULL`,
       )
         .bind(sessionHash, asked.now)
-        .first<{ readonly accountId: string; readonly email: string }>(),
+        .first<{ readonly accountId: string; readonly email: string; readonly signedInAt: number }>(),
     ),
   )
   if (row === null) {
     throw new Refused({ code: "SIGN_IN" })
   }
   const owner = asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
-  return { accountId: row.accountId, email: row.email, owner: owner !== "" && row.email === owner, sessionHash }
+  return { ...row, owner: owner !== "" && row.email === owner, sessionHash }
 }
 
 export function cameFromOurPages(asked: Asked): boolean {

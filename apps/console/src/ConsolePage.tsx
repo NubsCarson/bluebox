@@ -1,5 +1,9 @@
 import { Alert, cn, focusRing } from "@repo/ui";
+import type { OwnLinkView } from "@bluebox/core";
 import { lazy, Suspense, useState } from "react";
+import { AskTwice } from "./cloud/parts.tsx";
+import { PERMISSION_WORDS } from "./cloud/words.ts";
+import { START_LINE } from "./commands.ts";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
@@ -57,9 +61,12 @@ function ConsoleOfflineView({ statusBadge }: { readonly statusBadge: React.React
             data-sys="monaco"
             className="overflow-x-auto border-2 border-border bg-card p-3.5 text-xs text-foreground"
           >
-            <code>{`pnpm bluebox serve --spawn-voice
+            <code>{`${START_LINE}
 # then open http://127.0.0.1:4290/console`}</code>
           </pre>
+          <p>
+            Not installed yet? <a href="/run">See how to run it</a>.
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <a href="/" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
               ← Back
@@ -134,6 +141,40 @@ function ConsoleHeader({
   );
 }
 
+function LinkStatus({ link, onSwitchOff }: { readonly link: OwnLinkView | null; readonly onSwitchOff: () => void }) {
+  return (
+    <section
+      aria-label="Link to online agents"
+      data-story='spec/core/link.md, "Story: Reach my own Bluebox from an online agent"'
+      data-sys="words"
+      className="flex flex-col items-start gap-2 border border-border bg-card p-3"
+    >
+      {link === null ? (
+        <p>Link to online agents: off</p>
+      ) : (
+        <>
+          <p className="font-bold">
+            {link.connected
+              ? "Online agents can reach this computer through a link"
+              : "A link for online agents is set up, but not connected right now"}
+          </p>
+          <p className="w-full break-all">
+            Address: <code data-sys="monaco">{link.address}</code>
+          </p>
+          <p>Allowed: {link.allowed.map((each) => PERMISSION_WORDS[each].toLowerCase()).join("; ")}. You approve each agent on your account page.</p>
+          <AskTwice
+            action="Switch the link off"
+            question="Switch the link off? Online agents lose this computer at once. To link it again you need a new code from your account page."
+            yes="Yes, switch it off"
+            busy={false}
+            onYes={onSwitchOff}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function ConsolePage({
   runtime,
   nodeOrigin,
@@ -191,6 +232,8 @@ export default function ConsolePage({
           paneClassName="flex flex-col gap-5 p-5 sm:p-6"
         >
           <ConsoleHeader snapshot={snapshot} activeTokenCount={activeTokenCount} actions={actions} />
+
+          <LinkStatus link={snapshot.link ?? null} onSwitchOff={actions.switchOffLink} />
 
           <nav aria-label="Airgap control panels" className="flex flex-wrap items-center gap-2">
             {tabs.map((tab) => {

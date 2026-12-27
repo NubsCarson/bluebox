@@ -124,16 +124,31 @@ function extractFlags<F extends FlagSpecs>(
 
 function formatCaughtError(error: unknown): string {
   if (error instanceof Error) {
+    const tagged = error as Error & {
+      readonly _tag?: unknown;
+      readonly detail?: unknown;
+      readonly reason?: unknown;
+      readonly code?: unknown;
+      readonly port?: unknown;
+    };
+    if (tagged._tag === "UnknownError" && error.cause instanceof Error) {
+      return formatCaughtError(error.cause);
+    }
+    if (tagged.code === "EADDRINUSE") {
+      return `Port ${String(tagged.port)} is already in use. Is Bluebox already running?`;
+    }
     if (error.message.trim().length > 0) {
       return error.message;
     }
-    const tagged = error as Error & { readonly _tag?: unknown; readonly detail?: unknown; readonly cause?: unknown };
+    if (typeof tagged.reason === "string" && tagged.reason.trim().length > 0) {
+      return tagged.reason;
+    }
     const tag = typeof tagged._tag === "string" && tagged._tag.length > 0 ? tagged._tag : error.name;
     if (typeof tagged.detail === "string" && tagged.detail.trim().length > 0) {
       return `${tag}: ${tagged.detail}`;
     }
-    if (tagged.cause instanceof Error && tagged.cause.message.trim().length > 0) {
-      return `${tag}: ${tagged.cause.message}`;
+    if (error.cause instanceof Error && error.cause.message.trim().length > 0) {
+      return `${tag}: ${error.cause.message}`;
     }
     return tag || "Unknown error";
   }

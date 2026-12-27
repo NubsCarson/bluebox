@@ -1,6 +1,7 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { DeskSwitch, DeskView } from "@bluebox/core";
 import { Alert, Input } from "@repo/ui";
+import { useState } from "react";
 import { SystemWindow } from "../components/shared.tsx";
 import { callCloud } from "./client.ts";
 import { fieldText } from "./forms.ts";
@@ -22,6 +23,12 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
   return (
     <SystemWindow title="Switches" ariaLabel="Switches" paneClassName="flex flex-col gap-4 p-5 sm:p-7">
       {view.stopped ? <Alert variant="warn">Everything is stopped. No customer can start new work.</Alert> : null}
+      {view.testPayments ? (
+        <Alert variant="info">Payments are tests. Only you can buy, and sign-ups stay closed until Stripe&apos;s live key is in.</Alert>
+      ) : null}
+      {view.supportEmail === null ? (
+        <Alert variant="info">Customers see no address to write to. Set CLOUD_SUPPORT_EMAIL before you open sign-ups.</Alert>
+      ) : null}
       <div>
         <PressButton strong busy={work.busy} onPress={() => flip("stopped", !view.stopped)}>
           {view.stopped ? "Let work go on" : "Stop everything"}
@@ -72,34 +79,45 @@ function MoneyWindow({ view }: { readonly view: DeskView }) {
   );
 }
 
-function FreezeWindow() {
+function HoldWindow({ view }: { readonly view: DeskView }) {
+  const [done, setDone] = useState("");
   const work = useWork();
+  const hold = (email: string, frozen: boolean) => {
+    setDone("");
+    work.run("POST /api/cloud/desk/freeze", { asks: { email, frozen } }, (gives) => {
+      setDone(frozen ? `${email} is on hold now.` : `${email} is not on hold now.`);
+      showDesk(gives);
+    });
+  };
   return (
-    <SystemWindow title="One account" ariaLabel="One account" paneClassName="flex flex-col gap-3 p-5 sm:p-7">
+    <SystemWindow title="Accounts on hold" ariaLabel="Accounts on hold" paneClassName="flex flex-col gap-3 p-5 sm:p-7">
       <p>Putting an account on hold refuses its next job. It keeps its money.</p>
-      <form
-        aria-label="Hold one account"
-        action={(fields) =>
-          work.run(
-            "POST /api/cloud/desk/freeze",
-            { asks: { email: fieldText(fields, "email"), frozen: fieldText(fields, "answer") === "hold" } },
-            showDesk,
-          )
-        }
-        className="flex flex-col gap-1.5"
-      >
-        <label htmlFor="freeze-email">Email of the account</label>
-        <Input id="freeze-email" name="email" type="email" required autoComplete="off" />
-        <div className="flex flex-wrap gap-2">
-          <PressButton submit answer="hold" busy={work.busy}>
+      <form aria-label="Hold one account" action={(fields) => hold(fieldText(fields, "email"), true)} className="flex flex-col gap-1.5">
+        <label htmlFor="hold-email">Email of the account</label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input id="hold-email" name="email" type="email" required autoComplete="off" className="min-w-0 flex-1 basis-44" />
+          <PressButton submit busy={work.busy}>
             Put on hold
-          </PressButton>
-          <PressButton submit answer="free" busy={work.busy}>
-            Take off hold
           </PressButton>
         </div>
       </form>
+      {done === "" ? null : (
+        <p role="status" className="break-words">
+          {done}
+        </p>
+      )}
       <Problem message={work.problem} />
+      {view.held.length === 0 ? <p>No account is on hold.</p> : null}
+      <ul aria-label="On hold">
+        {view.held.map(({ email }) => (
+          <li key={email} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
+            <span className="min-w-0 break-words">{email}</span>
+            <PressButton label={`Take ${email} off hold`} busy={work.busy} onPress={() => hold(email, false)}>
+              Take off hold
+            </PressButton>
+          </li>
+        ))}
+      </ul>
     </SystemWindow>
   );
 }
@@ -155,7 +173,7 @@ export default function DeskPage() {
                 <SwitchesWindow view={view} />
                 <AttentionWindow view={view} />
                 <MoneyWindow view={view} />
-                <FreezeWindow />
+                <HoldWindow view={view} />
               </section>
             )}
           </Loaded>

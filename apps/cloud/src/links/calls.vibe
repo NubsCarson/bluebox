@@ -9,12 +9,13 @@ import {
 } from "@bluebox/mcp"
 import { bearerOf, ownProject, readKey, readName, viewAccount } from "../access/account.vibe"
 import { newSecret, readConnectCode } from "../access/secrets.ts"
-import { countTry } from "../access/tries.vibe"
-import { readBytes } from "../body.vibe"
-import { one } from "../db.vibe"
+import { countTry, visitor } from "../access/tries.vibe"
+import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
-import { Refused, json, readFields, refusal, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { Refused, json, readBytes, readFields, refusal, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { linksMayWork } from "../../gen/cloud__desk.ts"
+import { deskState, readDesk } from "../money/gate.vibe"
 import { rawResponse } from "../reply.ts"
 import type { LinkAgent } from "./book.vibe"
 import type { SignInAddresses } from "./box.vibe"
@@ -27,10 +28,12 @@ import {
   linkAddress,
   mayUseLink,
   newCodeFor,
+  startOf,
   type LinkRow,
 } from "./links.vibe"
 
 const SIGN_IN_BYTES = 64_000
+const REGISTER_BYTES = 8_000
 const ASK_ID = /^(lnk_[0-9a-f]{24})-([A-Za-z0-9_-]+)$/
 
 function publicOrigin(env: Env): string {
@@ -64,7 +67,8 @@ export const linkOpenCalls: OpenHandlers<"POST /api/cloud/links/claim"> = {
     if (code === undefined || waiting === null) {
       throw new Refused({ code: "NOT_ALLOWED" })
     }
-    try mayUseLink(env, try findLink(env, waiting.id), now)
+    const link = try findLink(env, waiting.id)
+    try mayUseLink(env, link, now)
     const key = newSecret(CLOUD_KEY_STARTS.box)
     const claimed = try one(
       env.DB,
@@ -78,7 +82,7 @@ export const linkOpenCalls: OpenHandlers<"POST /api/cloud/links/claim"> = {
     if (claimed === null) {
       throw new Refused({ code: "NOT_ALLOWED" })
     }
-    try call(() => boxOf(env, waiting.id).replaceComputer())
+    try call(() => boxOf(env, waiting.id).replaceComputer(startOf(link)))
     const socket = `${publicOrigin(env).replace(/^http/, "ws")}/link/${waiting.id}`
     return { gives: { linkId: waiting.id, key, socket } }
   },
@@ -108,24 +112,25 @@ export const linkPersonCalls: PersonHandlers<
     const name = try readName((try readFields(asked.request)).name)
     try ownProject(env.DB, person.accountId, projectId)
     const code = try addLink(env, person.accountId, projectId, name, now)
-    return { gives: { code, account: try viewAccount(env, person) } }
+    return { gives: { code, account: try viewAccount(env, person, now) } }
   },
   "POST /api/cloud/links/:id/code": effect (asked, person) => {
     const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
     try mayUseLink(asked.env, link, asked.now)
-    return { gives: { code: try newCodeFor(asked.env, link.id, asked.now) } }
+    const code = try newCodeFor(asked.env, link.id, asked.now)
+    return { gives: { code, account: try viewAccount(asked.env, person, asked.now) } }
   },
   "DELETE /api/cloud/links/:id": effect (asked, person) => {
     const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
     try dropLink(asked.env, link.id, asked.now)
-    return { gives: try viewAccount(asked.env, person) }
+    return { gives: try viewAccount(asked.env, person, asked.now) }
   },
   "DELETE /api/cloud/links/:id/agents/:agent": effect (asked, person) => {
     const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
     if (!(try call(() => boxOf(asked.env, link.id).removeAgent(asked.params.agent ?? "")))) {
       throw new Refused({ code: "NOT_FOUND" })
     }
-    return { gives: try viewAccount(asked.env, person) }
+    return { gives: try viewAccount(asked.env, person, asked.now) }
   },
   "GET /api/cloud/asks/:id": effect (asked, person) => {
     const { link, ask } = try findAsk(asked, person.accountId)
@@ -156,12 +161,14 @@ effect function connectComputer(asked: Asked): Response!Refused {
   }
   if (request.method === "DELETE") {
     try one(env.DB, "UPDATE links SET key_hash = NULL WHERE id = ? AND key_hash = ?", link.id, link.keyHash)
-    try call(() => boxOf(env, link.id).replaceComputer())
+    try call(() => boxOf(env, link.id).replaceComputer(startOf(link)))
     return json(200, null)
   }
   try mayUseLink(env, link, asked.now)
   const box = boxOf(env, link.id)
   if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    try countTry(asked, "link-connect", link.id)
+    try together(env.DB, [sql(env.DB, "UPDATE links SET connected_at = ? WHERE id = ?", asked.now, link.id)])
     return try call(() => box.fetch(request))
   }
   const { status, requestsThisMonth, minutesThisMonth } = try call(() => box.view())
@@ -186,19 +193,26 @@ effect function whoAsks(asked: Asked, link: LinkRow): (LinkAgent | null)!! {
 
 effect function passToComputer(asked: Asked): Response!Refused {
   const { env, request } = asked
+  const desk = try readDesk(env.DB)
+  if (!linksMayWork(deskState(desk))) {
+    throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
+  }
   const link = try findLink(env, asked.params.link ?? "")
   const agent = try whoAsks(asked, link)
   if (agent === null) {
     const metadata = `${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp/${link.id}`
     return refusal("SIGN_IN", { "www-authenticate": `Bearer realm="bluebox", resource_metadata="${metadata}"` })
   }
-  try mayUseLink(env, link, asked.now)
   const body = utf8Decode(try readBytes(request, CLOUD_LIMITS.linkMessageBytes))
+  try mayUseLink(env, link, asked.now)
   const permission = permissionOfMessage(body)
   if (permission === undefined) {
     throw new Refused({ code: "BAD_REQUEST" })
   }
-  const answer = try call(() => boxOf(env, link.id).pass(agent, permission, body))
+  const answer =
+    tryPromise(() => boxOf(env, link.id).pass(agent, permission, body)) catch effect () => {
+      throw new Refused({ code: "OFFLINE" })
+    }
   if ("refused" in answer) {
     throw new Refused({ code: answer.refused })
   }
@@ -225,10 +239,15 @@ effect function describe(asked: Asked, build: (site: OAuthSite) => unknown): Res
 effect function agentSignIn(asked: Asked, step: "register" | "authorize" | "token" | "revoke"): Response!Refused {
   const { env, request } = asked
   const link = try findLink(env, asked.params.link ?? "")
-  if (step === "register" || step === "authorize") {
+  const knocks = step === "register" || step === "authorize"
+  if (knocks) {
+    try countTry(asked, "link-knock", `${visitor(asked)} ${link.id}`)
+  }
+  const most = step === "register" ? REGISTER_BYTES : SIGN_IN_BYTES
+  const rawBody = request.method === "POST" ? utf8Decode(try readBytes(request, most)) : ""
+  if (knocks) {
     try mayUseLink(env, link, asked.now)
   }
-  const rawBody = request.method === "POST" ? utf8Decode(try readBytes(request, SIGN_IN_BYTES)) : ""
   const answer = try call(() =>
     boxOf(env, link.id).signIn(addressesOf(env, link.id), {
       method: request.method,

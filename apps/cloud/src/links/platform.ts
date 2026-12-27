@@ -22,11 +22,17 @@ export interface Shelf {
 
 /** @throws {never} */
 export function openShelf(ctx: DurableObjectState): Shelf {
-  const { kv } = ctx.storage;
   ctx.setWebSocketAutoResponse(new workerd.WebSocketRequestResponsePair("ping", "pong"));
+  return writingOnlyChanges(ctx.storage.kv);
+}
+
+/** @throws {never} */
+export function writingOnlyChanges(kv: Pick<DurableObjectState["storage"]["kv"], "get" | "put" | "delete">): Shelf {
   return {
     read: <T>(name: string) => kv.get<T>(name),
-    write: (name, value) => kv.put(name, value),
+    write: (name, value) => {
+      if (JSON.stringify(kv.get(name)) !== JSON.stringify(value)) kv.put(name, value);
+    },
     drop: (name) => {
       kv.delete(name);
     },
@@ -34,9 +40,10 @@ export function openShelf(ctx: DurableObjectState): Shelf {
 }
 
 /** @throws {never} */
-export function acceptSocket(ctx: DurableObjectState): Response {
+export function acceptSocket(ctx: DurableObjectState, seat: unknown): Response {
   const pair = new workerd.WebSocketPair();
   ctx.acceptWebSocket(pair[1]);
+  pair[1].serializeAttachment(seat);
   return new Response(null, { status: 101, webSocket: pair[0] } as unknown as ResponseInit);
 }
 
@@ -62,6 +69,11 @@ export function hangUp(socket: BoxSocket, code: number, reason: string): void {
 /** @throws {never} */
 export function atOnce<A>(work: Effect.Effect<A>): A {
   return Effect.runSync(work);
+}
+
+/** @throws {never} */
+export function sameExceptTheClock<T extends { readonly clock: number }>(one: T, other: T): boolean {
+  return JSON.stringify({ ...one, clock: 0 }) === JSON.stringify({ ...other, clock: 0 });
 }
 
 /** @throws {never} */

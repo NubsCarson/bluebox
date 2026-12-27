@@ -1,9 +1,10 @@
-import { CLOUD_REFUSALS, type RefusalBody, type RefusalCode } from "@bluebox/core"
+import { CLOUD_REFUSALS, utf8Decode, type RefusalBody, type RefusalCode } from "@bluebox/core"
 import type { Env } from "./env.vibe"
 import { jsonResponse } from "./platform.ts"
 
 export error Refused {
   code: RefusalCode
+  why?: string
 }
 
 export interface Asked {
@@ -20,6 +21,7 @@ export interface Person {
   readonly email: string
   readonly owner: boolean
   readonly sessionHash: string
+  readonly signedInAt: number
 }
 
 export interface Reply<A> {
@@ -31,6 +33,10 @@ export interface PlainRoute {
   readonly method: string
   readonly path: string
   readonly run: (asked: Asked) => Response!Refused
+}
+
+export function afterwards(asked: Pick<Asked, "later">, work: void!!): void {
+  asked.later(runPromise(work))
 }
 
 const SAFE_HEADERS: Readonly<Record<string, string>> = {
@@ -47,20 +53,45 @@ export function json(status: number, body: unknown, headers: Readonly<Record<str
   return jsonResponse(status, body, { ...SAFE_HEADERS, ...headers })
 }
 
-export function refusal(code: RefusalCode, headers: Readonly<Record<string, string>> = {}): Response {
+export function refusal(code: RefusalCode, headers: Readonly<Record<string, string>> = {}, why?: string): Response {
   const known = CLOUD_REFUSALS[code]
-  const body: RefusalBody = { error: code, message: known.message }
+  const body: RefusalBody = { error: code, message: why ?? known.message }
   return json(known.status, body, headers)
 }
 
-export effect function readFields(request: Request): Readonly<Record<string, unknown>>!Refused {
-  const raw =
-    tryPromise(() => request.text()) catch effect () => {
-      throw new Refused({ code: "BAD_REQUEST" })
-    }
-  if (raw.length > MAX_JSON_BYTES) {
+export effect function readBytes(request: Request, most: number): Uint8Array<ArrayBuffer>!Refused {
+  if (Number(request.headers.get("content-length") ?? "0") > most) {
     throw new Refused({ code: "TOO_LARGE" })
   }
+  const parts: Uint8Array[] = []
+  let size = 0
+  const reader = request.body?.getReader()
+  while (reader !== undefined) {
+    const part =
+      tryPromise(() => reader.read()) catch effect () => {
+        throw new Refused({ code: "BAD_REQUEST" })
+      }
+    if (part.done) {
+      break
+    }
+    size += part.value.byteLength
+    if (size > most) {
+      tryPromise(() => reader.cancel()) catch () => undefined
+      throw new Refused({ code: "TOO_LARGE" })
+    }
+    parts.push(part.value)
+  }
+  const whole = new Uint8Array(size)
+  let at = 0
+  for (const part of parts) {
+    whole.set(part, at)
+    at += part.byteLength
+  }
+  return whole
+}
+
+export effect function readFields(request: Request): Readonly<Record<string, unknown>>!Refused {
+  const raw = utf8Decode(try readBytes(request, MAX_JSON_BYTES))
   const value =
     Effect.try(() => JSON.parse(raw === "" ? "{}" : raw) as unknown) catch effect () => {
       throw new Refused({ code: "BAD_REQUEST" })

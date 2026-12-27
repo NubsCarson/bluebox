@@ -1,8 +1,10 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
 import { one } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
 
+const TEN_MINUTES = 600
 const HOUR = 3_600
 const DAY = 86_400
 
@@ -13,22 +15,49 @@ const MOST_TRIES = {
   "try-visitor": { seconds: HOUR, most: 60 },
   "passkey-visitor": { seconds: HOUR, most: 120 },
   "claim-visitor": { seconds: HOUR, most: 30 },
+  "link-connect": { seconds: TEN_MINUTES, most: 60 },
+  "link-knock": { seconds: HOUR, most: 30 },
+  "stripe-arrived": { seconds: TEN_MINUTES, most: 20 },
+  "stripe-portal": { seconds: TEN_MINUTES, most: 20 },
+  "stripe-checkout": { seconds: TEN_MINUTES, most: 20 },
+  "stripe-close": { seconds: TEN_MINUTES, most: 5 },
+  "stripe-people": { seconds: 10, most: 60 },
+  "letters-new-day": { seconds: DAY, most: 200 },
+  "letters-day": { seconds: DAY, most: 1_000 },
 } as const
 
-export effect function countTry(asked: Asked, kind: keyof typeof MOST_TRIES, who = visitor(asked)): void!Refused {
+type Kind = keyof typeof MOST_TRIES
+
+export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
   const { seconds, most } = MOST_TRIES[kind]
-  const row = try one<{ readonly count: number }>(
-    asked.env.DB,
+  const counted = try one(
+    db,
     `INSERT INTO tries (what, window) VALUES (?, ?)
-     ON CONFLICT (what, window) DO UPDATE SET count = count + 1 RETURNING count`,
+     ON CONFLICT (what, window) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
     `${kind}:${sha256Hex(who)}`,
-    Math.floor(asked.now / seconds) * seconds,
+    Math.floor(now / seconds) * seconds,
+    most,
   )
-  if ((row?.count ?? 0) > most) {
+  return counted !== null
+}
+
+export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked)): void!Refused {
+  if (!(try hasRoom(asked.env.DB, kind, who, asked.now))) {
     throw new Refused({ code: "TOO_OFTEN" })
   }
 }
 
-function visitor(asked: Asked): string {
-  return asked.request.headers.get("cf-connecting-ip") ?? "unknown"
+export function homeOf(address: string): string {
+  if (!address.includes(":") || address.includes(".")) {
+    return address
+  }
+  const [before = "", after] = address.toLowerCase().split("::")
+  const left = before.split(":").filter((part) => part !== "")
+  const right = (after ?? "").split(":").filter((part) => part !== "")
+  const whole = [...left, ...Array.from({ length: Math.max(0, 8 - left.length - right.length) }, () => "0"), ...right]
+  return `${whole.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/64`
+}
+
+export function visitor(asked: Asked): string {
+  return homeOf(asked.request.headers.get("cf-connecting-ip") ?? "unknown")
 }

@@ -52,7 +52,7 @@ interface Line {
 }
 
 const TRIES_WHEN_TWO_WRITE_AT_ONCE = 8
-const DAY_SECONDS = 86_400
+export const DAY_SECONDS = 86_400
 
 export function dayOf(now: number): number {
   return Math.floor(now / DAY_SECONDS)

@@ -86,7 +86,7 @@ export effect function answer(request: Request, env: Env, later: Asked["later"])
   for (const route of routes) {
     const params = route.method === request.method ? matchPath(route.path, url.pathname) : undefined
     if (params !== undefined) {
-      return route.run({ request, url, env, params, now, later }) catch (refused) => refusal(refused.code)
+      return route.run({ request, url, env, params, now, later }) catch (refused) => refusal(refused.code, {}, refused.why)
     }
   }
   return refusal("NOT_FOUND")

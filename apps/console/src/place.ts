@@ -9,11 +9,12 @@ export interface Surroundings {
   readonly place: Place;
   readonly settled: boolean;
   readonly live: boolean;
+  readonly linked: boolean;
   readonly offer: OfferView | null;
 }
 
 const PROBE_TIMEOUT_MS = 5_000;
-const NOT_KNOWN_YET: Surroundings = { place: "OwnComputer", settled: false, live: false, offer: null };
+const NOT_KNOWN_YET: Surroundings = { place: "OwnComputer", settled: false, live: false, linked: false, offer: null };
 
 function isKnownPublicAddress(host: string): boolean {
   return (
@@ -25,16 +26,17 @@ function isKnownPublicAddress(host: string): boolean {
   );
 }
 
-async function blueboxAnswers(signal: AbortSignal): Promise<boolean> {
+async function askBluebox(signal: AbortSignal): Promise<Pick<Surroundings, "live" | "linked">> {
   try {
     const response = await fetch("/api/console/snapshot", {
       headers: { accept: "application/json" },
       signal: withTimeout(signal, PROBE_TIMEOUT_MS) ?? null,
     });
     const body = response.ok ? ((await response.json()) as unknown) : null;
-    return typeof body === "object" && body !== null && "mode" in body && body.mode === "live";
+    const live = typeof body === "object" && body !== null && "mode" in body && body.mode === "live";
+    return { live, linked: live && "link" in body && body.link !== null };
   } catch {
-    return false;
+    return { live: false, linked: false };
   }
 }
 
@@ -44,10 +46,10 @@ async function lookAround(signal: AbortSignal): Promise<Surroundings> {
     return { ...NOT_KNOWN_YET, settled: true };
   }
   const knownPublic = isKnownPublicAddress(hostname.toLowerCase());
-  const live = !knownPublic && (await blueboxAnswers(signal));
+  const { live, linked } = knownPublic ? NOT_KNOWN_YET : await askBluebox(signal);
   const asked = live ? undefined : await callCloud("GET /api/cloud/offer", { signal });
   const offer = asked?.ok === true ? asked.gives : null;
-  return { place: placeOf(live, offer !== null, knownPublic), settled: true, live, offer };
+  return { place: placeOf(live, offer !== null, knownPublic), settled: true, live, linked, offer };
 }
 
 export const surroundings = createResource(NOT_KNOWN_YET, lookAround);

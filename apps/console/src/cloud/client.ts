@@ -40,13 +40,13 @@ function has<T>(fields: Readonly<Partial<Record<keyof T & string, FieldKind>>>):
 
 const isAccount = has<AccountView>({ id: "string", email: "string", owner: "boolean", passkeys: "list", projects: "list" });
 const isWallet = has<WalletView>({ left: "number", stopped: "boolean", frozen: "boolean", plan: "record", lines: "list" });
-const isDesk = has<DeskView>({ stopped: "boolean", dayTotal: "number", dayLimit: "number", attention: "list" });
+const isDesk = has<DeskView>({ stopped: "boolean", dayTotal: "number", dayLimit: "number", held: "list", attention: "list" });
 const isUrl = has<{ readonly url: string }>({ url: "string" });
-const isCode = has<{ readonly code: string }>({ code: "string" });
+const isCode = has<{ readonly code: string; readonly account: AccountView }>({ code: "string", account: "record" });
 const isNothing = (value: unknown): value is null => value === null;
 
 const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is Gives<K> } = {
-  "GET /api/cloud/offer": has<OfferView>({ signupsOpen: "boolean", items: "list", prices: "list" }),
+  "GET /api/cloud/offer": has<OfferView>({ signupsOpen: "boolean", stopped: "boolean", dayLimit: "number", items: "list", prices: "list" }),
   "POST /api/cloud/codes": has<Gives<"POST /api/cloud/codes">>({ codeId: "string" }),
   "POST /api/cloud/sessions": isAccount,
   "POST /api/cloud/passkeys/challenge": has<Gives<"POST /api/cloud/passkeys/challenge">>({ challenge: "string", rpId: "string" }),
@@ -55,12 +55,13 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "GET /api/cloud/account": isAccount,
   "DELETE /api/cloud/account": isNothing,
   "DELETE /api/cloud/sessions": isNothing,
+  "DELETE /api/cloud/sessions/all": isNothing,
   "POST /api/cloud/passkeys": isAccount,
   "DELETE /api/cloud/passkeys/:id": isAccount,
   "POST /api/cloud/projects": isAccount,
   "POST /api/cloud/projects/:id/keys": has<Gives<"POST /api/cloud/projects/:id/keys">>({ key: "string", account: "record" }),
   "DELETE /api/cloud/keys/:id": isAccount,
-  "POST /api/cloud/projects/:id/links": has<Gives<"POST /api/cloud/projects/:id/links">>({ code: "string", account: "record" }),
+  "POST /api/cloud/projects/:id/links": isCode,
   "POST /api/cloud/links/:id/code": isCode,
   "DELETE /api/cloud/links/:id": isAccount,
   "DELETE /api/cloud/links/:id/agents/:agent": isAccount,

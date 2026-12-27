@@ -1,6 +1,9 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { OWNER_EMAIL, PUBLIC_URL, addAccount, signIn, startCloud, type RunningCloud } from "./cloud.ts";
+import type { Asked } from "../src/http.vibe";
+import { readFields } from "../src/http.vibe";
+import { hearStripe } from "../src/money/webhook.vibe";
+import { OWNER_EMAIL, PUBLIC_URL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 
 let cloud: RunningCloud;
 
@@ -52,5 +55,31 @@ describe("The hosted Worker before anybody opens it", () => {
     expect(await buy({ origin: "https://evil.example", "x-bluebox": "1" })).toBe("NOT_ALLOWED");
     expect(await buy({ origin: PUBLIC_URL })).toBe("NOT_ALLOWED");
     expect(["SIGN_IN", "NOT_ALLOWED"]).not.toContain(await buy({ origin: PUBLIC_URL, "x-bluebox": "1" }));
+  });
+});
+
+describe("A message that is too large", () => {
+  function endless(): { readonly request: Request; readonly sent: () => number } {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(line) {
+        sent += 10_000;
+        line.enqueue(new Uint8Array(10_000).fill(32));
+        if (sent >= 90_000_000) line.close();
+      },
+    });
+    return { request: new Request(PUBLIC_URL, { method: "POST", body, duplex: "half" } as RequestInit), sent: () => sent };
+  }
+
+  test("is refused at the limit, not after all of it was read", async () => {
+    const fields = endless();
+    expect(await codeOf(readFields(fields.request))).toBe("TOO_LARGE");
+    expect(fields.sent()).toBeLessThan(200_000);
+    const event = endless();
+    const asked = { request: event.request, env: { STRIPE_WEBHOOK_SECRET: "x" }, now: 1 } as unknown as Asked;
+    expect(await codeOf(hearStripe(asked))).toBe("TOO_LARGE");
+    expect(event.sent()).toBeLessThan(2_000_000);
+    const small = new Request(PUBLIC_URL, { method: "POST", body: JSON.stringify({ email: "ann@example.com" }) });
+    expect(await run(readFields(small))).toEqual({ email: "ann@example.com" });
   });
 });

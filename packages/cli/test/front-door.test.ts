@@ -1,8 +1,12 @@
 // spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import type { IncomingMessage } from "node:http";
+import net from "node:net";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { isFromThisComputer } from "../src/console-api.ts";
-import { knock, serveIn, withFolder } from "./throwaway.ts";
+import { REPO_ROOT, knock, serveIn, withFolder } from "./throwaway.ts";
 
 const PUBLIC_ADDRESS = "https://bluebox.example.test";
 const SOCKET = {
@@ -101,5 +105,50 @@ describe("The front door of bluebox serve", () => {
         expect((await knock(`${url}/oauth/authorize`, { ...yes, headers: { ...form, origin: url } })).status).toBe(302);
       }),
     );
+  }, 60_000);
+});
+
+// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"
+describe("When Bluebox cannot start or speak", () => {
+  const start = (dir: string, args: readonly string[], env: Readonly<Record<string, string>> = {}) =>
+    spawnSync(process.execPath, [path.join(REPO_ROOT, "packages/cli/src/main.ts"), ...args, "--data-dir", dir], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    });
+
+  test("it says that the port is taken, and starts on a free one", async () => {
+    await withFolder((dir) =>
+      serveIn(dir, [], async ({ url }) => {
+        const { port } = new URL(url);
+        expect((await knock(`${url}/health`)).status).toBe(200);
+        const second = start(dir, ["serve", "--port", port, "--test-voice"]);
+        expect(second.status).toBe(1);
+        expect(second.stderr).toBe(`error: Port ${port} is already in use. Is Bluebox already running?\n`);
+      }),
+    );
+  }, 60_000);
+
+  test("it says that the voices are not set up or not running, and what to do", async () => {
+    await withFolder(async (dir) => {
+      const python = path.join(dir, "bin/python3");
+      fs.mkdirSync(path.dirname(python));
+      fs.writeFileSync(python, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const free = await new Promise<string>((resolve) => {
+        const line = net.createServer().listen(0, "127.0.0.1", () => {
+          const { port } = line.address() as net.AddressInfo;
+          line.close(() => resolve(String(port)));
+        });
+      });
+      const noVoices = { HOME: dir, PATH: `${path.dirname(python)}:/usr/bin:/bin`, BLUEBOX_VOICE_PYTHON: "", BLUEBOX_VOICE_TEST_SYNTH: "" };
+      const unset = start(dir, ["serve", "--port", "0", "--voice-port", free, "--spawn-voice"], noVoices);
+      expect(unset.status).toBe(1);
+      expect(unset.stderr).toContain("error: The voices are not set up. Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh");
+
+      const speak = start(dir, ["voice", "speak", "hello", "--voice-port", free, "--out", path.join(dir, "hello.wav")], noVoices);
+      expect(speak.status).toBe(1);
+      expect(speak.stderr).toContain("The voices are not running. Start Bluebox with: bluebox serve --spawn-voice");
+      const fresh = path.join(dir, "fresh");
+      expect(start(fresh, ["voice", "speak", "hello", "--test-voice", "--out", path.join(dir, "hello.wav")], noVoices).status).toBe(0);
+    });
   }, 60_000);
 });

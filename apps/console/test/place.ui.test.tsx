@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { DAY_LIMITS } from "../src/cloud/words.ts";
 
 const HOSTED = "https://cloud.blueboxphone.com";
 const PAGES = ["/", "/prices", "/run", "/sign-in", "/account", "/billing", "/approve/ask_1", "/desk", "/terms", "/privacy"];
@@ -84,11 +85,15 @@ describe("Where the pages are", () => {
     }
   });
 
-  test("the daily limits in the words of the billing page are the ones the wallet is proved with", () => {
+  test("the daily limits in the words of the billing, prices and terms pages are the ones the wallet is proved with", () => {
     const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, file), "utf8");
     const rules = read("../../../spec/cloud/money.md");
     expect(rules).toContain("pure val highestDayLimit = 25000000");
     expect(rules).toContain("pure val firstWeekDayLimit = 10000000");
-    expect(read("../src/cloud/BillingPage.tsx")).toContain("The highest limit is $25 a day, and $10 a day in your first seven days.");
+    expect(rules).toContain("(w.payments.length() == 0 or day < w.firstDay + 7) and w.dayLimit > firstWeekDayLimit");
+    expect(DAY_LIMITS).toBe("The highest limit is $25 a day, and $10 a day until seven days after your first payment.");
+    for (const page of ["BillingPage", "PricesPage", "TermsPage"]) {
+      expect(read(`../src/cloud/${page}.tsx`), page).toContain("{DAY_LIMITS}");
+    }
   });
 });

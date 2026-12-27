@@ -84,7 +84,7 @@ pnpm bluebox serve --spawn-voice
 
 ### Then
 
-Open **`http://127.0.0.1:4290/console`** for your voices, safety settings and calls. It starts in the safe setting: practice calls only, no real phone rings. In this README `pnpm bluebox` means the copy from the source. With the one-line install, write `bluebox`.
+Open **`http://127.0.0.1:4290/console`** for your voices, safety settings and calls. It starts in the safe setting: practice calls only, no real phone rings. In this README `pnpm bluebox` means the copy from the source. With the one-line install, write `~/.local/bin/bluebox` instead, and in the container `docker compose exec bluebox bluebox`.
 
 ---
 

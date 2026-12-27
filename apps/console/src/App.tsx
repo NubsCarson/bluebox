@@ -5,6 +5,7 @@ import { BentoShowcase } from "./components/BentoShowcase.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
+import { INSTALL_LINE, START_LINE } from "./commands.ts";
 import { pageAt } from "./pages.ts";
 import { hostedAddress, surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
@@ -24,9 +25,8 @@ function readAddress(initialPath?: string): URL {
   return new URL(initialPath ?? window.location.href, defaultOrigin());
 }
 
-const QUICKSTART_SNIPPET = `pnpm bluebox init
-pnpm bluebox serve --spawn-voice
-CARTESIA_BASE_URL=http://127.0.0.1:4290`;
+const QUICKSTART_SNIPPET = `${INSTALL_LINE}
+${START_LINE}`;
 
 function WaysToUse({ hostingOpen }: { readonly hostingOpen: boolean }) {
   return (

@@ -161,7 +161,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledWith(
-      "pnpm bluebox init\npnpm bluebox serve --spawn-voice\nCARTESIA_BASE_URL=http://127.0.0.1:4290",
+      "curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh\n~/.local/bin/bluebox serve --spawn-voice",
     );
 
     const quickstartRegion = container.querySelector('pre[role="region"]');

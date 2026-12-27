@@ -180,6 +180,23 @@ export function AmountForm<T>({
   );
 }
 
+export function Command({ name, text }: { readonly name: string; readonly text: string }) {
+  return (
+    <div className="flex w-full flex-col items-start gap-2">
+      <pre
+        role="region"
+        aria-label={name}
+        tabIndex={0}
+        data-sys="monaco"
+        className="w-full overflow-x-auto border-2 border-border bg-card p-3"
+      >
+        <code>{text}</code>
+      </pre>
+      <CopyButton text={text} variant="subtle" ariaLabel={`Copy: ${name}`} />
+    </div>
+  );
+}
+
 export function ShownOnce({
   title,
   text,

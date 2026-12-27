@@ -7,7 +7,10 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { Duplex } from "node:stream"
 import { fileURLToPath } from "node:url"
+import { isLoopbackUrl } from "@bluebox/core"
 import WebSocket, { WebSocketServer } from "ws"
+
+const VOICES_NOT_RUNNING = "The voices are not running. Start Bluebox with: bluebox serve --spawn-voice"
 
 export interface HttpRequestOptions {
   readonly url: string
@@ -293,7 +296,9 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpRawRespons
       req.destroy(new Error(`HTTP request timed out after ${options.timeoutMs ?? 0}ms`))
     })
 
-    req.on("error", (err) => fail(err))
+    req.on("error", (err: NodeJS.ErrnoException) =>
+      fail(err.code === "ECONNREFUSED" && isLoopbackUrl(options.url) ? new Error(VOICES_NOT_RUNNING) : err),
+    )
     if (bodyBuffer !== undefined) {
       req.write(bodyBuffer)
     }

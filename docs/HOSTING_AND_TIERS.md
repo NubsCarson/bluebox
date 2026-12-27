@@ -54,8 +54,10 @@ Each of these is written in `spec/` and proved by `pnpm check`.
 - **Count once.** A payment is known by its Stripe payment id. A message that comes twice, late or in the wrong order changes nothing.
 - **Charge only finished work.** The highest price is set aside, the real price is charged after the work succeeds, and the rest goes back.
 - **Refunds and disputes come back out.** An open dispute takes the whole payment out and refuses new work.
-- **Limits.** $25 a day for each account, $10 a day in its first seven days, two jobs at the same time, and $50 a day for all customers together until the owner changes it.
-- **One switch stops everything.** The next job after it is refused.
+- **Limits.** $25 a day for each account, $10 a day until seven days after its first payment, two jobs at the same time, and $50 a day for all customers together until the owner changes it. What a link used in a month stays with the account when the link is removed.
+- **One switch stops everything.** The next job after it is refused, and nobody new can open an account.
+- **A hold stays.** Somebody who deletes an account that is on hold or owes money finds the hold again under the same email.
+- **A private voice stays at home.** An agent on a link does not see it and cannot speak with it.
 - **Dialing, copying a voice and reading contacts never pass a link.** A real call still needs your yes on your own computer.
 - **Sign-ups start closed.** Only the owner can sign in until sign-ups are opened.
 
@@ -79,10 +81,26 @@ The Mac program, the website and the service share one contract, [`packages/core
 | `/api/cloud/desk` | The owner |
 | `/api/cloud/links/claim`, `/link/<link>` | A person's own Bluebox |
 | `/mcp/<link>` and its sign-in pages under `/oauth/<link>` | An agent the person approved |
-| `/v1/voices`, `/v1/audio/speech`, `/v1/audio/transcriptions` | A key |
+| `/v1/voices`, `/v1/audio/speech`, `/v1/audio/transcriptions` | A key, see "Hosted speech" below |
 | `/stripe/webhook` | Stripe, checked by signature |
 
 A payment message from Stripe is only a doorbell. The service checks its signature, reads the payment back from Stripe and stores that answer. The credit comes from our price list, never from the amount in the message, so tax and other currencies cannot become money to spend.
+
+### Hosted speech
+
+A key is made on `/account`. Send it with each request:
+
+```sh
+curl https://cloud.blueboxphone.com/v1/audio/speech -H "Authorization: Bearer YOUR_KEY" \
+  -d '{"voice": "luna", "input": "Hello"}' -o hello.wav
+curl https://cloud.blueboxphone.com/v1/audio/transcriptions -H "Authorization: Bearer YOUR_KEY" -F file=@hello.wav
+```
+
+- **Voices:** asteria, luna, stella, athena, hera, orion, arcas, perseus, angus, orpheus, helios, zeus. All speak English. Names from other services, such as "alloy", do not work.
+- **Limits:** up to 2,000 letters in one request, and sound files up to 10 MB.
+- **Sound:** WAV only. A file you send must have 16 bits, one or two channels and 8,000 to 48,000 samples a second.
+
+A refusal says which part is wrong.
 
 ### The pages
 
@@ -103,7 +121,7 @@ A payment message from Stripe is only a doorbell. The service checks its signatu
 | `/desk` | The owner's switches, limits, accounts on hold and notes about things that need a person |
 | `/terms`, `/privacy` | Drafts. A lawyer has to read both, and the legal name and support address are missing |
 
-To see all of them without a service, a database or Stripe, run `pnpm --filter @bluebox/console exec vite --mode stand-in`. It uses a small stand-in with invented data. The sign-in code is `123456`.
+To see all of them without a service, a database or Stripe, run `pnpm --filter @bluebox/console exec vite --mode stand-in`. It uses a small stand-in with invented data. The sign-in code is `ABCD-2345`.
 
 ### Settings
 
@@ -119,7 +137,7 @@ pnpm --filter @bluebox/cloud run try
 
 This starts the real service at `http://localhost:5340` and a second page at `http://127.0.0.1:5341` that plays the world outside: the letters with sign-in codes, a Stripe page without a card, refunds and disputes, a pretend computer with its own Bluebox, and an online agent. It uses the ports 5340 to 5347. Nothing leaves your computer, and everything is deleted when you stop it.
 
-`pnpm --filter @bluebox/cloud run walk` goes the whole way by itself in a browser: sign up, buy, connect a computer, let an agent in, speak, reach the limit, a refund, a dispute, delete the account. With `--pictures /full/path/to/a/folder` at the end it saves a picture of every screen, in two sizes, light and dark.
+`pnpm --filter @bluebox/cloud run walk` goes the whole way by itself in a browser: sign up, buy, connect a computer, let an agent in, speak, reach the limit, a refund, a dispute, delete the account, come back. It needs a test browser. Get it once with `pnpm --filter @bluebox/cloud exec playwright install chromium`. With `--pictures /full/path/to/a/folder` at the end it saves a picture of every screen, in two sizes, light and dark.
 
 To run only the Worker, with your own settings in `apps/cloud/.dev.vars`:
 
@@ -149,9 +167,11 @@ All of it fits in Cloudflare's free plan while only the owner uses it. The free 
 
 **Before the first publish**, in the Cloudflare dashboard: Email Service, Email Sending, Onboard Domain, `blueboxphone.com`. This adds DNS records under `cf-bounce` and, if there is none yet, a DMARC record that tells others to refuse mail that only pretends to come from you. Add your own address as a verified destination.
 
-**After the first publish**, sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then.
+Then add one rate limiting rule for the zone: Security, Security rules, Rate limiting rules. When the hostname is `cloud.blueboxphone.com` and one address sends more than 100 requests in 10 seconds, block it for 10 seconds. The service has its own limits, but each request that it refuses still costs a little. This rule stops a flood before it reaches the service.
 
-**To sell.** Try it with Stripe's test keys first. Before you change to the live keys, delete the test database with `npx wrangler d1 delete bluebox-cloud` and publish again, which makes an empty one. Stripe's test customers do not exist with live keys.
+**After the first publish**, sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then. A new key or passkey needs a sign-in from the last hour.
+
+**To sell.** Try it with Stripe's test keys first. While a test key is in, only you can buy and sign-ups cannot open, so nobody gets real speech for a test card. The owner page says "Payments are tests". Before you change to the live keys, delete the test database with `npx wrangler d1 delete bluebox-cloud` and publish again, which makes an empty one. Stripe's test customers do not exist with live keys.
 
 1. In Stripe, make one product with one price for each thing you sell: Link $5 a month, Pro $20 a month, top-ups $10 and $25 once. The price must be the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy it.
 2. In Stripe, add a webhook to `https://cloud.blueboxphone.com/stripe/webhook` with these messages: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `refund.updated`, `refund.failed`, and all of `charge.dispute`.
@@ -163,16 +183,18 @@ All of it fits in Cloudflare's free plan while only the owner uses it. The free 
    npx wrangler secret put STRIPE_WEBHOOK_SECRET
    ```
 
-4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. A later publish keeps them.
-5. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
-6. Buy a Link with your own card and give the money back in Stripe. That is the first real proof.
+4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. People who already have that plan keep it. To change a price id, write the new one first and keep the old one after a comma. Add `CLOUD_SUPPORT_EMAIL` with the address customers can write to. A later publish keeps all of them.
+5. Buy a Link with your own card and give the money back in Stripe. That is the first real proof. For this, open links on `/desk`.
+6. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
+7. Change the two texts that say hosting is not open: "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
 
-**When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work and all links at once. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
+**When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work, hangs up all links and lets nobody new in. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
 
 ### What is not done
 
 - No real Stripe, Cloudflare or email yet. Everything above was tried with stand-ins.
-- No protection against robots at sign-up beyond limits for each address and email. Add one before you open sign-ups widely.
+- No protection against robots at sign-up beyond limits: for each visitor, for each email, 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached. Add a robot check, such as Cloudflare Turnstile, before you open sign-ups widely.
+- A person on hold can still come back with another email address. A rule in Stripe Radar can catch the same card.
 - The passkey check is our own code. Somebody else should review it.
 - Nobody can move from Link to Pro directly. They cancel and wait until the paid month ends.
 - The terms and the privacy page are drafts.

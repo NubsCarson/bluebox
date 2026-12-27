@@ -2,6 +2,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Plans } from "@bluebox/core";
 import { closeMoney } from "../src/money/calls.vibe";
+import { settlePayment } from "../src/money/payments.vibe";
+import { buy, offer } from "../src/money/sale.vibe";
 import { Price, askStripe } from "../src/money/stripe.vibe";
 import { hold, type Job } from "../src/money/wallet.vibe";
 import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
@@ -23,6 +25,7 @@ beforeEach(async () => {
   shop.stripe.down = false;
   shop.stripe.secondsAgo = 0;
   await shop.cloud.env.DB.prepare("UPDATE desk SET stopped = 0, day_limit = 1000000000").run();
+  await shop.cloud.env.DB.prepare("DELETE FROM tries").run();
 });
 
 afterAll(() => shop.close());
@@ -242,6 +245,59 @@ describe("Buying on Stripe's page", () => {
     await tellAll(shop, [shop.stripe.message("payment_intent.succeeded", payment)]);
     expect(await waiting()).not.toContain(note);
     expect(await owner.refusal("POST /api/cloud/desk/done", { id: note })).toBe("NOT_FOUND");
+  });
+
+  test("keeps a plan paid when its price id is taken out or replaced, and sells it no more", async () => {
+    const { env } = shop.cloud;
+    const una = await visitor(shop.cloud, "una");
+    const first = shop.stripe.pay(await order(una, "Pro"));
+    const subscription = shop.stripe.all("subscription")[0]?.id ?? "";
+    const takenOut = { ...env, STRIPE_PRICE_PRO_MONTHLY: "" };
+    await run(settlePayment(takenOut, first.payment.id, now()));
+    expect(await wallet(una)).toMatchObject({ left: TWENTY_DOLLARS, plan: { item: "Pro", open: true } });
+    const { paidUntil } = (await wallet(una)).plan;
+    await run(settlePayment(takenOut, shop.stripe.renew(subscription).payment.id, now()));
+    expect((await wallet(una)).left).toBe(2 * TWENTY_DOLLARS);
+    expect((await wallet(una)).plan.paidUntil).toBeGreaterThan(paidUntil);
+    expect((await run(offer(takenOut))).items.find(({ item }) => item === "Pro")?.offered).toBe(false);
+    expect(await codeOf(buy(takenOut, { accountId: una.id, email: "", owner: false, sessionHash: "", signedInAt: 0 }, "Pro", now()))).toBe("NOT_OPEN");
+
+    shop.stripe.addPrice("price_pro_new", 2000, true);
+    const replaced = { ...env, STRIPE_PRICE_PRO_MONTHLY: "price_pro_new, price_pro" };
+    await run(settlePayment(replaced, shop.stripe.renew(subscription).payment.id, now()));
+    expect((await wallet(una)).left).toBe(3 * TWENTY_DOLLARS);
+    const vera = await visitor(shop.cloud, "vera");
+    const person = { accountId: vera.id, email: "vera@example.com", owner: false, sessionHash: "", signedInAt: 0 };
+    const bought = shop.stripe.pay(sessionOf(await run(buy(replaced, person, "Pro", now()))));
+    expect(shop.stripe.all("subscription")[0]?.price).toBe("price_pro_new");
+    await run(settlePayment(replaced, bought.payment.id, now()));
+    expect((await wallet(vera)).left).toBe(TWENTY_DOLLARS);
+    expect((await waiting()).filter((id) => id.startsWith(first.payment.id) || id.startsWith(bought.payment.id))).toEqual([]);
+  });
+
+  test("lets one account ask Stripe only so often, and asks nothing about a payment that is already here", async () => {
+    const wes = await visitor(shop.cloud, "wes");
+    const session = await order(wes, "TopUp10");
+    const asked = shop.stripe.calls.length;
+    const early = [];
+    for (let turn = 0; turn < 40; turn += 1) early.push(await wes.refusal("POST /api/cloud/checkout/arrived", { session }));
+    expect(early.filter((answer) => answer === "done")).toHaveLength(20);
+    expect(early.at(-1)).toBe("TOO_OFTEN");
+    expect(shop.stripe.calls.length - asked).toBeLessThanOrEqual(40);
+
+    const xia = await visitor(shop.cloud, "xia");
+    const paid = await order(xia, "TopUp10");
+    shop.stripe.pay(paid);
+    expect((await xia.ask("POST /api/cloud/checkout/arrived", { session: paid })).left).toBe(10_000_000);
+    const before = shop.stripe.calls.length;
+    for (let turn = 0; turn < 30; turn += 1) {
+      expect((await xia.ask("POST /api/cloud/checkout/arrived", { session: paid })).left).toBe(10_000_000);
+    }
+    expect(shop.stripe.calls).toHaveLength(before);
+    await shop.cloud.env.DB.prepare("DELETE FROM tries").run();
+    const doors = [];
+    for (let turn = 0; turn < 25; turn += 1) doors.push(await xia.refusal("POST /api/cloud/portal"));
+    expect([doors.filter((answer) => answer === "done").length, doors.at(-1)]).toEqual([20, "TOO_OFTEN"]);
   });
 
   test("sells nothing whose price at Stripe is not the price in our list", async () => {
@@ -519,5 +575,45 @@ describe("A service whose Stripe settings are not finished", () => {
     expect(response.status).toBe(503);
     await unfinished.cloud.server.getWorker().scheduled({ cron: "*/5 * * * *" });
     expect(unfinished.stripe.calls).toEqual([]);
+  });
+});
+
+describe("A service as the publish script leaves it", () => {
+  test("sells what has a price id and nothing else, also when settings are missing and not only empty", async () => {
+    const { env } = shop.cloud;
+    const published = Object.fromEntries(
+      Object.entries(env).filter(([name]) => !/^(?:STRIPE_PRICE_(?!LINK)|STRIPE_MANAGED|CLOUD_SUPPORT)/.test(name)),
+    ) as unknown as typeof env;
+    expect(published.STRIPE_PRICE_SCALE_MONTHLY).toBeUndefined();
+    const { items, supportEmail } = await run(offer(published));
+    expect(items.filter(({ offered }) => offered).map(({ item }) => item)).toEqual(["Link"]);
+    expect(supportEmail).toBeNull();
+    expect((await run(offer({ ...published, CLOUD_SUPPORT_EMAIL: " help@example.com " }))).supportEmail).toBe("help@example.com");
+  });
+});
+
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / Test payments buy only for the owner"
+describe("A service with Stripe's test key", () => {
+  let trial: Shop;
+
+  beforeAll(async () => {
+    trial = await openShop({ STRIPE_SECRET_KEY: "sk_test_pretend" });
+  }, 60_000);
+
+  afterAll(() => trial.close());
+
+  test("sells to the owner only, opens no sign-ups and says that payments are tests", async () => {
+    const boss = await visitor(trial.cloud, "boss", OWNER_EMAIL);
+    const yan = await visitor(trial.cloud, "yan");
+    expect(await yan.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("NOT_OPEN");
+    expect(await boss.refusal("POST /api/cloud/desk/switch", { name: "signupsOpen", on: true })).toBe("TEST_PAYMENTS");
+    expect(await boss.refusal("POST /api/cloud/desk/switch", { name: "signupsOpen", on: false })).toBe("done");
+    await trial.cloud.env.DB.prepare("UPDATE desk SET signups_open = 1").run();
+    expect((await yan.ask("GET /api/cloud/offer")).signupsOpen).toBe(false);
+    expect(await boss.ask("GET /api/cloud/desk")).toMatchObject({ testPayments: true, supportEmail: null });
+    const { url } = await boss.ask("POST /api/cloud/checkout", { item: "TopUp10" });
+    await tellAll(trial, trial.stripe.pay(sessionOf(url)).messages);
+    expect(await wallet(boss)).toMatchObject({ left: 10_000_000, dayLimit: 25_000_000, dayLimitToday: 10_000_000 });
+    expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({ testPayments: false });
   });
 });

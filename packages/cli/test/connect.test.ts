@@ -82,6 +82,16 @@ function tool(name: string, args: Readonly<Record<string, unknown>> = {}) {
   return { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
 }
 
+function act(url: string, action: string, payload?: Readonly<Record<string, unknown>>) {
+  const headers = { "content-type": "application/json", "x-bluebox-console": "1" };
+  return knock(`${url}/api/console/action`, { method: "POST", headers, body: JSON.stringify({ action, payload }) });
+}
+
+async function copyVoice(url: string, name: string, access: "VoicePrivate" | "VoicePublic"): Promise<string> {
+  const { body } = await act(url, "cloneVoice", { name, language: "en-US", access, speakerConsent: true });
+  return new RegExp(`clone_${name.toLowerCase()}_\\d+`).exec(body)?.[0] ?? "";
+}
+
 async function withCloud<T>(run: (cloud: HostileCloud) => Promise<T>): Promise<T> {
   const cloud = await new HostileCloud().open();
   try {
@@ -181,6 +191,62 @@ describe("Bluebox on a person's own computer", () => {
           expect(output()).not.toContain("bbx_box_secret");
         });
       }),
+    );
+  }, 60_000);
+
+  // spec/core/link.md, "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer"
+  test("keeps a private voice at home, and lets an agent use one the person made public", async () => {
+    await withCloud(async (cloud) =>
+      withFolder(async (dir) => {
+        await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls", "--data-dir", dir);
+        await serveIn(dir, [], async ({ url }) => {
+          await expect.poll(() => cloud.hellos.length).toBe(1);
+          const [mine, shared] = [await copyVoice(url, "Mum", "VoicePrivate"), await copyVoice(url, "Host", "VoicePublic")];
+          const { body: list } = await cloud.ask(tool("voice_list"));
+          expect(list).toContain(shared);
+          expect(list).toContain("af_heart");
+          expect(list).not.toContain(mine);
+          for (const [name, args] of [
+            ["voice_speak", { text: "Please send the money today." }],
+            ["call_rehearse", { destination: "+14155550101", objective: "Say hello" }],
+            ["call_prepare", { destination: "+14155550101", objective: "Say hello" }],
+          ] as const) {
+            const { body } = await cloud.ask(tool(name, { ...args, voiceId: mine }));
+            expect(body, name).toContain(`There is no voice \\\\\\"${mine}\\\\\\" for agents on a link.`);
+            expect((await cloud.ask(tool(name, { ...args, voiceId: shared }))).body, name).not.toContain("for agents on a link");
+          }
+          expect((await cloud.ask(tool("voice_speak", { text: "Hello" }))).body).toContain("audioBase64");
+          const spoken = await cloud.ask(tool("voice_speak", { text: "Hello", voiceId: shared }));
+          expect(spoken.body).toContain("Cloned voice synthesis requires a local cloning model");
+        });
+      }),
+    );
+  }, 60_000);
+
+  test("shows its link in the console, and switches it off there", async () => {
+    await withCloud(async (cloud) =>
+      withFolder(async (dir) =>
+        serveIn(dir, [], async ({ url }) => {
+          const seen = async () => (JSON.parse((await knock(`${url}/api/console/snapshot`)).body) as { readonly link: unknown }).link;
+          expect(await seen()).toBeNull();
+          await bluebox("connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "safety", "--data-dir", dir);
+          await expect
+            .poll(seen, { timeout: 5_000 })
+            .toEqual({
+              address: `${cloud.address}/mcp/lnk_1`,
+              connected: true,
+              allowed: ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse", "PolicyRead"],
+            });
+          const off = JSON.parse((await act(url, "switchOffLink")).body) as {
+            readonly link: unknown;
+            readonly metadata: { readonly lastNotice: string };
+          };
+          expect(off.link).toBeNull();
+          expect(off.metadata.lastNotice).toBe("The link is off. This computer connects to nothing now. Its key no longer works.");
+          expect(cloud.heard.at(-1)).toEqual({ method: "DELETE", path: "/link/lnk_1", key: "Bearer bbx_box_secret" });
+          expect(fs.existsSync(path.join(dir, "link.json"))).toBe(false);
+        }),
+      ),
     );
   }, 60_000);
 

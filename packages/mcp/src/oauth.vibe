@@ -42,6 +42,7 @@ export interface RegisteredOAuthClient {
   readonly redirectUris: readonly string[]
   readonly scopes: readonly string[]
   readonly createdAt: number
+  readonly approvedAt?: number
 }
 
 export interface HashedTokenRecord {
@@ -115,6 +116,9 @@ const DEFAULT_OAUTH_SCOPES = [
 ] as const
 
 const MAX_OAUTH_CLIENTS = 256
+const MAX_UNAPPROVED_CLIENTS = 100
+const UNAPPROVED_CLIENT_SECONDS = 3600
+const MAX_ROTATED_REFRESH_TOKENS = 100
 const MAX_OAUTH_CONSENTS = 256
 const MAX_OAUTH_AUTH_CODES = 256
 const MAX_OAUTH_CLIENT_NAME_CHARS = 120
@@ -524,6 +528,42 @@ function pruneExpiredOAuthMaps(store: OAuthStoreState, now: number): void {
       store.tokens.delete(hash)
     }
   }
+  const rotated = new Map<string, number>()
+  for (const [hash, record] of Array.from(store.tokens.entries()).reverse()) {
+    if (record.rotated) {
+      const newer = rotated.get(record.familyId) ?? 0
+      rotated.set(record.familyId, newer + 1)
+      if (newer >= MAX_ROTATED_REFRESH_TOKENS) {
+        store.tokens.delete(hash)
+      }
+    }
+  }
+}
+
+function makeRoomForClient(store: OAuthStoreState, now: number): void {
+  pruneExpiredOAuthMaps(store, now)
+  const waiting = new Set([
+    ...Array.from(store.consents.values(), (consent) => consent.clientId),
+    ...Array.from(store.authCodes.values(), (code) => code.clientId),
+  ])
+  const signedIn = new Set(
+    Array.from(store.tokens.values()).flatMap((token) => (token.revoked ? [] : [token.clientId])),
+  )
+  const idle = Array.from(store.clients.values()).filter((client) => !waiting.has(client.clientId))
+  const unapproved = idle.filter((client) => client.approvedAt === undefined && !signedIn.has(client.clientId))
+  const signedOut = idle.filter((client) => client.approvedAt !== undefined && !signedIn.has(client.clientId))
+  const active = idle.filter((client) => signedIn.has(client.clientId))
+  for (const [index, client] of unapproved.entries()) {
+    const isOld = client.createdAt + UNAPPROVED_CLIENT_SECONDS <= now
+    if (isOld || unapproved.length - index >= MAX_UNAPPROVED_CLIENTS) {
+      store.clients.delete(client.clientId)
+    }
+  }
+  for (const client of [...unapproved, ...signedOut, ...active]) {
+    if (store.clients.size >= MAX_OAUTH_CLIENTS) {
+      store.clients.delete(client.clientId)
+    }
+  }
 }
 
 effect function revokeTokenFamily(store: OAuthStoreState, tokenId: string, familyId: string) {
@@ -549,6 +589,7 @@ effect function handleOAuthRegister(
   if (!obj) {
     return jsonResponse(400, { error: "invalid_client_metadata", error_description: "Expected JSON object" })
   }
+  makeRoomForClient(store, Math.floor(Date.now() / 1000))
   if (store.clients.size >= MAX_OAUTH_CLIENTS) {
     return jsonResponse(429, {
       error: "too_many_clients",
@@ -844,6 +885,10 @@ effect function handleOAuthAuthorizePost(store: OAuthStoreState, issuer: string,
     scope: pending.scope,
     expiresAt: pState.clock + 300,
   })
+  const client = store.clients.get(pending.clientId)
+  if (client !== undefined) {
+    store.clients.set(client.clientId, { ...client, approvedAt: pState.clock })
+  }
 
   return redirectWithParams(
     pending.redirectUri,

@@ -11,6 +11,8 @@ export interface LinkAgent {
 
 export type BoxView = Pick<LinkView, "status" | "allowed" | "agents" | "requestsThisMonth" | "minutesThisMonth">
 
+export type MonthUse = Pick<Links.LinkState, "month" | "requests" | "minutes">
+
 interface AgentRecord {
   readonly name: string
   readonly client: string
@@ -28,7 +30,7 @@ const EVERY_PERMISSION = Object.keys(LINK_SCOPES) as readonly Links.Permission[]
 const NOBODY: AgentRecord = { name: "", client: "", approvedAt: 0, usedAt: null }
 const NOTHING_KEPT: Kept = { link: Links.initial, agents: {}, lastMinute: 0 }
 
-function monthOf(now: number): number {
+export function monthOf(now: number): number {
   const date = new Date(now * 1000)
   return date.getUTCFullYear() * 12 + date.getUTCMonth()
 }
@@ -38,6 +40,17 @@ function whyNot(link: Links.LinkState, agent: LinkAgent, permission: Links.Permi
   if (link.status === "LinkOffline") return "OFFLINE"
   if (!link.agents.includes(agent.id) || !link.allowed.includes(permission)) return "NOT_ALLOWED"
   return "LINK_LIMIT"
+}
+
+function used(kept: Kept, agentId: string, now: number): Kept {
+  const minute = Math.floor(now / 60)
+  const event = { type: "countMinutes", month: monthOf(now), count: 1 } as const
+  const known = kept.agents[agentId]
+  return {
+    link: minute > kept.lastMinute ? Links.step(kept.link, event) : kept.link,
+    agents: known === undefined ? kept.agents : { ...kept.agents, [agentId]: { ...known, usedAt: now } },
+    lastMinute: Math.max(minute, kept.lastMinute),
+  }
 }
 
 export class LinkBook {
@@ -63,20 +76,26 @@ export class LinkBook {
     return this.#kept().link
   }
 
-  change(event: Links.Event): boolean {
+  change(...events: readonly Links.Event[]): boolean {
     const kept = this.#kept()
-    if (!Links.enabled(kept.link, event)) {
-      return false
+    const link = events.reduce(Links.step, kept.link)
+    this.#keep({ ...kept, link })
+    return events.some((event) => Links.enabled(kept.link, event))
+  }
+
+  startFrom(use: MonthUse): void {
+    if (use.requests > 0 || use.minutes > 0) {
+      this.change({ type: "startFrom", ...use })
     }
-    this.#keep({ ...kept, link: Links.step(kept.link, event) })
-    return true
   }
 
   welcome(allowed: readonly Links.Permission[]): void {
-    this.change({ type: "connect" })
-    for (const permission of EVERY_PERMISSION) {
-      this.change({ type: allowed.includes(permission) ? "allow" : "disallow", permission })
-    }
+    this.change(
+      { type: "connect" },
+      ...EVERY_PERMISSION.map(
+        (permission) => ({ type: allowed.includes(permission) ? "allow" : "disallow", permission }) as const,
+      ),
+    )
   }
 
   approve(agentId: string, name: string, client: string, now: number): boolean {
@@ -92,30 +111,20 @@ export class LinkBook {
     if (agent.byKey && !Object.hasOwn(this.#kept().agents, agent.id)) {
       this.approve(agent.id, agent.name, "", now)
     }
-    const { link } = this.#kept()
+    const kept = this.#kept()
     const event = { type: "pass", agentId: agent.id, permission, month: monthOf(now) } as const
-    if (!Links.enabled(link, event)) {
-      return whyNot(link, agent, permission)
+    if (!Links.enabled(kept.link, event)) {
+      return whyNot(kept.link, agent, permission)
     }
     if (!agent.permissions.includes(permission)) {
       return "NOT_ALLOWED"
     }
-    this.change(event)
-    this.countUse(agent.id, now)
+    this.#keep(used({ ...kept, link: Links.step(kept.link, event) }, agent.id, now))
     return undefined
   }
 
   countUse(agentId: string, now: number): void {
-    const minute = Math.floor(now / 60)
-    const kept = this.#kept()
-    const event = { type: "countMinutes", month: monthOf(now), count: 1 } as const
-    const isNewMinute = minute > kept.lastMinute && Links.enabled(kept.link, event)
-    const known = kept.agents[agentId]
-    this.#keep({
-      link: isNewMinute ? Links.step(kept.link, event) : kept.link,
-      agents: known === undefined ? kept.agents : { ...kept.agents, [agentId]: { ...known, usedAt: now } },
-      lastMinute: Math.max(minute, kept.lastMinute),
-    })
+    this.#keep(used(this.#kept(), agentId, now))
   }
 
   approvalsOf(client: string): readonly string[] {
@@ -137,8 +146,10 @@ export class LinkBook {
     }
   }
 
-  close(): void {
+  close(): MonthUse {
     this.change({ type: "remove" })
-    this.#keep({ ...NOTHING_KEPT, link: this.link })
+    const { link } = this
+    this.#keep({ ...NOTHING_KEPT, link })
+    return { month: link.month, requests: link.requests, minutes: link.minutes }
   }
 }

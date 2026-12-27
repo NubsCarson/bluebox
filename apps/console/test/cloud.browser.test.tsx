@@ -2,10 +2,12 @@
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
+import type { OwnLinkView } from "@bluebox/core";
 import { cdp, page } from "vitest/browser";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
-import { NEW_KEY, OWNER, RIGHT_CODE, StandIn } from "./stand-in.ts";
+import { createConsoleRuntime, readSnapshot } from "../src/runtime.vibe";
+import { NEW_KEY, OWNER, RIGHT_CODE, SUPPORT, StandIn } from "./stand-in.ts";
 
 const SIZES = [
   { width: 375, height: 812, scheme: "light" },
@@ -83,7 +85,7 @@ async function looksRight(): Promise<void> {
 async function signIn(email: string): Promise<void> {
   await page.getByLabelText("Your email").fill(email);
   await button("Send code").click();
-  await page.getByLabelText("Six-digit code").fill(RIGHT_CODE);
+  await page.getByLabelText("Code from the email").fill(RIGHT_CODE);
   await button("Sign in").click();
 }
 
@@ -122,6 +124,8 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
   test("a new person sees the price, signs up, pays once and sees the plan", async () => {
     open("/prices");
     await expect.element(link("Get Link")).toBeVisible();
+    await expect.element(words("The highest limit is $25 a day, and $10 a day until seven days after your first payment.")).toBeVisible();
+    await expect.element(words("All customers together can use $50 a day.")).toBeVisible();
     await expect.element(words("It makes no real phone calls")).toBeVisible();
     await expect.element(words("It does not copy voices")).toBeVisible();
     await expect.element(words("only while your computer is awake")).toBeVisible();
@@ -135,12 +139,14 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await page.getByLabelText("Your email").fill("ann@example.com");
     await looksRight();
     await button("Send code").click();
-    await expect.element(words("a six-digit code is on its way")).toBeVisible();
-    await page.getByLabelText("Six-digit code").fill("000000");
+    await expect.element(words("a code is on its way")).toBeVisible();
+    await page.getByLabelText("Code from the email").fill("AAAA-AAAA");
     await button("Sign in").click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("That code did not work. Look at it again, or ask for a new one.");
     await looksRight();
-    await page.getByLabelText("Six-digit code").fill(RIGHT_CODE);
+    await button("Send a new code").click();
+    await vi.waitFor(() => expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/codes")).toHaveLength(2));
+    await page.getByLabelText("Code from the email").fill(" abcd-2345 ");
     await button("Sign in").click();
 
     await expect.element(button("Pay for Link at Stripe")).toBeVisible();
@@ -174,10 +180,19 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("Money added")).toBeVisible();
     await page.getByLabelText("Name of the computer").fill("Desk Mac");
     await button("Make a link").click();
-    await expect.element(words(`bluebox connect BLUE-2600 --cloud ${window.location.origin}`)).toBeVisible();
+    const command = words(`~/.local/bin/bluebox connect BLUE-2600 --cloud ${window.location.origin}`);
+    await expect.element(command).toBeVisible();
     await expect.element(words("Waiting for your computer")).toBeVisible();
+    await expect.element(words("docker compose exec bluebox bluebox")).toBeVisible();
+    await looksRight();
 
     standIn.connectComputer();
+    await expect.element(page.getByText("Connected", { exact: true }), { timeout: 10_000 }).toBeVisible();
+    await expect.element(page.getByText(/\/mcp\/lnk_/)).toBeVisible();
+    expect(command.elements()).toHaveLength(0);
+    await page.getByLabelText("Name of the computer").fill("Laptop");
+    await button("Make a link").click();
+    await expect.element(words("Your plan has one link, and you are using it.")).toBeVisible();
     open("/approve/ask_1");
     await expect.element(words("Let Travel helper use Desk Mac?")).toBeVisible();
     await expect.element(words("agent.example")).toBeVisible();
@@ -198,9 +213,15 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await button("Yes, remove it").click();
     await expect.element(words("No agent is approved yet.")).toBeVisible();
 
+    await expect.element(button("Move the link Desk Mac to another computer")).toBeVisible();
+
+    await expect.element(words("/v1/audio/speech")).not.toBeVisible();
     await page.getByLabelText("Name of the key").fill("Laptop");
     await button("Make a key").click();
     await expect.element(page.getByText(NEW_KEY, { exact: true })).toBeVisible();
+    await expect.element(words(`curl ${window.location.origin}/v1/audio/speech -H "Authorization: Bearer YOUR_KEY"`)).toBeVisible();
+    await expect.element(words("Voices: asteria, luna, stella,")).toBeVisible();
+    await expect.element(words("Up to 2,000 letters in one request. Sound is WAV only, and a file can have up to 10 MB.")).toBeVisible();
     await expect.element(words("we cannot show it again")).toBeVisible();
     await looksRight();
     open("/account");
@@ -250,12 +271,20 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await button("Set the limit").click();
     await expect.element(words("$1.23 of $12.50")).toBeVisible();
 
+    await expect.element(words("No account is on hold.")).toBeVisible();
+    await page.getByLabelText("Email of the account").fill("nobody@example.com");
+    await button("Put on hold").click();
+    await expect.element(words("No account has this email.")).toBeVisible();
     await page.getByLabelText("Email of the account").fill(OWNER);
     await button("Put on hold").click();
-    await vi.waitFor(() => expect(standIn.wallet.frozen).toBe(true));
-    await page.getByLabelText("Email of the account").fill(OWNER);
-    await button("Take off hold").click();
-    await vi.waitFor(() => expect(standIn.wallet.frozen).toBe(false));
+    await expect.element(words(`${OWNER} is on hold now.`)).toBeVisible();
+    expect(standIn.wallet.frozen).toBe(true);
+    expect(page.getByRole("list", { name: "On hold" }).getByRole("listitem").elements()).toHaveLength(1);
+    await looksRight();
+    await button(`Take ${OWNER} off hold`).click();
+    await expect.element(words(`${OWNER} is not on hold now.`)).toBeVisible();
+    await expect.element(words("No account is on hold.")).toBeVisible();
+    expect(standIn.wallet.frozen).toBe(false);
 
     open("/prices");
     await expect.element(words("Nothing is for sale right now.")).toBeVisible();
@@ -331,6 +360,87 @@ describe("When something goes wrong", () => {
     standIn.wallet = { ...standIn.wallet, left: 0, disputed: false };
     open("/account");
     await expect.element(words("This account is on hold.")).toBeVisible();
+    await expect.element(link(SUPPORT)).toHaveAttribute("href", `mailto:${SUPPORT}`);
+  });
+
+  test("a stop by the owner is said on the account and billing pages, and gone when work goes on", async () => {
+    standIn.enter("ann@example.com");
+    for (const address of ["/account", "/billing"]) {
+      standIn.desk.stopped = true;
+      open(address);
+      await expect.element(words("Work is stopped for everybody right now.")).toBeVisible();
+      standIn.desk.stopped = false;
+      open(address);
+      await expect.element(words(address === "/account" ? "Left to spend" : "You have no plan.")).toBeVisible();
+      expect(words("Work is stopped for everybody").elements()).toHaveLength(0);
+    }
+  });
+
+  test("long amounts of money stay apart on a narrow phone", async () => {
+    standIn.enter("ann@example.com");
+    standIn.wallet = { ...standIn.wallet, left: 24_939_370, usedToday: 60_630 };
+    for (const width of [320, 360, 390, 1280]) {
+      await page.viewport(width, 844);
+      open("/account");
+      const [left, used] = [page.getByText("$24.93937", { exact: true }), page.getByText("$0.06063 of $10", { exact: true })];
+      await expect.element(left).toBeVisible();
+      const drawn = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect();
+      };
+      const [a, b] = [drawn(left.element()), drawn(used.element())];
+      expect(a.right < b.left || a.bottom <= b.top, `${String(width)}: ${String(a.right)} and ${String(b.left)}`).toBe(true);
+    }
+  });
+
+  test("an old sign-in is told to sign in again before it makes a key or adds a passkey", async () => {
+    standIn.signedIn = { ...standIn.enter("ann@example.com"), mayAddKeys: false };
+    open("/account");
+    await expect.element(words("A new key needs a sign-in from the last hour.")).toBeVisible();
+    await expect.element(words("A new passkey needs a sign-in from the last hour.")).toBeVisible();
+    expect(page.getByLabelText("Name of the key").elements()).toHaveLength(0);
+    await link("Sign in again").first().click();
+    await signIn("ann@example.com");
+    await expect.element(page.getByLabelText("Name of the key")).toBeVisible();
+    await button("Sign out on every device").click();
+    await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
+    expect(standIn.signedIn).toBeNull();
+    expect(standIn.seen).toContain("DELETE /api/cloud/sessions/all");
+  });
+
+  test("moving a link asks first, and shows the new command only until it is used", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing?item=Link");
+    await button("Pay for Link at Stripe").click();
+    await vi.waitFor(() => expect(left).toHaveLength(1));
+    standIn.pay("cs_1");
+    open("/account");
+    await page.getByLabelText("Name of the computer").fill("Desk Mac");
+    await button("Make a link").click();
+    await expect.element(words("BLUE-2600")).toBeVisible();
+    standIn.connectComputer();
+    open("/account");
+    await button("Move the link Desk Mac to another computer").click();
+    await expect.element(words("The computer connected now stops as soon as the new one connects.")).toBeVisible();
+    expect(standIn.seen).not.toContain("POST /api/cloud/links/lnk_2/code");
+    await button("Yes, show the command").click();
+    await expect.element(words("BLUE-1971")).toBeVisible();
+    standIn.connectComputer();
+    await vi.waitFor(() => expect(words("BLUE-1971").elements()).toHaveLength(0), { timeout: 10_000 });
+  });
+
+  test("the owner sees that payments are tests and that no support address is set", async () => {
+    standIn.enter(OWNER);
+    standIn.desk = { ...standIn.desk, testPayments: true, supportEmail: null };
+    open("/desk");
+    await expect.element(words("Payments are tests. Only you can buy")).toBeVisible();
+    await expect.element(words("Customers see no address to write to.")).toBeVisible();
+    standIn.desk = { ...standIn.desk, testPayments: false, supportEmail: SUPPORT };
+    open("/desk");
+    await expect.element(button("Stop everything")).toBeVisible();
+    expect(words("Payments are tests.").elements()).toHaveLength(0);
+    expect(words("Customers see no address").elements()).toHaveLength(0);
   });
 
   test("each finished charge is shown once in words and exact dollars, and money set aside is not called a charge", async () => {
@@ -443,15 +553,58 @@ describe("Passkeys", () => {
 });
 
 describe("On a person's own computer", () => {
+  // spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+  test("the console shows the link on every tab, and switches it off after one question", async () => {
+    await page.viewport(390, 844);
+    const own = createConsoleRuntime();
+    let link: OwnLinkView | null = {
+      address: "https://cloud.example.com/mcp/lnk_1",
+      connected: true,
+      allowed: ["VoiceRead", "VoiceSpeak", "PolicyRead"],
+    };
+    const sent: string[] = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = new URL(input instanceof Request ? input.url : input, window.location.origin).pathname;
+      if (path === "/api/console/action") {
+        sent.push(String(init?.body));
+        link = null;
+      }
+      return Promise.resolve(Response.json({ ...own.runSync(readSnapshot()), mode: "live", link }));
+    });
+    open("/console");
+    const status = page.getByRole("region", { name: "Link to online agents" });
+    const says = (text: string) => expect.element(status.getByText(text, { exact: false })).toBeVisible();
+    await says("Online agents can reach this computer through a link");
+    await says("https://cloud.example.com/mcp/lnk_1");
+    await says("Allowed: see your list of voices; speak with your voices; read your safety settings.");
+    await looksRight();
+    await button("Agent Pairing").click();
+    await expect.element(status).toBeVisible();
+    await button("Switch the link off").click();
+    expect(sent).toEqual([]);
+    await button("Yes, switch it off").click();
+    await says("Link to online agents: off");
+    expect(sent).toEqual(['{"action":"switchOffLink"}']);
+
+    link = { address: "https://cloud.example.com/mcp/lnk_1", connected: false, allowed: ["VoiceRead"] };
+    open("/console");
+    await says("set up, but not connected right now");
+    await own.dispose();
+  });
+
   test("a running Bluebox is never asked what is for sale, and nothing is sold", async () => {
     const asked: string[] = [];
+    let link: OwnLinkView | null = null;
     vi.mocked(fetch).mockImplementation((input) => {
       asked.push(new URL(input instanceof Request ? input.url : input, window.location.origin).href);
-      return Promise.resolve(Response.json({ mode: "live" }));
+      return Promise.resolve(Response.json({ mode: "live", link }));
     });
     vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", "https://cloud.example.com");
     open("/prices");
-    await expect.element(words("You are looking at your own copy.")).toBeVisible();
+    await expect.element(words("It sells nothing and never calls us.")).toBeVisible();
+    link = { address: "https://cloud.example.com/mcp/lnk_1", connected: true, allowed: ["VoiceRead"] };
+    open("/prices");
+    await expect.element(words("It is linked to the hosted service, because you set that up.")).toBeVisible();
     expect(page.getByRole("link", { name: /^Get |hosted service/ }).elements()).toHaveLength(0);
     open("/account");
     await expect.element(words("There are no accounts here")).toBeVisible();

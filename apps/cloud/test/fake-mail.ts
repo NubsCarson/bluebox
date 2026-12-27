@@ -31,7 +31,7 @@ export async function startMail(port = 0): Promise<FakeMail> {
     codeFor: async (email) => {
       for (let look = 0; look < 250; look += 1) {
         const letter = letters.findLast((each) => each.to === email);
-        const code = /Your code is (\d{6})\./.exec(letter?.text ?? "")?.[1];
+        const code = /Your code is ([A-Z2-9]{4}-[A-Z2-9]{4})\./.exec(letter?.text ?? "")?.[1];
         if (code !== undefined) return code;
         await Effect.runPromise(Effect.sleep("20 millis"));
       }

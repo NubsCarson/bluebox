@@ -1,28 +1,10 @@
 // spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import type { ReactNode } from "react";
-import { CopyButton } from "../components/CopyButton.tsx";
+import { INSTALL_LINE, START_LINE } from "../commands.ts";
 import { SystemWindow } from "../components/shared.tsx";
-import { Page, PageTitle } from "./parts.tsx";
+import { Command, Page, PageTitle } from "./parts.tsx";
 
-const SCRIPT = "https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh";
 const SCRIPT_TO_READ = "https://github.com/NubsCarson/bluebox/blob/main/scripts/install.sh";
-
-function Command({ name, text }: { readonly name: string; readonly text: string }) {
-  return (
-    <div className="flex w-full flex-col items-start gap-2">
-      <pre
-        role="region"
-        aria-label={name}
-        tabIndex={0}
-        data-sys="monaco"
-        className="w-full overflow-x-auto border-2 border-border bg-card p-3"
-      >
-        <code>{text}</code>
-      </pre>
-      <CopyButton text={text} variant="subtle" ariaLabel={`Copy: ${name}`} />
-    </div>
-  );
-}
 
 function Way({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
@@ -42,7 +24,7 @@ export default function RunPage() {
 
       <Way title="On your Mac or Linux computer">
         <p>Best on a Mac with an Apple chip. Paste this into a terminal:</p>
-        <Command name="Install" text={`curl -fsSL ${SCRIPT} | sh`} />
+        <Command name="Install" text={INSTALL_LINE} />
         <p>
           It downloads what it needs, builds Bluebox and sets up the voices. It never asks for your password.{" "}
           <a href={SCRIPT_TO_READ} target="_blank" rel="noopener noreferrer">
@@ -51,8 +33,13 @@ export default function RunPage() {
           if you like.
         </p>
         <p>Then start it:</p>
-        <Command name="Start" text="~/.local/bin/bluebox serve --spawn-voice" />
-        <p>To update, run the first line again. To remove it, delete ~/.local/share/bluebox and ~/.local/bin/bluebox.</p>
+        <Command name="Start" text={START_LINE} />
+        <p>To update, run the first line again.</p>
+        <p>
+          To remove it, delete ~/.local/share/bluebox and ~/.local/bin/bluebox. Your calls, settings and the voices are in
+          ~/.bluebox. Delete that too if you want to keep nothing. The voice models are in ~/.cache/kokoro-onnx and
+          ~/.cache/huggingface. Other programs may use the second one.
+        </p>
       </Way>
 
       <Way title="In a container">

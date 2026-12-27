@@ -16,8 +16,9 @@ import {
 } from "@bluebox/mcp"
 import type { Env } from "../env.vibe"
 import { refusal } from "../http.vibe"
-import { LinkBook, type BoxView, type LinkAgent } from "./book.vibe"
-import { acceptSocket, atOnce, hangUp, newAskId, openShelf, tell, type BoxSocket, type Shelf } from "./platform.ts"
+import { LinkBook, type BoxView, type LinkAgent, type MonthUse } from "./book.vibe"
+import { whyNoLink } from "./links.vibe"
+import { acceptSocket, atOnce, hangUp, newAskId, openShelf, sameExceptTheClock, tell, type BoxSocket, type Shelf } from "./platform.ts"
 
 export type BoxAnswer = { readonly status: number; readonly body: string } | { readonly refused: RefusalCode }
 
@@ -42,11 +43,43 @@ interface Waiting {
   readonly answer: (answer: BoxAnswer) => void
 }
 
-const READY = "ready"
+interface Seat {
+  readonly linkId: string
+  readonly place: "new" | "ready" | "gone"
+  readonly checkedAt: number
+  readonly minute: number
+  readonly unasked: number
+}
+
 const OPEN = 1
+const CHECKED_EVERY_SECONDS = 60
+const MOST_UNASKED_A_MINUTE = 30
+const A_HELLO_COUNTS = 3
 
 function seconds(): number {
   return Math.floor(Date.now() / 1000)
+}
+
+function seatOf(socket: BoxSocket): Seat | null {
+  return socket.deserializeAttachment() as Seat | null
+}
+
+function onlyTheLiving(state: Pairing.PairingState): Pairing.PairingState {
+  const tokens = state.tokens.filter((token) => token.status === "TokenActive" && token.expiresAt > state.clock)
+  const sessions = state.sessions.filter((session) =>
+    session.status === "PairCollected"
+      ? tokens.some((token) => token.sessionId === session.sessionId)
+      : !Pairing.isTerminalPairing(session.status) && session.expiresAt > state.clock,
+  )
+  return {
+    ...state,
+    sessions,
+    sessionIds: sessions.map((session) => session.sessionId),
+    userCodes: sessions.map((session) => session.userCode),
+    tokens,
+    tokenIds: tokens.map((token) => token.tokenId),
+    vault: Pairing.emptyTokenVault,
+  }
 }
 
 export class Box extends DurableObject<Env> {
@@ -65,16 +98,22 @@ export class Box extends DurableObject<Env> {
   }
 
   #computer(): BoxSocket | undefined {
-    return this.#sockets().find((socket) => socket.deserializeAttachment() === READY)
+    return this.#sockets().find((socket) => seatOf(socket)?.place === "ready")
   }
 
-  #sayGoodbye(reason: "removed" | "replaced", except?: BoxSocket): void {
+  #sayGoodbye(reason: "removed" | "replaced" | "closing", except?: BoxSocket): void {
     for (const socket of this.#sockets()) {
       if (socket !== except) {
         tell(socket, { type: "bye", reason })
-        hangUp(socket, 1000, reason)
+        this.#dismiss(socket, 1000, reason)
       }
     }
+  }
+
+  #dismiss(socket: BoxSocket, code: number, reason: string): void {
+    const seat = seatOf(socket)
+    socket.serializeAttachment(seat === null ? null : { ...seat, place: "gone", unasked: 0 })
+    hangUp(socket, code, reason)
   }
 
   #answerAll(answer: BoxAnswer, agentId?: string): void {
@@ -86,23 +125,59 @@ export class Box extends DurableObject<Env> {
     }
   }
 
-  async fetch(_request: Request): Promise<Response> {
-    return this.#book.link.status === "LinkRemoved" ? refusal("NOT_FOUND") : acceptSocket(this.ctx)
+  async fetch(request: Request): Promise<Response> {
+    if (this.#book.link.status === "LinkRemoved") {
+      return refusal("NOT_FOUND")
+    }
+    const linkId = new URL(request.url).pathname.split("/").at(-1) ?? ""
+    const seat: Seat = { linkId, place: "new", checkedAt: seconds(), minute: 0, unasked: 0 }
+    return acceptSocket(this.ctx, seat)
   }
 
   async webSocketMessage(socket: BoxSocket, raw: string | ArrayBuffer): Promise<void> {
+    const seat = seatOf(socket)
+    if (seat === null || seat.place === "gone" || socket.readyState !== OPEN) {
+      this.#ignore(socket, seat)
+      return
+    }
     const message = typeof raw === "string" ? parseLinkMessage(raw) : undefined
+    const waiting = message?.type === "answer" && seat.place === "ready" ? this.#waiting.get(message.id) : undefined
+    if (message?.type === "answer" && waiting !== undefined) {
+      this.#waiting.delete(message.id)
+      waiting.answer({ status: message.status, body: message.body })
+    } else if (message?.type !== "hello" && !(message?.type === "answer" && seat.place === "ready")) {
+      this.#dismiss(socket, 1008, "not understood")
+      return
+    }
+    const now = seconds()
+    const minute = Math.floor(now / 60)
+    const counts = message?.type === "hello" ? A_HELLO_COUNTS : waiting === undefined ? 1 : 0
+    const unasked = (seat.minute === minute ? seat.unasked : 0) + counts
+    if (unasked > MOST_UNASKED_A_MINUTE) {
+      this.#dismiss(socket, 1008, "too many messages")
+      return
+    }
+    const isDue = now - seat.checkedAt >= CHECKED_EVERY_SECONDS
+    const place = message?.type === "hello" ? "ready" : seat.place
+    socket.serializeAttachment({ ...seat, place, minute, unasked, checkedAt: isDue ? now : seat.checkedAt })
     if (message?.type === "hello") {
       this.#sayGoodbye("replaced", socket)
       this.#answerAll({ refused: "OFFLINE" })
-      socket.serializeAttachment(READY)
       this.#book.welcome(message.allowed)
-    } else if (message?.type === "answer" && socket.deserializeAttachment() === READY) {
-      const waiting = this.#waiting.get(message.id)
-      this.#waiting.delete(message.id)
-      waiting?.answer({ status: message.status, body: message.body })
-    } else {
-      hangUp(socket, 1008, "not understood")
+    }
+    const why = isDue ? await runPromise(whyNoLink(this.env, seat.linkId, now)) : undefined
+    if (why !== undefined) {
+      await this.hangUp(why)
+    }
+  }
+
+  #ignore(socket: BoxSocket, seat: Seat | null): void {
+    if (seat === null) {
+      return
+    }
+    socket.serializeAttachment({ ...seat, place: "gone", unasked: seat.unasked + 1 })
+    if (seat.unasked >= MOST_UNASKED_A_MINUTE) {
+      this.ctx.abort("A computer kept talking after goodbye")
     }
   }
 
@@ -115,8 +190,7 @@ export class Box extends DurableObject<Env> {
   }
 
   #leave(socket: BoxSocket): void {
-    socket.serializeAttachment(null)
-    hangUp(socket, 1000, "closed")
+    this.#dismiss(socket, 1000, "closed")
     if (this.#computer() === undefined) {
       this.#answerAll({ refused: "OFFLINE" })
     }
@@ -155,11 +229,16 @@ export class Box extends DurableObject<Env> {
       load: () => shelf.read<string>("sign-in"),
       save: (text) => shelf.write("sign-in", text),
     })
+    let paired = shelf.read<Pairing.PairingState>("pairing") ?? Pairing.initial
+    const before = paired
     const pairing = Pairing.machineOver(
-      () => sync(() => shelf.read<Pairing.PairingState>("pairing") ?? Pairing.initial),
-      (next) => sync(() => shelf.write("pairing", next)),
+      () => sync(() => paired),
+      (next) =>
+        sync(() => {
+          paired = next
+        }),
     )
-    return atOnce(
+    const done = atOnce(
       Effect.provide(
         effect {
           const done = try work
@@ -170,6 +249,10 @@ export class Box extends DurableObject<Env> {
         Layer.mergeAll(Layer.effect(OAuthServerStore, oauth), Layer.effect(Pairing.Machine, pairing), Policy.machine()),
       ),
     )
+    if (!sameExceptTheClock(paired, before)) {
+      shelf.write("pairing", onlyTheLiving(paired))
+    }
+    return done
   }
 
   async whoIs(token: string): Promise<LinkAgent | null> {
@@ -244,16 +327,23 @@ export class Box extends DurableObject<Env> {
     return true
   }
 
-  async replaceComputer(): Promise<void> {
+  async replaceComputer(start: MonthUse): Promise<void> {
     this.#sayGoodbye("replaced")
     this.#answerAll({ refused: "OFFLINE" })
+    this.#book.startFrom(start)
   }
 
-  async remove(): Promise<void> {
+  async hangUp(why: RefusalCode): Promise<void> {
+    this.#sayGoodbye("closing")
+    this.#answerAll({ refused: why })
+  }
+
+  async remove(start: MonthUse): Promise<MonthUse> {
     this.#sayGoodbye("removed")
     this.#answerAll({ refused: "NOT_FOUND" })
-    this.#book.close()
+    this.#book.startFrom(start)
     this.#shelf.drop("sign-in")
     this.#shelf.drop("pairing")
+    return this.#book.close()
   }
 }

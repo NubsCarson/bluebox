@@ -108,6 +108,10 @@ export function stripeReady(env: Env): boolean {
   return Boolean(env.STRIPE_SECRET_KEY) && Boolean(env.STRIPE_WEBHOOK_SECRET)
 }
 
+export function paymentsAreTests(env: Env): boolean {
+  return /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY ?? "")
+}
+
 export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
   env: Env,
   shape: S,

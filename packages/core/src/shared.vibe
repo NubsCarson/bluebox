@@ -488,7 +488,11 @@ export function containsSecretText(input: string): boolean {
 }
 
 export function toErrorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause)
+  if (!(cause instanceof Error)) {
+    return String(cause)
+  }
+  const { reason } = cause as Error & { readonly reason?: unknown }
+  return cause.message === "" && typeof reason === "string" ? reason : cause.message
 }
 
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"])

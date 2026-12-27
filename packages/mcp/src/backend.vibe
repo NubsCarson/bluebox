@@ -3,6 +3,7 @@ import {
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
   DEFAULT_VOICE_ID,
+  Links,
   Pairing,
   Policy,
   Voice,
@@ -23,6 +24,7 @@ import {
   type ContactsSearchExecutor,
   type ContactsSearchResult,
 } from "./contacts.ts"
+import { permissionOfTool } from "./permissions.vibe"
 import { isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
 import { randomOpaqueToken } from "./web.ts"
 
@@ -53,6 +55,7 @@ export interface McpCallContext {
   readonly tokenId?: string
   readonly humanConfirmed: boolean
   readonly scopes?: readonly string[]
+  readonly overLink?: boolean
 }
 
 export interface CallTranscriptTurn {
@@ -404,6 +407,7 @@ effect function handleVoiceList(ctx: McpCallContext, input: Record<string, unkno
   const languageFilter = typeof input.language === "string" ? input.language.toLowerCase() : undefined
   const voices = state.voices.filter((v) => {
     if (!includeInactive && !v.active) return false
+    if (ctx.overLink === true && !Links.voicePasses("VoiceRead", v.access === "VoicePrivate")) return false
     if (languageFilter && !v.language.toLowerCase().startsWith(languageFilter)) return false
     return true
   })
@@ -1124,6 +1128,18 @@ effect function handleContactsSearch(ctx: McpCallContext, input: Record<string, 
   return try backend.searchContacts({ query, limit })
 }
 
+// spec/core/link.md, "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer"
+effect function requireSharedVoice(toolName: McpToolName, voiceId: string): void!McpToolError!Voice.Machine {
+  const { voices } = try ensureDefaultVoicesRegistered()
+  const permission = permissionOfTool(toolName) ?? "VoiceClone"
+  if (!Links.voicePasses(permission, Voice.findVoice(voices, voiceId).access === "VoicePrivate")) {
+    throw new McpToolError({
+      code: "NOT_FOUND",
+      message: `There is no voice "${voiceId}" for agents on a link. voice_list shows the ones you can use.`,
+    })
+  }
+}
+
 export effect function executeMcpTool(
   ctx: McpCallContext,
   toolName: string,
@@ -1141,6 +1157,9 @@ export effect function executeMcpTool(
     })
   }
   const input = (rawArgs ?? {}) as Record<string, unknown>
+  if (ctx.overLink === true && typeof input.voiceId === "string") {
+    try requireSharedVoice(toolName, input.voiceId)
+  }
   return match (toolName as McpToolName) {
     when "voice_list": try handleVoiceList(ctx, input);
     when "voice_speak": try handleVoiceSpeak(ctx, input);

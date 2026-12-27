@@ -71,6 +71,7 @@ export async function openTown(): Promise<Town> {
     CLOUD_PUBLIC_URL: SERVICE,
     CLOUD_OWNER_EMAIL: OWNER,
     CLOUD_MAIL_FROM: "codes@example.com",
+    CLOUD_SUPPORT_EMAIL: "help@example.com",
     CLOUD_MAIL_API: mail.url,
     CLOUD_SPEECH_API: speech.url,
   };
@@ -115,11 +116,11 @@ export async function openTown(): Promise<Town> {
         }),
       ),
     connect: async (command) => {
-      const words = command.trim().split(/\s+/);
-      if (words[0] !== "bluebox" || words[1] !== "connect") {
-        throw new Error("Copy the whole command from the account page. It starts with: bluebox connect");
+      const [program = "", ...words] = command.trim().split(/\s+/);
+      if (!program.endsWith("bluebox") || words[0] !== "connect") {
+        throw new Error("Copy the whole command from the account page. It has the words: bluebox connect");
       }
-      const said = execFileSync(process.execPath, ownBluebox(...words.slice(1)), { env: ownEnv, encoding: "utf8" });
+      const said = execFileSync(process.execPath, ownBluebox(...words), { env: ownEnv, encoding: "utf8" });
       await stop(bluebox);
       const own = String(PORTS.bluebox);
       bluebox = spawn(

@@ -1,7 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use"
 import { Links } from "@bluebox/core";
 import { Draft } from "./Draft.tsx";
-import { counted, priceOf } from "./words.ts";
+import { DAY_LIMITS, counted, priceOf } from "./words.ts";
 
 export default function TermsPage() {
   return (
@@ -20,6 +20,8 @@ export default function TermsPage() {
           Link costs {priceOf("Link")}. It carries {counted(Links.requestsPerMonth, "request")} and{" "}
           {counted(Links.minutesPerMonth, "minute")} in use a month. Then it pauses.
         </li>
+        <li>{DAY_LIMITS} Two jobs can run at the same time.</li>
+        <li>All customers together have a limit for each day too. When it is reached, new work waits until midnight UTC.</li>
         <li>Money you added to spend does not expire.</li>
         <li>Work that fails is not charged.</li>
         <li>[Refunds: to be decided and written with a lawyer.]</li>

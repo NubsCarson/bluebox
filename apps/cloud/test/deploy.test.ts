@@ -127,7 +127,7 @@ describe("Publishing the service", () => {
       d1_databases: [{ binding: "DB", database_id: "db_1" }],
       vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
     });
-    expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE"))).toEqual([]);
+    expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE") || name.includes("SUPPORT"))).toEqual([]);
     expect(config).not.toHaveProperty("ai");
     expect(script.deployConfig(base, { databaseId: "db_1", speech: true })).toMatchObject({ ai: { binding: "AI" } });
   });

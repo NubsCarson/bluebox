@@ -1,14 +1,17 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_KEY_STARTS, CLOUD_LIMITS, sha256Hex, type AccountView } from "@bluebox/core"
+import { isFresh } from "../../gen/cloud__access.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { dropLink, viewLinks } from "../links/links.vibe"
+import { markOf } from "./marks.vibe"
 import { newId, newSecret } from "./secrets.ts"
 
 const NAME_LETTERS = 80
 const PASSKEYS_PER_ACCOUNT = 10
+const SEEN_EVERY_SECONDS = 3_600
 
 export effect function readName(raw: unknown): string!Refused {
   const name = typeof raw === "string" ? raw.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() : ""
@@ -20,7 +23,11 @@ export effect function readName(raw: unknown): string!Refused {
 
 type KeyRow = AccountView["projects"][number]["keys"][number] & { readonly projectId: string }
 
-export effect function viewAccount(env: Env, person: Pick<Person, "accountId" | "email" | "owner">): AccountView!! {
+export effect function viewAccount(
+  env: Env,
+  person: Pick<Person, "accountId" | "email" | "owner" | "signedInAt">,
+  now: number,
+): AccountView!! {
   const { DB: db } = env
   const { accountId } = person
   const { passkeys, projects, keys, links } = try all(
@@ -44,7 +51,7 @@ export effect function viewAccount(env: Env, person: Pick<Person, "accountId" | 
          WHERE projects.account_id = ? AND api_keys.removed_at IS NULL ORDER BY api_keys.rowid`,
         accountId,
       ),
-      links: viewLinks(env, accountId),
+      links: viewLinks(env, accountId, now),
     },
     { concurrency: "unbounded" },
   )
@@ -52,6 +59,7 @@ export effect function viewAccount(env: Env, person: Pick<Person, "accountId" | 
     id: accountId,
     email: person.email,
     owner: person.owner,
+    mayAddKeys: isFresh(person.signedInAt, now),
     passkeys,
     projects: projects.map((project) => ({
       ...project,
@@ -141,23 +149,39 @@ export effect function readKey(db: D1Database, key: string, now: number): (KeyHo
   if (!key.startsWith(CLOUD_KEY_STARTS.api)) {
     return null
   }
-  return try one<KeyHolder>(
+  const known = try one<KeyHolder & { readonly usedAt: number | null }>(
     db,
-    `UPDATE api_keys SET used_at = ?
-     WHERE hash = ? AND removed_at IS NULL
-     RETURNING id AS keyId, name AS keyName, project_id AS projectId,
-       (SELECT account_id FROM projects WHERE projects.id = api_keys.project_id) AS accountId`,
-    now,
+    `SELECT api_keys.id AS keyId, api_keys.name AS keyName, project_id AS projectId, account_id AS accountId, used_at AS usedAt
+     FROM api_keys JOIN projects ON projects.id = project_id WHERE hash = ? AND removed_at IS NULL`,
     sha256Hex(key),
   )
+  if (known === null) {
+    return null
+  }
+  const { usedAt, ...holder } = known
+  if (usedAt === null || now - usedAt >= SEEN_EVERY_SECONDS) {
+    try together(db, [sql(db, "UPDATE api_keys SET used_at = ? WHERE id = ?", now, holder.keyId)])
+  }
+  return holder
 }
 
 export effect function closeAccess(env: Env, accountId: string, now: number): void!! {
   const { DB: db } = env
-  const links = try viewLinks(env, accountId)
+  const links = try viewLinks(env, accountId, now)
+  const account = try one<{ readonly email: string | null }>(db, "SELECT email FROM accounts WHERE id = ?", accountId)
+  const mark = typeof account?.email === "string" ? try markOf(db, account.email) : null
   const inAccount = "IN (SELECT id FROM projects WHERE account_id = ?)"
   try together(db, [
-    sql(db, "UPDATE accounts SET email = NULL, closed_at = ? WHERE id = ?", now, accountId),
+    sql(
+      db,
+      `UPDATE accounts SET email = NULL, closed_at = ?1, email_mark = CASE
+         WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?2) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?2)
+         THEN ?3 END
+       WHERE id = ?2`,
+      now,
+      accountId,
+      mark,
+    ),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
     sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),

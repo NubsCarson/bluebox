@@ -1,39 +1,21 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds"
 import type { D1Database } from "@cloudflare/workers-types"
-import { CLOUD_LIMITS, base64Encode } from "@bluebox/core"
+import { CLOUD_LIMITS, CLOUD_VOICES, base64Encode } from "@bluebox/core"
 import { bearerOf, readKey, type KeyHolder } from "../access/account.vibe"
-import { readBytes } from "../body.vibe"
-import { Refused, json, readFields, type Asked, type PlainRoute } from "../http.vibe"
+import { Refused, json, readBytes, readFields, type Asked, type PlainRoute } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { finish, hold, release, type Held, type Job } from "../money/wallet.vibe"
 import { rawResponse } from "../reply.ts"
 import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf, evenIfTheyLeave, hasModels, readForm } from "./model.ts"
 import { readWav, secondsOf, writeWav } from "./wav.vibe"
 
-const VOICES = [
-  "asteria",
-  "luna",
-  "stella",
-  "athena",
-  "hera",
-  "orion",
-  "arcas",
-  "perseus",
-  "angus",
-  "orpheus",
-  "helios",
-  "zeus",
-] as const
 const SOUND_RATE = 24_000
 const MODEL_SECONDS = 55
 const FORM_EXTRA_BYTES = 100_000
 const LONGEST_TEXT_FIELD = 64
+const FILE_TOO_LARGE = `This file is too large. The most is ${CLOUD_LIMITS.speechFileBytes / 1_000_000} MB.`
 
 effect function whoPays(asked: Asked, open: "speakingOpen" | "listeningOpen"): KeyHolder!Refused {
-  const holder = try readKey(asked.env.DB, bearerOf(asked.request), asked.now)
-  if (holder === null) {
-    throw new Refused({ code: "SIGN_IN" })
-  }
   const desk = try readDesk(asked.env.DB)
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
@@ -41,7 +23,15 @@ effect function whoPays(asked: Asked, open: "speakingOpen" | "listeningOpen"): K
   if (!desk[open] || !hasModels(asked.env)) {
     throw new Refused({ code: "NOT_OPEN" })
   }
+  const holder = try readKey(asked.env.DB, bearerOf(asked.request), asked.now)
+  if (holder === null) {
+    throw new Refused({ code: "SIGN_IN", why: "This key does not work. Send it as: Authorization: Bearer <your key>" })
+  }
   return holder
+}
+
+function wrong(why: string): Refused {
+  return new Refused({ code: "BAD_REQUEST", why })
 }
 
 effect function model<A>(work: () => Promise<A>): A!Refused {
@@ -68,13 +58,22 @@ effect function paid<A>(asked: Asked, job: Job, work: A!Refused): A!Refused {
 
 effect function speak(asked: Asked): Response!Refused {
   const holder = try whoPays(asked, "speakingOpen")
-  const { input, voice = VOICES[0], response_format: format = "wav" } = try readFields(asked.request)
+  const { input, voice = CLOUD_VOICES[0], response_format: format = "wav" } = try readFields(asked.request)
   const letters = typeof input === "string" ? Array.from(input).length : 0
-  if (letters === 0 || !VOICES.some((known) => known === voice) || format !== "wav") {
-    throw new Refused({ code: "BAD_REQUEST" })
+  if (letters === 0) {
+    throw wrong('Put the text to speak in "input".')
+  }
+  if (!CLOUD_VOICES.some((known) => known === voice)) {
+    throw wrong(`There is no such voice here. "voice" can be: ${CLOUD_VOICES.join(", ")}.`)
+  }
+  if (format !== "wav") {
+    throw wrong('Only WAV works here. Leave out "response_format" or set it to "wav".')
   }
   if (letters > CLOUD_LIMITS.speechLetters) {
-    throw new Refused({ code: "TOO_LARGE" })
+    throw new Refused({
+      code: "TOO_LARGE",
+      why: `This text has ${letters} letters. The most in one request is ${CLOUD_LIMITS.speechLetters}.`,
+    })
   }
   const job = { ...holder, service: "Speaking", meter: "SpokenLetters", mostUnits: letters } as const
   const samples = try paid(
@@ -103,17 +102,28 @@ effect function speak(asked: Asked): Response!Refused {
 
 effect function listen(asked: Asked): Response!Refused {
   const holder = try whoPays(asked, "listeningOpen")
-  const body = try readBytes(asked.request, CLOUD_LIMITS.speechFileBytes + FORM_EXTRA_BYTES)
+  const body = readBytes(asked.request, CLOUD_LIMITS.speechFileBytes + FORM_EXTRA_BYTES) catch effect (refused) => {
+    throw refused.code === "TOO_LARGE" ? new Refused({ code: "TOO_LARGE", why: FILE_TOO_LARGE }) : refused
+  }
   const form =
     tryPromise(() => readForm(body, asked.request.headers.get("content-type") ?? "")) catch effect () => {
-      throw new Refused({ code: "BAD_REQUEST" })
+      throw wrong('Send the sound as a form (multipart/form-data) with a field "file".')
     }
-  const sound = form.file === undefined ? undefined : readWav(form.file)
-  if (sound === undefined || !["", "json", "text"].includes(form.format) || form.language.length > LONGEST_TEXT_FIELD) {
-    throw new Refused({ code: "BAD_REQUEST" })
+  if (form.file === undefined) {
+    throw wrong('Send the sound as a file in the field "file".')
   }
-  if ((form.file?.byteLength ?? 0) > CLOUD_LIMITS.speechFileBytes) {
-    throw new Refused({ code: "TOO_LARGE" })
+  if (!["", "json", "text"].includes(form.format)) {
+    throw wrong('"response_format" can be "json" or "text".')
+  }
+  if (form.language.length > LONGEST_TEXT_FIELD) {
+    throw wrong('"language" is too long. Write it like "en".')
+  }
+  if (form.file.byteLength > CLOUD_LIMITS.speechFileBytes) {
+    throw new Refused({ code: "TOO_LARGE", why: FILE_TOO_LARGE })
+  }
+  const sound = readWav(form.file)
+  if (sound === undefined) {
+    throw wrong("Only 16-bit WAV files work here, with one or two channels and 8,000 to 48,000 samples a second.")
   }
   const job = { ...holder, service: "Listening", meter: "HeardSeconds", mostUnits: secondsOf(sound) } as const
   const text = try paid(
@@ -140,7 +150,7 @@ effect function listen(asked: Asked): Response!Refused {
 effect function listVoices(asked: Asked): Response!Refused {
   try whoPays(asked, "speakingOpen")
   return json(200, {
-    data: VOICES.map((id) => ({ id, name: `${id.charAt(0).toUpperCase()}${id.slice(1)}`, language: "en" })),
+    data: CLOUD_VOICES.map((id) => ({ id, name: `${id.charAt(0).toUpperCase()}${id.slice(1)}`, language: "en" })),
   })
 }
 

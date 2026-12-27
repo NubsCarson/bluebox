@@ -16,19 +16,20 @@ import {
 } from "@bluebox/core";
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
-type Answer<K extends keyof CloudCalls> = CloudCalls[K]["gives"] | { readonly refused: RefusalCode };
+type Answer<K extends keyof CloudCalls> = CloudCalls[K]["gives"] | { readonly refused: RefusalCode; readonly why?: string };
 type Handlers = {
   readonly [K in keyof CloudCalls]: (asks: CloudCalls[K]["asks"], params: Readonly<Record<string, string>>) => Answer<K>;
 };
 
-export const RIGHT_CODE = "123456";
+export const RIGHT_CODE = "ABCD-2345";
+export const SUPPORT = "help@example.com";
 export const OWNER = "owner@example.com";
 export const NEW_KEY = "shown-once-9f27";
 const NOW = 1_798_000_000;
 const DAY = 86_400;
 
-function refuse(refused: RefusalCode): { readonly refused: RefusalCode } {
-  return { refused };
+function refuse(refused: RefusalCode, why?: string): { readonly refused: RefusalCode; readonly why?: string } {
+  return why === undefined ? { refused } : { refused, why };
 }
 
 export class StandIn {
@@ -59,6 +60,9 @@ export class StandIn {
     paidIn: 0,
     takenOut: 0,
     used: 0,
+    held: [],
+    testPayments: false,
+    supportEmail: SUPPORT,
     attention: [],
   };
   ask: AskView = {
@@ -82,9 +86,12 @@ export class StandIn {
   }
 
   offer(): OfferView {
-    const { linksOpen, speakingOpen, listeningOpen } = this.desk;
+    const { linksOpen, speakingOpen, listeningOpen, stopped, dayLimit, supportEmail } = this.desk;
     return {
       signupsOpen: this.signupsOpen,
+      stopped,
+      dayLimit,
+      supportEmail,
       items: CLOUD_ITEMS.map((item) => ({
         item,
         priceCents: Plans.priceCents(item),
@@ -121,6 +128,7 @@ export class StandIn {
       id: "acc_1",
       email,
       owner: email === OWNER,
+      mayAddKeys: true,
       passkeys: [],
       projects: [{ id: "prj_1", name: "My first project", keys: [], links: [] }],
     };
@@ -130,7 +138,14 @@ export class StandIn {
   connectComputer(): void {
     this.#change((project) => ({
       ...project,
-      links: project.links.map((link) => ({ ...link, claimed: true, status: "LinkOnline", requestsThisMonth: 1_204, minutesThisMonth: 37 })),
+      links: project.links.map((link) => ({
+        ...link,
+        claimed: true,
+        codeWaiting: false,
+        status: "LinkOnline",
+        requestsThisMonth: 1_204,
+        minutesThisMonth: 37,
+      })),
     }));
   }
 
@@ -158,7 +173,8 @@ export class StandIn {
       this.#email = email;
       return { codeId: "code_1" };
     },
-    "POST /api/cloud/sessions": ({ code }) => (code === RIGHT_CODE ? this.enter(this.#email) : refuse("NOT_ALLOWED")),
+    "POST /api/cloud/sessions": ({ code }) =>
+      code.toUpperCase().replace(/\s/g, "") === RIGHT_CODE ? this.enter(this.#email) : refuse("NOT_ALLOWED"),
     "POST /api/cloud/passkeys/challenge": () => ({ challenge: "c3RhbmQtaW4tY2hhbGxlbmdl", rpId: new URL(this.origin).hostname }),
     "POST /api/cloud/passkeys/sign-in": ({ id }) => {
       const known = this.#passkeyOwner;
@@ -171,6 +187,10 @@ export class StandIn {
       return null;
     },
     "DELETE /api/cloud/sessions": () => {
+      this.signedIn = null;
+      return null;
+    },
+    "DELETE /api/cloud/sessions/all": () => {
       this.signedIn = null;
       return null;
     },
@@ -203,6 +223,9 @@ export class StandIn {
       this.#change((project) => ({ ...project, keys: project.keys.filter((apiKey) => apiKey.id !== id) })),
     "POST /api/cloud/projects/:id/links": ({ name }, { id }) => {
       if (!this.wallet.plan.open) return refuse("NO_PLAN");
+      if (this.#person().projects.some(({ links }) => links.length > 0)) {
+        return refuse("NO_PLAN", "Your plan has one link, and you are using it. Remove it to make a new one.");
+      }
       const linkId = this.#id("lnk");
       return {
         code: "BLUE-2600",
@@ -218,6 +241,7 @@ export class StandIn {
                     address: `${this.origin}/mcp/${linkId}`,
                     status: "LinkOffline",
                     claimed: false,
+                    codeWaiting: true,
                     allowed: (["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"] as const).filter((each) => Links.startsAllowed(each)),
                     agents: [],
                     requestsThisMonth: 0,
@@ -229,7 +253,10 @@ export class StandIn {
         ),
       };
     },
-    "POST /api/cloud/links/:id/code": () => ({ code: "BLUE-1971" }),
+    "POST /api/cloud/links/:id/code": (_, { id = "" }) => ({
+      code: "BLUE-1971",
+      account: this.#changeLink(id, (link) => ({ ...link, codeWaiting: true })),
+    }),
     "DELETE /api/cloud/links/:id": (_, { id }) =>
       this.#change((project) => ({ ...project, links: project.links.filter((link) => link.id !== id) })),
     "DELETE /api/cloud/links/:id/agents/:agent": (_, { id = "", agent }) =>
@@ -279,8 +306,9 @@ export class StandIn {
       return this.desk;
     },
     "POST /api/cloud/desk/freeze": ({ email, frozen }) => {
-      if (email !== this.signedIn?.email) return refuse("NOT_FOUND");
+      if (email !== this.signedIn?.email) return refuse("NOT_FOUND", "No account has this email.");
       this.wallet = { ...this.wallet, frozen };
+      this.desk = { ...this.desk, held: frozen ? [{ email }] : [] };
       return this.desk;
     },
   };
@@ -314,9 +342,9 @@ export class StandIn {
           ? (handler as (asks: unknown, params: unknown) => unknown)(text === "" ? null : JSON.parse(text), params)
           : { refused };
       if (typeof reply === "object" && reply !== null && "refused" in reply) {
-        const code = reply.refused as RefusalCode;
+        const { refused: code, why } = reply as { readonly refused: RefusalCode; readonly why?: string };
         const { status, message } = CLOUD_REFUSALS[code];
-        return Response.json({ error: code, message }, { status });
+        return Response.json({ error: code, message: why ?? message }, { status });
       }
       return Response.json(reply);
     }

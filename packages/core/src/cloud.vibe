@@ -9,6 +9,21 @@ export const CLOUD_ADDRESS = "https://cloud.blueboxphone.com"
 export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
 
+export const CLOUD_VOICES = [
+  "asteria",
+  "luna",
+  "stella",
+  "athena",
+  "hera",
+  "orion",
+  "arcas",
+  "perseus",
+  "angus",
+  "orpheus",
+  "helios",
+  "zeus",
+] as const
+
 export const CLOUD_LIMITS = {
   signInCodeSeconds: 600,
   sessionSeconds: 2_592_000,
@@ -40,6 +55,8 @@ export const CLOUD_KEY_STARTS = { api: "bbx_key_", box: "bbx_box_", agent: "bbx_
 
 export const CLOUD_REFUSALS = {
   SIGN_IN: { status: 401, message: "Sign in first." },
+  SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. A new key or passkey needs a sign-in from the last hour." },
+  TEST_PAYMENTS: { status: 409, message: "Payments are still tests. Put in Stripe's live key first." },
   NOT_OPEN: { status: 503, message: "This is not open yet." },
   STOPPED: { status: 503, message: "Work is stopped for now. Nothing was charged." },
   FROZEN: { status: 403, message: "This account is on hold. Open the billing page to see why." },
@@ -68,6 +85,9 @@ export interface RefusalBody {
 
 export interface OfferView {
   readonly signupsOpen: boolean
+  readonly stopped: boolean
+  readonly dayLimit: number
+  readonly supportEmail: string | null
   readonly items: readonly {
     readonly item: Item
     readonly priceCents: number
@@ -93,6 +113,7 @@ export interface LinkView {
   readonly address: string
   readonly status: LinkStatus
   readonly claimed: boolean
+  readonly codeWaiting: boolean
   readonly allowed: readonly Permission[]
   readonly agents: readonly {
     readonly id: string
@@ -115,6 +136,7 @@ export interface AccountView {
   readonly id: string
   readonly email: string
   readonly owner: boolean
+  readonly mayAddKeys: boolean
   readonly passkeys: readonly { readonly id: string; readonly name: string; readonly createdAt: number }[]
   readonly projects: readonly ProjectView[]
 }
@@ -158,6 +180,9 @@ export interface DeskView {
   readonly paidIn: number
   readonly takenOut: number
   readonly used: number
+  readonly held: readonly { readonly email: string }[]
+  readonly testPayments: boolean
+  readonly supportEmail: string | null
   readonly attention: readonly {
     readonly id: string
     readonly at: number
@@ -173,6 +198,12 @@ export interface AskView {
   readonly linkId: string
   readonly linkName: string
   readonly permissions: readonly Permission[]
+}
+
+export interface OwnLinkView {
+  readonly address: string
+  readonly connected: boolean
+  readonly allowed: readonly Permission[]
 }
 
 export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen"
@@ -207,6 +238,7 @@ export interface PersonCalls {
   readonly "GET /api/cloud/account": { readonly asks: null; readonly gives: AccountView }
   readonly "DELETE /api/cloud/account": { readonly asks: null; readonly gives: null }
   readonly "DELETE /api/cloud/sessions": { readonly asks: null; readonly gives: null }
+  readonly "DELETE /api/cloud/sessions/all": { readonly asks: null; readonly gives: null }
   readonly "POST /api/cloud/passkeys": {
     readonly asks: {
       readonly id: string
@@ -228,7 +260,10 @@ export interface PersonCalls {
     readonly asks: { readonly name: string }
     readonly gives: { readonly code: string; readonly account: AccountView }
   }
-  readonly "POST /api/cloud/links/:id/code": { readonly asks: null; readonly gives: { readonly code: string } }
+  readonly "POST /api/cloud/links/:id/code": {
+    readonly asks: null
+    readonly gives: { readonly code: string; readonly account: AccountView }
+  }
   readonly "DELETE /api/cloud/links/:id": { readonly asks: null; readonly gives: AccountView }
   readonly "DELETE /api/cloud/links/:id/agents/:agent": { readonly asks: null; readonly gives: AccountView }
   readonly "GET /api/cloud/asks/:id": { readonly asks: null; readonly gives: AskView }

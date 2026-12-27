@@ -39,9 +39,21 @@ pure def lawACallIsNeverDialledThroughALink(permission: Permission): bool =
   permission == CallDial implies neverPasses(permission)
 ```
 
+### A voice marked private stays on the person's own computer
+
+A copied voice is private unless the person made it public. An agent on a link does not see a private voice in the list of voices, and cannot speak or run a practice call with it. The person's own computer checks this, so the hosted service cannot change it.
+
+```quint
+pure def voicePasses(permission: Permission, isPrivate: bool): bool =
+  not(neverPasses(permission)) and not(isPrivate)
+
+pure def lawAPrivateVoiceNeverPasses(permission: Permission): bool =
+  not(voicePasses(permission, true))
+```
+
 ### A request passes only from an agent the person approved, to a connected computer, within the month's limits
 
-The person approves each agent and can remove each one. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed.
+The person approves each agent and can remove each one. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed. What it used in the month stays with the account, and the next link starts from there.
 
 ```quint
 type LinkStatus = LinkOffline | LinkOnline | LinkRemoved
@@ -70,6 +82,10 @@ pure val initial: LinkState = {
 pure val agentIdValues = Set("agent-1", "agent-2", "")
 pure val monthValues = Set(0, 1, 2)
 pure val countValues = Set(0, 1, 9999, 10000)
+pure val requestsValues = Set(0, 1, 100000, 100001)
+pure val minutesValues = Set(0, 1, 10000, 10001)
+pure val carriedValues = Set(0, 1, 100000, 200000)
+pure val mostValues = Set(0, 10000, 100000)
 
 pure def requestsIn(s: LinkState, month: int): int =
   if (month == s.month) s.requests else 0
@@ -84,6 +100,26 @@ pure def connect(s: LinkState): LinkState = { ...s, status: LinkOnline }
 pure def canDisconnect(s: LinkState): bool = s.status == LinkOnline
 
 pure def disconnect(s: LinkState): LinkState = { ...s, status: LinkOffline }
+
+pure def startsWith(carried: int, most: int): int =
+  if (carried > most) most else carried
+
+pure def lawACarriedMonthIsNeitherLostNorMadeUp(carried: int, most: int): bool =
+  (carried >= 0 and most >= 0) implies (
+    startsWith(carried, most) >= 0 and
+    startsWith(carried, most) <= most and
+    startsWith(carried, most) <= carried and
+    (startsWith(carried, most) == carried or startsWith(carried, most) == most)
+  )
+
+pure def canStartFrom(s: LinkState, month: int, requests: int, minutes: int): bool =
+  s.status == LinkOffline and
+  month >= s.month and
+  requests >= requestsIn(s, month) and requests <= requestsPerMonth and
+  minutes >= minutesIn(s, month) and minutes <= minutesPerMonth
+
+pure def startFrom(s: LinkState, month: int, requests: int, minutes: int): LinkState =
+  { ...s, month: month, requests: requests, minutes: minutes }
 
 pure def canAllow(s: LinkState, permission: Permission): bool =
   s.status != LinkRemoved and not(neverPasses(permission)) and not(s.allowed.contains(permission))
@@ -157,6 +193,11 @@ pure def stepNothingPassesWhileOffline(before: LinkState, via: str, after: LinkS
 pure def stepTheMonthNeverGoesBack(before: LinkState, after: LinkState): bool =
   after.month >= before.month
 
+pure def stepAMonthsUseNeverShrinks(before: LinkState, after: LinkState): bool =
+  after.month == before.month implies (
+    after.requests >= before.requests and after.minutes >= before.minutes
+  )
+
 pure def sometimesAnApprovedAgentPassesARequest(s: LinkState): bool =
   s.status == LinkOnline and s.requests > 0 and s.agents.contains("agent-1")
 
@@ -165,6 +206,9 @@ pure def sometimesTheMonthRunsOut(s: LinkState): bool =
 
 pure def sometimesALinkIsRemoved(s: LinkState): bool =
   s.status == LinkRemoved
+
+pure def sometimesANewLinkStartsFull(s: LinkState): bool =
+  s.status == LinkOnline and s.requests == requestsPerMonth and s.agents.size() == 0
 
 pure val eval_witness_sometimesAnApprovedAgentPassesARequest = (
   "connect",
@@ -175,5 +219,10 @@ pure val eval_witness_sometimesAnApprovedAgentPassesARequest = (
 pure val eval_witness_sometimesTheMonthRunsOut = (
   "connect",
   ("countMinutes", 1, 10000)
+)
+
+pure val eval_witness_sometimesANewLinkStartsFull = (
+  ("startFrom", 1, 100000, 0),
+  "connect"
 )
 ```

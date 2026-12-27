@@ -30,6 +30,7 @@
     "CLOUD_PUBLIC_URL": "http://localhost:8787",
     "CLOUD_OWNER_EMAIL": "",
     "CLOUD_MAIL_FROM": "",
+    "CLOUD_SUPPORT_EMAIL": "",
     "CLOUD_MAIL_API": "",
     "CLOUD_SPEECH_API": "",
     "CLOUD_STRIPE_API": "",

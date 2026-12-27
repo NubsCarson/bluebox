@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { INSTALL_LINE, START_LINE } from "../src/commands.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -28,8 +29,8 @@ describe("Running Bluebox yourself", () => {
     execFileSync("sh", ["-n", path.join(root, "scripts/install.sh")]);
     const lines = read("scripts/install.sh").trimEnd().split("\n");
     expect(lines.at(-1)).toBe('main "$@"');
-    const guide = read("apps/console/src/cloud/RunPage.tsx");
-    expect(guide).toContain("https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh");
-    expect(read("README.md")).toContain("https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh");
+    expect(INSTALL_LINE).toBe("curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh");
+    expect(read("README.md")).toContain(`${INSTALL_LINE}\n${START_LINE}\n`);
+    for (const page of ["App", "cloud/RunPage"]) expect(read(`apps/console/src/${page}.tsx`), page).toContain("INSTALL_LINE");
   });
 });

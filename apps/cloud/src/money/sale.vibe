@@ -1,12 +1,16 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
-import type { Env } from "../env.vibe"
+import { supportEmail, type Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
-import { readDesk, type DeskRow } from "./gate.vibe"
-import { hasEnded, listPriceInStripe, priceIds } from "./payments.vibe"
+import { deskState, readDesk, type DeskRow } from "./gate.vibe"
+import { mayBuy } from "../../gen/cloud__money.ts"
+import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
+import { one, sql, together } from "../db.vibe"
+import { hasEnded, listPriceInStripe, priceOnSale } from "./payments.vibe"
 import { pathPart } from "./platform.ts"
-import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, stripeReady } from "./stripe.vibe"
+import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
 import { readWallet } from "./wallet.vibe"
 import { lookAgain } from "./webhook.vibe"
 
@@ -16,7 +20,7 @@ const ORDER_SECONDS = 600
 function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
   return Plans.isOffered(
     item,
-    stripeReady(env) && Boolean(priceIds(env)[item]),
+    stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
     (desk.speakingOpen || desk.listeningOpen) && !desk.stopped,
   )
@@ -29,7 +33,10 @@ export effect function offer(env: Env): OfferView!! {
     HeardSeconds: desk.listeningOpen && !desk.stopped,
   }
   return {
-    signupsOpen: desk.signupsOpen,
+    signupsOpen: newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env),
+    stopped: desk.stopped,
+    dayLimit: desk.dayLimit,
+    supportEmail: supportEmail(env),
     items: CLOUD_ITEMS.map((item) => ({
       item,
       priceCents: Plans.priceCents(item),
@@ -141,7 +148,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
   if (item === undefined) {
     throw new Refused({ code: "BAD_REQUEST" })
   }
-  if (!onSale(env, try readDesk(env.DB), item)) {
+  if (!onSale(env, try readDesk(env.DB), item) || !mayBuy(paymentsAreTests(env), person.owner)) {
     throw new Refused({ code: "NOT_OPEN" })
   }
   const wallet = try readWallet(env.DB, person.accountId)
@@ -159,7 +166,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     throw new Refused({ code: "TOO_OFTEN" })
   }
   const priceNote = `${item}:price`
-  if ((try listPriceInStripe(env, item)) !== Plans.priceCents(item)) {
+  if ((try listPriceInStripe(env, item, priceOnSale(env, item))) !== Plans.priceCents(item)) {
     try tellOwner(env.DB, priceNote, `The Stripe price of ${item} is not the price in our list, so nobody can buy it.`, now)
     throw new Refused({ code: "NOT_OPEN" })
   }
@@ -176,7 +183,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     mode: monthly ? "subscription" : "payment",
     customer,
     client_reference_id: person.accountId,
-    "line_items[0][price]": priceIds(env)[item],
+    "line_items[0][price]": priceOnSale(env, item),
     "line_items[0][quantity]": "1",
     success_url: `${env.CLOUD_PUBLIC_URL}/billing?session={CHECKOUT_SESSION_ID}`,
     cancel_url: `${env.CLOUD_PUBLIC_URL}/billing`,
@@ -195,18 +202,33 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
   return session.url
 }
 
-export effect function arrived(env: Env, person: Person, sessionId: string, now: number): void!Refused {
-  const order = try orDie(
-    tryPromise(() =>
-      env.DB.prepare("SELECT session_id AS id FROM orders WHERE session_id = ? AND account_id = ?")
-        .bind(sessionId, person.accountId)
-        .first<{ readonly id: string }>(),
-    ),
+export effect function hasArrived(db: D1Database, person: Person, sessionId: string): boolean!Refused {
+  const order = try one<{ readonly doneAt: number | null }>(
+    db,
+    "SELECT done_at AS doneAt FROM orders WHERE session_id = ? AND account_id = ?",
+    sessionId,
+    person.accountId,
   )
   if (order === null) {
     throw new Refused({ code: "NOT_FOUND" })
   }
-  try lookAgain(env, try askStripe(env, CheckoutSession, "GET", `/v1/checkout/sessions/${pathPart(order.id)}`), now)
+  return order.doneAt !== null
+}
+
+export effect function arrived(env: Env, sessionId: string, now: number): void!Refused {
+  const session = try askStripe(env, CheckoutSession, "GET", `/v1/checkout/sessions/${pathPart(sessionId)}`)
+  const payments = try lookAgain(env, session, now)
+  for (const paymentId of payments) {
+    try together(env.DB, [
+      sql(
+        env.DB,
+        "UPDATE orders SET done_at = ? WHERE session_id = ? AND EXISTS (SELECT 1 FROM payments WHERE id = ?)",
+        now,
+        sessionId,
+        paymentId,
+      ),
+    ])
+  }
 }
 
 export effect function closeMoney(env: Env, accountId: string, now: number): void!Refused {

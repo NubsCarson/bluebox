@@ -1,4 +1,4 @@
-import { Call, Pairing, Policy, Voice, toErrorMessage } from "@bluebox/core";
+import { Call, Pairing, Policy, Voice, isPermission, toErrorMessage } from "@bluebox/core";
 import { Effect, Stream, SubscriptionRef, type ManagedRuntime } from "effect";
 import { useMemo, useSyncExternalStore } from "react";
 import {
@@ -55,10 +55,21 @@ function isSafeHttpUrl(value: unknown): value is string {
   }
 }
 
+function isOwnLink(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.address === "string" &&
+    typeof value.connected === "boolean" &&
+    Array.isArray(value.allowed) &&
+    value.allowed.every(isPermission)
+  );
+}
+
 function isLiveConsoleSnapshot(value: unknown): value is ConsoleSnapshot {
   if (!isRecord(value) || value.mode !== "live" || typeof value.version !== "string") return false;
   if (value.dataDir !== undefined && typeof value.dataDir !== "string") return false;
   if (value.baseUrl !== undefined && !isSafeHttpUrl(value.baseUrl)) return false;
+  if (value.link !== undefined && value.link !== null && !isOwnLink(value.link)) return false;
 
   const { voice, policy, call, pairing, metadata } = value;
   if (!isRecord(voice) || typeof voice.daemonStatus !== "string" || !Array.isArray(voice.voices)) return false;
@@ -198,6 +209,7 @@ function isSameStoreState(prev: ConsoleStoreState, next: ConsoleStoreState): boo
     prev.snapshot.mode === next.snapshot.mode &&
     prev.snapshot.dataDir === next.snapshot.dataDir &&
     prev.snapshot.baseUrl === next.snapshot.baseUrl &&
+    Object.is(prev.snapshot.link, next.snapshot.link) &&
     Object.is(prev.snapshot.voice, next.snapshot.voice) &&
     Object.is(prev.snapshot.policy, next.snapshot.policy) &&
     Object.is(prev.snapshot.call, next.snapshot.call) &&
@@ -528,6 +540,7 @@ export interface ConsoleActions {
   readonly collectPairing: (sessionId: string) => void;
   readonly revokePairing: (sessionId: string) => void;
   readonly revokeToken: (tokenId: string) => void;
+  readonly switchOffLink: () => void;
 }
 
 export function useConsole(runtime?: ConsoleRuntime): {
@@ -567,6 +580,7 @@ export function useConsole(runtime?: ConsoleRuntime): {
       collectPairing: (sessionId) => store.dispatch({ action: "collectPairing", payload: { sessionId } }),
       revokePairing: (sessionId) => store.dispatch({ action: "revokePairing", payload: { sessionId } }),
       revokeToken: (tokenId) => store.dispatch({ action: "revokeToken", payload: { tokenId } }),
+      switchOffLink: () => store.dispatch({ action: "switchOffLink" }),
     }),
     [store],
   );

@@ -21,6 +21,7 @@ export interface Visitor {
 
 export async function openShop(vars: Readonly<Record<string, string>> = {}): Promise<Shop> {
   const stripe = new FakeStripe();
+  stripe.key = vars.STRIPE_SECRET_KEY ?? stripe.key;
   await stripe.start();
   const cloud = await startCloud({ ...stripe.vars(), ...vars });
   await cloud.env.DB.prepare("UPDATE desk SET links_open = 1, speaking_open = 1, listening_open = 1").run();

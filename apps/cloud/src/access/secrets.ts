@@ -1,7 +1,13 @@
 import { randomOpaqueToken } from "@bluebox/mcp";
 
-const CONNECT_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const EASY_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CONNECT_CODE = /^([A-Z2-9]{5})-?([A-Z2-9]{5})$/;
+const SIGN_IN_CODE = /^([A-Z2-9]{4})-?([A-Z2-9]{4})$/;
+
+/** @throws {never} */
+function drawLetters(count: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(count)), (byte) => EASY_LETTERS.charAt(byte % 32)).join("");
+}
 
 /** @throws {never} */
 export function newId(start: string): string {
@@ -16,14 +22,18 @@ export function newSecret(start = ""): string {
 
 /** @throws {never} */
 export function newSignInCode(): string {
-  const [drawn = 0] = crypto.getRandomValues(new Uint32Array(1));
-  return String(drawn % 1_000_000).padStart(6, "0");
+  return `${drawLetters(4)}-${drawLetters(4)}`;
+}
+
+/** @throws {never} */
+export function readSignInCode(raw: string): string {
+  const found = SIGN_IN_CODE.exec(raw.replace(/\s/g, "").toUpperCase());
+  return found === null ? "" : `${found[1] ?? ""}-${found[2] ?? ""}`;
 }
 
 /** @throws {never} */
 export function newConnectCode(): string {
-  const letters = Array.from(crypto.getRandomValues(new Uint8Array(10)), (byte) => CONNECT_LETTERS.charAt(byte % 32));
-  return `${letters.slice(0, 5).join("")}-${letters.slice(5).join("")}`;
+  return `${drawLetters(5)}-${drawLetters(5)}`;
 }
 
 /** @throws {never} */

@@ -1,8 +1,9 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { sha256Hex } from "@bluebox/core";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { tidyAccess } from "../src/access/calls.vibe";
 import { closeAccess } from "../src/access/account.vibe";
+import { homeOf } from "../src/access/tries.vibe";
 import { OWNER_EMAIL, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { newDevice } from "./device.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
@@ -22,7 +23,7 @@ afterAll(async () => {
 });
 
 function wrong(code: string): string {
-  return code === "000000" ? "000001" : "000000";
+  return `${code.startsWith("A") ? "B" : "A"}${code.slice(1)}`;
 }
 
 async function setDesk(signupsOpen: 0 | 1): Promise<void> {
@@ -42,7 +43,7 @@ describe("A sign-in code", () => {
     const asked = await stranger.ask("POST /api/cloud/codes", { email: "stranger@example.com" });
     expect(asked.status).toBe(200);
     expect(Object.keys(asked.body)).toEqual(["codeId"]);
-    const guess = await stranger.ask("POST /api/cloud/sessions", { codeId: asked.body.codeId, code: "123456" });
+    const guess = await stranger.ask("POST /api/cloud/sessions", { codeId: asked.body.codeId, code: "ABCD-2345" });
 
     const known = await stranger.ask("POST /api/cloud/codes", { email: OWNER_EMAIL.toUpperCase() });
     const code = await mail.codeFor(OWNER_EMAIL);
@@ -128,6 +129,109 @@ describe("A sign-in code", () => {
       .poll(async () => (await cloud.env.DB.prepare("SELECT what FROM attention").first<{ what: string }>())?.what)
       .toContain("could not be sent");
     mail.refuse(false);
+  });
+});
+
+describe("Letters with codes", () => {
+  const count = (email: string) => mail.letters.filter((letter) => letter.to === email).length;
+  const askFor = async (email: string, address: string) =>
+    (await new Visitor(cloud, address).ask("POST /api/cloud/codes", { email })).status;
+  const fill = (what: "letters-new-day" | "letters-day", count: number) =>
+    cloud.env.DB.prepare("INSERT INTO tries (what, window, count) VALUES (?, ?, ?)")
+      .bind(`${what}:${sha256Hex("everybody")}`, Math.floor(Date.now() / 86_400_000) * 86_400, count)
+      .run();
+
+  beforeEach(async () => {
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await setDesk(1);
+  });
+
+  test("are counted for a whole home network, not for each of its addresses", async () => {
+    expect(homeOf("2001:db8:1:1::7")).toBe(homeOf("2001:0DB8:0001:0001:ffff:1:2:3"));
+    expect(homeOf("2001:db8:1:1::7")).not.toBe(homeOf("2001:db8:1:2::7"));
+    expect(homeOf("::1")).toBe("0:0:0:0::/64");
+    expect([homeOf("203.0.113.7"), homeOf("::ffff:203.0.113.7")]).toEqual(["203.0.113.7", "::ffff:203.0.113.7"]);
+
+    const answers = [];
+    for (let i = 0; i < 24; i += 1) answers.push(await askFor(`home${String(i)}@example.com`, `2001:db8:1:1::${i.toString(16)}`));
+    expect(answers).toEqual([...Array.from({ length: 20 }, () => 200), 429, 429, 429, 429]);
+    expect(await askFor("neighbour@example.com", "2001:db8:1:2::1")).toBe(200);
+    await expect.poll(() => count("neighbour@example.com")).toBe(1);
+    expect(mail.letters.filter((letter) => letter.to.startsWith("home"))).toHaveLength(20);
+  });
+
+  test("end for new people after 200 in a day, the owner is told, and people with an account still get theirs", async () => {
+    await new Visitor(cloud, "203.0.113.90").enter(mail, "member@example.com");
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await fill("letters-new-day", 199);
+    const before = count("member@example.com");
+    expect([await askFor("last@example.com", "203.0.113.91"), await askFor("late@example.org", "203.0.113.92")]).toEqual([200, 200]);
+    await expect.poll(() => count("last@example.com")).toBe(1);
+    await expect
+      .poll(async () => (await cloud.env.DB.prepare("SELECT what FROM attention WHERE id LIKE 'letters-%'").first<{ what: string }>())?.what)
+      .toContain("You can close sign-ups.");
+    await askFor("member@example.com", "203.0.113.93");
+    await expect.poll(() => count("member@example.com")).toBe(before + 1);
+    expect(count("late@example.org")).toBe(0);
+  });
+
+  test("end for everybody but the owner after 1,000 in a day", async () => {
+    await fill("letters-day", 1_000);
+    const [owner, member] = [count(OWNER_EMAIL), count("member@example.com")];
+    expect(await askFor("member@example.com", "203.0.113.94")).toBe(200);
+    await askFor(OWNER_EMAIL, "203.0.113.95");
+    await expect.poll(() => count(OWNER_EMAIL)).toBe(owner + 1);
+    expect(count("member@example.com")).toBe(member);
+  });
+
+  // spec/cloud/desk.md, "Story: Stop everything with one switch"
+  test("go to nobody new while everything is stopped, and to people with an account as before", async () => {
+    await cloud.env.DB.prepare("UPDATE desk SET stopped = 1").run();
+    const before = count("member@example.com");
+    expect((await new Visitor(cloud).ask("GET /api/cloud/offer")).body).toMatchObject({ signupsOpen: false, stopped: true });
+    for (let i = 0; i < 5; i += 1) expect(await askFor(`stopped${String(i)}@example.com`, `203.0.113.${String(100 + i)}`)).toBe(200);
+    await askFor("member@example.com", "203.0.113.96");
+    await expect.poll(() => count("member@example.com")).toBe(before + 1);
+    expect(mail.letters.filter((letter) => letter.to.startsWith("stopped"))).toHaveLength(0);
+    await cloud.env.DB.prepare("UPDATE desk SET stopped = 0").run();
+    expect(await askFor("stopped0@example.com", "203.0.113.97")).toBe(200);
+    await expect.poll(() => count("stopped0@example.com")).toBe(1);
+  });
+
+  test("write nothing more once a visitor is over the limit", async () => {
+    for (let i = 0; i < 25; i += 1) await askFor(`many${String(i)}@example.com`, "203.0.113.98");
+    const { results } = await cloud.env.DB.prepare("SELECT count FROM tries WHERE what LIKE 'code-visitor:%'").all();
+    expect(results).toEqual([{ count: 20 }]);
+  });
+});
+
+describe("A sign-in on another device", () => {
+  test("makes no key and adds no passkey after an hour, and the person can end all of them at once", async () => {
+    await setDesk(1);
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    const [mine, thief] = [new Visitor(cloud, "203.0.113.110"), new Visitor(cloud, "203.0.113.111")];
+    const account = await mine.enter(mail, "sam@example.com");
+    const project = { id: account.projects[0]?.id ?? "" };
+    thief.keep(mine.cookie);
+    expect(account.mayAddKeys).toBe(true);
+    expect((await thief.ask("POST /api/cloud/projects/:id/keys", { name: "Early" }, project)).status).toBe(200);
+
+    await cloud.env.DB.prepare("UPDATE sessions SET created_at = created_at - 3600 WHERE account_id = ?").bind(account.id).run();
+    expect((await thief.ask("GET /api/cloud/account")).body.mayAddKeys).toBe(false);
+    const { challenge } = (await thief.ask("POST /api/cloud/passkeys/challenge")).body;
+    expect((await thief.ask("POST /api/cloud/passkeys", newDevice().add(challenge) as never)).error).toBe("SIGN_IN_AGAIN");
+    expect((await thief.ask("POST /api/cloud/projects/:id/keys", { name: "Late" }, project)).error).toBe("SIGN_IN_AGAIN");
+
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    const again = new Visitor(cloud, "203.0.113.112");
+    const sent = mail.letters.length;
+    const { codeId } = (await again.ask("POST /api/cloud/codes", { email: "sam@example.com" })).body;
+    await expect.poll(() => mail.letters.length).toBe(sent + 1);
+    again.keep((await again.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor("sam@example.com") })).cookie);
+    expect((await again.ask("POST /api/cloud/projects/:id/keys", { name: "Fresh" }, project)).status).toBe(200);
+    expect((await again.ask("DELETE /api/cloud/sessions/all")).cookie).toContain("Max-Age=0");
+    for (const each of [mine, thief, again]) expect((await each.ask("GET /api/cloud/account")).error).toBe("SIGN_IN");
+    expect((await new Visitor(cloud, "203.0.113.113").enter(mail, "sam@example.com")).id).toBe(account.id);
   });
 });
 

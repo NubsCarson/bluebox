@@ -14,6 +14,7 @@ import {
   scrubSecrets,
   sha256Hex,
   slugify,
+  type OwnLinkView,
 } from "@bluebox/core"
 
 export interface EngineStatusInfo {
@@ -60,6 +61,7 @@ export interface ConsoleSnapshot {
   readonly version: string
   readonly dataDir?: string
   readonly baseUrl?: string
+  readonly link?: OwnLinkView | null
   readonly voice: Voice.VoiceState
   readonly policy: Policy.PolicyState
   readonly call: Call.CallState
@@ -108,6 +110,7 @@ export type ConsoleActionRequest =
   | { readonly action: "collectPairing"; readonly payload: { readonly sessionId: string } }
   | { readonly action: "revokePairing"; readonly payload: { readonly sessionId: string } }
   | { readonly action: "revokeToken"; readonly payload: { readonly tokenId: string } }
+  | { readonly action: "switchOffLink" }
 
 function deriveLocalEngines(
   voice: Voice.VoiceState,
@@ -801,6 +804,8 @@ export effect function dispatchConsoleAction(request: ConsoleActionRequest) {
       return try revokeAgentPairing(request.payload.sessionId)
     case "revokeToken":
       return try revokeCapabilityToken(request.payload.tokenId)
+    case "switchOffLink":
+      return try readSnapshot()
   }
 }
 

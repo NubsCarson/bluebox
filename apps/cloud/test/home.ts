@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -105,6 +106,7 @@ type Ask = Extract<LinkMessage, { readonly type: "ask" }>;
 export class FakeComputer {
   readonly asks: Ask[] = [];
   readonly said: string[] = [];
+  hungUp: number | undefined;
   answer: (ask: Ask) => { readonly status: number; readonly body: string } | "nothing" | "hang up" = (ask) => ({
     status: 200,
     body: JSON.stringify({ jsonrpc: "2.0", id: (JSON.parse(ask.body) as { readonly id: number }).id, result: {} }),
@@ -115,6 +117,9 @@ export class FakeComputer {
     this.#socket = new WebSocket(address, { headers: { authorization: `Bearer ${key}` } });
     this.#socket.on("message", (raw: Buffer) => this.#hear(raw.toString("utf8")));
     this.#socket.on("error", () => undefined);
+    this.#socket.on("close", (code) => {
+      this.hungUp = code;
+    });
   }
 
   #hear(raw: string): void {
@@ -143,5 +148,48 @@ export class FakeComputer {
 
   leave(): void {
     this.#socket.terminate();
+  }
+}
+
+export class StubbornComputer {
+  gone = false;
+  readonly #line: net.Socket;
+
+  constructor(address: string, key: string) {
+    const { hostname, port, host, pathname } = new URL(address);
+    this.#line = net.connect(Number(port), hostname);
+    this.#line.on("error", () => undefined);
+    this.#line.on("close", () => {
+      this.gone = true;
+    });
+    this.#line.resume();
+    this.#line.write(
+      [
+        `GET ${pathname} HTTP/1.1`,
+        `Host: ${host}`,
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+        `Authorization: Bearer ${key}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+  }
+
+  say(message: LinkMessage): void {
+    const body = Buffer.from(JSON.stringify(message));
+    const mask = randomBytes(4);
+    const size = body.length < 126 ? [0x80 | body.length] : [0x80 | 126, body.length >> 8, body.length & 255];
+    this.#line.write(Buffer.concat([Buffer.from([0x81, ...size]), mask, body.map((byte, at) => byte ^ (mask[at % 4] ?? 0))]));
+  }
+
+  hello(allowed: readonly Links.Permission[]): void {
+    this.say({ type: "hello", version: "stubborn", allowed });
+  }
+
+  leave(): void {
+    this.#line.destroy();
   }
 }

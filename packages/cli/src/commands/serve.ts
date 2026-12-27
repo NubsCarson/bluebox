@@ -297,10 +297,10 @@ export const serveCommand = defineCommand({
       { DEFAULT_VOICE_ID },
       { captureBlueboxMcpLayer, jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
       { createChatRelayHub },
-      { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
+      { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler, inspectVoiceEnvironment },
       { Effect, Fiber },
       { createLiveConsoleApiHandler, isFromThisComputer, refuseStranger },
-      { keepLinked },
+      { describeSwitchOff, keepLinked, switchOffLink },
       { createTelephonyStreamHandler },
       { createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
     ] = await Promise.all([
@@ -354,7 +354,7 @@ export const serveCommand = defineCommand({
       let warmupFiber: ReturnType<typeof Effect.runFork<void, never>> | undefined;
       let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
       let telephonyClose: (() => Promise<void>) | undefined;
-      let link: { readonly close: () => Promise<void> } | undefined;
+      let link: ReturnType<typeof keepLinked> | undefined;
       let shutdownCompleted = false;
 
       const shutdown = async () => {
@@ -377,7 +377,13 @@ export const serveCommand = defineCommand({
 
       try {
         if (supervisor) {
-          await Effect.runPromise(supervisor.start());
+          await Effect.runPromise(supervisor.start()).catch((cause: unknown) => {
+            if (inspectVoiceEnvironment(dataDir).venvExists) throw cause;
+            throw new Error(
+              "The voices are not set up. Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh",
+              { cause },
+            );
+          });
         }
 
         const voiceClientForHttp = createCliVoiceClient({
@@ -413,6 +419,10 @@ export const serveCommand = defineCommand({
           voiceClient: voiceClientForMcp,
           relayHub,
           getBaseUrl: getPublicBaseUrl,
+          link: {
+            view: () => link?.view() ?? null,
+            switchOff: async () => describeSwitchOff(await switchOffLink(dataDir)).join(" "),
+          },
         });
         const telephonyStreams = createTelephonyStreamHandler({
           store,

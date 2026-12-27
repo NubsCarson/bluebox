@@ -1,6 +1,6 @@
 # Accounts and Keys
 
-An account is one person, known by an email address. Signing in needs no account at another company: a six-digit code by email, or a passkey after that.
+An account is one person, known by an email address. Signing in needs no account at another company: a code of eight letters and digits by email, or a passkey after that.
 
 ## Story: Open an account and keep my keys to myself
 
@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked.
+While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each address, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -161,7 +161,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =
@@ -179,6 +179,16 @@ pure def canRemoveKey(s: Access, keyId: str): bool =
 
 pure def removeKey(s: Access, keyId: str): Access =
   { ...s, keys: s.keys.put(keyId, { ...keyOf(s, keyId), live: false }) }
+
+pure val freshSeconds = 3600
+pure val signedInAtValues = Set(0, 1, 1000)
+pure val nowValues = Set(0, 1, 3600, 3601, 5000)
+
+pure def isFresh(signedInAt: int, now: int): bool =
+  signedInAt <= now and now < signedInAt + freshSeconds
+
+pure def lawAnOldSignInMakesNoKey(signedInAt: int, now: int): bool =
+  now >= signedInAt + freshSeconds implies not(isFresh(signedInAt, now))
 
 pure def keyOpens(s: Access, keyId: str, kind: KeyKind, account: str): bool = {
   val key = keyOf(s, keyId)

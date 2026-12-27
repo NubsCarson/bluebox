@@ -59,7 +59,7 @@ const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
   "GET /v1/prices/:id": /^$/,
   "POST /v1/checkout/sessions":
     /^(mode|customer|client_reference_id|line_items\[0\]\[(price|quantity)\]|success_url|cancel_url|managed_payments\[enabled\])$/,
-  "GET /v1/checkout/sessions": /^(customer|status|payment_intent|limit|starting_after|expand\[\])$/,
+  "GET /v1/checkout/sessions": /^(customer|status|payment_intent|subscription|limit|starting_after|expand\[\])$/,
   "GET /v1/checkout/sessions/:id": /^expand\[\]$/,
   "POST /v1/checkout/sessions/:id/expire": /^$/,
   "GET /v1/payment_intents": /^(created\[(gte|lte)\]|customer|limit|starting_after|expand\[\])$/,
@@ -77,6 +77,7 @@ const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
 };
 
 export class FakeStripe {
+  key = FAKE_STRIPE_KEY;
   readonly calls: string[] = [];
   address = "";
   checkoutPage = "https://checkout.stripe.com/c/pay/";
@@ -146,7 +147,7 @@ export class FakeStripe {
   vars(): Readonly<Record<string, string>> {
     return {
       CLOUD_STRIPE_API: this.address,
-      STRIPE_SECRET_KEY: FAKE_STRIPE_KEY,
+      STRIPE_SECRET_KEY: this.key,
       STRIPE_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET,
       ...FAKE_PRICES,
     };
@@ -523,6 +524,7 @@ export class FakeStripe {
         thing.created <= to &&
         (fields.get("customer") ?? thing.customer) === thing.customer &&
         (fields.get("invoice") ?? thing.invoice) === thing.invoice &&
+        (fields.get("subscription") ?? thing.subscription) === thing.subscription &&
         (fields.get("payment_intent") ?? fields.get("payment[payment_intent]") ?? paymentOf(thing)) === paymentOf(thing) &&
         (object === "subscription" && !fields.has("status")
           ? thing.status !== "canceled"
@@ -553,7 +555,7 @@ export class FakeStripe {
     if (this.down) {
       return { status: 503, body: { error: { type: "api_error", message: "Try again later." } } };
     }
-    if (request.headers.authorization !== `Bearer ${FAKE_STRIPE_KEY}`) {
+    if (request.headers.authorization !== `Bearer ${this.key}`) {
       return refuse(401, "api_key_invalid", "Invalid API Key provided.");
     }
     if (!/^\d{4}-\d{2}-\d{2}\.\w+$/.test(String(request.headers["stripe-version"]))) {
