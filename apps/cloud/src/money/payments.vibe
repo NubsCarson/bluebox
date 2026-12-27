@@ -1,0 +1,347 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import type { D1Database } from "@cloudflare/workers-types"
+import { CLOUD_ITEMS, Plans } from "@bluebox/core"
+import {
+  isWholePrice,
+  opensTime,
+  planPaidUntil,
+  putsOnHold,
+  returnedNow,
+  worstDispute,
+  type DisputeState,
+} from "../../gen/cloud__money.ts"
+import type { Env } from "../env.vibe"
+import type { Refused } from "../http.vibe"
+import { settledForOwner, tellOwner, whatOwnerWasTold } from "./attention.vibe"
+import { pathPart } from "./platform.ts"
+import {
+  CheckoutSession,
+  Invoice,
+  InvoicePayment,
+  PaymentIntent,
+  Price,
+  Reversal,
+  Subscription,
+  askStripe,
+  listStripe,
+} from "./stripe.vibe"
+import { recordPayment, setWallet } from "./wallet.vibe"
+
+interface Bought {
+  readonly item: Plans.Item
+  readonly paidUntil: number | null
+  readonly subscriptionId: string | null
+}
+
+interface PaymentRow extends Bought {
+  readonly accountId: string
+  readonly charged: number
+  readonly returned: number
+  readonly disputed: number
+  readonly asOf: number
+}
+
+interface PlanRow {
+  readonly item: Plans.Item
+  readonly paidUntil: number
+  readonly charged: number
+  readonly returned: number
+  readonly disputed: number
+  readonly subscriptionId: string
+}
+
+export function priceIds(env: Env): Readonly<Record<Plans.Item, string>> {
+  return {
+    Link: env.STRIPE_PRICE_LINK_MONTHLY,
+    Pro: env.STRIPE_PRICE_PRO_MONTHLY,
+    Scale: env.STRIPE_PRICE_SCALE_MONTHLY,
+    TopUp10: env.STRIPE_PRICE_TOPUP_10,
+    TopUp25: env.STRIPE_PRICE_TOPUP_25,
+    TopUp100: env.STRIPE_PRICE_TOPUP_100,
+  }
+}
+
+export effect function listPriceInStripe(env: Env, item: Plans.Item): number!Refused {
+  const price = try askStripe(env, Price, "GET", `/v1/prices/${pathPart(priceIds(env)[item])}`)
+  const rightKind = Plans.isMonthly(item)
+    ? price.recurring?.interval === "month" && price.recurring.interval_count === 1
+    : price.recurring === null
+  return rightKind && price.currency === "usd" ? (price.unit_amount ?? 0) : 0
+}
+
+export function isEnding(subscription: Subscription): boolean {
+  return subscription.cancel_at_period_end || subscription.cancel_at !== null || hasEnded(subscription)
+}
+
+export function hasEnded(subscription: Subscription): boolean {
+  return subscription.status === "canceled" || subscription.status === "incomplete_expired"
+}
+
+effect function nextReading(db: D1Database): number!! {
+  const row = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("UPDATE stripe_state SET last_read = MAX(last_read + 1, ?) WHERE id = 1 RETURNING last_read AS readAt")
+        .bind(Date.now())
+        .first<{ readonly readAt: number }>(),
+    ),
+  )
+  return row === null ? try Effect.die(new Error("The row of stripe_state is missing")) : row.readAt
+}
+
+effect function readPaymentRow(db: D1Database, paymentId: string): (PaymentRow | null)!! {
+  return try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `SELECT account_id AS accountId, item, charged, returned, disputed, paid_until AS paidUntil,
+                  subscription_id AS subscriptionId, as_of AS asOf
+           FROM payments WHERE id = ?`,
+        )
+        .bind(paymentId)
+        .first<PaymentRow>(),
+    ),
+  )
+}
+
+effect function whatWasBought(env: Env, payment: PaymentIntent): (Bought | "unclear" | "not ours")!Refused {
+  const [bill] = try listStripe(env, InvoicePayment, "/v1/invoice_payments", {
+    "payment[type]": "payment_intent",
+    "payment[payment_intent]": payment.id,
+  })
+  const invoice = bill === undefined ? undefined : try askStripe(env, Invoice, "GET", `/v1/invoices/${bill.invoice}`)
+  const subscriptionId = invoice?.parent?.subscription_details?.subscription ?? null
+  const sold =
+    invoice !== undefined && subscriptionId !== null
+      ? {
+          things: invoice.lines.data.map((line) => ({
+            priceId: line.pricing?.price_details?.price,
+            count: line.parent?.subscription_item_details?.proration === false ? line.quantity : 0,
+          })),
+          more: invoice.lines.has_more,
+          discount: (invoice.total_discount_amounts ?? []).reduce((sum, discount) => sum + discount.amount, 0),
+          total: invoice.total,
+          paidUntil: invoice.lines.data[0]?.period.end ?? null,
+        }
+      : try soldOnce(env, payment.id)
+  const item = CLOUD_ITEMS.find((candidate) =>
+    sold.things.some((thing) => thing.priceId !== undefined && thing.priceId === priceIds(env)[candidate]),
+  )
+  if (item === undefined) {
+    return "not ours"
+  }
+  const whole = isWholePrice(
+    Plans.priceCents(item),
+    try listPriceInStripe(env, item),
+    sold.things.length === 1 && !sold.more ? (sold.things[0]?.count ?? 0) : 0,
+    sold.discount,
+    sold.total,
+    payment.amount_received,
+  )
+  return whole && Plans.isMonthly(item) === (sold.paidUntil !== null)
+    ? { item, paidUntil: sold.paidUntil, subscriptionId }
+    : "unclear"
+}
+
+effect function soldOnce(env: Env, paymentId: string) {
+  const [session] = try listStripe(env, CheckoutSession, "/v1/checkout/sessions", {
+    payment_intent: paymentId,
+    "expand[]": "data.line_items",
+  })
+  return {
+    things: (session?.line_items?.data ?? []).map((line) => ({ priceId: line.price?.id, count: line.quantity })),
+    more: session?.line_items?.has_more ?? false,
+    discount: session?.total_details?.amount_discount ?? 0,
+    total: session?.amount_total ?? 0,
+    paidUntil: null,
+  }
+}
+
+effect function holdAccount(
+  db: D1Database,
+  accountId: string,
+  paymentId: string,
+  dispute: DisputeState,
+  givesMoney: boolean,
+  now: number,
+): void!Refused {
+  const noteId = `${paymentId}:${dispute}`
+  const told = try whatOwnerWasTold(db, noteId)
+  if (dispute === "NoDispute" || told === "waiting" || (dispute === "LostDispute" && told === "settled")) {
+    return
+  }
+  const held = putsOnHold(dispute, givesMoney)
+  if (held) {
+    try setWallet(db, accountId, { type: "freeze" }, now)
+  }
+  try tellOwner(
+    db,
+    noteId,
+    dispute === "LostDispute"
+      ? `The dispute about payment ${paymentId} is lost. The account is on hold until you lift it.`
+      : `Payment ${paymentId} is disputed. ${held ? "The account is on hold until you lift it" : "The account cannot start new work"}. Answer it in Stripe.`,
+    now,
+  )
+}
+
+export effect function settlePayment(env: Env, paymentId: string, now: number): boolean!Refused {
+  const db = env.DB
+  const readAt = try nextReading(db)
+  const payment = try askStripe(env, PaymentIntent, "GET", `/v1/payment_intents/${pathPart(paymentId)}`, {
+    "expand[]": "latest_charge",
+  })
+  if (payment.status !== "succeeded") {
+    return false
+  }
+  const before = try readPaymentRow(db, payment.id)
+  const account = try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `SELECT accounts.id AS id, accounts.closed_at AS closedAt
+           FROM customers JOIN accounts ON accounts.id = customers.account_id WHERE customers.stripe_id = ?`,
+        )
+        .bind(payment.customer ?? "")
+        .first<{ readonly id: string; readonly closedAt: number | null }>(),
+    ),
+  )
+  const bought = before ?? (try whatWasBought(env, payment))
+  if (account === null) {
+    if (bought !== "not ours") {
+      try tellOwner(db, `${payment.id}:nobody`, `Payment ${payment.id} belongs to no account here. Look at it in Stripe.`, now)
+    }
+    return false
+  }
+  if (bought === "unclear" || bought === "not ours") {
+    try tellOwner(
+      db,
+      `${payment.id}:unclear`,
+      `Payment ${payment.id} is not one whole price from the price list, so it added nothing. Look at it in Stripe.`,
+      now,
+    )
+    return false
+  }
+  const disputes = try listStripe(env, Reversal, "/v1/disputes", { payment_intent: payment.id })
+  if (((try readPaymentRow(db, payment.id))?.asOf ?? 0) > readAt) {
+    return false
+  }
+  const dispute = worstDispute(disputes.map((entry) => entry.status ?? ""))
+  const charged = before?.charged ?? payment.amount_received
+  const returned = returnedNow(charged, payment.latest_charge?.amount_refunded ?? 0, dispute)
+  const disputed = dispute === "OpenDispute"
+  const givesMoney = Plans.creditMicros(bought.item) > 0
+
+  try holdAccount(db, account.id, payment.id, dispute, givesMoney, now)
+  if (givesMoney) {
+    recordPayment(db, account.id, { id: payment.id, item: bought.item, charged, returned, disputed, readAt }, now) catch effect (
+      refused,
+    ) => {
+      if (refused.code !== "BAD_REQUEST") {
+        throw refused
+      }
+    }
+  }
+  try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `INSERT INTO payments
+             (id, account_id, item, charged, currency, returned, disputed, paid_until, subscription_id, as_of)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET
+             returned = excluded.returned, disputed = excluded.disputed, as_of = excluded.as_of
+           WHERE excluded.as_of > payments.as_of`,
+        )
+        .bind(
+          payment.id,
+          account.id,
+          bought.item,
+          charged,
+          payment.currency,
+          returned,
+          disputed ? 1 : 0,
+          bought.paidUntil,
+          bought.subscriptionId,
+          readAt,
+        )
+        .run(),
+    ),
+  )
+  if (dispute === "NoDispute" && !givesMoney && (try whatOwnerWasTold(db, `${payment.id}:OpenDispute`)) === "waiting") {
+    try tellOwner(
+      db,
+      `${payment.id}:over`,
+      `The dispute about payment ${payment.id} is over. The account is still on hold until you lift it.`,
+      now,
+    )
+  }
+  try settledForOwner(
+    db,
+    [`${payment.id}:unclear`, `${payment.id}:nobody`, ...(disputed ? [] : [`${payment.id}:OpenDispute`])],
+    now,
+  )
+  if (before === null && account.closedAt !== null) {
+    try tellOwner(db, `${payment.id}:closed`, `Payment ${payment.id} came from a closed account. Give it back in Stripe.`, now)
+  }
+  if (bought.subscriptionId !== null) {
+    try syncPlan(env, account.id, now)
+  }
+  return before?.returned !== returned || before.disputed !== (disputed ? 1 : 0)
+}
+
+export effect function syncPlan(env: Env, accountId: string, now: number): void!Refused {
+  const db = env.DB
+  const readAt = try nextReading(db)
+  const { results } = try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `SELECT item, paid_until AS paidUntil, charged, returned, disputed, subscription_id AS subscriptionId
+           FROM payments WHERE account_id = ? AND subscription_id IS NOT NULL ORDER BY paid_until DESC, id`,
+        )
+        .bind(accountId)
+        .all<PlanRow>(),
+    ),
+  )
+  const paid = results.map((row) => ({ ...row, disputed: row.disputed === 1 }))
+  const paidUntil = planPaidUntil(paid)
+  const current = paid.find((row) => opensTime(row) && row.paidUntil === paidUntil) ?? paid[0]
+  if (current === undefined) {
+    return
+  }
+  const subscription = try askStripe(env, Subscription, "GET", `/v1/subscriptions/${current.subscriptionId}`)
+  try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (account_id) DO UPDATE SET
+             item = excluded.item, subscription_id = excluded.subscription_id, paid_until = excluded.paid_until,
+             ending = excluded.ending, as_of = excluded.as_of
+           WHERE excluded.as_of > plans.as_of`,
+        )
+        .bind(accountId, current.item, current.subscriptionId, paidUntil, isEnding(subscription) ? 1 : 0, readAt)
+        .run(),
+    ),
+  )
+  const running = new Set(
+    paid.filter((row) => opensTime(row) && row.paidUntil > now).map((row) => row.subscriptionId),
+  )
+  if (running.size > 1) {
+    const both = [...running].sort().join(" and ")
+    try tellOwner(db, `${both}:twice`, `One account paid for two plans at the same time: ${both}. Look at them in Stripe.`, now)
+  }
+}
+
+export effect function syncPlanOfCustomer(env: Env, customerId: string, now: number): void!Refused {
+  const row = try orDie(
+    tryPromise(() =>
+      env.DB.prepare("SELECT account_id AS accountId FROM customers WHERE stripe_id = ?")
+        .bind(customerId)
+        .first<{ readonly accountId: string }>(),
+    ),
+  )
+  if (row !== null) {
+    try syncPlan(env, row.accountId, now)
+  }
+}

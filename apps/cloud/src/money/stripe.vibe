@@ -1,0 +1,189 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import { utf8Encode } from "@bluebox/core"
+import { standInAddress, type Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { anyHmacMatches, sendToStripe } from "./platform.ts"
+
+const STRIPE_ADDRESS = "https://api.stripe.com"
+const STRIPE_VERSION = "2026-12-16.endive"
+const SIGNATURE_SECONDS = 300
+const MOST_PAGES = 100
+
+type Fields = Readonly<Record<string, string>>
+
+schema Whole = Schema.Int
+
+export schema Named {
+  id: string
+}
+
+export schema PortalPage {
+  url: string
+}
+
+export schema Price {
+  id: string
+  active: boolean
+  currency: string
+  unit_amount: Whole | null
+  recurring: { interval: string, interval_count: Whole } | null
+}
+
+export schema PaymentIntent {
+  id: string
+  status: string
+  amount_received: Whole
+  currency: string
+  customer: string | null
+  latest_charge: { amount_refunded: Whole } | null
+}
+
+export schema InvoicePayment {
+  id: string
+  invoice: string
+  payment: { payment_intent?: string | null }
+}
+
+schema InvoiceLine {
+  quantity: Whole | null
+  period: { end: Whole }
+  pricing: { price_details?: { price: string } | null } | null
+  parent: { subscription_item_details?: { proration: boolean } | null } | null
+}
+
+export schema Invoice {
+  id: string
+  total: Whole
+  total_discount_amounts: readonly { amount: Whole }[] | null
+  parent: { subscription_details?: { subscription: string } | null } | null
+  lines: { data: readonly InvoiceLine[], has_more: boolean }
+}
+
+schema SessionLine {
+  quantity: Whole | null
+  price: Named | null
+}
+
+export schema CheckoutSession {
+  id: string
+  object: string
+  url: string | null
+  amount_total: Whole | null
+  payment_intent: string | null
+  invoice: string | null
+  total_details: { amount_discount: Whole } | null
+  line_items?: { data: readonly SessionLine[], has_more: boolean }
+}
+
+export schema Subscription {
+  id: string
+  customer: string
+  status: string
+  cancel_at: Whole | null
+  cancel_at_period_end: boolean
+}
+
+export schema Reversal {
+  id: string
+  payment_intent: string | null
+  status: string | null
+  created: Whole
+}
+
+export schema ToldAbout {
+  id?: string
+  object?: string
+  payment_intent?: string | null
+  invoice?: string | null
+  customer?: string | null
+}
+
+export schema StripeEvent {
+  id: string
+  type: string
+  data: { object: ToldAbout }
+}
+
+export function stripeReady(env: Env): boolean {
+  return Boolean(env.STRIPE_SECRET_KEY) && Boolean(env.STRIPE_WEBHOOK_SECRET)
+}
+
+export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
+  env: Env,
+  shape: S,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  fields: Fields = {},
+  onceKey?: string,
+): S["Type"]!Refused!S["DecodingServices"] {
+  const address = env.CLOUD_STRIPE_API ? standInAddress(env.CLOUD_STRIPE_API) : STRIPE_ADDRESS
+  if (address === undefined || !env.STRIPE_SECRET_KEY) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const form = new URLSearchParams(fields).toString()
+  const headers = {
+    authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+    "stripe-version": STRIPE_VERSION,
+    ...(onceKey === undefined ? {} : { "idempotency-key": onceKey }),
+  }
+  const answer =
+    tryPromise(() =>
+      sendToStripe({
+        url: `${address}${path}${method === "GET" && form !== "" ? `?${form}` : ""}`,
+        method,
+        headers,
+        ...(method === "POST" ? { form } : {}),
+      }),
+    ) catch effect () => {
+      try logWarning(`Stripe did not answer ${method} ${path}`)
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  if (answer.status !== 200) {
+    try logWarning(`Stripe answered ${answer.status} to ${method} ${path}`)
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return Schema.decodeUnknownEffect(shape)(answer.body) catch effect () => {
+    try logWarning(`Stripe answered ${method} ${path} in a shape we do not know`)
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export effect function listStripe<S extends Schema.ConstraintDecoder<{ readonly id: string }>>(
+  env: Env,
+  shape: S,
+  path: string,
+  fields: Fields = {},
+): readonly S["Type"][]!Refused!S["DecodingServices"] {
+  const page = Schema.Struct({ data: Schema.Array(shape), has_more: Schema.Boolean })
+  const found: S["Type"][] = []
+  let after: Fields = {}
+  for (let turn = 0; turn < MOST_PAGES; turn += 1) {
+    const answer = try askStripe(env, page, "GET", path, { ...fields, limit: "100", ...after })
+    found.push(...answer.data)
+    const last = answer.data.at(-1)
+    if (!answer.has_more || last === undefined) {
+      return found
+    }
+    after = { starting_after: last.id }
+  }
+  try logWarning(`Stripe has too many answers to GET ${path}`)
+  throw new Refused({ code: "PROVIDER_FAILED" })
+}
+
+export effect function signedByStripe(
+  secret: string,
+  header: string | null,
+  body: Uint8Array,
+  now: number,
+): boolean!! {
+  const parts = (header ?? "").split(",").map((part) => part.trim())
+  const valuesOf = (name: string) =>
+    parts.filter((part) => part.startsWith(`${name}=`)).map((part) => part.slice(name.length + 1))
+  const [time = "", ...moreTimes] = valuesOf("t")
+  if (!/^\d{1,12}$/.test(time) || moreTimes.length > 0 || Math.abs(now - Number(time)) > SIGNATURE_SECONDS) {
+    return false
+  }
+  const signatures = valuesOf("v1").filter((signature) => /^[0-9a-f]{64}$/i.test(signature))
+  const signed = new Uint8Array([...utf8Encode(`${time}.`), ...body])
+  return try orDie(tryPromise(() => anyHmacMatches(secret, signed, signatures)))
+}

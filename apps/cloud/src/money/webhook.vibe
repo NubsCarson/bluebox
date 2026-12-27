@@ -1,0 +1,73 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import type { D1Database } from "@cloudflare/workers-types"
+import type { Env } from "../env.vibe"
+import { Refused, json, type Asked } from "../http.vibe"
+import { settlePayment, syncPlanOfCustomer } from "./payments.vibe"
+import { InvoicePayment, StripeEvent, listStripe, signedByStripe, type ToldAbout } from "./stripe.vibe"
+
+const MOST_EVENT_BYTES = 1_000_000
+
+effect function paymentsBehind(env: Env, about: ToldAbout): readonly string[]!Refused {
+  if (about.object === "payment_intent" && about.id !== undefined) {
+    return [about.id]
+  }
+  if (typeof about.payment_intent === "string") {
+    return [about.payment_intent]
+  }
+  const invoice = about.object === "invoice" ? about.id : about.object === "checkout.session" ? about.invoice : null
+  if (typeof invoice !== "string") {
+    return []
+  }
+  const bills = try listStripe(env, InvoicePayment, "/v1/invoice_payments", { invoice })
+  return bills.flatMap((bill) => bill.payment.payment_intent ?? [])
+}
+
+export effect function lookAgain(env: Env, about: ToldAbout, now: number): void!Refused {
+  for (const paymentId of try paymentsBehind(env, about)) {
+    try settlePayment(env, paymentId, now)
+  }
+  if (about.object === "subscription" && typeof about.customer === "string") {
+    try syncPlanOfCustomer(env, about.customer, now)
+  }
+}
+
+effect function alreadyDone(db: D1Database, event: StripeEvent, now: number): boolean!! {
+  const [, seen] = try orDie(
+    tryPromise(() =>
+      db.batch<{ readonly doneAt: number | null }>([
+        db.prepare("INSERT OR IGNORE INTO stripe_events (id, type, received_at) VALUES (?, ?, ?)").bind(event.id, event.type, now),
+        db.prepare("SELECT done_at AS doneAt FROM stripe_events WHERE id = ?").bind(event.id),
+      ]),
+    ),
+  )
+  return typeof seen?.results[0]?.doneAt === "number"
+}
+
+export effect function hearStripe(asked: Asked): Response!Refused {
+  const { env, now, request } = asked
+  if (!env.STRIPE_WEBHOOK_SECRET) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const body = new Uint8Array(
+    tryPromise(() => request.arrayBuffer()) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    },
+  )
+  if (body.byteLength > MOST_EVENT_BYTES) {
+    throw new Refused({ code: "TOO_LARGE" })
+  }
+  if (!(try signedByStripe(env.STRIPE_WEBHOOK_SECRET, request.headers.get("stripe-signature"), body, now))) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  const event =
+    Schema.decodeUnknownEffect(Schema.fromJsonString(StripeEvent))(new TextDecoder().decode(body)) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+  if (!(try alreadyDone(env.DB, event, now))) {
+    try lookAgain(env, event.data.object, now)
+    try orDie(
+      tryPromise(() => env.DB.prepare("UPDATE stripe_events SET done_at = ? WHERE id = ?").bind(now, event.id).run()),
+    )
+  }
+  return json(200, { received: true })
+}

@@ -218,21 +218,41 @@ export effect function recordPayment(
   facts: PaymentFacts,
   now: number,
 ): void!Refused {
-  const credit = Plans.creditMicros(facts.item)
   const day = dayOf(now)
-  try changeWallet(db, accountId, now, (wallet) => ({
-    event: {
-      type: "recordPayment",
-      id: facts.id,
-      credit,
-      refunded: shareReturned(credit, facts.charged, facts.returned),
-      disputed: facts.disputed,
-      asOf: facts.readAt,
-      day,
-    },
+  try changeWallet(db, accountId, now, (wallet) => {
+    const credit = wallet.payments.find((payment) => payment.id === facts.id)?.credit ?? Plans.creditMicros(facts.item)
+    return {
+      event: {
+        type: "recordPayment",
+        id: facts.id,
+        credit,
+        refunded: shareReturned(credit, facts.charged, facts.returned),
+        disputed: facts.disputed,
+        asOf: facts.readAt,
+        day,
+      },
+      otherwise: "BAD_REQUEST",
+      line: (next) => ({ kind: "payment", amount: left(next) - left(wallet), day, paymentId: facts.id }),
+    }
+  })
+}
+
+export effect function setWallet(
+  db: D1Database,
+  accountId: string,
+  event: Extract<Event, { readonly type: "stop" | "resume" | "freeze" | "unfreeze" | "setDayLimit" }>,
+  now: number,
+): boolean!Refused {
+  return (changeWallet(db, accountId, now, () => ({
+    event,
     otherwise: "BAD_REQUEST",
-    line: (next) => ({ kind: "payment", amount: left(next) - left(wallet), day, paymentId: facts.id }),
-  }))
+    line: () => ({ kind: "setting", amount: 0, day: dayOf(now) }),
+  })) |> Effect.as(%, true)) catch effect (refused) => {
+    if (refused.code !== "BAD_REQUEST") {
+      throw refused
+    }
+    return false
+  }
 }
 
 export function usedOn(wallet: Wallet, now: number): number {
