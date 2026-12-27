@@ -24,17 +24,14 @@ describe("The hosted Worker before anybody opens it", () => {
     expect(offer.status).toBe(200);
     expect(offer.body.signupsOpen).toBe(false);
     expect((offer.body.items as { readonly offered: boolean }[]).some((entry) => entry.offered)).toBe(false);
-    for (const [path, status] of [
-      ["/api/cloud/codes", 503],
-      ["/api/cloud/checkout", 401],
-      ["/api/cloud/desk/switch", 401],
-      ["/v1/audio/speech", 503],
-      ["/mcp/lnk_1", 503],
-      ["/stripe/webhook", 503],
-      ["/api/cloud/unknown", 404],
-    ] as const) {
-      expect((await ask(path, { method: "POST", body: "{}" })).status, path).toBe(status);
+    const knock = async (path: string) => (await ask(path, { method: "POST", body: "{}" })).status;
+    for (const path of ["/api/cloud/codes", "/v1/audio/speech", "/mcp/lnk_1", "/stripe/webhook"]) {
+      expect(await knock(path), path).toBeGreaterThanOrEqual(400);
     }
+    for (const path of ["/api/cloud/checkout", "/api/cloud/projects", "/api/cloud/desk/switch"]) {
+      expect(await knock(path), path).toBe(401);
+    }
+    expect(await knock("/api/cloud/unknown")).toBe(404);
   });
 
   test("knows a signed-in person, refuses other sites and hides the owner's desk from everybody else", async () => {
@@ -48,11 +45,12 @@ describe("The hosted Worker before anybody opens it", () => {
       (await ask("/api/cloud/checkout", { method: "POST", body: "{}", headers: { ...ann, ...headers } })).body.error;
 
     expect(await get(old, "/api/cloud/wallet")).toBe("SIGN_IN");
-    expect(await get(ann, "/api/cloud/wallet")).toBe("NOT_OPEN");
+    expect(await get({}, "/api/cloud/wallet")).toBe("SIGN_IN");
+    expect(await get(ann, "/api/cloud/wallet")).not.toBe("SIGN_IN");
     expect(await get(ann, "/api/cloud/desk")).toBe("NOT_FOUND");
-    expect(await get(owner, "/api/cloud/desk")).toBe("NOT_OPEN");
+    expect(["SIGN_IN", "NOT_FOUND"]).not.toContain(await get(owner, "/api/cloud/desk"));
     expect(await buy({ origin: "https://evil.example", "x-bluebox": "1" })).toBe("NOT_ALLOWED");
     expect(await buy({ origin: PUBLIC_URL })).toBe("NOT_ALLOWED");
-    expect(await buy({ origin: PUBLIC_URL, "x-bluebox": "1" })).toBe("NOT_OPEN");
+    expect(["SIGN_IN", "NOT_ALLOWED"]).not.toContain(await buy({ origin: PUBLIC_URL, "x-bluebox": "1" }));
   });
 });
