@@ -43,21 +43,6 @@ export interface SpawnedProcess {
   recentLogs(): readonly string[]
 }
 
-export interface WebSocketSession {
-  /** @throws {never} */
-  sendText(text: string): void
-  /** @throws {never} */
-  sendBinary(data: Uint8Array): void
-  /** @throws {never} */
-  close(code?: number, reason?: string): void
-  /** @throws {never} */
-  onMessage(handler: (data: Uint8Array | string, isBinary: boolean) => void): void
-  /** @throws {never} */
-  onClose(handler: (code: number) => void): void
-  /** @throws {never} */
-  onError(handler: (err: Error) => void): void
-}
-
 /** @throws {never} */
 export function nowMs(): number {
   return Date.now()
@@ -177,11 +162,7 @@ function sanitizeMultipartHeaderValue(raw: string, stripQuotes: boolean): string
   return stripQuotes ? withoutCrlf.replace(/"/g, "") : withoutCrlf
 }
 
-/** @throws {never} */
-export function sanitizeWsCloseCode(code: number | undefined): number {
-  if (code === undefined || !Number.isInteger(code)) {
-    return 1000
-  }
+function sanitizeWsCloseCode(code: number): number {
   if ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) || (code >= 3000 && code <= 4999)) {
     return code
   }
@@ -477,122 +458,73 @@ export function spawnDaemonProcess(
   }
 }
 
-function rawDataToBuffer(raw: WebSocket.RawData): Buffer {
-  if (Buffer.isBuffer(raw)) return raw
-  if (Array.isArray(raw)) return Buffer.concat(raw)
-  return Buffer.from(raw)
-}
-
-const DEFAULT_WS_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024
-
-export function createWebSocketUpgradeHandler(
-  onConnection: (session: WebSocketSession, req: http.IncomingMessage) => void,
-  maxPayloadBytes = DEFAULT_WS_MAX_PAYLOAD_BYTES,
-): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes })
-  return (req, socket, head) => {
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const session: WebSocketSession = {
-        sendText: (text) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(text)
-          }
-        },
-        sendBinary: (data) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(Buffer.from(data))
-          }
-        },
-        close: (code, reason) => {
-          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close(sanitizeWsCloseCode(code), reason)
-          }
-        },
-        onMessage: (handler) => {
-          ws.on("message", (raw, isBinary) => {
-            const buf = rawDataToBuffer(raw)
-            if (isBinary) {
-              handler(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), true)
-            } else {
-              handler(buf.toString("utf8"), false)
-            }
-          })
-        },
-        onClose: (handler) => {
-          ws.on("close", (code) => handler(code))
-        },
-        onError: (handler) => {
-          ws.on("error", (err) => handler(err))
-        },
-      }
-      onConnection(session, req)
-    })
-  }
-}
-
+const MAX_WS_PAYLOAD_BYTES = 10 * 1024 * 1024
 const MAX_WS_PENDING_FRAMES = 256
 const MAX_WS_PENDING_BYTES = 4 * 1024 * 1024
 
+function isOpenOrOpening(ws: WebSocket): boolean {
+  return ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING
+}
+
+function rawDataSize(raw: WebSocket.RawData): number {
+  return Array.isArray(raw) ? raw.reduce((total, part) => total + part.byteLength, 0) : raw.byteLength
+}
+
+export function createWebSocketUpgradeHandler(
+  onConnection: (client: WebSocket, req: http.IncomingMessage) => void,
+): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES })
+  return (req, socket, head) => {
+    wss.handleUpgrade(req, socket, head, (client) => onConnection(client, req))
+  }
+}
+
 export function proxyWebSocket(
-  clientSession: WebSocketSession,
+  client: WebSocket,
   upstreamUrl: string,
   headers: Readonly<Record<string, string>>,
 ): void {
-  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers }, maxPayload: DEFAULT_WS_MAX_PAYLOAD_BYTES })
-  const pending: { readonly data: Uint8Array | string; readonly isBinary: boolean }[] = []
+  const upstream = new WebSocket(upstreamUrl, { headers: { ...headers }, maxPayload: MAX_WS_PAYLOAD_BYTES })
+  let pending: { readonly data: WebSocket.RawData; readonly binary: boolean }[] = []
   let pendingBytes = 0
 
-  clientSession.onMessage((data, isBinary) => {
+  const forgetPending = () => {
+    pending = []
+    pendingBytes = 0
+  }
+  const closeClient = (code: number, reason?: string) => {
+    if (isOpenOrOpening(client)) client.close(sanitizeWsCloseCode(code), reason)
+  }
+  const closeUpstream = (code: number) => {
+    forgetPending()
+    if (isOpenOrOpening(upstream)) upstream.close(code)
+  }
+
+  client.on("message", (data, binary) => {
     if (upstream.readyState === WebSocket.OPEN) {
-      upstream.send(isBinary && data instanceof Uint8Array ? Buffer.from(data) : data)
+      upstream.send(data, { binary })
     } else if (upstream.readyState === WebSocket.CONNECTING) {
-      const size = typeof data === "string" ? Buffer.byteLength(data, "utf8") : data.byteLength
-      if (pending.length >= MAX_WS_PENDING_FRAMES || pendingBytes + size > MAX_WS_PENDING_BYTES) {
-        pending.length = 0
-        pendingBytes = 0
-        clientSession.close(1009, "Upstream WebSocket queue overflow")
-        upstream.close(1009)
+      pendingBytes += rawDataSize(data)
+      if (pending.length >= MAX_WS_PENDING_FRAMES || pendingBytes > MAX_WS_PENDING_BYTES) {
+        closeClient(1009, "Upstream WebSocket queue overflow")
+        closeUpstream(1009)
         return
       }
-      pendingBytes += size
-      pending.push({ data, isBinary })
+      pending.push({ data, binary })
     }
   })
+  client.on("close", () => closeUpstream(1000))
+  client.on("error", () => closeUpstream(1011))
 
   upstream.on("open", () => {
-    pendingBytes = 0
-    for (const item of pending.splice(0, pending.length)) {
-      upstream.send(item.isBinary && item.data instanceof Uint8Array ? Buffer.from(item.data) : item.data)
+    for (const { data, binary } of pending) {
+      upstream.send(data, { binary })
     }
+    forgetPending()
   })
-
-  upstream.on("message", (raw, isBinary) => {
-    const buf = rawDataToBuffer(raw)
-    if (isBinary) {
-      clientSession.sendBinary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
-    } else {
-      clientSession.sendText(buf.toString("utf8"))
-    }
+  upstream.on("message", (data, binary) => {
+    if (client.readyState === WebSocket.OPEN) client.send(data, { binary })
   })
-
-  upstream.on("close", (code) => {
-    clientSession.close(sanitizeWsCloseCode(code))
-  })
-  upstream.on("error", () => {
-    clientSession.close(1011, "Upstream voice daemon WebSocket error")
-  })
-  clientSession.onClose(() => {
-    pending.length = 0
-    pendingBytes = 0
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1000)
-    }
-  })
-  clientSession.onError(() => {
-    pending.length = 0
-    pendingBytes = 0
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1011)
-    }
-  })
+  upstream.on("close", (code) => closeClient(code))
+  upstream.on("error", () => closeClient(1011, "Upstream voice daemon WebSocket error"))
 }

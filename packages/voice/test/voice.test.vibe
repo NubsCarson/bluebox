@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest"
 import { DEFAULT_LOCAL_VOICES, DEFAULT_VOICE_ID, Voice, base64Decode, safeJsonStringify } from "@bluebox/core"
 import {
   CARTESIA_DEFAULT_VERSION,
-  MAX_WS_STT_BUFFER_BYTES,
   computePcm16Rms,
   concatPcm16,
   createVoiceClient,
@@ -19,7 +18,9 @@ import {
   inspectVoiceEnvironment,
   resamplePcm16,
   synthesizeTestSpeechPcm16,
+  type VoiceError,
 } from "../src/index.vibe"
+import { findFreePort, findWorkerPython, runVoiceScript } from "./worker.ts"
 
 module node {
   import * as fs from "node:fs"
@@ -618,9 +619,9 @@ describe('Voice.Machine lifecycle, consent gating, and synthesis safety (spec/vo
   )
 })
 
-describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+describe('Cartesia and OpenAI HTTP router (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
   it.live(
-    'serves /tts/bytes, /voices, /voices/clone, /v1/audio/*, /tts/websocket, and /stt/websocket with auth, query validation, and buffer limits (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")',
+    'serves /tts/bytes, /voices, /voices/clone, and /v1/audio/* with auth, query validation, and body limits (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")',
     effect () => {
       provide Voice.machine() {
         const voiceMachine = try Voice.Machine
@@ -789,6 +790,139 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
             )
             try Effect.try(() => assert.strictEqual(cloneSynthRes.status, 501))
 
+            try Effect.try(() => {
+              assert.strictEqual(healthRes.headers["x-content-type-options"], "nosniff")
+              assert.strictEqual(healthRes.headers["cache-control"], "no-store")
+              assert.strictEqual(ttsRes.headers["x-content-type-options"], "nosniff")
+            })
+
+            const oddAlignedBuf = new Uint8Array(201)
+            oddAlignedBuf.fill(0x20, 1)
+            const oddTranscript = try client.transcribe({
+              audio: oddAlignedBuf.subarray(1),
+              encoding: "pcm_s16le",
+              sampleRate: 16000,
+            })
+            const mulawSilenceTranscript = try client.transcribe({
+              audio: new Uint8Array(200).fill(0x7f),
+              encoding: "pcm_mulaw",
+              sampleRate: 8000,
+            })
+            const hugeJsonTts = try tryPromise(() =>
+              requestHttp(
+                `${server.baseUrl}/tts/bytes`,
+                "POST",
+                { ...authHeaders, "Content-Type": "application/json" },
+                JSON.stringify({ transcript: "a".repeat(1_200_000) }),
+              ),
+            )
+            const probes = try Effect.try(() => startDaemonLifecycleProbes())
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+              const stillRunning = try Effect.try(() => probes.isStubbornAlive() || probes.isMissingAlive())
+              if (!stillRunning) {
+                break
+              }
+              try sleep(Duration.millis(25))
+            }
+            const lifecycle = try Effect.try(() => ({
+              aliveAfterSigterm: probes.aliveAfterSigterm,
+              deadAfterSigkill: !probes.isStubbornAlive(),
+              missingBinDead: !probes.isMissingAlive(),
+            }))
+            const sup = createVoiceDaemonSupervisor({
+              host: "127.0.0.1",
+              port: 1,
+              pythonPath: "/nonexistent-bluebox-python-xyz",
+              startupTimeoutMs: 400,
+            })
+            const supStopRes = try sup.stop()
+            const abruptUpstream = try tryPromise(() => startAbruptCloseWsServer())
+            const proxyClient = createVoiceClient({ mode: "daemon", baseUrl: abruptUpstream.baseUrl })
+            const proxyHandler = createVoiceHttpHandler({ client: proxyClient, daemonBaseUrl: abruptUpstream.baseUrl, apiKey })
+            const proxyWsServer = try tryPromise(() => startHttpServer(proxyHandler))
+            const proxiedCloseCode = try ensuring(
+              tryPromise(() => connectWsAndAwaitClose(`${proxyWsServer.wsBaseUrl}/tts/websocket`, authHeaders)),
+              effect {
+                try Effect.promise(() => proxyWsServer.close())
+                try Effect.promise(() => abruptUpstream.close())
+              },
+            )
+            try Effect.try(() => {
+              assert.strictEqual(oddTranscript.text.length > 0, true)
+              assert.strictEqual(mulawSilenceTranscript.text, "")
+              assert.strictEqual(hugeJsonTts.status, 413)
+              assert.strictEqual(lifecycle.aliveAfterSigterm, true)
+              assert.strictEqual(lifecycle.deadAfterSigkill, true)
+              assert.strictEqual(lifecycle.missingBinDead, true)
+              assert.strictEqual(supStopRes, undefined)
+              assert.strictEqual(proxiedCloseCode, 1000)
+            })
+          },
+          Effect.promise(() => server.close()),
+        )
+      }
+    },
+  )
+})
+
+const workerPython = findWorkerPython()
+
+effect function withWorker<A, E>(run: (worker: { readonly url: string; readonly port: number }) => A!E): A!(E | VoiceError) {
+  const dataDir = try orDie(Effect.try(() => createTempDir()))
+  const port = try orDie(tryPromise(() => findFreePort()))
+  const worker = createVoiceDaemonSupervisor({ port, dataDir, pythonPath: workerPython, testSynth: true, skipWarmup: true })
+  return try ensuring(
+    effect {
+      try worker.start()
+      return try run({ url: worker.baseUrl, port })
+    },
+    effect {
+      worker.stop() catch () => undefined
+      try Effect.sync(() => removeTempDir(dataDir))
+    },
+  )
+}
+
+describe.skipIf(workerPython === undefined)('the Python worker in its test mode, behind the router that real use goes through (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
+  it.live(
+    'speaks, listens, clones only with consent, streams over /tts/websocket and /stt/websocket, and keeps its limits (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")',
+    effect () => {
+      const dataDir = try Effect.try(() => createTempDir())
+      const port = try tryPromise(() => findFreePort())
+      const apiKey = "bluebox-test-key-02"
+      const authHeaders = { "X-API-Key": apiKey }
+      provide Voice.machine() {
+        const machine = try Voice.Machine
+        const worker = createVoiceDaemonSupervisor({ port, dataDir, pythonPath: workerPython, apiKey, testSynth: true, skipWarmup: true, machine })
+        const client = createVoiceClient({ mode: "daemon", baseUrl: worker.baseUrl, apiKey, machine })
+        const server = try tryPromise(() => startHttpServer(createVoiceHttpHandler({ client, apiKey })))
+        try ensuring(
+          effect {
+            try worker.start()
+            const { daemonStatus, voices } = try client.syncMachine()
+            const speech = try client.synthesize({ text: "Hello from the worker", sampleRate: 16000 })
+            const heard = try client.transcribe({ audio: speech.audio, mimeType: "audio/wav" })
+            const silence = try client.transcribe({ audio: encodePcm16ToWav(new Int16Array(16000), 16000) })
+            try Effect.try(() => {
+              assert.strictEqual(daemonStatus, "DaemonReady")
+              assert.strictEqual(voices.length >= DEFAULT_LOCAL_VOICES.length, true)
+              assert.strictEqual(decodeWavToPcm16(speech.audio)?.sampleRate, 16000)
+              assert.strictEqual(heard.text.length > 0, true)
+              assert.strictEqual(silence.text, "")
+            })
+
+            const refusedClone = client.cloneVoice({ clip: speech.audio, name: "No", speakerConsent: false }) catch (err) => err._tag
+            const cloned = try client.cloneVoice({ clip: speech.audio, name: "Studio Host", speakerConsent: true })
+            const cloneSpeech = client.synthesize({ text: "Refuse fake clone", voiceId: cloned.id }) catch (err) => err._tag
+            try client.deleteVoice(cloned.id)
+            const remaining = try client.listVoices()
+            try Effect.try(() => {
+              assert.strictEqual(refusedClone, "VoiceCloneConsentError")
+              assert.strictEqual(cloned.consent_recorded, true)
+              assert.strictEqual(cloneSpeech, "VoiceCloneCapabilityError")
+              assert.strictEqual(remaining.some((voice) => voice.id === cloned.id), false)
+            })
+
             const wsTtsFrames = try tryPromise(() =>
               runWsTtsSession(`${server.wsBaseUrl}/tts/websocket?cartesia_version=2026-08-14`, authHeaders, [
                 {
@@ -882,10 +1016,10 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
               assert.strictEqual(badWsEncoding.frames[0]?.status_code, 400)
             })
 
-            const oversizedChunk = new Uint8Array(Math.floor(MAX_WS_STT_BUFFER_BYTES / 2) + 1024)
+            const oversizedChunk = new Uint8Array(5 * 1024 * 1024 + 1024)
             const overflowWs = try tryPromise(() =>
               runWsSttSession(
-                `${server.wsBaseUrl}/stt/websocket?sample_rate=16000`,
+                `${worker.baseUrl.replace("http", "ws")}/stt/websocket?sample_rate=16000`,
                 authHeaders,
                 [oversizedChunk, oversizedChunk],
                 false,
@@ -894,76 +1028,56 @@ describe('Cartesia and OpenAI HTTP + WebSocket router (spec/voice/index.md, "Sto
             try Effect.try(() => {
               assert.strictEqual(overflowWs.closeCode, 1009)
               assert.strictEqual(overflowWs.frames[0]?.status_code, 413)
-              assert.strictEqual(healthRes.headers["x-content-type-options"], "nosniff")
-              assert.strictEqual(healthRes.headers["cache-control"], "no-store")
-              assert.strictEqual(ttsRes.headers["x-content-type-options"], "nosniff")
-            })
-
-            const oddAlignedBuf = new Uint8Array(201)
-            oddAlignedBuf.fill(0x20, 1)
-            const oddTranscript = try client.transcribe({
-              audio: oddAlignedBuf.subarray(1),
-              encoding: "pcm_s16le",
-              sampleRate: 16000,
-            })
-            const mulawSilenceTranscript = try client.transcribe({
-              audio: new Uint8Array(200).fill(0x7f),
-              encoding: "pcm_mulaw",
-              sampleRate: 8000,
-            })
-            const hugeJsonTts = try tryPromise(() =>
-              requestHttp(
-                `${server.baseUrl}/tts/bytes`,
-                "POST",
-                { ...authHeaders, "Content-Type": "application/json" },
-                JSON.stringify({ transcript: "a".repeat(1_200_000) }),
-              ),
-            )
-            const probes = try Effect.try(() => startDaemonLifecycleProbes())
-            for (let attempt = 0; attempt < 40; attempt += 1) {
-              const stillRunning = try Effect.try(() => probes.isStubbornAlive() || probes.isMissingAlive())
-              if (!stillRunning) {
-                break
-              }
-              try sleep(Duration.millis(25))
-            }
-            const lifecycle = try Effect.try(() => ({
-              aliveAfterSigterm: probes.aliveAfterSigterm,
-              deadAfterSigkill: !probes.isStubbornAlive(),
-              missingBinDead: !probes.isMissingAlive(),
-            }))
-            const sup = createVoiceDaemonSupervisor({
-              host: "127.0.0.1",
-              port: 1,
-              pythonPath: "/nonexistent-bluebox-python-xyz",
-              startupTimeoutMs: 400,
-            })
-            const supStopRes = try sup.stop()
-            const abruptUpstream = try tryPromise(() => startAbruptCloseWsServer())
-            const proxyClient = createVoiceClient({ mode: "daemon", baseUrl: abruptUpstream.baseUrl })
-            const proxyHandler = createVoiceHttpHandler({ client: proxyClient, daemonBaseUrl: abruptUpstream.baseUrl, apiKey })
-            const proxyWsServer = try tryPromise(() => startHttpServer(proxyHandler))
-            const proxiedCloseCode = try ensuring(
-              tryPromise(() => connectWsAndAwaitClose(`${proxyWsServer.wsBaseUrl}/tts/websocket`, authHeaders)),
-              effect {
-                try Effect.promise(() => proxyWsServer.close())
-                try Effect.promise(() => abruptUpstream.close())
-              },
-            )
-            try Effect.try(() => {
-              assert.strictEqual(oddTranscript.text.length > 0, true)
-              assert.strictEqual(mulawSilenceTranscript.text, "")
-              assert.strictEqual(hugeJsonTts.status, 413)
-              assert.strictEqual(lifecycle.aliveAfterSigterm, true)
-              assert.strictEqual(lifecycle.deadAfterSigkill, true)
-              assert.strictEqual(lifecycle.missingBinDead, true)
-              assert.strictEqual(supStopRes, undefined)
-              assert.strictEqual(proxiedCloseCode, 1000)
             })
           },
-          Effect.promise(() => server.close()),
+          effect {
+            try Effect.promise(() => server.close())
+            worker.stop() catch () => undefined
+            try Effect.sync(() => removeTempDir(dataDir))
+          },
         )
       }
     },
+    60000,
+  )
+
+  it.live(
+    'the voice scripts hear and speak through the worker, with a stand-in for the sound card (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")',
+    () =>
+      withWorker(
+        effect ({ url }) => {
+          const python = workerPython ?? "python3"
+          const duplex = try tryPromise(() =>
+            runVoiceScript(
+              python,
+              "bluebox_mac_duplex.py",
+              ["duplex", "--bluebox-url", url, "--input-device", "default", "--output-device", "test speakers", "--sample-rate", "16000", "--silence-hold-ms", "300"],
+              (event) =>
+                event.type === "heard" ? { type: "speak", text: "We open at nine." } : event.type === "spoke" ? { type: "stop" } : undefined,
+            ),
+          )
+          const turn = try tryPromise(() =>
+            runVoiceScript(python, "bluebox_voice_turn.py", ["--say", "Hello", "--listen", "--no-chime", "--silence-ms", "200", "--voice-url", url]),
+          )
+          const refused =
+            tryPromise({
+              try: () => runVoiceScript(python, "bluebox_voice_turn.py", ["--say", "Hello", "--voice", "nobody", "--voice-url", url]),
+              catch: (cause) => String(cause),
+            }) catch (reason) => reason
+          try Effect.try(() => {
+            assert.deepStrictEqual(duplex.map((event) => event.type), ["ready", "heard", "spoke", "stopped"])
+            assert.strictEqual(duplex[0]?.outputDevice, "Test Speakers")
+            assert.strictEqual(duplex[1]?.text, "bluebox local voice test transcript")
+            assert.strictEqual(Number(duplex[1]?.audioMs) >= 1000, true)
+            assert.strictEqual(duplex[2]?.text, "We open at nine.")
+            assert.strictEqual(Number(duplex[2]?.durationMs) > 400, true)
+            assert.strictEqual(turn[0]?.ok, true)
+            assert.strictEqual(turn[0]?.ttsEngine, "test-synth")
+            assert.strictEqual(turn[0]?.heard, "bluebox local voice test transcript")
+            assert.strictEqual(String(refused).includes("bluebox_voice_turn.py ended with 1"), true)
+          })
+        },
+      ),
+    60000,
   )
 })

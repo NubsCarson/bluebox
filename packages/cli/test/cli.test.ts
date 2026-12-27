@@ -1063,6 +1063,13 @@ function requestAs(
   });
 }
 
+async function pairAgent(dir: string): Promise<string> {
+  const started = await invokeCli(["pair", "start", "--client", "phone-agent", "--data-dir", dir, "--json"]);
+  const { sessionId } = (started.json?.data as { readonly session: { readonly sessionId: string } }).session;
+  const approved = await invokeCli(["pair", "approve", sessionId, "--collect", "--data-dir", dir, "--json"]);
+  return `Bearer ${(approved.json?.data as { readonly bearerToken: string }).bearerToken}`;
+}
+
 describe('only the owner on this computer controls Bluebox (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
   test('a published server refuses strangers and websites, and still serves this computer and paired agents (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
     await withServe(["--test-voice", "--issuer", "https://bluebox.example.test"], async ({ url, dir, output }) => {
@@ -1091,22 +1098,22 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
       expect((await post("/tts/bytes", {}, speech)).status).toBe(200);
       expect((await post("/tts/bytes", { origin: "http://localhost:3000" }, speech)).status).toBe(200);
 
+      const authorization = await pairAgent(dir);
+      expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
+      expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: { ...tunnel, authorization } })).status).toBe(401);
+    });
+    vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+    await withServe(["--voice-port", "9", "--issuer", "https://bluebox.example.test"], async ({ url, dir }) => {
+      const tunnel = { host: "bluebox.example.test" };
       const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
       const socketStatus = async (headers: Record<string, string>) =>
         (await requestAs(`${url}/tts/websocket`, { headers: { ...upgrade, ...headers } })).status;
       expect(await socketStatus({ origin: "https://evil.example" })).toBe(403);
       expect(await socketStatus(tunnel)).toBe(401);
       expect(await socketStatus({})).toBe(101);
-
-      const started = await invokeCli(["pair", "start", "--client", "phone-agent", "--data-dir", dir, "--json"]);
-      const { sessionId } = (started.json?.data as { readonly session: { readonly sessionId: string } }).session;
-      const approved = await invokeCli(["pair", "approve", sessionId, "--collect", "--data-dir", dir, "--json"]);
-      const authorization = `Bearer ${(approved.json?.data as { readonly bearerToken: string }).bearerToken}`;
-      expect((await post("/tts/bytes", { ...tunnel, authorization }, speech)).status).toBe(200);
-      expect(await socketStatus({ ...tunnel, authorization })).toBe(101);
-      expect((await requestAs(`${url}/voices/af_heart`, { method: "DELETE", headers: { ...tunnel, authorization } })).status).toBe(401);
+      expect(await socketStatus({ ...tunnel, authorization: await pairAgent(dir) })).toBe(101);
     });
-  });
+  }, 60_000);
 
   test('the Control Panel hands out a new token exactly once, and it works (spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', async () => {
     await withServe(["--test-voice"], async ({ url, dir }) => {

@@ -904,13 +904,10 @@ class VoiceDaemonState:
                         detail=f"{self.clone_model_id} (cached, lazy-load on first clone synthesis)",
                     )
 
-        if self.allow_test_synth:
-            self.tts_statuses["test-synth"] = EngineStatus(
-                id="test-synth",
-                available=True,
-                ready=True,
-                warmup_ms=0.1,
-                detail="explicit BLUEBOX_VOICE_TEST_SYNTH=1 mode",
+    def add_test_engines(self) -> None:
+        for engine_id, statuses in (("test-synth", self.tts_statuses), ("test-stt", self.stt_statuses)):
+            statuses[engine_id] = EngineStatus(
+                id=engine_id, available=True, ready=True, detail="explicit BLUEBOX_VOICE_TEST_SYNTH=1 mode"
             )
 
     def _load_phonon_sync(self) -> None:
@@ -1012,6 +1009,8 @@ class VoiceDaemonState:
             return "faster-whisper"
         if self.fluidaudio_bin is not None:
             return "parakeet-v3"
+        if self.allow_test_synth:
+            return "test-stt"
         return "none"
 
     def resolve_voice(self, voice_spec: Any) -> dict[str, Any]:
@@ -1288,6 +1287,8 @@ class VoiceDaemonState:
                 return "faster-whisper"
             if self.fluidaudio_bin is not None:
                 return "parakeet-v3"
+        if self.allow_test_synth:
+            return "test-stt"
         raise HTTPException(status_code=503, detail="No local STT engine is loaded and ready.")
 
     def _transcribe_sync(
@@ -1299,6 +1300,8 @@ class VoiceDaemonState:
         if len(audio_16k) == 0:
             return "", language or "en", []
         peak = float(np.max(np.abs(audio_16k), initial=0.0))
+        if backend == "test-stt":
+            return "bluebox local voice test transcript" if peak > 0.001 else "", language or "en", []
         audio = audio_16k
         if 0.0 < peak < 0.25:
             audio = audio * min(4.0, 0.25 / peak)
@@ -1588,12 +1591,10 @@ def create_app(data_dir: Path, api_key: str | None = None, skip_warmup: bool = F
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if allow_test_synth:
+            state.add_test_engines()
         if skip_warmup:
             state.status = "ready" if allow_test_synth else "degraded"
-            if allow_test_synth:
-                state.tts_statuses["test-synth"] = EngineStatus(
-                    id="test-synth", available=True, ready=True, warmup_ms=0.0, detail="test synth"
-                )
         else:
             state.warmup_task = asyncio.create_task(state.warmup())
         try:

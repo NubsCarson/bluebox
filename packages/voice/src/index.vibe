@@ -28,7 +28,6 @@ export {
   DEFAULT_VOICE_DAEMON_HOST,
   DEFAULT_VOICE_DAEMON_PORT,
   type EngineStatusInfo,
-  MAX_WS_STT_BUFFER_BYTES,
   type PairedTokenCheck,
   type SampleRate,
   type SynthesizeRequest,

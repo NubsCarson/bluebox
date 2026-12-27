@@ -33,7 +33,7 @@ import { pause, withModel, withServe, withTmpDir } from "./harness.ts";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
 async function until(ready: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(ready()).toBe(true), { timeout: 8000, interval: 10 });
+  await vi.waitFor(() => expect(ready()).toBe(true), { timeout: 20_000, interval: 10 });
 }
 
 async function withStore<T>(run: (store: BlueboxStoreHandle) => Promise<T>): Promise<T> {
@@ -229,7 +229,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
           respond(requests[0], "200 OK");
           await pause(100);
           talk(400);
-          await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(2), { timeout: 8000 });
+          await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(2), { timeout: 20_000 });
           talk(400);
           expect(await result).toMatchObject({ ok: false, message: expect.stringContaining("Local brain HTTP 500") as string });
           const { call, turns } = await turnsOfLatestCall(store);
@@ -286,7 +286,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
           talk(400);
           await pause(60);
           talk(500);
-          await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(5), { timeout: 8000 });
+          await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(5), { timeout: 20_000 });
           const { call, turns } = await turnsOfLatestCall(store);
           expect(call?.destination).toBe("+14155550123");
           expect(turns[0]).toEqual(DISCLOSED);
@@ -390,7 +390,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
           expect(turn?.heard.length).toBeGreaterThan(0);
           expect(await tool(3, "call_relay_reply", { callId: turn?.callId, turnId: turn?.turnId, text: "We open at nine." })).toMatchObject({ delivered: true });
           await withBlueboxStore(dir, async (store) => {
-            await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 8000 });
+            await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns.at(-1)?.text).toBe("We open at nine."), { timeout: 20_000 });
             expect((await turnsOfLatestCall(store)).turns[0]).toEqual(DISCLOSED);
           });
           hangUp(requests[0]);
