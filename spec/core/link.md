@@ -8,7 +8,7 @@ A link lets an online agent reach the Bluebox on your own computer through one w
 
 ### Dialing, voice copying and contacts never pass a link, and the rest is chosen on the person's own computer
 
-These are the permissions agents already ask Bluebox for. Voice lists, speaking, transcribing and practice calls start allowed. Preparing a call, talking in a live call and reading the safety settings pass only after the person allows them on their own computer. Dialing a call, copying a voice and reading contacts never pass, whatever was allowed and whatever the safety settings say. So a real call still needs the person's yes on their own computer.
+These are the permissions agents already ask Bluebox for. Voice lists, speaking, transcribing and practice calls start allowed. Preparing a call, talking in a live call and reading the safety settings pass only after the person allows them on their own computer. Seeing the state of a call goes with preparing calls, and ending a call goes with talking in one. Dialing a call, copying a voice and reading contacts never pass, whatever was allowed and whatever the safety settings say. So a real call still needs the person's yes on their own computer.
 
 ```quint
 type Permission =
@@ -41,7 +41,7 @@ pure def lawACallIsNeverDialledThroughALink(permission: Permission): bool =
 
 ### A request passes only from an agent the person approved, to a connected computer, within the month's limits
 
-The person approves each agent and can remove each one. A link carries at most 100,000 requests and 10,000 connected minutes a month, then pauses until the next month. It never bills extra. A removed link stays removed.
+The person approves each agent and can remove each one. An approval lasts 30 days, then the agent asks again. A key of the same project may use the link too, until the key or its place on the link is removed. A link carries at most 100,000 requests and 10,000 minutes in use a month, then pauses until the next month. A minute counts when an agent uses the link in it, so a computer that only waits uses none. It never bills extra. A removed link stays removed.
 
 ```quint
 type LinkStatus = LinkOffline | LinkOnline | LinkRemoved

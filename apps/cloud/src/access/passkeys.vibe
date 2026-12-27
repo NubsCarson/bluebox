@@ -1,0 +1,147 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+import { base64Decode, base64UrlEncode, sha256Bytes, sha256Hex, utf8Decode } from "@bluebox/core"
+import { tryParseJsonRecord } from "@bluebox/mcp"
+import { one, sql, together } from "../db.vibe"
+import { Refused, readFields, textField, type Asked, type Person } from "../http.vibe"
+import { readPerson } from "../session.vibe"
+import { PASSKEYS_PER_ACCOUNT, readName } from "./account.vibe"
+import { isUsablePublicKey, signatureFits } from "./passkey-check.ts"
+import { newSecret } from "./secrets.ts"
+import { countTry } from "./tries.vibe"
+
+const CHALLENGE_SECONDS = 300
+const LONGEST_FIELD = 4_096
+const LONGEST_KEY_ID = 128
+const PERSON_WAS_THERE = 0x01
+const PERSON_WAS_CHECKED = 0x04
+const HAS_A_NEW_KEY = 0x40
+
+function rpId(asked: Asked): string {
+  return new URL(asked.env.CLOUD_PUBLIC_URL).hostname
+}
+
+export effect function newChallenge(asked: Asked): { readonly challenge: string; readonly rpId: string }!Refused {
+  try countTry(asked, "passkey-visitor")
+  const person = readPerson(asked) catch () => undefined
+  const challenge = newSecret()
+  try together(asked.env.DB, [
+    sql(
+      asked.env.DB,
+      "INSERT INTO passkey_challenges (hash, account_id, expires_at) VALUES (?, ?, ?)",
+      sha256Hex(challenge),
+      person?.accountId ?? null,
+      asked.now + CHALLENGE_SECONDS,
+    ),
+  ])
+  return { challenge, rpId: rpId(asked) }
+}
+
+interface Shown {
+  readonly clientData: Uint8Array
+  readonly authenticator: Uint8Array
+  readonly flags: number
+  readonly signCount: number
+  readonly askedBy: string | null
+}
+
+effect function readShown(
+  asked: Asked,
+  fields: Readonly<Record<string, unknown>>,
+  type: "webauthn.create" | "webauthn.get",
+): Shown!Refused {
+  const clientData = base64Decode(try textField(fields, "clientData", LONGEST_FIELD))
+  const authenticator = base64Decode(try textField(fields, "authenticatorData", LONGEST_FIELD))
+  const said = tryParseJsonRecord(utf8Decode(clientData))
+  const challenge = typeof said?.challenge === "string" ? said.challenge : ""
+  const waiting = try one<{ readonly askedBy: string | null }>(
+    asked.env.DB,
+    "DELETE FROM passkey_challenges WHERE hash = ? AND expires_at > ? RETURNING account_id AS askedBy",
+    sha256Hex(challenge),
+    asked.now,
+  )
+  const flags = authenticator[32] ?? 0
+  const fits =
+    waiting !== null &&
+    said?.type === type &&
+    said.origin === new URL(asked.env.CLOUD_PUBLIC_URL).origin &&
+    said.crossOrigin !== true &&
+    authenticator.length >= 37 &&
+    sha256Bytes(rpId(asked)).every((byte, at) => byte === authenticator[at]) &&
+    (flags & PERSON_WAS_THERE) !== 0 &&
+    (flags & PERSON_WAS_CHECKED) !== 0
+  if (waiting === null || !fits) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const signCount = new DataView(authenticator.buffer, authenticator.byteOffset).getUint32(33)
+  return { clientData, authenticator, flags, signCount, askedBy: waiting.askedBy }
+}
+
+function newKeyId(shown: Shown): string | undefined {
+  if ((shown.flags & HAS_A_NEW_KEY) === 0 || shown.authenticator.length < 55) {
+    return undefined
+  }
+  const length = ((shown.authenticator[53] ?? 0) << 8) | (shown.authenticator[54] ?? 0)
+  const id = shown.authenticator.subarray(55, 55 + length)
+  return length >= 16 && id.length === length ? base64UrlEncode(id) : undefined
+}
+
+export effect function addPasskey(asked: Asked, person: Person): void!Refused {
+  const fields = try readFields(asked.request)
+  const name = try readName(fields.name)
+  const id = try textField(fields, "id", LONGEST_KEY_ID)
+  const publicKey = try textField(fields, "publicKey", LONGEST_FIELD)
+  const shown = try readShown(asked, fields, "webauthn.create")
+  if (shown.askedBy !== person.accountId || newKeyId(shown) !== id || !isUsablePublicKey(base64Decode(publicKey))) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const [added] = try together(asked.env.DB, [
+    sql(
+      asked.env.DB,
+      `INSERT INTO passkeys (id, account_id, name, public_key, sign_count, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM passkeys WHERE account_id = ? AND removed_at IS NULL) < ?
+       ON CONFLICT (id) DO NOTHING`,
+      id,
+      person.accountId,
+      name,
+      publicKey,
+      shown.signCount,
+      asked.now,
+      person.accountId,
+      PASSKEYS_PER_ACCOUNT,
+    ),
+  ])
+  if (added !== 1) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+}
+
+export effect function usePasskey(asked: Asked): string!Refused {
+  try countTry(asked, "passkey-visitor")
+  const fields = try readFields(asked.request)
+  const id = try textField(fields, "id", LONGEST_KEY_ID)
+  const signature = base64Decode(try textField(fields, "signature", LONGEST_FIELD))
+  const shown = try readShown(asked, fields, "webauthn.get")
+  const known = try one<{ readonly publicKey: string; readonly accountId: string }>(
+    asked.env.DB,
+    `SELECT public_key AS publicKey, account_id AS accountId FROM passkeys WHERE id = ? AND removed_at IS NULL`,
+    id,
+  )
+  const signed = new Uint8Array([...shown.authenticator, ...sha256Bytes(shown.clientData)])
+  if (known === null || !signatureFits(base64Decode(known.publicKey), signed, signature)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const [counted] = try together(asked.env.DB, [
+    sql(
+      asked.env.DB,
+      `UPDATE passkeys SET sign_count = ?1
+       WHERE id = ?2 AND removed_at IS NULL AND (?1 > sign_count OR (?1 = 0 AND sign_count = 0))`,
+      shown.signCount,
+      id,
+    ),
+  ])
+  if (counted !== 1) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  return known.accountId
+}

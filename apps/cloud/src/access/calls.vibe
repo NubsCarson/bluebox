@@ -1,10 +1,42 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import type { AccountView } from "@bluebox/core"
+import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
-import { Refused } from "../http.vibe"
+import { Refused, readFields, textField, type Asked, type Person, type Reply } from "../http.vibe"
+import { closeMoney } from "../money/calls.vibe"
+import { addKey, addProject, closeAccess, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
+import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
+import { cameFromOurPages } from "../session.vibe"
+import { NO_COOKIE, askCode, openSession, tryCode } from "./sign-in.vibe"
 
-effect function closed(): never!Refused {
-  throw new Refused({ code: "NOT_OPEN" })
+const LONGEST_TEXT = 320
+const LONGEST_WINDOW = 86_400
+
+effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
+  return { gives: try viewAccount(asked.env, person) }
+}
+
+effect function fromOurPages(asked: Asked): void!Refused {
+  if (!cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+}
+
+effect function enter(asked: Asked, accountId: string): Reply<AccountView>!Refused {
+  const row = try one<{ readonly email: string }>(
+    asked.env.DB,
+    "SELECT email FROM accounts WHERE id = ? AND closed_at IS NULL",
+    accountId,
+  )
+  if (row === null) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const owner = row.email === asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
+  return {
+    gives: try viewAccount(asked.env, { accountId, email: row.email, owner }),
+    cookie: try openSession(asked.env, accountId, asked.now),
+  }
 }
 
 export const accessOpenCalls: OpenHandlers<
@@ -13,10 +45,26 @@ export const accessOpenCalls: OpenHandlers<
   | "POST /api/cloud/passkeys/challenge"
   | "POST /api/cloud/passkeys/sign-in"
 > = {
-  "POST /api/cloud/codes": closed,
-  "POST /api/cloud/sessions": closed,
-  "POST /api/cloud/passkeys/challenge": closed,
-  "POST /api/cloud/passkeys/sign-in": closed,
+  "POST /api/cloud/codes": effect (asked) => {
+    try fromOurPages(asked)
+    const fields = try readFields(asked.request)
+    return { gives: try askCode(asked, try textField(fields, "email", LONGEST_TEXT)) }
+  },
+  "POST /api/cloud/sessions": effect (asked) => {
+    try fromOurPages(asked)
+    const fields = try readFields(asked.request)
+    const codeId = try textField(fields, "codeId", LONGEST_TEXT)
+    const code = try textField(fields, "code", LONGEST_TEXT)
+    return try enter(asked, try tryCode(asked, codeId, code))
+  },
+  "POST /api/cloud/passkeys/challenge": effect (asked) => {
+    try fromOurPages(asked)
+    return { gives: try newChallenge(asked) }
+  },
+  "POST /api/cloud/passkeys/sign-in": effect (asked) => {
+    try fromOurPages(asked)
+    return try enter(asked, try usePasskey(asked))
+  },
 }
 
 export const accessPersonCalls: PersonHandlers<
@@ -29,14 +77,49 @@ export const accessPersonCalls: PersonHandlers<
   | "POST /api/cloud/projects/:id/keys"
   | "DELETE /api/cloud/keys/:id"
 > = {
-  "GET /api/cloud/account": closed,
-  "DELETE /api/cloud/account": closed,
-  "DELETE /api/cloud/sessions": closed,
-  "POST /api/cloud/passkeys": closed,
-  "DELETE /api/cloud/passkeys/:id": closed,
-  "POST /api/cloud/projects": closed,
-  "POST /api/cloud/projects/:id/keys": closed,
-  "DELETE /api/cloud/keys/:id": closed,
+  "GET /api/cloud/account": show,
+  "DELETE /api/cloud/account": effect (asked, person) => {
+    try closeMoney(asked.env, person.accountId, asked.now)
+    try closeAccess(asked.env, person.accountId, asked.now)
+    return { gives: null, cookie: NO_COOKIE }
+  },
+  "DELETE /api/cloud/sessions": effect (asked, person) => {
+    try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE hash = ?", person.sessionHash)])
+    return { gives: null, cookie: NO_COOKIE }
+  },
+  "POST /api/cloud/passkeys": effect (asked, person) => {
+    try addPasskey(asked, person)
+    return try show(asked, person)
+  },
+  "DELETE /api/cloud/passkeys/:id": effect (asked, person) => {
+    try removeOwn(asked.env.DB, "passkeys", asked.params.id ?? "", person.accountId, asked.now)
+    return try show(asked, person)
+  },
+  "POST /api/cloud/projects": effect (asked, person) => {
+    const fields = try readFields(asked.request)
+    try addProject(asked.env.DB, person.accountId, try readName(fields.name), asked.now)
+    return try show(asked, person)
+  },
+  "POST /api/cloud/projects/:id/keys": effect (asked, person) => {
+    const projectId = asked.params.id ?? ""
+    const fields = try readFields(asked.request)
+    const name = try readName(fields.name)
+    try ownProject(asked.env.DB, person.accountId, projectId)
+    const key = try addKey(asked.env.DB, projectId, name, asked.now)
+    return { gives: { key, account: try viewAccount(asked.env, person) } }
+  },
+  "DELETE /api/cloud/keys/:id": effect (asked, person) => {
+    try removeOwn(asked.env.DB, "api_keys", asked.params.id ?? "", person.accountId, asked.now)
+    return try show(asked, person)
+  },
 }
 
-export effect function tidyAccess(_env: Env, _now: number): void!! {}
+export effect function tidyAccess(env: Env, now: number): void!! {
+  try together(env.DB, [
+    sql(env.DB, "DELETE FROM sign_in_codes WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM sessions WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM passkey_challenges WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM tries WHERE window <= ?", now - LONGEST_WINDOW),
+    sql(env.DB, "UPDATE links SET code_hash = NULL, code_expires_at = NULL WHERE code_expires_at <= ?", now),
+  ])
+}

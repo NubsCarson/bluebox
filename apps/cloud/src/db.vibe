@@ -1,0 +1,20 @@
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
+
+type Value = string | number | null
+
+export function sql(db: D1Database, text: string, ...values: readonly Value[]): D1PreparedStatement {
+  return db.prepare(text).bind(...values)
+}
+
+export effect function one<Row>(db: D1Database, text: string, ...values: readonly Value[]): (Row | null)!! {
+  return try orDie(tryPromise(() => sql(db, text, ...values).first<Row>()))
+}
+
+export effect function many<Row>(db: D1Database, text: string, ...values: readonly Value[]): readonly Row[]!! {
+  return (try orDie(tryPromise(() => sql(db, text, ...values).all<Row>()))).results
+}
+
+export effect function together(db: D1Database, work: readonly D1PreparedStatement[]): readonly number[]!! {
+  const done = try orDie(tryPromise(() => db.batch([...work])))
+  return done.map((result) => result.meta.changes)
+}

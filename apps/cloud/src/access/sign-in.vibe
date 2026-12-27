@@ -1,0 +1,168 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open"
+import { CLOUD_LIMITS, sha256Hex, timingSafeEqualStrings } from "@bluebox/core"
+import {
+  codeOf,
+  codeSeconds,
+  codeTries,
+  enabled,
+  initial,
+  ownerEmail,
+  step,
+  type Access,
+  type SignInCode,
+} from "../../gen/cloud__access.ts"
+import { one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, type Asked } from "../http.vibe"
+import { readDesk } from "../money/gate.vibe"
+import { SESSION_COOKIE } from "../session.vibe"
+import { mailWorks, sendCode } from "./mail.vibe"
+import { newId, newSecret, newSignInCode } from "./secrets.ts"
+import { countTry } from "./tries.vibe"
+
+const EMAIL = /^[^\s@<>",;:\\()[\]]{1,64}@[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\.[a-z]{2,63}$/
+
+export effect function readEmail(raw: string): string!Refused {
+  const email = raw.trim().toLowerCase()
+  if (!EMAIL.test(email)) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  return email
+}
+
+function nameInRules(env: Env, email: string): string {
+  return email === env.CLOUD_OWNER_EMAIL.trim().toLowerCase() ? ownerEmail : `person:${email}`
+}
+
+effect function accessNow(env: Env, now: number, email: string): Access!! {
+  const known = try one(env.DB, "SELECT 1 FROM accounts WHERE email = ? AND closed_at IS NULL", email)
+  return {
+    ...initial,
+    clock: now,
+    signupsOpen: (try readDesk(env.DB)).signupsOpen,
+    accounts: known === null ? [] : [nameInRules(env, email)],
+  }
+}
+
+function hashOf(codeId: string, code: string): string {
+  return sha256Hex(`${codeId}:${code}`)
+}
+
+function afterwards(asked: Asked, work: void!!): void {
+  asked.later(runPromise(work))
+}
+
+export effect function askCode(asked: Asked, rawEmail: string): { readonly codeId: string }!Refused {
+  const { env, now } = asked
+  const email = try readEmail(rawEmail)
+  if (!mailWorks(env)) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  try countTry(asked, "code-visitor")
+  try countTry(asked, "code-email-hour", email)
+  try countTry(asked, "code-email-day", email)
+  const codeId = newId("code")
+  afterwards(asked, mailCode(env, now, codeId, email))
+  return { codeId }
+}
+
+effect function mailCode(env: Env, now: number, codeId: string, email: string): void!! {
+  const access = try accessNow(env, now, email)
+  if (!enabled(access, { type: "askCode", codeId, email: nameInRules(env, email) })) {
+    return
+  }
+  const code = newSignInCode()
+  try together(env.DB, [
+    sql(
+      env.DB,
+      "INSERT INTO sign_in_codes (id, email, code_hash, expires_at) VALUES (?, ?, ?, ?)",
+      codeId,
+      email,
+      hashOf(codeId, code),
+      now + codeSeconds,
+    ),
+  ])
+  try sendCode(env, email, code, now)
+}
+
+interface TakenCode {
+  readonly email: string
+  readonly codeHash: string
+  readonly expiresAt: number
+  readonly triesBefore: number
+}
+
+export effect function tryCode(asked: Asked, codeId: string, code: string): string!Refused {
+  const { env, now } = asked
+  try countTry(asked, "try-visitor")
+  const taken = try one<TakenCode>(
+    env.DB,
+    `UPDATE sign_in_codes SET tries = tries + 1
+     WHERE id = ? AND used_at IS NULL AND tries < ? AND expires_at > ?
+     RETURNING email, code_hash AS codeHash, expires_at AS expiresAt, tries - 1 AS triesBefore`,
+    codeId,
+    codeTries,
+    now,
+  )
+  const before = try accessNow(env, now, taken?.email ?? "")
+  if (taken === null) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const status: SignInCode = {
+    email: nameInRules(env, taken.email),
+    tries: taken.triesBefore,
+    status: "CodeOpen",
+    expiresAt: taken.expiresAt,
+  }
+  const access = { ...before, codeIds: [codeId], codes: { [codeId]: status } }
+  const right = timingSafeEqualStrings(hashOf(codeId, code.trim()), taken.codeHash)
+  const event = { type: "tryCode", codeId, right } as const
+  if (!enabled(access, event) || codeOf(step(access, event), codeId).status !== "CodeUsed") {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const [used] = try together(env.DB, [
+    sql(env.DB, "UPDATE sign_in_codes SET used_at = ?, tries = tries - 1 WHERE id = ? AND used_at IS NULL", now, codeId),
+    sql(
+      env.DB,
+      "INSERT INTO accounts (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING",
+      newId("acc"),
+      taken.email,
+      now,
+    ),
+    sql(
+      env.DB,
+      `INSERT INTO projects (id, account_id, name, created_at)
+       SELECT ?, id, 'My project', ? FROM accounts
+       WHERE email = ? AND NOT EXISTS (SELECT 1 FROM projects WHERE account_id = accounts.id)`,
+      newId("prj"),
+      now,
+      taken.email,
+    ),
+  ])
+  const account = try one<{ readonly id: string }>(env.DB, "SELECT id FROM accounts WHERE email = ?", taken.email)
+  if (used !== 1 || account === null) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  return account.id
+}
+
+function cookie(token: string, seconds: number): string {
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`
+}
+
+export const NO_COOKIE = cookie("", 0)
+
+export effect function openSession(env: Env, accountId: string, now: number): string!! {
+  const token = newSecret()
+  try together(env.DB, [
+    sql(
+      env.DB,
+      "INSERT INTO sessions (hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+      sha256Hex(token),
+      accountId,
+      now,
+      now + CLOUD_LIMITS.sessionSeconds,
+    ),
+  ])
+  return cookie(token, CLOUD_LIMITS.sessionSeconds)
+}
