@@ -318,3 +318,125 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
   (via == "stop" or via == "freeze" or via == "resume" or via == "unfreeze") implies
     left(after) == left(before)
 ```
+
+## Story: Buy a plan or a top-up and get exactly that
+
+> As a customer, I want one payment on Stripe's page to give me the one thing I bought, and a refund or a dispute to take exactly that thing away, so that what I can use always matches what I really paid.
+
+### Only the whole price of one thing counts
+
+Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner. What a payment bought is decided once and never again.
+
+```quint
+pure val listPriceValues = Set(0, 500, 2000)
+pure val unitCentsValues = Set(0, 200, 500, 2000)
+pure val countValues = Set(0, 1, 2)
+pure val discountValues = Set(0, 500)
+pure val totalValues = Set(0, 2000, 2400)
+pure val receivedValues = Set(0, 1500, 2000, 2400)
+
+pure def isWholePrice(
+  listPrice: int,
+  unitCents: int,
+  count: int,
+  discount: int,
+  total: int,
+  received: int
+): bool =
+  listPrice > 0 and
+  unitCents == listPrice and
+  count == 1 and
+  discount == 0 and
+  total > 0 and
+  received >= total
+
+pure def lawNothingReceivedCountsForNothing(
+  listPrice: int,
+  unitCents: int,
+  count: int,
+  discount: int,
+  total: int,
+  received: int
+): bool =
+  received <= 0 implies not(isWholePrice(listPrice, unitCents, count, discount, total, received))
+
+pure def lawLessThanOneWholePriceNeverCounts(
+  listPrice: int,
+  unitCents: int,
+  count: int,
+  discount: int,
+  total: int,
+  received: int
+): bool =
+  (unitCents != listPrice or count != 1 or discount != 0 or received < total) implies
+    not(isWholePrice(listPrice, unitCents, count, discount, total, received))
+```
+
+### A lost dispute returns the whole payment, and the account waits for the owner
+
+A dispute counts as open until Stripe says it was won, closed without a claim, or prevented. A word we do not know counts as open. A lost dispute returns the whole payment. The account is put on hold when a dispute is lost, and as soon as a dispute opens on a payment that gave no money to spend, because the wallet cannot refuse work for that payment by itself. Only the owner lifts the hold.
+
+```quint
+type DisputeState = NoDispute | OpenDispute | LostDispute
+
+pure val statusValues = Set("won", "lost", "needs_response", "warning_closed", "prevented", "new_word")
+
+pure def disputeState(status: str): DisputeState =
+  if (status == "won" or status == "warning_closed" or status == "prevented") NoDispute
+  else if (status == "lost") LostDispute
+  else OpenDispute
+
+pure def worstDispute(statuses: List[str]): DisputeState =
+  if (statuses.some(status => disputeState(status) == OpenDispute)) OpenDispute
+  else if (statuses.some(status => disputeState(status) == LostDispute)) LostDispute
+  else NoDispute
+
+pure def returnedNow(charged: int, returned: int, dispute: DisputeState): int =
+  if (dispute == LostDispute or returned > charged) charged else returned
+
+pure def putsOnHold(dispute: DisputeState, givesMoney: bool): bool =
+  dispute == LostDispute or (dispute == OpenDispute and not(givesMoney))
+
+pure def lawALostDisputeReturnsTheWholeCredit(credit: int, charged: int, returned: int): bool =
+  shareReturned(credit, charged, returnedNow(charged, returned, LostDispute)) == credit
+
+pure def lawNoMoreIsReturnedThanWasCharged(charged: int, returned: int, dispute: DisputeState): bool =
+  returnedNow(charged, returned, dispute) <= charged
+
+pure def lawAPaymentWithoutADisputeHoldsNobody(givesMoney: bool): bool =
+  not(putsOnHold(NoDispute, givesMoney))
+```
+
+### Plan time is paid time that was not given back
+
+Each plan payment opens the time Stripe wrote on its invoice. A full refund or a dispute closes that time again. A part refund leaves the plan open, because the owner chose to give back only a part. The plan is open until the latest time that still counts.
+
+```quint
+type PlanPayment = { paidUntil: int, charged: int, returned: int, disputed: bool }
+
+pure val limitTimeValues = Set(0, 1000, 2000)
+pure val planPaymentsValues = Set(
+  List(),
+  List({ paidUntil: 1000, charged: 500, returned: 0, disputed: false }),
+  List({ paidUntil: 1000, charged: 500, returned: 500, disputed: false }),
+  List(
+    { paidUntil: 2000, charged: 500, returned: 0, disputed: true },
+    { paidUntil: 1000, charged: 500, returned: 200, disputed: false }
+  )
+)
+
+pure def opensTime(p: PlanPayment): bool = not(p.disputed) and p.returned < p.charged
+
+pure def planPaidUntil(planPayments: List[PlanPayment]): int =
+  planPayments.foldl(0, (latest, p) => if (opensTime(p) and p.paidUntil > latest) p.paidUntil else latest)
+
+pure def lawAPlanNeverPassesTheTimeThatStillCounts(planPayments: List[PlanPayment], limitTime: int): bool =
+  (limitTime >= 0 and planPayments.every(p => opensTime(p) implies p.paidUntil <= limitTime)) implies
+    planPaidUntil(planPayments) <= limitTime
+
+pure def lawPaidTimeIsNeverCutShort(planPayments: List[PlanPayment]): bool =
+  planPayments.every(p => opensTime(p) implies p.paidUntil <= planPaidUntil(planPayments))
+
+pure def lawAPlanWithNothingPaidIsClosed(planPayments: List[PlanPayment]): bool =
+  planPayments.every(p => not(opensTime(p))) implies planPaidUntil(planPayments) == 0
+```

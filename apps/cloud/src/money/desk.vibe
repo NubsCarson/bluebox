@@ -1,0 +1,107 @@
+// spec/cloud/desk.md, "Story: Stop everything with one switch"
+import type { D1Database } from "@cloudflare/workers-types"
+import { Plans, type DeskSwitch, type DeskView } from "@bluebox/core"
+import { shareReturned } from "../../gen/cloud__money.ts"
+import { Refused } from "../http.vibe"
+import { settledForOwner, waitingForOwner } from "./attention.vibe"
+import { readDesk } from "./gate.vibe"
+import { dayOf, setWallet } from "./wallet.vibe"
+
+const SWITCH_COLUMNS: Readonly<Record<DeskSwitch, string>> = {
+  stopped: "stopped",
+  signupsOpen: "signups_open",
+  linksOpen: "links_open",
+  speakingOpen: "speaking_open",
+  listeningOpen: "listening_open",
+}
+
+interface PaymentGroup {
+  readonly item: Plans.Item
+  readonly charged: number
+  readonly returned: number
+  readonly disputed: number
+  readonly count: number
+}
+
+export function isDeskSwitch(value: unknown): value is DeskSwitch {
+  return typeof value === "string" && Object.hasOwn(SWITCH_COLUMNS, value)
+}
+
+export effect function setDeskSwitch(db: D1Database, name: DeskSwitch, on: boolean): boolean!! {
+  const column = SWITCH_COLUMNS[name]
+  const { meta } = try orDie(
+    tryPromise(() =>
+      db.prepare(`UPDATE desk SET ${column} = ?1 WHERE id = 1 AND ${column} <> ?1`).bind(on ? 1 : 0).run(),
+    ),
+  )
+  return meta.changes > 0
+}
+
+export effect function setHouseLimit(db: D1Database, micros: number): boolean!! {
+  if (!Number.isSafeInteger(micros) || micros < 0) {
+    return false
+  }
+  const { meta } = try orDie(
+    tryPromise(() => db.prepare("UPDATE desk SET day_limit = ?1 WHERE id = 1 AND day_limit <> ?1").bind(micros).run()),
+  )
+  return meta.changes > 0
+}
+
+export effect function setHold(db: D1Database, email: string, frozen: boolean, now: number): void!Refused {
+  const account = try orDie(
+    tryPromise(() =>
+      db.prepare("SELECT id FROM accounts WHERE email = ?").bind(email.trim().toLowerCase()).first<{ readonly id: string }>(),
+    ),
+  )
+  if (account === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  try setWallet(db, account.id, { type: frozen ? "freeze" : "unfreeze" }, now)
+  if (!frozen) {
+    const { results } = try orDie(
+      tryPromise(() => db.prepare("SELECT id FROM payments WHERE account_id = ?").bind(account.id).all<{ readonly id: string }>()),
+    )
+    try settledForOwner(db, results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`]), now)
+  }
+}
+
+export effect function deskView(db: D1Database, now: number): DeskView!! {
+  const desk = try readDesk(db)
+  const totals = try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `SELECT (SELECT COUNT(*) FROM accounts WHERE closed_at IS NULL) AS accounts,
+                  (SELECT COALESCE(SUM(amount), 0) FROM wallet_lines WHERE kind = 'finish') AS used`,
+        )
+        .first<{ readonly accounts: number, readonly used: number }>(),
+    ),
+  )
+  const { results: groups } = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT item, charged, returned, disputed, COUNT(*) AS count FROM payments GROUP BY 1, 2, 3, 4")
+        .all<PaymentGroup>(),
+    ),
+  )
+  const priceOf = (group: PaymentGroup) => Plans.priceCents(group.item) * Plans.microsPerCent
+  return {
+    stopped: desk.stopped,
+    signupsOpen: desk.signupsOpen,
+    linksOpen: desk.linksOpen,
+    speakingOpen: desk.speakingOpen,
+    listeningOpen: desk.listeningOpen,
+    dayTotal: desk.day === dayOf(now) ? desk.dayTotal : 0,
+    dayLimit: desk.dayLimit,
+    accounts: totals?.accounts ?? 0,
+    paidIn: groups.reduce((sum, group) => sum + priceOf(group) * group.count, 0),
+    takenOut: groups.reduce(
+      (sum, group) =>
+        sum +
+        (group.disputed === 1 ? priceOf(group) : shareReturned(priceOf(group), group.charged, group.returned)) * group.count,
+      0,
+    ),
+    used: totals?.used ?? 0,
+    attention: try waitingForOwner(db),
+  }
+}

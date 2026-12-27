@@ -1,0 +1,222 @@
+// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import type { Env } from "../env.vibe"
+import { Refused, type Person } from "../http.vibe"
+import { settledForOwner, tellOwner } from "./attention.vibe"
+import { readDesk, type DeskRow } from "./gate.vibe"
+import { hasEnded, listPriceInStripe, priceIds } from "./payments.vibe"
+import { pathPart } from "./platform.ts"
+import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, stripeReady } from "./stripe.vibe"
+import { readWallet } from "./wallet.vibe"
+import { lookAgain } from "./webhook.vibe"
+
+const MOST_ORDERS = 10
+const ORDER_SECONDS = 600
+
+function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
+  return Plans.isOffered(
+    item,
+    stripeReady(env) && Boolean(priceIds(env)[item]),
+    desk.linksOpen && !desk.stopped,
+    (desk.speakingOpen || desk.listeningOpen) && !desk.stopped,
+  )
+}
+
+export effect function offer(env: Env): OfferView!! {
+  const desk = try readDesk(env.DB)
+  const open: Readonly<Record<Plans.Meter, boolean>> = {
+    SpokenLetters: desk.speakingOpen && !desk.stopped,
+    HeardSeconds: desk.listeningOpen && !desk.stopped,
+  }
+  return {
+    signupsOpen: desk.signupsOpen,
+    items: CLOUD_ITEMS.map((item) => ({
+      item,
+      priceCents: Plans.priceCents(item),
+      creditMicros: Plans.creditMicros(item),
+      links: Plans.linksIncluded(item),
+      monthly: Plans.isMonthly(item),
+      offered: onSale(env, desk, item),
+    })),
+    prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter), open: open[meter] })),
+  }
+}
+
+effect function readCustomer(env: Env, accountId: string): (string | null)!! {
+  const row = try orDie(
+    tryPromise(() =>
+      env.DB.prepare("SELECT stripe_id AS stripeId FROM customers WHERE account_id = ?")
+        .bind(accountId)
+        .first<{ readonly stripeId: string }>(),
+    ),
+  )
+  return row?.stripeId ?? null
+}
+
+effect function customerOf(env: Env, person: Person): string!Refused {
+  const known = try readCustomer(env, person.accountId)
+  if (known !== null) {
+    return known
+  }
+  const made = try askStripe(
+    env,
+    Named,
+    "POST",
+    "/v1/customers",
+    { email: person.email, "metadata[account]": person.accountId },
+    `customer-${person.accountId}`,
+  )
+  try orDie(
+    tryPromise(() =>
+      env.DB.prepare("INSERT OR IGNORE INTO customers (account_id, stripe_id) VALUES (?, ?)")
+        .bind(person.accountId, made.id)
+        .run(),
+    ),
+  )
+  return made.id
+}
+
+effect function plansOf(env: Env, customer: string): readonly Subscription[]!Refused {
+  const found = try listStripe(env, Subscription, "/v1/subscriptions", { customer })
+  return found.filter((subscription) => !hasEnded(subscription))
+}
+
+effect function closeOpenOrders(env: Env, customer: string): void!Refused {
+  for (const session of try listStripe(env, CheckoutSession, "/v1/checkout/sessions", { customer, status: "open" })) {
+    try askStripe(env, Named, "POST", `/v1/checkout/sessions/${pathPart(session.id)}/expire`)
+  }
+}
+
+effect function portalSettings(env: Env): string!Refused {
+  const known = try orDie(
+    tryPromise(() =>
+      env.DB.prepare("SELECT portal_id AS portalId FROM stripe_state WHERE id = 1").first<{ readonly portalId: string | null }>(),
+    ),
+  )
+  if (typeof known?.portalId === "string") {
+    return known.portalId
+  }
+  const made = try askStripe(
+    env,
+    Named,
+    "POST",
+    "/v1/billing_portal/configurations",
+    {
+      "features[customer_update][enabled]": "true",
+      "features[customer_update][allowed_updates][0]": "address",
+      "features[customer_update][allowed_updates][1]": "name",
+      "features[customer_update][allowed_updates][2]": "tax_id",
+      "features[invoice_history][enabled]": "true",
+      "features[payment_method_update][enabled]": "true",
+      "features[subscription_cancel][enabled]": "true",
+      "features[subscription_cancel][mode]": "at_period_end",
+    },
+    "portal-1",
+  )
+  try orDie(
+    tryPromise(() => env.DB.prepare("UPDATE stripe_state SET portal_id = ? WHERE id = 1").bind(made.id).run()),
+  )
+  return made.id
+}
+
+effect function openPortal(env: Env, customer: string): string!Refused {
+  const page = try askStripe(env, PortalPage, "POST", "/v1/billing_portal/sessions", {
+    customer,
+    configuration: try portalSettings(env),
+    return_url: `${env.CLOUD_PUBLIC_URL}/billing`,
+  })
+  return page.url
+}
+
+export effect function customerPage(env: Env, person: Person): string!Refused {
+  const customer = try readCustomer(env, person.accountId)
+  if (customer === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return try openPortal(env, customer)
+}
+
+export effect function buy(env: Env, person: Person, wanted: unknown, now: number): string!Refused {
+  const item = CLOUD_ITEMS.find((candidate) => candidate === wanted)
+  if (item === undefined) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  if (!onSale(env, try readDesk(env.DB), item)) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const wallet = try readWallet(env.DB, person.accountId)
+  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+    throw new Refused({ code: "FROZEN" })
+  }
+  const recent = try orDie(
+    tryPromise(() =>
+      env.DB.prepare("SELECT COUNT(*) AS orders FROM orders WHERE account_id = ? AND created_at > ?")
+        .bind(person.accountId, now - ORDER_SECONDS)
+        .first<{ readonly orders: number }>(),
+    ),
+  )
+  if (recent === null || recent.orders >= MOST_ORDERS) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+  const priceNote = `${item}:price`
+  if ((try listPriceInStripe(env, item)) !== Plans.priceCents(item)) {
+    try tellOwner(env.DB, priceNote, `The Stripe price of ${item} is not the price in our list, so nobody can buy it.`, now)
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  try settledForOwner(env.DB, [priceNote], now)
+  const customer = try customerOf(env, person)
+  const monthly = Plans.isMonthly(item)
+  if (monthly) {
+    if ((try plansOf(env, customer)).length > 0) {
+      return try openPortal(env, customer)
+    }
+    try closeOpenOrders(env, customer)
+  }
+  const session = try askStripe(env, CheckoutSession, "POST", "/v1/checkout/sessions", {
+    mode: monthly ? "subscription" : "payment",
+    customer,
+    client_reference_id: person.accountId,
+    "line_items[0][price]": priceIds(env)[item],
+    "line_items[0][quantity]": "1",
+    success_url: `${env.CLOUD_PUBLIC_URL}/billing?session={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${env.CLOUD_PUBLIC_URL}/billing`,
+    ...(env.STRIPE_MANAGED_PAYMENTS === "yes" ? { "managed_payments[enabled]": "true" } : {}),
+  })
+  try orDie(
+    tryPromise(() =>
+      env.DB.prepare("INSERT INTO orders (session_id, account_id, item, created_at) VALUES (?, ?, ?, ?)")
+        .bind(session.id, person.accountId, item, now)
+        .run(),
+    ),
+  )
+  if (session.url === null) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return session.url
+}
+
+export effect function arrived(env: Env, person: Person, sessionId: string, now: number): void!Refused {
+  const order = try orDie(
+    tryPromise(() =>
+      env.DB.prepare("SELECT session_id AS id FROM orders WHERE session_id = ? AND account_id = ?")
+        .bind(sessionId, person.accountId)
+        .first<{ readonly id: string }>(),
+    ),
+  )
+  if (order === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  try lookAgain(env, try askStripe(env, CheckoutSession, "GET", `/v1/checkout/sessions/${pathPart(order.id)}`), now)
+}
+
+export effect function closeMoney(env: Env, accountId: string, now: number): void!Refused {
+  const customer = try readCustomer(env, accountId)
+  if (customer === null) {
+    return
+  }
+  try closeOpenOrders(env, customer)
+  for (const subscription of try plansOf(env, customer)) {
+    try askStripe(env, Named, "DELETE", `/v1/subscriptions/${pathPart(subscription.id)}`)
+  }
+  try lookAgain(env, { object: "subscription", customer }, now)
+}

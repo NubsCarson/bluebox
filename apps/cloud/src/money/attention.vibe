@@ -1,0 +1,58 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import type { D1Database } from "@cloudflare/workers-types"
+import type { DeskView } from "@bluebox/core"
+
+const MOST_SHOWN = 50
+
+export effect function tellOwner(db: D1Database, id: string, what: string, now: number): void!! {
+  try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `INSERT INTO attention (id, at, what) VALUES (?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET at = excluded.at, what = excluded.what, seen_at = NULL
+           WHERE attention.seen_at IS NOT NULL`,
+        )
+        .bind(id, now, what)
+        .run(),
+    ),
+  )
+}
+
+export effect function whatOwnerWasTold(db: D1Database, id: string): ("nothing" | "waiting" | "settled")!! {
+  const row = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT seen_at AS seenAt FROM attention WHERE id = ?")
+        .bind(id)
+        .first<{ readonly seenAt: number | null }>(),
+    ),
+  )
+  if (row === null) {
+    return "nothing"
+  }
+  return row.seenAt === null ? "waiting" : "settled"
+}
+
+export effect function settledForOwner(db: D1Database, ids: readonly string[], now: number): void!! {
+  try orDie(
+    tryPromise(() =>
+      db
+        .prepare("UPDATE attention SET seen_at = ? WHERE seen_at IS NULL AND id IN (SELECT value FROM json_each(?))")
+        .bind(now, JSON.stringify(ids))
+        .run(),
+    ),
+  )
+}
+
+export effect function waitingForOwner(db: D1Database): DeskView["attention"]!! {
+  const { results } = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT id, at, what FROM attention WHERE seen_at IS NULL ORDER BY at DESC, id LIMIT ?")
+        .bind(MOST_SHOWN)
+        .all<DeskView["attention"][number]>(),
+    ),
+  )
+  return results
+}

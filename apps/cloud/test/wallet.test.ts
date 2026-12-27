@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
 import { mayUseLinks, readPlan } from "../src/money/gate.vibe";
+import { tidyMoney } from "../src/money/tidy.vibe";
 import { finish, hold, readWallet, recordPayment, release, type Job, type PaymentFacts } from "../src/money/wallet.vibe";
 import { addAccount, codeOf, run, startCloud, type RunningCloud } from "./cloud.ts";
 
@@ -46,6 +47,30 @@ describe("A wallet in a real local database", () => {
     const failed = await run(hold(db, speak("acc_exact", 2_000), NOON));
     await run(release(db, failed, NOON));
     expect(await moneyLeft("acc_exact")).toBe(10_000_000 - 2_970);
+  });
+
+  test("gives a job left open for ten minutes back once, and charges nothing for it afterwards", async () => {
+    const db = cloud.env.DB;
+    await addAccount(cloud.env, "acc_lost", "lost@example.com");
+    await run(recordPayment(db, "acc_lost", paid({ id: "pi_lost" }), NOON));
+    const lost = await run(hold(db, speak("acc_lost", 1_000), NOON));
+    const running = await run(hold(db, speak("acc_lost", 1_000), NOON + 300));
+    await run(tidyMoney(cloud.env, NOON + 599));
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 60_000);
+    const [first, second] = [tidyMoney(cloud.env, NOON + 600), tidyMoney(cloud.env, NOON + 600)];
+    await Promise.all([run(first), run(second)]);
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 30_000);
+    expect(await codeOf(finish(db, lost, 1_000, NOON + 601))).toBe("BAD_REQUEST");
+    await run(finish(db, running, 1_000, NOON + 601));
+    await run(tidyMoney(cloud.env, NOON + 9_000));
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 30_000);
+    const ended = await db
+      .prepare("SELECT kind, amount FROM wallet_lines WHERE account_id = 'acc_lost' AND kind IN ('finish', 'release') ORDER BY hold_id")
+      .all();
+    expect(ended.results).toEqual([
+      { kind: "release", amount: 0 },
+      { kind: "finish", amount: 30_000 },
+    ]);
   });
 
   test("lets exactly the paid jobs through when many arrive at once", async () => {

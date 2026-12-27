@@ -1,6 +1,7 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, type WalletView } from "@bluebox/core"
+import { linksMayWork, type Desk } from "../../gen/cloud__desk.ts"
 import { Refused } from "../http.vibe"
 import { readWallet } from "./wallet.vibe"
 
@@ -33,6 +34,21 @@ export effect function readDesk(db: D1Database): DeskRow!! {
   }
 }
 
+export function deskState(row: DeskRow): Desk {
+  return {
+    stopped: row.stopped,
+    signupsOpen: row.signupsOpen,
+    open: [
+      ...(row.linksOpen ? (["Links"] as const) : []),
+      ...(row.speakingOpen ? (["Speaking"] as const) : []),
+      ...(row.listeningOpen ? (["Listening"] as const) : []),
+    ],
+    day: row.day,
+    dayTotal: row.dayTotal,
+    dayLimit: row.dayLimit,
+  }
+}
+
 export effect function readPlan(db: D1Database, accountId: string, now: number): PlanRow!! {
   const row = try orDie(
     tryPromise(() =>
@@ -57,11 +73,8 @@ export effect function readPlan(db: D1Database, accountId: string, now: number):
 
 export effect function mayUseLinks(db: D1Database, accountId: string, now: number): PlanRow!Refused {
   const desk = try readDesk(db)
-  if (desk.stopped) {
-    throw new Refused({ code: "STOPPED" })
-  }
-  if (!desk.linksOpen) {
-    throw new Refused({ code: "NOT_OPEN" })
+  if (!linksMayWork(deskState(desk))) {
+    throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
   const wallet = try readWallet(db, accountId)
   if (wallet.stopped) {

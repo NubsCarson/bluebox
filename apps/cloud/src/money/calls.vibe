@@ -1,30 +1,66 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
-import type { Env } from "../env.vibe"
+import type { D1Database } from "@cloudflare/workers-types"
+import type { WalletView } from "@bluebox/core"
+import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
-import { Refused, type PlainRoute } from "../http.vibe"
+import { Refused, readFields, textField, type PlainRoute } from "../http.vibe"
+import { deskView, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
+import { readDesk, readPlan } from "./gate.vibe"
+import { arrived, buy, customerPage, offer } from "./sale.vibe"
+import { dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
+import { hearStripe } from "./webhook.vibe"
 
-effect function closed(): never!Refused {
-  throw new Refused({ code: "NOT_OPEN" })
+export { closeMoney } from "./sale.vibe"
+export { tidyMoney } from "./tidy.vibe"
+
+const MOST_LINES = 100
+
+effect function flag(fields: Readonly<Record<string, unknown>>, name: string): boolean!Refused {
+  const value = fields[name]
+  if (typeof value !== "boolean") {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  return value
 }
 
-function offer(): OfferView {
+effect function walletView(db: D1Database, accountId: string, now: number): WalletView!! {
+  const wallet = try readWallet(db, accountId)
+  const { item, paidUntil, ending, open } = try readPlan(db, accountId, now)
+  const disputed = try orDie(
+    tryPromise(() =>
+      db
+        .prepare("SELECT COUNT(*) AS count FROM payments WHERE account_id = ? AND disputed = 1")
+        .bind(accountId)
+        .first<{ readonly count: number }>(),
+    ),
+  )
+  const { results: lines } = try orDie(
+    tryPromise(() =>
+      db
+        .prepare(
+          `SELECT at, kind, meter, units, amount, project_id AS projectId FROM wallet_lines
+           WHERE account_id = ? AND NOT (kind = 'payment' AND amount = 0) ORDER BY seq DESC LIMIT ?`,
+        )
+        .bind(accountId, MOST_LINES)
+        .all<WalletView["lines"][number]>(),
+    ),
+  )
   return {
-    signupsOpen: false,
-    items: CLOUD_ITEMS.map((item) => ({
-      item,
-      priceCents: Plans.priceCents(item),
-      creditMicros: Plans.creditMicros(item),
-      links: Plans.linksIncluded(item),
-      monthly: Plans.isMonthly(item),
-      offered: Plans.isOffered(item, false, false, false),
-    })),
-    prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter), open: false })),
+    left: left(wallet),
+    held: heldNow(wallet.holds),
+    usedToday: usedOn(wallet, now),
+    dayLimit: wallet.dayLimit,
+    dayLimitToday: dayLimitOn(wallet, dayOf(now)),
+    stopped: wallet.stopped,
+    frozen: wallet.frozen,
+    disputed: disputed !== null && disputed.count > 0,
+    plan: { item, paidUntil, ending, open },
+    lines,
   }
 }
 
 export const moneyOpenCalls: OpenHandlers<"GET /api/cloud/offer"> = {
-  "GET /api/cloud/offer": () => succeed({ gives: offer() }),
+  "GET /api/cloud/offer": effect ({ env }) => ({ gives: try offer(env) }),
 }
 
 export const moneyPersonCalls: PersonHandlers<
@@ -35,25 +71,61 @@ export const moneyPersonCalls: PersonHandlers<
   | "POST /api/cloud/checkout/arrived"
   | "POST /api/cloud/portal"
 > = {
-  "GET /api/cloud/wallet": closed,
-  "POST /api/cloud/wallet/stopped": closed,
-  "POST /api/cloud/wallet/day-limit": closed,
-  "POST /api/cloud/checkout": closed,
-  "POST /api/cloud/checkout/arrived": closed,
-  "POST /api/cloud/portal": closed,
+  "GET /api/cloud/wallet": effect ({ env, now }, { accountId }) => ({ gives: try walletView(env.DB, accountId, now) }),
+  "POST /api/cloud/wallet/stopped": effect ({ env, now, request }, { accountId }) => {
+    const stopped = try flag(try readFields(request), "stopped")
+    try setWallet(env.DB, accountId, { type: stopped ? "stop" : "resume" }, now)
+    return { gives: try walletView(env.DB, accountId, now) }
+  },
+  "POST /api/cloud/wallet/day-limit": effect ({ env, now, request }, { accountId }) => {
+    const { micros } = try readFields(request)
+    if (typeof micros !== "number" || !Number.isSafeInteger(micros)) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    try setWallet(env.DB, accountId, { type: "setDayLimit", limit: micros }, now)
+    const wallet = try walletView(env.DB, accountId, now)
+    if (wallet.dayLimit !== micros) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    return { gives: wallet }
+  },
+  "POST /api/cloud/checkout": effect ({ env, now, request }, person) => {
+    const { item } = try readFields(request)
+    return { gives: { url: try buy(env, person, item, now) } }
+  },
+  "POST /api/cloud/checkout/arrived": effect ({ env, now, request }, person) => {
+    try arrived(env, person, try textField(try readFields(request), "session", 200), now)
+    return { gives: try walletView(env.DB, person.accountId, now) }
+  },
+  "POST /api/cloud/portal": effect ({ env }, person) => ({ gives: { url: try customerPage(env, person) } }),
 }
 
 export const moneyOwnerCalls: OwnerHandlers = {
-  "GET /api/cloud/desk": closed,
-  "POST /api/cloud/desk/switch": closed,
-  "POST /api/cloud/desk/day-limit": closed,
-  "POST /api/cloud/desk/freeze": closed,
+  "GET /api/cloud/desk": effect ({ env, now }) => ({ gives: try deskView(env.DB, now) }),
+  "POST /api/cloud/desk/switch": effect ({ env, now, request }) => {
+    const fields = try readFields(request)
+    if (!isDeskSwitch(fields.name)) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    try setDeskSwitch(env.DB, fields.name, try flag(fields, "on"))
+    return { gives: try deskView(env.DB, now) }
+  },
+  "POST /api/cloud/desk/day-limit": effect ({ env, now, request }) => {
+    const { micros } = try readFields(request)
+    if (typeof micros !== "number") {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    try setHouseLimit(env.DB, micros)
+    if ((try readDesk(env.DB)).dayLimit !== micros) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    return { gives: try deskView(env.DB, now) }
+  },
+  "POST /api/cloud/desk/freeze": effect ({ env, now, request }) => {
+    const fields = try readFields(request)
+    try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
+    return { gives: try deskView(env.DB, now) }
+  },
 }
 
-export const moneyRoutes: readonly PlainRoute[] = [{ method: "POST", path: "/stripe/webhook", run: closed }]
-
-export effect function closeMoney(_env: Env, _accountId: string, _now: number): void!Refused {
-  throw new Refused({ code: "NOT_OPEN" })
-}
-
-export effect function tidyMoney(_env: Env, _now: number): void!! {}
+export const moneyRoutes: readonly PlainRoute[] = [{ method: "POST", path: "/stripe/webhook", run: hearStripe }]
