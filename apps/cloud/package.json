@@ -1,0 +1,36 @@
+{
+  "name": "@bluebox/cloud",
+  "version": "0.1.0",
+  "description": "Optional hosted Bluebox: accounts, prepaid use and links to a person's own Bluebox, on one Cloudflare Worker.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vibelang -p tsconfig.build.json",
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vibelang -p tsconfig.build.json && vitest run",
+    "migrate:local": "wrangler d1 migrations apply DB --local",
+    "dev:cloud": "wrangler dev --local"
+  },
+  "dependencies": {
+    "@bluebox/core": "workspace:*",
+    "@bluebox/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "effect": "catalog:",
+    "vibelang-runtime": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "typescript": "catalog:",
+    "vibelang": "catalog:",
+    "vibelang-vite": "catalog:",
+    "vibestack": "https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:",
+    "ws": "catalog:"
+  }
+}

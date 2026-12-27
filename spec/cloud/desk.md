@@ -1,0 +1,115 @@
+# Owner's Switches
+
+One desk for the whole service, used only by its owner. A new installation starts with sign-ups closed and nothing for sale.
+
+## Story: Stop everything with one switch
+
+> As the owner of a hosted Bluebox, I want one switch that stops all paid work at once and a daily limit across all customers, so that a mistake or an attack can never cost more than I chose.
+
+### Everything starts closed, and stopping refuses all new work without touching the other switches
+
+`stop` refuses the very next job of every customer. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately.
+
+```quint
+type Service = Links | Speaking | Listening
+
+type Desk = {
+  stopped: bool,
+  signupsOpen: bool,
+  open: Set[Service],
+  day: int,
+  dayTotal: int,
+  dayLimit: int
+}
+
+pure val initial: Desk = {
+  stopped: false,
+  signupsOpen: false,
+  open: Set(),
+  day: 0,
+  dayTotal: 0,
+  dayLimit: 50000000
+}
+
+pure val amountValues = Set(-1, 0, 3000, 25000000, 50000000)
+pure val dayValues = Set(0, 1, 2)
+pure val limitValues = Set(-1, 0, 50000000, 100000000)
+
+pure def totalOn(d: Desk, day: int): int =
+  if (day == d.day) d.dayTotal else 0
+
+pure def canStop(d: Desk): bool = not(d.stopped)
+pure def stop(d: Desk): Desk = { ...d, stopped: true }
+pure def canResume(d: Desk): bool = d.stopped
+pure def resume(d: Desk): Desk = { ...d, stopped: false }
+
+pure def canSetSignups(d: Desk, signupsOpen: bool): bool = signupsOpen != d.signupsOpen
+pure def setSignups(d: Desk, signupsOpen: bool): Desk = { ...d, signupsOpen: signupsOpen }
+
+pure def canOpenService(d: Desk, service: Service): bool = not(d.open.contains(service))
+pure def openService(d: Desk, service: Service): Desk = { ...d, open: d.open.union(Set(service)) }
+pure def canCloseService(d: Desk, service: Service): bool = d.open.contains(service)
+pure def closeService(d: Desk, service: Service): Desk = { ...d, open: d.open.exclude(Set(service)) }
+
+pure def stepStoppingChangesNothingElse(before: Desk, via: str, after: Desk): bool =
+  (via == "stop" or via == "resume") implies (
+    after.signupsOpen == before.signupsOpen and
+    after.open.subseteq(before.open) and
+    before.open.subseteq(after.open) and
+    after.dayTotal == before.dayTotal
+  )
+
+pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): bool =
+  via == "openService" or after.open.forall(s => before.open.contains(s))
+```
+
+### Work starts only in an open service and inside the day's limit for all customers together
+
+The limit starts at $50 a day for the whole service. The owner can change it. Money set aside for work that failed is given back to the day.
+
+```quint
+pure def canStart(d: Desk, service: Service, amount: int, day: int): bool =
+  not(d.stopped) and
+  d.open.contains(service) and
+  amount >= 0 and
+  day >= d.day and
+  totalOn(d, day) + amount <= d.dayLimit
+
+pure def start(d: Desk, service: Service, amount: int, day: int): Desk =
+  { ...d, day: day, dayTotal: totalOn(d, day) + amount }
+
+pure def canGiveBack(d: Desk, amount: int, day: int): bool =
+  amount > 0 and day == d.day and amount <= d.dayTotal
+
+pure def giveBack(d: Desk, amount: int, day: int): Desk =
+  { ...d, dayTotal: d.dayTotal - amount }
+
+pure def canSetDayLimit(d: Desk, limit: int): bool = limit >= 0 and limit != d.dayLimit
+pure def setDayLimit(d: Desk, limit: int): Desk = { ...d, dayLimit: limit }
+
+pure def alwaysTheDayIsCountedFromZero(d: Desk): bool =
+  d.day >= 0 and d.dayTotal >= 0 and d.dayLimit >= 0
+
+pure def stepNothingStartsWhileStoppedOrOverTheLimit(before: Desk, via: str, after: Desk): bool =
+  via == "start" implies (
+    not(before.stopped) and
+    before.open.size() > 0 and
+    after.dayTotal <= after.dayLimit
+  )
+
+pure def sometimesTheDayIsFull(d: Desk): bool =
+  d.dayLimit > 0 and d.dayTotal == d.dayLimit
+
+pure def sometimesAnOpenServiceIsStopped(d: Desk): bool =
+  d.stopped and d.open.contains(Links)
+
+pure val eval_witness_sometimesTheDayIsFull = (
+  ("openService", Speaking),
+  ("start", Speaking, 50000000, 1)
+)
+
+pure val eval_witness_sometimesAnOpenServiceIsStopped = (
+  ("openService", Links),
+  "stop"
+)
+```

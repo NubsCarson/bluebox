@@ -1,0 +1,320 @@
+# Money
+
+One wallet for each account. People pay first and spend after. Every amount is a whole number of millionths of a US dollar, never a fraction: one cent is 10,000. Card numbers, tax and invoices stay with Stripe.
+
+## Story: Pay first, then use
+
+> As a customer, I want to use only what I have paid for, see every charge once and get my money taken out only when the work succeeded, so that I can never be surprised by a bill.
+
+### A payment counts once, and refunds and open disputes take the money back out
+
+A payment is known by its Stripe payment id. What the service stores is always Stripe's present answer about that payment, read again after every message, so a message that comes twice, late or in the wrong order changes nothing. `asOf` says when the answer was read, and an older answer never replaces a newer one. The credit comes from our own price list and never changes. `refunded` is the running total, not a difference. While a dispute is open the whole payment is out of the wallet. If the dispute is won the money comes back.
+
+```quint
+type Payment = {
+  id: str,
+  credit: int,
+  refunded: int,
+  disputed: bool,
+  asOf: int
+}
+
+type Hold = { id: int, amount: int, day: int }
+
+type Wallet = {
+  payments: List[Payment],
+  holds: List[Hold],
+  nextHold: int,
+  used: int,
+  firstDay: int,
+  day: int,
+  dayTotal: int,
+  dayLimit: int,
+  stopped: bool,
+  frozen: bool
+}
+
+pure val jobsAtOnce = 2
+pure val highestDayLimit = 25000000
+pure val firstWeekDayLimit = 10000000
+
+pure val initial: Wallet = {
+  payments: List(),
+  holds: List(),
+  nextHold: 1,
+  used: 0,
+  firstDay: 0,
+  day: 0,
+  dayTotal: 0,
+  dayLimit: highestDayLimit,
+  stopped: false,
+  frozen: false
+}
+
+pure val idValues = Set("pi_1", "pi_2", "")
+pure val creditValues = Set(10000000, 20000000)
+pure val refundedValues = Set(0, 5000000, 20000000)
+pure val asOfValues = Set(1, 2, 3)
+pure val dayValues = Set(0, 1, 7, 8)
+pure val amountValues = Set(0, 3000, 5000000, 10000000, 20000000)
+pure val holdIdValues = Set(1, 2, 3)
+pure val chargeValues = Set(0, 3000, 5000000, 10000000)
+pure val limitValues = Set(-1, 0, 5000000, 25000000, 25000001)
+pure val chargedValues = Set(0, 1000, 2000)
+pure val returnedValues = Set(0, 1, 500, 1000, 2000)
+
+pure def takenBack(p: Payment): int =
+  if (p.disputed) p.credit else p.refunded
+
+pure def paidIn(payments: List[Payment]): int =
+  payments.foldl(0, (sum, p) => sum + p.credit)
+
+pure def takenOut(payments: List[Payment]): int =
+  payments.foldl(0, (sum, p) => sum + takenBack(p))
+
+pure def heldNow(holds: List[Hold]): int =
+  holds.foldl(0, (sum, h) => sum + h.amount)
+
+pure def left(w: Wallet): int =
+  paidIn(w.payments) - takenOut(w.payments) - w.used - heldNow(w.holds)
+
+pure def shareReturned(credit: int, charged: int, returned: int): int =
+  if (charged <= 0 or returned >= charged) credit
+  else if (returned <= 0) 0
+  else (credit * returned + charged - 1) / charged
+
+pure def lawAShareReturnedIsNeverMoreThanTheCredit(credit: int, charged: int, returned: int): bool =
+  credit >= 0 implies (
+    shareReturned(credit, charged, returned) >= 0 and
+    shareReturned(credit, charged, returned) <= credit
+  )
+
+pure def lawAFullRefundReturnsTheWholeCredit(credit: int, charged: int): bool =
+  shareReturned(credit, charged, charged) == credit
+
+pure def canRecordPayment(w: Wallet, id: str, credit: int, refunded: int, asOf: int, day: int): bool =
+  id != "" and
+  credit > 0 and
+  refunded >= 0 and
+  refunded <= credit and
+  asOf > 0 and
+  day >= 0 and
+  w.payments.every(p => p.id == id implies (p.credit == credit and p.asOf < asOf))
+
+pure def recordPayment(
+  w: Wallet,
+  id: str,
+  credit: int,
+  refunded: int,
+  disputed: bool,
+  asOf: int,
+  day: int
+): Wallet =
+  if (w.payments.some(p => p.id == id))
+    {
+      ...w,
+      payments: w.payments.listMap(p =>
+        if (p.id == id) { ...p, refunded: refunded, disputed: disputed, asOf: asOf } else p
+      )
+    }
+  else
+    {
+      ...w,
+      payments: w.payments.append({
+        id: id,
+        credit: credit,
+        refunded: refunded,
+        disputed: disputed,
+        asOf: asOf
+      }),
+      firstDay: if (w.payments.length() == 0) day else w.firstDay
+    }
+
+pure def alwaysEachPaymentIsWholeAndCountedOnce(w: Wallet): bool =
+  w.payments.every(p =>
+    p.id != "" and
+    p.credit > 0 and
+    p.refunded >= 0 and
+    p.refunded <= p.credit and
+    p.asOf > 0 and
+    w.payments.select(other => other.id == p.id).length() == 1
+  )
+
+pure def stepOnlyAPaymentAddsMoney(before: Wallet, via: str, after: Wallet): bool =
+  (via != "recordPayment" implies after.payments == before.payments) and
+  before.payments.every(p => after.payments.some(q => q.id == p.id and q.credit == p.credit))
+
+pure def sometimesADisputeTakesThePaymentOut(w: Wallet): bool =
+  w.payments.some(p => p.disputed) and left(w) == 0
+
+pure def sometimesAPartRefundLeavesTheRest(w: Wallet): bool =
+  w.payments.some(p => p.refunded == 5000000 and p.credit == 20000000) and left(w) == 15000000
+
+pure def sometimesUsedMoneyThatWasRefundedIsOwed(w: Wallet): bool =
+  left(w) < 0
+
+pure val eval_witness_sometimesADisputeTakesThePaymentOut = (
+  ("recordPayment", "pi_1", 20000000, 0, true, 1, 0)
+)
+
+pure val eval_witness_sometimesAPartRefundLeavesTheRest = (
+  ("recordPayment", "pi_1", 20000000, 0, false, 1, 0),
+  ("recordPayment", "pi_1", 20000000, 5000000, false, 2, 1)
+)
+
+pure val eval_witness_sometimesUsedMoneyThatWasRefundedIsOwed = (
+  ("recordPayment", "pi_1", 20000000, 0, false, 1, 0),
+  ("hold", 5000000, 0),
+  ("finish", 1, 5000000),
+  ("recordPayment", "pi_1", 20000000, 20000000, false, 2, 1)
+)
+```
+
+### Money is set aside before the work and charged once, only when the work succeeds
+
+The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
+
+```quint
+pure def dayTotalOn(w: Wallet, day: int): int =
+  if (day == w.day) w.dayTotal else 0
+
+pure def dayLimitOn(w: Wallet, day: int): int =
+  if (day < w.firstDay + 7 and w.dayLimit > firstWeekDayLimit) firstWeekDayLimit else w.dayLimit
+
+pure def findHold(holds: List[Hold], holdId: int): Hold =
+  holds.select(h => h.id == holdId).nthOr(0, { id: 0, amount: 0, day: 0 })
+
+pure def dayTotalAfter(dayTotal: int, day: int, h: Hold, unspent: int): int =
+  if (h.day != day) dayTotal
+  else if (unspent > dayTotal) 0
+  else dayTotal - unspent
+
+pure def canHold(w: Wallet, amount: int, day: int): bool =
+  not(w.stopped) and
+  not(w.frozen) and
+  w.payments.every(p => not(p.disputed)) and
+  w.holds.length() < jobsAtOnce and
+  amount > 0 and
+  amount <= left(w) and
+  day >= w.day and
+  dayTotalOn(w, day) + amount <= dayLimitOn(w, day)
+
+pure def hold(w: Wallet, amount: int, day: int): Wallet =
+  {
+    ...w,
+    holds: w.holds.append({ id: w.nextHold, amount: amount, day: day }),
+    nextHold: w.nextHold + 1,
+    day: day,
+    dayTotal: dayTotalOn(w, day) + amount
+  }
+
+pure def canFinish(w: Wallet, holdId: int, charge: int): bool =
+  charge >= 0 and w.holds.some(h => h.id == holdId and charge <= h.amount)
+
+pure def finish(w: Wallet, holdId: int, charge: int): Wallet = {
+  val h = findHold(w.holds, holdId)
+  {
+    ...w,
+    holds: w.holds.select(other => other.id != holdId),
+    used: w.used + charge,
+    dayTotal: dayTotalAfter(w.dayTotal, w.day, h, h.amount - charge)
+  }
+}
+
+pure def canRelease(w: Wallet, holdId: int): bool =
+  w.holds.some(h => h.id == holdId)
+
+pure def release(w: Wallet, holdId: int): Wallet = {
+  val h = findHold(w.holds, holdId)
+  {
+    ...w,
+    holds: w.holds.select(other => other.id != holdId),
+    dayTotal: dayTotalAfter(w.dayTotal, w.day, h, h.amount)
+  }
+}
+
+pure def alwaysNobodySpendsMoreThanWasPaid(w: Wallet): bool =
+  w.used >= 0 and w.used + heldNow(w.holds) <= paidIn(w.payments)
+
+pure def alwaysJobsAreFewAndNumberedOnce(w: Wallet): bool =
+  w.nextHold >= 1 and
+  w.holds.length() <= jobsAtOnce and
+  w.holds.every(h =>
+    h.amount > 0 and
+    h.id >= 1 and
+    h.id < w.nextHold and
+    w.holds.select(other => other.id == h.id).length() == 1
+  )
+
+pure def stepAJobStartsOnlyWithMoneyLeft(before: Wallet, via: str, after: Wallet): bool =
+  via == "hold" implies (
+    left(after) >= 0 and
+    not(before.stopped) and
+    not(before.frozen) and
+    before.payments.every(p => not(p.disputed))
+  )
+
+pure def stepAFinishedJobNeverComesBack(before: Wallet, via: str, after: Wallet): bool =
+  after.nextHold >= before.nextHold and
+  after.holds.every(h => before.holds.includes(h) or (via == "hold" and h.id == before.nextHold))
+
+pure def stepOnlyFinishedWorkIsCharged(before: Wallet, via: str, after: Wallet): bool =
+  after.used >= before.used and
+  (after.used > before.used implies (via == "finish" and after.holds.length() < before.holds.length()))
+
+pure def sometimesAllMoneyIsUsed(w: Wallet): bool =
+  w.payments.length() == 1 and left(w) == 0 and w.used > 0 and w.holds.length() == 0
+
+pure def sometimesTwoJobsRunAtOnce(w: Wallet): bool =
+  w.holds.length() == 2
+
+pure val eval_witness_sometimesAllMoneyIsUsed = (
+  ("recordPayment", "pi_1", 10000000, 0, false, 1, 0),
+  ("hold", 10000000, 0),
+  ("finish", 1, 10000000)
+)
+
+pure val eval_witness_sometimesTwoJobsRunAtOnce = (
+  ("recordPayment", "pi_1", 10000000, 0, false, 1, 0),
+  ("hold", 3000, 0),
+  ("hold", 3000, 0)
+)
+```
+
+### Daily limits, the customer's stop and the owner's freeze refuse new work at once
+
+An account may use $25 a day, and $10 a day in the seven days after its first payment. The customer can choose a lower limit. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money.
+
+```quint
+pure def canSetDayLimit(w: Wallet, limit: int): bool =
+  limit >= 0 and limit <= highestDayLimit and limit != w.dayLimit
+
+pure def setDayLimit(w: Wallet, limit: int): Wallet = { ...w, dayLimit: limit }
+
+pure def canStop(w: Wallet): bool = not(w.stopped)
+pure def stop(w: Wallet): Wallet = { ...w, stopped: true }
+pure def canResume(w: Wallet): bool = w.stopped
+pure def resume(w: Wallet): Wallet = { ...w, stopped: false }
+pure def canFreeze(w: Wallet): bool = not(w.frozen)
+pure def freeze(w: Wallet): Wallet = { ...w, frozen: true }
+pure def canUnfreeze(w: Wallet): bool = w.frozen
+pure def unfreeze(w: Wallet): Wallet = { ...w, frozen: false }
+
+pure def alwaysTheDayIsCountedFromZero(w: Wallet): bool =
+  w.day >= 0 and
+  w.firstDay >= 0 and
+  w.dayTotal >= 0 and
+  w.dayLimit >= 0 and
+  w.dayLimit <= highestDayLimit
+
+pure def stepADayNeverPassesItsLimit(before: Wallet, via: str, after: Wallet): bool =
+  after.day >= before.day and
+  (via == "hold" implies (
+    after.dayTotal <= after.dayLimit and
+    (after.day < after.firstDay + 7 implies after.dayTotal <= firstWeekDayLimit)
+  ))
+
+pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
+  (via == "stop" or via == "freeze" or via == "resume" or via == "unfreeze") implies
+    left(after) == left(before)
+```

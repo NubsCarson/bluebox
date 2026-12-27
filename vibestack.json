@@ -4,7 +4,8 @@
     "dir": "spec",
     "owners": {
       "core": "packages/core",
-      "console": "apps/console"
+      "console": "apps/console",
+      "cloud": "apps/cloud"
     }
   },
   "cacheDir": ".spec-cache",

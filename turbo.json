@@ -102,6 +102,9 @@
         "@elizaos/plugin-bluebox#test",
         "@bluebox/cli#typecheck",
         "@bluebox/cli#test",
+        "@bluebox/cloud#build",
+        "@bluebox/cloud#typecheck",
+        "@bluebox/cloud#test",
         "@bluebox/console#build",
         "@bluebox/console#typecheck",
         "@bluebox/console#test",
@@ -124,6 +127,7 @@
         "@elizaos/plugin-bluebox#build",
         "@elizaos/plugin-bluebox#typecheck",
         "@bluebox/cli#typecheck",
+        "@bluebox/cloud#typecheck",
         "@bluebox/console#typecheck"
       ],
       "inputs": [
@@ -176,6 +180,10 @@
         "$TURBO_ROOT$/skills/bluebox/SKILL.md"
       ],
       "outputs": ["dist/**"]
+    },
+    "@bluebox/cloud#test": {
+      "dependsOn": ["build", "^build"],
+      "outputs": [".cache/test-result-*.json"]
     },
     "@repo/ui#typecheck": {
       "dependsOn": ["^build"],
