@@ -339,13 +339,10 @@ export const serveCommand = defineCommand({
     const voicePort = voicePortCheck.value;
     const publicIssuer = issuerCheck.url;
 
-    const monorepoSkill = path.join(ctx.rootDir, "skills/bluebox/SKILL.md");
-    const packagedSkill = path.join(ctx.rootDir, "SKILL.md");
-    const skillFilePath = fs.existsSync(monorepoSkill) ? monorepoSkill : packagedSkill;
-    const monorepoConsole = path.join(ctx.rootDir, "apps/console/dist");
-    const packagedConsole = path.join(ctx.rootDir, "console");
-    const defaultConsoleDist = fs.existsSync(monorepoConsole) ? monorepoConsole : packagedConsole;
-    const consoleDir = flags["console-dir"] ?? (fs.existsSync(defaultConsoleDist) ? defaultConsoleDist : undefined);
+    const inRoot = (...places: readonly string[]) =>
+      places.map((place) => path.join(ctx.rootDir, place)).find((place) => fs.existsSync(place));
+    const skillFilePath = inRoot("skills/bluebox/SKILL.md", "SKILL.md");
+    const consoleDir = flags["console-dir"] ?? inRoot("apps/console/dist", "console");
 
     return withBlueboxStore(dataDir, async (store) => {
       const supervisor = flags["spawn-voice"] && !flags["test-voice"]

@@ -90,7 +90,7 @@ pnpm bluebox serve --spawn-voice
 
 Run **`pnpm bluebox console`** to open the Control Panel with your voices, safety settings and calls. The command hands your browser a key that is saved in `~/.bluebox/console-key` (only your user can read it). Without that key, and from any other computer, the Control Panel stays locked. Bluebox starts in the safe setting: practice calls only, no real phone rings.
 
-Settings such as a carrier login or another language model go into a `.env` file in the folder of Bluebox (`~/.local/share/bluebox/current` after the one-line install). Copy [`.env.example`](.env.example) and fill in what you need.
+Settings such as a carrier login or another language model go into a `.env` file in the folder of Bluebox (`~/.local/share/bluebox/current` after the one-line install, and an update keeps it). Copy [`.env.example`](.env.example) and fill in what you need.
 
 In this README `pnpm bluebox` means the copy from the source. With the one-line install, write `~/.local/bin/bluebox` instead, and in the container `docker compose exec bluebox bluebox`.
 
@@ -398,6 +398,7 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 | `docs/HOSTING_AND_TIERS.md` | Hosting | What is free, what hosting sells, how it is built and how the site is published |
 | `.env.example` | Settings | Every setting with an empty value |
 | `scripts/deploy-cloud.mjs` | Publishing | Shows what publishing the hosted service would make and cost. Sends nothing without `--publish` and a typed yes |
+| `scripts/setup-stripe.mjs` | Shop | Makes the products, prices and webhook of the hosted service in Stripe, without showing the key |
 | `scripts/verify-console-dist.mjs` | Site check | `pnpm console:check` looks for missing files and for private data in the built pages |
 
 ## Hosting

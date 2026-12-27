@@ -56,7 +56,13 @@ function refuse(status: number, code: string, message: string): Answer {
 
 const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
   "POST /v1/customers": /^(email|metadata\[\w+\])$/,
+  "GET /v1/products": /^(active|limit|starting_after)$/,
+  "POST /v1/products": /^(name|description|metadata\[bluebox\])$/,
+  "GET /v1/prices": /^(active|product|limit|starting_after)$/,
+  "POST /v1/prices": /^(product|currency|unit_amount|recurring\[interval\])$/,
   "GET /v1/prices/:id": /^$/,
+  "GET /v1/webhook_endpoints": /^(limit|starting_after)$/,
+  "POST /v1/webhook_endpoints": /^(url|description|api_version|enabled_events\[\d+\])$/,
   "POST /v1/checkout/sessions":
     /^(mode|customer|client_reference_id|line_items\[0\]\[(price|quantity)\]|success_url|cancel_url|managed_payments\[enabled\])$/,
   "GET /v1/checkout/sessions": /^(customer|status|payment_intent|subscription|limit|starting_after|expand\[\])$/,
@@ -157,8 +163,8 @@ export class FakeStripe {
     return Math.floor(Date.now() / 1000) - this.secondsAgo;
   }
 
-  addPrice(id: string, cents: number, monthly: boolean, currency = "usd"): void {
-    this.put({
+  addPrice(id: string, cents: number, monthly: boolean, currency = "usd", product = `prod_${id}`): Thing {
+    return this.put({
       id,
       object: "price",
       created: this.now(),
@@ -170,7 +176,7 @@ export class FakeStripe {
       lookup_key: null,
       metadata: {},
       nickname: null,
-      product: `prod_${id}`,
+      product,
       recurring: monthly ? { interval: "month", interval_count: 1, trial_period_days: null, usage_type: "licensed" } : null,
       tax_behavior: "unspecified",
       tiers_mode: null,
@@ -523,6 +529,8 @@ export class FakeStripe {
         thing.created >= from &&
         thing.created <= to &&
         (fields.get("customer") ?? thing.customer) === thing.customer &&
+        (fields.get("product") ?? thing.product) === thing.product &&
+        (fields.get("active") ?? String(thing.active)) === String(thing.active) &&
         (fields.get("invoice") ?? thing.invoice) === thing.invoice &&
         (fields.get("subscription") ?? thing.subscription) === thing.subscription &&
         (fields.get("payment_intent") ?? fields.get("payment[payment_intent]") ?? paymentOf(thing)) === paymentOf(thing) &&
@@ -599,6 +607,32 @@ export class FakeStripe {
         return ok(
           this.put({ id: this.next("cus"), object: "customer", created: this.now(), email: fields.get("email"), livemode: false }),
         );
+      case "POST /v1/products":
+        return ok(
+          this.put({
+            id: this.next("prod"),
+            object: "product",
+            created: this.now(),
+            active: true,
+            name: fields.get("name"),
+            metadata: { bluebox: fields.get("metadata[bluebox]") },
+          }),
+        );
+      case "POST /v1/prices":
+        return ok(
+          this.addPrice(
+            this.next("price"),
+            Number(fields.get("unit_amount")),
+            fields.get("recurring[interval]") === "month",
+            fields.get("currency") ?? "",
+            this.get(fields.get("product") ?? "").id,
+          ),
+        );
+      case "POST /v1/webhook_endpoints": {
+        const events = [...fields].flatMap(([name, value]) => (name.startsWith("enabled_events") ? [value] : []));
+        const endpoint = { id: this.next("we"), object: "webhook_endpoint", created: this.now(), url: fields.get("url"), status: "enabled", enabled_events: events };
+        return { status: 200, body: { ...this.put(endpoint), secret: FAKE_WEBHOOK_SECRET } };
+      }
       case "POST /v1/checkout/sessions":
         return this.openSession(fields);
       case "POST /v1/checkout/sessions/:id/expire":
@@ -637,6 +671,9 @@ export class FakeStripe {
           return ok(this.get(id));
         }
         const objects: Readonly<Record<string, string>> = {
+          "GET /v1/products": "product",
+          "GET /v1/prices": "price",
+          "GET /v1/webhook_endpoints": "webhook_endpoint",
           "GET /v1/checkout/sessions": "checkout.session",
           "GET /v1/payment_intents": "payment_intent",
           "GET /v1/invoice_payments": "invoice_payment",
