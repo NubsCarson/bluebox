@@ -20,7 +20,7 @@ import {
   synthesizeTestSpeechPcm16,
   type VoiceError,
 } from "../src/index.vibe"
-import { findFreePort, findWorkerPython, runVoiceScript } from "./worker.ts"
+import { findFreePort, findWorkerPython, inCi, runVoiceScript } from "./worker.ts"
 
 module node {
   import * as fs from "node:fs"
@@ -882,6 +882,12 @@ effect function withWorker<A, E>(run: (worker: { readonly url: string; readonly 
     },
   )
 }
+
+describe.runIf(inCi)('the voice worker tests in CI (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+  it('have a Python to run with, so they are never skipped (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+    assert.strictEqual(workerPython === undefined, false)
+  })
+})
 
 describe.skipIf(workerPython === undefined)('the Python worker in its test mode, behind the router that real use goes through (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', () => {
   it.live(

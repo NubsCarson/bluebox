@@ -4,11 +4,14 @@ import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { createInterface } from "node:readline"
 
+export const inCi = process.env.CI !== undefined
+
 /** @throws {never} */
 export function findWorkerPython(): string | undefined {
   const python = process.env.BLUEBOX_VOICE_PYTHON ?? "python3"
-  const modules = "import fastapi, multipart, numpy, uvicorn, websockets"
-  return spawnSync(python, ["-c", modules], { stdio: "ignore" }).status === 0 ? python : undefined
+  const script = "import fastapi, multipart, numpy, sys, uvicorn, websockets; print(sys.executable)"
+  const probe = spawnSync(python, ["-c", script], { encoding: "utf8" })
+  return probe.status === 0 ? probe.stdout.trim() : undefined
 }
 
 export function findFreePort(): Promise<number> {

@@ -383,7 +383,7 @@ pnpm check
 python3 packages/voice/native/bench_voice.py --markdown
 ```
 
-The tests of the Python voice worker and voice scripts need a Python with the worker's packages, for example `BLUEBOX_VOICE_PYTHON=~/.bluebox/venv/bin/python`. Without one they are skipped.
+The tests of the Python voice worker and voice scripts need a Python with the worker's packages, for example `BLUEBOX_VOICE_PYTHON=~/.bluebox/venv/bin/python`. Without one they are skipped, except in CI, where that counts as a failure.
 
 ## License, External Dependencies & Model Attribution
 
