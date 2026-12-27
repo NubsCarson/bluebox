@@ -655,7 +655,7 @@ export function AppShell({
           <a href="https://github.com/NubsCarson/bluebox" target="_blank" rel="noopener noreferrer">
             GitHub
           </a>
-          <span>MIT license</span>
+          <a href="/licenses.txt">MIT license and notices</a>
           <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">
             Vibestack
           </a>

@@ -36,6 +36,8 @@ function contentTypeForPath(filePath: string): string {
       return "application/json; charset=utf-8";
     case ".md":
       return "text/markdown; charset=utf-8";
+    case ".txt":
+      return "text/plain; charset=utf-8";
     default:
       return "application/octet-stream";
   }

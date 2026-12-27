@@ -4,7 +4,7 @@
 
 **A local voice and a phone for any AI agent.**
 
-Drop-in Cartesia-compatible local speech synthesis & transcription, consented local `Pocket-TTS` voice cloning, read-only macOS Contacts lookup, macOS Phone Continuity calling, ElizaOS v4 plugin, and OAuth 2.1 MCP — **works with every AI agent, never locked to any single runtime, while you hold the safety airgap.**
+Your agent can speak, listen and, after your yes, make a phone call. The voices run on your own computer.
 
 <p>
   <a href="#formal-verification"><img src="https://img.shields.io/badge/Rules-Proved_in_Dafny-15803d?style=for-the-badge" alt="Rules proved in Dafny" /></a>
@@ -19,23 +19,50 @@ Drop-in Cartesia-compatible local speech synthesis & transcription, consented lo
 
 ---
 
-## Plain-English Mental Model
+## Start
 
-Bluebox gives **any AI agent** on your machine or phone a **fast local voice** and a **consent-gated personal phone line** without shipping your audio or credentials to a third-party cloud:
+On a Mac or Linux, in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
+~/.local/bin/bluebox serve --spawn-voice
+```
+
+The first line takes a few minutes. It needs no account and never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. Leave the second line running, and open the Control Panel from another terminal:
+
+```sh
+~/.local/bin/bluebox console
+```
+
+Then tell your agent, on the same computer:
+
+```text
+Read http://127.0.0.1:4290/SKILL.md and follow it.
+```
+
+Bluebox starts in the safe setting: practice calls only, no real phone rings.
+
+## What Is Free, and What We Host
+
+| | Run it yourself | Hosted by us |
+| --- | --- | --- |
+| Now | **Open.** Free, complete and MIT licensed | **Not open yet.** Nothing is for sale |
+| What it is | Local voices, listening, copying a voice with the speaker's consent (on a Mac with an Apple chip), practice calls, real calls from a Mac, and a connection for any agent | One web address that lets online agents reach the Bluebox on your own computer, and prepaid hosted speech |
+| Account | None. It does not call us | An email address |
+
+**Real calls need a Mac and a person's yes.** Each call opens the Mac's own Touch ID or password window with the number and the whole task. No flag, web page or agent message can answer it ([what this can and cannot do](#human-airgap-guarantee)). On Linux and in the container you get voices and practice calls. No real call lasts longer than 30 minutes: then Bluebox says goodbye and hangs up.
+
+## What It Does
 
 1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Local voice (`127.0.0.1:4290` / `4291`):** Keeps the speech engines warm in memory: `Paradee-8M` and `Kokoro-82M` speak, `Pocket-TTS` speaks with a voice cloned with consent, and `Phonon-2 MLX`, `Faster-Whisper` and (if `fluidaudiocli` is installed) `FluidAudio Parakeet-v3` listen. All of it sits behind a **Cartesia- and OpenAI-compatible HTTP/WebSocket API**.
-3. **Consent-Gated Agent Phone + Read-Only Contacts:** Supports **Carrier SIP / Media Streams** (`Carrier`), free **Mac Phone Continuity** (`MacContinuity` with `BlueboxHelper.app`), and free local **`Rehearsal`** dry-runs — plus `bluebox talk` live voice mode for any CLI agent. Agents can search macOS `Contacts.app` read-only (`contacts_search` / `bluebox contacts search`), normalize numbers to E.164, confirm the exact contact + number with you, rehearse calls locally under `LocalSafe`, draft calls (`call_prepare`), and drive live turns via the **Agent Chat-Relay** or **ElizaOS v4** — while **you** hold the airgap (`LocalSafe` / `Supervised` / `LiveAutonomous` posture dial, E.164 allowlist, instant Kill Switch, and an exclusive CoreAudio route lease). Rehearsals use the language model and voice that run on this computer. Bluebox does not record calls; it keeps the written turns.
+3. **A phone that asks you first:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and free local **`Rehearsal`** calls that dial nobody. Agents can look up your Mac contacts read-only (`contacts_search`), rehearse, prepare a call (`call_prepare`) and answer live turns. You keep the safety setting (`LocalSafe` / `Supervised` / `LiveAutonomous`), the list of allowed numbers and the Kill Switch. Bluebox does not record calls; it keeps the written turns.
 
 ---
 
 ## Connect an Agent
 
-Paste this into **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes**, or any other agent while `bluebox serve` is running (or point your agent at [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md)):
-
-```text
-Read http://127.0.0.1:4290/SKILL.md and follow it.
-```
+While `bluebox serve` is running, these buttons open an agent with the line from [Start](#start) already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
 
 <p>
   <a href="https://claude.ai/code/new?q=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Claude_Code-D97757?style=for-the-badge" alt="Launch in Claude Code" /></a>
@@ -50,16 +77,7 @@ Read http://127.0.0.1:4290/SKILL.md and follow it.
 
 ## Run It Yourself
 
-Free and complete. No account, and it does not call us. Pick one way. **Real calls need a Mac.** On Linux and in the container you get voices and practice calls.
-
-### One line, on a Mac or Linux
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
-~/.local/bin/bluebox serve --spawn-voice
-```
-
-[`scripts/install.sh`](scripts/install.sh) puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. It never asks for a password. Run it again to update. `BLUEBOX_VOICES=no` leaves the voices out.
+Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. Run it again to update. `BLUEBOX_VOICES=no` leaves the voices out.
 
 ### In a container
 
@@ -287,7 +305,7 @@ Bluebox enforces a strict, formally verified boundary between what an AI agent o
 - **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is blocked by a proved rule (`call_rehearse` and local speech still work, because they dial nobody).
 - **A person says yes to every real call:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`) and draft calls (`call_prepare`), but only `bluebox call live` places a real call. The Control Panel (`pnpm bluebox console`, answered only on this computer and only with its key) shows the task and the whole command for a prepared call: `pnpm bluebox call live --id <call>` takes the number, task, voice and kind from it. In every posture it opens the Mac's own Touch ID or password window with the number and the agent's whole task (up to 300 characters; a longer task is refused), and with any language model, voice server, voice, phone company, phone account or caller number picked for that call. The yes counts once, for that number and that task, for 30 seconds, and Bluebox dials only what the window showed. Pressing stop cancels every question asked before it. A new allowlist number and turning the stop switch off need the same yes. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work.
 - **What this cannot do:** It keeps an agent from approving itself through Bluebox's commands, MCP tools and Control Panel. It is not a wall against other programs on your computer. Any program that runs as you, for example a script written by an agent with a terminal, can get around the question: it can change Bluebox's code or files, load parts of it and answer in your place, or use your phone app directly. Give a terminal only to agents you trust with your phone.
-- **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio and Telnyx streams, and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
+- **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio and Telnyx streams, and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
 - **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls are not recorded. The proved rules already say that a recording would need a request and a given consent.
 - **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name and everything it may do. The Control Panel shows the same list. An agent from outside can never delete a voice; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
@@ -438,6 +456,8 @@ The tests of the Python voice worker and voice scripts need a Python with the wo
 ## License, External Dependencies & Model Attribution
 
 Bluebox source code is MIT licensed — see [LICENSE](LICENSE).
+
+The built pages contain other people's code and fonts. `pnpm build` writes all their notices into `apps/console/dist/licenses.txt`, and the site serves them at `/licenses.txt`. The files in [`patches/`](patches) change three MIT-licensed packages (VibeLang, its Vite plugin and Vibestack), and [`.agents/skills`](.agents/skills) comes with Vibestack ([notice](.agents/skills/LICENSE.pstack)).
 
 ### Optional External System Tools (Not Bundled)
 - **[BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (GPL-3.0):** Optional macOS virtual CoreAudio loopback driver used only for `MacContinuity` calling. BlackHole is **never vendored or redistributed** by Bluebox; users who want Mac Phone Continuity install it separately (for example via `brew install blackhole-2ch`).

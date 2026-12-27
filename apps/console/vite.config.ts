@@ -53,6 +53,53 @@ function serveBlueboxSkill(): Plugin {
   };
 }
 
+const COPIED_IN = ["@sakun/system.css", "tailwindcss", "vibestack"];
+const LICENSE_FILE = /^(?:licen[cs]e|notice|copying|third[-_]party)/i;
+const FONTS_AND_LOGOS = `Fonts in these pages
+  ChiKareGo2 and FindersKeepers by Giles Booth, Creative Commons Attribution
+    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3780
+    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3809
+  Monaco by Jamie Place, Creative Commons Attribution Share Alike 3.0
+    https://fontstruct.com/fontstructions/show/753435
+    https://creativecommons.org/licenses/by-sa/3.0/
+  ChicagoFLF by Robin Casady, public domain
+  The fonts come unchanged from @sakun/system.css.
+
+The names and logos of other products belong to their owners.`;
+
+function packageFolder(moduleId: string): string | undefined {
+  const file = moduleId.replace(/^\0/, "").split("?")[0] ?? "";
+  return /^.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+/.exec(file)?.[0];
+}
+
+function describePackage(folder: string): string {
+  const { name, version, license } = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8")) as Readonly<Record<string, string>>;
+  const icons = path.join(folder, "icons");
+  const files = [folder, ...(fs.existsSync(icons) ? [icons] : [])].flatMap((dir) =>
+    fs.readdirSync(dir).filter((file) => LICENSE_FILE.test(file) || file.endsWith(".LICENSE")).map((file) => path.join(dir, file)),
+  );
+  if (files.length === 0) throw new Error(`${name} has no license file, so these pages would ship it without its notice.`);
+  return [`${name} ${version} (${license})`, ...files.map((file) => fs.readFileSync(file, "utf8").trim())].join("\n\n");
+}
+
+function shipLicenses(): Plugin {
+  return {
+    name: "bluebox-licenses",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const modules = Object.values(bundle).flatMap((part) => (part.type === "chunk" ? Object.keys(part.modules) : []));
+      const folders = new Set([
+        ...modules.flatMap((id) => packageFolder(id) ?? []),
+        ...COPIED_IN.map((name) => fs.realpathSync(path.join(import.meta.dirname, "node_modules", name))),
+      ]);
+      const own = fs.readFileSync(path.resolve(import.meta.dirname, "../../LICENSE"), "utf8").trim();
+      const others = [...folders].map(describePackage).sort();
+      const source = [`Bluebox\n\n${own}`, FONTS_AND_LOGOS, ...others].join(`\n\n${"-".repeat(72)}\n\n`);
+      this.emitFile({ type: "asset", fileName: "licenses.txt", source: `${source}\n` });
+    },
+  };
+}
+
 function serveStandInCloud(): Plugin {
   return {
     name: "bluebox-stand-in-cloud",
@@ -93,6 +140,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     ...(mode === "stand-in" ? [serveStandInCloud()] : []),
     serveBlueboxSkill(),
+    shipLicenses(),
     vibelang(),
     react(),
     tailwindcss(),

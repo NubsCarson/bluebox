@@ -7,6 +7,7 @@ const REQUIRED_FILES = [
   "index.html",
   "_headers",
   "SKILL.md",
+  "licenses.txt",
   ".well-known/agent-skills/bluebox/SKILL.md",
 ];
 
@@ -27,8 +28,12 @@ const TEXT_EXTENSIONS = new Set([
 
 function buildLeakRules() {
   return [
-    { id: "personal-handle", regex: new RegExp(["@", "nubs", "vault"].join(""), "i") },
-    { id: "personal-email", regex: new RegExp(["nubs", "@"].join(""), "i") },
+    ...(process.env.BLUEBOX_PRIVATE_WORDS ?? "")
+      .split(",")
+      .map((word) => word.trim())
+      .filter((word) => word !== "")
+      .map((word) => ({ id: "private-word", regex: new RegExp(RegExp.escape(word), "i") })),
+    { id: "personal-email", regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/ },
     { id: "personal-home-path", regex: /\/Users\/[A-Za-z0-9._-]+(?:\/|$|[\s"'`)\]}])/ },
     { id: "stripe-live-secret", regex: new RegExp(["sk", "_", "live", "_"].join("")) },
     { id: "stripe-test-secret", regex: new RegExp(["sk", "_", "test", "_"].join("")) },

@@ -153,10 +153,10 @@ pnpm --filter @bluebox/cloud run dev:cloud
 ### Put it online
 
 ```sh
-node scripts/deploy-cloud.mjs
+node scripts/deploy-cloud.mjs --owner you@example.com
 ```
 
-[This script](../scripts/deploy-cloud.mjs) is a dry run. It builds, checks the pages for private data, lists what it would make, and lets wrangler pack the service without sending it. `--publish` does it, only from the Cloudflare sign-in of the person named in the script, and only after that person types "publish". It opens nothing and sets no secret. To run the service for yourself, change the names in `TARGET` at the top.
+[This script](../scripts/deploy-cloud.mjs) is a dry run. It builds, checks the pages for private data, lists what it would make, and lets wrangler pack the service without sending it. `--publish` does it, only from the Cloudflare sign-in that you name with `--owner`, and only after you type "publish". That address also becomes the owner of the service. It opens nothing and sets no secret. To run the service for yourself, change the names in `TARGET` at the top.
 
 | What it makes | Cost when nobody uses it |
 | --- | ---: |
@@ -187,7 +187,7 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. People who already have that plan keep it. To change a price id, write the new one first and keep the old one after a comma. Add `CLOUD_SUPPORT_EMAIL` with the address customers can write to. A later publish keeps all of them.
 5. Buy a Link with your own card and give the money back in Stripe. That is the first real proof. For this, open links on `/desk`.
 6. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
-7. Change the two texts that say hosting is not open: "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
+7. Change the texts that say hosting is not open: "What Is Free, and What We Host" and "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
 
 **When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work, hangs up all links and lets nobody new in. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
 
@@ -209,7 +209,7 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 
 > Steps 1 and 2 only build and check on your own machine. Do not run the publishing commands before you have decided to publish.
 
-`apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, and [`_headers`](../apps/console/public/_headers) with the security headers. The other pages (`/prices`, `/console` and so on) are the same `index.html`.
+`apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, `licenses.txt` with the notices of everything built into the pages, and [`_headers`](../apps/console/public/_headers) with the security headers. The other pages (`/prices`, `/console` and so on) are the same `index.html`.
 
 Set `VITE_BLUEBOX_HOSTED_URL` to the address of the hosted service when you build, and the prices page shows one link to it. It must start with `https://`. Leave it empty while the service is closed.
 
@@ -221,7 +221,7 @@ pnpm build
 pnpm console:check
 ```
 
-`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**.
+`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, `licenses.txt`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**: no email address, home folder or key. Put your own words, such as a private handle, into `BLUEBOX_PRIVATE_WORDS`, with commas between them, and it looks for those too.
 
 Preview locally without deploying:
 
