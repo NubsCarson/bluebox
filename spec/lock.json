@@ -19,6 +19,10 @@
         "1e82dffa576c",
         "c8fbce248764",
         "30561654e714"
+      ],
+      "Story: Gate recording persistence on consent and terminate or kill calls safely / No call on a real line lasts longer than 30 minutes, whichever way it was placed": [
+        "2873d4516d25",
+        "1f31f5d2c2f0"
       ]
     },
     "spec/cloud/access.md": {
