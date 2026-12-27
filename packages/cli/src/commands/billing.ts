@@ -1,101 +1,48 @@
-import {
-  BLUEBOX_PLANS,
-  BLUEBOX_TOPUP_PACKS,
-  formatUsdCents,
-  resolveHostedBillingConfig,
-} from "@bluebox/core";
+// spec/core/plans.md, "Story: See what hosting costs"
+import { CLOUD_ITEMS, CLOUD_METERS, Plans, formatMicros } from "@bluebox/core";
 import { defineCommand } from "../runner.ts";
 
-export function createBillingCommand(
-  getEnv: () => Readonly<Record<string, string | undefined>> = () => process.env,
-) {
-  return defineCommand({
-    name: "billing",
-    summary: "Inspect env-gated BLUEBOX_MODE (local default vs hosted), dollars-only plans, and offline cost-safety guardrails",
-    usage: "bluebox billing <status|plans|check> [--json]",
-    run: ({ positionals }) => {
-      const subcommand = (positionals[0] ?? "status").toLowerCase();
-      const config = resolveHostedBillingConfig(getEnv());
-
-      if (subcommand === "plans") {
-        return {
-          ok: true,
-          data: {
-            mode: config.mode,
-            currency: "usd",
-            plans: BLUEBOX_PLANS,
-            topUpPacks: BLUEBOX_TOPUP_PACKS,
-          },
-          lines: [
-            "Bluebox Transparent Dollars-Only Plans (100% MIT):",
-            ...BLUEBOX_PLANS.map(
-              (plan) =>
-                `  - ${plan.name} (${plan.id}): ${formatUsdCents(plan.monthlyPriceCents)}/mo [${plan.mode}]`,
-            ),
-            "Non-Expiring Rollover Top-Ups:",
-            ...BLUEBOX_TOPUP_PACKS.map(
-              (pack) => `  - ${pack.name} (${pack.id}): ${formatUsdCents(pack.amountCents)} (rollover, never expires)`,
-            ),
-          ],
-        };
-      }
-
-      if (subcommand === "status" || subcommand === "check") {
-        const payload = {
-          mode: config.mode,
-          hostedBillingEnabled: config.hostedBillingEnabled,
-          zeroCloudCalls: config.zeroCloudCalls,
-          ready: config.ready,
-          publicUrl: config.publicUrl,
-          stagingUrl: config.stagingUrl,
-          guardrails: {
-            enforceNetInflowPool: config.enforceNetInflowPool,
-            projectDailySpendCapCents: config.projectDailySpendCapCents,
-            globalAiKillSwitch: config.globalAiKillSwitch,
-            disputeReserveBps: config.disputeReserveBps,
-            disputeReserveMinCents: config.disputeReserveMinCents,
-            webhookToleranceSeconds: config.webhookToleranceSeconds,
-          },
-          stripe: {
-            secretConfigured: config.stripeSecretConfigured,
-            webhookSecretConfigured: config.stripeWebhookSecretConfigured,
-            configuredPriceEnvVars: config.configuredPriceEnvVars,
-          },
-          issues: config.issues,
-        };
-
-        if (subcommand === "check" && !config.ready) {
-          return {
-            ok: false,
-            exitCode: 1,
-            message: `Billing configuration check failed (${String(config.issues.length)} issue(s)).`,
-            data: payload,
-          };
-        }
-
-        const reservePct = (config.disputeReserveBps / 100).toFixed(2);
-        return {
-          ok: true,
-          data: payload,
-          lines: [
-            `Bluebox billing mode: ${config.mode} (ready=${String(config.ready)}, zeroCloudCalls=${String(config.zeroCloudCalls)})`,
-            `  Public URL:  ${config.publicUrl} (staging fallback: ${config.stagingUrl})`,
-            `  Guardrails:  netInflowPool=${String(config.enforceNetInflowPool)} dailyCap=${formatUsdCents(config.projectDailySpendCapCents)} killSwitch=${String(config.globalAiKillSwitch)} disputeReserve=${reservePct}%`,
-            `  Stripe env:  secret=${String(config.stripeSecretConfigured)} webhookSecret=${String(config.stripeWebhookSecretConfigured)} prices=${String(config.configuredPriceEnvVars.length)}/5`,
-            ...(config.issues.length > 0
-              ? ["  Issues:", ...config.issues.map((issue) => `    - ${issue}`)]
-              : []),
-          ],
-        };
-      }
-
-      return {
-        ok: false,
-        exitCode: 2,
-        message: `Unknown billing subcommand "${subcommand}". Expected status, plans, or check.`,
-      };
-    },
-  });
+function describeItem(item: Plans.Item): string {
+  const links = Plans.linksIncluded(item);
+  const credit = Plans.creditMicros(item);
+  const gives = [
+    ...(links > 0 ? [`${String(links)} ${links === 1 ? "link" : "links"}`] : []),
+    ...(credit > 0 ? [`${formatMicros(credit)} to spend`] : []),
+  ].join(" and ");
+  const price = `${formatMicros(Plans.priceCents(item) * Plans.microsPerCent)}${Plans.isMonthly(item) ? " a month" : " once"}`;
+  return `  ${Plans.isMonthly(item) ? item : "Top-up"}: ${price}, ${gives}${Plans.isOffered(item, true, true, true) ? "" : " (not for sale yet)"}`;
 }
 
-export const billingCommand = createBillingCommand();
+export const billingCommand = defineCommand({
+  name: "billing",
+  summary: "Show what hosting costs. Running Bluebox yourself is free",
+  usage: "bluebox billing plans [--json]",
+  run: ({ positionals }) => {
+    const wanted = (positionals[0] ?? "plans").toLowerCase();
+    if (wanted !== "plans") {
+      return { ok: false, exitCode: 2, message: `Unknown billing command "${wanted}". Try: bluebox billing plans` };
+    }
+    return {
+      ok: true,
+      data: {
+        currency: "usd",
+        items: CLOUD_ITEMS.map((item) => ({
+          item,
+          priceCents: Plans.priceCents(item),
+          creditMicros: Plans.creditMicros(item),
+          links: Plans.linksIncluded(item),
+          monthly: Plans.isMonthly(item),
+        })),
+        prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter) })),
+      },
+      lines: [
+        "Running Bluebox yourself is free and complete. It needs no account.",
+        "What hosting costs, once it is open:",
+        ...CLOUD_ITEMS.map(describeItem),
+        "What use costs there:",
+        `  Speaking: ${formatMicros(Plans.chargeMicros("SpokenLetters", 1_000))} for 1,000 letters`,
+        `  Listening to a file: ${formatMicros(Plans.chargeMicros("HeardSeconds", 60))} a minute`,
+      ],
+    };
+  },
+});
