@@ -1204,6 +1204,21 @@ describe('only the owner on this computer controls Bluebox (spec/pairing/index.m
     });
   });
 
+  test('finished speech jobs are not sent to the Control Panel (spec/voice/index.md, "Story: Run synthesis jobs safely against active voices and a warm daemon")', async () => {
+    await withServe(["--test-voice"], async ({ url, dir }) => {
+      const spoken = await requestAs(`${url}/tts/bytes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transcript: "Hello", voice: "af_heart" }),
+      });
+      expect(spoken.status).toBe(200);
+      const { body } = await requestAs(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": loadConsoleKey(dir) } });
+      expect(JSON.parse(body)).toMatchObject({ voice: { jobs: [], jobIds: [] } });
+      const kept = await withBlueboxStore(dir, (store) => Effect.runPromise(store.voiceMachine.get()));
+      expect(kept.jobs).toMatchObject([{ voiceId: "af_heart", status: "JobCompleted" }]);
+    });
+  });
+
   test('bluebox console opens the unlocked Control Panel without printing its key (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
     await withServe(["--test-voice"], async ({ url, dir }) => {
       const opened = path.join(dir, "opened.txt");
