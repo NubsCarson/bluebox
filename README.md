@@ -382,7 +382,7 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 | `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` landing (`/`) & Human Airgap Console (`/console`) |
 | `skills/bluebox/SKILL.md` | Agent Skill | 100% agent-agnostic onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
-| `docs/HOSTING_AND_TIERS.md` | Hosting & Billing | Local-first `BLUEBOX_MODE=local` default vs opt-in env-gated `BLUEBOX_MODE=hosted` billing, canonical `blueboxos.dev` / `bluebox-voice.pages.dev` hosting, and dry-run console verification |
+| `docs/HOSTING_AND_TIERS.md` | Hosting & Billing | Local-first `BLUEBOX_MODE=local` default vs opt-in env-gated `BLUEBOX_MODE=hosted` billing, canonical `blueboxphone.com` / `bluebox-voice.pages.dev` hosting, and dry-run console verification |
 | `.env.example` | Safe Env Template | All optional local and env-gated hosted billing variables documented with empty secret values |
 | `scripts/verify-console-dist.mjs` | Dry-Run Dist Audit | `pnpm console:check` verifies `apps/console/dist/` required files, headers, and 0 personal/secret leaks |
 
@@ -390,7 +390,7 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 
 Bluebox runs **100% local-first by default** (`BLUEBOX_MODE=local`) with **zero Stripe keys** and **zero cloud calls**. Operators deploying a managed instance can opt into the MIT-licensed, strictly env-gated hosted billing & cost-safety layer (`BLUEBOX_MODE=hosted`, documented in [`.env.example`](.env.example) and [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md)):
 
-- **Canonical Domain:** `https://blueboxos.dev` (configurable via `BLUEBOX_PUBLIC_URL`), with `$0` Cloudflare Pages staging fallback at `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`) until registered.
+- **Canonical Domain:** `https://blueboxphone.com` (configurable via `BLUEBOX_PUBLIC_URL`), with `$0` Cloudflare Pages staging/preview fallback at `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`).
 - **Transparent Dollars-Only Tiers:** Free Local (`$0`), Pro (`$20/mo`), Scale (`$60/mo`), plus non-expiring rollover top-ups (`$10`, `$25`, `$100`) — inspect offline with `pnpm bluebox billing plans --json`.
 - **Hard Cost-Safety Guardrails:** `ENFORCE_NET_INFLOW_POOL` (prepaid net-funded admission gate), `PROJECT_DAILY_SPEND_CAP_CENTS`, `GLOBAL_AI_KILL_SWITCH`, configurable dispute-reversal reserve buffer (`BLUEBOX_DISPUTE_RESERVE_BPS` / `BLUEBOX_DISPUTE_RESERVE_MIN_CENTS`), and strict `node:crypto` `timingSafeEqual` HMAC-SHA256 `Stripe-Signature` webhook verification (`POST /api/billing/webhooks/stripe`, disabled with `404` in `local` mode).
 

@@ -204,7 +204,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
   test("tracks idempotent inflows, rollover top-ups, daily spend caps, and dispute-reversal freezes", () => {
     const config = resolveHostedBillingConfig({
       BLUEBOX_MODE: "hosted",
-      BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+      BLUEBOX_PUBLIC_URL: "https://blueboxphone.com",
       STRIPE_SECRET_KEY: "offline-stripe-secret",
       STRIPE_WEBHOOK_SECRET: testSecret,
       ENFORCE_NET_INFLOW_POOL: "true",
@@ -321,7 +321,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
   test("rejects unpaid checkout sessions and $0 coupon/trial events from crediting net-inflow pool", () => {
     const config = resolveHostedBillingConfig({
       BLUEBOX_MODE: "hosted",
-      BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+      BLUEBOX_PUBLIC_URL: "https://blueboxphone.com",
       STRIPE_SECRET_KEY: "offline-stripe-secret",
       STRIPE_WEBHOOK_SECRET: testSecret,
       ENFORCE_NET_INFLOW_POOL: "true",
@@ -443,7 +443,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
     const hostedHandler = createHostedBillingHttpHandler({
       env: {
         BLUEBOX_MODE: "hosted",
-        BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+        BLUEBOX_PUBLIC_URL: "https://blueboxphone.com",
         STRIPE_SECRET_KEY: hostedSecret,
         STRIPE_WEBHOOK_SECRET: testSecret,
         PROJECT_DAILY_SPEND_CAP_CENTS: "2500",
@@ -460,7 +460,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
     expect(hostedStatusText.includes(testSecret)).toBe(false);
     const hostedStatusJson = JSON.parse(hostedStatusText) as Record<string, unknown>;
     expect(hostedStatusJson.mode).toBe("hosted");
-    expect(hostedStatusJson.publicUrl).toBe("https://blueboxos.dev");
+    expect(hostedStatusJson.publicUrl).toBe("https://blueboxphone.com");
     expect(hostedStatusJson.stagingUrl).toBe("https://bluebox-voice.pages.dev");
 
     const badSigResp = hostedHandler.handleHttp(
@@ -539,7 +539,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
     const okHostedCmds = [
       createBillingCommand(() => ({
         BLUEBOX_MODE: "hosted",
-        BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+        BLUEBOX_PUBLIC_URL: "https://blueboxphone.com",
         STRIPE_SECRET_KEY: hostedSecret,
         STRIPE_WEBHOOK_SECRET: testSecret,
       })),
@@ -548,7 +548,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
     expect(okCheck.code).toBe(0);
     expect(okCheck.stdout.includes(hostedSecret)).toBe(false);
     expect(okCheck.stdout.includes(testSecret)).toBe(false);
-    expect((okCheck.json?.data as { readonly publicUrl: string }).publicUrl).toBe("https://blueboxos.dev");
+    expect((okCheck.json?.data as { readonly publicUrl: string }).publicUrl).toBe("https://blueboxphone.com");
   });
 
   test("verifies dry-run console dist verifier passes clean bundles and rejects missing files or leaks", () => {

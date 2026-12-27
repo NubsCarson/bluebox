@@ -330,10 +330,10 @@ describe('Env-gated hosted billing & cost-safety core (spec/policy/index.md, "St
     assert.strictEqual(formatUsdCents(1050), "$10.50")
     assert.strictEqual(formatUsdCents(-325), "-$3.25")
 
-    assert.strictEqual(BLUEBOX_CANONICAL_PUBLIC_URL, "https://blueboxos.dev")
+    assert.strictEqual(BLUEBOX_CANONICAL_PUBLIC_URL, "https://blueboxphone.com")
     assert.strictEqual(BLUEBOX_STAGING_PUBLIC_URL, "https://bluebox-voice.pages.dev")
     assert.strictEqual(resolveBlueboxPublicUrl({}), BLUEBOX_LOCAL_DEFAULT_URL)
-    assert.strictEqual(resolveBlueboxPublicUrl({ BLUEBOX_MODE: "hosted" }), "https://blueboxos.dev")
+    assert.strictEqual(resolveBlueboxPublicUrl({ BLUEBOX_MODE: "hosted" }), "https://blueboxphone.com")
     assert.strictEqual(
       resolveBlueboxPublicUrl({
         BLUEBOX_MODE: "hosted",
@@ -406,7 +406,7 @@ describe('Env-gated hosted billing & cost-safety core (spec/policy/index.md, "St
 
     const baseHostedEnv = {
       BLUEBOX_MODE: "hosted",
-      BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+      BLUEBOX_PUBLIC_URL: "https://blueboxphone.com",
       STRIPE_SECRET_KEY: "test-stripe-secret-configured",
       STRIPE_WEBHOOK_SECRET: "test-webhook-secret-configured",
       PROJECT_DAILY_SPEND_CAP_CENTS: "500",

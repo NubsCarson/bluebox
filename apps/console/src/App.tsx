@@ -35,9 +35,10 @@ function isStaticPublicHost(): boolean {
   if (typeof window === "undefined") return false;
   const host = window.location?.hostname?.toLowerCase() ?? "";
   return (
-    host === "blueboxos.dev" ||
-    host.endsWith(".blueboxos.dev") ||
+    host === "blueboxphone.com" ||
+    host.endsWith(".blueboxphone.com") ||
     host.endsWith(".pages.dev") ||
+    host.endsWith(".workers.dev") ||
     host.endsWith(".github.io")
   );
 }

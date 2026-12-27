@@ -1,4 +1,4 @@
-export const BLUEBOX_CANONICAL_PUBLIC_URL = "https://blueboxos.dev"
+export const BLUEBOX_CANONICAL_PUBLIC_URL = "https://blueboxphone.com"
 export const BLUEBOX_STAGING_PUBLIC_URL = "https://bluebox-voice.pages.dev"
 export const BLUEBOX_LOCAL_DEFAULT_URL = "http://127.0.0.1:4290"
 

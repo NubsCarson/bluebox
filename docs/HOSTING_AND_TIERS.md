@@ -57,13 +57,13 @@ Implemented in `@bluebox/core` (`packages/core/src/billing.vibe`) and enforced a
 
 ## 3. Domain Strategy & Dry-Run Static Hosting Recipe (`apps/console/dist/`)
 
-- **Canonical domain:** `https://blueboxos.dev` (configurable via `BLUEBOX_PUBLIC_URL`)
-- **Staging fallback (`$0` until `blueboxos.dev` is registered):** `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`)
+- **Canonical domain:** `https://blueboxphone.com` (configurable via `BLUEBOX_PUBLIC_URL`)
+- **Staging/preview fallback (`$0` Cloudflare Pages):** `https://bluebox-voice.pages.dev` (`BLUEBOX_STAGING_URL`)
 
 > **Dry-run reference only:** Commands below build and verify the static bundle locally. Do **not** execute deploy commands until you intentionally choose to publish.
 
 The built `apps/console/dist/` directory is a pure static bundle containing:
-- `index.html` (with canonical `https://blueboxos.dev/` metadata) + code-split `/assets/*` (React 19, Effect 4, `agent-deeplinks`, hardware showcase, and `/console` SPA route)
+- `index.html` (with canonical `https://blueboxphone.com/` metadata) + code-split `/assets/*` (React 19, Effect 4, `agent-deeplinks`, hardware showcase, and `/console` SPA route)
 - `SKILL.md` and `.well-known/agent-skills/bluebox/SKILL.md` (emitted by `apps/console/vite.config.ts`)
 - `_headers` (copied from `apps/console/public/_headers` for Cloudflare Pages security, immutable asset caching, and `text/markdown` CORS headers on `SKILL.md`)
 
@@ -88,9 +88,9 @@ Verify that:
 - `http://127.0.0.1:4173/SKILL.md` and `http://127.0.0.1:4173/.well-known/agent-skills/bluebox/SKILL.md` return `text/markdown`.
 - `http://127.0.0.1:4173/console` gracefully reports disconnected/offline when no local `bluebox serve` daemon is attached.
 
-### Step 2: Cloudflare Pages (Canonical `blueboxos.dev` · `$0` Staging `bluebox-voice.pages.dev`)
+### Step 2: Cloudflare Workers Static Assets & Pages (Canonical `blueboxphone.com` · `$0` Staging `bluebox-voice.pages.dev`)
 
-Cloudflare Pages automatically honors `apps/console/dist/_headers`, serves `index.html` for `/console` SPA routes when no `404.html` is present, and `apps/console/src/App.tsx` automatically detects `blueboxos.dev`, `*.pages.dev`, and `*.github.io` via `isStaticPublicHost()` so static hosts skip probing `/api/console/snapshot`.
+Cloudflare Workers Static Assets and Cloudflare Pages both honor `apps/console/dist/_headers`, serve `index.html` for `/console` SPA routes (`not_found_handling = "single-page-application"` on Workers, or automatic when no `404.html` is present on Pages), and `apps/console/src/App.tsx` automatically detects `blueboxphone.com`, `*.blueboxphone.com`, `*.pages.dev`, `*.workers.dev`, and `*.github.io` via `isStaticPublicHost()` so static hosts skip probing `/api/console/snapshot`.
 
 **Option A — Direct CLI deploy (run manually only when ready to publish):**
 
@@ -104,13 +104,13 @@ npx wrangler pages deploy apps/console/dist \
   --branch=main
 ```
 
-Once `blueboxos.dev` is registered, attach `blueboxos.dev` (and optional `www.blueboxos.dev`) in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**, and set `BLUEBOX_PUBLIC_URL=https://blueboxos.dev` in your private deployment environment.
+Attach `blueboxphone.com` and `www.blueboxphone.com` via Workers Static Assets custom domains (`routes = [{ pattern = "blueboxphone.com", custom_domain = true }, { pattern = "www.blueboxphone.com", custom_domain = true }]`) or in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**, and set `BLUEBOX_PUBLIC_URL=https://blueboxphone.com` in your private deployment environment.
 
 **Option B — Cloudflare Pages Git Integration:**
 - **Production branch:** `main`
 - **Build command:** `pnpm install --frozen-lockfile && pnpm build && pnpm console:check`
 - **Build output directory:** `apps/console/dist`
-- **Environment variables:** `NODE_VERSION=26.13.0` (match `.nvmrc`), `BLUEBOX_PUBLIC_URL=https://blueboxos.dev`
+- **Environment variables:** `NODE_VERSION=26.13.0` (match `.nvmrc`), `BLUEBOX_PUBLIC_URL=https://blueboxphone.com`
 
 ### Step 3: GitHub Pages Fallback
 
@@ -122,4 +122,4 @@ If hosting the static onboarding site on GitHub Pages (`*.github.io`) instead of
    touch apps/console/dist/.nojekyll
    ```
 2. Publish `apps/console/dist/` using `actions/upload-pages-artifact` + `actions/deploy-pages`.
-3. If serving under a repository subpath (for example `/bluebox/`), build with `--base=/bluebox/`; if serving at the canonical apex domain (`blueboxos.dev` with a `CNAME` file), keep the default `/` base path.
+3. If serving under a repository subpath (for example `/bluebox/`), build with `--base=/bluebox/`; if serving at the canonical apex domain (`blueboxphone.com` with a `CNAME` file), keep the default `/` base path.
