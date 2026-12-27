@@ -95,9 +95,9 @@ Inspect resolved voice, model, script, and audio devices silently anytime with `
 
 ---
 
-## Verified Speed Benchmarks (`pnpm bench:voice`)
+## Verified Speed Benchmarks (`bench_voice.py`)
 
-Measured live against `http://127.0.0.1:4290` on **Apple M5 Pro (arm64 · 48 GB RAM · macOS 26.6.2)** across `5` warm runs per row after warmup — full report, hardware loopback proof, and tuning notes in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**. Reproduce locally anytime with `pnpm bench:voice` (and attach fresh output when opening PRs via [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)).
+Measured live against `http://127.0.0.1:4290` on **Apple M5 Pro (arm64 · 48 GB RAM · macOS 26.6.2)** across `5` warm runs per row after warmup — full report, hardware loopback proof, and tuning notes in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**. Reproduce locally anytime with `python3 packages/voice/native/bench_voice.py --markdown` (and attach fresh output when opening PRs via [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)).
 
 ### Text-to-Speech (TTS)
 | Model | Voice | Audio | Median | Min / Max | Client RTT | Speed |
@@ -380,7 +380,8 @@ pnpm --silent bluebox mcp --stdio --data-dir ~/.bluebox
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
 | `apps/console` | `@bluebox/console` | React 19 + Tailwind v4 + `agent-deeplinks` landing (`/`) & Human Airgap Console (`/console`) |
 | `skills/bluebox/SKILL.md` | Agent Skill | 100% agent-agnostic onboarding skill served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
-| `docs/BENCHMARKS.md` | Speed Evidence | Verified `pnpm bench:voice` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
+| `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
+| `docs/HOSTING_AND_TIERS.md` | Hosting & Editions | Clean MIT Self-Hosted Edition vs separate Hosted Tier architecture, plus dry-run Cloudflare Pages / GitHub Pages static console recipes |
 
 Run verification locally:
 
@@ -388,7 +389,7 @@ Run verification locally:
 pnpm build
 pnpm quick
 pnpm check
-pnpm bench:voice
+python3 packages/voice/native/bench_voice.py --markdown
 ```
 
 ## License, External Dependencies & Model Attribution
