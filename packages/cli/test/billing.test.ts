@@ -248,6 +248,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
       type: "checkout.session.completed",
       data: {
         object: {
+          payment_status: "paid",
           amount_total: 1000,
           metadata: { project_id: "proj-alpha", bluebox_topup_id: "topup-10" },
         },
@@ -317,6 +318,110 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
     expect(day2Admitted.allowed).toBe(true);
   });
 
+  test("rejects unpaid checkout sessions and $0 coupon/trial events from crediting net-inflow pool", () => {
+    const config = resolveHostedBillingConfig({
+      BLUEBOX_MODE: "hosted",
+      BLUEBOX_PUBLIC_URL: "https://blueboxos.dev",
+      STRIPE_SECRET_KEY: "offline-stripe-secret",
+      STRIPE_WEBHOOK_SECRET: testSecret,
+      ENFORCE_NET_INFLOW_POOL: "true",
+      PROJECT_DAILY_SPEND_CAP_CENTS: "2500",
+      BLUEBOX_DISPUTE_RESERVE_BPS: "1500",
+    });
+    const ledger = createHostedBillingLedger({ config });
+
+    const unpaidCheckout = ledger.applyStripeEvent({
+      id: "evt_checkout_unpaid_1",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          payment_status: "unpaid",
+          amount_total: 2500,
+          metadata: { project_id: "proj-beta", bluebox_plan_id: "pro", bluebox_topup_id: "topup-25" },
+        },
+      },
+    });
+    expect(unpaidCheckout.applied).toBe(false);
+    expect(unpaidCheckout.deltaInflowCents).toBe(0);
+    expect(unpaidCheckout.pool.settledInflowCents).toBe(0);
+    expect(ledger.snapshot().activePlans["proj-beta"]).toBeUndefined();
+    expect(ledger.snapshot().rolloverTopUpCentsByProject["proj-beta"]).toBeUndefined();
+
+    const zeroInvoice = ledger.applyStripeEvent({
+      id: "evt_invoice_zero_1",
+      type: "invoice.paid",
+      data: {
+        object: {
+          amount_paid: 0,
+          metadata: { project_id: "proj-beta", bluebox_plan_id: "scale" },
+        },
+      },
+    });
+    expect(zeroInvoice.applied).toBe(false);
+    expect(zeroInvoice.deltaInflowCents).toBe(0);
+    expect(zeroInvoice.pool.settledInflowCents).toBe(0);
+
+    const zeroCheckout = ledger.applyStripeEvent({
+      id: "evt_checkout_zero_1",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          payment_status: "paid",
+          amount_total: 0,
+          metadata: { project_id: "proj-beta", bluebox_topup_id: "topup-10" },
+        },
+      },
+    });
+    expect(zeroCheckout.applied).toBe(false);
+    expect(zeroCheckout.deltaInflowCents).toBe(0);
+
+    const omittedAmount = ledger.applyStripeEvent({
+      id: "evt_invoice_omitted_1",
+      type: "invoice.paid",
+      data: {
+        object: {
+          metadata: { project_id: "proj-beta", bluebox_plan_id: "pro" },
+        },
+      },
+    });
+    expect(omittedAmount.applied).toBe(false);
+    expect(omittedAmount.pool.settledInflowCents).toBe(0);
+
+    const stillBlocked = ledger.authorizeSpend({
+      projectId: "proj-beta",
+      operation: "hosted-telephony",
+      estimatedCostCents: 100,
+      utcDay: "2026-12-26",
+    });
+    expect(stillBlocked.allowed).toBe(false);
+    if (!stillBlocked.allowed) {
+      expect(stillBlocked.code).toBe("NET_INFLOW_POOL_EXHAUSTED");
+    }
+
+    const asyncSettled = ledger.applyStripeEvent({
+      id: "evt_checkout_async_paid_1",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          amount_total: 2500,
+          metadata: { project_id: "proj-beta", bluebox_topup_id: "topup-25" },
+        },
+      },
+    });
+    expect(asyncSettled.applied).toBe(true);
+    expect(asyncSettled.deltaInflowCents).toBe(2500);
+    expect(asyncSettled.pool.spendableNetPoolCents).toBe(2125);
+    expect(ledger.snapshot().rolloverTopUpCentsByProject["proj-beta"]).toBe(2500);
+
+    const admittedAfterSettlement = ledger.authorizeSpend({
+      projectId: "proj-beta",
+      operation: "hosted-telephony",
+      estimatedCostCents: 100,
+      utcDay: "2026-12-26",
+    });
+    expect(admittedAfterSettlement.allowed).toBe(true);
+  });
+
   test("gates HTTP billing endpoints strictly by BLUEBOX_MODE and never leaks raw Stripe secrets", () => {
     const localHandler = createHostedBillingHttpHandler({ env: {} });
     const localStatus = localHandler.handleHttp(
@@ -373,7 +478,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
       makeRawRequest({
         method: "POST",
         pathname: "/api/billing/webhooks/stripe",
-        headers: { "stripe-signature": validHeader },
+        headers: { "Stripe-Signature": validHeader },
         rawBody: sampleBody,
       }),
     );
@@ -479,7 +584,10 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
       expect(cleanReport.leaks).toHaveLength(0);
 
       const syntheticLeak = ["sk", "live", "abcdef1234567890"].join("_");
-      fs.writeFileSync(path.join(tmpDir, "assets/index.js"), `export const leaked = "${syntheticLeak}";\n`);
+      fs.writeFileSync(
+        path.join(tmpDir, "assets/index.js"),
+        `export const leaked = "${syntheticLeak}";\nexport const home = "/Users/exampleuser/bluebox";\n`,
+      );
       let failed = false;
       try {
         execFileSync(process.execPath, [verifierScript, "--dir", tmpDir, "--json"], {
@@ -495,6 +603,7 @@ describe('Stripe webhook HMAC-SHA256 verification & hosted billing (spec/policy/
         };
         expect(dirtyReport.ok).toBe(false);
         expect(dirtyReport.leaks.some((entry) => entry.rule === "stripe-live-secret")).toBe(true);
+        expect(dirtyReport.leaks.some((entry) => entry.rule === "personal-home-path")).toBe(true);
       }
       expect(failed).toBe(true);
     } finally {

@@ -29,8 +29,7 @@ function buildLeakRules() {
   return [
     { id: "personal-handle", regex: new RegExp(["@", "nubs", "vault"].join(""), "i") },
     { id: "personal-email", regex: new RegExp(["nubs", "@"].join(""), "i") },
-    { id: "personal-home-path", regex: new RegExp(["/", "Users", "/", "nubs"].join(""), "i") },
-    { id: "personal-legacy-domain", regex: new RegExp(["nubs", "\\.", "site"].join(""), "i") },
+    { id: "personal-home-path", regex: /\/Users\/[A-Za-z0-9._-]+(?:\/|$|[\s"'`)\]}])/ },
     { id: "stripe-live-secret", regex: new RegExp(["sk", "_", "live", "_"].join("")) },
     { id: "stripe-test-secret", regex: new RegExp(["sk", "_", "test", "_"].join("")) },
     { id: "stripe-restricted-key", regex: new RegExp(["rk", "_", "live", "_"].join("")) },

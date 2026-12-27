@@ -260,6 +260,44 @@ function readNonNegativeIntField(
   return val;
 }
 
+function readHeaderCaseInsensitive(
+  headers: Readonly<Record<string, string | undefined>>,
+  targetName: string,
+): string | undefined {
+  const lowerTarget = targetName.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === lowerTarget) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function readSettledPaidAmountCents(
+  eventType: string,
+  obj: Readonly<Record<string, unknown>> | undefined,
+): number {
+  if (!obj) {
+    return 0;
+  }
+  if (
+    eventType === "checkout.session.completed" ||
+    eventType === "checkout.session.async_payment_succeeded"
+  ) {
+    return readNonNegativeIntField(obj, "amount_total");
+  }
+  if (eventType === "invoice.paid") {
+    return readNonNegativeIntField(obj, "amount_paid");
+  }
+  if (eventType === "payment_intent.succeeded") {
+    if ("amount_received" in obj) {
+      return readNonNegativeIntField(obj, "amount_received");
+    }
+    return readNonNegativeIntField(obj, "amount");
+  }
+  return 0;
+}
+
 function resolveUtcDay(utcDay?: string): string {
   if (typeof utcDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(utcDay)) {
     return utcDay;
@@ -364,28 +402,29 @@ export function createHostedBillingLedger(options: {
 
     if (
       event.type === "checkout.session.completed" ||
+      event.type === "checkout.session.async_payment_succeeded" ||
       event.type === "invoice.paid" ||
       event.type === "payment_intent.succeeded"
     ) {
-      const topUpId = readStringField(metadata, "bluebox_topup_id");
-      const planIdRaw = readStringField(metadata, "bluebox_plan_id");
-      const pack = topUpId ? getBlueboxTopUpPack(topUpId) : undefined;
-      const plan = planIdRaw ? getBlueboxPlan(planIdRaw) : undefined;
-      const reportedAmount =
-        readNonNegativeIntField(obj, "amount_total") ||
-        readNonNegativeIntField(obj, "amount_paid") ||
-        readNonNegativeIntField(obj, "amount_received") ||
-        readNonNegativeIntField(obj, "amount");
-      const credited = reportedAmount > 0 ? reportedAmount : (pack?.amountCents ?? plan?.monthlyPriceCents ?? 0);
-      if (credited > 0) {
-        settledInflowCents += credited;
-        deltaInflowCents = credited;
-      }
-      if (plan) {
-        activePlans.set(projectId, plan.id);
-      }
-      if (pack && credited > 0) {
-        rolloverTopUpCents.set(projectId, (rolloverTopUpCents.get(projectId) ?? 0) + credited);
+      const checkoutPaid =
+        event.type !== "checkout.session.completed" ||
+        readStringField(obj, "payment_status") === "paid";
+      if (checkoutPaid) {
+        const topUpId = readStringField(metadata, "bluebox_topup_id");
+        const planIdRaw = readStringField(metadata, "bluebox_plan_id");
+        const pack = topUpId ? getBlueboxTopUpPack(topUpId) : undefined;
+        const plan = planIdRaw ? getBlueboxPlan(planIdRaw) : undefined;
+        const credited = readSettledPaidAmountCents(event.type, obj);
+        if (credited > 0) {
+          settledInflowCents += credited;
+          deltaInflowCents = credited;
+          if (plan) {
+            activePlans.set(projectId, plan.id);
+          }
+          if (pack) {
+            rolloverTopUpCents.set(projectId, (rolloverTopUpCents.get(projectId) ?? 0) + credited);
+          }
+        }
       }
     } else if (event.type === "charge.refunded") {
       const refunded =
@@ -546,7 +585,7 @@ export function createHostedBillingHttpHandler(
       }
       const verified = verifyStripeWebhookSignature({
         rawBody: request.rawBody,
-        signatureHeader: request.headers["stripe-signature"],
+        signatureHeader: readHeaderCaseInsensitive(request.headers, "stripe-signature"),
         webhookSecret,
         nowSec: options?.nowSec ? options.nowSec() : Math.floor(Date.now() / 1000),
         toleranceSec: config.webhookToleranceSeconds,
