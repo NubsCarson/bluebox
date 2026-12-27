@@ -50,7 +50,7 @@ Bluebox starts in the safe setting: practice calls only, no real phone rings.
 | What it is | Local voices, listening, copying a voice with the speaker's consent (on a Mac with an Apple chip), practice calls, real calls from a Mac, and a connection for any agent | One web address that lets online agents reach the Bluebox on your own computer, and prepaid hosted speech |
 | Account | None. It does not call us | An email address |
 
-**Real calls need a Mac and a person's yes.** Each call opens the Mac's own Touch ID or password window with the number and the whole task. No flag, web page or agent message can answer it ([what this can and cannot do](#human-airgap-guarantee)). On Linux and in the container you get voices and practice calls. No real call lasts longer than 30 minutes: then Bluebox says goodbye and hangs up.
+**Real calls need a Mac and a person's yes.** Each call opens the Mac's own Touch ID or password window with the number and the whole task. No flag, web page or agent message can answer it ([what this can and cannot do](#human-airgap-guarantee)). On Linux and in the container you get voices and practice calls. After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
 
 ## What It Does
 
