@@ -5,6 +5,7 @@ import { BentoShowcase } from "./components/BentoShowcase.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
+import { withTimeout } from "./timeout.ts";
 import type { ManagedRuntime } from "effect";
 import type { ConsoleServices } from "./runtime.vibe";
 
@@ -43,13 +44,6 @@ function isStaticPublicHost(): boolean {
   );
 }
 
-function buildProbeSignal(controller: AbortController): AbortSignal {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([controller.signal, AbortSignal.timeout(LIVE_PROBE_TIMEOUT_MS)]);
-  }
-  return controller.signal;
-}
-
 const liveProbeListeners = new Set<() => void>();
 let liveProbeValue = false;
 let liveProbeGen = 0;
@@ -66,7 +60,7 @@ function subscribeLiveProbe(listener: () => void): () => void {
       liveProbeController = controller;
       void fetch("/health", {
         headers: { accept: "application/json" },
-        signal: buildProbeSignal(controller),
+        signal: withTimeout(controller.signal, LIVE_PROBE_TIMEOUT_MS) ?? null,
       })
         .then((res) => (gen === liveProbeGen && res.ok ? (res.json() as Promise<unknown>) : null))
         .then((data) => {

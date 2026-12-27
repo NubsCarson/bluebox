@@ -12,7 +12,6 @@ import {
   createRehearsalTransport,
   createVoiceClientBridge,
   openBlueboxStore,
-  resolveDataDir,
   type BlueboxStoreHandle,
   type CallTransport,
 } from "@bluebox/phone";
@@ -20,6 +19,7 @@ import {
   DEFAULT_VOICE_DAEMON_HOST,
   DEFAULT_VOICE_DAEMON_PORT,
   createVoiceClient,
+  resolveDataDir,
   type VoiceClient,
 } from "@bluebox/voice";
 import { Effect } from "effect";

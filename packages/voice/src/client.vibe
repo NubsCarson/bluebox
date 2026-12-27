@@ -3,9 +3,11 @@ import {
   DEFAULT_LOCAL_VOICES,
   DEFAULT_VOICE_ID,
   Voice,
+  isRecord,
   scrubSecrets,
   slugify,
   toErrorMessage,
+  tryParseJson,
   utf8Decode,
 } from "@bluebox/core"
 import {
@@ -29,7 +31,7 @@ import {
   listSubdirectories,
   nowMs,
   randomHex,
-  readFileTextIfExists,
+  readTextIfExists,
   removeDirectory,
   writePrivateFile,
 } from "./platform.ts"
@@ -80,7 +82,7 @@ const OPENAI_VOICE_MAP: Readonly<Record<string, string>> = {
   shimmer: "af_heart",
 }
 
-function mapDaemonStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
+export function mapDaemonStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
   if (status === "ready") return "DaemonReady"
   if (status === "warming") return "DaemonWarming"
   if (status === "degraded") return "DaemonDegraded"
@@ -125,18 +127,6 @@ function normalizeVoiceId(raw: string | undefined): string {
   const trimmed = (raw ?? "").trim()
   if (trimmed.length === 0) return DEFAULT_VOICE_ID
   return OPENAI_VOICE_MAP[trimmed.toLowerCase()] ?? trimmed
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function parseJsonUnknown(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
 }
 
 function parseVoiceObject(raw: unknown): VoiceObject | undefined {
@@ -215,7 +205,7 @@ function parseWordTimestamps(raw: unknown): readonly WordTimestamp[] | undefined
 function extractHttpDetail(body: Uint8Array, fallback: string): string {
   const text = utf8Decode(body).trim()
   if (!text) return fallback
-  const parsed = parseJsonUnknown(text)
+  const parsed = tryParseJson(text)
   if (isRecord(parsed)) {
     if (typeof parsed.detail === "string" && parsed.detail.trim().length > 0) {
       return scrubSecrets(parsed.detail).text
@@ -407,7 +397,7 @@ effect function runHealth(ctx: ClientContext): VoiceDaemonHealth!VoiceError {
     })
   }
 
-  const parsed = parseHealth(parseJsonUnknown(utf8Decode(response.body)))
+  const parsed = parseHealth(tryParseJson(utf8Decode(response.body)))
   if (parsed === undefined) {
     try setDaemonStatusIfChanged(ctx, "DaemonDegraded")
     throw new VoiceError({ reason: "Malformed JSON response from voice daemon /health", statusCode: 502 })
@@ -444,7 +434,7 @@ effect function runListVoices(ctx: ClientContext): readonly VoiceObject[]!VoiceE
     })
   }
 
-  const parsed = parseJsonUnknown(utf8Decode(response.body))
+  const parsed = tryParseJson(utf8Decode(response.body))
   const listRaw = Array.isArray(parsed)
     ? parsed
     : isRecord(parsed) && Array.isArray(parsed.data)
@@ -504,7 +494,7 @@ effect function runGetVoice(ctx: ClientContext, voiceId: string): VoiceObject!(V
     })
   }
 
-  const voice = parseVoiceObject(parseJsonUnknown(utf8Decode(response.body)))
+  const voice = parseVoiceObject(tryParseJson(utf8Decode(response.body)))
   if (voice === undefined) {
     throw new VoiceError({ reason: `Invalid voice payload for ${cleanId}`, statusCode: 502 })
   }
@@ -703,7 +693,7 @@ effect function runCloneVoice(
     })
   }
 
-  const created = parseVoiceObject(parseJsonUnknown(utf8Decode(response.body)))
+  const created = parseVoiceObject(tryParseJson(utf8Decode(response.body)))
   if (created === undefined) {
     throw new VoiceError({ reason: "Malformed response from POST /voices/clone", statusCode: 502 })
   }
@@ -1003,7 +993,7 @@ effect function runTranscribe(ctx: ClientContext, request: TranscribeRequest): T
     })
   }
 
-  const parsed = parseJsonUnknown(utf8Decode(response.body))
+  const parsed = tryParseJson(utf8Decode(response.body))
   if (!isRecord(parsed)) {
     throw new VoiceError({ reason: "Malformed JSON response from /stt/transcribe", statusCode: 502 })
   }
@@ -1052,9 +1042,9 @@ function buildVoiceClient(config: VoiceClientConfig, machine: Voice.Machine.Shap
     const voicesRoot = joinPath(config.dataDir, "voices")
     for (const dir of listSubdirectories(voicesRoot)) {
       if (!isSafeVoiceDirName(dir)) continue
-      const rawText = readFileTextIfExists(joinPath(voicesRoot, dir, "voice.json"))
+      const rawText = readTextIfExists(joinPath(voicesRoot, dir, "voice.json"))
       if (rawText === undefined) continue
-      const parsed = parseVoiceObject(parseJsonUnknown(rawText))
+      const parsed = parseVoiceObject(tryParseJson(rawText))
       if (parsed !== undefined && parsed.consent_recorded && parsed.id === dir) {
         testVoices.set(parsed.id, parsed)
       }

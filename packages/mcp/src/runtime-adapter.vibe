@@ -23,8 +23,8 @@ import {
 import {
   type SampleRate,
   type VoiceClient,
-  type VoiceDaemonHealth,
   decodeWavToPcm16,
+  mapDaemonStatus,
 } from "@bluebox/voice"
 import {
   BlueboxMcpBackend,
@@ -36,13 +36,6 @@ import {
 } from "./backend.vibe"
 import { searchContacts, type ContactsSearchExecutor } from "./contacts.ts"
 import { oauthServerStoreLayer } from "./oauth.vibe"
-
-function mapHealthStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
-  if (status === "ready") return "DaemonReady"
-  if (status === "warming") return "DaemonWarming"
-  if (status === "degraded") return "DaemonDegraded"
-  return "DaemonCold"
-}
 
 function computeAudioDurationMs(
   audio: Uint8Array,
@@ -282,7 +275,7 @@ export effect function makeStoreBlueboxBackend(
         }
       }
       return {
-        daemonStatus: mapHealthStatus(health.status),
+        daemonStatus: mapDaemonStatus(health.status),
         ttsEngines: health.engines.tts.filter((e) => e.ready || e.available).map((e) => e.id),
         sttEngines: health.engines.stt.filter((e) => e.ready || e.available).map((e) => e.id),
         warmupMs: health.warmupMs,

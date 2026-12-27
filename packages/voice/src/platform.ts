@@ -80,10 +80,20 @@ export function currentPlatform(): { readonly os: string; readonly arch: string 
 }
 
 /** @throws {never} */
-export function resolveDefaultDataDir(override?: string, cwd?: string): string {
-  const raw = override?.trim() || readEnv("BLUEBOX_DATA_DIR") || path.join(os.homedir(), ".bluebox")
-  const expanded = raw === "~" ? os.homedir() : raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw
-  return path.resolve(cwd ?? process.cwd(), expanded)
+export function resolveDataDir(input?: string, cwd = process.cwd()): string {
+  const raw = input?.trim() || process.env.BLUEBOX_DATA_DIR?.trim() || "~/.bluebox"
+  return path.resolve(cwd, raw.replace(/^~(?=$|\/)/, () => os.homedir()))
+}
+
+export function readTextIfExists(filePath: string): string | undefined {
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : undefined
+}
+
+export function writePrivateFile(filePath: string, data: Uint8Array | string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString("hex")}.tmp`
+  fs.writeFileSync(tmpPath, data, { flag: "wx", mode: 0o600 })
+  fs.renameSync(tmpPath, filePath)
 }
 
 /** @throws {never} */
@@ -144,34 +154,6 @@ export function probeCommandOnPath(command: string): string | undefined {
   return undefined
 }
 
-export function ensurePrivateDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 })
-  try {
-    fs.chmodSync(dirPath, 0o700)
-  } catch {
-    return
-  }
-}
-
-export function writePrivateFile(filePath: string, data: Uint8Array | string): void {
-  ensurePrivateDir(path.dirname(filePath))
-  const tmpPath = `${filePath}.${crypto.randomBytes(6).toString("hex")}.tmp`
-  fs.writeFileSync(tmpPath, data, { mode: 0o600 })
-  fs.renameSync(tmpPath, filePath)
-  try {
-    fs.chmodSync(filePath, 0o600)
-  } catch {
-    return
-  }
-}
-
-export function readFileTextIfExists(filePath: string): string | undefined {
-  if (!fs.existsSync(filePath)) {
-    return undefined
-  }
-  return fs.readFileSync(filePath, "utf8")
-}
-
 export function listSubdirectories(dirPath: string): readonly string[] {
   if (!fs.existsSync(dirPath)) {
     return []
@@ -189,18 +171,6 @@ export function removeDirectory(dirPath: string): void {
 }
 
 const DEFAULT_MAX_HTTP_RESPONSE_BYTES = 50 * 1024 * 1024
-
-class VoiceBodyTooLargeError extends Error {
-  readonly statusCode = 413
-  constructor(maxBytes: number) {
-    super(`Request body exceeded ${maxBytes} bytes`)
-  }
-}
-
-/** @throws {never} */
-export function isBodyTooLargeError(cause: unknown): boolean {
-  return cause instanceof VoiceBodyTooLargeError
-}
 
 function sanitizeMultipartHeaderValue(raw: string, stripQuotes: boolean): string {
   const withoutCrlf = raw.replace(/[\r\n]+/g, "")
@@ -390,50 +360,39 @@ export function parseMultipartFormData(body: Uint8Array, contentType: string): r
   return fields
 }
 
-export function readNodeRequestBody(req: http.IncomingMessage, maxBytes = 25 * 1024 * 1024): Promise<Uint8Array> {
+export class BodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Request body exceeds ${String(maxBytes)} byte limit`)
+  }
+}
+
+export function readRequestBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const contentLengthHeader = req.headers["content-length"]
-    const declaredLength = typeof contentLengthHeader === "string" ? Number.parseInt(contentLengthHeader, 10) : Number.NaN
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    const refuse = () => {
       req.resume()
-      reject(new VoiceBodyTooLargeError(maxBytes))
+      reject(new BodyTooLargeError(maxBytes))
+    }
+    if (Number(req.headers["content-length"]) > maxBytes) {
+      refuse()
       return
     }
-    const chunks: Buffer[] = []
+    let chunks: Uint8Array[] = []
     let total = 0
-    let settled = false
-    const fail = (err: Error) => {
-      if (settled) return
-      settled = true
-      chunks.length = 0
-      reject(err)
-    }
-    req.on("data", (chunk: Buffer | string) => {
-      if (settled) return
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
-      total += buf.byteLength
+    req.on("data", (chunk: Uint8Array | string) => {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+      total += bytes.byteLength
       if (total > maxBytes) {
-        req.resume()
-        fail(new VoiceBodyTooLargeError(maxBytes))
-        return
-      }
-      chunks.push(buf)
-    })
-    req.on("end", () => {
-      if (settled) return
-      settled = true
-      const merged = Buffer.concat(chunks)
-      resolve(new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength))
-    })
-    req.on("aborted", () => {
-      fail(new Error("Request aborted before body completed"))
-    })
-    req.on("close", () => {
-      if (!settled && !req.complete) {
-        fail(new Error("Request stream closed before body completed"))
+        chunks = []
+        refuse()
+      } else {
+        chunks.push(bytes)
       }
     })
-    req.on("error", (err) => fail(err))
+    req.once("end", () => resolve(Buffer.concat(chunks)))
+    req.once("error", reject)
+    req.once("close", () => {
+      if (!req.complete) reject(new Error("Request stream closed before the body was complete"))
+    })
   })
 }
 

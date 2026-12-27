@@ -1,6 +1,7 @@
 import { cn, focusRing } from "@repo/ui";
 import { useCallback, useRef, useState } from "react";
 import { WOZ_1971_MF_KEYS, formatFreqs, playMfToneBurst, type MfKeySpec } from "./mfTone.ts";
+import { withTimeout } from "../timeout.ts";
 import { SystemWindow } from "./shared.tsx";
 
 type HardwareViewMode = "photo" | "1bit" | "pcb";
@@ -19,13 +20,6 @@ const QUICK_SPECS: readonly string[] = [
 ];
 
 const AUDITION_TIMEOUT_MS = 15_000;
-
-function withTimeout(controller: AbortController, timeoutMs: number): AbortSignal {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-  }
-  return controller.signal;
-}
 
 function HardwarePhoto({
   viewMode,
@@ -227,7 +221,7 @@ export function HardwareShowcase({ liveNodeDetected }: { readonly liveNodeDetect
           voice: { mode: "id", id: "af_heart" },
           output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
         }),
-        signal: withTimeout(controller, AUDITION_TIMEOUT_MS),
+        signal: withTimeout(controller.signal, AUDITION_TIMEOUT_MS) ?? null,
       });
       if (seq !== speechSeqRef.current) return;
       if (!response.ok) {

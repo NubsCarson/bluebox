@@ -9,8 +9,8 @@ import {
   pathExists,
   probeCommandOnPath,
   readEnv,
-  readFileTextIfExists,
-  resolveDefaultDataDir,
+  readTextIfExists,
+  resolveDataDir,
   resolveHomePath,
   resolveNativeFile,
   spawnDaemonProcess,
@@ -37,7 +37,7 @@ function workerProblemPath(dataDir: string): string {
 
 function readWorkerProblem(dataDir: string): string | undefined {
   try {
-    return readFileTextIfExists(workerProblemPath(dataDir)) || undefined
+    return readTextIfExists(workerProblemPath(dataDir)) || undefined
   } catch {
     return undefined
   }
@@ -45,7 +45,7 @@ function readWorkerProblem(dataDir: string): string | undefined {
 
 export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironmentReport {
   const plat = currentPlatform()
-  const dataDir = resolveDefaultDataDir(dataDirOverride)
+  const dataDir = resolveDataDir(dataDirOverride)
   const localVenvPython = joinPath(dataDir, "venv", "bin", "python")
   const homeVenvPython = resolveHomePath(".bluebox", "venv", "bin", "python")
   const venvPython = isExecutableFile(localVenvPython)
@@ -127,7 +127,7 @@ export function inspectVoiceEnvironment(dataDirOverride?: string): VoiceEnvironm
 export function createVoiceDaemonSupervisor(config: VoiceDaemonSupervisorConfig = {}): VoiceDaemonSupervisor {
   const host = config.host ?? DEFAULT_VOICE_DAEMON_HOST
   const port = config.port ?? DEFAULT_VOICE_DAEMON_PORT
-  const dataDir = resolveDefaultDataDir(config.dataDir)
+  const dataDir = resolveDataDir(config.dataDir)
   const baseUrl = `http://${host}:${port}`
   const startupTimeoutMs = config.startupTimeoutMs ?? 30000
   const client = createVoiceClient({

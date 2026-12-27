@@ -1,7 +1,5 @@
 import { randomBytes } from "node:crypto";
-import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import path from "node:path";
 import type { Duplex, Readable, Writable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -22,7 +20,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import AjvImport, { type ValidateFunction } from "ajv";
 import { BLUEBOX_VERSION } from "@bluebox/core";
-import type { PairedTokenCheck } from "@bluebox/voice";
+import { BodyTooLargeError, readRequestBody, type PairedTokenCheck } from "@bluebox/voice";
 
 interface AjvConstructor {
   new (options?: { readonly allErrors?: boolean; readonly strict?: boolean }): {
@@ -80,49 +78,6 @@ export function randomUserCode(): string {
     out += alphabet.charAt((raw[i] ?? 0) % alphabet.length);
   }
   return out;
-}
-
-export function readUtf8IfExists(filePath: string): string | undefined {
-  if (!fs.existsSync(filePath)) {
-    return undefined;
-  }
-  return fs.readFileSync(filePath, "utf8");
-}
-
-export function writeUtf8Atomic(filePath: string, content: string): void {
-  const dir = path.dirname(filePath);
-  if (dir.length > 0 && !fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.chmodSync(dir, 0o700);
-  }
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${randomBytes(8).toString("hex")}.tmp`);
-  fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
-  fs.chmodSync(tmpPath, 0o600);
-  fs.renameSync(tmpPath, filePath);
-}
-
-/** @throws {never} */
-export function tryParseJsonRecord(raw: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return undefined;
-    }
-    return parsed as Readonly<Record<string, unknown>>;
-  } catch {
-    return undefined;
-  }
-}
-
-/** @throws {never} */
-export function tryParseJsonValue(
-  raw: string,
-): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown };
-  } catch {
-    return { ok: false };
-  }
 }
 
 const activeServerCalls = new WeakMap<Server, Set<Promise<unknown>>>();
@@ -362,77 +317,6 @@ export interface RunningHttpServer {
 const MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
 
-class BodyTooLargeError extends Error {
-  readonly statusCode = 413;
-  constructor(maxBytes: number) {
-    super(`Request body exceeds ${String(maxBytes)} byte limit`);
-  }
-}
-
-async function readIncomingBody(req: IncomingMessage, maxBytes: number): Promise<string> {
-  const contentLengthRaw = req.headers["content-length"];
-  const contentLengthStr = typeof contentLengthRaw === "string" ? contentLengthRaw : undefined;
-  if (contentLengthStr !== undefined) {
-    const declared = Number(contentLengthStr);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      req.resume();
-      throw new BodyTooLargeError(maxBytes);
-    }
-  }
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    let settled = false;
-    let exceeded = false;
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-
-    req.on("data", (chunk: unknown) => {
-      if (exceeded) return;
-      const buf =
-        typeof chunk === "string"
-          ? Buffer.from(chunk, "utf8")
-          : chunk instanceof Uint8Array
-            ? chunk
-            : undefined;
-      if (!buf) return;
-      totalBytes += buf.byteLength;
-      if (totalBytes > maxBytes) {
-        exceeded = true;
-        chunks.length = 0;
-        req.resume();
-        fail(new BodyTooLargeError(maxBytes));
-        return;
-      }
-      chunks.push(buf);
-    });
-
-    req.once("end", () => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-
-    req.once("error", (err: Error) => {
-      fail(err);
-    });
-
-    req.once("aborted", () => {
-      fail(new Error("Request aborted by client"));
-    });
-
-    req.once("close", () => {
-      if (!settled && !req.complete) {
-        fail(new Error("Request stream closed prematurely"));
-      }
-    });
-  });
-}
-
 function normalizeHeaders(raw: http.IncomingHttpHeaders): Readonly<Record<string, string | undefined>> {
   const normalized: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(raw)) {
@@ -500,7 +384,7 @@ export async function startNodeHttpServer(
         const maxBodyBytes = parsedUrl.pathname.startsWith("/oauth/")
           ? MAX_OAUTH_BODY_BYTES
           : MAX_HTTP_BODY_BYTES;
-        const rawBody = method === "GET" || method === "HEAD" ? "" : await readIncomingBody(req, maxBodyBytes);
+        const rawBody = method === "GET" || method === "HEAD" ? "" : (await readRequestBody(req, maxBodyBytes)).toString("utf8");
         const result = await handler({
           method,
           url: rawUrl,

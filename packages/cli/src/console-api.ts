@@ -11,18 +11,19 @@ import {
   Voice,
   formatPhoneDisplay,
   isLocalRequest,
+  isRecord,
   isSameOriginRequest,
   normalizePhoneNumber,
   scrubSecrets,
   sha256Hex,
   timingSafeEqualStrings,
   toErrorMessage,
+  tryParseJsonRecord,
 } from "@bluebox/core";
 import {
   jsonResponse,
   randomOpaqueToken,
   randomUserCode,
-  tryParseJsonRecord,
   type HttpResponseSpec,
   type RawHttpRequest,
 } from "@bluebox/mcp";
@@ -36,8 +37,8 @@ import {
 } from "@bluebox/phone";
 import {
   inspectVoiceEnvironment,
+  mapDaemonStatus,
   type VoiceClient,
-  type VoiceDaemonHealth,
   type VoiceEnvironmentReport,
 } from "@bluebox/voice";
 import { Effect } from "effect";
@@ -241,13 +242,6 @@ function appendAudit(
   }
 }
 
-function mapVoiceHealthToDaemonStatus(status: VoiceDaemonHealth["status"]): Voice.DaemonStatus {
-  if (status === "ready") return "DaemonReady";
-  if (status === "warming") return "DaemonWarming";
-  if (status === "degraded") return "DaemonDegraded";
-  return "DaemonCold";
-}
-
 function getCachedVoiceEnv(session: ConsoleSessionState, dataDir: string): VoiceEnvironmentReport {
   const now = Date.now();
   if (session.envCache && session.envCache.expiresAt > now) {
@@ -321,7 +315,7 @@ async function buildLiveSnapshot(
 
   let voiceState = snap.voice;
   if (voiceHealth !== undefined) {
-    const mapped = mapVoiceHealthToDaemonStatus(voiceHealth.status);
+    const mapped = mapDaemonStatus(voiceHealth.status);
     if (mapped !== voiceState.daemonStatus && Voice.canSetDaemonStatus(voiceState, mapped)) {
       voiceState = await Effect.runPromise(
         store.voiceMachine
@@ -1016,10 +1010,6 @@ export function createLiveConsoleApiHandler(options: {
           message: "Expected JSON body with non-empty action.",
         });
       }
-      const payload =
-        typeof parsed.payload === "object" && parsed.payload !== null && !Array.isArray(parsed.payload)
-          ? (parsed.payload as Readonly<Record<string, unknown>>)
-          : undefined;
       const outcome = await handleAction(
         options.store,
         options.voiceClient,
@@ -1027,7 +1017,7 @@ export function createLiveConsoleApiHandler(options: {
         orchestrator,
         session,
         parsed.action.trim(),
-        payload,
+        isRecord(parsed.payload) ? parsed.payload : undefined,
       );
       if (!outcome.ok) {
         return consoleJson(outcome.status, outcome);

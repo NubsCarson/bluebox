@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { toErrorMessage } from "@bluebox/core";
-import { tryParseJsonRecord, writeUtf8Atomic } from "@bluebox/mcp";
+import { toErrorMessage, tryParseJsonRecord } from "@bluebox/core";
 import { ChatRelayError, type ChatRelayHub } from "@bluebox/phone";
+import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Effect } from "effect";
 import type { DiscoveredBrain } from "./commands/brain.ts";
 
@@ -16,7 +16,7 @@ function relayFile(dataDir: string): string {
 }
 
 export function publishRelay(dataDir: string, url: string, hub: ChatRelayHub): () => void {
-  writeUtf8Atomic(relayFile(dataDir), JSON.stringify({ url, callerKey: hub.callerKey, chatKey: hub.chatKey }));
+  writePrivateFile(relayFile(dataDir), JSON.stringify({ url, callerKey: hub.callerKey, chatKey: hub.chatKey }));
   return () => fs.rmSync(relayFile(dataDir), { force: true });
 }
 
@@ -31,9 +31,7 @@ export function connectToRelay(
   ) =>
     Effect.tryPromise({
       try: async (signal) => {
-        const relay = fs.existsSync(relayFile(dataDir))
-          ? tryParseJsonRecord(fs.readFileSync(relayFile(dataDir), "utf8"))
-          : undefined;
+        const relay = tryParseJsonRecord(readTextIfExists(relayFile(dataDir)) ?? "");
         if (relay === undefined) {
           throw new Error('Bluebox is not running, so there is no call to follow. Start it with "bluebox serve".');
         }

@@ -40,20 +40,11 @@ const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
 
-function runQuickCmdAsync(cmd: string, args: readonly string[], timeoutMs = 4000): Promise<string | undefined> {
+export function readCommand(command: string, args: readonly string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(
-      cmd,
-      [...args],
-      { encoding: "utf8", timeout: timeoutMs, maxBuffer: 256 * 1024 },
-      (err, stdout) => {
-        if (err) {
-          resolve(undefined);
-          return;
-        }
-        resolve(stdout.trim());
-      },
-    );
+    execFile(command, [...args], { encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024 }, (err, stdout) => {
+      resolve(err ? undefined : stdout.trim());
+    });
   });
 }
 
@@ -110,7 +101,7 @@ export async function runBlueboxHelper(
     }
   }
 
-  const raw = await runQuickCmdAsync(binPath, args, 4000);
+  const raw = await readCommand(binPath, args);
   if (!raw || !raw.startsWith("{")) return undefined;
   try {
     return JSON.parse(raw) as Record<string, unknown>;
@@ -159,7 +150,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       ? runBlueboxHelper(dataDir, ["doctor"])
       : Promise.resolve(undefined),
     process.platform === "darwin" && fs.existsSync(env.audioRouteBin)
-      ? runQuickCmdAsync(env.audioRouteBin, ["--list"], 4000)
+      ? readCommand(env.audioRouteBin, ["--list"])
       : Promise.resolve(undefined),
     discoverLiveBrain({ timeoutMs: 400 }),
     Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),

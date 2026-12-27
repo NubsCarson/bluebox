@@ -1,4 +1,4 @@
-import { Call, Pairing, Policy, Voice, toErrorMessage } from "@bluebox/core";
+import { Call, Pairing, Policy, Voice, isRecord, toErrorMessage } from "@bluebox/core";
 import { Effect, Stream, SubscriptionRef, type ManagedRuntime } from "effect";
 import { useMemo, useSyncExternalStore } from "react";
 import { consoleHeaders } from "./consoleKey.ts";
@@ -12,6 +12,7 @@ import {
   type ConsoleSnapshot,
   type IssuedToken,
 } from "./runtime.vibe";
+import { withTimeout } from "./timeout.ts";
 
 type ConsoleRuntime = ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
 export type ConsoleConnectionState = "connecting" | "live" | "locked" | "disconnected";
@@ -52,10 +53,6 @@ const ACTION_TIMEOUT_MS = 15_000;
 const KILL_SWITCH_TIMEOUT_MS = 8_000;
 const AUDITION_TIMEOUT_MS = 20_000;
 const CLONE_TIMEOUT_MS = 120_000;
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isSafeHttpUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.trim() === "") return false;
@@ -108,7 +105,7 @@ function isLiveConsoleSnapshot(value: unknown): value is ConsoleSnapshot {
   return true;
 }
 
-function extractErrorMessage(payload: unknown, fallback: string): string {
+export function extractErrorMessage(payload: unknown, fallback: string): string {
   if (isRecord(payload)) {
     if (typeof payload.message === "string" && payload.message.trim() !== "") {
       return payload.message.trim();
@@ -118,18 +115,6 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
     }
   }
   return fallback;
-}
-
-function combineSignalWithTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal | undefined {
-  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
-    return signal;
-  }
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  if (signal === undefined) return timeoutSignal;
-  if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, timeoutSignal]);
-  }
-  return signal;
 }
 
 function canProbeLiveDaemon(): boolean {
@@ -147,7 +132,7 @@ async function postLiveAction(
     method: "POST",
     headers: { "content-type": "application/json", ...consoleHeaders() },
     body: JSON.stringify(request),
-    signal: combineSignalWithTimeout(signal, timeoutMs),
+    signal: withTimeout(signal, timeoutMs),
   });
   const body = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
@@ -175,7 +160,7 @@ async function fetchTtsAuditionBlob(voiceId: string, transcript: string, signal?
       voice: { mode: "id", id: voiceId },
       output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 },
     }),
-    signal: combineSignalWithTimeout(signal, AUDITION_TIMEOUT_MS),
+    signal: withTimeout(signal, AUDITION_TIMEOUT_MS),
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as unknown;
@@ -194,7 +179,7 @@ async function postVoiceSample(sample: VoiceSample, signal: AbortSignal): Promis
   const response = await fetch("/voices/clone", {
     method: "POST",
     body: form,
-    signal: combineSignalWithTimeout(signal, CLONE_TIMEOUT_MS),
+    signal: withTimeout(signal, CLONE_TIMEOUT_MS),
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as unknown;
@@ -210,7 +195,7 @@ async function postVoiceSample(sample: VoiceSample, signal: AbortSignal): Promis
 async function fetchLiveSnapshot(signal?: AbortSignal): Promise<ConsoleSnapshot | "locked" | "disconnected"> {
   const response = await fetch("/api/console/snapshot", {
     headers: { accept: "application/json", ...consoleHeaders() },
-    signal: combineSignalWithTimeout(signal, SNAPSHOT_TIMEOUT_MS),
+    signal: withTimeout(signal, SNAPSHOT_TIMEOUT_MS),
   });
   if (response.status === 401) return "locked";
   const payload = response.ok ? ((await response.json().catch(() => null)) as unknown) : null;

@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { defineCommand, type CliContext, type CommandResult } from "../runner.ts";
+import { defineCommand, parseNumericFlag, type CliContext, type CommandResult } from "../runner.ts";
 import { discoverLiveBrain, generateBrainReply, validateBrainUrl, type ChatTurnMessage } from "./brain.ts";
 
 interface DuplexEvent {
@@ -65,49 +65,11 @@ const DEFAULT_WAIT_TIMEOUT_SEC = 25;
 const DEFAULT_SILENCE_MS = 1750;
 const DEFAULT_MAX_SPEECH_SEC = 20;
 
-function parseNumericFlag(
-  raw: string | undefined,
-  defaultValue: number,
-  options: { readonly flagName: string; readonly min: number; readonly max: number; readonly integer?: boolean },
-): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) {
-    return { ok: true, value: defaultValue };
-  }
-  const trimmed = raw.trim();
-  const pattern = options.integer === true ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
-  const expectedKind = options.integer === true ? "an integer" : "a number";
-  if (!pattern.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
-    };
-  }
-  const parsed = options.integer === true ? Number.parseInt(trimmed, 10) : Number.parseFloat(trimmed);
-  if (!Number.isFinite(parsed) || parsed < options.min || parsed > options.max) {
-    return {
-      ok: false,
-      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
-    };
-  }
-  return { ok: true, value: parsed };
-}
-
-function parseLastJsonObject(stdout: string): VoiceTurnPayload | undefined {
-  const lines = stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    if (!line || !line.startsWith("{")) continue;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        return parsed;
-      }
-    } catch {
-      continue;
-    }
+async function parseLastJsonObject(stdout: string): Promise<VoiceTurnPayload | undefined> {
+  const { tryParseJsonRecord } = await import("@bluebox/core");
+  for (const line of stdout.split("\n").reverse()) {
+    const parsed = tryParseJsonRecord(line);
+    if (parsed !== undefined) return parsed;
   }
   return undefined;
 }
@@ -368,7 +330,7 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
   const apiKey = process.env.BLUEBOX_API_KEY?.trim();
   const scrub = (raw: string): string =>
     apiKey && apiKey !== "" ? raw.replaceAll(apiKey, "[REDACTED]") : raw;
-  const parsed = parseLastJsonObject(execResult.stdout);
+  const parsed = await parseLastJsonObject(execResult.stdout);
 
   if (!execResult.ok) {
     if (parsed && typeof parsed.error === "string" && parsed.error.trim() !== "") {

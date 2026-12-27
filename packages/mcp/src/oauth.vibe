@@ -7,15 +7,14 @@ import {
   sha256Bytes,
   sha256Hex,
   timingSafeEqualStrings,
+  tryParseJsonRecord,
 } from "@bluebox/core"
+import { readTextIfExists, writePrivateFile } from "@bluebox/voice"
 import {
   escapeHtml,
   jsonResponse,
   randomOpaqueToken,
   randomUserCode,
-  readUtf8IfExists,
-  tryParseJsonRecord,
-  writeUtf8Atomic,
   type HttpResponseSpec,
   type RawHttpRequest,
 } from "./platform.ts"
@@ -135,7 +134,7 @@ function loadPersistedOAuth(persistPath: string): {
 } {
   const clients = new Map<string, RegisteredOAuthClient>()
   const tokens = new Map<string, HashedTokenRecord>()
-  const raw = readUtf8IfExists(persistPath)
+  const raw = readTextIfExists(persistPath)
   if (!raw) {
     return { clients, tokens }
   }
@@ -204,7 +203,7 @@ export effect function makeOAuthServerStore(persistPath?: string): OAuthServerSt
       },
       2,
     )
-    writeUtf8Atomic(persistPath, `${serialized}\n`)
+    writePrivateFile(persistPath, `${serialized}\n`)
   }
 
   const ref = try Ref.make<OAuthStoreState>({

@@ -288,8 +288,8 @@ export const serveCommand = defineCommand({
     }
 
     const [
-      { DEFAULT_VOICE_ID, resolveHostedBillingConfig },
-      { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer, tryParseJsonRecord },
+      { DEFAULT_VOICE_ID, resolveHostedBillingConfig, tryParseJsonRecord },
+      { jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer },
       { createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },

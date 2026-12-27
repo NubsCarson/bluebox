@@ -1,6 +1,9 @@
+import { isRecord } from "@bluebox/core";
 import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { consoleHeaders } from "../consoleKey.ts";
+import { withTimeout } from "../timeout.ts";
+import { extractErrorMessage } from "../useConsole.ts";
 
 type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" | "reveal-helper";
 
@@ -36,10 +39,6 @@ const VALID_PANES = new Set<string>(["accessibility", "contacts", "microphone", 
 const SETUP_TIMEOUT_MS = 10_000;
 const INITIAL_SETUP_STATE: SetupStoreState = { loading: true, report: null, error: "" };
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isSetupCheckItem(value: unknown): value is SetupCheckItem {
   if (!isRecord(value)) return false;
   if (
@@ -72,21 +71,6 @@ function isSetupReport(value: unknown): value is SetupReport {
     Array.isArray(value.items) &&
     value.items.every(isSetupCheckItem)
   );
-}
-
-function extractSetupError(payload: unknown, fallback: string): string {
-  if (isRecord(payload)) {
-    if (typeof payload.message === "string" && payload.message.trim() !== "") return payload.message.trim();
-    if (typeof payload.error === "string" && payload.error.trim() !== "") return payload.error.trim();
-  }
-  return fallback;
-}
-
-function withTimeout(controller: AbortController, timeoutMs: number): AbortSignal {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-  }
-  return controller.signal;
 }
 
 const setupListeners = new Set<() => void>();
@@ -122,7 +106,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
   try {
     const res = await fetch("/api/console/setup", {
       headers: { accept: "application/json", ...consoleHeaders() },
-      signal: withTimeout(controller, SETUP_TIMEOUT_MS),
+      signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
     });
     if (seq !== setupSeq) return null;
     const payload = (await res.json().catch(() => null)) as unknown;
@@ -131,7 +115,7 @@ async function fetchSetupReport(): Promise<SetupReport | null> {
       emitSetup({
         loading: false,
         report: setupState.report,
-        error: extractSetupError(payload, `HTTP ${String(res.status)}`),
+        error: extractErrorMessage(payload, `HTTP ${String(res.status)}`),
       });
       return null;
     }
@@ -338,11 +322,11 @@ export function SetupPanel() {
         method: "POST",
         headers: { "content-type": "application/json", ...consoleHeaders() },
         body: JSON.stringify({ pane }),
-        signal: withTimeout(controller, SETUP_TIMEOUT_MS),
+        signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
       });
       const payload = (await res.json().catch(() => null)) as unknown;
       if (!res.ok) {
-        setNotice(extractSetupError(payload, `Could not open ${pane} settings (HTTP ${String(res.status)})`));
+        setNotice(extractErrorMessage(payload, `Could not open ${pane} settings (HTTP ${String(res.status)})`));
         return;
       }
       if (isRecord(payload) && isSetupReport(payload.report)) {

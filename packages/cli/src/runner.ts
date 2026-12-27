@@ -49,31 +49,38 @@ export interface RegisteredCommand {
   readonly execute: (argv: readonly string[], ctx: CliContext) => Promise<CommandResult>;
 }
 
+export function parseNumericFlag(
+  raw: string | undefined,
+  defaultValue: number,
+  options: { readonly flagName: string; readonly min: number; readonly max: number; readonly integer?: boolean },
+): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
+  if (raw === undefined) {
+    return { ok: true, value: defaultValue };
+  }
+  const trimmed = raw.trim();
+  const pattern = options.integer === true ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
+  const expectedKind = options.integer === true ? "an integer" : "a number";
+  const parsed = pattern.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!(parsed >= options.min && parsed <= options.max)) {
+    return {
+      ok: false,
+      message: `Invalid ${options.flagName} "${raw}". Expected ${expectedKind} between ${String(options.min)} and ${String(options.max)}.`,
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
 export function parsePortFlag(
   raw: string | undefined,
   defaultPort: number,
   options?: { readonly allowZero?: boolean; readonly flagName?: string },
-): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) {
-    return { ok: true, value: defaultPort };
-  }
-  const minPort = options?.allowZero === true ? 0 : 1;
-  const label = options?.flagName ?? "--port";
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
-    };
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isInteger(parsed) || parsed < minPort || parsed > 65535) {
-    return {
-      ok: false,
-      message: `Invalid ${label} "${raw}". Expected an integer between ${String(minPort)} and 65535.`,
-    };
-  }
-  return { ok: true, value: parsed };
+): ReturnType<typeof parseNumericFlag> {
+  return parseNumericFlag(raw, defaultPort, {
+    flagName: options?.flagName ?? "--port",
+    min: options?.allowZero === true ? 0 : 1,
+    max: 65535,
+    integer: true,
+  });
 }
 
 export interface RunCliOptions {

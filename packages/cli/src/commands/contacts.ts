@@ -1,29 +1,5 @@
 import type { ContactsSearchExecutor, ContactsSearchResult } from "@bluebox/mcp";
-import { defineCommand, type RegisteredCommand } from "../runner.ts";
-
-const CONTACTS_DEFAULT_LIMIT = 10;
-const CONTACTS_MAX_LIMIT = 25;
-
-function parseContactsLimit(raw: string | undefined): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) {
-    return { ok: true, value: CONTACTS_DEFAULT_LIMIT };
-  }
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Invalid --limit "${raw}". Expected an integer between 1 and ${String(CONTACTS_MAX_LIMIT)}.`,
-    };
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > CONTACTS_MAX_LIMIT) {
-    return {
-      ok: false,
-      message: `Invalid --limit "${raw}". Expected an integer between 1 and ${String(CONTACTS_MAX_LIMIT)}.`,
-    };
-  }
-  return { ok: true, value: parsed };
-}
+import { defineCommand, parseNumericFlag, type RegisteredCommand } from "../runner.ts";
 
 function formatContactsLines(result: ContactsSearchResult): readonly string[] {
   if (!result.supported) {
@@ -64,7 +40,7 @@ export function createContactsCommand(searchProvider?: ContactsSearchExecutor): 
       limit: {
         kind: "string",
         short: "l",
-        description: `Maximum matching contacts to return (1-${String(CONTACTS_MAX_LIMIT)}, default ${String(CONTACTS_DEFAULT_LIMIT)})`,
+        description: "Maximum matching contacts to return (1-25, default 10)",
       },
     },
     run: async ({ flags, positionals }) => {
@@ -86,14 +62,18 @@ export function createContactsCommand(searchProvider?: ContactsSearchExecutor): 
         };
       }
 
-      const limitRes = parseContactsLimit(flags.limit);
+      const { DEFAULT_CONTACTS_LIMIT, MAX_CONTACTS_LIMIT, searchContacts } = await import("@bluebox/mcp");
+      const limitRes = parseNumericFlag(flags.limit, DEFAULT_CONTACTS_LIMIT, {
+        flagName: "--limit",
+        min: 1,
+        max: MAX_CONTACTS_LIMIT,
+        integer: true,
+      });
       if (!limitRes.ok) {
         return { ok: false, exitCode: 2, message: limitRes.message };
       }
 
-      const result = searchProvider
-        ? await searchProvider(query, limitRes.value)
-        : await (await import("@bluebox/mcp")).searchContacts(query, { limit: limitRes.value });
+      const result = await (searchProvider?.(query, limitRes.value) ?? searchContacts(query, { limit: limitRes.value }));
 
       return {
         ok: true,

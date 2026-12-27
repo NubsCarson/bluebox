@@ -3,21 +3,23 @@ import {
   base64Encode,
   isLocalRequest,
   isLoopbackUrl,
+  isRecord,
   isSameOriginRequest,
   safeJsonStringify,
   scrubSecrets,
   timingSafeEqualStrings,
   toErrorMessage,
+  tryParseJsonRecord,
   utf8Decode,
 } from "@bluebox/core"
 import {
+  BodyTooLargeError,
   type WebSocketSession,
   createWebSocketUpgradeHandler,
-  isBodyTooLargeError,
   parseMultipartFormData,
   proxyWebSocket,
   readHeader,
-  readNodeRequestBody,
+  readRequestBody,
   writeNodeResponse,
 } from "./platform.ts"
 import {
@@ -45,19 +47,6 @@ export interface VoiceHttpHandlerOptions {
 }
 
 const VALID_SAMPLE_RATES = new Set<number>([8000, 16000, 22050, 24000, 44100, 48000])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function parseJsonBody(body: Uint8Array): Record<string, unknown> | undefined {
-  try {
-    const parsed = JSON.parse(utf8Decode(body)) as unknown
-    return isRecord(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
 
 function safeDecodeUriComponent(raw: string): string {
   try {
@@ -218,11 +207,11 @@ effect function readBodyOrReply(
 ): (Uint8Array | undefined)!! {
   return (
     tryPromise({
-      try: () => readNodeRequestBody(req, maxBytes),
+      try: () => readRequestBody(req, maxBytes),
       catch: (cause) =>
         new VoiceError({
           reason: toErrorMessage(cause),
-          statusCode: isBodyTooLargeError(cause) ? 413 : 400,
+          statusCode: cause instanceof BodyTooLargeError ? 413 : 400,
         }),
     }) catch (err) => {
       const status = err.statusCode ?? 400
@@ -336,7 +325,7 @@ effect function handleTtsRoute(
     jsonReply(res, 415, version, { error: "Send speech requests as application/json" })
     return
   }
-  const payload = parseJsonBody(body)
+  const payload = tryParseJsonRecord(utf8Decode(body))
   if (payload === undefined) {
     jsonReply(res, 400, version, { error: "Invalid JSON body" })
     return

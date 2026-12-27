@@ -4,6 +4,7 @@ import {
   type SampleRate,
   type VoiceClient,
   computePcm16Rms,
+  concatPcm16,
   createVoiceClient,
   decodeWavToPcm16,
   encodePcm16ToWav,
@@ -602,23 +603,9 @@ export function appendSilenceTailWav(audio: Uint8Array, sampleRate: number, tail
   return out
 }
 
-function concatInt16Frames(frames: readonly Int16Array[]): Int16Array {
-  let total = 0
-  for (const frame of frames) {
-    total += frame.length
-  }
-  const out = new Int16Array(total)
-  let cursor = 0
-  for (const frame of frames) {
-    out.set(frame, cursor)
-    cursor += frame.length
-  }
-  return out
-}
-
 export function joinWavClips(clips: readonly Uint8Array[]): Uint8Array {
   const decoded = clips.flatMap((clip) => decodeWavToPcm16(clip) ?? [])
-  return encodePcm16ToWav(concatInt16Frames(decoded.map((clip) => clip.samples)), decoded[0]?.sampleRate ?? 24000, 1)
+  return encodePcm16ToWav(concatPcm16(decoded.map((clip) => clip.samples)), decoded[0]?.sampleRate ?? 24000, 1)
 }
 
 export function segmentVoicedFrames(
@@ -661,7 +648,7 @@ export function segmentVoicedFrames(
     }
 
     if (silentCount >= silenceHoldFrames || active.length >= maxTurnFrames) {
-      utterances.push(concatInt16Frames(active))
+      utterances.push(concatPcm16(active))
       active = []
       speaking = false
       silentCount = 0
@@ -669,7 +656,7 @@ export function segmentVoicedFrames(
   }
 
   if (speaking && active.length > 0) {
-    utterances.push(concatInt16Frames(active))
+    utterances.push(concatPcm16(active))
   }
   return utterances
 }
