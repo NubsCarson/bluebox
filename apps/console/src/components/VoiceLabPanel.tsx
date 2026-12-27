@@ -1,15 +1,7 @@
-import { CoreSpec, Voice } from "@bluebox/core";
+import { CoreSpec, Voice, type ConsoleSnapshot } from "@bluebox/core";
 import { Alert, Button, Card, CardTitle, Checkbox, Input, Label, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
-import type { ConsoleActions, ConsoleConnectionState, VoiceAuditionState } from "../useConsole.ts";
-
-const DAEMON_STATES: readonly Voice.DaemonStatus[] = [
-  "DaemonCold",
-  "DaemonWarming",
-  "DaemonReady",
-  "DaemonDegraded",
-];
+import type { ConsoleActions, VoiceAuditionState } from "../useConsole.ts";
 
 function engineShortLabel(engine: Voice.VoiceEngineKind): string {
   switch (engine) {
@@ -151,12 +143,10 @@ function VoiceCloneCard({
 
 export function VoiceLabPanel({
   snapshot,
-  connectionState,
   audition,
   actions,
 }: {
   readonly snapshot: ConsoleSnapshot;
-  readonly connectionState: ConsoleConnectionState;
   readonly audition: VoiceAuditionState;
   readonly actions: ConsoleActions;
 }) {
@@ -173,28 +163,6 @@ export function VoiceLabPanel({
               {snapshot.voice.daemonStatus.replace("Daemon", "")}
             </span>
           </div>
-
-          {connectionState !== "live" ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {DAEMON_STATES.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={!Voice.canSetDaemonStatus(snapshot.voice, status)}
-                  onClick={() => actions.setDaemonStatus(status)}
-                  className={cn(
-                    "cursor-pointer rounded-md border px-2 py-1 font-mono text-xs transition-colors disabled:cursor-default",
-                    focusRing,
-                    snapshot.voice.daemonStatus === status
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:bg-secondary",
-                  )}
-                >
-                  {status.replace("Daemon", "")}
-                </button>
-              ))}
-            </div>
-          ) : null}
 
           <ul className="flex flex-col gap-2">
             {snapshot.metadata.engines.map((engine) => (
@@ -249,11 +217,9 @@ export function VoiceLabPanel({
             variant={
               audition.status === "error"
                 ? "destructive"
-                : audition.status === "disconnected"
-                  ? "warn"
-                  : audition.status === "playing"
-                    ? "ok"
-                    : "info"
+                : audition.status === "playing"
+                  ? "ok"
+                  : "info"
             }
           >
             {audition.message}

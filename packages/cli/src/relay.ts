@@ -67,12 +67,12 @@ export function connectToRelay(
     cancelCallTurns: (callId) => countOrZero("POST", "cancel", callId),
     submitCallerTurn: (turn) => ask("callerKey", "POST", "caller", { body: turn, waitMs: turn.timeoutMs }),
     submitAgentReply: (reply) => ask("chatKey", "POST", "reply", { body: reply }),
-    pollPendingTurn: ({ callId, waitMs = 0 } = {}) =>
+    pollPendingTurn: (options) =>
       ask<{ readonly pending: Effect.Success<ReturnType<ChatRelayHub["pollPendingTurn"]>> | null }>(
         "chatKey",
         "GET",
-        `next?${new URLSearchParams({ ...(callId ? { callId } : {}), waitMs: String(waitMs) }).toString()}`,
-        { waitMs },
+        `next?callId=${encodeURIComponent(options?.callId ?? "")}&waitMs=${String(options?.waitMs ?? 0)}`,
+        { waitMs: options?.waitMs },
       ).pipe(Effect.map((body) => body.pending ?? undefined)),
   };
 }

@@ -3,8 +3,7 @@ import { lazy, Suspense, useState } from "react";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
-import type { ManagedRuntime } from "effect";
-import type { ConsoleServices, ConsoleSnapshot } from "./runtime.vibe";
+import type { ConsoleSnapshot } from "@bluebox/core";
 
 const LazyCallStagePanel = lazy(() =>
   import("./components/CallStagePanel.tsx").then((module) => ({ default: module.CallStagePanel })),
@@ -133,14 +132,8 @@ function ConsoleHeader({
   );
 }
 
-export default function ConsolePage({
-  runtime,
-  nodeOrigin,
-}: {
-  readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
-  readonly nodeOrigin: string;
-}) {
-  const { snapshot, connectionState, audition, actionError, issuedToken, actions } = useConsole(runtime);
+export default function ConsolePage() {
+  const { snapshot, connectionState, audition, actionError, issuedToken, actions } = useConsole();
   const [activeTab, setActiveTab] = useState<DeckTab>("safety");
   const statusBadge = <ConsoleStatusBadge connectionState={connectionState} />;
 
@@ -156,11 +149,10 @@ export default function ConsolePage({
     );
   }
 
-  if (connectionState !== "live") {
+  if (connectionState !== "live" || snapshot === undefined) {
     return <ConsoleOfflineView statusBadge={statusBadge} locked={connectionState === "locked"} />;
   }
 
-  const resolvedOrigin = snapshot.baseUrl ?? nodeOrigin;
   const activeVoiceCount = snapshot.voice.voices.filter((v) => v.active).length;
   const liveCallCount = snapshot.call.calls.filter((c) => c.status === "CallLive").length;
   const pendingPairCount = snapshot.pairing.sessions.filter((s) => s.status === "PairPending").length;
@@ -184,7 +176,7 @@ export default function ConsolePage({
           details={
             <>
               <span>{snapshot.policy.posture}</span>
-              {snapshot.dataDir ? <span className="truncate">{snapshot.dataDir}</span> : null}
+              <span className="truncate">{snapshot.dataDir}</span>
             </>
           }
           paneClassName="flex flex-col gap-5 p-5 sm:p-6"
@@ -223,7 +215,6 @@ export default function ConsolePage({
               {activeTab === "voice" ? (
                 <LazyVoiceLabPanel
                   snapshot={snapshot}
-                  connectionState={connectionState}
                   audition={audition}
                   actions={actions}
                 />
@@ -231,7 +222,7 @@ export default function ConsolePage({
               {activeTab === "pairing" ? (
                 <LazyPairingPanel
                   snapshot={snapshot}
-                  nodeOrigin={resolvedOrigin}
+                  nodeOrigin={snapshot.baseUrl}
                   issuedToken={issuedToken}
                   actions={actions}
                 />

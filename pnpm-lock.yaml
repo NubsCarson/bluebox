@@ -277,6 +277,9 @@ importers:
       '@antithesishq/bombadil':
         specifier: 'catalog:'
         version: 0.7.10
+      '@bluebox/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(vitest@5.1.0)

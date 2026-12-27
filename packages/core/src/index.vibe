@@ -67,3 +67,12 @@ export {
   resolveBlueboxPublicUrl,
   resolveHostedBillingConfig,
 } from "./billing.vibe"
+
+export type {
+  ConsoleActionRequest,
+  ConsoleAuditEvent,
+  ConsoleEngineStatus,
+  ConsoleSnapshot,
+  ConsoleTranscriptTurn,
+  IssuedToken,
+} from "./console.vibe"

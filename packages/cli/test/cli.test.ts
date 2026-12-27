@@ -7,9 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
-import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer, startHttpMcpServer } from "@bluebox/mcp";
+import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer } from "@bluebox/mcp";
 import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
-import { createVoiceHttpHandler } from "@bluebox/voice";
 import { Effect } from "effect";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
@@ -265,253 +264,183 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Evaluate o
       expect(smokeData.consoleActionStatus).toBe(200);
       expect(smokeData.ttsStatus).toBe(200);
       expect(smokeData.mcpChallengeStatus).toBe(401);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 
-      await withBlueboxStore(tmpDir, async (store) => {
-        const voiceHttpClient = createCliVoiceClient({
-          dataDir: tmpDir,
-          testMode: true,
-          machine: store.voiceMachine,
+    await withServe(["--test-voice"], ({ url, dir }) =>
+      withBlueboxStore(dir, async (store) => {
+        const relay = JSON.parse(fs.readFileSync(path.join(dir, "relay.json"), "utf8")) as Record<string, string>;
+        const wellKnownSkill = await fetch(`${url}/.well-known/agent-skills/bluebox/SKILL.md`);
+        expect(wellKnownSkill.status).toBe(200);
+        expect(await wellKnownSkill.text()).toContain("Bluebox Agent Skill");
+
+        const voicesRes = await fetch(`${url}/voices`);
+        expect(voicesRes.status).toBe(200);
+
+        const consoleHeaders = { "X-Bluebox-Console": loadConsoleKey(dir) };
+        const snapRes = await fetch(`${url}/api/console/snapshot`, { headers: consoleHeaders });
+        const snapJson = (await snapRes.json()) as {
+          readonly mode: string;
+          readonly policy: { readonly keyring: { readonly keys: unknown[] } };
+          readonly pairing: { readonly vault: { readonly tokens: unknown[] } };
+        };
+        expect(snapJson.mode).toBe("live");
+        expect(snapJson.policy.keyring.keys.length).toBe(0);
+        expect(snapJson.pairing.vault.tokens.length).toBe(0);
+
+        const callerTurnPromise = fetch(`${url}/api/relay/caller`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${String(relay.callerKey)}`,
+          },
+          body: JSON.stringify({ callId: "relay-e2e-1", heard: "Are you open on Sunday?" }),
         });
-        const voiceMcpClient = createCliVoiceClient({
-          dataDir: tmpDir,
-          testMode: true,
+        const nextRes = await fetch(`${url}/api/relay/next?callId=relay-e2e-1&waitMs=2000`, {
+          headers: { authorization: `Bearer ${String(relay.chatKey)}` },
         });
-        const voiceHttp = createVoiceHttpHandler({ client: voiceHttpClient });
-        const relayHub = await Effect.runPromise(createChatRelayHub());
-        const mcpLayer = makeBlueboxRuntimeMcpLayer({
-          store,
-          voiceClient: voiceMcpClient,
-          relayHub,
+        const nextJson = (await nextRes.json()) as { readonly pending: { readonly turnId: string } | null };
+        expect(nextJson.pending?.turnId).toBeTruthy();
+
+        const replyRes = await fetch(`${url}/api/relay/reply`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${String(relay.chatKey)}`,
+          },
+          body: JSON.stringify({
+            callId: "relay-e2e-1",
+            turnId: nextJson.pending?.turnId,
+            reply: "Yes, we are open from 9 AM to 5 PM.",
+          }),
         });
-        let baseUrl = "";
-        const consoleApi = createLiveConsoleApiHandler({
-          store,
-          voiceClient: voiceMcpClient,
-          relayHub,
-          getBaseUrl: () => baseUrl,
+        expect(replyRes.status).toBe(200);
+        const callerFinal = (await (await callerTurnPromise).json()) as { readonly status: string; readonly reply: string };
+        expect(callerFinal.status).toBe("replied");
+        expect(callerFinal.reply).toContain("9 AM to 5 PM");
+
+        const regRes = await fetch(`${url}/oauth/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_name: "e2e-agent",
+            redirect_uris: ["http://127.0.0.1:9998/cb"],
+            scope: "voice:read voice:clone policy:read",
+          }),
         });
-
-        const running = await Effect.runPromise(
-          Effect.provide(
-            startHttpMcpServer({
-              host: "127.0.0.1",
-              port: 0,
-              skillFilePath: path.join(REPO_ROOT, "skills/bluebox/SKILL.md"),
-              rawHandler: (req, res) => voiceHttp.handleHttp(req, res),
-              upgradeHandler: (req, socket, head) => voiceHttp.handleUpgrade(req, socket, head),
-              extraHandler: async (req) => {
-                if (req.pathname.startsWith("/api/relay/")) {
-                  const parsed = req.rawBody ? (JSON.parse(req.rawBody) as unknown) : undefined;
-                  const out = await Effect.runPromise(
-                    relayHub.handleHttpRequest({
-                      method: req.method,
-                      path: req.pathname,
-                      headers: req.headers,
-                      query: req.searchParams,
-                      body: parsed,
-                    }),
-                  );
-                  return {
-                    status: out.status,
-                    headers: { "content-type": "application/json; charset=utf-8", ...out.headers },
-                    body: JSON.stringify(out.body),
-                  };
-                }
-                return consoleApi(req);
-              },
-            }),
-            mcpLayer,
-          ),
-        );
-        baseUrl = running.url;
-
-        try {
-          const wellKnownSkill = await fetch(`${running.url}/.well-known/agent-skills/bluebox/SKILL.md`);
-          expect(wellKnownSkill.status).toBe(200);
-          expect(await wellKnownSkill.text()).toContain("Bluebox Agent Skill");
-
-          const voicesRes = await fetch(`${running.url}/voices`);
-          expect(voicesRes.status).toBe(200);
-
-          const consoleHeaders = { "X-Bluebox-Console": loadConsoleKey(tmpDir) };
-          const snapRes = await fetch(`${running.url}/api/console/snapshot`, { headers: consoleHeaders });
-          const snapJson = (await snapRes.json()) as {
-            readonly mode: string;
-            readonly policy: { readonly keyring: { readonly keys: unknown[] } };
-            readonly pairing: { readonly vault: { readonly tokens: unknown[] } };
-          };
-          expect(snapJson.mode).toBe("live");
-          expect(snapJson.policy.keyring.keys.length).toBe(0);
-          expect(snapJson.pairing.vault.tokens.length).toBe(0);
-
-          const callerTurnPromise = fetch(`${running.url}/api/relay/caller`, {
+        const clientId = String(((await regRes.json()) as { readonly client_id: string }).client_id);
+        const verifier = "bluebox-serve-e2e-verifier-0123456789abcdef0123456789";
+        const challenge = base64UrlEncode(sha256Bytes(verifier));
+        const consentHtml = await (
+          await fetch(
+            `${url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9998/cb")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+          )
+        ).text();
+        const csrf = /name="csrf_token"\s+value="([^"]+)"/i.exec(consentHtml)?.[1] ?? "";
+        const submitConsent = () =>
+          fetch(`${url}/oauth/authorize`, {
             method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${relayHub.callerKey}`,
-            },
-            body: JSON.stringify({ callId: "relay-e2e-1", heard: "Are you open on Sunday?" }),
+            redirect: "manual",
+            headers: { "content-type": "application/x-www-form-urlencoded", origin: url },
+            body: `csrf_token=${encodeURIComponent(csrf)}&decision=approve`,
           });
-          const nextRes = await fetch(`${running.url}/api/relay/next?callId=relay-e2e-1&waitMs=2000`, {
-            headers: { authorization: `Bearer ${relayHub.chatKey}` },
-          });
-          const nextJson = (await nextRes.json()) as { readonly pending: { readonly turnId: string } | null };
-          expect(nextJson.pending?.turnId).toBeTruthy();
-
-          const replyRes = await fetch(`${running.url}/api/relay/reply`, {
+        const selfApproved = await submitConsent();
+        expect(selfApproved.status).toBe(403);
+        expect(selfApproved.headers.get("location")).toBeNull();
+        const userCode = /BLUE-[A-Z0-9]+/.exec(consentHtml)?.[0] ?? "";
+        expect((await invokeCli(["pair", "approve", userCode, "--data-dir", dir])).code).toBe(0);
+        const approveRes = await submitConsent();
+        const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
+        const tokenJson = (await (
+          await fetch(`${url}/oauth/token`, {
             method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${relayHub.chatKey}`,
-            },
-            body: JSON.stringify({
-              callId: "relay-e2e-1",
-              turnId: nextJson.pending?.turnId,
-              reply: "Yes, we are open from 9 AM to 5 PM.",
-            }),
-          });
-          expect(replyRes.status).toBe(200);
-          const callerFinal = (await (await callerTurnPromise).json()) as { readonly status: string; readonly reply: string };
-          expect(callerFinal.status).toBe("replied");
-          expect(callerFinal.reply).toContain("9 AM to 5 PM");
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              client_id: clientId,
+              redirect_uri: "http://127.0.0.1:9998/cb",
+              code_verifier: verifier,
+            }).toString(),
+          })
+        ).json()) as { readonly access_token: string };
 
-          const regRes = await fetch(`${running.url}/oauth/register`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              client_name: "e2e-agent",
-              redirect_uris: ["http://127.0.0.1:9998/cb"],
-              scope: "voice:read policy:read",
-            }),
-          });
-          const clientId = String(((await regRes.json()) as { readonly client_id: string }).client_id);
-          const verifier = "bluebox-serve-e2e-verifier-0123456789abcdef0123456789";
-          const challenge = base64UrlEncode(sha256Bytes(verifier));
-          const consentHtml = await (
-            await fetch(
-              `${running.url}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9998/cb")}&response_type=code&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
-            )
-          ).text();
-          const csrf = /name="csrf_token"\s+value="([^"]+)"/i.exec(consentHtml)?.[1] ?? "";
-          const submitConsent = () =>
-            fetch(`${running.url}/oauth/authorize`, {
-              method: "POST",
-              redirect: "manual",
-              headers: { "content-type": "application/x-www-form-urlencoded", origin: running.url },
-              body: `csrf_token=${encodeURIComponent(csrf)}&decision=approve`,
-            });
-          const selfApproved = await submitConsent();
-          expect(selfApproved.status).toBe(403);
-          expect(selfApproved.headers.get("location")).toBeNull();
-          const userCode = /BLUE-[A-Z0-9]+/.exec(consentHtml)?.[0] ?? "";
-          expect((await invokeCli(["pair", "approve", userCode, "--data-dir", tmpDir])).code).toBe(0);
-          const approveRes = await submitConsent();
-          const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
-          const tokenJson = (await (
-            await fetch(`${running.url}/oauth/token`, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: new URLSearchParams({
-                grant_type: "authorization_code",
-                code,
-                client_id: clientId,
-                redirect_uri: "http://127.0.0.1:9998/cb",
-                code_verifier: verifier,
-              }).toString(),
-            })
-          ).json()) as { readonly access_token: string };
-
-          const mcpRes = await fetch(`${running.url}/mcp`, {
+        const callTool = async (name: string, args: Record<string, unknown>) => {
+          const res = await fetch(`${url}/mcp`, {
             method: "POST",
             headers: {
               "content-type": "application/json",
               accept: "application/json, text/event-stream",
               authorization: `Bearer ${tokenJson.access_token}`,
             },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 7,
-              method: "tools/call",
-              params: { name: "voice_list", arguments: {} },
-            }),
+            body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } }),
           });
-          expect(mcpRes.status).toBe(200);
-          expect(await mcpRes.text()).toContain("af_heart");
+          expect(res.status).toBe(200);
+          const answer = (await res.json()) as { readonly result: { readonly content: readonly { readonly text: string }[] } };
+          return answer.result.content[0]?.text ?? "";
+        };
+        expect(await callTool("voice_list", {})).toContain("af_heart");
 
-          await Effect.runPromise(store.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonWarming" }));
-          await Effect.runPromise(
-            store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", "sk_car_test_console_check"),
-          );
-          const syncedSnap = (await (await fetch(`${running.url}/api/console/snapshot`, { headers: consoleHeaders })).json()) as {
-            readonly voice: { readonly daemonStatus: string };
-            readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
-          };
-          expect(syncedSnap.voice.daemonStatus).toBe("DaemonReady");
-          expect(syncedSnap.metadata.engines).toMatchObject([
-            { id: "paradee", ready: false },
-            { id: "kokoro", ready: false },
-            { id: "phonon2", ready: false },
-            { id: "fluidaudio", ready: false },
-          ]);
+        await Effect.runPromise(store.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonWarming" }));
+        await Effect.runPromise(
+          store.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", "sk_car_test_console_check"),
+        );
+        const syncedSnap = (await (await fetch(`${url}/api/console/snapshot`, { headers: consoleHeaders })).json()) as {
+          readonly voice: { readonly daemonStatus: string };
+          readonly policy: { readonly configuredSecretIds: readonly string[] };
+          readonly metadata: { readonly engines: readonly { readonly id: string; readonly ready: boolean }[] };
+        };
+        expect(syncedSnap.voice.daemonStatus).toBe("DaemonReady");
+        expect(syncedSnap.policy.configuredSecretIds).toEqual([CARTESIA_API_KEY_SECRET_ID]);
+        expect(JSON.stringify(syncedSnap)).not.toContain("sk_car_test_console_check");
+        expect(syncedSnap.metadata.engines).toMatchObject([
+          { id: "paradee", ready: false },
+          { id: "kokoro", ready: false },
+          { id: "phonon2", ready: false },
+          { id: "fluidaudio", ready: false },
+        ]);
 
-          const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
-            const res = await fetch(`${running.url}/api/console/action`, {
-              method: "POST",
-              headers: { "content-type": "application/json", ...consoleHeaders },
-              body: JSON.stringify({ action, payload }),
-            });
-            expect(res.status).toBe(200);
-            return (await res.json()) as {
-              readonly call: { readonly calls: readonly { readonly callId: string; readonly status: string }[] };
-            };
-          };
-          const afterPrep = await postConsoleAction("prepareCall", {
-            mode: "Rehearsal",
-            destination: "+14155550101",
-            voiceId: "af_heart",
+        const postConsoleAction = async (action: string, payload: Record<string, unknown>) => {
+          const res = await fetch(`${url}/api/console/action`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...consoleHeaders },
+            body: JSON.stringify({ action, payload }),
           });
-          const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
-          expect(createdCallId.length).toBeGreaterThan(0);
-          await postConsoleAction("approveAndDial", { callId: createdCallId });
-          await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
-          await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
-          await postConsoleAction("completeCall", { callId: createdCallId });
-          const sqliteRow = await Effect.runPromise(store.getCallRecord(createdCallId));
-          expect(sqliteRow?.status).toBe("CallCompleted");
-          expect(sqliteRow?.turnCount).toBeGreaterThanOrEqual(3);
-          expect(sqliteRow?.endedAt).toBeDefined();
+          expect(res.status).toBe(200);
+          return (await res.json()) as {
+            readonly call: { readonly calls: readonly { readonly callId: string; readonly status: string }[] };
+          };
+        };
+        const afterPrep = await postConsoleAction("prepareCall", {
+          mode: "Rehearsal",
+          destination: "+14155550101",
+          voiceId: "af_heart",
+        });
+        const createdCallId = afterPrep.call.calls[afterPrep.call.calls.length - 1]?.callId ?? "";
+        expect(createdCallId.length).toBeGreaterThan(0);
+        await postConsoleAction("approveAndDial", { callId: createdCallId });
+        await postConsoleAction("simulateCallerTurn", { callId: createdCallId, text: "Hello there" });
+        await postConsoleAction("sendRelayReply", { callId: createdCallId, text: "Hi, confirming your appointment." });
+        await postConsoleAction("completeCall", { callId: createdCallId });
+        const sqliteRow = await Effect.runPromise(store.getCallRecord(createdCallId));
+        expect(sqliteRow?.status).toBe("CallCompleted");
+        expect(sqliteRow?.turnCount).toBeGreaterThanOrEqual(3);
+        expect(sqliteRow?.endedAt).toBeDefined();
 
-          const clonedVoice = await Effect.runPromise(
-            voiceMcpClient.cloneVoice({
-              clip: new Uint8Array(128),
-              name: "Console Delete Check",
-              language: "en-US",
-              access: "private",
-              speakerConsent: true,
-            }),
-          );
-          await Effect.runPromise(
-            store.voiceMachine.send({
-              type: "cloneVoice",
-              voiceId: clonedVoice.id,
-              name: clonedVoice.name,
-              engine: "EngineQwenClone",
-              language: "en-US",
-              access: "VoicePrivate",
-              speakerConsent: true,
-            }),
-          );
-          await postConsoleAction("deleteVoice", { voiceId: clonedVoice.id });
-          const remainingVoices = await Effect.runPromise(voiceMcpClient.listVoices());
-          expect(remainingVoices.some((v) => v.id === clonedVoice.id)).toBe(false);
-        } finally {
-          await running.close();
-        }
-      });
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
+        const cloned = JSON.parse(
+          await callTool("voice_clone", {
+            name: "Console Delete Check",
+            audioBase64: Buffer.alloc(128).toString("base64"),
+            speakerConsent: true,
+          }),
+        ) as { readonly voice: { readonly voiceId: string } };
+        expect(fs.readdirSync(path.join(dir, "voices"))).toEqual([cloned.voice.voiceId]);
+        await postConsoleAction("deleteVoice", { voiceId: cloned.voice.voiceId });
+        expect(fs.readdirSync(path.join(dir, "voices"))).toEqual([]);
+      }),
+    );
+  }, 60_000);
 
   test('spawns bluebox mcp --stdio as a child process and completes JSON-RPC initialize, tools/list, tools/call, and clean EOF shutdown (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-stdio-e2e-"));

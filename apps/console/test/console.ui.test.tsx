@@ -2,19 +2,12 @@
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import fs from "node:fs";
 import path from "node:path";
-import { BLUEBOX_VERSION } from "@bluebox/core";
+import { BLUEBOX_VERSION, type ConsoleSnapshot } from "@bluebox/core";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import {
-  addAllowlistDestination,
-  createConsoleRuntime,
-  dispatchConsoleAction,
-  readSnapshot,
-  switchSafetyPosture,
-  type ConsoleActionRequest,
-} from "../src/runtime.vibe";
+import { startRealServer, type RealServer } from "./real-server.ts";
 
 function findButton(container: HTMLElement, label: string): HTMLButtonElement {
   const buttons = Array.from(container.querySelectorAll("button"));
@@ -59,7 +52,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     vi.restoreAllMocks();
   });
 
-  function mountRoot(onCleanup?: () => void) {
+  function mountRoot() {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -71,7 +64,6 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
         root.unmount();
       });
       container.remove();
-      onCleanup?.();
     };
     cleanups.push(unmount);
     return { container, root, unmount };
@@ -229,13 +221,10 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
 
   test("renders /console offline connection card without fake static data when daemon is disconnected", async () => {
     stubDisconnectedEndpoint();
-    const runtime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void runtime.dispose();
-    });
+    const { container, root } = mountRoot();
 
     await act(async () => {
-      root.render(<App runtime={runtime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
       await flushMicrotasks();
     });
 
@@ -246,19 +235,115 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(container.querySelector('a[href="/"]')).not.toBeNull();
     expect(container.textContent).not.toContain("Sandbox Mode");
   });
+});
+
+const SETUP_REPORT = {
+  platform: "darwin",
+  helperAppPath: "/Users/test/.bluebox/BlueboxHelper.app",
+  helperAppExists: true,
+  accessibilityTrusted: false,
+  blackHoleReady: true,
+  carrierSipReady: false,
+  carrierStreamsReady: false,
+  items: [
+    {
+      id: "voice-local",
+      layer: "voice",
+      label: "Local Voice Engine ($0)",
+      status: "ready",
+      detail: "Warm local daemon",
+    },
+    {
+      id: "mac-ax",
+      layer: "phone-mac",
+      label: "BlueboxHelper Accessibility",
+      status: "optional",
+      detail: "Optional hands-free Click-to-Call",
+      settingsPane: "accessibility",
+    },
+  ],
+};
+
+describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens")', () => {
+  type Sent = { readonly path: string; readonly key: string | null; readonly body: string };
+  type Answer = (path: string, init: RequestInit) => Promise<Response> | undefined;
+  let server: RealServer;
+  let sent: Sent[] = [];
+  let unmount: () => void = () => undefined;
+
+  beforeAll(async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    server = await startRealServer();
+  }, 60_000);
+
+  afterAll(async () => {
+    await server.stop();
+  });
+
+  beforeEach(() => {
+    sent = [];
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    unmount();
+    vi.restoreAllMocks();
+  });
+
+  function openConsole(key: string, answer: Answer = () => undefined): HTMLElement {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init = {}) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!target.startsWith("/")) return Promise.reject(new Error("offline"));
+      sent.push({
+        path: target,
+        key: new Headers(init.headers).get("X-Bluebox-Console"),
+        body: typeof init.body === "string" ? init.body : "",
+      });
+      return answer(target, init) ?? server.fetch(target, init);
+    });
+    window.location.hash = key === "" ? "" : `#key=${key}`;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+    unmount = () => {
+      root.unmount();
+      container.remove();
+    };
+    return container;
+  }
+
+  async function sees(container: HTMLElement, text: string): Promise<void> {
+    await vi.waitFor(() => expect(container.textContent).toContain(text), { timeout: 8000 });
+  }
+
+  async function press(container: HTMLElement, label: string): Promise<void> {
+    await vi.waitFor(() => expect(findButton(container, label).disabled).toBe(false), { timeout: 8000 });
+    findButton(container, label).click();
+  }
+
+  async function type(container: HTMLElement, label: string, value: string): Promise<void> {
+    const field = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`);
+      if (!found) throw new Error(`Field not found: ${label}`);
+      return found;
+    });
+    setInputValue(field, value);
+  }
+
+  async function posture(container: HTMLElement, expected: string): Promise<void> {
+    await vi.waitFor(() =>
+      expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe(expected),
+    );
+  }
+
+  async function serverSnapshot(): Promise<ConsoleSnapshot> {
+    const response = await server.fetch("/api/console/snapshot", { headers: { "X-Bluebox-Console": server.key } });
+    return (await response.json()) as ConsoleSnapshot;
+  }
 
   test("tells a person how to unlock /console when this browser has no key", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ ok: false, error: "console_key_required" }), { status: 401 }),
-    );
-    const runtime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void runtime.dispose();
-    });
-    await act(async () => {
-      root.render(<App runtime={runtime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
+    const container = openConsole("");
     await vi.waitFor(() => {
       expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toBe("Locked");
     });
@@ -266,482 +351,185 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     expect(container.querySelector("pre")?.textContent).toBe("pnpm bluebox console");
   });
 
-  test("connects /console to Live Daemon, exercises all 5 airgap tabs, CSRF actions, and POST /tts/bytes audition", async () => {
-    const serverRuntime = createConsoleRuntime();
-    serverRuntime.runSync(addAllowlistDestination("+14155550199"));
-
-    const toLiveSnapshot = () => ({
-      ...serverRuntime.runSync(readSnapshot()),
-      mode: "live" as const,
-      dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4290",
-    });
-
-    const setupReport = {
-      platform: "darwin",
-      helperAppPath: "/Users/test/.bluebox/BlueboxHelper.app",
-      helperAppExists: true,
-      accessibilityTrusted: false,
-      blackHoleReady: true,
-      carrierSipReady: false,
-      carrierStreamsReady: false,
-      items: [
-        {
-          id: "voice-local",
-          layer: "voice",
-          label: "Local Voice Engine ($0)",
-          status: "ready",
-          detail: "Warm local daemon",
-        },
-        {
-          id: "mac-ax",
-          layer: "phone-mac",
-          label: "BlueboxHelper Accessibility",
-          status: "optional",
-          detail: "Optional hands-free Click-to-Call",
-          settingsPane: "accessibility",
-        },
-      ],
-    };
-
-    let sentForm: FormData | undefined;
-    const requests: { readonly url: string; readonly method: string; readonly header: string | null; readonly body: string }[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const method = init?.method ?? "GET";
-      const headers = new Headers(init?.headers);
-      const body = typeof init?.body === "string" ? init.body : "";
-      requests.push({ url, method, header: headers.get("X-Bluebox-Console"), body });
-      if (url.endsWith("/voices/clone")) {
-        sentForm = init?.body as FormData;
-        return Promise.resolve(new Response(JSON.stringify({ id: "clone_studio" }), { status: 201 }));
-      }
-      if (url.endsWith("/api/console/snapshot")) {
+  test('every tab changes the real server and shows what it answers (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    const container = openConsole(server.key, (path) => {
+      if (path === "/api/console/setup") return Promise.resolve(Response.json(SETUP_REPORT));
+      if (path === "/api/console/setup/open") {
         return Promise.resolve(
-          new Response(JSON.stringify(toLiveSnapshot()), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
+          Response.json({ opened: { detail: "Opened Accessibility settings." }, report: { ...SETUP_REPORT, accessibilityTrusted: true } }),
         );
       }
-      if (url.endsWith("/api/console/action")) {
-        const parsed = JSON.parse(body) as ConsoleActionRequest;
-        serverRuntime.runSync(dispatchConsoleAction(parsed));
-        const issued = parsed.action === "collectPairing" ? { issuedToken: { tokenId: "tok-new", bearerToken: "bbx_only_once" } } : {};
-        return Promise.resolve(
-          new Response(JSON.stringify({ ...toLiveSnapshot(), ...issued }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (url.endsWith("/api/console/setup")) {
-        return Promise.resolve(
-          new Response(JSON.stringify(setupReport), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (url.endsWith("/api/console/setup/open")) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              opened: { detail: "Opened Accessibility settings." },
-              report: { ...setupReport, accessibilityTrusted: true },
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
-      }
-      return Promise.resolve(
-        new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), {
-          status: 200,
-          headers: { "content-type": "audio/wav" },
-        }),
-      );
+      return undefined;
     });
-
-    const uiRuntime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void uiRuntime.dispose();
-      void serverRuntime.dispose();
-    });
-
-    window.location.hash = "#key=console-key-from-terminal";
-    await act(async () => {
-      root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
-
-    await vi.waitFor(() => {
-      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
-    });
+    await sees(container, "Live Daemon");
     expect(window.location.hash).toBe("");
-    expect(requests[0]?.header).toBe("console-key-from-terminal");
-    expect(container.textContent).toContain("/var/lib/bluebox");
+    expect(sent[0]).toMatchObject({ path: "/api/console/snapshot", key: server.key });
+    expect(container.textContent).toContain(server.dir);
+    const fresh = await serverSnapshot();
+    expect(fresh.policy).toMatchObject({ posture: "LocalSafe", killSwitch: false, requireDisclosure: true, allowlist: [] });
+    expect(fresh.voice.voices).toHaveLength(8);
 
-    await act(async () => {
-      findButton(container, "Supervised").click();
-      await flushMicrotasks();
+    await press(container, "Supervised");
+    await posture(container, "Supervised");
+    expect(sent.find((request) => request.path === "/api/console/action")).toMatchObject({
+      key: server.key,
+      body: '{"action":"setPosture","payload":{"nextPosture":"Supervised"}}',
     });
-    const actionReq = requests.find((r) => r.url.endsWith("/api/console/action"));
-    expect(actionReq?.method).toBe("POST");
-    expect(actionReq?.header).toBe("console-key-from-terminal");
-    expect(actionReq?.body).toContain('"action":"setPosture"');
-    expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe("Supervised");
+    await type(container, "Allowlist phone number", "(415) 555-0123");
+    await press(container, "Add");
+    await sees(container, "Added +1 (415) 555-0123 to allowlist");
+    (container.querySelector("#bluebox-require-disclosure") as HTMLButtonElement).click();
+    await sees(container, "AI disclosure optional");
+    await press(container, "Engage Kill Switch");
+    await sees(container, "Kill Switch Engaged");
+    expect((await serverSnapshot()).policy).toMatchObject({
+      killSwitch: true,
+      requireDisclosure: false,
+      allowlist: ["+14155550123"],
+    });
+    await press(container, "Clear Kill Switch");
+    await sees(container, "Kill Switch Clear");
+    await press(container, "Remove");
+    await sees(container, "No outbound numbers allowlisted");
 
-    const allowlistInput = container.querySelector('input[aria-label="Allowlist phone number"]') as HTMLInputElement;
-    act(() => {
-      setInputValue(allowlistInput, "(415) 555-0123");
+    await press(container, "Call Stage & Relay");
+    await sees(container, "Prepare Session");
+    expect(
+      Array.from(container.querySelectorAll("button")).filter((button) => button.textContent?.trim() === "Prepare Rehearsal"),
+    ).toHaveLength(1);
+    await press(container, "Prepare Rehearsal");
+    await press(container, "Start Rehearsal");
+    await type(container, "Simulate caller utterance", "Can we book a table at 7pm?");
+    await press(container, "Caller Says");
+    await sees(container, "Can we book a table at 7pm?");
+    await type(container, "Agent relay reply", "Yes, 7pm is confirmed with sk_car_1234567890abcdef.");
+    await press(container, "Send Agent Reply");
+    await sees(container, "Yes, 7pm is confirmed with [REDACTED:CARTESIA_KEY].");
+    expect((await serverSnapshot()).call).toMatchObject({
+      audioLeaseOwner: "",
+      calls: [{ status: "CallLive", mode: "Rehearsal", audioRouteLeased: false, turnCount: 3 }],
     });
-    await act(async () => {
-      findButton(container, "Add").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("+1 (415) 555-0123");
 
-    await act(async () => {
-      findButton(container, "Engage Kill Switch").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("Kill Switch Engaged");
-    await act(async () => {
-      findButton(container, "Clear Kill Switch").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("Kill Switch Clear");
+    await press(container, "Local Voice Lab");
+    await sees(container, "Engine Readiness");
+    for (const engine of ["Paradee-8M", "Kokoro-82M", "Phonon-2 MLX", "FluidAudio"]) {
+      expect(container.textContent).toContain(engine);
+    }
+    await press(container, "Audition Voice");
+    await vi.waitFor(() => expect(container.textContent).toMatch(/(Playing af_heart|Received) .*bytes/));
+    const speech = sent.find((request) => request.path === "/tts/bytes");
+    expect(speech?.key).toBeNull();
+    expect(speech?.body).toContain('"af_heart"');
 
-    await act(async () => {
-      findButton(container, "Call Stage & Relay").click();
-      await flushMicrotasks();
-    });
-    const prepareRehearsalButtons = Array.from(container.querySelectorAll("button")).filter(
-      (button) => button.textContent?.trim() === "Prepare Rehearsal",
-    );
-    expect(prepareRehearsalButtons).toHaveLength(1);
-    await act(async () => {
-      findButton(container, "Prepare Rehearsal").click();
-      await flushMicrotasks();
-    });
-    await act(async () => {
-      findButton(container, "Start Rehearsal").click();
-      await flushMicrotasks();
-    });
-    const replyBox = container.querySelector('textarea[aria-label="Agent relay reply"]') as HTMLTextAreaElement;
-    act(() => {
-      setInputValue(replyBox, "Hello from Bluebox rehearsal relay.");
-    });
-    await act(async () => {
-      findButton(container, "Send Agent Reply").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("Hello from Bluebox rehearsal relay.");
-
-    await act(async () => {
-      findButton(container, "Local Voice Lab").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("Paradee-8M");
-    expect(container.textContent).toContain("Kokoro-82M");
-    expect(container.textContent).toContain("Phonon-2 MLX");
-    expect(container.textContent).toContain("FluidAudio");
-    await act(async () => {
-      findButton(container, "Audition Voice").click();
-      await flushMicrotasks();
-    });
-    const ttsReq = requests.find((r) => r.url.endsWith("/tts/bytes"));
-    expect(ttsReq?.method).toBe("POST");
-    expect(ttsReq?.header).toBeNull();
-    expect(ttsReq?.body).toContain('"af_heart"');
-
-    const cloneButton = findButton(container, "Clone Voice");
-    act(() => {
-      setInputValue(container.querySelector('input[aria-label="Cloned voice name"]') as HTMLInputElement, "Studio Host");
-      (container.querySelector("#bluebox-speaker-consent") as HTMLButtonElement).click();
-    });
-    expect(cloneButton.disabled).toBe(true);
-    const sample = new File(["RIFF-audio"], "me.wav", { type: "audio/wav" });
+    await type(container, "Cloned voice name", "Studio Host");
+    (container.querySelector("#bluebox-speaker-consent") as HTMLButtonElement).click();
+    expect(findButton(container, "Clone Voice").disabled).toBe(true);
     const picker = container.querySelector('input[aria-label="Voice sample audio file"]') as HTMLInputElement;
-    Object.defineProperty(picker, "files", { configurable: true, value: [sample] });
-    act(() => {
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    Object.defineProperty(picker, "files", {
+      configurable: true,
+      value: [new File(["RIFF".padEnd(200, "x")], "me.wav", { type: "audio/wav" })],
     });
-    expect(cloneButton.disabled).toBe(false);
-    await act(async () => {
-      cloneButton.click();
-      await flushMicrotasks();
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    await press(container, "Clone Voice");
+    await vi.waitFor(async () => {
+      const response = await server.fetch("/voices");
+      const { data } = (await response.json()) as { readonly data: readonly Record<string, unknown>[] };
+      expect(data).toContainEqual(expect.objectContaining({ name: "Studio Host", access: "private", consent_recorded: true }));
     });
-    expect(sentForm?.get("clip")).toMatchObject({ name: "me.wav" });
-    expect([sentForm?.get("name"), sentForm?.get("access"), sentForm?.get("speaker_consent")]).toEqual(["Studio Host", "private", "true"]);
 
-    await act(async () => {
-      findButton(container, "Agent Pairing").click();
-      await flushMicrotasks();
-    });
-    const clientInput = container.querySelector('input[aria-label="Agent client name"]') as HTMLInputElement;
-    act(() => {
-      setInputValue(clientInput, "claude-code-mcp");
-    });
-    await act(async () => {
-      findButton(container, "Request Code").click();
-      await flushMicrotasks();
-    });
-    await act(async () => {
-      findButton(container, "Approve").click();
-      await flushMicrotasks();
-    });
-    await act(async () => {
-      findButton(container, "Issue Token").click();
-      await flushMicrotasks();
-    });
+    await press(container, "Agent Pairing");
+    await type(container, "Agent client name", "claude-code-mcp");
+    await press(container, "Request Code");
+    await press(container, "Approve");
+    await press(container, "Issue Token");
+    await sees(container, "shown once.");
+    const token = /bbx_[\w-]{43}/.exec(container.textContent ?? "")?.[0] ?? "";
+    expect(token).not.toBe("");
     expect(container.textContent).toContain("sha256:");
-    expect(container.textContent).toContain("Token tok-new, shown once.");
-    expect(container.textContent).toContain("bbx_only_once");
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    await act(async () => {
-      (container.querySelector('button[aria-label="Copy bearer token"]') as HTMLButtonElement).click();
-      await flushMicrotasks();
-    });
-    expect(writeText).toHaveBeenCalledWith("bbx_only_once");
-    act(() => {
-      findButton(container, "Done").click();
-    });
-    expect(container.textContent).not.toContain("bbx_");
+    (container.querySelector('button[aria-label="Copy bearer token"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(token));
+    await press(container, "Done");
+    await vi.waitFor(() => expect(container.textContent).not.toContain("bbx_"));
+    const paired = await serverSnapshot();
+    expect(paired.pairing.tokens[0]?.status).toBe("TokenActive");
+    expect(JSON.stringify(paired)).not.toContain(token);
     expect(container.textContent).toContain("@elizaos/plugin-bluebox");
+    await press(container, "Revoke");
+    await vi.waitFor(async () => expect((await serverSnapshot()).pairing.tokens[0]?.status).toBe("TokenRevoked"));
 
-    await act(async () => {
-      findButton(container, "Setup").click();
-      await flushMicrotasks();
+    await press(container, "Setup");
+    await sees(container, "BlueboxHelper Accessibility");
+    await press(container, "Enable…");
+    await press(container, "1. Open Accessibility");
+    await sees(container, "Opened Accessibility settings.");
+    expect(sent.find((request) => request.path === "/api/console/setup/open")).toMatchObject({
+      key: server.key,
+      body: expect.stringContaining('"accessibility"') as string,
     });
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain("BlueboxHelper Accessibility");
-    });
-    act(() => {
-      findButton(container, "Enable…").click();
-    });
-    await act(async () => {
-      findButton(container, "1. Open Accessibility").click();
-      await flushMicrotasks();
-    });
-    const setupOpenReq = requests.find((r) => r.url.endsWith("/api/console/setup/open"));
-    expect(setupOpenReq?.method).toBe("POST");
-    expect(setupOpenReq?.header).toBe("console-key-from-terminal");
-    expect(setupOpenReq?.body).toContain('"accessibility"');
-    expect(container.textContent).toContain("Opened Accessibility settings.");
-  });
+  }, 60_000);
 
-  test("serializes concurrent /console live actions in FIFO order and surfaces 403 error alerts", async () => {
-    const serverRuntime = createConsoleRuntime();
-    const liveInitial = {
-      ...serverRuntime.runSync(readSnapshot()),
-      mode: "live" as const,
-      dataDir: "/var/lib/bluebox/very-long-workspace-directory-path-for-mobile-truncation",
-      baseUrl: "http://127.0.0.1:4290",
-    };
-    const liveSupervised = {
-      ...serverRuntime.runSync(switchSafetyPosture("Supervised")),
-      mode: "live" as const,
-      dataDir: liveInitial.dataDir,
-      baseUrl: liveInitial.baseUrl,
-    };
-    const liveAutonomous = {
-      ...serverRuntime.runSync(switchSafetyPosture("LiveAutonomous")),
-      mode: "live" as const,
-      dataDir: liveInitial.dataDir,
-      baseUrl: liveInitial.baseUrl,
-    };
+  const actionOf = (init: RequestInit) => (JSON.parse(init.body as string) as { readonly action: string }).action;
+  const actions = () => sent.filter((request) => request.path === "/api/console/action").map((request) => request.body);
 
-    const actionOrder: string[] = [];
-    let releaseFirstAction: ((res: Response) => void) | undefined;
-    let actionCallCount = 0;
-
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/api/console/snapshot")) {
-        return Promise.resolve(
-          new Response(JSON.stringify(liveInitial), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
+  test("sends one action at a time in the order of the clicks, and shows why the server refused one", async () => {
+    let release: () => void = () => undefined;
+    const container = openConsole(server.key, (path, init) => {
+      if (path !== "/api/console/action") return undefined;
+      if (actions().length === 1) {
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        }).then(() => server.fetch(path, init));
       }
-      actionCallCount += 1;
-      const body = typeof init?.body === "string" ? init.body : "";
-      actionOrder.push(body);
-      if (actionCallCount === 1) {
-        return new Promise<Response>((resolve) => {
-          releaseFirstAction = resolve;
-        });
-      }
-      if (actionCallCount === 2) {
-        return Promise.resolve(
-          new Response(JSON.stringify(liveAutonomous), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ error: "CSRF header rejected by daemon" }), {
-          status: 403,
-          headers: { "content-type": "application/json" },
-        }),
-      );
+      return actionOf(init) === "engageKillSwitch"
+        ? server.fetch(path, { ...init, headers: { ...init.headers, "X-Bluebox-Console": "an-old-key" } })
+        : undefined;
     });
+    await sees(container, "Live Daemon");
+    await press(container, "LocalSafe");
+    await press(container, "LiveAutonomous");
+    expect(actions()).toHaveLength(1);
+    release();
+    await posture(container, "LiveAutonomous");
+    expect(actions().map((body) => /nextPosture":"(\w+)/.exec(body)?.[1])).toEqual(["LocalSafe", "LiveAutonomous"]);
 
-    const uiRuntime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void uiRuntime.dispose();
-      void serverRuntime.dispose();
-    });
-
-    await act(async () => {
-      root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
-
-    await vi.waitFor(() => {
-      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
-    });
-
-    await act(async () => {
-      findButton(container, "Supervised").click();
-      findButton(container, "LiveAutonomous").click();
-      await Promise.resolve();
-    });
-
-    expect(actionOrder).toHaveLength(1);
-    expect(actionOrder[0]).toContain("Supervised");
-
-    await act(async () => {
-      releaseFirstAction?.(
-        new Response(JSON.stringify(liveSupervised), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-      await flushMicrotasks();
-    });
-
-    expect(actionOrder).toHaveLength(2);
-    expect(actionOrder[1]).toContain("LiveAutonomous");
-    expect(container.querySelector('output[aria-label="Active safety posture"]')?.textContent).toBe("LiveAutonomous");
-
-    await act(async () => {
-      findButton(container, "Engage Kill Switch").click();
-      await flushMicrotasks();
-    });
-
-    const errorAlert = container.querySelector('[role="alert"]');
-    expect(errorAlert?.textContent).toContain("CSRF header rejected by daemon");
-  });
-
-  test("preempts hung actions when Kill Switch is engaged, prefers server message over error code, and rejects unsafe baseUrl snapshots", async () => {
-    const serverRuntime = createConsoleRuntime();
-    const liveInitial = {
-      ...serverRuntime.runSync(readSnapshot()),
-      mode: "live" as const,
-      dataDir: "/var/lib/bluebox",
-      baseUrl: "http://127.0.0.1:4290",
-    };
-
-    const abortedSignals: boolean[] = [];
-    const seenActions: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/api/console/snapshot")) {
-        return Promise.resolve(
-          new Response(JSON.stringify(liveInitial), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      const body = typeof init?.body === "string" ? init.body : "";
-      seenActions.push(body);
-      if (body.includes('"setPosture"')) {
-        return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => {
-            abortedSignals.push(true);
-            reject(new DOMException("Aborted", "AbortError"));
-          });
-        });
-      }
-      if (body.includes('"engageKillSwitch"')) {
-        serverRuntime.runSync(dispatchConsoleAction({ action: "engageKillSwitch" }));
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              ...serverRuntime.runSync(readSnapshot()),
-              mode: "live",
-              dataDir: "/var/lib/bluebox",
-              baseUrl: "http://127.0.0.1:4290",
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ error: "forbidden", message: "Missing required X-Bluebox-Console: 1 header" }), {
-          status: 403,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-    });
-
-    const uiRuntime = createConsoleRuntime();
-    const { container, root } = mountRoot(() => {
-      void uiRuntime.dispose();
-      void serverRuntime.dispose();
-    });
-
-    await act(async () => {
-      root.render(<App runtime={uiRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
-    await vi.waitFor(() => {
-      expect(container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Live Daemon");
-    });
-
-    await act(async () => {
-      findButton(container, "Supervised").click();
-      await Promise.resolve();
-    });
-    expect(seenActions).toHaveLength(1);
-
-    await act(async () => {
-      findButton(container, "Engage Kill Switch").click();
-      await flushMicrotasks();
-    });
-    expect(abortedSignals).toEqual([true]);
-    expect(seenActions[1]).toContain('"engageKillSwitch"');
-    expect(container.textContent).toContain("Kill Switch Engaged");
-
-    await act(async () => {
-      findButton(container, "Clear Kill Switch").click();
-      await flushMicrotasks();
-    });
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Missing required X-Bluebox-Console: 1 header");
-
-    vi.restoreAllMocks();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ ...liveInitial, baseUrl: "javascript:alert(1)" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
+    await press(container, "Engage Kill Switch");
+    await vi.waitFor(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        'The Control Panel is locked. Run "bluebox console" on this computer to open it.',
+      ),
     );
-    const badRuntime = createConsoleRuntime();
-    const badMount = mountRoot(() => {
-      void badRuntime.dispose();
+    expect((await serverSnapshot()).policy.killSwitch).toBe(false);
+  });
+
+  test("the kill switch does not wait for an action that hangs, and a snapshot with an unsafe address is not trusted", async () => {
+    let aborted = false;
+    const container = openConsole(server.key, (path, init) => {
+      if (path !== "/api/console/action" || actionOf(init) !== "setPosture") return undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
     });
-    await act(async () => {
-      badMount.root.render(<App runtime={badRuntime} initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
+    await sees(container, "Live Daemon");
+    await press(container, "Supervised");
+    await vi.waitFor(() => expect(actions()).toHaveLength(1));
+    await press(container, "Engage Kill Switch");
+    await sees(container, "Kill Switch Engaged");
+    expect(aborted).toBe(true);
+    expect((await serverSnapshot()).policy.killSwitch).toBe(true);
+    await press(container, "Clear Kill Switch");
+    await sees(container, "Kill Switch Clear");
+    unmount();
+
+    const unsafe = openConsole(server.key, () =>
+      serverSnapshot().then((snapshot) => Response.json({ ...snapshot, baseUrl: "javascript:alert(1)" })),
+    );
     await vi.waitFor(() => {
-      expect(badMount.container.querySelector('[aria-label="Console connection mode"]')?.textContent).toContain("Offline");
+      expect(unsafe.querySelector('[aria-label="Console connection mode"]')?.textContent).toBe("Offline");
     });
   });
 });

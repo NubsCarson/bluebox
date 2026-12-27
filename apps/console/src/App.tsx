@@ -6,8 +6,6 @@ import { CopyButton } from "./components/CopyButton.tsx";
 import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
 import { withTimeout } from "./timeout.ts";
-import type { ManagedRuntime } from "effect";
-import type { ConsoleServices } from "./runtime.vibe";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
 
@@ -219,11 +217,9 @@ class ConsoleErrorBoundary extends Component<{ readonly children: ReactNode }, E
 }
 
 export function App({
-  runtime,
   nodeOrigin = defaultOrigin(),
   initialPath,
 }: {
-  readonly runtime?: ManagedRuntime.ManagedRuntime<ConsoleServices, never>;
   readonly nodeOrigin?: string;
   readonly initialPath?: string;
 }) {
@@ -234,7 +230,7 @@ export function App({
     return (
       <ConsoleErrorBoundary>
         <Suspense fallback={<ConsoleLoadingFallback />}>
-          <LazyConsolePage runtime={runtime} nodeOrigin={nodeOrigin} />
+          <LazyConsolePage />
         </Suspense>
       </ConsoleErrorBoundary>
     );

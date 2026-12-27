@@ -1,7 +1,6 @@
-import { CoreSpec, Pairing } from "@bluebox/core";
+import { CoreSpec, Pairing, type ConsoleSnapshot, type IssuedToken } from "@bluebox/core";
 import { Alert, Button, Card, CardTitle, Input, cn } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot, IssuedToken } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
 import { CopyButton } from "./CopyButton.tsx";
 

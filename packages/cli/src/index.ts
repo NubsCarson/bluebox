@@ -58,8 +58,6 @@ export {
 export {
   createLiveConsoleApiHandler,
   loadConsoleKey,
-  type LiveConsoleEngineStatus,
-  type LiveConsoleSnapshot,
 } from "./console-api.ts";
 export {
   createCliVoiceClient,

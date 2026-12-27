@@ -19,6 +19,10 @@ import {
   timingSafeEqualStrings,
   toErrorMessage,
   tryParseJsonRecord,
+  type ConsoleAuditEvent,
+  type ConsoleSnapshot,
+  type ConsoleTranscriptTurn,
+  type IssuedToken,
 } from "@bluebox/core";
 import {
   jsonResponse,
@@ -45,71 +49,16 @@ import { Effect } from "effect";
 import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
 import { createCliTransports, describeStillRunning } from "./context.ts";
 
-export interface LiveConsoleEngineStatus {
-  readonly id: "paradee" | "kokoro" | "phonon2" | "fluidaudio";
-  readonly label: string;
-  readonly role: "tts" | "stt";
-  readonly ready: boolean;
-  readonly detail: string;
-}
-
-export interface LiveConsoleSnapshot {
-  readonly mode: "live";
-  readonly version: string;
-  readonly dataDir: string;
-  readonly baseUrl: string;
-  readonly voice: Voice.VoiceState;
-  readonly policy: Policy.PolicyState;
-  readonly call: Call.CallState;
-  readonly pairing: Pairing.PairingState;
-  readonly metadata: {
-    readonly engines: readonly LiveConsoleEngineStatus[];
-    readonly transcripts: Readonly<
-      Record<
-        string,
-        readonly {
-          readonly turnId: string;
-          readonly callId: string;
-          readonly speaker: Call.TurnSpeaker;
-          readonly text: string;
-          readonly timestamp: string;
-        }[]
-      >
-    >;
-    readonly awaitingReplyCallIds: readonly string[];
-    readonly auditEvents: readonly {
-      readonly id: string;
-      readonly category: "policy" | "call" | "voice" | "pairing";
-      readonly summary: string;
-      readonly actor: string;
-      readonly timestamp: string;
-    }[];
-    readonly integrations: {
-      readonly elizaPlugin: "available";
-      readonly mcpTransport: "stdio+http" | "stdio";
-      readonly agentSkill: "connected" | "available";
-    };
-    readonly lastNotice: string;
-    readonly counter: number;
-  };
-}
-
 interface ConsoleSessionState {
   counter: number;
   lastNotice: string;
   readonly awaitingReply: Set<string>;
-  readonly auditEvents: {
-    readonly id: string;
-    readonly category: "policy" | "call" | "voice" | "pairing";
-    readonly summary: string;
-    readonly actor: string;
-    readonly timestamp: string;
-  }[];
+  readonly auditEvents: ConsoleAuditEvent[];
   envCache?: { readonly report: VoiceEnvironmentReport; readonly expiresAt: number };
 }
 
 type ActionOutcome =
-  | { readonly ok: true; readonly issuedToken?: { readonly tokenId: string; readonly bearerToken: string } }
+  | { readonly ok: true; readonly issuedToken?: IssuedToken }
   | { readonly ok: false; readonly status: 400 | 409; readonly error: string; readonly message: string };
 
 const MAX_CONSOLE_BODY_BYTES = 64 * 1024;
@@ -223,7 +172,7 @@ function readBoundedString(
 
 function appendAudit(
   session: ConsoleSessionState,
-  category: "policy" | "call" | "voice" | "pairing",
+  category: ConsoleAuditEvent["category"],
   summary: string,
   actor: string,
   notice: string,
@@ -306,7 +255,7 @@ async function buildLiveSnapshot(
   relayHub: ChatRelayHub,
   baseUrl: string,
   session: ConsoleSessionState,
-): Promise<LiveConsoleSnapshot> {
+): Promise<ConsoleSnapshot> {
   const [snap, pendingTurns, voiceHealth] = await Promise.all([
     Effect.runPromise(store.getSnapshot(100)),
     Effect.runPromise(relayHub.listPendingTurns()),
@@ -334,7 +283,7 @@ async function buildLiveSnapshot(
   const parakeetInfo = sttList.find((e) => e.id.includes("parakeet"));
   const notRunning = voiceHealth === undefined ? "Voice worker is off" : "Not loaded by the voice worker";
 
-  const engines: readonly LiveConsoleEngineStatus[] = [
+  const engines: ConsoleSnapshot["metadata"]["engines"] = [
     {
       id: "paradee",
       label: "Paradee-8M",
@@ -384,16 +333,7 @@ async function buildLiveSnapshot(
     })),
   );
 
-  const transcripts: Record<
-    string,
-    readonly {
-      readonly turnId: string;
-      readonly callId: string;
-      readonly speaker: Call.TurnSpeaker;
-      readonly text: string;
-      readonly timestamp: string;
-    }[]
-  > = {};
+  const transcripts: Record<string, readonly ConsoleTranscriptTurn[]> = {};
   for (const { callId, rows } of turnLists) {
     if (rows.length > 0) {
       transcripts[callId] = rows.map((row) => ({

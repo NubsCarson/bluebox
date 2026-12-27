@@ -6,10 +6,10 @@ import {
   REHEARSAL_DEFAULT_DESTINATION,
   formatPhoneDisplay,
   normalizePhoneNumber,
+  type ConsoleSnapshot,
 } from "@bluebox/core";
 import { Button, Card, CardTitle, Input, Label, Textarea, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
 import { CopyButton } from "./CopyButton.tsx";
 

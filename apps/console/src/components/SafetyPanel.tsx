@@ -1,7 +1,6 @@
-import { Policy, formatPhoneDisplay, normalizePhoneNumber } from "@bluebox/core";
+import { Policy, formatPhoneDisplay, normalizePhoneNumber, type ConsoleSnapshot } from "@bluebox/core";
 import { Button, Card, CardTitle, Checkbox, Input, Label, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
-import type { ConsoleSnapshot } from "../runtime.vibe";
 import type { ConsoleActions } from "../useConsole.ts";
 
 const POSTURE_OPTIONS: readonly {

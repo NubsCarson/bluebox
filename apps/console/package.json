@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@antithesishq/bombadil": "catalog:",
+    "@bluebox/cli": "workspace:*",
     "@effect/vitest": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
