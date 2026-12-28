@@ -161,6 +161,28 @@ def _adapt_channels(mono: np.ndarray, channels: int) -> np.ndarray:
     return np.repeat(arr[:, None], channels, axis=1)
 
 
+def _far_end_player(device: str) -> Path | None:
+    """The tool that plays into the second end of BlackHole, which macOS does not turn down during a call."""
+    route = _default_tap_bin().with_name("bluebox-audio-route")
+    if not device.startswith("BlackHole") or not route.exists():
+        return None
+    return route if subprocess.run([str(route), "--far-end", device], capture_output=True, timeout=5).returncode == 0 else None
+
+
+def _play_far_end(route: Path, device: str, samples: np.ndarray, sample_rate: int, stop_event: threading.Event | None) -> None:
+    player = subprocess.Popen([str(route), "--far-end", device, str(sample_rate)], stdin=subprocess.PIPE)
+    assert player.stdin is not None
+    try:
+        player.stdin.write(np.clip(samples, -1.0, 1.0).astype("<f4").tobytes())
+        player.stdin.close()
+        while player.poll() is None and not (stop_event is not None and stop_event.is_set()):
+            time.sleep(0.02)
+    finally:
+        if player.poll() is None:
+            player.kill()
+        player.wait()
+
+
 def _stream_to_device(
     samples_mono: np.ndarray,
     sample_rate: int,
@@ -180,6 +202,11 @@ def _stream_to_device(
             start_barrier.wait(timeout=2.0)
         except threading.BrokenBarrierError:
             pass
+
+    route = _far_end_player(str(device_info.get("name", "")))
+    if route is not None:
+        _play_far_end(route, str(device_info["name"]), samples_mono, sample_rate, stop_event)
+        return
 
     with audio.OutputStream(
         device=device_idx,

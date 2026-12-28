@@ -149,6 +149,51 @@ private func printJson(_ object: Any) {
     }
 }
 
+/// While a call is on, macOS turns down everything that other programs play into the microphone of the call, and the voice
+/// of the AI is one of them. BlackHole has a hidden second end that leads to the same microphone and stays loud.
+private func farEnd(of device: AudioDeviceInfo) -> AudioObjectID? {
+    guard device.uid.hasPrefix("BlackHole"), device.uid.hasSuffix("_UID") else { return nil }
+    var uid = "\(device.uid.dropLast(4))_2_UID" as CFString
+    var address = property(kAudioHardwarePropertyTranslateUIDToDevice)
+    var id = AudioObjectID(kAudioObjectUnknown)
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    let code = withUnsafeMutablePointer(to: &uid) {
+        AudioObjectGetPropertyData(systemObject, &address, UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+    }
+    return code == noErr && id != kAudioObjectUnknown ? id : nil
+}
+
+/// Plays one stretch of sound from stdin (mono, float32) and ends with it.
+private func play(into id: AudioObjectID, rate: Double) {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    let step = rate / max(sampleRate(id), 1)
+    let done = DispatchSemaphore(value: 0)
+    var at = 0.0
+    var proc: AudioDeviceIOProcID?
+    checked(
+        AudioDeviceCreateIOProcIDWithBlock(&proc, id, nil) { _, _, _, output, _ in
+            var frames = 0
+            for buffer in UnsafeMutableAudioBufferListPointer(output) {
+                guard let bytes = buffer.mData, buffer.mNumberChannels > 0 else { continue }
+                let channels = Int(buffer.mNumberChannels), out = bytes.assumingMemoryBound(to: Float.self)
+                frames = Int(buffer.mDataByteSize) / 4 / channels
+                for frame in 0..<frames {
+                    let place = at + Double(frame) * step, left = Int(place), part = Float(place - Double(left))
+                    let value = left + 1 < samples.count ? samples[left] * (1 - part) + samples[left + 1] * part : 0
+                    for channel in 0..<channels { out[frame * channels + channel] = value }
+                }
+            }
+            at += Double(frames) * step
+            if Int(at) >= samples.count { done.signal() }
+        },
+        "create player"
+    )
+    checked(AudioDeviceStart(id, proc), "start player")
+    done.wait()
+    AudioDeviceStop(id, proc)
+}
+
 private func run() {
     let args = Array(CommandLine.arguments.dropFirst())
     let devices = enumerateDevices()
@@ -160,9 +205,22 @@ private func run() {
           bluebox-audio-route --list       Print all CoreAudio devices as JSON
           bluebox-audio-route --json       Print current default input/output as JSON
           bluebox-audio-route <in> <out>   Switch default input and output devices
+          bluebox-audio-route --far-end <device>          Whether the device has a second end that stays loud in a call
+          bluebox-audio-route --far-end <device> <rate>   Play mono float32 sound from stdin into that end
         """
         fputs("\(usage)\n", stderr)
         exit(0)
+    }
+
+    if args.first == "--far-end", args.count == 2 || args.count == 3 {
+        guard let device = resolveDevice(args[1], devices: devices, requireInput: false, requireOutput: true), let id = farEnd(of: device) else {
+            fail("\(args[1]) has no second end")
+        }
+        if args.count == 3 {
+            guard let rate = Double(args[2]), rate > 0 else { fail("Not a sample rate: \(args[2])") }
+            play(into: id, rate: rate)
+        }
+        return
     }
 
     if args == ["--list"] {

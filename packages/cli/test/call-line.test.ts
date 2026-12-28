@@ -662,6 +662,21 @@ print(turns(0.05, 0.0005), turns(0.004, 0.00004), turns(0.006, 0.0009), turns(0,
     expect(stdout.trim()).toBe("(1, [(0.5, True)]) (1, [(0.5, True)]) (1, [(0.5, True)]) (0, []) (0, [])");
   });
 
+  test('plays into the end of BlackHole that stays loud in a call, and leaves other devices alone (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () =>
+    await withTmpDir(async (dir) => {
+      const bin = path.join(dir, "bin");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, "bluebox-audio-tap"), "");
+      fs.writeFileSync(path.join(bin, "bluebox-audio-route"), `#!/bin/sh\n[ "$2" = "BlackHole 2ch" ] || exit 1\n[ $# = 2 ] || { echo "$3" > "${dir}/rate"; cat > "${dir}/sound"; }\n`, { mode: 0o755 });
+      const script = `import numpy as np, bluebox_mac_duplex as d
+print(d._far_end_player("BlackHole 2ch") is not None, d._far_end_player("Test Speakers"))
+d._stream_to_device(np.full(4800, 0.5, dtype=np.float32), 48000, 1, {"name": "BlackHole 2ch", "max_output_channels": 2})`;
+      const { stdout } = await promisify(execFile)("python3", ["-c", script], {
+        env: { ...process.env, BLUEBOX_DATA_DIR: dir, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: [path.join(REPO_ROOT, "packages/voice/test/fake-sound-card"), path.join(REPO_ROOT, "packages/voice/native")].join(":") },
+      });
+      expect([stdout.trim(), fs.readFileSync(path.join(dir, "rate"), "utf8").trim(), fs.statSync(path.join(dir, "sound")).size]).toEqual(["True None", "48000", 19_200]);
+    }));
+
   test('hands-free voice uses the microphone and speakers the Mac uses now, whatever they are called (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
     await withTmpDir(async (dir) => {
       const talk = await bluebox(["talk", "--cmd", "true", "--dry-run", "--json"]);
