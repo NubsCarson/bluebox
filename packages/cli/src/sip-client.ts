@@ -63,6 +63,7 @@ export interface SipCallOptions {
   readonly sipHost: string;
   readonly picked?: readonly string[];
   readonly unchanged?: () => boolean;
+  readonly claim?: (placedAs: string) => boolean;
   readonly sipPort?: number;
   readonly sipUser: string;
   readonly sipPassword: string;
@@ -1029,12 +1030,13 @@ export async function dialSipCall(
       hangUp: () => hangUp("goodbye"),
     });
     if (!dialog.ended) {
-      if (takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "Carrier" })) {
+      const mayDial = takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "Carrier" });
+      if (mayDial && (options.claim?.(sipCallId) ?? true)) {
         log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
         invitedAt = Date.now();
         sendSip(initialInvite);
       } else {
-        dialog.failureMessage = NOT_APPROVED_MESSAGE;
+        dialog.failureMessage = mayDial ? "This prepared call was used already. Prepare it again to call again." : NOT_APPROVED_MESSAGE;
         closeSipLine(dialog);
       }
     }

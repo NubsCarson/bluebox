@@ -121,7 +121,7 @@ module node {
     StaleLeaseRecoveryResult,
   } from "./store.vibe"
 
-  export const LATEST_SCHEMA_VERSION = 2
+  export const LATEST_SCHEMA_VERSION = 3
 
   export interface SqliteHandle {
     readonly db: DatabaseSync
@@ -328,6 +328,13 @@ module node {
           DROP INDEX IF EXISTS idx_call_turns_call;
           CREATE INDEX IF NOT EXISTS idx_audio_leases_acquired ON audio_route_leases(acquired_at DESC);
           PRAGMA user_version = 2;
+        `)
+      }
+      if (version < 3) {
+        db.exec(`
+          UPDATE machine_states SET state_json = json_set(state_json, '$.posture', 'Supervised')
+            WHERE name = 'policy' AND json_extract(state_json, '$.posture') = 'LiveAutonomous';
+          PRAGMA user_version = 3;
         `)
       }
       db.exec("COMMIT")

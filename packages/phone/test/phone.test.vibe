@@ -412,7 +412,7 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
 
               try Effect.try(() => {
                 const serializedSnapshot = JSON.stringify(snapshot)
-                assert.strictEqual(LATEST_SCHEMA_VERSION, 2)
+                assert.strictEqual(LATEST_SCHEMA_VERSION, 3)
                 assert.strictEqual(decrypted, rawApiKey)
                 assert.strictEqual(rawCipher.includes(rawApiKey), false)
                 assert.strictEqual(rawPolicyJson.includes(rawApiKey), false)
@@ -453,7 +453,7 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
                   const preserved = try migrated.getCallRecord("call-v1")
                   const audit = try Effect.try(() => inspectIndexesAndLeaseQueryPlan(migrated.dbPath))
                   try Effect.try(() => {
-                    assert.strictEqual(v, 2)
+                    assert.strictEqual(v, LATEST_SCHEMA_VERSION)
                     assert.strictEqual(preserved?.objective, "preserved_across_v2")
                     assert.strictEqual(audit.indexes.includes("idx_calls_idem"), false)
                     assert.strictEqual(audit.indexes.includes("idx_call_turns_call"), false)

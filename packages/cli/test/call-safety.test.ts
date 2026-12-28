@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { createChatRelayHub, createTestApprovalDesk, spendApproval } from "@bluebox/phone";
+import { DatabaseSync } from "node:sqlite";
+import { createChatRelayHub, createTestApprovalDesk, spendApproval, takeApprovalToDial } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
@@ -412,7 +413,7 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
           expect((await policy()).posture).toBe("Supervised");
           const asked = person(true);
           expect((await turnOn(asked.ask)).code).toBe(0);
-          expect(asked.questions).toEqual([expect.stringContaining("call the numbers you saved without asking you each time")]);
+          expect(asked.questions).toEqual([expect.stringMatching(/the numbers you saved without asking you each time\. Saved now: .*415.*555.*0101/)]);
 
           const free = call();
           await until(free.answered, 4000);
@@ -436,6 +437,37 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
         }),
       ),
     );
+  }, 30_000);
+
+  test('a call without a window still needs the setting and the number at the moment it goes out, and an older setting is asked again (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withDataDir(async (dir) => {
+      const dial = { destination: NUMBER, text: "hi", mode: "Carrier" as const };
+      const turnOn = async () => expect((await cli(["policy", "posture", "LiveAutonomous", "--data-dir", dir], person(true).ask)).code).toBe(0);
+      const goesOutAfter = (change: readonly string[]) =>
+        withBlueboxStore(dir, async (store) => {
+          const subject = { action: "call" as const, ...dial };
+          const answer = await Effect.runPromise(createTestApprovalDesk(person(false).ask, store).request(subject));
+          if (!answer.approved || !spendApproval(answer.approval, subject)) return "refused at once";
+          if (change.length > 0) expect((await cli([...change, "--data-dir", dir], person(true).ask)).code).toBe(0);
+          return takeApprovalToDial(answer.approval, dial);
+        });
+      expect(await goesOutAfter([])).toBe("refused at once");
+      await turnOn();
+      expect(await goesOutAfter([])).toBe(true);
+      for (const posture of ["Supervised", "LocalSafe"]) {
+        expect(await goesOutAfter(["policy", "posture", posture])).toBe(false);
+        await turnOn();
+      }
+      expect(await goesOutAfter(["allowlist", "remove", NUMBER])).toBe(false);
+
+      const db = new DatabaseSync(path.join(dir, "bluebox.db"));
+      db.exec("PRAGMA user_version = 2");
+      db.close();
+      const posture = () => withBlueboxStore(dir, async (store) => (await Effect.runPromise(store.policyMachine.get())).posture);
+      expect(await posture()).toBe("Supervised");
+      await turnOn();
+      expect(await posture()).toBe("LiveAutonomous");
+    });
   }, 30_000);
 
   test('a yes counts for one number, one text, one use and a short time, and names both in the window (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {

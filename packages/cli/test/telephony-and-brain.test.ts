@@ -461,6 +461,12 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(policyData.auditCount).toBeGreaterThanOrEqual(2);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === false)).toBe(true);
       expect(policyData.recentAudit.some((e) => e.destination === "+14155550101" && e.permitted === true)).toBe(false);
+
+      await invokeCli(["policy", "posture", "LiveAutonomous", "--data-dir", tmpDir]);
+      const free = await invokeCli(["call", "live", "--data-dir", tmpDir, "--to", "+14155550101", "--dry-run", "--json"]);
+      expect(free.json?.data).toMatchObject({ dryRun: true, needsPerson: false });
+      const later = await invokeCli(["policy", "status", "--data-dir", tmpDir, "--json"]);
+      expect(later.json?.data).toMatchObject({ auditCount: policyData.auditCount });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

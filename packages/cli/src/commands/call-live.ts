@@ -186,19 +186,17 @@ export function takePreparedCall(
   };
 }
 
-async function markPreparedCallUsed(store: BlueboxStoreHandle, prepared: PreparedPlan | undefined, placedAs: string): Promise<void> {
-  if (prepared === undefined) return;
-  await Effect.runPromise(
-    store.callMachine
-      .send({ type: "endCall", callId: prepared.callId, hangupConfirmed: true })
-      .pipe(Effect.catch(() => Effect.void)),
-  );
-  const record = await Effect.runPromise(store.getCallRecord(prepared.callId).pipe(Effect.catch(() => Effect.succeed(undefined))));
-  if (record === undefined) return;
-  await Effect.runPromise(
-    store
-      .upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, updatedAt: Date.now(), endedAt: Date.now() })
-      .pipe(Effect.catch(() => Effect.void)),
+function claimPreparedCall(store: BlueboxStoreHandle, { callId }: PreparedPlan, placedAs: string): boolean {
+  return Effect.runSync(
+    Effect.gen(function* () {
+      yield* store.callMachine.send({ type: "endCall", callId, hangupConfirmed: true });
+      const record = yield* store.getCallRecord(callId);
+      const now = Date.now();
+      if (record !== undefined) {
+        yield* store.upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, updatedAt: now, endedAt: now });
+      }
+      return true;
+    }).pipe(Effect.catch(() => Effect.succeed(false))),
   );
 }
 
@@ -1031,6 +1029,7 @@ export async function runLiveCallCommand(
         message: "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).",
       };
     }
+    const { prepared } = options;
     const voiceClient = createCliVoiceClient({ dataDir: options.dataDir });
     const sipRes = await dialSipCall({
       store,
@@ -1051,7 +1050,7 @@ export async function runLiveCallCommand(
         ...(options.sipFrom ? [`caller number ${options.sipFrom}`] : []),
         ...pickedVoice,
       ],
-      ...(options.prepared ? { unchanged: options.prepared.unchanged } : {}),
+      ...(prepared ? { unchanged: prepared.unchanged, claim: (placedAs: string) => claimPreparedCall(store, prepared, placedAs) } : {}),
       ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
       ...(options.llmModel ? { llmModel: options.llmModel } : {}),
       onEvent: (line) => writeProgress(ctx, `${line}\n`),
@@ -1059,7 +1058,6 @@ export async function runLiveCallCommand(
     if (!sipRes.ok) {
       return { ok: false, exitCode: 1, message: sipRes.message };
     }
-    await markPreparedCallUsed(store, options.prepared, sipRes.callId);
     return {
       ok: true,
       data: {

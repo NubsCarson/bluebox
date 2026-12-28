@@ -671,7 +671,7 @@ function makePrepareCallAction(
   return {
     name: "BLUEBOX_PREPARE_CALL",
     similes: ["DRAFT_PHONE_CALL", "PREPARE_OUTBOUND_CALL"],
-    description: "Create a consent-gated Bluebox call draft awaiting human review before any live dial.",
+    description: "Prepare a Bluebox call without dialing it. The safety settings on the person's computer decide whether it can be placed and whether it asks first.",
     parameters: [
       { name: "destination", description: "Destination phone number (E.164 or NANP)", required: true, schema: { type: "string" } },
       { name: "objective", description: "Plain-English purpose of the call", required: true, schema: { type: "string" } },

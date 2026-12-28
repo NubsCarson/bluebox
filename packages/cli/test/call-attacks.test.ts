@@ -174,7 +174,7 @@ onMac('a real call is dialed only as a person approved it (spec/policy/index.md,
             },
           });
           const context = { callId: "bare", destination: NUMBER, voiceId: "af_heart", objective: "", hangupConfirmed: false, store };
-          expect(JSON.stringify(await Effect.runPromise(Effect.flip(transport.dial(context))))).toContain("without a person's yes");
+          expect(JSON.stringify(await Effect.runPromise(Effect.flip(transport.dial(context))))).toContain("The permission for this call");
 
           const subject = { action: "call" as const, destination: NUMBER, text: "" };
           const yesDesk: ApprovalDesk = { request: () => Effect.succeed({ approved: true, approval: { subject } }) };

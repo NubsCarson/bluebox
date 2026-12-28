@@ -24,7 +24,7 @@ export const mcpCommand = defineCommand({
     stdio: { kind: "boolean", description: "Run MCP over stdin/stdout (default mode when --describe is not set)" },
     describe: { kind: "boolean", description: "Print MCP server descriptor and 14-tool catalog without starting stdio loop" },
     settings: { kind: "boolean", description: "Print the MCP settings for this computer, ready to paste into any MCP client" },
-    "human-confirmed": { kind: "boolean", description: "Has no effect any more: a person approves each real call with Touch ID or password on this Mac" },
+    "human-confirmed": { kind: "boolean", description: "Has no effect any more: no flag can say yes for a person. The safety posture decides whether a real call asks with Touch ID or password on this Mac" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
   },
   run: async ({ flags }, ctx) => {

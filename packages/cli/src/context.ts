@@ -122,18 +122,21 @@ export async function switchPosture(
   if (policy.posture === nextPosture) return { ok: true, policy };
   let humanConfirmed = false;
   if (!Policy.canSetPosture(policy, nextPosture, false)) {
-    const subject = { action: "autonomous" as const, destination: "", text: "" };
+    const subject = { action: "autonomous" as const, destination: "", text: "", picked: policy.allowlist };
     const answer = await Effect.runPromise(approvals.request(subject));
     if (!answer.approved) return { ok: false, reason: answer.detail };
     humanConfirmed = spendApproval(answer.approval, subject);
     if (!humanConfirmed) return { ok: false, reason: "Stop was pressed after this was asked." };
+    const { allowlist } = await Effect.runPromise(store.policyMachine.get());
+    if (allowlist.join() !== policy.allowlist.join()) return { ok: false, reason: "The saved numbers changed after this was asked. Try again." };
   }
   return { ok: true, policy: await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture, humanConfirmed })) };
 }
 
 export async function recordDialWithoutYes(store: BlueboxStoreHandle, destination: string): Promise<Policy.PolicyState> {
   const policy = await Effect.runPromise(store.policyMachine.get());
-  if (!Policy.canEvaluateDial(policy, destination, false)) return policy;
+  const goesOutAlone = Policy.liveDialPermitted(policy.posture, policy.killSwitch, policy.allowlist, destination, false);
+  if (goesOutAlone || !Policy.canEvaluateDial(policy, destination, false)) return policy;
   return Effect.runPromise(store.policyMachine.send({ type: "evaluateDial", destination, humanConfirmed: false }));
 }
 

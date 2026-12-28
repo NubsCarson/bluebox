@@ -131,7 +131,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_dial",
-    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the person's 'pnpm bluebox call live' command can place the call so far. That command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the 'pnpm bluebox call live' command on this Mac can place the call so far. Under Supervised that command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters. Under LiveAutonomous it calls a saved number without a window.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

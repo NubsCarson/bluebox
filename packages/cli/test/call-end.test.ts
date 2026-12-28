@@ -375,6 +375,30 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
     }, 60_000);
   });
 
+  test('a prepared call that is on the line cannot be started a second time, also without a window (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await withServer(talkativeBrain(), (brainPort) =>
+      withPhoneCompany(answerEverything, (company) =>
+        withDataDir(async (dir) => {
+          process.env.BLUEBOX_VOICE_TEST_SYNTH = "1";
+          try {
+            await cli(["policy", "posture", "LiveAutonomous", "--data-dir", dir], person(true).ask);
+            await agentPrepares(dir, { callId: "once", mode: "Carrier" });
+            const start = () =>
+              cli(["call", "live", "--id", "once", "--sip-host", "127.0.0.1", "--sip-port", String(company.port), "--sip-user", "t", "--llm-url", `http://127.0.0.1:${String(brainPort)}`, "--data-dir", dir]);
+            const first = start();
+            await until(() => company.methods().includes("ACK"), 8000);
+            expect(await start()).toMatchObject({ code: 1, out: expect.stringContaining("was used already") as string });
+            await cli(["call", "kill-all", "--data-dir", dir]);
+            await first;
+            expect(new Set(company.requests.filter((msg) => msg.method === "INVITE").map((msg) => msg.headers["call-id"])).size).toBe(1);
+          } finally {
+            Reflect.deleteProperty(process.env, "BLUEBOX_VOICE_TEST_SYNTH");
+          }
+        }),
+      ),
+    );
+  }, 60_000);
+
   test('a carrier call by id asks for the prepared task and is used up, and a changed or unknown one is not dialed (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
     await withServer(talkativeBrain(), (brainPort) =>
       withPhoneCompany(answerEverything, (company) =>

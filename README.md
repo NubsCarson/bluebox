@@ -65,7 +65,7 @@ Nobody is called. `--caller-turn` is what the other side says, and Bluebox answe
 
 1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Local voice (`127.0.0.1:4290` / `4291`):** Keeps the speech engines warm in memory: `Paradee-8M` and `Kokoro-82M` speak, `Pocket-TTS` speaks with a voice cloned with consent, and `Phonon-2 MLX`, `Faster-Whisper` and (if `fluidaudiocli` is installed) `FluidAudio Parakeet-v3` listen. All of it sits behind a **Cartesia- and OpenAI-compatible HTTP/WebSocket API**.
-3. **A phone that asks you first:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and free local **`Rehearsal`** calls that dial nobody. Agents can look up your Mac contacts read-only (`contacts_search`), rehearse, prepare a call (`call_prepare`) and answer live turns. You keep the safety setting (`LocalSafe` / `Supervised` / `LiveAutonomous`), the list of allowed numbers and the Kill Switch. Bluebox does not record calls; it keeps the written turns.
+3. **A phone that calls only the numbers you allowed:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and free local **`Rehearsal`** calls that dial nobody. Agents can look up your Mac contacts read-only (`contacts_search`), rehearse, prepare a call (`call_prepare`) and answer live turns. You keep the safety setting (`LocalSafe` / `Supervised` / `LiveAutonomous`), the list of allowed numbers and the Kill Switch. Bluebox does not record calls; it keeps the written turns.
 
 ---
 
@@ -126,6 +126,7 @@ Your data and your paired agents carry over. These things changed for scripts:
 
 - The Control Panel API (`/api/console/...`) answers only with the header `X-Bluebox-Console` and the content of `~/.bluebox/console-key`. Without it the answer is 401.
 - `allowlist add`, `policy resume`, `pair approve` and turning on `LiveAutonomous` wait for a person's yes in the Mac's Touch ID or password window. `call live` waits for it under `Supervised` only.
+- If `LiveAutonomous` was on, it is `Supervised` again after the update, because it now calls your saved numbers without asking. To turn it on again: `bluebox policy posture LiveAutonomous`.
 - `call ... --record` is gone. Calls are not recorded.
 - The MCP field `recordRequested` is gone too.
 
@@ -312,7 +313,7 @@ For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
    ```
 4. **Native macOS Continuity Dialogs (`BlueboxHelper.app` or Open-Source Computer Use):** When `open tel:<e164>` triggers macOS Phone Continuity's native OS banner (`Click to Call`) or FaceTime/Phone `End` button:
    - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`. Bluebox also uses it to press `End`, so without it no call from the Mac is started. For the `Click to Call` banner you can also use your agent's built-in Computer Use / [`trycua/cua`](https://github.com/trycua/cua) / [`steipete/Peekaboo`](https://github.com/steipete/Peekaboo) / [`amontlabs/lcu`](https://github.com/amontlabs/lcu).
-   - Strictly **after** the human approved the call under Bluebox's Safety Airgap — never use UI automation to bypass Bluebox's Human Airgap, pairing consent, allowlist, or Kill Switch.
+   - Only **after** the human approved the call in Bluebox, or asked for it while `LiveAutonomous` is on. Never use UI automation to get around pairing consent, the allowlist or the Kill Switch.
 5. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
 
 ---
@@ -347,18 +348,18 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ### AutoGTM & Agent Skills Integration
 - Serve Bluebox locally (`pnpm bluebox serve --host 127.0.0.1 --port 4290 --spawn-voice`) and install the Bluebox skill across agent skill roots with `pnpm --silent bluebox setup --install-skill`, or hand any agent `Read http://127.0.0.1:4290/SKILL.md and follow it.`
-- Register Bluebox's `stdio` MCP server (or pair over OAuth 2.1 PKCE `POST /mcp`) alongside AutoGTM / Homou MCP so agents can look up contacts read-only (`contacts_search`), rehearse without dialing (`call_rehearse`), draft consent-gated calls (`call_prepare`), and drive live human-approved turns via `call_relay_poll` / `call_relay_reply`.
+- Register Bluebox's `stdio` MCP server (or pair over OAuth 2.1 PKCE `POST /mcp`) alongside AutoGTM / Homou MCP so agents can look up contacts read-only (`contacts_search`), rehearse without dialing (`call_rehearse`), prepare calls (`call_prepare`), and answer in live calls with `call_relay_poll` / `call_relay_reply`.
 
 ---
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **465 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **467 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 34 | A copied voice needs the speaker's consent. A voice in use cannot be deleted |
-| [`spec/policy/index.md`](spec/policy/index.md) | 42 | `LocalSafe` and the kill switch block every real call. A real call needs an allowed number and, unless the person turned `LiveAutonomous` on, a person's yes. A new allowed number, clearing the kill switch and turning `LiveAutonomous` on need that yes too. Every dial attempt is logged |
+| [`spec/policy/index.md`](spec/policy/index.md) | 44 | `LocalSafe` and the kill switch block every real call. A real call needs an allowed number and, unless the person turned `LiveAutonomous` on, a person's yes. A new allowed number, clearing the kill switch and turning `LiveAutonomous` on need that yes too. Every dial attempt is logged |
 | [`spec/call/index.md`](spec/call/index.md) | 67 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 40 | An agent can never approve itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
