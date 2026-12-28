@@ -140,6 +140,7 @@ END
   say "  $BIN_DIR/bluebox $start"
   say "Then open the Control Panel with:"
   say "  $BIN_DIR/bluebox console"
+  if [ -n "$before" ]; then say "This was an update. If Bluebox is running, stop it and start it again."; fi
   case ":$given_path:" in
     *":$BIN_DIR:"*) ;;
     *) say "To write only bluebox, add this line to your ~/.zshrc or ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

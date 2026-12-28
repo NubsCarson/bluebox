@@ -27,7 +27,8 @@ export default function RunPage() {
         <p>Paste this into a terminal:</p>
         <Command name="Install" text={INSTALL_LINE} />
         <p>
-          It downloads what it needs, builds Bluebox and sets up the voices. It never asks for your password.{" "}
+          It downloads what it needs, builds Bluebox and sets up the voices. That takes about 4 GB. It never asks for your
+          password.{" "}
           <a href={SCRIPT_TO_READ} target="_blank" rel="noopener noreferrer">
             Read the script first
           </a>{" "}
@@ -37,7 +38,7 @@ export default function RunPage() {
         <Command name="Start" text={START_LINE} />
         <p>In a second terminal, open the Control Panel to see your voices, your safety settings and your calls:</p>
         <Command name="Open the Control Panel" text={CONSOLE_LINE} />
-        <p>To update, run the first line again.</p>
+        <p>To update, run the first line again. Then stop Bluebox and start it again.</p>
         <p>
           To remove it, delete ~/.local/share/bluebox and ~/.local/bin/bluebox. Your calls, settings and the voices are in
           ~/.bluebox. Delete that too if you want to keep nothing. The voice models are in ~/.cache/kokoro-onnx and

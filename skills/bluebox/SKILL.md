@@ -224,6 +224,7 @@ For calls through a phone carrier, without macOS permissions or an iPhone:
 - **Bidirectional Media Streams HTTP+WS (Twilio & Telnyx):**
   - `POST /api/telephony/twiml` (Twilio TwiML) and `POST /api/telephony/texml` (Telnyx TeXML)
   - `WS /api/telephony/stream` — Accepts standard 8 kHz `pcm_mulaw` base64 JSON Media Streams (`start`, `media`, `stop`), runs RMS speech segmentation + Bluebox's local STT (`Phonon-2` / `Faster-Whisper`), routes to any connected MCP agent first (falling back to `--llm-url` / `ElizaOS v4` / local `MLX-LM` / `Ollama`), synthesizes with your local Bluebox voice (`Paradee-8M`, `Kokoro-82M`, or consented `Pocket-TTS` clone), and streams 20 ms μ-law frames back over the WebSocket.
+  - To hang up, Bluebox needs `TELNYX_API_KEY` (Telnyx) or `TWILIO_AUTH_TOKEN` (Twilio) in its `.env`. Without it a stop can end as `STILL ON THE LINE`.
 - The carrier trunk costs about $0.005–$0.01/min; speech, voice cloning and a local LLM run on your machine.
 
 ---

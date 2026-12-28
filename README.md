@@ -28,7 +28,9 @@ curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/ins
 ~/.local/bin/bluebox serve --spawn-voice
 ```
 
-The first line takes a few minutes. It needs no account and never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. Leave the second line running, and open the Control Panel from another terminal:
+The first line takes a few minutes. It needs no account and never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. It needs about 4 GB. The first start takes about a minute longer because it loads more models, and until then listening answers that no engine is ready. After an update, stop Bluebox and start it again.
+
+Leave the second line running, and open the Control Panel from another terminal:
 
 ```sh
 ~/.local/bin/bluebox console
@@ -40,7 +42,14 @@ Then tell your agent, on the same computer:
 Read http://127.0.0.1:4290/SKILL.md and follow it.
 ```
 
-Bluebox starts in the safe setting: practice calls only, no real phone rings.
+Bluebox starts in the safe setting: practice calls only, no real phone rings. To make a practice call, start a language model in one terminal and the call in another:
+
+```sh
+~/.local/bin/bluebox brain start
+~/.local/bin/bluebox call rehearse --objective "Ask when the shop opens" --caller-turn "Hello?"
+```
+
+Nobody is called. `--caller-turn` is what the other side says, and Bluebox answers as it would on the phone. The first line downloads a model of about 2 GB the first time and needs a Mac with an Apple chip. On other computers start Ollama or LM Studio instead.
 
 ## What Is Free, and What We Host
 
@@ -62,22 +71,21 @@ Bluebox starts in the safe setting: practice calls only, no real phone rings.
 
 ## Connect an Agent
 
-While `bluebox serve` is running, these buttons open an agent with the line from [Start](#start) already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
+While `bluebox serve` is running, this button opens Cursor on your computer with the line from [Start](#start) already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
 
 <p>
-  <a href="https://claude.ai/code/new?q=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Claude_Code-D97757?style=for-the-badge" alt="Launch in Claude Code" /></a>
-  <a href="https://chatgpt.com/?q=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it.&disable_auto_send=1&no_universal_links=1"><img src="https://img.shields.io/badge/Launch-ChatGPT-10A37F?style=for-the-badge" alt="Launch in ChatGPT" /></a>
-  <a href="https://claude.ai/new?q=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Claude-B45309?style=for-the-badge" alt="Launch in Claude" /></a>
   <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
 </p>
 
-> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (9 native `agent-deeplinks` buttons for **Antigravity, Codex, Claude Code, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, and Hermes** plus live `Paradee-8M` & `2600 Hz` showcase) and run **`pnpm bluebox console`** for the local **Control Panel** (Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, 1-click Setup, and emergency Kill Switch).
+An agent on a website, such as ChatGPT or Claude in the browser, runs on another computer and cannot read `127.0.0.1` on yours. It needs a public address for your Bluebox (`serve --issuer <url>`), and you pair it there.
+
+> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (buttons that open **Antigravity, Codex, Claude Code, Grok Bot, Claude, Cursor, OpenClaw and Hermes** on this computer and the ChatGPT website, plus live `Paradee-8M` & `2600 Hz` showcase) and run **`pnpm bluebox console`** for the local **Control Panel** (Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, 1-click Setup, and emergency Kill Switch).
 
 ---
 
 ## Run It Yourself
 
-Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. Run it again to update. `BLUEBOX_VOICES=no` leaves the voices out.
+Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. Run it again to update, then stop Bluebox and start it again. `BLUEBOX_VOICES=no` leaves the voices out.
 
 ### In a container
 
@@ -111,6 +119,17 @@ Run **`pnpm bluebox console`** to open the Control Panel with your voices, safet
 Settings such as a carrier login or another language model go into a `.env` file in the folder of Bluebox (`~/.local/share/bluebox/current` after the one-line install, and an update keeps it). Copy [`.env.example`](.env.example) and fill in what you need.
 
 In this README `pnpm bluebox` means the copy from the source. With the one-line install, write `~/.local/bin/bluebox` instead, and in the container `docker compose exec bluebox bluebox`.
+
+### If You Already Use Bluebox
+
+Your data and your paired agents carry over. These things changed for scripts:
+
+- The Control Panel API (`/api/console/...`) answers only with the header `X-Bluebox-Console` and the content of `~/.bluebox/console-key`. Without it the answer is 401.
+- `allowlist add`, `policy resume`, `pair approve` and `call live` wait for a person's yes in the Mac's Touch ID or password window.
+- `call ... --record` is gone. Calls are not recorded.
+- The MCP field `recordRequested` is gone too.
+
+If you make calls from your Mac, your `BlueboxHelper` may be too old to close the Call banner when you press stop. `bluebox setup` says so, and Bluebox starts no call from the Mac until you build it again with `bash packages/voice/native/setup-voice-env.sh --rebuild-helper` and switch BlueboxHelper off and on again under Accessibility.
 
 ---
 
@@ -275,7 +294,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 - **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox's local STT/TTS & Call Brain (made for Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP and Asterisk, no tunnel needed). It is tested against a local SIP peer and has not been tried with a real carrier yet.
 - **Your agent on the line:** keep `bluebox serve` running and let your agent wait in `call_relay_poll`. It then hears the caller and its replies are spoken, over `stdio` MCP as well as `/mcp`. Without a waiting agent a local model answers, and without either the call is not placed.
 - **AI disclosure:** while "Require AI voice disclosure" is on, Bluebox speaks a fixed line itself before anything else on every real call, whoever answers.
-- **Bidirectional Media Streams:** need a public address (`serve --issuer`) and one of `TWILIO_AUTH_TOKEN`, `TELNYX_PUBLIC_KEY` or `BLUEBOX_TELEPHONY_SECRET`, so that nobody else can start one. `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
+- **Bidirectional Media Streams:** need a public address (`serve --issuer`) and one of `TWILIO_AUTH_TOKEN`, `TELNYX_PUBLIC_KEY` or `BLUEBOX_TELEPHONY_SECRET`, so that nobody else can start one. To hang up, Bluebox also needs `TELNYX_API_KEY` for Telnyx and `TWILIO_AUTH_TOKEN` for Twilio. Without the right one it may only be able to switch the voice off, and then it says `STILL ON THE LINE`. `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox's local speech stack and connected MCP agent or local LLM brain (`bluebox brain start`).
 
 ### Mac Phone Continuity, CoreAudio Duplex & `BlueboxHelper.app`
 
@@ -305,7 +324,7 @@ Bluebox enforces a strict, formally verified boundary between what an AI agent o
 - **`LocalSafe` Default:** Live outbound PSTN / Continuity dialing is blocked by a proved rule (`call_rehearse` and local speech still work, because they dial nobody).
 - **A person says yes to every real call:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`) and draft calls (`call_prepare`), but only `bluebox call live` places a real call. The Control Panel (`pnpm bluebox console`, answered only on this computer and only with its key) shows the task and the whole command for a prepared call: `pnpm bluebox call live --id <call>` takes the number, task, voice and kind from it. In every posture it opens the Mac's own Touch ID or password window with the number and the agent's whole task (up to 300 characters; a longer task is refused), and with any language model, voice server, voice, phone company, phone account or caller number picked for that call. The yes counts once, for that number and that task, for 30 seconds, and Bluebox dials only what the window showed. Pressing stop cancels every question asked before it. A new allowlist number and turning the stop switch off need the same yes. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work.
 - **What this cannot do:** It keeps an agent from approving itself through Bluebox's commands, MCP tools and Control Panel. It is not a wall against other programs on your computer. Any program that runs as you, for example a script written by an agent with a terminal, can get around the question: it can change Bluebox's code or files, load parts of it and answer in your place, or use your phone app directly. Give a terminal only to agents you trust with your phone.
-- **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio and Telnyx streams, and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
+- **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio streams (with `TWILIO_AUTH_TOKEN`), Telnyx streams (with `TELNYX_API_KEY`) and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
 - **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls are not recorded. The proved rules already say that a recording would need a request and a given consent.
 - **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name and everything it may do. The Control Panel shows the same list. An agent from outside can never delete a voice; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 

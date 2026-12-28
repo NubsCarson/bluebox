@@ -64,9 +64,11 @@ describe("Running Bluebox yourself", () => {
           },
         });
       };
-      expect(install("one")).toContain(`${home}/.local/bin/bluebox console\n`);
+      const first = install("one");
+      expect(first).toContain(`${home}/.local/bin/bluebox console\n`);
+      expect(first).not.toContain("start it again");
       fs.writeFileSync(path.join(place, "current/.env"), "BLUEBOX_SIP_HOST=sip.example.com\n", { mode: 0o600 });
-      install("two");
+      expect(install("two")).toContain("If Bluebox is running, stop it and start it again.");
       expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two ~/.local/bin/bluebox");
       expect(fs.readFileSync(path.join(place, "current/.env"), "utf8")).toBe("BLUEBOX_SIP_HOST=sip.example.com\n");
       expect(fs.statSync(path.join(place, "current/.env")).mode & 0o777).toBe(0o600);
