@@ -225,7 +225,7 @@ describe('Generated state machines wired with @bluebox/core helpers (spec/call/i
       provide Policy.machine() {
         const policyMachine = try Policy.Machine
         try policyMachine.send({ type: "addAllowlistNumber", destination: normalized, humanConfirmed: true })
-        try policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+        try policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
         const policyState = try policyMachine.send({
           type: "evaluateDial",
           destination: normalized,

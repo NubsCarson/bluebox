@@ -65,6 +65,7 @@ import {
   describeStillRunning,
   explainLiveDialDenial,
   recordDialWithoutYes,
+  switchPosture,
 } from "./context.ts";
 import { nameCommand } from "./runner.ts";
 
@@ -556,15 +557,11 @@ async function handlePolicyAction(
       if (cur.posture === nextPosture) {
         return { ok: true };
       }
-      if (!Policy.enabled(cur, { type: "setPosture", nextPosture })) {
-        return {
-          ok: false,
-          status: 409,
-          error: "action_rejected",
-          message: `Cannot switch posture to ${nextPosture}.`,
-        };
+      const switched = await switchPosture(store, controls.approvals, nextPosture);
+      if (!switched.ok) {
+        appendAudit(session, "policy", `Nobody approved ${nextPosture}`, "Policy Guard", switched.reason);
+        return { ok: false, status: 409, error: "person_required", message: switched.reason };
       }
-      await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture }));
       appendAudit(session, "policy", `Safety posture switched to ${nextPosture}`, "Human Operator", `Posture set to ${nextPosture}`);
       return { ok: true };
     }

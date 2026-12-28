@@ -12,6 +12,7 @@ import {
   createRehearsalTransport,
   createVoiceClientBridge,
   openBlueboxStore,
+  spendApproval,
   untilCallIsTooLong,
   untilCallStop,
   type ApprovalDesk,
@@ -110,6 +111,25 @@ export function explainLiveDialDenial(policy: Policy.PolicyState, destination: s
     return `Destination ${destination} is not allowlisted (run "pnpm bluebox allowlist add ${destination}").`;
   }
   return undefined;
+}
+
+/** LiveAutonomous calls saved numbers without asking, so a person turns it on once. The other postures only get stricter. */
+export async function switchPosture(
+  store: BlueboxStoreHandle,
+  approvals: ApprovalDesk,
+  nextPosture: Policy.SafetyPosture,
+): Promise<{ readonly ok: true; readonly policy: Policy.PolicyState } | { readonly ok: false; readonly reason: string }> {
+  const policy = await Effect.runPromise(store.policyMachine.get());
+  if (policy.posture === nextPosture) return { ok: true, policy };
+  let humanConfirmed = false;
+  if (!Policy.canSetPosture(policy, nextPosture, false)) {
+    const subject = { action: "autonomous" as const, destination: "", text: "" };
+    const answer = await Effect.runPromise(approvals.request(subject));
+    if (!answer.approved) return { ok: false, reason: answer.detail };
+    humanConfirmed = spendApproval(answer.approval, subject);
+    if (!humanConfirmed) return { ok: false, reason: "Stop was pressed after this was asked." };
+  }
+  return { ok: true, policy: await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture, humanConfirmed })) };
 }
 
 export async function recordDialWithoutYes(store: BlueboxStoreHandle, destination: string): Promise<Policy.PolicyState> {

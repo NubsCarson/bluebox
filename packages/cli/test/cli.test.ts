@@ -935,7 +935,7 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
   test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     await withTmpDir(async (dir) => {
       await withBlueboxStore(dir, async (store) => {
-        await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" }));
+        await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous", humanConfirmed: true }));
         await invokeCli(["allowlist", "add", "+14155550101", "--data-dir", dir]);
         const post = await consoleActions(store);
         const statusOf = async (callId: string) =>

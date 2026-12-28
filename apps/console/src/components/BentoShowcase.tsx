@@ -22,7 +22,7 @@ const POSTURE_MODES: readonly {
   {
     id: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "You still approve each call yourself. Then the agent talks on its own while the software kill switch is clear.",
+    summary: "Calls to your saved numbers go out without asking. You say yes once to turn this on, and once for each new number.",
   },
 ];
 

@@ -17,6 +17,7 @@ import {
   NUMBER,
   answerEverything,
   cli,
+  consoleFor,
   consoleRequest,
   latestCall,
   person,
@@ -355,7 +356,7 @@ describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/
 });
 
 describe('only a person can approve a real call or a new number (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
-  test('flags, prepared calls, the local server and the loosest posture cannot stand in for a person, while rehearsals stay free (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+  test('flags, prepared calls and the local server cannot stand in for a person, while rehearsals stay free (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
     await withDataDir(async (dir) => {
       const added = await cli(["allowlist", "add", "+14155550177", "--data-dir", dir]);
       expect(added).toMatchObject({ code: 1, out: expect.stringContaining("need a person's yes") as string });
@@ -392,7 +393,49 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
       );
       vi.unstubAllEnvs();
       expect(rehearsal.code).toBe(0);
-    }, "LiveAutonomous");
+    });
+  }, 30_000);
+
+  test('once a person turned it on, calls to saved numbers go out without a window, and nothing else does (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await withDataDir((dir) =>
+      withPhoneCompany(answerEverything, (company) =>
+        withBlueboxStore(dir, async (store) => {
+          const policy = () => Effect.runPromise(store.policyMachine.get());
+          const turnOn = (ask?: Parameters<typeof cli>[1]) => cli(["policy", "posture", "LiveAutonomous", "--data-dir", dir], ask);
+          const noWindow = person(false);
+          const call = (toNumber = NUMBER) => startSipCall(store, company.port, noWindow.ask, { toNumber });
+
+          expect((await turnOn()).code).toBe(1);
+          expect((await turnOn(person(false).ask)).code).toBe(1);
+          expect((await cli(["init", "--posture", "LiveAutonomous", "--data-dir", dir])).code).toBe(1);
+          expect((await (await consoleFor(store))("setPosture", { nextPosture: "LiveAutonomous" })).status).toBe(409);
+          expect((await policy()).posture).toBe("Supervised");
+          const asked = person(true);
+          expect((await turnOn(asked.ask)).code).toBe(0);
+          expect(asked.questions).toEqual([expect.stringContaining("call the numbers you saved without asking you each time")]);
+
+          const free = call();
+          await until(free.answered, 4000);
+          expect(free.answered()).toBe(true);
+          expect((await policy()).auditLog.at(-1)).toMatchObject({ destination: NUMBER, permitted: true });
+          await cli(["call", "kill-all", "--data-dir", dir]);
+          await free.result;
+          const invites = () => company.methods().filter((method) => method === "INVITE").length;
+          const before = invites();
+          expect(await call().result).toMatchObject({ ok: false, message: expect.stringContaining("Kill switch") as string });
+          expect((await cli(["policy", "resume", "--data-dir", dir])).code).toBe(1);
+          expect((await cli(["policy", "resume", "--data-dir", dir], person(true).ask)).code).toBe(0);
+          expect(await call("+14155550177").result).toMatchObject({ ok: false, message: expect.stringContaining("not allowlisted") as string });
+          expect((await cli(["allowlist", "add", "+14155550177", "--data-dir", dir])).code).toBe(1);
+          expect(noWindow.questions).toEqual([]);
+
+          expect((await cli(["policy", "posture", "Supervised", "--data-dir", dir])).code).toBe(0);
+          expect(await call().result).toMatchObject({ ok: false });
+          expect(noWindow.questions).toHaveLength(1);
+          expect(invites()).toBe(before);
+        }),
+      ),
+    );
   }, 30_000);
 
   test('a yes counts for one number, one text, one use and a short time, and names both in the window (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {

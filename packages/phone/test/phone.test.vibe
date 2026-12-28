@@ -334,7 +334,7 @@ describe('SQLite WAL state store, encrypted secrets, and restart recovery (spec/
               })
 
               try store1.voiceMachine.send({ type: "setDaemonStatus", nextStatus: "DaemonReady" })
-              try store1.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+              try store1.policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
               try store1.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101", humanConfirmed: true })
               try store1.storeSecret(CARTESIA_API_KEY_SECRET_ID, "Cartesia Cloud API Key", rawApiKey)
 
@@ -733,7 +733,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
             const blockedLocalSafe =
               macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId }) catch (err) =>
                 err._tag
-            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
             const blockedNoAllowlist =
               macLinuxOrchestrator.dialCall({ callId: prepMac.session.callId }) catch (err) =>
                 err._tag
@@ -842,7 +842,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
               destination: "+14155550101",
               mode: "Carrier",
             })
-            try store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous" })
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "LiveAutonomous", humanConfirmed: true })
             const blockedByKillSwitch =
               macOrchestrator.dialCall({ callId: afterKillPrep.session.callId }) catch (err) =>
                 err._tag
@@ -1095,7 +1095,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               store.storeSecret("   ", "Invalid Empty ID", "sk_car_must_never_write_0001") catch (err) => err._tag
             const secretMetaAfterReject = try store.listSecretMetadata()
 
-            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+            try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
             try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199", humanConfirmed: true })
 
             const tapFailCommands: string[] = []

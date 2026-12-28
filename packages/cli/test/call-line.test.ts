@@ -48,7 +48,7 @@ async function withStore<T>(run: (store: BlueboxStoreHandle) => Promise<T>): Pro
 }
 
 async function allowCalls(store: BlueboxStoreHandle): Promise<void> {
-  await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" }));
+  await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false }));
   await Effect.runPromise(store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550101", humanConfirmed: true }));
 }
 

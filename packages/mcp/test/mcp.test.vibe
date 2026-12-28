@@ -245,7 +245,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(blockedLocalSafe.isError, true))
       try Effect.try(() => assert.strictEqual(readToolJson(blockedLocalSafe).error, "POLICY_DENIED"))
 
-      try policy.send({ type: "setPosture", nextPosture: "Supervised" })
+      try policy.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
       try policy.send({ type: "addAllowlistNumber", destination: "+14155550101", humanConfirmed: true })
 
       const blockedUnconfirmed = try tryPromise(() =>
@@ -256,12 +256,12 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(askedPerson.length, 1))
       try Effect.try(() => assert.ok(askedPerson[0]?.includes("+14155550101") && askedPerson[0].includes("Confirm appointment time")))
 
-      try policy.send({ type: "setPosture", nextPosture: "LiveAutonomous" })
+      try policy.send({ type: "setPosture", nextPosture: "LiveAutonomous", humanConfirmed: true })
       const blockedAutonomous = try tryPromise(() =>
         agentPair.client.callTool({ name: "call_dial", arguments: { callId: "call-live-1" } }),
       )
       try Effect.try(() => assert.strictEqual(readToolJson(blockedAutonomous).error, "HUMAN_CONFIRMATION_REQUIRED"))
-      try policy.send({ type: "setPosture", nextPosture: "Supervised" })
+      try policy.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
 
       personAnswer = true
       const dialedRes = try tryPromise(() =>
@@ -764,7 +764,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       try Effect.try(() => assert.strictEqual(okClone.voice.voiceId, "canonical-clone-99"))
       try Effect.try(() => assert.strictEqual(Voice.findVoice(afterOkVoices, "canonical-clone-99").voiceId, "canonical-clone-99"))
 
-      try policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+      try policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
       try policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199", humanConfirmed: true })
       try executeMcpTool(humanCtx, "call_prepare", {
         callId: "call-guard-mac",
@@ -914,7 +914,7 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           try Effect.try(() => assert.ok(cloned.voice.voiceId.length > 0))
           try Effect.try(() => assert.ok((cloned.clipPath ?? "").endsWith(cloned.voice.voiceId)))
 
-          try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised" })
+          try store.policyMachine.send({ type: "setPosture", nextPosture: "Supervised", humanConfirmed: false })
           try store.policyMachine.send({ type: "addAllowlistNumber", destination: "+14155550199", humanConfirmed: true })
           try executeMcpTool(ctx, "call_prepare", {
             callId: "call-rt-1",

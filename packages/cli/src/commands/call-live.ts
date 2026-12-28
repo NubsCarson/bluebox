@@ -946,6 +946,7 @@ export async function runLiveCallCommand(
     resolved.destination,
     true,
   );
+  const asksNobody = Policy.liveDialPermitted(policy.posture, policy.killSwitch, policy.allowlist, resolved.destination, false);
   if (!allowed || options.dryRun) {
     await recordDialWithoutYes(store, resolved.destination);
   }
@@ -993,7 +994,7 @@ export async function runLiveCallCommand(
         matchedContact: resolved.matchedContact ?? null,
         voiceId: options.voiceId || DEFAULT_VOICE_ID,
         policyAllowed: allowed,
-        needsPerson: true,
+        needsPerson: !asksNobody,
         posture: policy.posture,
         brain: discovery.selected,
         phoneUiBinExists: fs.existsSync(phoneUiBin),
@@ -1001,7 +1002,7 @@ export async function runLiveCallCommand(
       },
       lines: [
         `Dry-run ready [${resolvedMode}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
-        `  Policy: ${policy.posture} (allowed once a person approves this call with Touch ID or password)`,
+        `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call with Touch ID or password"})`,
         `  Voice:  ${options.voiceId || DEFAULT_VOICE_ID}`,
         `  Brain:  ${discovery.selected.label} (${discovery.selected.model})`,
         ...(sampleReply ? [`  Sample (${String(sampleReply.latencyMs)}ms): "${sampleReply.spoken}"`] : []),

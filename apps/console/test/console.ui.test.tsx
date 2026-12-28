@@ -139,7 +139,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
       liveAutoBtn.click();
     });
     expect(liveAutoBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("software kill switch is clear.");
+    expect(container.textContent).toContain("Calls to your saved numbers go out without asking.");
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

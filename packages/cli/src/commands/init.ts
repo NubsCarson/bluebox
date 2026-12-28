@@ -23,8 +23,9 @@ export const initCommand = defineCommand({
       };
     }
 
-    const [{ BLUEBOX_VERSION, Policy }, { Effect }, { resolveDataDir, withBlueboxStore }] = await Promise.all([
+    const [{ BLUEBOX_VERSION }, { createApprovalDesk }, { Effect }, { resolveDataDir, switchPosture, withBlueboxStore }] = await Promise.all([
       import("@bluebox/core"),
+      import("@bluebox/phone"),
       import("effect"),
       import("../context.ts"),
     ]);
@@ -33,10 +34,10 @@ export const initCommand = defineCommand({
 
     return withBlueboxStore(dataDir, async (store) => {
       let policy = await Effect.runPromise(store.policyMachine.get());
-      if (postureRaw !== undefined && Policy.canSetPosture(policy, postureRaw)) {
-        policy = await Effect.runPromise(
-          store.policyMachine.send({ type: "setPosture", nextPosture: postureRaw }),
-        );
+      if (postureRaw !== undefined) {
+        const switched = await switchPosture(store, (ctx.makeApprovalDesk ?? createApprovalDesk)(store), postureRaw);
+        if (!switched.ok) return { ok: false, exitCode: 1, message: `The posture stays ${policy.posture}. ${switched.reason}` };
+        policy = switched.policy;
       }
       const voice = await Effect.runPromise(store.voiceMachine.get());
       const schemaVersion = await Effect.runPromise(store.getSchemaVersion());

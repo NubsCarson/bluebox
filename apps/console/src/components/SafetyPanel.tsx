@@ -24,7 +24,7 @@ const POSTURE_OPTIONS: readonly {
   {
     posture: "LiveAutonomous",
     label: "LiveAutonomous",
-    summary: "You still approve each call yourself. After that the agent talks on its own.",
+    summary: "Calls to your saved numbers go out without asking. You say yes once to turn this on, and once for each new number.",
     tone: "bg-info",
   },
 ];
@@ -199,6 +199,7 @@ export function SafetyPanel({
               const allowed = Policy.enabled(snapshot.policy, {
                 type: "setPosture",
                 nextPosture: option.posture,
+                humanConfirmed: true,
               });
               return (
                 <button

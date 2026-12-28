@@ -23,7 +23,7 @@ export const policyCommand = defineCommand({
       { Policy },
       { createApprovalDesk, createCallOrchestrator, spendApproval },
       { Effect },
-      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
+      { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, switchPosture, withBlueboxStore },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
@@ -59,13 +59,18 @@ export const policyCommand = defineCommand({
 
       if (sub === "posture") {
         const nextPosture = positionals[1] as "LocalSafe" | "Supervised" | "LiveAutonomous";
-        if (Policy.canSetPosture(state, nextPosture)) {
-          state = await Effect.runPromise(store.policyMachine.send({ type: "setPosture", nextPosture }));
+        const switched = await switchPosture(store, (ctx.makeApprovalDesk ?? createApprovalDesk)(store), nextPosture);
+        if (!switched.ok) {
+          return { ok: false, exitCode: 1, message: `The posture stays ${state.posture}. ${switched.reason}` };
         }
+        state = switched.policy;
         return {
           ok: true,
           data: { posture: state.posture, killSwitch: state.killSwitch },
-          lines: [`Safety posture set to ${state.posture}`],
+          lines: [
+            `Safety posture set to ${state.posture}`,
+            ...(state.posture === "LiveAutonomous" ? ["Calls to your saved numbers go out without asking. A new number asks you once."] : []),
+          ],
         };
       }
 

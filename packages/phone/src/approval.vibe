@@ -1,8 +1,8 @@
 // spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"
-import { type Call, formatPhoneDisplay, safeJsonStringify, toErrorMessage } from "@bluebox/core"
+import { type Call, Policy, formatPhoneDisplay, safeJsonStringify, toErrorMessage } from "@bluebox/core"
 
 export interface ApprovalSubject {
-  readonly action: "call" | "allowlist" | "resume" | "line-closed" | "pairing"
+  readonly action: "call" | "allowlist" | "autonomous" | "resume" | "line-closed" | "pairing"
   readonly destination: string
   readonly text: string
   readonly mode?: Call.CallMode
@@ -22,7 +22,7 @@ export interface PersonApproval {
 }
 
 export type ApprovalOutcome =
-  | { readonly approved: true; readonly approval: PersonApproval }
+  | { readonly approved: true; readonly approval: PersonApproval; readonly withoutAsking?: true }
   | { readonly approved: false; readonly detail: string }
 
 export interface ApprovalDesk {
@@ -31,6 +31,7 @@ export interface ApprovalDesk {
 
 export interface StopLog {
   lastStop(): string
+  readonly policyMachine?: Pick<Policy.Machine.Shape, "get">
 }
 
 interface ApprovalEntry {
@@ -77,9 +78,12 @@ export function describeApproval(subject: ApprovalSubject): string {
   if (subject.action === "resume") {
     return "turn Bluebox's stop switch off, so that real calls are possible again"
   }
+  if (subject.action === "autonomous") {
+    return "let Bluebox call the numbers you saved without asking you each time. A new number still asks you once, and stop still ends every call"
+  }
   if (subject.action === "pairing") {
     const rights = (subject.rights ?? []).join("; ").toLowerCase()
-    return `let the agent "${shown(subject.text)}" use Bluebox until you take that back. It may: ${rights}. A real call still needs your own yes each time`
+    return `let the agent "${shown(subject.text)}" use Bluebox until you take that back. It may: ${rights}. It can never add a number that Bluebox may call`
   }
   const display = formatPhoneDisplay(subject.destination)
   const number = display === subject.destination ? display : `${subject.destination} (${display})`
@@ -137,8 +141,28 @@ export function makeApprovalDesk(
   now: () => number = () => Date.now(),
 ): ApprovalDesk {
   let windowOpen = false
+  const handOut = (subject: ApprovalSubject, askedAfterStop: string): PersonApproval => {
+    const approval: PersonApproval = { subject }
+    entries.set(approval, {
+      subjectKey: subjectKey(subject),
+      dialKey: dialKey(subject.action, subject),
+      stops,
+      askedAfterStop,
+      now,
+      expiresAt: now() + APPROVAL_TTL_MS,
+      spent: false,
+    })
+    return approval
+  }
   return {
     effect request(subject) {
+      if (subject.action === "call" && stops.policyMachine !== undefined) {
+        const stoppedBefore = stops.lastStop()
+        const policy = try stops.policyMachine.get()
+        if (Policy.liveDialPermitted(policy.posture, policy.killSwitch, policy.allowlist, subject.destination, false)) {
+          return { approved: true as const, approval: handOut(subject, stoppedBefore), withoutAsking: true as const }
+        }
+      }
       if (prompt === undefined) {
         return { approved: false as const, detail: NO_PERSON_WINDOW_MESSAGE }
       }
@@ -161,17 +185,7 @@ export function makeApprovalDesk(
       if (stops.lastStop() !== askedAfterStop) {
         return { approved: false as const, detail: STOPPED_BEFORE_DIAL_MESSAGE }
       }
-      const approval: PersonApproval = { subject }
-      entries.set(approval, {
-        subjectKey: subjectKey(subject),
-        dialKey: dialKey(subject.action, subject),
-        stops,
-        askedAfterStop,
-        now,
-        expiresAt: now() + APPROVAL_TTL_MS,
-        spent: false,
-      })
-      return { approved: true as const, approval }
+      return { approved: true as const, approval: handOut(subject, askedAfterStop) }
     },
   }
 }

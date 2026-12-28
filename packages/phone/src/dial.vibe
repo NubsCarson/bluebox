@@ -103,12 +103,14 @@ export effect function askToDial(input: {
       ? try input.ask(subject)
       : { approved: false, detail: mayAsk ? (input.unavailable ?? "") : "" }
   const unchanged = try input.unchanged()
-  const humanConfirmed = answer.approved && unchanged && spendApproval(answer.approval, subject)
+  const counts = answer.approved && unchanged && spendApproval(answer.approval, subject)
+  const humanConfirmed = counts && answer.approved && answer.withoutAsking !== true
   const policy = try policyMachine.send({ type: "evaluateDial", destination: subject.destination, humanConfirmed })
   if (!answer.approved) {
     return { allowed: false, policy, detail: answer.detail }
   }
   const allowed =
+    counts &&
     policy.auditLog[policy.auditLog.length - 1]?.permitted === true &&
     CoreSpec.liveDialAllowedByPolicy(
       policy.posture,
