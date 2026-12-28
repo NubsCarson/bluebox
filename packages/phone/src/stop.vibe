@@ -165,9 +165,12 @@ export effect function whyMacLineCouldNotEnd(phoneUi: PhoneUi | undefined): stri
   return seen?.trusted === true ? undefined : CANNOT_HANG_UP_MESSAGE
 }
 
-export effect function seesEndButton(phoneUi: PhoneUi): boolean {
+export effect function lookAtMacLine(phoneUi: PhoneUi): MacLine {
   const seen = tryPromise(() => phoneUi(["status"])) catch () => undefined
-  return seen !== undefined && showsEndButton(seen)
+  if (seen === undefined || seen.ok !== true) {
+    return "cannot-see"
+  }
+  return showsEndButton(seen) ? "still-there" : "gone"
 }
 
 export effect function hangUpMacLine(phoneUi: PhoneUi | undefined, watch?: MacLineWatch): MacLine {

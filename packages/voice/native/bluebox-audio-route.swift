@@ -169,6 +169,10 @@ private func play(into id: AudioObjectID, rate: Double) {
     let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     let step = rate / max(sampleRate(id), 1)
     let done = DispatchSemaphore(value: 0)
+    // The call reads this line in small steps. Bigger pieces arrive too late for it, and the voice turns into clicks.
+    var piece = UInt32(128)
+    var size = property(kAudioDevicePropertyBufferFrameSize)
+    checked(AudioObjectSetPropertyData(id, &size, 0, nil, UInt32(MemoryLayout<UInt32>.size), &piece), "set piece size")
     var at = 0.0
     var proc: AudioDeviceIOProcID?
     checked(

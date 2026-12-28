@@ -253,6 +253,19 @@ onMac('the microphone that comes back is a real one (spec/call/index.md, "Story:
     }, 60_000);
   }
 
+  test('a headset that drops out when the call ends is used again once it is back (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withFakeMac(async (mac) => {
+      const call = mac.startCall(person(true).ask);
+      await mac.live();
+      mac.set("gone", "Room Mic");
+      expect((await killAll(mac)).code).toBe(0);
+      expect(mac.microphone()).toBe("Laptop Mic");
+      mac.set("gone", undefined);
+      expect((await call).out).toContain('"Room Mic" is back');
+      expect(mac.microphone()).toBe("Room Mic");
+    });
+  }, 60_000);
+
   test('only one Mac call runs at a time, whatever folder it is started from (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     const shared = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-stop-"));
     process.env.BLUEBOX_TEST_STOP_DIR = shared;

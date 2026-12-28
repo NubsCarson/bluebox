@@ -21,6 +21,8 @@ interface AudioDevice {
 }
 
 export const MICROPHONE_NOT_BACK = "YOUR MICROPHONE IS NOT BACK"
+const HEADSET_LOOK_MS = 500
+const HEADSET_LOOKS = 24
 const VIRTUAL_DEVICE = /blackhole|soundflower|loopback|vb-?cable|virtual|aggregate|zoomaudio|teams audio/i
 
 export function parseRoutePair(rawStdout: string): AudioRoute | undefined {
@@ -120,4 +122,21 @@ export effect function giveAudioBack(route: RouteHelper, previous: AudioRoute, v
         ? `${MICROPHONE_NOT_BACK}: this Mac still uses "${virtualMic}", so other apps hear only silence from you. Choose your microphone in System Settings > Sound > Input. The call is over, but your microphone could not be switched back: ${failure}`
         : "",
   }
+}
+
+export effect function waitForOldAudio(route: RouteHelper, previous: AudioRoute, given: AudioRoute): AudioRoute {
+  let now = given
+  for (let look = 0; look < HEADSET_LOOKS; look += 1) {
+    if (now.input !== given.input || now.output !== given.output) {
+      return now
+    }
+    const devices = parseDevices(tryPromise(() => route(["--list"])) catch () => "")
+    const isBack = [previous.input, previous.output].every((name) => devices.some((device) => device.name === name))
+    if (isBack && (try switchRoute(route, previous))) {
+      return previous
+    }
+    try sleep(Duration.millis(HEADSET_LOOK_MS))
+    now = parseRoutePair(tryPromise(() => route(["--json"])) catch () => "") ?? now
+  }
+  return now
 }

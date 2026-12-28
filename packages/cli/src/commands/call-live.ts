@@ -19,12 +19,13 @@ import {
   createApprovalDesk,
   giveAudioBack,
   hangUpMacLine,
+  lookAtMacLine,
   parseRoutePair,
   planCall,
   planMatches,
-  seesEndButton,
   spendApproval,
   takeApprovalToDial,
+  waitForOldAudio,
   wasJustDialed,
   whyMacLineCouldNotEnd,
   whyVirtualMicrophoneIsTaken,
@@ -114,6 +115,7 @@ const LOUD_EVERY_TRIES = 5;
 const OPEN_TIMEOUT_MS = 30_000;
 const GOODBYE_TAIL_MS = 700;
 const END_LOOK_MS = 700;
+const LOOKS_UNTIL_THEY_HUNG_UP = 3;
 const DEFAULT_BLUEBOX_URL = "http://127.0.0.1:4290";
 
 function writeProgress(ctx: CliContext, text: string): void {
@@ -268,6 +270,7 @@ async function whyMicrophoneIsBusy(
 function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRoute, virtualMic: string) {
   let taking: Promise<unknown> | undefined;
   let problem = "";
+  let fallback: AudioRoute | undefined;
   return {
     problem: () => problem,
     take: async () => {
@@ -286,9 +289,16 @@ function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRout
         return;
       }
       writeProgress(ctx, `[bluebox] Restored CoreAudio -> input="${given.route.input}", output="${given.route.output}"\n`);
-      if (given.route.input !== before.input) {
-        ctx.io.writeErr(`[bluebox] Your microphone from before, "${before.input}", is gone. This Mac now uses "${given.route.input}".\n`);
-      }
+      if (given.route.input !== before.input || given.route.output !== before.output) fallback = given.route;
+    },
+    waitForHeadset: async () => {
+      if (fallback === undefined) return;
+      const now = await Effect.runPromise(waitForOldAudio(route, before, fallback));
+      ctx.io.writeErr(
+        now.input === before.input
+          ? `[bluebox] "${before.input}" is back and in use again.\n`
+          : `[bluebox] Your microphone from before, "${before.input}", is gone. This Mac now uses "${now.input}".\n`,
+      );
     },
   };
 }
@@ -524,9 +534,16 @@ async function pressCall(line: MacLineState): Promise<boolean> {
   return (await pressed)?.ok === true;
 }
 
-async function watchForEndButton(line: MacLineState, isOver: () => boolean): Promise<void> {
-  while (!line.endSeen && !isOver()) {
-    line.endSeen ||= await Effect.runPromise(seesEndButton(line.phoneUi));
+async function watchMacLine(line: MacLineState, isOver: () => boolean, onTheyHungUp: () => void): Promise<void> {
+  let gone = 0;
+  while (!isOver()) {
+    const seen = await Effect.runPromise(lookAtMacLine(line.phoneUi));
+    line.endSeen ||= seen === "still-there";
+    gone = line.endSeen && seen === "gone" ? gone + 1 : 0;
+    if (gone >= LOOKS_UNTIL_THEY_HUNG_UP) {
+      onTheyHungUp();
+      return;
+    }
     await Effect.runPromise(Effect.sleep(Duration.millis(END_LOOK_MS)));
   }
 }
@@ -765,7 +782,7 @@ async function runLiveDuplexSession(params: {
       if (takeApprovalToDial(params.approval, approvedCall)) {
         placed = true;
         openTelUri(line, destination, (detail) => void shutdown(`the call could not be started: ${detail}`));
-        void watchForEndButton(line, () => shuttingDown);
+        void watchMacLine(line, () => shuttingDown, () => void shutdown("the other side hung up"));
       } else {
         refused = true;
         stoppedBy = "never dialed";
@@ -909,6 +926,7 @@ async function runLiveDuplexSession(params: {
       overOutcome,
       microphoneProblem: microphone.problem(),
     });
+    await microphone.waitForHeadset();
   }
 }
 

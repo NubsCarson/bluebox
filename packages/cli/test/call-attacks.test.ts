@@ -300,6 +300,23 @@ onMac('Bluebox presses Call only while nobody has stopped it, and an agent canno
     }, 60_000);
   }
 
+  test('a call is over by itself when the other side hangs up, and goes on while the phone window cannot be read (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withFakeMac(async (mac) => {
+      mac.set("banner", "yes");
+      const call = mac.startCall(person(true).ask, "--auto-ui");
+      await until(mac.onCall, 15_000);
+      await pause(1500);
+      mac.set("blind", "yes");
+      await pause(3000);
+      expect(mac.microphone()).toBe("BlackHole 2ch");
+      mac.set("blind", undefined);
+      await pause(1000);
+      mac.hangUpFarSide();
+      expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("the other side hung up") as string });
+      expect(mac.steps()).toEqual(["mic BlackHole 2ch", `dial tel:${NUMBER}`, "call pressed", "mic Room Mic"]);
+    });
+  }, 60_000);
+
   test('with --auto-ui a call that the other side ended is over without asking anybody (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");

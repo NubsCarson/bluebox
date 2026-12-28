@@ -48,6 +48,7 @@ export {
   type AudioRoute,
   type RouteHelper,
   giveAudioBack,
+  waitForOldAudio,
   parseRoutePair,
   whyVirtualMicrophoneIsTaken,
 } from "./microphone.vibe"
@@ -66,7 +67,7 @@ export {
   describeStrandedCall,
   hangUpMacLine,
   isHelperTooOld,
-  seesEndButton,
+  lookAtMacLine,
   sessionFromRecord,
   untilCallIsTooLong,
   untilCallStop,
