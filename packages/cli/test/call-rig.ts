@@ -361,6 +361,7 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
         `  if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then continue; fi; uid=x; in=true; out=false`,
         `  case "$d" in Laptop*) uid=BuiltInMicrophoneDevice;; Speakers) uid=BuiltInSpeakerDevice; in=false; out=true;; "Desk Speakers") in=false; out=true;; esac`,
         `  printf '%s{"name":"%s","uid":"%s","hasInput":%s,"hasOutput":%s}' "$sep" "$d" "$uid" "$in" "$out"; sep=,; done; echo ']'; exit 0; fi`,
+        `if [ "$1" = "--call-sound" ]; then if [ -e "$D/on-call" ]; then echo on; else echo off; fi; exit 0; fi`,
         `if [ "$1" = "--json" ] || [ $# = 0 ]; then echo "{\\"input\\":\\"$(/bin/cat "$D/mic-now" 2> /dev/null || echo Room Mic)\\",\\"output\\":\\"$OUT\\"}"; exit 0; fi`,
         `for d in "$1" "$2"; do if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then echo "device not found: $d" >&2; exit 2; fi; done`,
         `printf %s "$1" > "$D/mic-now"; log "mic $1"`,

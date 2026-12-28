@@ -300,6 +300,22 @@ onMac('Bluebox presses Call only while nobody has stopped it, and an agent canno
     }, 60_000);
   }
 
+  test('opens the call as an AI when it stays quiet after somebody picked up, and says that only once (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    for (const callerSays of [undefined, "Hello who is this"]) {
+      await withFakeMac(async (mac) => {
+        if (callerSays !== undefined) mac.set("caller-says", callerSays);
+        const call = mac.startCall(person(true).ask);
+        await until(mac.onCall, 15_000);
+        await pause(4500);
+        expect(spokenOn(mac).filter((text) => text === AI_DISCLOSURE_LINE)).toHaveLength(1);
+        expect(spokenOn(mac)[0]).toBe(AI_DISCLOSURE_LINE);
+        expect(fs.readFileSync(path.join(mac.dir, "said"), "utf8").includes("onlyIfQuiet")).toBe(callerSays === undefined);
+        mac.hangUpFarSide();
+        await call;
+      });
+    }
+  }, 60_000);
+
   test('a call is over by itself when the other side hangs up, and goes on while the phone window cannot be read (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");

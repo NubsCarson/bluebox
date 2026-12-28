@@ -116,6 +116,8 @@ const OPEN_TIMEOUT_MS = 30_000;
 const GOODBYE_TAIL_MS = 700;
 const END_LOOK_MS = 700;
 const LOOKS_UNTIL_THEY_HUNG_UP = 3;
+const QUIET_AFTER_PICKUP_MS = 1500;
+const FIRST_HELLO = "Hello?";
 const DEFAULT_BLUEBOX_URL = "http://127.0.0.1:4290";
 
 function writeProgress(ctx: CliContext, text: string): void {
@@ -527,6 +529,15 @@ function openTelUri(line: MacLineState, destination: string, onFailure: (detail:
   });
 }
 
+async function openWhenQuiet(route: RouteHelper, isOver: () => boolean, open: () => void): Promise<void> {
+  while ((await route(["--call-sound"]).catch(() => "")).trim() !== "on") {
+    if (isOver()) return;
+    await Effect.runPromise(Effect.sleep(Duration.millis(END_LOOK_MS)));
+  }
+  await Effect.runPromise(Effect.sleep(Duration.millis(QUIET_AFTER_PICKUP_MS)));
+  if (!isOver()) open();
+}
+
 async function pressCall(line: MacLineState): Promise<boolean> {
   const pressed = line.phoneUi(["press", "--action", "call"]);
   line.pressing = pressed.then(() => undefined);
@@ -573,6 +584,16 @@ async function askWhetherEndedByHand(line: MacLineState, approvals: ApprovalDesk
   const subject = { action: "line-closed" as const, destination, text: "", mode: "MacContinuity" as const };
   const answer = await Effect.runPromise(approvals.request(subject));
   line.hungUpByHand ||= answer.approved && spendApproval(answer.approval, subject);
+}
+
+function untilVoiceEnds(voice: ReturnType<typeof spawn>, ctx: CliContext): Promise<void> {
+  return new Promise((resolve) => {
+    voice.once("error", (err) => {
+      ctx.io.writeErr(`[bluebox] Duplex process error: ${err.message}\n`);
+      resolve();
+    });
+    voice.once("close", () => resolve());
+  });
 }
 
 async function silenceVoice(voice: ReturnType<typeof spawn> | null): Promise<void> {
@@ -657,9 +678,9 @@ function createMacSpeech(params: {
       turnCount += 1;
       void Effect.runPromise(store.recordCallTurn({ callId, speaker, text })).catch(() => undefined);
     },
-    speak: (text: string) => {
+    speak: (text: string, onlyIfQuiet = false) => {
       goodbye.speaking();
-      writeToVoice(params.voice(), { type: "speak", text, voiceId });
+      writeToVoice(params.voice(), { type: "speak", text, voiceId, ...(onlyIfQuiet ? { onlyIfQuiet } : {}) });
     },
   };
 }
@@ -768,13 +789,7 @@ async function runLiveDuplexSession(params: {
     duplex.stdin?.on("error", () => undefined);
     if (shuttingDown) void silenceVoice(duplex);
 
-    const duplexExitPromise = new Promise<void>((resolve) => {
-      duplex?.once("error", (err) => {
-        ctx.io.writeErr(`[bluebox] Duplex process error: ${err.message}\n`);
-        resolve();
-      });
-      duplex?.once("close", () => resolve());
-    });
+    const duplexExitPromise = untilVoiceEnds(duplex, ctx);
 
     if (!shuttingDown) {
       await Effect.runPromise(store.markAudioLeaseNeedsHangup(callId));
@@ -797,6 +812,10 @@ async function runLiveDuplexSession(params: {
     let queuedUtterance = "";
     let failure = "";
     let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
+    void openWhenQuiet(route, () => shuttingDown || turnCount() > 0, () => {
+      if (requireDisclosure) disclosure = "playing";
+      speak(requireDisclosure ? AI_DISCLOSURE_LINE : FIRST_HELLO, true);
+    });
 
     duplex.stderr?.on("data", (chunk: Buffer) => {
       ctx.io.writeErr(`[duplex] ${chunk.toString("utf8")}`);
@@ -858,7 +877,8 @@ async function runLiveDuplexSession(params: {
           void shutdown(stoppedBy);
           return;
         }
-        if (evt.type === "spoke" || (evt.type === "error" && evt.stage === "speak")) goodbye.spoken();
+        if (evt.type === "unsaid" && disclosure === "playing") disclosure = "waiting";
+        if (evt.type === "spoke" || evt.type === "unsaid" || (evt.type === "error" && evt.stage === "speak")) goodbye.spoken();
         if (evt.type === "spoke") {
           if (disclosure === "playing") {
             disclosure = "played";

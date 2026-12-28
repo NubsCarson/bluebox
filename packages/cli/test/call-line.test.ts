@@ -612,7 +612,8 @@ describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call
         putScript(
           path.join(dir, "bin"),
           "bluebox-audio-route",
-          `if (process.argv[2] === "--json") console.log(JSON.stringify({ input: "Room Mic", output: "Room Speakers" }));
+          `if (process.argv[2] === "--call-sound") console.log("on");
+           else if (process.argv[2] === "--json") console.log(JSON.stringify({ input: "Room Mic", output: "Room Speakers" }));
            else ${note}"mic " + process.argv[2] + "\\n")`,
         );
         putScript(

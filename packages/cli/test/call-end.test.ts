@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import { AI_DISCLOSURE_LINE, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
@@ -155,7 +155,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
       );
     }, 60_000);
 
-    test('a Mac call that is too long counts as over only once End was pressed, and nobody is spoken to who never spoke (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    test('a Mac call that is too long counts as over only once End was pressed, and somebody who never spoke hears no goodbye (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {
           mac.set("end-fails", "yes");
@@ -172,7 +172,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
           mac.set("end-fails", undefined);
           expect((await call).out).toContain("STILL ON THE LINE");
           expect(mac.onCall()).toBe(false);
-          expect(spokenOn(mac)).toEqual([]);
+          expect(spokenOn(mac)).toEqual([AI_DISCLOSURE_LINE]);
           expect(mac.steps().slice(-2)).toEqual(["end pressed", "mic Room Mic"]);
         }),
       );

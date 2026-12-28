@@ -198,6 +198,25 @@ private func play(into id: AudioObjectID, rate: Double) {
     AudioDeviceStop(id, proc)
 }
 
+/// The program of macOS that carries the sound of a phone call listens to a microphone from the moment somebody picks up.
+private func callHasSound() -> Bool {
+    guard #available(macOS 14.2, *) else { return false }
+    var list = property(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(systemObject, &list, 0, nil, &size) == noErr, size > 0 else { return false }
+    var programs = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(systemObject, &list, 0, nil, &size, &programs) == noErr else { return false }
+    return programs.contains { program in
+        var id = property(kAudioProcessPropertyPID), listens = property(kAudioProcessPropertyIsRunningInput)
+        var pid: pid_t = 0, running: UInt32 = 0, four = UInt32(MemoryLayout<UInt32>.size)
+        var name = [CChar](repeating: 0, count: 64)
+        guard AudioObjectGetPropertyData(program, &id, 0, nil, &four, &pid) == noErr, proc_name(pid, &name, 64) > 0,
+              String(cString: name) == "avconferenced",
+              AudioObjectGetPropertyData(program, &listens, 0, nil, &four, &running) == noErr else { return false }
+        return running == 1
+    }
+}
+
 private func run() {
     let args = Array(CommandLine.arguments.dropFirst())
     let devices = enumerateDevices()
@@ -209,6 +228,7 @@ private func run() {
           bluebox-audio-route --list       Print all CoreAudio devices as JSON
           bluebox-audio-route --json       Print current default input/output as JSON
           bluebox-audio-route <in> <out>   Switch default input and output devices
+          bluebox-audio-route --call-sound                Whether a phone call on this Mac has sound now (on or off)
           bluebox-audio-route --far-end <device>          Whether the device has a second end that stays loud in a call
           bluebox-audio-route --far-end <device> <rate>   Play mono float32 sound from stdin into that end
         """
@@ -224,6 +244,11 @@ private func run() {
             guard let rate = Double(args[2]), rate > 0 else { fail("Not a sample rate: \(args[2])") }
             play(into: id, rate: rate)
         }
+        return
+    }
+
+    if args == ["--call-sound"] {
+        print(callHasSound() ? "on" : "off")
         return
     }
 

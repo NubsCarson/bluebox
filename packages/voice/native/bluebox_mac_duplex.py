@@ -341,6 +341,10 @@ class RmsVadSegmenter:
         self._floor = min(rms, self._floor + (rms - self._floor) * 0.001) if voiced or rms < self._floor else self._floor + (rms - self._floor) * 0.1
         return voiced
 
+    @property
+    def is_speaking(self) -> bool:
+        return self._speaking
+
     def reset(self) -> None:
         self._pre_roll.clear()
         self._active.clear()
@@ -563,7 +567,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
             "playbackMs": round((time.perf_counter() - t0) * 1000.0, 1),
         }
 
-    def speak_text(text: str, voice_id: str | None = None, model_id: str | None = None) -> None:
+    def speak_text(text: str, voice_id: str | None = None, model_id: str | None = None, only_if_quiet: bool = False) -> None:
         clean = text.strip()
         if not clean or stop_event.is_set():
             return
@@ -581,6 +585,9 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         samples, src_rate = decode_wav(speech.wav)
         with playback_lock:
             if stop_event.is_set():
+                return
+            if only_if_quiet and vad.is_speaking:
+                emit_json({"type": "unsaid", "callId": call_id, "text": clean})
                 return
             if drain_while_speaking:
                 speaking_event.set()
@@ -684,6 +691,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                             text,
                             voice_id=str(v_id) if isinstance(v_id, str) else None,
                             model_id=str(m_id) if isinstance(m_id, str) else None,
+                            only_if_quiet=cmd.get("onlyIfQuiet") is True,
                         )
                     except Exception as exc:
                         emit_json({"type": "error", "callId": call_id, "stage": "speak", "detail": str(exc)})
