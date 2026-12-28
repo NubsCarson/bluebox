@@ -150,22 +150,22 @@
     },
     "spec/policy/index.md": {
       "@document": [
-        "173eaa768443"
+        "c7b99b443885"
       ],
       "## Story: Isolate provider secrets and govern outbound dialing safety postures": [
-        "c6820f6f9cfa"
+        "6d511b322649"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "cd94c4c069ec",
-        "287fce49f441"
+        "56cb3432b810",
+        "b2ee697713ee"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
         "b81447d1a293"
       ],
       "Story: Evaluate outbound dial attempts and record an immutable audit trail / Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record": [
-        "3bdf983d3a7a",
-        "dd168e6e8e1a",
-        "eb8e35cbd2ed"
+        "1fe04741270d",
+        "13a76e7bf9d5",
+        "8685a28525ae"
       ]
     },
     "spec/pairing/index.md": {
@@ -190,7 +190,7 @@
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
         "16a49c2d3b22",
         "4836e90230e4",
-        "71fbc5d83dda"
+        "03f841ffb53c"
       ]
     },
     "spec/core/link.md": {
@@ -201,7 +201,7 @@
         "9add2d1e977a"
       ],
       "Story: Reach my own Bluebox from an online agent / Dialing, voice copying and contacts never pass a link, and the rest is chosen on the person's own computer": [
-        "aa36c5e42061",
+        "1234020d1011",
         "f839a32d0fa4"
       ],
       "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer": [
