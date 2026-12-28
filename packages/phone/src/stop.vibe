@@ -28,7 +28,7 @@ export const CARRIER_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off
 export const CANNOT_HANG_UP_MESSAGE =
   "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"pnpm bluebox setup --open accessibility\" and switch BlueboxHelper on."
 export const HELPER_VERSION = 2
-export const HELPER_TOO_OLD_MESSAGE = `This BlueboxHelper is from an older Bluebox and cannot close the Call banner when you press stop. Build it again with: bash "${resolveNativeFile("setup-voice-env.sh")}" --rebuild-helper. Then switch BlueboxHelper off and on again under System Settings, Privacy & Security, Accessibility.`
+export const HELPER_TOO_OLD_MESSAGE = `This BlueboxHelper is from an older Bluebox and cannot close the Call banner when you press stop. Build it again with: bash "${resolveNativeFile("setup-voice-env.sh")}" --rebuild-helper. Then switch BlueboxHelper on under System Settings, Privacy & Security, Accessibility.`
 
 const STOP_POLL_MS = 150
 const LENGTH_POLL_MS = 1000

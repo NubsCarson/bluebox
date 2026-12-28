@@ -646,6 +646,22 @@ describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call
     );
   }, 30_000);
 
+  test('hears a caller on a phone line that is very quiet, and takes hiss and silence for no words (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    const script = `import numpy as np, bluebox_mac_duplex as d
+r = np.random.default_rng(1)
+def turns(level, hiss):
+    talk = np.sin(np.arange(48000) / 48000 * 2 * np.pi * 220) * level * 2 ** 0.5
+    line = np.concatenate([np.zeros(48000), talk, np.zeros(48000)]) + r.normal(0, hiss, 144000)
+    vad = d.RmsVadSegmenter(pre_roll_frames=10, silence_hold_frames=19)
+    said = [u for u in (vad.push_frame(line[i:i + 960]) for i in range(0, 144000, 960)) if u is not None]
+    return len(said), [(round(float(np.abs(d.raise_quiet(u)).max()), 1), u.size >= 48000) for u in said]
+print(turns(0.05, 0.0005), turns(0.004, 0.00004), turns(0.006, 0.0009), turns(0, 0.0009), turns(0, 0.00003))`;
+    const { stdout } = await promisify(execFile)("python3", ["-c", script], {
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: [path.join(REPO_ROOT, "packages/voice/test/fake-sound-card"), path.join(REPO_ROOT, "packages/voice/native")].join(":") },
+    });
+    expect(stdout.trim()).toBe("(1, [(0.5, True)]) (1, [(0.5, True)]) (1, [(0.5, True)]) (0, []) (0, [])");
+  });
+
   test('hands-free voice uses the microphone and speakers the Mac uses now, whatever they are called (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
     await withTmpDir(async (dir) => {
       const talk = await bluebox(["talk", "--cmd", "true", "--dry-run", "--json"]);

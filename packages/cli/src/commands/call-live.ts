@@ -461,8 +461,6 @@ function buildLiveDuplexArgs(params: {
     params.callId,
     "--silence-hold-ms",
     "380",
-    "--voiced-threshold",
-    "0.009",
   ];
   if (params.options.audibleTap) {
     duplexArgs.push("--no-mute-tap");

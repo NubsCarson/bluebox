@@ -240,7 +240,31 @@ private func run() throws {
     shutdownSemaphore.wait()
 }
 
+/// macOS asks for the permission to hear the call in the name of the app that started this program: a terminal, or an agent
+/// app such as Claude or Codex. Many of those never get it, and then the call is pure silence. So this program starts itself
+/// again on its own account, and macOS asks once, for Bluebox.
+private func standOnOwnAccount() {
+    let mark = "BLUEBOX_TAP_OWN_ACCOUNT"
+    guard getenv(mark) == nil, let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else { return }
+    typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+    var attributes: posix_spawnattr_t?
+    guard posix_spawnattr_init(&attributes) == 0 else { return }
+    defer { posix_spawnattr_destroy(&attributes) }
+    guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC)) == 0, unsafeBitCast(found, to: Disclaim.self)(&attributes, 1) == 0 else { return }
+    var size = UInt32(0)
+    _NSGetExecutablePath(nil, &size)
+    var path = [CChar](repeating: 0, count: Int(size))
+    // The real place, not a link to it: macOS keeps the permission for the app this program lies in.
+    guard _NSGetExecutablePath(&path, &size) == 0, let real = realpath(path, nil) else { return }
+    defer { free(real) }
+    setenv(mark, "1", 1)
+    // With SETEXEC this only comes back when it failed. Then the program goes on as it was.
+    var pid = pid_t(0)
+    posix_spawn(&pid, real, nil, &attributes, CommandLine.unsafeArgv, environ)
+}
+
 do {
+    standOnOwnAccount()
     try run()
 } catch let err as TapError {
     fail(err.message, code: err.code)

@@ -20,6 +20,12 @@ VENV_DIR="${BLUEBOX_VENV_DIR:-$DATA_DIR/venv}"
 BIN_DIR="$DATA_DIR/bin"
 PYTHON_BIN="$VENV_DIR/bin/python"
 
+# With your own certificate (BLUEBOX_SIGN_ID) macOS keeps its yes over a new build. Without one it asks again.
+sign_app() {
+  command -v codesign >/dev/null 2>&1 || return 0
+  codesign --force --sign "${BLUEBOX_SIGN_ID:--}" "$1" >/dev/null 2>&1 || printf '[bluebox] Warning: signing failed for %s.\n' "$1" >&2
+}
+
 umask 077
 mkdir -p "$DATA_DIR" "$BIN_DIR" "$DATA_DIR/voices" "$DATA_DIR/state"
 
@@ -76,7 +82,38 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
 
   if command -v swiftc >/dev/null 2>&1; then
     printf '[bluebox] Compiling native CoreAudio & BlueboxHelper.app AX helpers into %s...\n' "$BIN_DIR"
-    swiftc -O "$SCRIPT_DIR/bluebox-audio-tap.swift" -o "$BIN_DIR/bluebox-audio-tap"
+    # The listener is a small app of its own: macOS asks once, in its name, whether it may hear the call.
+    LISTENER_APP="$DATA_DIR/BlueboxListener.app"
+    rm -rf "$LISTENER_APP" "$BIN_DIR/bluebox-audio-tap"
+    mkdir -p "$LISTENER_APP/Contents/MacOS"
+    cat >"$LISTENER_APP/Contents/Info.plist" <<'LISTENER'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>bluebox-audio-tap</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.bluebox.listener</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Bluebox</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Bluebox listens to your phone calls, so that the AI can answer. It hears only the call.</string>
+</dict>
+</plist>
+LISTENER
+    swiftc -O "$SCRIPT_DIR/bluebox-audio-tap.swift" -o "$LISTENER_APP/Contents/MacOS/bluebox-audio-tap"
+    chmod 700 "$LISTENER_APP/Contents/MacOS/bluebox-audio-tap"
+    sign_app "$LISTENER_APP"
+    ln -s "$LISTENER_APP/Contents/MacOS/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-tap"
     swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
 
     HELPER_APP="$DATA_DIR/BlueboxHelper.app"
@@ -111,11 +148,9 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
 PLIST
       swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
       chmod 700 "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
-      if command -v codesign >/dev/null 2>&1; then
-        if ! codesign --force --sign - "$HELPER_APP" >/dev/null 2>&1; then
-          printf '[bluebox] Warning: ad-hoc codesign failed for %s.\n' "$HELPER_APP" >&2
-        fi
-      fi
+      sign_app "$HELPER_APP"
+      # macOS holds its yes for the old build, and switching that off and on does not help the new one. So it asks afresh.
+      if [[ "$REBUILD_HELPER" == "1" && "$DATA_DIR" == "$HOME/.bluebox" ]]; then tccutil reset Accessibility dev.bluebox.helper >/dev/null 2>&1 || true; fi
       rm -f "$BIN_DIR/bluebox-phone-ui"
       ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
     else
@@ -124,10 +159,10 @@ PLIST
       if [[ "${INSTALLED_HELPER:-1}" -lt "$HELPER_VERSION" ]]; then
         printf '[bluebox] This BlueboxHelper is from an older Bluebox. It cannot close the Call banner when you press stop, so Bluebox starts no calls from this Mac with it.\n'
         printf '          Build it again with:\n            bash "%s/setup-voice-env.sh" --rebuild-helper\n' "$SCRIPT_DIR"
-        printf '          Then switch BlueboxHelper off and on again under System Settings, Privacy & Security, Accessibility.\n'
+        printf '          Then switch BlueboxHelper on under System Settings, Privacy & Security, Accessibility.\n'
       fi
     fi
-    chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route"
+    chmod 700 "$BIN_DIR/bluebox-audio-route"
   else
     printf '[bluebox] Warning: swiftc not found; skipping native CoreAudio helper compilation.\n' >&2
   fi

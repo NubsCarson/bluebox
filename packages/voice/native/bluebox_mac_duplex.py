@@ -272,13 +272,24 @@ def play_audio_samples(
     }
 
 
+# Talking is at least this many times louder than the quiet line.
+VOICE_OVER_FLOOR = 4.0
+# A quiet line is made this loud before it is written down. The engines hear nothing in very soft speech.
+HEARD_PEAK = 0.5
+
+
+def raise_quiet(samples: np.ndarray) -> np.ndarray:
+    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    return samples if peak <= 0.0 or peak >= HEARD_PEAK else samples * (HEARD_PEAK / peak)
+
+
 class RmsVadSegmenter:
     """30 ms RMS voice activity detector with pre-roll, silence hold, and max turn length."""
 
     def __init__(
         self,
         *,
-        voiced_threshold: float = 0.005,
+        voiced_threshold: float = 0.0012,
         pre_roll_frames: int = 8,
         silence_hold_frames: int = 20,
         max_turn_frames: int = 250,
@@ -294,6 +305,14 @@ class RmsVadSegmenter:
         self._speaking = False
         self._silent_count = 0
         self._voiced_count = 0
+        # How loud the line is while nobody talks. A phone line can be a hundred times quieter than a microphone.
+        self._floor = 0.0
+
+    def _is_voice(self, rms: float) -> bool:
+        voiced = rms >= max(self.voiced_threshold, self._floor * VOICE_OVER_FLOOR)
+        # The floor falls at once. While somebody talks it hardly rises, so a long steady voice does not become the new silence.
+        self._floor = min(rms, self._floor + (rms - self._floor) * 0.001) if voiced or rms < self._floor else self._floor + (rms - self._floor) * 0.1
+        return voiced
 
     def reset(self) -> None:
         self._pre_roll.clear()
@@ -307,7 +326,7 @@ class RmsVadSegmenter:
         if arr.size == 0:
             return None
         rms = float(np.sqrt(np.mean(arr * arr)))
-        voiced = rms >= self.voiced_threshold
+        voiced = self._is_voice(rms)
 
         if not self._speaking:
             if voiced:
@@ -580,7 +599,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         if stop_event.is_set() or utterance_f32.size == 0:
             return
         audio_ms = round((utterance_f32.size / float(max(capture_rate, 1))) * 1000.0, 1)
-        resampled_16k = resample_f32(utterance_f32, capture_rate, 16000)
+        resampled_16k = resample_f32(raise_quiet(utterance_f32), capture_rate, 16000)
         wav_16k = encode_wav_pcm16(resampled_16k, 16000)
         try:
             heard = transcribe(
@@ -898,7 +917,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dup.add_argument("--sample-rate", type=int, default=DEFAULT_SAMPLE_RATE, help="CoreAudio sample rate (Hz)")
     p_dup.add_argument("--tail-ms", type=float, default=DEFAULT_TAIL_MS, help="Silence tail appended in ms")
     p_dup.add_argument("--frame-ms", type=int, default=30, help="VAD frame size in ms")
-    p_dup.add_argument("--voiced-threshold", type=float, default=0.005, help="RMS voiced threshold")
+    p_dup.add_argument("--voiced-threshold", type=float, default=0.0012, help="The softest sound that can be talking (RMS)")
     p_dup.add_argument("--pre-roll-ms", type=float, default=240.0, help="VAD pre-roll duration in ms")
     p_dup.add_argument("--silence-hold-ms", type=float, default=600.0, help="VAD end-of-turn silence hold in ms")
     p_dup.add_argument("--max-turn-ms", type=float, default=7500.0, help="VAD maximum utterance duration in ms")

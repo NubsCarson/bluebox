@@ -1246,6 +1246,9 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       expect(update).toContain(`bash "${native}/setup-voice-env.sh" --rebuild-helper`);
       expect(fs.readFileSync(helper, "utf8")).toContain(older);
       expect(await setup("--rebuild-helper")).not.toContain("from an older Bluebox");
+      const listener = path.join(data, "BlueboxListener.app/Contents");
+      expect(fs.realpathSync(path.join(data, "bin/bluebox-audio-tap"))).toBe(fs.realpathSync(path.join(listener, "MacOS/bluebox-audio-tap")));
+      expect(fs.readFileSync(path.join(listener, "Info.plist"), "utf8")).toContain("NSAudioCaptureUsageDescription");
       const again = await setup();
       expect(again).toContain("Preserving existing");
       expect(again).not.toContain("from an older Bluebox");
