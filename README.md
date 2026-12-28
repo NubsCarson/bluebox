@@ -129,7 +129,7 @@ Your data and your paired agents carry over. These things changed for scripts:
 - `call ... --record` is gone. Calls are not recorded.
 - The MCP field `recordRequested` is gone too.
 
-If you make calls from your Mac, your `BlueboxHelper` may be too old to close the Call banner when you press stop. `bluebox setup` says so, and Bluebox starts no call from the Mac until you build it again with `bash packages/voice/native/setup-voice-env.sh --rebuild-helper` and switch BlueboxHelper off and on again under Accessibility.
+If you make calls from your Mac, your `BlueboxHelper` may be too old to close the Call banner when you press stop. `bluebox setup` says so and shows the command that builds it again (`setup-voice-env.sh --rebuild-helper`). After that, switch BlueboxHelper off and on again under Accessibility. Until then Bluebox starts no call from the Mac.
 
 ---
 
