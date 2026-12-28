@@ -113,7 +113,6 @@ export function explainLiveDialDenial(policy: Policy.PolicyState, destination: s
   return undefined;
 }
 
-/** LiveAutonomous calls saved numbers without asking, so a person turns it on once. The other postures only get stricter. */
 export async function switchPosture(
   store: BlueboxStoreHandle,
   approvals: ApprovalDesk,

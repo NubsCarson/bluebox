@@ -456,7 +456,7 @@ describe('an agent cannot pair itself with a command (spec/pairing/index.md, "St
       expect(await cli(approve, asked.ask)).toMatchObject({ code: 0, out: expect.stringContaining("bbx_") as string });
       expect(asked.questions).toHaveLength(1);
       expect(asked.questions[0]).toContain('"helper-bot"');
-      expect(asked.questions[0]).toContain("still needs your own yes");
+      expect(asked.questions[0]).toContain("can never add a number that Bluebox may call");
       expect(asked.questions[0]).toContain("read all your calls and what was said in them");
       expect(asked.questions[0]).not.toMatch(/copy a voice|read your contacts/);
     });

@@ -94,10 +94,10 @@ export async function cli(argv: readonly string[], askPerson?: PersonPrompt) {
   return { code, out, seen: () => out };
 }
 
-export async function withDataDir<A>(fn: (dir: string) => Promise<A>): Promise<A> {
+export async function withDataDir<A>(fn: (dir: string) => Promise<A>, posture: "LocalSafe" | "Supervised" = "Supervised"): Promise<A> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-call-safety-"));
   try {
-    await cli(["init", "--data-dir", dir, "--posture", "Supervised"]);
+    await cli(["init", "--data-dir", dir, "--posture", posture]);
     await cli(["allowlist", "add", NUMBER, "--data-dir", dir], person(true).ask);
     return await fn(dir);
   } finally {
