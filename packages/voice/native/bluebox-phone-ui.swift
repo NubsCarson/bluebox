@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+private let helperVersion = 2
+
 private let allowedBundleIds: Set<String> = [
     "com.apple.mobilephone",
     "com.apple.FaceTime",
@@ -332,6 +334,7 @@ private func main() {
         }
         emitJson([
             "ok": true,
+            "version": helperVersion,
             "trusted": trusted,
             "bundlePath": Bundle.main.bundlePath,
             "bundleId": Bundle.main.bundleIdentifier ?? "",

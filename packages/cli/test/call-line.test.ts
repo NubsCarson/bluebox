@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE } from "@bluebox/core";
-import { createChatRelayHub, createTestApprovalDesk, type BlueboxStoreHandle } from "@bluebox/phone";
+import { HELPER_VERSION, createChatRelayHub, createTestApprovalDesk, type BlueboxStoreHandle } from "@bluebox/phone";
 import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -601,7 +601,7 @@ describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call
           "bluebox-phone-ui",
           `const fs = require("fs");
            const onCall = fs.existsSync(${onCall});
-           if (process.argv[2] !== "press") console.log(JSON.stringify({ ok: true, trusted: true, buttons: onCall ? [{ title: "End" }] : [] }));
+           if (process.argv[2] !== "press") console.log(JSON.stringify({ ok: true, version: ${String(HELPER_VERSION)}, trusted: true, buttons: onCall ? [{ title: "End" }] : [] }));
            else if (!onCall) console.log('{"ok":false,"trusted":true,"error":"button_not_found"}');
            else {
              fs.unlinkSync(${onCall});

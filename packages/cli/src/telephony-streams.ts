@@ -249,6 +249,29 @@ function parseOriginOrEmpty(rawUrl: string): string {
   }
 }
 
+function twilioAuthTokenIn(options: TelephonyStreamHandlerOptions): string {
+  return (options.twilioAuthToken ?? process.env.TWILIO_AUTH_TOKEN ?? "").trim();
+}
+
+function telnyxApiKeyIn(options: TelephonyStreamHandlerOptions): string {
+  return (options.telnyxApiKey ?? process.env.TELNYX_API_KEY ?? "").trim();
+}
+
+function describeStillOnTheLine(
+  start: NonNullable<TwilioWireMessage["start"]>,
+  options: TelephonyStreamHandlerOptions,
+): string {
+  const missing =
+    start.call_control_id && telnyxApiKeyIn(options) === ""
+      ? "TELNYX_API_KEY"
+      : start.callSid && twilioAuthTokenIn(options) === ""
+        ? "TWILIO_AUTH_TOKEN"
+        : undefined;
+  return missing === undefined
+    ? CARRIER_STILL_ON_THE_LINE
+    : `${CARRIER_STILL_ON_THE_LINE} Bluebox can hang up such a call only with ${missing}: put it into the .env file in the folder of Bluebox and start Bluebox again.`;
+}
+
 interface CarrierHangUp {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
@@ -259,7 +282,7 @@ function carrierHangUpRequest(
   start: NonNullable<TwilioWireMessage["start"]>,
   options: TelephonyStreamHandlerOptions,
 ): CarrierHangUp | undefined {
-  const twilioToken = (options.twilioAuthToken ?? process.env.TWILIO_AUTH_TOKEN ?? "").trim();
+  const twilioToken = twilioAuthTokenIn(options);
   if (start.accountSid && start.callSid && twilioToken !== "") {
     return {
       url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(start.accountSid)}/Calls/${encodeURIComponent(start.callSid)}.json`,
@@ -270,7 +293,7 @@ function carrierHangUpRequest(
       body: "Status=completed",
     };
   }
-  const telnyxKey = (options.telnyxApiKey ?? process.env.TELNYX_API_KEY ?? "").trim();
+  const telnyxKey = telnyxApiKeyIn(options);
   if (start.call_control_id && telnyxKey !== "") {
     return {
       url: `https://api.telnyx.com/v2/calls/${encodeURIComponent(start.call_control_id)}/actions/hangup`,
@@ -332,6 +355,7 @@ function attachTelephonySocket(
   let remoteCallId = "";
   let isTelnyx = false;
   let hangUpRequest: CarrierHangUp | undefined;
+  let stillOnTheLine = CARRIER_STILL_ON_THE_LINE;
   let hangingUp: Promise<void> | undefined;
   let heardOutAt = 0;
   let overOutcome = "completed";
@@ -396,10 +420,10 @@ function attachTelephonySocket(
       else ws.close(1011, "Bluebox could not answer");
       void Effect.runPromise(Effect.sleep(Duration.millis(STREAM_CLOSE_GRACE_MS))).then(() => ws.terminate());
       const confirmed = await closeCarrierLine();
-      if (!confirmed) options.onEvent?.(`[bluebox] ${call.callId}: ${CARRIER_STILL_ON_THE_LINE}`);
+      if (!confirmed) options.onEvent?.(`[bluebox] ${call.callId}: ${stillOnTheLine}`);
       await row.end({
         status: trouble !== "" ? "CallFailed" : reason === "goodbye" ? "CallCompleted" : "CallKilled",
-        outcome: confirmed ? trouble || (reason === "goodbye" ? overOutcome : `stopped: ${reason}`) : CARRIER_STILL_ON_THE_LINE,
+        outcome: confirmed ? trouble || (reason === "goodbye" ? overOutcome : `stopped: ${reason}`) : stillOnTheLine,
         unconfirmed: !confirmed,
       });
     })();
@@ -460,6 +484,7 @@ function attachTelephonySocket(
       remoteCallId = msg.start?.callSid ?? msg.start?.call_control_id ?? "";
       isTelnyx = msg.start?.call_control_id !== undefined;
       hangUpRequest = carrierHangUpRequest(msg.start ?? {}, options);
+      stillOnTheLine = describeStillOnTheLine(msg.start ?? {}, options);
       if (hangingUp === undefined) conversation.open();
       return;
     }
@@ -495,8 +520,6 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
 
   const getSharedSecret = (): string =>
     (options.webhookSecret ?? process.env.BLUEBOX_TELEPHONY_SECRET ?? "").trim();
-  const getTwilioAuthToken = (): string =>
-    (options.twilioAuthToken ?? process.env.TWILIO_AUTH_TOKEN ?? "").trim();
   const getTelnyxPublicKey = (): string =>
     (options.telnyxPublicKey ?? process.env.TELNYX_PUBLIC_KEY ?? "").trim();
 
@@ -551,7 +574,7 @@ export function createTelephonyStreamHandler(options: TelephonyStreamHandlerOpti
     }
 
     const twilioSig = request.headers?.["x-twilio-signature"]?.trim() ?? "";
-    const twilioToken = getTwilioAuthToken();
+    const twilioToken = twilioAuthTokenIn(options);
     if (twilioSig !== "" && twilioToken !== "") {
       const baseUrl = options.getBaseUrl().replace(/\/+$/, "");
       const relUrl = request.url && request.url.startsWith("/") ? request.url : request.pathname;

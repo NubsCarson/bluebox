@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { VoiceDaemonHealth } from "@bluebox/voice";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 import { readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
@@ -17,6 +18,10 @@ async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boole
   if (!parsed) {
     return { ok: false, detail: `Binary present at ${binPath}, failed to run doctor` };
   }
+  const { HELPER_TOO_OLD_MESSAGE, isHelperTooOld } = await import("@bluebox/phone");
+  if (isHelperTooOld(parsed)) {
+    return { ok: false, detail: HELPER_TOO_OLD_MESSAGE };
+  }
   const trusted = Boolean(parsed.trusted);
   const appPath = path.join(dataDir, "BlueboxHelper.app");
   const displayPath = fs.existsSync(appPath) ? appPath : binPath;
@@ -26,6 +31,20 @@ async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boole
       ? `Accessibility granted (${displayPath})`
       : `Compiled at ${displayPath}; macOS Accessibility not yet granted (run 'pnpm bluebox setup --open accessibility')`,
   };
+}
+
+function checkEngine(
+  health: VoiceDaemonHealth | undefined,
+  id: string,
+  installed: { readonly ok: boolean; readonly detail: string },
+): { readonly ok: boolean; readonly detail: string } {
+  if (!installed.ok) return installed;
+  if (health === undefined) {
+    return { ok: true, detail: `${installed.detail}. Not tried: the voices are not running` };
+  }
+  const engine = [...health.engines.tts, ...health.engines.stt].find((status) => status.id === id);
+  if (engine) return { ok: engine.ready, detail: engine.detail ?? (engine.ready ? "ready" : "not ready") };
+  return { ok: false, detail: `${installed.detail}. The running voice worker has not loaded it${health.status === "warming" ? " yet" : ""}` };
 }
 
 async function checkPythonModules(
@@ -86,12 +105,14 @@ export const doctorCommand = defineCommand({
       { BLUEBOX_VERSION },
       { inspectVoiceEnvironment },
       { describeElizaBridge },
-      { resolveDataDir },
+      { createCliVoiceClient, resolveDataDir },
+      { Effect },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/voice"),
       import("@elizaos/plugin-bluebox"),
       import("../context.ts"),
+      import("effect"),
     ]);
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
@@ -101,11 +122,12 @@ export const doctorCommand = defineCommand({
     const venvPython = process.env.BLUEBOX_VOICE_PYTHON ?? envReport.venvPython;
     const venvExists = fs.existsSync(venvPython);
 
-    const [pyMods, blackHole, phoneUi, brainDiscovery] = await Promise.all([
+    const [pyMods, blackHole, phoneUi, brainDiscovery, voiceHealth] = await Promise.all([
       checkPythonModules(venvPython, ["paradee", "kokoro_onnx", "fermion"]),
       checkBlackHole(envReport.audioRouteBin),
       checkPhoneUiHelper(dataDir),
       discoverLiveBrain({ timeoutMs: 400 }),
+      Effect.runPromise(createCliVoiceClient({ dataDir }).health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
     ]);
 
     const paradeeReady = pyMods.paradee === true;
@@ -142,23 +164,29 @@ export const doctorCommand = defineCommand({
       {
         id: "paradee-8m",
         label: "Paradee-8M ONNX TTS",
-        ok: paradeeReady,
         optional: true,
-        detail: paradeeReady ? "paradee importable" : "Not installed in voice venv",
+        ...checkEngine(voiceHealth, "paradee-8m", {
+          ok: paradeeReady,
+          detail: paradeeReady ? "paradee importable" : "Not installed in voice venv",
+        }),
       },
       {
         id: "kokoro-82m",
         label: "Kokoro-82M ONNX TTS",
-        ok: kokoroInstalled && envReport.kokoroCached,
         optional: true,
-        detail: `module=${String(kokoroInstalled)}, cached=${String(envReport.kokoroCached)}`,
+        ...checkEngine(voiceHealth, "kokoro-82m", {
+          ok: kokoroInstalled && envReport.kokoroCached,
+          detail: `module=${String(kokoroInstalled)}, cached=${String(envReport.kokoroCached)}`,
+        }),
       },
       {
         id: "phonon-2",
         label: "Phonon-2 MLX STT",
-        ok: phononInstalled && envReport.phonon2Cached,
         optional: true,
-        detail: `module=${String(phononInstalled)}, cached=${String(envReport.phonon2Cached)}`,
+        ...checkEngine(voiceHealth, "phonon-2", {
+          ok: phononInstalled && envReport.phonon2Cached,
+          detail: `module=${String(phononInstalled)}, cached=${String(envReport.phonon2Cached)}`,
+        }),
       },
       {
         id: "blackhole",

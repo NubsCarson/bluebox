@@ -1,5 +1,6 @@
 // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
 import { Call } from "@bluebox/core"
+import { resolveNativeFile } from "@bluebox/voice"
 import type { StorageError } from "./errors.vibe"
 import type { BlueboxStoreHandle, CallRecord } from "./store.vibe"
 
@@ -24,6 +25,10 @@ export const STILL_ON_THE_LINE = "STILL ON THE LINE"
 export const MAY_STILL_BE_ON_THE_LINE = "MAY STILL BE ON THE LINE"
 export const MAC_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: Bluebox stopped talking but could not hang up. End the call in the Phone window or on the iPhone now, and close the Call banner if it is still on the screen. Your microphone stays disconnected until the line is closed.`
 export const CARRIER_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off, but the phone company has not confirmed the hang-up. Check the other phone or your carrier's page.`
+export const CANNOT_HANG_UP_MESSAGE =
+  "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"pnpm bluebox setup --open accessibility\" and switch BlueboxHelper on."
+export const HELPER_VERSION = 2
+export const HELPER_TOO_OLD_MESSAGE = `This BlueboxHelper is from an older Bluebox and cannot close the Call banner when you press stop. Build it again with: bash "${resolveNativeFile("setup-voice-env.sh")}" --rebuild-helper. Then switch BlueboxHelper off and on again under System Settings, Privacy & Security, Accessibility.`
 
 const STOP_POLL_MS = 150
 const LENGTH_POLL_MS = 1000
@@ -145,12 +150,19 @@ function showsCallBanner(seen: Readonly<Record<string, unknown>>): boolean {
   return buttonsIn(seen).some((button) => button.clickToCall === true)
 }
 
-export effect function canHangUpMacLine(phoneUi: PhoneUi | undefined): boolean {
+export function isHelperTooOld(doctor: Readonly<Record<string, unknown>>): boolean {
+  return typeof doctor.version !== "number" || doctor.version < HELPER_VERSION
+}
+
+export effect function whyMacLineCouldNotEnd(phoneUi: PhoneUi | undefined): string | undefined {
   if (phoneUi === undefined) {
-    return false
+    return CANNOT_HANG_UP_MESSAGE
   }
   const seen = tryPromise(() => phoneUi(["doctor"])) catch () => undefined
-  return seen?.trusted === true
+  if (seen?.ok === true && isHelperTooOld(seen)) {
+    return `Bluebox will not start a call it cannot end. ${HELPER_TOO_OLD_MESSAGE}`
+  }
+  return seen?.trusted === true ? undefined : CANNOT_HANG_UP_MESSAGE
 }
 
 export effect function seesEndButton(phoneUi: PhoneUi): boolean {

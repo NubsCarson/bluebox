@@ -21,14 +21,12 @@ import {
 } from "./errors.vibe"
 import { NOT_APPROVED_MESSAGE, type PersonApproval, takeApprovalToDial } from "./approval.vibe"
 import { type RouteHelper, giveAudioBack, parseRoutePair, whyVirtualMicrophoneIsTaken } from "./microphone.vibe"
-import { MAC_STILL_ON_THE_LINE, type PhoneUi, canHangUpMacLine, hangUpMacLine } from "./stop.vibe"
+import { MAC_STILL_ON_THE_LINE, type PhoneUi, hangUpMacLine, whyMacLineCouldNotEnd } from "./stop.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
 const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
 export const NOBODY_WOULD_TALK_MESSAGE =
   'Nothing was dialed. On a real phone line only "pnpm bluebox call live --to <number>" can listen and talk so far.'
-export const CANNOT_HANG_UP_MESSAGE =
-  "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"pnpm bluebox setup --open accessibility\" and switch BlueboxHelper on."
 const DEFAULT_TAP_PROCESSES: readonly string[] = [
   "Phone",
   "FaceTime",
@@ -657,11 +655,12 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
     },
     effect arm(context) {
       try ensureMacOs()
-      if (!(try canHangUpMacLine(options?.phoneUi))) {
+      const couldNotEnd = try whyMacLineCouldNotEnd(options?.phoneUi)
+      if (couldNotEnd !== undefined) {
         throw new PhoneTransportError({
           transport: "mac-continuity",
           operation: "arm",
-          detail: CANNOT_HANG_UP_MESSAGE,
+          detail: couldNotEnd,
         })
       }
       const currentRaw = try runMacCommand("readAudioRoute", routeBin, [])

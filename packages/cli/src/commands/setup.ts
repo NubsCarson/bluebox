@@ -140,7 +140,11 @@ export function openMacSystemSettingsPane(
 }
 
 async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
-  const [{ inspectVoiceEnvironment }, { Effect }] = await Promise.all([import("@bluebox/voice"), import("effect")]);
+  const [{ inspectVoiceEnvironment }, { HELPER_TOO_OLD_MESSAGE, isHelperTooOld }, { Effect }] = await Promise.all([
+    import("@bluebox/voice"),
+    import("@bluebox/phone"),
+    import("effect"),
+  ]);
   const env = inspectVoiceEnvironment(dataDir);
   const helperAppPath = path.join(dataDir, "BlueboxHelper.app");
   const helperBin = resolvePhoneUiBin(dataDir);
@@ -157,12 +161,16 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
   ]);
 
-  const accessibilityTrusted = Boolean(helperParsed?.trusted);
+  const helperTooOld = helperParsed !== undefined && isHelperTooOld(helperParsed);
+  const accessibilityTrusted = !helperTooOld && Boolean(helperParsed?.trusted);
   const blackHoleReady = Boolean(routeListOut && /blackhole/i.test(routeListOut));
   const sipHost = process.env.BLUEBOX_SIP_HOST?.trim() ?? "";
   const sipUser = process.env.BLUEBOX_SIP_USER?.trim() ?? "";
   const carrierSipReady = sipHost !== "" && sipUser !== "";
-  const carrierStreamsReady = STREAM_SECRETS.some((name) => (process.env[name] ?? "").trim() !== "");
+  const isSet = (name: string) => (process.env[name] ?? "").trim() !== "";
+  const carrierStreamsReady = STREAM_SECRETS.some(isSet);
+  const streamsCannotHangUp =
+    carrierStreamsReady && !isSet("TELNYX_API_KEY") && (isSet("TELNYX_PUBLIC_KEY") || !isSet("TWILIO_AUTH_TOKEN"));
   const venvReady = fs.existsSync(process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython);
   const readyEngines = voiceHealth
     ? [...voiceHealth.engines.tts, ...voiceHealth.engines.stt].filter((engine) => engine.ready).map((engine) => engine.id)
@@ -187,12 +195,18 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       id: "carrier-sip",
       layer: "phone-carrier",
       label: "Carrier Direct SIP / Streams",
-      status: carrierSipReady || carrierStreamsReady ? "ready" : "optional",
-      detail: carrierSipReady
-        ? `Direct SIP configured (${sipHost}) — zero popups, zero tunnels.`
-        : carrierStreamsReady
-          ? "Twilio / Telnyx webhooks are checked and accepted at /api/telephony/{twiml,texml,stream}. They need a public address (serve --issuer)."
-          : "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for phone calls, or TWILIO_AUTH_TOKEN, TELNYX_PUBLIC_KEY or BLUEBOX_TELEPHONY_SECRET for Media Streams.",
+      status: streamsCannotHangUp ? "action_needed" : carrierSipReady || carrierStreamsReady ? "ready" : "optional",
+      detail:
+        [
+          ...(carrierSipReady ? [`Direct SIP configured (${sipHost}) — zero popups, zero tunnels.`] : []),
+          ...(carrierStreamsReady
+            ? [
+                "Twilio / Telnyx webhooks are checked and accepted at /api/telephony/{twiml,texml,stream}. They need a public address (serve --issuer).",
+                `${streamsCannotHangUp ? "Bluebox cannot hang up these calls yet. " : ""}Hanging up needs TELNYX_API_KEY for Telnyx and TWILIO_AUTH_TOKEN for Twilio.`,
+              ]
+            : []),
+        ].join(" ") ||
+        "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for phone calls. For Media Streams set TWILIO_AUTH_TOKEN for Twilio, or TELNYX_PUBLIC_KEY and TELNYX_API_KEY for Telnyx. Bluebox needs the token or the API key to hang up.",
     },
     {
       id: "mac-blackhole",
@@ -211,13 +225,15 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       id: "mac-accessibility",
       layer: "phone-mac",
       label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: process.platform !== "darwin" ? "optional" : accessibilityTrusted ? "ready" : "optional",
+      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
-          : accessibilityTrusted
-            ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
-            : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
+          : helperTooOld
+            ? HELPER_TOO_OLD_MESSAGE
+            : accessibilityTrusted
+              ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
+              : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
       ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
     },
     {

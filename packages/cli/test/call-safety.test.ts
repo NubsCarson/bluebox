@@ -1,5 +1,7 @@
 // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"; spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { createChatRelayHub, createTestApprovalDesk, spendApproval } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
@@ -26,7 +28,7 @@ import {
   withPhoneCompany,
   withServer,
 } from "./call-rig.ts";
-import { pause, withModel } from "./harness.ts";
+import { REPO_ROOT, pause, withModel } from "./harness.ts";
 
 describe('stop ends a running call on every phone path (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   test('stop-all from another program cuts the voice and hangs up a SIP call within a second (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
@@ -279,7 +281,55 @@ describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/
     });
   }, 60_000);
 
+  test('without the key of the phone company the stop names the missing setting, in the answer and in the list (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    for (const name of ["TELNYX_API_KEY", "TWILIO_AUTH_TOKEN"]) vi.stubEnv(name, "");
+    await withDataDir((dir) =>
+      withBlueboxStore(dir, async (store) => {
+        const voiceClient = createCliVoiceClient({ dataDir: dir, testMode: true });
+        const handler = createTelephonyStreamHandler({
+          store,
+          voiceClient,
+          relayHub: await Effect.runPromise(createChatRelayHub()),
+          getBaseUrl: () => "http://127.0.0.1",
+          webhookSecret: "stream-test-secret",
+          carrierFetch: () => Promise.reject(new Error("no key, so nobody may be asked")),
+        });
+        const server = http.createServer();
+        server.on("upgrade", (req, socket, head) => {
+          handler.handleUpgrade(req, socket, head);
+        });
+        await withServer(server, async (port) => {
+          const headers = { authorization: "Bearer stream-test-secret" };
+          const texml = handler.handleHttp({ pathname: "/api/telephony/texml", headers, searchParams: { callId: "telnyx" } });
+          const token = /token=([^"&]+)/.exec(String(texml?.body))?.[1] ?? "";
+          for (const [callId, query, start, missing] of [
+            ["telnyx", `?token=${token}`, { call_control_id: "v3:one" }, "TELNYX_API_KEY"],
+            ["twilio", "?token=stream-test-secret", { accountSid: "ACtest", callSid: "CAone", customParameters: { callId: "twilio" } }, "TWILIO_AUTH_TOKEN"],
+          ] as const) {
+            const ws = new WebSocket(`ws://127.0.0.1:${String(port)}/api/telephony/stream${query}`);
+            await new Promise<void>((resolve) => ws.once("open", () => resolve()));
+            ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ1", ...start } }));
+            await vi.waitFor(async () => expect((await Effect.runPromise(store.getCallRecord(callId)))?.status).toBe("CallLive"));
+            const stopped = await cli(["call", "hangup", callId, "--data-dir", dir]);
+            expect(stopped).toMatchObject({ code: 1, out: expect.stringContaining("STILL ON THE LINE") as string });
+            expect(stopped.out).toContain(`only with ${missing}: put it into the .env file`);
+            expect((await Effect.runPromise(store.getCallRecord(callId)))?.outcome).toContain(missing);
+          }
+        });
+        await handler.close();
+      }),
+    );
+    const settings = [...fs.readFileSync(path.join(REPO_ROOT, "packages/cli/src/telephony-streams.ts"), "utf8").matchAll(/process\.env\.(\w+)/g)].map(([, name]) => String(name));
+    expect(settings).toContain("TELNYX_API_KEY");
+    for (const name of settings) {
+      expect(fs.readFileSync(path.join(REPO_ROOT, ".env.example"), "utf8")).toContain(`\n${name}=\n`);
+      expect(fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8")).toContain(`\`${name}\``);
+    }
+    vi.unstubAllEnvs();
+  }, 30_000);
+
   test('a call that could not be ended is never started, and without a person nothing is dialed (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    vi.stubEnv("BLUEBOX_VOICE_PORT", "9");
     await withFakeMac(async (mac) => {
       const nobody = await mac.startCall();
       expect(nobody).toMatchObject({ code: 1, out: expect.stringContaining("need a person's yes") as string });
@@ -287,9 +337,20 @@ describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/
       const asked = person(true);
       const blind = await mac.startCall(asked.ask);
       expect(blind).toMatchObject({ code: 1, out: expect.stringContaining("will not start a call it cannot end") as string });
+      mac.set("blind", undefined);
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", "/usr/bin/false");
+      const rebuild = /bash "(\/.+\/setup-voice-env\.sh)" --rebuild-helper/;
+      const checks = async () => (await cli(["setup", "--data-dir", mac.dir])).out + (await cli(["doctor", "--data-dir", mac.dir])).out;
+      expect(await checks()).not.toMatch(rebuild);
+      mac.set("old-helper", "yes");
+      const tooOld = await mac.startCall(asked.ask);
+      expect(tooOld).toMatchObject({ code: 1, out: expect.stringContaining("will not start a call it cannot end") as string });
+      expect(fs.existsSync(rebuild.exec(tooOld.out)?.[1] ?? "")).toBe(true);
+      expect((await checks()).match(new RegExp(rebuild, "g"))).toHaveLength(2);
       expect(asked.questions).toEqual([]);
       expect(mac.events()).toEqual([]);
     });
+    vi.unstubAllEnvs();
   }, 40_000);
 });
 

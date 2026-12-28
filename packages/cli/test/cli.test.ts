@@ -8,7 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer } from "@bluebox/mcp";
-import { createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
+import { HELPER_VERSION, createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
@@ -915,6 +915,12 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       expect(running["carrier-sip"]?.status).toBe("optional");
 
       vi.stubEnv("BLUEBOX_TELEPHONY_SECRET", "x");
+      vi.stubEnv("TELNYX_API_KEY", "");
+      expect((await items())["carrier-sip"]).toMatchObject({
+        status: "action_needed",
+        detail: expect.stringContaining("Bluebox cannot hang up these calls yet. Hanging up needs TELNYX_API_KEY for Telnyx and TWILIO_AUTH_TOKEN for Twilio.") as string,
+      });
+      vi.stubEnv("TELNYX_API_KEY", "x");
       vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
       vi.stubEnv("BLUEBOX_VOICE_PYTHON", process.execPath);
       vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
@@ -1179,6 +1185,77 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       });
     });
   }, 40_000);
+
+  test('doctor says what the running voice worker says about an engine, not only that it is installed (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const python = path.join(dir, "python");
+      fs.writeFileSync(python, `#!/bin/sh\necho '{"paradee": true, "kokoro_onnx": true, "fermion": true}'\n`, { mode: 0o755 });
+      fs.mkdirSync(path.join(dir, ".cache/huggingface/hub/models--FermionResearch--Phonon-2"), { recursive: true });
+      vi.stubEnv("HOME", dir);
+      vi.stubEnv("BLUEBOX_VOICE_PYTHON", python);
+      vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+      const voicePort = await freePort();
+      vi.stubEnv("BLUEBOX_VOICE_PORT", String(voicePort));
+      const doctor = async () => (await invokeCli(["doctor", "--data-dir", dir])).stdout;
+      expect(await doctor()).toContain("[OK] Phonon-2 MLX STT: module=true, cached=true. Not tried: the voices are not running");
+
+      let stt: readonly Record<string, unknown>[] = [];
+      const worker = http.createServer((_req, res) => {
+        res.end(JSON.stringify({ ok: true, status: "warming", engines: { tts: [{ id: "paradee-8m", available: true, ready: true, detail: "Paradee is warm" }], stt } }));
+      });
+      await new Promise<void>((resolve) => worker.listen(voicePort, "127.0.0.1", resolve));
+      try {
+        const loading = await doctor();
+        expect(loading).toContain("[OK] Paradee-8M ONNX TTS: Paradee is warm");
+        expect(loading).toContain("[OPT] Phonon-2 MLX STT: module=true, cached=true. The running voice worker has not loaded it yet");
+        stt = [{ id: "phonon-2", available: false, ready: false, detail: "unavailable: [stack] All arrays must have the same shape" }];
+        expect(await doctor()).toContain("[OPT] Phonon-2 MLX STT: unavailable: [stack] All arrays must have the same shape");
+        stt = [{ id: "phonon-2", available: true, ready: true, detail: "Fermion Phonon-2 MLX (16kHz)" }];
+        expect(await doctor()).toContain("[OK] Phonon-2 MLX STT: Fermion Phonon-2 MLX (16kHz)");
+      } finally {
+        worker.closeAllConnections();
+        await new Promise<void>((resolve) => worker.close(() => resolve()));
+        vi.unstubAllEnvs();
+      }
+    });
+  }, 30_000);
+
+  test('voice setup installs the listening engine in fixed versions, and says when the helper that presses End is too old (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
+    await withTmpDir(async (dir) => {
+      const native = path.join(dir, "native");
+      const data = path.join(dir, "data");
+      const tools = path.join(dir, "tools");
+      const helper = path.join(data, "BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui");
+      for (const folder of [native, tools, path.join(data, "venv/bin"), path.dirname(helper)]) fs.mkdirSync(folder, { recursive: true });
+      for (const file of ["setup-voice-env.sh", "bluebox-phone-ui.swift"]) fs.copyFileSync(path.join(REPO_ROOT, "packages/voice/native", file), path.join(native, file));
+      const put = (file: string, script: string) => fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      put(path.join(native, "fetch-kokoro.sh"), "exit 0");
+      put(path.join(tools, "uname"), 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi');
+      put(path.join(tools, "uv"), `echo "$*" >> "${dir}/uv.log"`);
+      put(path.join(tools, "codesign"), "exit 0");
+      put(path.join(tools, "swiftc"), `printf '#!/bin/sh\\necho '"'"'{"ok":true,"trusted":false,"version":%s}'"'"'\\n' ${String(HELPER_VERSION)} > "$4"; chmod 755 "$4"`);
+      put(path.join(data, "venv/bin/python"), "cat > /dev/null");
+      const older = `echo '{"ok":true,"trusted":true}'`;
+      put(helper, older);
+      const setup = async (...args: readonly string[]) =>
+        (await promisify(execFile)("bash", [path.join(native, "setup-voice-env.sh"), ...args], {
+          env: { HOME: dir, PATH: `${tools}:/usr/bin:/bin`, BLUEBOX_DATA_DIR: data },
+        })).stdout;
+      const update = await setup();
+      expect(update).toContain("from an older Bluebox");
+      expect(update).toContain(`bash "${native}/setup-voice-env.sh" --rebuild-helper`);
+      expect(fs.readFileSync(helper, "utf8")).toContain(older);
+      expect(await setup("--rebuild-helper")).not.toContain("from an older Bluebox");
+      const again = await setup();
+      expect(again).toContain("Preserving existing");
+      expect(again).not.toContain("from an older Bluebox");
+
+      const installed = fs.readFileSync(path.join(dir, "uv.log"), "utf8");
+      for (const name of ["fermion-research", "mlx", "mlx-audio", "mlx-lm", "transformers"]) expect(installed).toMatch(new RegExp(` ${name}==\\d`));
+      expect(installed).not.toMatch(/ (mlx\S*|transformers)>=/);
+      expect(fs.readFileSync(path.join(native, "bluebox-phone-ui.swift"), "utf8")).toContain(`private let helperVersion = ${String(HELPER_VERSION)}\n`);
+    });
+  }, 30_000);
 
   test('without an installed voice the server still starts and says how to add it (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {
     await withTmpDir(async (tools) => {

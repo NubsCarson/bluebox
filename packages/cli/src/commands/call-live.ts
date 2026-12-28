@@ -13,11 +13,9 @@ import {
 } from "@bluebox/core";
 import { searchContacts } from "@bluebox/mcp";
 import {
-  CANNOT_HANG_UP_MESSAGE,
   MAC_STILL_ON_THE_LINE,
   NOT_APPROVED_MESSAGE,
   approvedText,
-  canHangUpMacLine,
   createApprovalDesk,
   giveAudioBack,
   hangUpMacLine,
@@ -28,6 +26,7 @@ import {
   spendApproval,
   takeApprovalToDial,
   wasJustDialed,
+  whyMacLineCouldNotEnd,
   whyVirtualMicrophoneIsTaken,
   type ApprovalDesk,
   type ApprovalSubject,
@@ -1090,8 +1089,9 @@ export async function runLiveCallCommand(
   }
 
   const phoneUi: PhoneUi = (args) => runBlueboxHelper(options.dataDir, args);
-  if (!(await Effect.runPromise(canHangUpMacLine(phoneUi)))) {
-    return { ok: false, exitCode: 1, message: CANNOT_HANG_UP_MESSAGE };
+  const couldNotEnd = await Effect.runPromise(whyMacLineCouldNotEnd(phoneUi));
+  if (couldNotEnd !== undefined) {
+    return { ok: false, exitCode: 1, message: couldNotEnd };
   }
   const busy = await whyMicrophoneIsBusy(store, audioRouteHelper(env.audioRouteBin), options.outputDevice);
   if (busy !== undefined) {

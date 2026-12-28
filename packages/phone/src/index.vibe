@@ -55,20 +55,23 @@ export {
 export {
   CARRIER_STILL_ON_THE_LINE,
   type CallStopSignal,
+  HELPER_TOO_OLD_MESSAGE,
+  HELPER_VERSION,
   MAC_STILL_ON_THE_LINE,
   type MacLine,
   type MacLineWatch,
   type PhoneUi,
   type StopAsk,
   askOwnerToStop,
-  canHangUpMacLine,
   describeStrandedCall,
   hangUpMacLine,
+  isHelperTooOld,
   seesEndButton,
   sessionFromRecord,
   untilCallIsTooLong,
   untilCallStop,
   wasJustDialed,
+  whyMacLineCouldNotEnd,
 } from "./stop.vibe"
 
 export {
@@ -108,7 +111,6 @@ export {
 } from "./brain.vibe"
 
 export {
-  CANNOT_HANG_UP_MESSAGE,
   type CallTransport,
   type CarrierTransport,
   type CarrierTransportOptions,

@@ -9,6 +9,7 @@ import {
   LATEST_SCHEMA_VERSION,
   type MacCommandRunner,
   NOBODY_WOULD_TALK_MESSAGE,
+  HELPER_VERSION,
   type PhoneUi,
   StorageError,
   appendSilenceTailWav,
@@ -759,7 +760,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                 return { ok: false, trusted: false }
               }
               if (args[0] === "doctor") {
-                return { ok: true, trusted: true }
+                return { ok: true, version: HELPER_VERSION, trusted: true }
               }
               if (args[0] === "status") {
                 return { ok: true, buttons: onTheLine ? [{ title: "End" }] : [] }
@@ -1104,7 +1105,7 @@ describe('Wave 3B safety regressions: pre-dial tap validation, pipe drain, Polic
               transports: {
                 MacContinuity: createMacContinuityTransport({
                   onTapAudioChunk: () => undefined,
-                  phoneUi: async () => ({ ok: true, trusted: true }),
+                  phoneUi: async () => ({ ok: true, version: HELPER_VERSION, trusted: true }),
                   binDir: "/opt/bluebox/bin",
                   platformOverride: "darwin",
                   runner: {

@@ -15,7 +15,7 @@ export {
 } from "./audio.vibe"
 export { createVoiceClient, mapDaemonStatus } from "./client.vibe"
 export { type VoiceHttpHandlerOptions, createVoiceHttpHandler } from "./http.vibe"
-export { BodyTooLargeError, isFromThisComputer, readRequestBody, readTextIfExists, resolveDataDir, writePrivateFile } from "./platform.ts"
+export { BodyTooLargeError, isFromThisComputer, readRequestBody, readTextIfExists, resolveDataDir, resolveNativeFile, writePrivateFile } from "./platform.ts"
 export { createVoiceDaemonSupervisor, inspectVoiceEnvironment } from "./supervisor.vibe"
 export {
   type AudioContainer,

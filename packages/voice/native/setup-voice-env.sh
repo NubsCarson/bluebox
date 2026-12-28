@@ -66,9 +66,10 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
   printf '[bluebox] Apple Silicon detected — installing MLX + Phonon-2 STT stack...\n'
   uv pip install --python "$PYTHON_BIN" --no-deps "fermion-research==0.2.15"
   uv pip install --python "$PYTHON_BIN" \
-    "mlx>=0.30.0" \
-    "mlx-audio>=0.6.0" \
-    "mlx-lm>=0.30.0" \
+    "mlx==0.33.0" \
+    "mlx-audio==0.6.9" \
+    "mlx-lm==0.32.2" \
+    "transformers==5.27.1" \
     "scipy>=1.14.0" \
     "zstandard>=0.23.0" \
     "huggingface-hub>=0.25.0"
@@ -79,9 +80,10 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     swiftc -O "$SCRIPT_DIR/bluebox-audio-route.swift" -o "$BIN_DIR/bluebox-audio-route"
 
     HELPER_APP="$DATA_DIR/BlueboxHelper.app"
+    HELPER_VERSION="$(sed -n 's/^private let helperVersion = \([0-9]*\)$/\1/p' "$SCRIPT_DIR/bluebox-phone-ui.swift")"
     if [[ "$REBUILD_HELPER" == "1" || ! -x "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" ]]; then
       mkdir -p "$HELPER_APP/Contents/MacOS"
-      cat >"$HELPER_APP/Contents/Info.plist" <<'PLIST'
+      cat >"$HELPER_APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -101,7 +103,7 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
   <key>CFBundleShortVersionString</key>
   <string>0.1.0</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$HELPER_VERSION</string>
   <key>LSUIElement</key>
   <true/>
 </dict>
@@ -118,6 +120,12 @@ PLIST
       ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
     else
       printf '[bluebox] Preserving existing %s (keeps macOS Accessibility TCC grant; pass --rebuild-helper to rebuild).\n' "$HELPER_APP"
+      INSTALLED_HELPER="$("$HELPER_APP/Contents/MacOS/bluebox-phone-ui" doctor 2>/dev/null | sed -n 's/.*"version":\([0-9]*\).*/\1/p' || true)"
+      if [[ "${INSTALLED_HELPER:-1}" -lt "$HELPER_VERSION" ]]; then
+        printf '[bluebox] This BlueboxHelper is from an older Bluebox. It cannot close the Call banner when you press stop, so Bluebox starts no calls from this Mac with it.\n'
+        printf '          Build it again with:\n            bash "%s/setup-voice-env.sh" --rebuild-helper\n' "$SCRIPT_DIR"
+        printf '          Then switch BlueboxHelper off and on again under System Settings, Privacy & Security, Accessibility.\n'
+      fi
     fi
     chmod 700 "$BIN_DIR/bluebox-audio-tap" "$BIN_DIR/bluebox-audio-route"
   else

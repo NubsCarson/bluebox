@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  HELPER_VERSION,
   createChatRelayHub,
   createMacContinuityTransport,
   createTestApprovalDesk,
@@ -301,7 +302,7 @@ export const spokenOn = (mac: FakeMac): readonly string[] => {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { readonly text: string }).text) : [];
 };
 
-type MacSetting = "gone" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says";
+type MacSetting = "gone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says";
 
 export interface FakeMac {
   readonly dir: string;
@@ -367,7 +368,7 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
       script(path.join(dir, "bin", "bluebox-phone-ui"), [
         "nap helper-delay",
         `if [ -e "$D/blind" ]; then echo '{"ok":false,"trusted":false,"error":"accessibility_not_granted"}'; exit 3; fi`,
-        `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; echo '{"ok":true,"trusted":true}'; exit 0; fi`,
+        `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; VERSION='"version":${String(HELPER_VERSION)},'; if [ -e "$D/old-helper" ]; then VERSION=; fi; echo "{\\"ok\\":true,$VERSION\\"trusted\\":true}"; exit 0; fi`,
         `SEEN='[]'; if [ -e "$D/banner-shown" ]; then SEEN='[{"title":"Call","inCallBanner":true,"clickToCall":true}]'; fi`,
         `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN}"; fi; exit 0; fi`,
         `NONE="{\\"ok\\":false,\\"trusted\\":true,\\"error\\":\\"button_not_found\\",\\"visibleButtons\\":$SEEN}"`,
