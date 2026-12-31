@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Which drugs are short right now, why pharmacies may not share stock by phone, a script for the call, and how transfers work for controlled prescriptions.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "Check the FDA shortage database, then ask pharmacies one by one, giving the exact drug, strength, form and quantity. If nobody has it, ask the pharmacy that does have stock how the prescription should reach them, and ask your prescriber about alternatives.",
   body: [

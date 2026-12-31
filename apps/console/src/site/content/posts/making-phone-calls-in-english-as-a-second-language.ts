@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Why the phone is harder than talking face to face, phrases that slow a call down, how to ask for an interpreter in the US, and other options.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "Write your key facts down before you dial, open with one clear sentence, and use a few set phrases to slow the other person down and confirm what you heard. In US health care and many public programs you can also ask for a free interpreter.",
   body: [

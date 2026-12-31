@@ -31,7 +31,6 @@ export interface Post {
   readonly title: string;
   readonly description: string;
   readonly date: string;
-  readonly minutes: number;
   readonly summary: string;
   readonly body: readonly Block[];
   readonly faq: readonly Faq[];

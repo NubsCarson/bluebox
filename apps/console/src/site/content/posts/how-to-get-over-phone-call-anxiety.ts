@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Why phone calls feel worse than texts, how common phone anxiety is, and a step-by-step way to get over it, with scripts you can read out loud.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "You get over phone call anxiety the same way people get over most fears: prepare what you will say, start with easy calls, and repeat them until they get boring. If the fear is getting in the way of work, school or daily life, a doctor or therapist can help, and treatment for social anxiety is well established.",
   body: [

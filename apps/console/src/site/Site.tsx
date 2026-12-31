@@ -303,7 +303,6 @@ function PostCard({ post }: { readonly post: Post }) {
       href={postPath(post.slug)}
       className={cn("group flex flex-col gap-2 rounded-xl border border-border p-6 text-foreground no-underline hover:border-foreground", focusRing)}
     >
-      <span className="text-sm text-muted-foreground">{post.minutes} min read</span>
       <h3 className="text-xl font-bold text-balance group-hover:underline">{post.title}</h3>
       <p className="text-pretty text-muted-foreground">{post.description}</p>
     </a>
@@ -346,8 +345,6 @@ export function BlogPage({ place, hosted }: SiteProps) {
   );
 }
 
-const WHEN = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
-
 function wordsOf(block: Block): readonly string[] {
   if ("h2" in block) return [block.h2];
   if ("p" in block) return [block.p];
@@ -377,9 +374,6 @@ export function PostPage({ place, hosted, post }: SiteProps & { readonly post: P
       <article className={cn(NARROW, "flex flex-col gap-5 pt-8 pb-12 text-lg leading-relaxed")}>
         <Crumbs trail={[{ name: "Bluebox", href: "/" }, { name: "Blog", href: "/blog" }, { name: post.title }]} />
         <h1 className="text-3xl leading-tight font-bold tracking-tight text-balance sm:text-4xl">{post.title}</h1>
-        <p className="text-sm text-muted-foreground">
-          <time dateTime={post.date}>{WHEN.format(new Date(post.date))}</time> · {post.minutes} min read
-        </p>
         <p className="border-l-4 border-info pl-4 text-xl text-pretty">{post.summary}</p>
         {post.body.map((block) => (
           <BlockView key={wordsOf(block).join(" ")} block={block} />

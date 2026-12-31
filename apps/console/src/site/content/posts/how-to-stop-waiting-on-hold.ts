@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Callbacks, the best times to call, phone features that hold for you, reaching a human, and cancelling a subscription by phone, with sources.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "You usually cannot skip the queue, but you can stop sitting in it: take the callback, call early and midweek, or let your phone's hold feature wait for you. Keep your account details ready, because identity checks such as passwords and one-time codes still need you.",
   body: [

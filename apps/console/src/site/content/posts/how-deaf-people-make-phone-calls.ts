@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "How deaf and hard of hearing people make phone calls in the US: 711 relay, video relay, captioned phones and real-time text, and what businesses must do.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "In the US, deaf and hard of hearing people make phone calls through free relay services, where an operator or sign language interpreter passes the conversation between text or sign and voice, or with captioned phones and real-time text. Which one fits depends on whether you sign, speak or type, and other countries run their own services.",
   body: [

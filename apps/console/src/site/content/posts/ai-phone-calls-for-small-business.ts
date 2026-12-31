@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Which outbound calls a small business can hand to an AI caller, what US rules say about calling your own customers, and how to brief any caller.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "AI can now place routine outbound calls for a small business, such as checking stock with a supplier, confirming an appointment or asking about an unpaid invoice. In the US, an AI voice counts as an artificial voice under federal calling rules, so calls to customers need their consent and marketing calls face stricter rules.",
   body: [

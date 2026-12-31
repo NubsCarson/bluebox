@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Patient portals, online booking, what to have ready, a short script for offices that only take calls, and ways to have someone else make the call.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Try the practice's patient portal or website first, then an online booking site, then a message or email to the office. If the office only books by phone, use a short script, or have a person or an AI calling service make the call for you.",
   body: [

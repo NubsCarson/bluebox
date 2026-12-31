@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Yes, in two ways: online through booking platforms, and by phone. Here is what exists, where it stops, the rules on bots, and a phone script.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Yes. AI assistants can find and book tables through platforms like OpenTable and Resy, and some tools can phone a restaurant for you. The limits are restaurants that are not on any platform, bookings that need a card, and laws against reselling tables.",
   body: [

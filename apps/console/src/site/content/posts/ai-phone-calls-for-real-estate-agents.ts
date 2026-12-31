@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Which calls a real estate agent can hand to an AI voice, what the Do Not Call Registry and TCPA allow, and scripts for confirmations and lead follow-up.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "AI phone calls suit the logistics of a deal: confirming showings, chasing lenders, title and inspectors, and calling back leads who asked to hear from you and agreed to it. Prospecting strangers with an AI voice is a different matter, because the Do Not Call Registry applies to agents and the FCC treats AI voices as artificial voices that need prior consent.",
   body: [

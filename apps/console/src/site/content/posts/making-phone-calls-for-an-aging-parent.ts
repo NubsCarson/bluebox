@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "What doctors, Medicare, Social Security and other companies need before they will talk to you about a parent, and how to organize the recurring calls.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "You can call for a parent, but most organizations share account or health details only if your parent gives permission or you hold legal authority, such as a power of attorney. Get the right authorization on file with each organization first, then keep a simple log of the recurring calls.",
   body: [

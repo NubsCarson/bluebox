@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "The four kinds of AI calling, six things to check before you trust one, the calls AI handles well and badly, and the basic US rules.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Yes, AI can make phone calls for you today, through features built into search and phones and through apps made for it. Before you use one, check that it says it is an AI, whose number shows, what it costs, and what happens when the call goes wrong.",
   body: [

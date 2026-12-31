@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Which recruiting calls an AI can make, which need a human, and the hiring, consent and recording laws to know before an AI voice phones a candidate.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "AI can take the logistics calls in recruiting: scheduling interviews, confirming start dates, booking reference checks and reminding candidates. Keep screening and any decision about a candidate with a human, because laws in New York City, Illinois and the EU regulate AI that evaluates people for jobs.",
   body: [

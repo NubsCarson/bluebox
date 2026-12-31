@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Ask for an itemized bill, check for errors, apply for financial assistance, then ask for a lower amount or a payment plan. Includes a phone script.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Before you pay, ask for an itemized bill, check it for errors, and ask whether you qualify for the hospital's financial assistance. Then call the billing office and ask for a lower amount or an interest-free payment plan, and get any agreement in writing.",
   body: [

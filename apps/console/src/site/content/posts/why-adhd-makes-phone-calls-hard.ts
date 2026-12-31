@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Phone calls stack task initiation, working memory and listening into one live moment. Here is why that is hard with ADHD or autism, and what helps.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Phone calls are hard with ADHD because one call asks for several executive function skills at once: getting started, holding details in mind, following speech with no visual backup, and answering in real time. Scripts, notes, scheduled call times and written alternatives take most of that load away.",
   body: [

@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "How AI voice cloning works in plain words, how much audio it needs, how to record a good sample, what the law says, and how to guard against scams.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "AI voice cloning works by turning a short recording of a voice into a compact numerical description of how that voice sounds, then using it to steer a speech model trained on many other voices. Because the model already knows how to speak, published systems need only seconds to minutes of audio, which is why consent and disclosure matter.",
   body: [

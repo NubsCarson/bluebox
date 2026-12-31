@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "Write one job description, send it to several businesses in writing, and compare written estimates. What to ask, red flags, and a short script.",
   date: "2026-12-30",
-  minutes: 5,
   summary:
     "Write one clear job description and send the same text to several businesses by email or contact form, asking for a written estimate in reply. For the calls you cannot avoid, use a short script so every business answers the same questions.",
   body: [

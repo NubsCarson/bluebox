@@ -8,7 +8,6 @@ export const post: Post = {
   description:
     "AI voice calls are legal in the US only with the right consent. What the FCC, the FTC and state laws say, what each call can cost, and what is still grey.",
   date: "2026-12-30",
-  minutes: 6,
   summary:
     "In the US, cold calling consumers with an AI voice is illegal in most cases, because the FCC ruled in February 2024 that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. AI voice calls are legal when you have the consent the law requires, and that depends on who you call, which line they answer and whether you are selling.",
   body: [
