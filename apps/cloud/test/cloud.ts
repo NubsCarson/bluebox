@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { createTestHarness, unstable_splitSqlQuery, type TestHarness } from "wrangler";
 import type { Env } from "../src/env.vibe";
 import { SESSION_COOKIE } from "../src/session.vibe";
+import { ROBOT_KEYS, startRobots, type FakeRobots } from "./fake-robots.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -24,16 +25,19 @@ export interface RunningCloud {
   readonly fetch: TestHarness["fetch"];
   readonly env: Env;
   readonly server: TestHarness;
+  readonly robots: FakeRobots;
   readonly close: () => Promise<void>;
 }
 
 export async function startCloud(vars: Readonly<Record<string, string>> = {}): Promise<RunningCloud> {
   const file = JSON.parse(fs.readFileSync(path.join(root, "wrangler.jsonc"), "utf8")) as WranglerFile;
   const { assets: _assets, send_email: _mail, ...local } = file;
+  const robots = await startRobots();
+  const check = { CLOUD_ROBOT_API: robots.url, TURNSTILE_SITE_KEY: ROBOT_KEYS.site, TURNSTILE_SECRET_KEY: ROBOT_KEYS.passes };
   const server = createTestHarness({
     root,
     workers: [
-      { config: { ...local, vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...vars } } },
+      { config: { ...local, vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...check, ...vars } } },
     ],
   });
   await server.listen();
@@ -44,7 +48,16 @@ export async function startCloud(vars: Readonly<Record<string, string>> = {}): P
       await env.DB.prepare(statement).run();
     }
   }
-  return { fetch: server.fetch, env, server, close: () => server.close() };
+  return {
+    fetch: server.fetch,
+    env,
+    server,
+    robots,
+    close: async () => {
+      await server.close();
+      await robots.close();
+    },
+  };
 }
 
 export async function addAccount(env: Env, id: string, email: string): Promise<void> {

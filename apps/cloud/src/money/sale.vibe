@@ -4,14 +4,15 @@ import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
 import { supportEmail, type Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
-import { deskState, readDesk, type DeskRow } from "./gate.vibe"
+import { newPeopleWelcome, robotCheckOnPage } from "../access/robots.vibe"
+import { readDesk, type DeskRow } from "./gate.vibe"
+import { mayOrder, runningPlans } from "./move.vibe"
 import { mayBuy } from "../../gen/cloud__money.ts"
-import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
 import { one, sql, together } from "../db.vibe"
-import { hasEnded, listPriceInStripe, priceOnSale } from "./payments.vibe"
+import { listPriceInStripe, priceOnSale } from "./payments.vibe"
 import { pathPart } from "./platform.ts"
-import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
-import { readWallet } from "./wallet.vibe"
+import { CheckoutSession, Named, PortalPage, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
+import { isClosed, readWallet } from "./wallet.vibe"
 import { callsReady } from "../calls/carrier.vibe"
 import { lookAgain } from "./webhook.vibe"
 
@@ -35,7 +36,8 @@ export effect function offer(env: Env): OfferView!! {
     CallSeconds: Plans.callsOffered(desk.callsOpen && !desk.stopped, callsReady(env)),
   }
   return {
-    signupsOpen: newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env),
+    signupsOpen: newPeopleWelcome(env, desk),
+    robotCheck: robotCheckOnPage(env),
     stopped: desk.stopped,
     dayLimit: desk.dayLimit,
     supportEmail: supportEmail(env),
@@ -83,11 +85,6 @@ effect function customerOf(env: Env, person: Person): string!Refused {
     ),
   )
   return made.id
-}
-
-effect function plansOf(env: Env, customer: string): readonly Subscription[]!Refused {
-  const found = try listStripe(env, Subscription, "/v1/subscriptions", { customer })
-  return found.filter((subscription) => !hasEnded(subscription))
 }
 
 effect function closeOpenOrders(env: Env, customer: string): void!Refused {
@@ -154,7 +151,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     throw new Refused({ code: "NOT_OPEN" })
   }
   const wallet = try readWallet(env.DB, person.accountId)
-  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+  if (isClosed(wallet)) {
     throw new Refused({ code: "FROZEN" })
   }
   const recent = try orDie(
@@ -176,7 +173,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
   const customer = try customerOf(env, person)
   const monthly = Plans.isMonthly(item)
   if (monthly) {
-    if ((try plansOf(env, customer)).length > 0) {
+    if (!(try mayOrder(env.DB, try runningPlans(env, customer), item))) {
       return try openPortal(env, customer)
     }
     try closeOpenOrders(env, customer)
@@ -239,7 +236,7 @@ export effect function closeMoney(env: Env, accountId: string, now: number): voi
     return
   }
   try closeOpenOrders(env, customer)
-  for (const subscription of try plansOf(env, customer)) {
+  for (const subscription of try runningPlans(env, customer)) {
     try askStripe(env, Named, "DELETE", `/v1/subscriptions/${pathPart(subscription.id)}`)
   }
   try lookAgain(env, { object: "subscription", customer }, now)

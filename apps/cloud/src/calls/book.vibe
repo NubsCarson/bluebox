@@ -9,7 +9,7 @@ import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { tellOwner } from "../money/attention.vibe"
-import { DAY_SECONDS, dayOf, finish, hold, readWallet, releaseCall, saveTogether, type Held } from "../money/wallet.vibe"
+import { DAY_SECONDS, dayOf, finish, hold, isClosed, readWallet, releaseCall, saveTogether, type Held } from "../money/wallet.vibe"
 import { askAboutCall, callsReady, endCall, placeCall, type CarrierReport } from "./carrier.vibe"
 import { letGo, tidyLeftovers } from "./leftovers.vibe"
 import { readNumber } from "./number.vibe"
@@ -303,7 +303,7 @@ export effect function startCall(
   if (wallet.stopped) {
     throw new Refused({ code: "STOPPED" })
   }
-  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+  if (isClosed(wallet)) {
     throw new Refused({ code: "FROZEN" })
   }
   if ((try one(db, `SELECT 1 FROM calls WHERE account_id = ? AND status IN ${RUNNING}`, person.accountId)) !== null) {

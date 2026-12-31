@@ -5,7 +5,7 @@ import { linksFor, linksMayWork, type Desk } from "../../gen/cloud__desk.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { readWallet } from "./wallet.vibe"
+import { isClosed, readWallet } from "./wallet.vibe"
 
 export interface DeskRow {
   readonly stopped: boolean
@@ -107,7 +107,7 @@ export effect function linksAllowed(env: Env, accountId: string, now: number): n
   if (wallet.stopped) {
     throw new Refused({ code: "STOPPED" })
   }
-  if (wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+  if (isClosed(wallet)) {
     throw new Refused({ code: "FROZEN" })
   }
   const links = linksFor(try isOwner(env, accountId), (try readPlan(db, accountId, now)).links)

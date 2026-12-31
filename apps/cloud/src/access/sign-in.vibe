@@ -14,14 +14,13 @@ import {
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, afterwards, type Asked } from "../http.vibe"
-import { deskState, readDesk } from "../money/gate.vibe"
+import { readDesk } from "../money/gate.vibe"
 import { SESSION_COOKIE } from "../session.vibe"
-import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
 import { tellOwner } from "../money/attention.vibe"
-import { paymentsAreTests } from "../money/stripe.vibe"
 import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailWorks, sendCode } from "./mail.vibe"
 import { bringBackAHold, mailboxOf, markOf } from "./marks.vibe"
+import { newPeopleWelcome, passRobotCheck } from "./robots.vibe"
 import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
 import { countTry, hasRoom } from "./tries.vibe"
 
@@ -44,7 +43,7 @@ effect function accessNow(env: Env, now: number, email: string): Access!! {
   return {
     ...initial,
     clock: now,
-    signupsOpen: newPeopleMayEnter(deskState(try readDesk(env.DB))) && !paymentsAreTests(env),
+    signupsOpen: newPeopleWelcome(env, try readDesk(env.DB)),
     accounts: known === null ? [] : [nameInRules(env, email)],
   }
 }
@@ -53,13 +52,14 @@ function hashOf(codeId: string, code: string): string {
   return sha256Hex(`${codeId}:${code}`)
 }
 
-export effect function askCode(asked: Asked, rawEmail: string): { readonly codeId: string }!Refused {
+export effect function askCode(asked: Asked, rawEmail: string, robotCheck: string): { readonly codeId: string }!Refused {
   const { env, now } = asked
   const email = try readEmail(rawEmail)
   if (!mailWorks(env)) {
     throw new Refused({ code: "NOT_OPEN" })
   }
   try countTry(asked, "code-visitor")
+  try passRobotCheck(env, robotCheck)
   const mailbox = mailboxOf(email)
   try countTry(asked, "code-email-hour", mailbox)
   try countTry(asked, "code-email-day", mailbox)

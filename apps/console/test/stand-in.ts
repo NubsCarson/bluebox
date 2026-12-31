@@ -31,6 +31,8 @@ type Handlers = {
 };
 
 export const RIGHT_CODE = "ABCD-2345";
+export const ROBOT_SITE_KEY = "1x00000000000000000000AA";
+const CLOUDFLARE_TEST_ANSWER = "XXXX.DUMMY.TOKEN.XXXX";
 export const SUPPORT = "help@example.com";
 export const OWNER = "owner@example.com";
 export const NEW_KEY = "shown-once-9f27";
@@ -68,6 +70,7 @@ export class StandIn {
   readonly seen: string[] = [];
   signedIn: AccountView | null = null;
   signupsOpen = true;
+  robotAnswers: string[] = [];
   wallet: WalletView = {
     left: 0,
     held: 0,
@@ -95,6 +98,7 @@ export class StandIn {
     used: 0,
     held: [],
     testPayments: false,
+    robotCheckReady: true,
     supportEmail: SUPPORT,
     attention: [],
   };
@@ -123,6 +127,7 @@ export class StandIn {
     const { linksOpen, speakingOpen, listeningOpen, stopped, dayLimit, supportEmail } = this.desk;
     return {
       signupsOpen: this.signupsOpen,
+      robotCheck: this.desk.robotCheckReady ? ROBOT_SITE_KEY : null,
       stopped,
       dayLimit,
       supportEmail,
@@ -205,7 +210,9 @@ export class StandIn {
 
   readonly #handlers: Handlers = {
     "GET /api/cloud/offer": () => this.offer(),
-    "POST /api/cloud/codes": ({ email }) => {
+    "POST /api/cloud/codes": ({ email, robotCheck }) => {
+      if (this.desk.robotCheckReady && (robotCheck === "" || this.robotAnswers.includes(robotCheck))) return refuse("ROBOT_CHECK");
+      if (robotCheck !== CLOUDFLARE_TEST_ANSWER) this.robotAnswers.push(robotCheck);
       this.#email = email;
       this.#codes += 1;
       return { codeId: `code_${String(this.#codes)}` };

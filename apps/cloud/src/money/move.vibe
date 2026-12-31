@@ -1,0 +1,81 @@
+// spec/cloud/money.md, "Story: Move from Link to Pro"
+import type { D1Database } from "@cloudflare/workers-types"
+import { givenBackOnMove, linkEndsAt, mayOrderPlan } from "../../gen/cloud__money.ts"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import type { Refused } from "../http.vibe"
+import { pathPart } from "./platform.ts"
+import { Named, PaymentIntent, Reversal, Subscription, askStripe, hasEnded, listStripe } from "./stripe.vibe"
+
+interface LinkPayment {
+  readonly id: string
+  readonly paidUntil: number
+  readonly disputed: number
+  readonly subscriptionId: string
+}
+
+export effect function runningPlans(env: Env, customer: string): readonly Subscription[]!Refused {
+  const found = try listStripe(env, Subscription, "/v1/subscriptions", { customer })
+  return found.filter((subscription) => !hasEnded(subscription))
+}
+
+// spec/cloud/money.md, "Story: Move from Link to Pro / Only Link moves to Pro while its month runs"
+export effect function mayOrder(db: D1Database, running: readonly Subscription[], wanted: string): boolean!! {
+  for (const { id } of running) {
+    const paid = try one<{ readonly item: string }>(db, "SELECT item FROM payments WHERE subscription_id = ? LIMIT 1", id)
+    if (!mayOrderPlan(paid?.item ?? "unknown", wanted)) {
+      return false
+    }
+  }
+  return true
+}
+
+effect function giveBack(env: Env, link: LinkPayment, movedAt: number, pro: string): void!Refused {
+  const payment = try askStripe(env, PaymentIntent, "GET", `/v1/payment_intents/${pathPart(link.id)}`, { "expand[]": "latest_charge" })
+  const refunds = try listStripe(env, Reversal, "/v1/refunds", { payment_intent: link.id })
+  const cents = givenBackOnMove(
+    payment.amount_received,
+    payment.latest_charge?.amount_refunded ?? 0,
+    payment.created,
+    link.paidUntil,
+    movedAt,
+  )
+  if (cents > 0 && !refunds.some((refund) => refund.metadata?.move !== undefined)) {
+    try askStripe(
+      env,
+      Named,
+      "POST",
+      "/v1/refunds",
+      { payment_intent: link.id, amount: String(cents), "metadata[move]": pro },
+      `move-${link.id}`,
+    )
+  }
+}
+
+// spec/cloud/money.md, "Story: Move from Link to Pro / A move gives back the Link days that were not used"
+export effect function endLink(env: Env, accountId: string, customer: string, pro: PaymentIntent, proPlan: string): void!Refused {
+  const links = try many<LinkPayment>(
+    env.DB,
+    `SELECT id, paid_until AS paidUntil, disputed, subscription_id AS subscriptionId FROM payments
+     WHERE account_id = ? AND item = 'Link' AND subscription_id IS NOT NULL`,
+    accountId,
+  )
+  if (links.length === 0) {
+    return
+  }
+  const running = try runningPlans(env, customer)
+  if (!running.some(({ id }) => id === proPlan)) {
+    return
+  }
+  for (const { id } of running) {
+    if (links.some((link) => link.subscriptionId === id)) {
+      try askStripe(env, Named, "DELETE", `/v1/subscriptions/${pathPart(id)}`)
+    }
+  }
+  for (const link of links.filter(({ paidUntil, disputed }) => disputed === 0 && linkEndsAt(paidUntil, pro.created) !== paidUntil)) {
+    try giveBack(env, link, pro.created, pro.id)
+    try together(env.DB, [
+      sql(env.DB, "UPDATE payments SET paid_until = ? WHERE id = ?", linkEndsAt(link.paidUntil, pro.created), link.id),
+    ])
+  }
+}

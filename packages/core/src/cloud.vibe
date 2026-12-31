@@ -99,6 +99,7 @@ export const CLOUD_REFUSALS = {
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
+  ROBOT_CHECK: { status: 403, message: "The check that you are a person did not pass. Do it once more, then try again. A passkey works without it." },
   NOT_FOUND: { status: 404, message: "There is nothing here." },
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
@@ -121,6 +122,7 @@ export interface RefusalBody {
 
 export interface OfferView {
   readonly signupsOpen: boolean
+  readonly robotCheck: string | null
   readonly stopped: boolean
   readonly dayLimit: number
   readonly supportEmail: string | null
@@ -219,6 +221,7 @@ export interface DeskView {
   readonly used: number
   readonly held: readonly { readonly email: string }[]
   readonly testPayments: boolean
+  readonly robotCheckReady: boolean
   readonly supportEmail: string | null
   readonly attention: readonly {
     readonly id: string
@@ -285,7 +288,7 @@ export interface CallsView {
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
-  readonly "POST /api/cloud/codes": { readonly asks: { readonly email: string }; readonly gives: { readonly codeId: string } }
+  readonly "POST /api/cloud/codes": { readonly asks: { readonly email: string; readonly robotCheck: string }; readonly gives: { readonly codeId: string } }
   readonly "POST /api/cloud/sessions": {
     readonly asks: { readonly codeId: string; readonly code: string }
     readonly gives: AccountView

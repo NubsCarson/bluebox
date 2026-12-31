@@ -10,6 +10,7 @@ import { addLink, dropLink } from "../../src/links/links.vibe";
 import { OWNER_EMAIL, PUBLIC_URL, codeOf, run, signIn, startCloud } from "../cloud.ts";
 import { newDevice } from "../device.ts";
 import { startMail } from "../fake-mail.ts";
+import { ROBOT_ANSWER } from "../fake-robots.ts";
 
 const mail = await startMail();
 const cloud = await startCloud({ CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
@@ -108,7 +109,7 @@ export const driver: Driver = {
         if (event.codeId === "" || codes.has(event.codeId)) return "refused";
         const asked = asking();
         const sent = mail.letters.length;
-        if ((await codeOf(askCode(asked, event.email))) !== "done") return "refused";
+        if ((await codeOf(askCode(asked, event.email, ROBOT_ANSWER))) !== "done") return "refused";
         await asked.settled();
         if (mail.letters.length === sent) return "refused";
         const row = await db.prepare("SELECT id FROM sign_in_codes ORDER BY rowid DESC").first<{ readonly id: string }>();

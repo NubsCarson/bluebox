@@ -3,6 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_ITEMS, Plans } from "@bluebox/core"
 import {
   boughtAs,
+  cardIsBlocked,
   isWholePrice,
   opensTime,
   planPaidUntil,
@@ -15,10 +16,13 @@ import { one } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { Refused } from "../http.vibe"
 import { passAHoldOn } from "../access/marks.vibe"
+import { hangUpCalls } from "../calls/book.vibe"
 import { hangUpLinks } from "../links/links.vibe"
 import { settledForOwner, tellOwner, whatOwnerWasTold } from "./attention.vibe"
+import { endLink } from "./move.vibe"
 import { pathPart } from "./platform.ts"
 import {
+  Charge,
   CheckoutSession,
   Invoice,
   InvoicePayment,
@@ -27,9 +31,10 @@ import {
   Reversal,
   Subscription,
   askStripe,
+  hasEnded,
   listStripe,
 } from "./stripe.vibe"
-import { recordPayment, setWallet } from "./wallet.vibe"
+import { isClosed, readWallet, recordPayment, setWallet } from "./wallet.vibe"
 
 interface Bought {
   readonly item: Plans.Item
@@ -80,10 +85,6 @@ export effect function listPriceInStripe(env: Env, item: Plans.Item, priceId: st
 
 export function isEnding(subscription: Subscription): boolean {
   return subscription.cancel_at_period_end || subscription.cancel_at !== null || hasEnded(subscription)
-}
-
-export function hasEnded(subscription: Subscription): boolean {
-  return subscription.status === "canceled" || subscription.status === "incomplete_expired"
 }
 
 effect function nextReading(db: D1Database): number!! {
@@ -215,15 +216,49 @@ effect function holdAccount(
   )
 }
 
+interface Holder {
+  readonly id: string
+  readonly closedAt: number | null
+}
+
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / A blocked or disputed card closes the paid work of its account"
+effect function endClosedWork(env: Env, account: Holder, now: number): void!Refused {
+  if (account.closedAt !== null) {
+    try passAHoldOn(env.DB, account.id, now)
+    return
+  }
+  try hangUpLinks(env, now, account.id)
+  if (isClosed(try readWallet(env.DB, account.id))) {
+    try hangUpCalls(env, account.id)
+  }
+}
+
+effect function holdForABlockedCard(env: Env, account: Holder, paymentId: string, now: number): boolean!Refused {
+  const noteId = `${account.id}:${paymentId}:blocked`
+  if ((try whatOwnerWasTold(env.DB, noteId)) !== "nothing") {
+    return false
+  }
+  const charges = try listStripe(env, Charge, "/v1/charges", { payment_intent: paymentId })
+  if (!charges.some((charge) => cardIsBlocked(charge.outcome?.type ?? ""))) {
+    return false
+  }
+  try setWallet(env.DB, account.id, { type: "freeze" }, now)
+  try endClosedWork(env, account, now)
+  try tellOwner(
+    env.DB,
+    noteId,
+    `Stripe blocked payment ${paymentId} because it looks like fraud. The account is on hold until you lift it.`,
+    now,
+  )
+  return true
+}
+
 export effect function settlePayment(env: Env, paymentId: string, now: number): boolean!Refused {
   const db = env.DB
   const readAt = try nextReading(db)
   const payment = try askStripe(env, PaymentIntent, "GET", `/v1/payment_intents/${pathPart(paymentId)}`, {
     "expand[]": "latest_charge",
   })
-  if (payment.status !== "succeeded") {
-    return false
-  }
   const before = try readPaymentRow(db, payment.id)
   const account = try orDie(
     tryPromise(() =>
@@ -233,9 +268,13 @@ export effect function settlePayment(env: Env, paymentId: string, now: number): 
            FROM customers JOIN accounts ON accounts.id = customers.account_id WHERE customers.stripe_id = ?`,
         )
         .bind(payment.customer ?? "")
-        .first<{ readonly id: string; readonly closedAt: number | null }>(),
+        .first<Holder>(),
     ),
   )
+  const held = account !== null && before === null && (try holdForABlockedCard(env, account, payment.id, now))
+  if (payment.status !== "succeeded") {
+    return held
+  }
   const bought = before ?? (try whatWasBought(env, payment))
   if (account === null) {
     if (bought !== "not ours") {
@@ -314,14 +353,13 @@ export effect function settlePayment(env: Env, paymentId: string, now: number): 
   if (before === null && account.closedAt !== null) {
     try tellOwner(db, `${payment.id}:closed`, `Payment ${payment.id} came from a closed account. Give it back in Stripe.`, now)
   }
+  if (account.closedAt === null && bought.item === "Pro" && bought.subscriptionId !== null && !disputed && returned < charged) {
+    try endLink(env, account.id, payment.customer ?? "", payment, bought.subscriptionId)
+  }
   if (bought.subscriptionId !== null) {
     try syncPlan(env, account.id, now)
   }
-  if (account.closedAt === null) {
-    try hangUpLinks(env, now, account.id)
-  } else {
-    try passAHoldOn(db, account.id, now)
-  }
+  try endClosedWork(env, account, now)
   return before?.returned !== returned || before.disputed !== (disputed ? 1 : 0)
 }
 

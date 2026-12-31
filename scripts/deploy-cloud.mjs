@@ -24,7 +24,7 @@ export const TARGET = {
   mailFrom: "codes@blueboxphone.com",
 };
 
-const SET_BY_HAND = /^(?:STRIPE_|CLOUD_SUPPORT_EMAIL$)/;
+const SET_BY_HAND = /^(?:STRIPE_|TURNSTILE_|CLOUD_SUPPORT_EMAIL$)/;
 
 const RESOURCES = [
   [`Worker ${TARGET.worker}, with the pages in it`, "$0"],
@@ -39,6 +39,7 @@ const yours = (owner) => [
   `Your own address ${owner} as a verified destination, so that codes reach you on the free plan. $0.`,
   `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
+  "Before you open sign-ups: the two keys of a Cloudflare Turnstile widget. Without them sign-ups stay closed. The steps are in docs/HOSTING_AND_TIERS.md. $0.",
   "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
   `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
 ];

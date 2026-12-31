@@ -32,10 +32,16 @@ export schema Price {
 export schema PaymentIntent {
   id: string
   status: string
+  created: Whole
   amount_received: Whole
   currency: string
   customer: string | null
-  latest_charge: { amount_refunded: Whole } | null
+  latest_charge: { amount_refunded: Whole, outcome?: { type: string } | null } | null
+}
+
+export schema Charge {
+  id: string
+  outcome?: { type: string } | null
 }
 
 export schema InvoicePayment {
@@ -88,6 +94,7 @@ export schema Reversal {
   payment_intent: string | null
   status: string | null
   created: Whole
+  metadata?: { move?: string } | null
 }
 
 export schema ToldAbout {
@@ -102,6 +109,10 @@ export schema StripeEvent {
   id: string
   type: string
   data: { object: ToldAbout }
+}
+
+export function hasEnded(subscription: Subscription): boolean {
+  return subscription.status === "canceled" || subscription.status === "incomplete_expired"
 }
 
 export function stripeReady(env: Env): boolean {

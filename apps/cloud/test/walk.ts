@@ -84,7 +84,12 @@ class Someone {
     await this.page.setViewportSize({ width: 1280, height: 900 });
   }
 
+  async passRobotCheck(): Promise<void> {
+    await this.page.locator('[name="cf-turnstile-response"][value]:not([value=""])').waitFor({ state: "attached" });
+  }
+
   async signIn(email: string): Promise<void> {
+    await this.passRobotCheck();
     await this.write("Your email", email);
     await this.press("Send code");
     await this.page.getByLabel("Code from the email").waitFor();
@@ -128,6 +133,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.sees("New accounts are closed for now.");
   await ann.shoot("sign-in-closed");
   await ann.write("Your email", "ann@example.com");
+  await ann.passRobotCheck();
   await ann.press("Send code");
   await ann.page.getByLabel("Code from the email").waitFor();
   assert.equal(town.mail.letters.length, 0);

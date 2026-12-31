@@ -1,4 +1,4 @@
-// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"; spec/cloud/money.md, "Story: Move from Link to Pro"
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Plans } from "@bluebox/core";
 import { closeMoney } from "../src/money/calls.vibe";
@@ -521,6 +521,211 @@ describe("Buying on Stripe's page", () => {
     }
     expect(calls).not.toHaveBeenCalled();
     calls.mockRestore();
+  });
+});
+
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / A blocked or disputed card closes the paid work of its account"
+describe("A card in trouble", () => {
+  const callOf = async (person: Visitor, id: string) => {
+    await shop.cloud.env.DB.prepare("UPDATE desk SET calls_open = 1").run();
+    await shop.cloud.env.DB.prepare("INSERT OR IGNORE INTO call_time (account_id, free_left, granted_at) VALUES (?, 900, 1)").bind(person.id).run();
+    await shop.cloud.env.DB.prepare(
+      `INSERT INTO calls (id, account_id, project_id, number, task, voice, status, secret, created_at, free_held, paid_held, hold_amount, hold_day, house_day, house_amount)
+       VALUES (?, ?, 'prj_1', '+14155550134', 'Ask', 'asteria', 'talking', 's', ?, 60, 0, 0, 0, ?, 0)`,
+    )
+      .bind(id, person.id, now(), Math.floor(now() / DAY))
+      .run();
+    return async () => (await shop.cloud.env.DB.prepare("SELECT ending FROM calls WHERE id = ?").bind(id).first<{ ending: number }>())?.ending;
+  };
+
+  test("that Stripe blocks puts the account on hold, also when another card pays, until the owner lifts it", async () => {
+    const ada = await visitor(shop.cloud, "ada");
+    await tellAll(shop, shop.stripe.pay(await order(ada, "TopUp10")).messages);
+    expect(await speak(ada)).toBe("done");
+    const ending = await callOf(ada, "call_ada");
+    const session = await order(ada, "TopUp10");
+    const { payment, messages } = shop.stripe.refuseCard(session, "blocked");
+    expect(await tellAll(shop, [...messages, ...messages])).toEqual([200, 200]);
+    expect(await wallet(ada)).toMatchObject({ frozen: true, left: 10_000_000 - 3_000 });
+    expect(await ending()).toBe(1);
+    expect(await speak(ada)).toBe("FROZEN");
+    expect(await ada.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("FROZEN");
+    const note = `${ada.id}:${payment.id}:blocked`;
+    expect((await waiting()).filter((id) => id === note)).toHaveLength(1);
+
+    const paid = shop.stripe.pay(session);
+    expect(paid.payment.id).toBe(payment.id);
+    await tellAll(shop, paid.messages);
+    expect(await wallet(ada)).toMatchObject({ frozen: true, left: 20_000_000 - 3_000 });
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "ada@example.com", frozen: false });
+    expect(await waiting()).not.toContain(note);
+    await tell(shop, shop.stripe.message("payment_intent.succeeded", shop.stripe.get(payment.id)));
+    expect(await wallet(ada)).toMatchObject({ frozen: false });
+    expect(await speak(ada)).toBe("done");
+  });
+
+  test("is seen when the message about the block comes after another card has paid, or never comes", async () => {
+    const bob = await visitor(shop.cloud, "bob");
+    const session = await order(bob, "TopUp10");
+    const blocked = shop.stripe.refuseCard(session, "blocked");
+    await tellAll(shop, shop.stripe.pay(session).messages);
+    expect(await wallet(bob)).toMatchObject({ frozen: true, left: 10_000_000 });
+    expect(await tellAll(shop, blocked.messages)).toEqual([200]);
+
+    const cleo = await visitor(shop.cloud, "cleo");
+    shop.stripe.secondsAgo = DAY;
+    shop.stripe.refuseCard(await order(cleo, "TopUp10"), "blocked");
+    shop.stripe.secondsAgo = 0;
+    expect(await wallet(cleo)).toMatchObject({ frozen: false });
+    await runTheClock();
+    expect(await wallet(cleo)).toMatchObject({ frozen: true });
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "cleo@example.com", frozen: false });
+    await runTheClock();
+    expect(await wallet(cleo)).toMatchObject({ frozen: false });
+  });
+
+  test("that the bank only refuses changes nothing", async () => {
+    const dot = await visitor(shop.cloud, "dot");
+    const session = await order(dot, "TopUp10");
+    const { payment, messages } = shop.stripe.refuseCard(session, "issuer_declined");
+    expect(await tellAll(shop, messages)).toEqual([200]);
+    expect(await wallet(dot)).toMatchObject({ frozen: false, left: 0 });
+    await tellAll(shop, shop.stripe.pay(session).messages);
+    expect(await speak(dot)).toBe("done");
+    expect((await waiting()).filter((id) => id.includes(payment.id))).toEqual([]);
+  });
+
+  test("that is disputed ends a call that is running, and a won dispute ends no later one", async () => {
+    const eli = await visitor(shop.cloud, "eli");
+    const { messages, payment } = shop.stripe.pay(await order(eli, "Pro"));
+    await tellAll(shop, messages);
+    const first = await callOf(eli, "call_eli");
+    expect(await first()).toBe(0);
+    await tellAll(shop, shop.stripe.dispute(payment.id));
+    expect(await first()).toBe(1);
+    expect(await wallet(eli)).toMatchObject({ frozen: false, disputed: true });
+    await shop.cloud.env.DB.prepare("UPDATE calls SET ending = 0 WHERE id = 'call_eli'").run();
+    await tell(shop, shop.stripe.decide(payment.id, "won"));
+    expect(await first()).toBe(0);
+    expect(await speak(eli)).toBe("done");
+  });
+});
+
+// spec/cloud/money.md, "Story: Move from Link to Pro"
+describe("Moving from Link to Pro", () => {
+  const MONTH = 30 * DAY;
+  const linkDaysAgo = async (name: string, days: number) => {
+    const person = await visitor(shop.cloud, name);
+    const session = await order(person, "Link");
+    shop.stripe.secondsAgo = days * DAY;
+    const link = shop.stripe.pay(session);
+    const plan = shop.stripe.all("subscription")[0]?.id ?? "";
+    shop.stripe.secondsAgo = 0;
+    await tellAll(shop, link.messages);
+    return { person, link, plan };
+  };
+  const givenBack = (paymentId: string) => shop.stripe.all("refund").filter((refund) => refund.payment_intent === paymentId).map((refund) => refund.amount);
+
+  // spec/cloud/money.md, "Story: Move from Link to Pro / A move gives back the Link days that were not used"
+  test("sells the whole Pro at once, ends the Link and gives back the days that were not used, once", async () => {
+    const { stripe } = shop;
+    const { person, link, plan } = await linkDaysAgo("mia", 10);
+    const { url } = await person.ask("POST /api/cloud/checkout", { item: "Pro" });
+    expect(new URL(url).hostname).toBe("checkout.stripe.com");
+    expect(stripe.get(plan).status).toBe("active");
+    expect(await wallet(person)).toMatchObject({ plan: { item: "Link", ending: false, open: true } });
+
+    const pro = stripe.pay(sessionOf(url));
+    await Promise.all([...pro.messages, ...pro.messages].map((message) => tell(shop, message)));
+    await tellAll(shop, pro.messages.map((message) => ({ ...message, id: `${message.id}_again` })));
+    expect(await wallet(person)).toMatchObject({ left: TWENTY_DOLLARS, frozen: false, plan: { item: "Pro", ending: false, open: true } });
+    expect((await wallet(person)).plan.paidUntil).toBe(pro.payment.created + MONTH);
+    expect(stripe.get(plan).status).toBe("canceled");
+    const exact = (500 * (link.payment.created + MONTH - pro.payment.created)) / MONTH;
+    expect(givenBack(link.payment.id)).toEqual([Math.ceil(exact)]);
+    expect(Math.ceil(exact)).toBeGreaterThanOrEqual(333);
+
+    await tell(shop, stripe.message("charge.refunded", stripe.get(String(stripe.get(link.payment.id).latest_charge))));
+    expect(await wallet(person)).toMatchObject({ left: TWENTY_DOLLARS, plan: { item: "Pro" } });
+    expect((await waiting()).filter((id) => id.endsWith(":twice") && id.includes(plan))).toEqual([]);
+    await tellAll(shop, stripe.renew(stripe.all("subscription")[0]?.id ?? "").messages);
+    expect(givenBack(link.payment.id)).toHaveLength(1);
+    expect((await wallet(person)).left).toBe(2 * TWENTY_DOLLARS);
+  });
+
+  test("gives back no more than was kept, and nothing for a month that is over", async () => {
+    const part = await linkDaysAgo("nia", 0);
+    await tellAll(shop, shop.stripe.refund(part.link.payment.id, 200));
+    await tellAll(shop, shop.stripe.pay(await order(part.person, "Pro")).messages);
+    expect(givenBack(part.link.payment.id)).toEqual([300, 200]);
+
+    const over = await linkDaysAgo("ola", 31);
+    await tellAll(shop, shop.stripe.pay(await order(over.person, "Pro")).messages);
+    expect(givenBack(over.link.payment.id)).toEqual([]);
+    expect(shop.stripe.get(over.plan).status).toBe("canceled");
+    expect((await wallet(over.person)).plan).toMatchObject({ item: "Pro", open: true });
+  });
+
+  test("goes on where it stopped when the line to Stripe breaks, and the daily comparison finishes one that was lost", async () => {
+    const { stripe } = shop;
+    const { person, link, plan } = await linkDaysAgo("pam", 15);
+    const { messages } = stripe.pay(await order(person, "Pro"));
+    const [completed] = messages as [StripeMessage];
+    for (const step of ["DELETE /v1/subscriptions/:id", "GET /v1/refunds", "POST /v1/refunds"]) {
+      stripe.cutAfter = step;
+      expect(await tell(shop, completed), step).toBe(502);
+    }
+    await runTheClock();
+    expect(givenBack(link.payment.id)).toHaveLength(1);
+    expect(stripe.get(plan).status).toBe("canceled");
+    expect((await wallet(person)).plan).toMatchObject({ item: "Pro", open: true });
+    expect(await tell(shop, completed)).toBe(200);
+    expect(givenBack(link.payment.id)).toHaveLength(1);
+  });
+
+  // spec/cloud/money.md, "Story: Move from Link to Pro / Only Link moves to Pro while its month runs"
+  test("is the only change of plan while a month runs, and changes nothing until Pro is paid", async () => {
+    const { person, link, plan } = await linkDaysAgo("rob", 5);
+    expect(new URL((await person.ask("POST /api/cloud/checkout", { item: "Link" })).url).hostname).toBe("billing.stripe.com");
+    const session = await order(person, "Pro");
+    await tellAll(shop, shop.stripe.refuseCard(session, "issuer_declined").messages);
+    expect(await wallet(person)).toMatchObject({ left: 0, plan: { item: "Link", ending: false, open: true } });
+    expect([givenBack(link.payment.id), shop.stripe.get(plan).status]).toEqual([[], "active"]);
+    await tellAll(shop, shop.stripe.pay(session).messages);
+    expect(new URL((await person.ask("POST /api/cloud/checkout", { item: "Link" })).url).hostname).toBe("billing.stripe.com");
+    expect(new URL((await person.ask("POST /api/cloud/checkout", { item: "Pro" })).url).hostname).toBe("billing.stripe.com");
+  });
+
+  test("leaves a Link alone that was bought after Pro had ended, whatever is settled about the old Pro", async () => {
+    const { stripe } = shop;
+    const uma = await visitor(shop.cloud, "uma-back");
+    const old = stripe.pay(await order(uma, "Pro"));
+    await tellAll(shop, old.messages);
+    const ended = stripe.change(stripe.all("subscription")[0]?.id ?? "", { status: "canceled" });
+    await tell(shop, stripe.message("customer.subscription.deleted", ended));
+
+    const link = stripe.pay(await order(uma, "Link"));
+    const plan = stripe.all("subscription")[0]?.id ?? "";
+    await tellAll(shop, link.messages);
+    await tellAll(shop, stripe.dispute(old.payment.id));
+    await tell(shop, stripe.decide(old.payment.id, "won"));
+    await runTheClock();
+    expect(stripe.get(plan).status).toBe("active");
+    expect(givenBack(link.payment.id)).toEqual([]);
+  });
+
+  test("gives a Link back whole that was paid after Pro", async () => {
+    const { stripe } = shop;
+    const vic = await visitor(shop.cloud, "vic-late");
+    const forgotten = await order(vic, "Link");
+    const pro = stripe.pay(await order(vic, "Pro"));
+    await tellAll(shop, pro.messages);
+    const link = stripe.pay(forgotten);
+    await tellAll(shop, link.messages);
+    await runTheClock();
+    expect(givenBack(link.payment.id)).toEqual([500]);
+    expect(stripe.get(String(stripe.all("subscription")[0]?.id)).status).toBe("canceled");
+    expect((await wallet(vic)).plan).toMatchObject({ item: "Pro", open: true });
   });
 });
 

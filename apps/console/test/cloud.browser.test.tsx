@@ -1,4 +1,4 @@
-// spec/core/plans.md, "Story: See what hosting costs"; spec/core/plans.md, "Story: Call as myself with fifteen minutes free"; spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+// spec/core/plans.md, "Story: See what hosting costs"; spec/core/plans.md, "Story: Call as myself with fifteen minutes free"; spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/money.md, "Story: Move from Link to Pro"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
@@ -7,7 +7,7 @@ import { cdp, page } from "vitest/browser";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
 import { LIVE_SNAPSHOT } from "./live-snapshot.ts";
-import { NEW_KEY, OWNER, RIGHT_CODE, SUPPORT, StandIn } from "./stand-in.ts";
+import { NEW_KEY, OWNER, RIGHT_CODE, ROBOT_SITE_KEY, SUPPORT, StandIn } from "./stand-in.ts";
 
 const SIZES = [
   { width: 375, height: 812, scheme: "light" },
@@ -22,6 +22,21 @@ let container: HTMLElement | undefined;
 let left: string[] = [];
 let lose: (request: Request) => boolean | Promise<boolean> = () => false;
 let onNavigate: (event: NavigateEvent) => void = () => undefined;
+
+const cloudflare = { answers: true, shown: 0, siteKeys: new Set<string>(), removed: 0 };
+
+const turnstile = {
+  render(box: HTMLElement, options: { readonly sitekey: string; readonly callback: (answer: string) => void }): string {
+    cloudflare.shown += 1;
+    cloudflare.siteKeys.add(options.sitekey);
+    box.textContent = "Cloudflare's check";
+    if (cloudflare.answers) options.callback(`answer-${String(cloudflare.shown)}`);
+    return `widget-${String(cloudflare.shown)}`;
+  },
+  remove(): void {
+    cloudflare.removed += 1;
+  },
+};
 
 function close(): void {
   root?.unmount();
@@ -93,6 +108,8 @@ beforeEach(() => {
   standIn = new StandIn(window.location.origin);
   left = [];
   lose = () => false;
+  Object.assign(cloudflare, { answers: true, shown: 0, siteKeys: new Set<string>(), removed: 0 });
+  Object.assign(window, { turnstile });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input instanceof Request ? input : new URL(input, window.location.origin), init);
     if (await lose(request)) throw new TypeError("The connection was lost");
@@ -162,8 +179,59 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     open("/billing?session=cs_1");
     await expect.element(words("Thank you.")).toBeVisible();
     await expect.element(words("Then it renews.")).toBeVisible();
-    await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
+    expect(words("To change plans, cancel the one you have").elements()).toHaveLength(0);
+
+    // spec/cloud/money.md, "Story: Move from Link to Pro / Only Link moves to Pro while its month runs"
+    await expect.element(words("the part of its month that you did not use goes back to your card")).toBeVisible();
     await looksRight();
+    const move = button("Move to Pro at Stripe");
+    const bound = move.element().closest("[data-story]");
+    expect([bound?.getAttribute("data-story"), bound?.getAttribute("data-quint")]).toEqual(['spec/cloud/money.md, "Story: Move from Link to Pro"', "mayOrderPlan"]);
+    await move.click();
+    await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session=cs_2"));
+    open("/billing?session=cs_2");
+    await expect.element(words("Pro, $20 a month")).toBeVisible();
+    await expect.element(words("Left to spend: $20")).toBeVisible();
+    await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
+    expect(page.getByRole("button", { name: /^Move to/ }).elements()).toHaveLength(0);
+    await looksRight();
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed"
+  test("a code is sent only after the robot check, and each new code needs a new check", async () => {
+    cloudflare.answers = false;
+    open("/sign-in");
+    const check = page.getByRole("group", { name: "Check that you are a person" });
+    await expect.element(check).toBeVisible();
+    expect([check.element().getAttribute("data-story"), check.element().getAttribute("data-quint")]).toEqual([
+      'spec/cloud/access.md, "Story: Open an account and keep my keys to myself"',
+      "maySendCode",
+    ]);
+    await page.getByLabelText("Your email").fill("ann@example.com");
+    cloudflare.answers = true;
+    await button("Send code").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The check that you are a person did not pass. Do it once more, then try again. A passkey works without it.");
+    expect(page.getByLabelText("Code from the email").elements()).toHaveLength(0);
+    await expect.element(page.getByLabelText("Your email")).toHaveValue("ann@example.com");
+    await looksRight();
+    await vi.waitFor(() => expect([cloudflare.shown, cloudflare.removed]).toEqual([2, 1]));
+
+    await button("Send code").click();
+    await expect.element(words("a code is on its way")).toBeVisible();
+    await vi.waitFor(() => expect(cloudflare.shown).toBe(3));
+    await button("Send a new code").click();
+    await vi.waitFor(() => expect(standIn.robotAnswers).toEqual(["answer-2", "answer-3"]));
+    expect([...cloudflare.siteKeys]).toEqual([ROBOT_SITE_KEY]);
+
+    standIn.desk.robotCheckReady = false;
+    standIn.signupsOpen = false;
+    standIn.enter(OWNER);
+    open("/desk");
+    await expect.element(words("Sign-ups stay closed until the robot check is set up.")).toBeVisible();
+    await looksRight();
+    open("/sign-in");
+    await expect.element(words("New accounts are closed for now.")).toBeVisible();
+    expect(check.elements()).toHaveLength(0);
   });
 
   // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"

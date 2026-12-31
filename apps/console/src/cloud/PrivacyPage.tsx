@@ -71,7 +71,7 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>Cloudflare</strong> runs the service, stores the list above, sends the sign-in emails and runs hosted
-          speech.
+          speech. Its check on the sign-in page looks at your browser and your internet address, to tell people from robots.
         </li>
         <li>
           <strong>Google</strong> counts visits to the public pages, where that is switched on.

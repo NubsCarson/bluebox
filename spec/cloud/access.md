@@ -159,6 +159,35 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 )
 ```
 
+### Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed
+
+Asking for a code needs a passed robot check. The page shows Cloudflare Turnstile, and the service itself asks Cloudflare whether the check was passed. It is asked of everybody in the same way, so nobody can learn who has an account. A check that was not passed, was used before or that Cloudflare does not confirm sends no code to anybody. A passkey needs no check. Without a key for the check, sign-ups cannot open, so the check is never skipped for somebody new. People who already have an account, and the owner of the service, can still get a code then. Cloudflare's published test keys pass everybody, so they count as no key, except on a person's own computer.
+
+```quint
+type CheckKey = NoKey | TestKey | RealKey
+
+pure def checkReady(key: CheckKey, onOwnComputer: bool): bool =
+  key == RealKey or (key == TestKey and onOwnComputer)
+
+pure def maySendCode(ready: bool, passed: bool): bool =
+  not(ready) or passed
+
+pure def newPersonMayEnter(doorOpen: bool, ready: bool, passed: bool): bool =
+  doorOpen and ready and maySendCode(ready, passed)
+
+pure def lawNobodyNewWithoutAPassedCheck(doorOpen: bool, ready: bool, passed: bool): bool =
+  newPersonMayEnter(doorOpen, ready, passed) implies passed
+
+pure def lawWithoutAKeySignupsStayClosed(doorOpen: bool, onOwnComputer: bool, passed: bool): bool =
+  not(newPersonMayEnter(doorOpen, checkReady(NoKey, onOwnComputer), passed))
+
+pure def lawATestKeyOpensNothingOnline(doorOpen: bool, passed: bool): bool =
+  not(newPersonMayEnter(doorOpen, checkReady(TestKey, false), passed))
+
+pure def lawAFailedCheckSendsNoCode(key: CheckKey, onOwnComputer: bool): bool =
+  checkReady(key, onOwnComputer) implies not(maySendCode(checkReady(key, onOwnComputer), false))
+```
+
 ### A key belongs to one account for ever and never works again once it is removed
 
 This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.

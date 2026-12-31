@@ -145,7 +145,7 @@ To see all of them without a service, a database or Stripe, run `pnpm --filter @
 
 ### Settings
 
-All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets go to Cloudflare as secrets. To try real Stripe pages on your own computer, `node scripts/setup-stripe.mjs --local` saves a test key and the price ids in `apps/cloud/.dev.vars`, which git ignores. It never saves a live key there. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
+All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets and `TURNSTILE_SECRET_KEY` go to Cloudflare as secrets. To try real Stripe pages on your own computer, `node scripts/setup-stripe.mjs --local` saves a test key and the price ids in `apps/cloud/.dev.vars`, which git ignores. It never saves a live key there. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API`, `CLOUD_ROBOT_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
 
 ### Try all of it on your own computer
 
@@ -155,7 +155,7 @@ pnpm build
 pnpm --filter @bluebox/cloud run try
 ```
 
-This starts the real service at `http://localhost:5340` and a second page at `http://127.0.0.1:5341` that plays the world outside: the letters with sign-in codes, a Stripe page without a card, refunds and disputes, a pretend computer with its own Bluebox, and an online agent. It uses the ports 5340 to 5347. Nothing leaves your computer, and everything is deleted when you stop it.
+This starts the real service at `http://localhost:5340` and a second page at `http://127.0.0.1:5341` that plays the world outside: the letters with sign-in codes, a Stripe page without a card, refunds and disputes, a pretend computer with its own Bluebox, and an online agent. It uses the ports 5340 to 5348. The sign-in page loads Cloudflare's robot check with its published test key, so your browser asks Cloudflare for that script. Nothing else leaves your computer, and everything is deleted when you stop it.
 
 `pnpm --filter @bluebox/cloud run walk` goes the whole way by itself in a browser: sign up, buy, connect a computer, let an agent in, speak, reach the limit, a refund, a dispute, delete the account, come back. It needs a test browser. Get it once with `pnpm --filter @bluebox/cloud exec playwright install chromium`. With `--pictures /full/path/to/a/folder` at the end it saves a picture of every screen, in two sizes, light and dark.
 
@@ -191,6 +191,8 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 
 **After the first publish**, sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then. A new key or passkey needs a sign-in from the last hour.
 
+**Before you open sign-ups**, make a Turnstile widget in the Cloudflare dashboard for the hostname `cloud.blueboxphone.com`. Add its site key to the Worker as the variable `TURNSTILE_SITE_KEY`, and its secret key as the secret `TURNSTILE_SECRET_KEY`. Without both, `/desk` refuses to open sign-ups, and you can still sign in yourself. From then on everybody who asks for a code passes the check, you too. If Cloudflare does not answer, no code is sent. A passkey still works.
+
 **To sell.** Try it with Stripe's test keys first. While a test key is in, only you can buy and sign-ups cannot open, so nobody gets real speech for a test card. The owner page says "Payments are tests". Before you change to the live keys, delete the test database with `npx wrangler d1 delete bluebox-cloud` and publish again, which makes an empty one. Stripe's test customers do not exist with live keys.
 
 1. Run this and paste your Stripe test key. The key stays hidden:
@@ -204,18 +206,25 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 3. Stripe shows the secret of a webhook only once. If you lost it, delete the webhook in Stripe and run the script again.
 4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. People who already have that plan keep it. To change a price id, write the new one first and keep the old one after a comma. Add `CLOUD_SUPPORT_EMAIL` with the address customers can write to. A later publish keeps all of them.
 5. Buy a Link with your own card and give the money back in Stripe. That is the first real proof. For this, open links on `/desk`.
-6. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
-7. Change the texts that say hosting is not open: "What Is Free, and What We Host" and "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
+6. In Stripe, open Radar, Rules, and add this rule to block a card that was disputed before. Stripe may ask for its paid Radar plan for a rule of your own:
+
+   ```text
+   Block if :dispute_count_on_card_number_all_time: >= 1
+   ```
+
+   The service puts an account on hold when Stripe blocks one of its payments. Stripe can be wrong about a card, so look at the note on `/desk` and lift the hold for an honest customer.
+7. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
+8. Change the texts that say hosting is not open: "What Is Free, and What We Host" and "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
 
 **When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work, hangs up all links and lets nobody new in. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
 
 ### What is not done
 
 - No real Stripe, Cloudflare or email yet. Everything above was tried with stand-ins.
-- No protection against robots at sign-up beyond limits: for each visitor, for each mailbox (a plus sign or dots in the address do not make a new one), 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached. Add a robot check, such as Cloudflare Turnstile, before you open sign-ups widely.
-- A person on hold can still come back with another email address. A rule in Stripe Radar can catch the same card.
+- The robot check was tried with Cloudflare's published test keys only, never with a real widget. Behind it are limits: for each visitor, for each mailbox (a plus sign or dots in the address do not make a new one), 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached.
+- A person on hold can still come back with another email address. The Radar rule above catches a card that was disputed. You have to switch it on.
 - The passkey check is our own code. Somebody else should review it.
-- Nobody can move from Link to Pro directly. They cancel and wait until the paid month ends.
+- Link to Pro is the only change of plan that works at once. For any other, people cancel and wait until the paid month ends.
 - The terms and the privacy page are drafts.
 
 ---

@@ -2,6 +2,7 @@ import type { AccountView, CloudCalls } from "@bluebox/core";
 import { SESSION_COOKIE } from "../src/session.vibe";
 import { PUBLIC_URL, type RunningCloud } from "./cloud.ts";
 import type { FakeMail } from "./fake-mail.ts";
+import { ROBOT_ANSWER } from "./fake-robots.ts";
 
 type Gives<K extends keyof CloudCalls> = CloudCalls[K]["gives"];
 
@@ -55,7 +56,7 @@ export class Visitor {
   }
 
   async enter(mail: FakeMail, email: string): Promise<AccountView> {
-    const { codeId } = (await this.ask("POST /api/cloud/codes", { email })).body;
+    const { codeId } = (await this.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).body;
     const answer = await this.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor(email) });
     this.keep(answer.cookie);
     return answer.body;

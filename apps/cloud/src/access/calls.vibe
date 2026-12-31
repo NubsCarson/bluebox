@@ -16,6 +16,7 @@ import { cameFromOurPages } from "../session.vibe"
 import { NO_COOKIE, askCode, openSession, tryCode } from "./sign-in.vibe"
 
 const LONGEST_TEXT = 320
+const LONGEST_ROBOT_CHECK = 2_048
 const LONGEST_WINDOW = 86_400
 
 effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
@@ -60,7 +61,12 @@ export const accessOpenCalls: OpenHandlers<
   "POST /api/cloud/codes": effect (asked) => {
     try fromOurPages(asked)
     const fields = try readFields(asked.request)
-    return { gives: try askCode(asked, try textField(fields, "email", LONGEST_TEXT)) }
+    const email = try textField(fields, "email", LONGEST_TEXT)
+    const robotCheck = typeof fields.robotCheck === "string" ? fields.robotCheck : ""
+    if (robotCheck.length > LONGEST_ROBOT_CHECK) {
+      throw new Refused({ code: "ROBOT_CHECK" })
+    }
+    return { gives: try askCode(asked, email, robotCheck) }
   },
   "POST /api/cloud/sessions": effect (asked) => {
     try fromOurPages(asked)

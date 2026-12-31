@@ -36,6 +36,10 @@
         "58c597af35a5",
         "2ccb71aa09e1"
       ],
+      "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed": [
+        "88cc508943f3",
+        "e9a940190e4b"
+      ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
         "5598946faee5",
         "08f52c9319a9",
@@ -102,6 +106,11 @@
         "cd36e54b55f2",
         "8186e334eb27"
       ],
+      "Story: Buy a plan or a top-up and get exactly that / A blocked or disputed card closes the paid work of its account": [
+        "733241a4537d",
+        "d24358158ae9",
+        "499dce8b12d9"
+      ],
       "Story: Buy a plan or a top-up and get exactly that / Test payments buy only for the owner": [
         "df6407f20401",
         "c84c3cacb7ce"
@@ -109,6 +118,18 @@
       "Story: Buy a plan or a top-up and get exactly that / Plan time is paid time that was not given back": [
         "267835d810be",
         "529240973233"
+      ],
+      "## Story: Move from Link to Pro": [
+        "aae3c7115b5b"
+      ],
+      "Story: Move from Link to Pro / Only Link moves to Pro while its month runs": [
+        "15a6e2a18cd2",
+        "b59ef9cb3fce"
+      ],
+      "Story: Move from Link to Pro / A move gives back the Link days that were not used": [
+        "5459e25da2ac",
+        "13020edbaf72",
+        "8186e334eb27"
       ]
     },
     "spec/console/index.md": {

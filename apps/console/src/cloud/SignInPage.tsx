@@ -8,6 +8,7 @@ import { callCloud, type Reply } from "./client.ts";
 import { fieldText } from "./forms.ts";
 import { leaveTo, nextPage } from "./leave.ts";
 import { AskForm, HostedOnly, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
+import { RobotCheck } from "./RobotCheck.tsx";
 import { passkeysWork, signInWithPasskey } from "./passkeys.ts";
 import { useWork } from "./state.ts";
 
@@ -20,12 +21,20 @@ interface Sent {
 
 export default function SignInPage({ address }: PageProps) {
   const [sent, setSent] = useState<Sent | null>(null);
+  const [robotCheck, setRobotCheck] = useState("");
+  const [asked, setAsked] = useState(0);
   const work = useWork();
   const next = nextPage(address.searchParams.get("next"));
 
   const enter = (reply: Reply<AccountView>) => (reply.ok ? leaveTo(next) : reply.refusal.message);
   const sendCode = (email: string) =>
-    work.run("POST /api/cloud/codes", { asks: { email } }, ({ codeId }) => setSent({ email, codeId }));
+    work.attempt(async () => {
+      const reply = await callCloud("POST /api/cloud/codes", { asks: { email, robotCheck } });
+      setAsked((before) => before + 1);
+      if (!reply.ok) return reply.refusal.message;
+      setSent({ email, codeId: reply.gives.codeId });
+      return "";
+    });
 
   return (
     <Page>
@@ -103,6 +112,8 @@ export default function SignInPage({ address }: PageProps) {
                 </div>
               </AskForm>
             )}
+
+            {offer.robotCheck === null ? null : <RobotCheck key={asked} siteKey={offer.robotCheck} onAnswer={setRobotCheck} />}
 
             <Problem message={work.problem} />
 

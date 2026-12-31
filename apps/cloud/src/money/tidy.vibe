@@ -1,6 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_LIMITS } from "@bluebox/core"
+import { cardIsBlocked } from "../../gen/cloud__money.ts"
 import type { Env } from "../env.vibe"
 import type { Refused } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
@@ -71,8 +72,22 @@ effect function paymentsToSettle(env: Env, now: number): readonly string[]!Refus
     ),
   )
   const known = new Map(results.map((row) => [row.id, row]))
+  const blocked = recent.filter((payment) => payment.status !== "succeeded" && cardIsBlocked(payment.latest_charge?.outcome?.type ?? ""))
+  const { results: moves } = try orDie(
+    tryPromise(() =>
+      env.DB.prepare(
+        `SELECT pro.id AS id FROM payments AS pro JOIN payments AS link ON link.account_id = pro.account_id
+         WHERE pro.item = 'Pro' AND pro.paid_until > ?1 AND pro.disputed = 0 AND pro.returned < pro.charged
+           AND link.item = 'Link' AND link.paid_until > ?1 AND link.disputed = 0 AND link.returned < link.charged`,
+      )
+        .bind(now)
+        .all<{ readonly id: string }>(),
+    ),
+  )
   return [
     ...new Set([
+      ...blocked.map((payment) => payment.id),
+      ...moves.map((move) => move.id),
       ...paid
         .filter((payment) => known.get(payment.id)?.returned !== (payment.latest_charge?.amount_refunded ?? 0))
         .map((payment) => payment.id),

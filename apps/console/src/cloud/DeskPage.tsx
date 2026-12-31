@@ -27,6 +27,12 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
       {view.testPayments ? (
         <Alert variant="info">Payments are tests. Only you can buy, and sign-ups stay closed until Stripe&apos;s live key is in.</Alert>
       ) : null}
+      {view.robotCheckReady ? null : (
+        <Alert variant="info">
+          Sign-ups stay closed until the robot check is set up. Put in the two keys of Cloudflare Turnstile: TURNSTILE_SITE_KEY and
+          TURNSTILE_SECRET_KEY.
+        </Alert>
+      )}
       {view.supportEmail === null ? (
         <Alert variant="info">Customers see no address to write to. Set CLOUD_SUPPORT_EMAIL before you open sign-ups.</Alert>
       ) : null}

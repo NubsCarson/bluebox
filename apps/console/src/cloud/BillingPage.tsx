@@ -58,8 +58,12 @@ function openAt(reply: Reply<{ readonly url: string }>): string {
 
 function BuyRow({ item, current, only }: { readonly item: Plans.Item; readonly current: Plans.Item | null; readonly only: boolean }) {
   const work = useWork();
+  const moves = current === "Link" && item === "Pro";
   return (
-    <li className="flex flex-col items-start gap-2 border-t-2 border-border pt-4 first:border-t-0 first:pt-0">
+    <li
+      {...(moves ? { "data-story": 'spec/cloud/money.md, "Story: Move from Link to Pro"', "data-quint": "mayOrderPlan" } : {})}
+      className="flex flex-col items-start gap-2 border-t-2 border-border pt-4 first:border-t-0 first:pt-0"
+    >
       <div className="flex w-full flex-wrap items-baseline justify-between gap-x-4">
         <h3 className="text-xl font-bold">
           {ITEM_NAMES[item]}
@@ -67,9 +71,15 @@ function BuyRow({ item, current, only }: { readonly item: Plans.Item; readonly c
         <span>{priceOf(item)}</span>
       </div>
       <p>You get {whatYouGet(item)}.</p>
+      {moves ? (
+        <p>
+          You pay {priceOf(item)} from today. Your {ITEM_NAMES[current]} ends when you have paid, and the part of its month that you
+          did not use goes back to your card.
+        </p>
+      ) : null}
       {item === current ? (
         <p className="text-muted-foreground">You have this plan.</p>
-      ) : current !== null && Plans.isMonthly(item) ? (
+      ) : current !== null && Plans.isMonthly(item) && !moves ? (
         <p className="text-muted-foreground">To change plans, cancel the one you have and wait until its paid month ends.</p>
       ) : (
         <PressButton
@@ -77,7 +87,7 @@ function BuyRow({ item, current, only }: { readonly item: Plans.Item; readonly c
           busy={work.busy}
           onPress={() => work.attempt(async () => openAt(await callCloud("POST /api/cloud/checkout", { asks: { item } })))}
         >
-          Pay for {ITEM_NAMES[item]} at Stripe
+          {moves ? "Move to" : "Pay for"} {ITEM_NAMES[item]} at Stripe
         </PressButton>
       )}
       <Problem message={work.problem} />
