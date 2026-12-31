@@ -883,8 +883,8 @@ effect function withWorker<A, E>(run: (worker: { readonly url: string; readonly 
   )
 }
 
-describe.runIf(inCi)('the voice worker tests in CI (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
-  it('have a Python to run with, so they are never skipped (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', () => {
+describe.runIf(inCi)('the voice worker tests in CI', () => {
+  it('have a Python to run with, so they are never skipped', () => {
     assert.strictEqual(workerPython === undefined, false)
   })
 })
