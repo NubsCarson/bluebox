@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import { CLOUD_ITEMS, CLOUD_METERS, CLOUD_TOKEN_KINDS, Plans, type OfferView } from "@bluebox/core"
 import { supportEmail, type Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
@@ -23,7 +23,7 @@ function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    (desk.speakingOpen || desk.listeningOpen || desk.callsOpen) && !desk.stopped,
+    (desk.speakingOpen || desk.listeningOpen || desk.callsOpen || desk.thinkingOpen) && !desk.stopped,
   )
 }
 
@@ -48,6 +48,11 @@ export effect function offer(env: Env): OfferView!! {
       offered: onSale(env, desk, item),
     })),
     prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter), open: open[meter] })),
+    tokenPrices: CLOUD_TOKEN_KINDS.map((kind) => ({
+      kind,
+      thousandPriceMicros: Plans.thousandPriceMicros(kind),
+      open: desk.thinkingOpen && !desk.stopped,
+    })),
   }
 }
 

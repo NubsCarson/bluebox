@@ -12,7 +12,7 @@ let ann: Visitor;
 
 beforeAll(async () => {
   shop = await openShop();
-  await shop.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0").run();
+  await shop.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0, calls_open = 0, thinking_open = 0").run();
   owner = await visitor(shop.cloud, "owner", OWNER_EMAIL);
   ann = await visitor(shop.cloud, "ann");
 }, 60_000);
@@ -38,10 +38,22 @@ describe("The owner's desk", () => {
   test("opens each service by itself, and sells only what can be used", async () => {
     expect(await onSale()).toEqual([]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Link" })).toBe("NOT_OPEN");
+    expect(await turn("thinkingOpen", true)).toMatchObject({ thinkingOpen: true, speakingOpen: false, listeningOpen: false, linksOpen: false });
+    expect(await onSale()).toEqual(["TopUp10", "TopUp25"]);
+    expect((await ann.ask("GET /api/cloud/offer")).tokenPrices).toEqual([
+      { kind: "TokensRead", thousandPriceMicros: 400, open: true },
+      { kind: "TokensWritten", thousandPriceMicros: 3_000, open: true },
+    ]);
+    expect(await turn("callsOpen", true)).toMatchObject({ callsOpen: true, thinkingOpen: true });
+    expect(await turn("thinkingOpen", false)).toMatchObject({ callsOpen: true, thinkingOpen: false });
+    expect(await onSale()).toEqual(["TopUp10", "TopUp25"]);
+    expect(await turn("callsOpen", false)).toMatchObject({ callsOpen: false, thinkingOpen: false });
+    expect(await onSale()).toEqual([]);
+    expect((await ann.ask("GET /api/cloud/offer")).tokenPrices?.map((price) => price.open)).toEqual([false, false]);
     await turn("linksOpen", true);
     expect(await onSale()).toEqual(["Link"]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Pro" })).toBe("NOT_OPEN");
-    expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false });
+    expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false, thinkingOpen: false });
     expect(await onSale()).toEqual(["Link", "Pro", "TopUp10", "TopUp25"]);
     expect((await ann.ask("GET /api/cloud/offer")).prices).toEqual([
       { meter: "SpokenLetters", unitPriceMicros: 30, open: true },

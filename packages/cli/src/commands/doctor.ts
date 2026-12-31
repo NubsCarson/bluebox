@@ -116,6 +116,7 @@ export const doctorCommand = defineCommand({
     ]);
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+    (await import("../account.ts")).useSavedModel(dataDir);
     const envReport = inspectVoiceEnvironment(dataDir);
     const nodeVersion = process.versions.node;
     const nodeMajor = Number.parseInt(nodeVersion.split(".")[0] ?? "0", 10);

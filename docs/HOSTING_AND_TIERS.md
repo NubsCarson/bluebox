@@ -2,7 +2,7 @@
 
 Bluebox is MIT-licensed, all of it, including the hosted service. Running it yourself is free and complete. It needs no account and never calls us.
 
-**Where hosting stands:** the hosted service is in `apps/cloud`. It works from sign-up to deleted account on one computer, with stand-ins for Stripe, email and the speech model. It has never run on Cloudflare, never talked to the real Stripe and never sent a real email. It is not open and nothing is for sale.
+**Where hosting stands:** the hosted service is in `apps/cloud`. It works from sign-up to deleted account on one computer, with stand-ins for Stripe, email, the speech model and the language model. It has never run on Cloudflare, never talked to the real Stripe and never sent a real email. It is not open and nothing is for sale.
 
 ---
 
@@ -18,7 +18,7 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 | Practice calls | Yes | Through a link to your own Bluebox |
 | Real calls | Yes, after your yes in your Mac's own window | Yes |
 | An address your online agents can reach | You set up your own tunnel | Yes, a link |
-| Has to be awake | Your computer | Your computer for a link. Not for calls or hosted speech |
+| Has to be awake | Your computer | Your computer for a link. Not for calls, hosted speech or thinking |
 
 `bluebox serve` is for one person on their own computer. `bluebox console` opens the Control Panel and hands your browser its key. The Control Panel, the relay and the page that approves an agent answer only that computer, also when a tunnel is in front of it. From outside, an agent reaches `/mcp` and the speech addresses, and only with the token of an agent you approved. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
@@ -44,6 +44,8 @@ Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md). An it
 | --- | ---: |
 | Speaking | $0.03 for 1,000 letters |
 | Listening to a file | $0.006 a minute, counted by the second |
+| Thinking, tokens the language model reads | $0.40 for a million, counted by the token |
+| Thinking, tokens the language model writes | $3.00 for a million, counted by the token |
 
 Money to spend does not expire. $20 paid shows as $20.
 
@@ -54,6 +56,7 @@ Each of these is written in `spec/` and proved by `pnpm check`.
 - **Pay first.** A job that the wallet cannot cover is refused before any work starts. Used money can never pass paid money.
 - **Count once.** A payment is known by its Stripe payment id. A message that comes twice, late or in the wrong order changes nothing.
 - **Charge only finished work.** The highest price is set aside, the real price is charged after the work succeeds, and the rest goes back.
+- **Thinking has a ceiling.** A request sets aside at most 4 cents: one token for each byte it sends, plus the longest answer it allows. It is charged for the tokens the model counted, and never more than was set aside.
 - **Refunds and disputes come back out.** An open dispute takes the whole payment out and refuses new work.
 - **Limits.** $25 a day for each account, $10 a day until seven days after its first payment, two jobs at the same time, and $50 a day for all customers together until the owner changes it. A job that failed costs the customer nothing, but it counts in those $50, because Cloudflare may bill it. An account with 100 failed jobs on one day waits until the next day. What a link used in a month stays with the account when the link is removed.
 - **One switch stops everything.** The next job after it is refused, and nobody new can open an account.
@@ -73,7 +76,7 @@ One Cloudflare Worker in `apps/cloud`, meant for `cloud.blueboxphone.com`. The p
 | Accounts, keys, projects, wallet lines, orders | D1, [`apps/cloud/migrations`](../apps/cloud/migrations) | Hashes of keys and sessions, never the keys |
 | One object for each link | Durable Object `Box` | The connection, approved agents, this month's counters. No text, no sound |
 | Cards, invoices, tax, cancelling | Stripe | We never see card numbers |
-| Speech | Cloudflare Workers AI | Nothing after the answer |
+| Speech and thinking | Cloudflare Workers AI | Nothing after the answer |
 
 The Mac program, the website and the service share one contract, [`packages/core/src/cloud.vibe`](../packages/core/src/cloud.vibe): prices, limits, every browser request with its answer, link messages, and the words for every refusal.
 
@@ -83,8 +86,11 @@ The Mac program, the website and the service share one contract, [`packages/core
 | `/api/cloud/account`, `/projects`, `/keys`, `/links`, `/asks`, `/wallet`, `/checkout`, `/portal` | A signed-in person, from our own pages only |
 | `/api/cloud/desk` | The owner |
 | `/api/cloud/links/claim`, `/link/<link>` | A person's own Bluebox |
+| `/api/cloud/keys/code` | A signed-in person, from our own pages only. It gives a code for a program |
+| `/api/cloud/keys/claim` | A program on the person's own computer, with that code |
 | `/mcp/<link>` and its sign-in pages under `/oauth/<link>` | An agent the person approved |
 | `/v1/voices`, `/v1/audio/speech`, `/v1/audio/transcriptions` | A key, see "Hosted speech" below |
+| `/v1/models`, `/v1/chat/completions` | A key, see "Hosted thinking" below |
 | `/stripe/webhook` | Stripe, checked by signature |
 
 A payment message from Stripe is only a doorbell. The service checks its signature, reads the payment back from Stripe and stores that answer. The credit comes from our price list, never from the amount in the message, so tax and other currencies cannot become money to spend.
@@ -118,6 +124,32 @@ A signed-in person writes a number and a task on `/calls`, and the service makes
 
 None of this has run against real Twilio, Cartesia or Anthropic yet. The tests use stand-ins at those three addresses.
 
+### Hosted thinking
+
+The language model that plans and speaks a call can run here, paid from the same wallet. The owner switches it on by itself, as `thinkingOpen`. The request and the answer have the shape of OpenAI's chat completions, so a program that speaks to OpenAI needs only another address and key:
+
+```sh
+curl https://cloud.blueboxphone.com/v1/chat/completions -H "Authorization: Bearer YOUR_KEY" \
+  -d '{"messages": [{"role": "user", "content": "Hello"}], "max_tokens": 200}'
+```
+
+- **Model:** one, `@cf/meta/llama-3.3-70b-instruct-fp8-fast` on Cloudflare Workers AI. `GET /v1/models` lists it. Whatever `model` a request names, this one answers. Its name is in one place, [`apps/cloud/src/speech/model.ts`](../apps/cloud/src/speech/model.ts).
+- **Takes:** `messages` with the roles system, user, assistant and tool, `max_tokens`, `temperature` from 0 to 2, `tools` of the type function, and `tool_choice` as "auto" or "none". An answer comes whole: there is no streaming.
+- **Gives:** `choices[0].message.content`, `choices[0].message.tool_calls` when the model calls a tool, and `usage.prompt_tokens` and `usage.completion_tokens`, which are what is charged.
+- **Limits:** a request of up to 64,000 bytes, and an answer of up to 4,096 tokens, or 1,024 when the request does not say.
+- **A refusal** is `{"error": "A_CODE", "message": "A sentence"}` with the codes in [`cloud.vibe`](../packages/core/src/cloud.vibe), like every other address here. It is not OpenAI's error shape.
+
+Cloudflare lists this model at $0.293 for a million tokens read and $2.253 for a million written. Our prices are at least 1.32 times that, as for speech.
+
+### A key for a program, without copying one
+
+A program on the person's own computer, such as a Mac app, gets its key this way:
+
+1. A page of ours, where the person is signed in, sends `POST /api/cloud/keys/code` with `{}`, or with a `name` for the key and the `projectId` it belongs to. It needs a sign-in from the last hour. The answer is `{"code": "ABCDE-23456", "expiresAt": 1700000000}`. The page shows the code.
+2. The person types the code into the program. The program sends `POST /api/cloud/keys/claim` with `{"code": "ABCDE-23456"}` and gets `{"key": "bbx_key_…"}`.
+
+The code works once, for ten minutes, and a new code ends the one before it. One visitor can try 30 codes an hour. The key is in the list on `/account` like every other and can be removed there at once. No page shows such a code yet: see "What is not done".
+
 ### The pages
 
 [`apps/console`](../apps/console) is built once and served in three places: by `bluebox serve`, on the public site and by the hosted service. A page finds out where it is by asking its own address, following [`spec/console/index.md`](../spec/console/index.md):
@@ -142,7 +174,7 @@ To see all of them without a service, a database or Stripe, run `pnpm --filter @
 
 ### Settings
 
-All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets go to Cloudflare as secrets. To try real Stripe pages on your own computer, `node scripts/setup-stripe.mjs --local` saves a test key and the price ids in `apps/cloud/.dev.vars`, which git ignores. It never saves a live key there. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`.
+All of them are in [`.env.example`](../.env.example) with empty values. The two Stripe secrets go to Cloudflare as secrets. To try real Stripe pages on your own computer, `node scripts/setup-stripe.mjs --local` saves a test key and the price ids in `apps/cloud/.dev.vars`, which git ignores. It never saves a live key there. `CLOUD_STRIPE_API`, `CLOUD_MAIL_API` and `CLOUD_SPEECH_API` are for tests and accept only an address on `127.0.0.1`. `CLOUD_SPEECH_API` plays the language model too.
 
 ### Try all of it on your own computer
 
@@ -163,7 +195,7 @@ pnpm --filter @bluebox/cloud run migrate:local
 pnpm --filter @bluebox/cloud run dev:cloud
 ```
 
-[`wrangler.jsonc`](../apps/cloud/wrangler.jsonc) is for local use only and has no speech model in it.
+[`wrangler.jsonc`](../apps/cloud/wrangler.jsonc) is for local use only and has no speech or language model in it.
 
 ### Put it online
 
@@ -201,7 +233,7 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 3. Stripe shows the secret of a webhook only once. If you lost it, delete the webhook in Stripe and run the script again.
 4. In the Cloudflare dashboard, add the price ids as variables of the Worker: `STRIPE_PRICE_LINK_MONTHLY`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. People who already have that plan keep it. To change a price id, write the new one first and keep the old one after a comma. Add `CLOUD_SUPPORT_EMAIL` with the address customers can write to. A later publish keeps all of them.
 5. Buy a Link with your own card and give the money back in Stripe. That is the first real proof. For this, open links on `/desk`.
-6. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
+6. On `/desk`, open links or speech, then sign-ups. Hosted speech and thinking also need `--speech` when you publish, which connects Cloudflare's models.
 7. Change the texts that say hosting is not open: "What Is Free, and What We Host" and "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
 
 **When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work, hangs up all links and lets nobody new in. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.
@@ -209,6 +241,8 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 ### What is not done
 
 - No real Stripe, Cloudflare or email yet. Everything above was tried with stand-ins.
+- Thinking never ran on Cloudflare's real model. How that model takes earlier tool calls and tool results, and whether it always counts its tokens, is not tried. An answer without a token count is treated as failed and costs nothing.
+- The pages do not know thinking yet. `/desk` has no switch for it, so the owner opens it with `POST /api/cloud/desk/switch` and `{"name": "thinkingOpen", "on": true}`. `/prices` has no row for it, `/account` writes a thinking charge as listening, and no page shows the code for a program.
 - No protection against robots at sign-up beyond limits: for each visitor, for each mailbox (a plus sign or dots in the address do not make a new one), 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached. Add a robot check, such as Cloudflare Turnstile, before you open sign-ups widely.
 - A person on hold can still come back with another email address. A rule in Stripe Radar can catch the same card.
 - The passkey check is our own code. Somebody else should review it.

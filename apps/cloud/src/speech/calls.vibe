@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds"
 import type { D1Database } from "@cloudflare/workers-types"
-import { CLOUD_LIMITS, CLOUD_VOICES, base64Encode } from "@bluebox/core"
+import { CLOUD_LIMITS, CLOUD_VOICES, base64Encode, type WalletLineMeter } from "@bluebox/core"
 import { bearerOf, readKey, type KeyHolder } from "../access/account.vibe"
 import { hasRoom, isUsedUp } from "../access/tries.vibe"
 import { Refused, json, readBytes, readFields, type Asked, type PlainRoute } from "../http.vibe"
@@ -19,7 +19,10 @@ const FILE_TOO_LARGE = `This file is too large. The most is ${CLOUD_LIMITS.speec
 const TOO_MANY_FAILED =
   "100 of your jobs failed today, so no more are started. Nothing was charged for them. It starts again at midnight UTC."
 
-effect function whoPays(asked: Asked, open: "speakingOpen" | "listeningOpen"): KeyHolder!Refused {
+export effect function whoPays(
+  asked: Asked,
+  open: "speakingOpen" | "listeningOpen" | "thinkingOpen",
+): KeyHolder!Refused {
   const desk = try readDesk(asked.env.DB)
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
@@ -38,36 +41,64 @@ function wrong(why: string): Refused {
   return new Refused({ code: "BAD_REQUEST", why })
 }
 
-effect function model<A>(work: () => Promise<A>): A!Refused {
+function failed(why?: string): Refused {
+  return new Refused({ code: "PROVIDER_FAILED", ...(why === undefined ? {} : { why }) })
+}
+
+export effect function model<A>(work: () => Promise<A>, why?: string): A!Refused {
   return (tryPromise(work) |> timeout(%, `${MODEL_SECONDS} seconds`)) catch effect () => {
-    throw new Refused({ code: "PROVIDER_FAILED" })
+    throw failed(why)
   }
 }
 
-effect function settle<A>(db: D1Database, held: Held, work: A!Refused, now: number): A!Refused {
+effect function settle<A, M extends WalletLineMeter>(
+  db: D1Database,
+  held: Held<M>,
+  work: A!Refused,
+  charge: (held: Held<M>, done: A) => void!Refused,
+  now: number,
+  why?: string,
+): A!Refused {
   return effect {
     const done = try work
-    try finish(db, held, held.mostUnits, now)
+    try charge(held, done)
     return done
   } catch effect () => {
     release(db, held, now) catch () => undefined
     try hasRoom(db, "job-failed", held.accountId, now)
-    throw new Refused({ code: "PROVIDER_FAILED" })
+    throw failed(why)
   }
 }
 
-effect function paid<A>(
+export effect function paid<A, M extends WalletLineMeter>(
   asked: Asked,
-  open: "speakingOpen" | "listeningOpen",
-  job: Pick<Job, "service" | "meter" | "mostUnits">,
+  open: "speakingOpen" | "listeningOpen" | "thinkingOpen",
+  start: (payer: KeyHolder) => Held<M>!Refused,
   work: A!Refused,
+  charge: (held: Held<M>, done: A) => void!Refused,
+  why?: string,
 ): A!Refused {
   const payer = try whoPays(asked, open)
   if (try isUsedUp(asked.env.DB, "job-failed", payer.accountId, asked.now)) {
     throw new Refused({ code: "TOO_OFTEN", why: TOO_MANY_FAILED })
   }
-  const held = try hold(asked.env.DB, { ...payer, ...job }, asked.now)
-  return try evenIfTheyLeave(asked.later, settle(asked.env.DB, held, work, asked.now))
+  const held = try start(payer)
+  return try evenIfTheyLeave(asked.later, settle(asked.env.DB, held, work, charge, asked.now, why))
+}
+
+effect function paidSpeech<A>(
+  asked: Asked,
+  open: "speakingOpen" | "listeningOpen",
+  job: Pick<Job, "service" | "meter" | "mostUnits">,
+  work: A!Refused,
+): A!Refused {
+  return try paid(
+    asked,
+    open,
+    (payer) => hold(asked.env.DB, { ...payer, ...job }, asked.now),
+    work,
+    (held) => finish(asked.env.DB, held, held.mostUnits, asked.now),
+  )
 }
 
 effect function speak(asked: Asked): Response!Refused {
@@ -89,7 +120,7 @@ effect function speak(asked: Asked): Response!Refused {
       why: `This text has ${letters} letters. The most in one request is ${CLOUD_LIMITS.speechLetters}.`,
     })
   }
-  const samples = try paid(
+  const samples = try paidSpeech(
     asked,
     "speakingOpen",
     { service: "Speaking", meter: "SpokenLetters", mostUnits: letters },
@@ -139,7 +170,7 @@ effect function listen(asked: Asked): Response!Refused {
   if (sound === undefined) {
     throw wrong("Only 16-bit WAV files work here, with one or two channels and 8,000 to 48,000 samples a second.")
   }
-  const text = try paid(
+  const text = try paidSpeech(
     asked,
     "listeningOpen",
     { service: "Listening", meter: "HeardSeconds", mostUnits: secondsOf(sound) },
