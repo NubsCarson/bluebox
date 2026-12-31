@@ -2,9 +2,9 @@
 
 # bluebox
 
-**A local voice and a phone for any AI agent.**
+**AI that makes phone calls for you, in your own voice.**
 
-Your agent can speak, listen and, after your yes, make a phone call. The voices run on your own computer.
+Say whom to call and what you want. Bluebox calls, says that it is an AI, talks, and tells you what they said. Run it yourself on a Mac today, with voices that never leave your computer. A hosted service that calls from any browser is built and not open yet.
 
 <p>
   <a href="#formal-verification"><img src="https://img.shields.io/badge/Rules-Proved_in_Dafny-15803d?style=for-the-badge" alt="Rules proved in Dafny" /></a>
@@ -56,8 +56,12 @@ Nobody is called. `--caller-turn` is what the other side says, and Bluebox answe
 | | Run it yourself | Hosted by us |
 | --- | --- | --- |
 | Now | **Open.** Free, complete and MIT licensed | **Not open yet.** Nothing is for sale |
-| What it is | Local voices, listening, copying a voice with the speaker's consent (on a Mac with an Apple chip), practice calls, real calls from a Mac, and a connection for any agent | One web address that lets online agents reach the Bluebox on your own computer, and prepaid hosted speech |
+| What it is | Local voices, listening, copying a voice with the speaker's consent (on a Mac with an Apple chip), practice calls, real calls from a Mac, and a connection for any agent | Calls from a browser to numbers in the US and Canada, with a ready-made voice or a copy of your own. Also a link that lets online agents reach the Bluebox on your own computer, and prepaid speech and thinking |
+| Needs | A Mac and an iPhone for real calls, or an account with a phone company | A browser |
+| Recording | None. Bluebox keeps the written turns | Every call says that it is recorded. Only you can play it |
 | Account | None. It does not call us | An email address |
+
+What has run for real, and what only with stand-ins, is in [the hosting guide](docs/HOSTING_AND_TIERS.md#what-has-run-for-real-and-what-has-not).
 
 **Real calls need a Mac and a person's yes.** You say yes once to a number, in the Mac's own Touch ID or password window. Then you choose: Bluebox asks you before each call (`Supervised`), or calls to your saved numbers just go out (`bluebox policy posture LiveAutonomous`, which asks you once). No flag, web page or agent message can answer that window ([what this can and cannot do](#human-airgap-guarantee)). On Linux and in the container you get voices and practice calls. After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
 
@@ -65,7 +69,7 @@ Nobody is called. `--caller-turn` is what the other side says, and Bluebox answe
 
 1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Local voice (`127.0.0.1:4290` / `4291`):** Keeps the speech engines warm in memory: `Paradee-8M` and `Kokoro-82M` speak, `Pocket-TTS` speaks with a voice cloned with consent, and `Phonon-2 MLX`, `Faster-Whisper` and (if `fluidaudiocli` is installed) `FluidAudio Parakeet-v3` listen. All of it sits behind a **Cartesia- and OpenAI-compatible HTTP/WebSocket API**.
-3. **A phone that calls only the numbers you allowed:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and free local **`Rehearsal`** calls that dial nobody. Agents can look up your Mac contacts read-only (`contacts_search`), rehearse, prepare a call (`call_prepare`) and answer live turns. You keep the safety setting (`LocalSafe` / `Supervised` / `LiveAutonomous`), the list of allowed numbers and the Kill Switch. Bluebox does not record calls; it keeps the written turns.
+3. **A phone that calls only the numbers you allowed:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and free local **`Rehearsal`** calls that dial nobody. Agents can look up your Mac contacts read-only (`contacts_search`), rehearse, prepare a call (`call_prepare`) and answer live turns. You keep the safety setting (`LocalSafe` / `Supervised` / `LiveAutonomous`), the list of allowed numbers and the Kill Switch. A Bluebox on your own computer does not record calls; it keeps the written turns.
 
 ---
 
@@ -79,7 +83,7 @@ While `bluebox serve` is running, this button opens Cursor on your computer with
 
 An agent on a website, such as ChatGPT or Claude in the browser, runs on another computer and cannot read `127.0.0.1` on yours. It needs a public address for your Bluebox (`serve --issuer <url>`), and you pair it there.
 
-> Open **`http://127.0.0.1:4290/`** for the agent-first landing page (buttons that open **Antigravity, Codex, Claude Code, Grok Bot, Claude, Cursor, OpenClaw and Hermes** on this computer and the ChatGPT website, plus live `Paradee-8M` & `2600 Hz` showcase) and run **`pnpm bluebox console`** for the local **Control Panel** (Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, 1-click Setup, and emergency Kill Switch).
+> Run **`pnpm bluebox console`** for the local **Control Panel**: Calls for You, Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing, Setup and the emergency Kill Switch. `http://127.0.0.1:4290/` shows the same site as the public one, and its start buttons open the Control Panel.
 
 ---
 
@@ -91,9 +95,11 @@ Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](script
 
 `Bluebox.app` is the same Bluebox in a window: it starts the server and the voices and shows the Control Panel, and it stops them when you quit. It needs a Mac with an Apple chip and macOS 14.4 or later, and no command line tools: Node, uv and the call helpers are inside it, signed. The first time it opens it downloads the voices (about 4 GB). The command is inside the app, at `Bluebox.app/Contents/Resources/bluebox`.
 
-The app opens on **Calls for You**. Press New call and say whom to call and what you want. Bluebox's own agent looks up the number in your contacts, asks when something is missing, and shows the number and the task. Nothing is dialed until you press Call there and say yes in the Mac's Touch ID or password window; then Bluebox calls over your iPhone, talks, hangs up and tells you what was said. One session makes one call. The agent thinks with a language model in the cloud: sign in with a code from your account page once the hosted service is open, or enter the address and key of your own model.
+The app opens on **Calls for You**. Press New call and say whom to call and what you want. Bluebox's own agent looks up the number in your contacts, asks when something is missing, and shows the number and the task. Nothing is dialed until you press Call there and say yes in the Mac's Touch ID or password window; then Bluebox calls over your iPhone, talks, hangs up and tells you what was said. One session makes one call, and a session is forgotten when Bluebox stops. The agent thinks with a language model in the cloud: sign in with a code from your account page once the hosted service is open, or enter the address and key of your own model.
 
-Build it with `apps/mac/build.sh`, which writes `apps/mac/dist/Bluebox-<version>.dmg`. Set `BLUEBOX_SIGN_ID` to your Developer ID certificate to sign it, and `BLUEBOX_NOTARY_KEY`, `BLUEBOX_NOTARY_KEY_ID` and `BLUEBOX_NOTARY_ISSUER` to have Apple notarize it. It is not for the Mac App Store: a sandboxed app may not hear another app's call or press its buttons.
+**Setup** says whether this Mac can call and what is still missing. Bluebox places no call until all of these are there: [BlackHole 2ch](https://existential.audio/blackhole/), which it speaks through, BlueboxHelper switched on under Accessibility, so that it can press End, and running voices. Two things it cannot see, and Setup asks you to check them: Calls on Other Devices on the iPhone, and your yes to the macOS question about recording the sound of other apps.
+
+There is no download yet, and nobody has placed a real call from the app. Build it with `apps/mac/build.sh`, which writes `apps/mac/dist/Bluebox-<version>.dmg`. Set `BLUEBOX_SIGN_ID` to your Developer ID certificate to sign it, and `BLUEBOX_NOTARY_KEY`, `BLUEBOX_NOTARY_KEY_ID` and `BLUEBOX_NOTARY_ISSUER` to have Apple notarize it. Without notarizing, macOS warns on other Macs when the app is first opened. It is not for the Mac App Store: a sandboxed app may not hear another app's call or press its buttons.
 
 ### In a container
 
@@ -310,6 +316,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
 
 1. Install **BlackHole 2ch** separately (`brew install blackhole-2ch` — optional external GPL-3.0 virtual audio driver, never bundled or vendored by Bluebox) and enable **Calls on Other Devices** in iPhone Settings → Phone.
+   On the iPhone the switch is under Settings, Apps, Phone. Both devices need the same Apple Account, and FaceTime must be signed in on the Mac. Bluebox cannot see this from the Mac.
 2. Compile the included Swift helpers (`bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`) and install `sounddevice` for `packages/voice/native/bluebox_mac_duplex.py` (handled automatically by `setup-voice-env.sh` and verified by `bluebox setup` / `bluebox doctor`).
 3. Switch posture to `Supervised`, allowlist a destination number, and prepare, rehearse, or place a live call:
    ```sh
@@ -334,7 +341,7 @@ Bluebox enforces a strict, formally verified boundary between what an AI agent o
 - **A person decides who can be called:** Agents and external apps can search macOS Contacts read-only (`contacts_search`), rehearse (`call_rehearse`) and draft calls (`call_prepare`), but only `bluebox call live` places a real call. The Control Panel (`pnpm bluebox console`, answered only on this computer and only with its key) shows the task and the whole command for a prepared call: `pnpm bluebox call live --id <call>` takes the number, task, voice and kind from it. Under `Supervised` it opens the Mac's own Touch ID or password window with the number and the agent's whole task (up to 300 characters; a longer task is refused), and with any language model, voice server, voice, phone company, phone account or caller number picked for that call. The yes counts once, for that number and that task, for 30 seconds, and Bluebox dials only what the window showed. Pressing stop cancels every question asked before it. Under `LiveAutonomous` calls to saved numbers go out without that window, so any program or agent on this computer can call the numbers you saved, and only those. Switching to it, a new allowlist number and turning the stop switch off always need the same yes. No flag, console request or MCP message can give it. On a system without that window real calls stay off; rehearsals still work.
 - **What this cannot do:** It keeps an agent from approving itself through Bluebox's commands, MCP tools and Control Panel. It is not a wall against other programs on your computer. Any program that runs as you, for example a script written by an agent with a terminal, can get around the question: it can change Bluebox's code or files, load parts of it and answer in your place, or use your phone app directly. Give a terminal only to agents you trust with your phone.
 - **Stop really hangs up:** The Kill Switch, `bluebox call kill-all` and the stop button on one call cut the voice and hang up, on SIP, Twilio streams (with `TWILIO_AUTH_TOKEN`), Telnyx streams (with `TELNYX_API_KEY`) and Mac calls. The first two also block new calls, in every Bluebox data folder of your Mac user, until you turn that off with Touch ID or your password. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
-- **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls are not recorded. The proved rules already say that a recording would need a request and a given consent.
+- **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls from your own Bluebox are not recorded. The proved rules already say that a recording would need a request and a given consent.
 - **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name and everything it may do. The Control Panel shows the same list. An agent from outside can never delete a voice; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
 ---
@@ -362,7 +369,7 @@ Bluebox exposes two loopback services plus local `stdio` MCP so external CRMs an
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **467 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **529 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
@@ -371,12 +378,13 @@ The rules about safety, consent, money and links are written in `spec/` and prov
 | [`spec/call/index.md`](spec/call/index.md) | 67 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 40 | An agent can never approve itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 5 | The four above agree with each other |
-| [`spec/core/plans.md`](spec/core/plans.md) | 9 | Each price is above what it costs. Nothing is sold while it is switched off |
+| [`spec/core/session.md`](spec/core/session.md) | 28 | A call session calls only the number and the task you said yes to, once. No call starts from a Mac that cannot speak into it or end it |
+| [`spec/core/plans.md`](spec/core/plans.md) | 38 | Each price is above what it costs. Nothing is sold while it is switched off. A hosted call opens by saying that an AI is calling and that it is recorded, goes only to ordinary US and Canadian numbers, and never outlasts what is paid. No voice is copied without a recorded yes |
 | [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
 | [`spec/cloud/money.md`](spec/cloud/money.md) | 107 | Nobody spends more than they paid. Each payment counts once |
 | [`spec/cloud/desk.md`](spec/cloud/desk.md) | 37 | One switch stops all paid work |
 | [`spec/cloud/access.md`](spec/cloud/access.md) | 33 | A sign-in code works once. A removed key never works again |
-| [`spec/console/index.md`](spec/console/index.md) | 4 | A copy on your own computer sells nothing and never asks the hosted service |
+| [`spec/console/index.md`](spec/console/index.md) | 9 | A copy on your own computer sells nothing, never asks the hosted service and is never counted as a visit |
 
 ---
 
@@ -435,14 +443,15 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 | Path | Package | Role |
 | --- | --- | --- |
-| `spec/` | Rules | Written in Quint and proved in Dafny: voice, policy, call, pairing, core, console and the hosted service |
+| `spec/` | Rules | Written in Quint and proved in Dafny: voice, policy, call, call sessions, pairing, core, console and the hosted service |
 | `packages/core` | `@bluebox/core` | Generated Effect 4 / VibeLang state machines & shared pure functions |
 | `packages/voice` | `@bluebox/voice` | Warm Python voice daemon (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS`, `Phonon-2 MLX`, `Faster-Whisper`, `FluidAudio Parakeet-v3`), Swift CoreAudio helpers + `bluebox_mac_duplex.py`, Cartesia/OpenAI HTTP+WS router |
 | `packages/phone` | `@bluebox/phone` | Node 26 `node:sqlite` WAL store, encrypted secrets, CallBrain + Chat-Relay, Rehearsal / Carrier / Mac Continuity transports |
 | `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 14 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
-| `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, and the local console (`/console`) |
+| `apps/console` | `@bluebox/console` | The pages: the site (`/`) with prices, articles and the voice trial, the guide, calls and accounts for the hosted service, and the local console (`/console`) |
+| `apps/mac` | `Bluebox.app` | The Mac app: a window around the Control Panel, with Node, uv and the call helpers inside |
 | `apps/cloud` | `@bluebox/cloud` | The hosted service, off unless its owner switches it on. Running Bluebox yourself does not need it |
 | `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
 | `skills/bluebox/SKILL.md` | Agent Skill | Onboarding skill for any agent, served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
@@ -457,16 +466,21 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 Nothing here is needed to run Bluebox yourself.
 
-There is also a hosted service, in [`apps/cloud`](apps/cloud). **It is not open, and nothing is for sale.** When it opens it will sell two things: a *link*, one web address that lets online agents use the Bluebox on your own computer, and prepaid hosted speech. It makes no real phone calls and does not copy voices, and a link works only while your computer is awake.
+There is also a hosted service, in [`apps/cloud`](apps/cloud). **It is not open, and nothing is for sale.** It has never run against the real Twilio, Cartesia, Anthropic, Stripe or Cloudflare. This is what it does in the tests:
 
-You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
+- **Calls.** You write a number and a task in the browser, and it calls. Each call opens with "Hello, this is an AI assistant calling for a customer. This call is recorded." You read what was said and play the recording. 15 minutes free once, then $0.09 a minute. Ordinary numbers in the US and Canada, at most 30 minutes, one call at a time. It cannot answer calls.
+- **Your own voice.** A copy is made only from a recording in which you say "I agree that Bluebox may copy my voice." Anybody can try one without an account for two minutes, after which it is deleted. A trial copy never calls.
+- **Links.** One web address that lets online agents use the Bluebox on your own computer. It works only while that computer is awake, and dialing never passes it.
+- **Speech and thinking.** Prepaid voices, listening, and a language model by the token. The token prices, $0.40 for a million read and $3.00 for a million written, are a proposal: the owner has not accepted them yet.
+
+You can try accounts, links, payments and speech on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
 
 ```sh
 pnpm build
 pnpm --filter @bluebox/cloud run try
 ```
 
-Prices, limits and how it works are in [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md). `pnpm bluebox billing plans` prints the prices without going online.
+Prices, limits and how it works are in [`docs/HOSTING_AND_TIERS.md`](docs/HOSTING_AND_TIERS.md). `pnpm bluebox billing plans` prints the prices of plans, speech and thinking without going online.
 
 To check your copy of the source:
 

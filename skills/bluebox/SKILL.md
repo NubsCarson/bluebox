@@ -20,7 +20,7 @@ Bluebox is a **MIT-licensed**, local-first **Voice OS** and **Agent Phone** buil
    - When an AI agent (Claude Code, Codex, Antigravity, Grok Bot, OpenClaw, Hermes) is actively polling `call_relay_poll`, it drives the call live, without a local LLM.
    - Standalone fallback (CLI or 24/7 inbound SIP/Streams): `--llm-url` (Grok / OpenAI / OpenRouter) → **ElizaOS v4** (`:3000`, first-class optional, never forced) → **Local MLX (`:4292`) / Ollama (`:11434`) / LM Studio (`:1234`)**.
 
-You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and open the local Control Panel for the user (`pnpm bluebox console`, alongside the agent onboarding landing page at `http://127.0.0.1:4290/`) whenever human confirmation or pairing approval is required.
+You are acting as the user's agent frontend to Bluebox. Follow this skill to inspect local readiness, start or connect to the local daemon, synthesize/transcribe speech over the Cartesia-compatible local API, look up contacts read-only, rehearse or prepare phone calls safely, handle native macOS Phone Continuity dialogs cleanly after human approval, and open the local Control Panel for the user (`pnpm bluebox console`) whenever human confirmation or pairing approval is required.
 
 ---
 
@@ -34,6 +34,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
      curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
      ```
      After that, write `~/.local/bin/bluebox` wherever this skill says `pnpm bluebox` or `pnpm --silent bluebox`.
+   - If the user has `Bluebox.app` in Applications, nothing needs to be installed. Opening the app starts the server and the voices. Write `/Applications/Bluebox.app/Contents/Resources/bluebox` wherever this skill says `pnpm bluebox`. There is no public download of the app yet, so do not send the user to look for one.
    - To work on the source instead, ask where they'd like it (default `~/Git/bluebox`), then run:
      ```sh
      git clone https://github.com/NubsCarson/bluebox.git ~/Git/bluebox
@@ -45,7 +46,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - On macOS, `setup-voice-env.sh` automatically installs the local voice stack (`Paradee-8M`, `Kokoro-82M`, `Pocket-TTS` cloning, `Phonon-2 MLX`) and compiles `bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`.
 2. **Inspect readiness with `bluebox setup` & `bluebox doctor`:**
    - Ensure Node 26+ is on `PATH` (`node -v`).
-   - Run `pnpm --silent bluebox setup --json` and `pnpm --silent bluebox doctor --json` to show the user what is already green vs. optional.
+   - Run `pnpm --silent bluebox setup --json` and `pnpm --silent bluebox doctor --json` to show the user what is ready and what is not. In `setup`, `canCall` says whether this Mac can place a call, and `missing` names what it lacks. A line with the status `check` is something Bluebox cannot see, such as Calls on Other Devices on the iPhone: ask the user to look.
 3. **Ask 2 quick plain-English setup questions:**
    - **Phone Mode:**
      1. *Local Voice OS only* ($0 TTS/STT/cloning/Cartesia drop-in — no Mac permissions needed)
@@ -65,7 +66,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
    - Run `pnpm --silent bluebox setup --install-skill` to copy this `SKILL.md` into the user's detected global agent skill roots (`~/.agents/skills/bluebox`, `~/.claude/skills/bluebox`, `~/.gemini/antigravity/skills/bluebox`, `~/.codex/skills/bluebox`) so any future conversation automatically knows how to speak, listen, or place safe calls with Bluebox without re-explaining.
    - Register the `stdio` server (Section 1) in your agent runtime with the settings that `bluebox mcp --settings` prints (so your agent drives live calls directly via `call_relay_poll` / `call_relay_reply`!), or complete OAuth 2.1 PKCE pairing for remote/mobile agents.
 7. **Open the local Control Panel for the user (`pnpm bluebox console`):**
-   `http://127.0.0.1:4290/` serves the public landing & 1971 Blue Box hardware showcase, while `pnpm bluebox console` opens the Control Panel (Safety & Allowlist, Call Stage, Local Voice Lab, Agent Pairing, and 1-click Setup). Every high-trust action belongs strictly to the human in the local Console or local CLI.
+   It has the tabs Calls for You, Safety & Allowlist, Call Stage & Relay, Local Voice Lab, Agent Pairing and Setup. On **Calls for You** the person can ask Bluebox's own agent for a call without you: it proposes a number and a task, and calls only after the person presses Call and says yes in the Mac's own window. Never press Call there for them. Every high-trust action belongs strictly to the human in the local Console or local CLI.
 
 ---
 
@@ -76,7 +77,7 @@ When a new user opens your agent via a Bluebox deeplink (`Read <url>/SKILL.md an
 3. **NEVER use Computer Use or UI automation to bypass the Safety Airgap.** Built-in `bluebox-phone-ui`, agent-native Computer Use, `trycua/cua`, `steipete/Peekaboo`, or `amontlabs/lcu` may ONLY click macOS Phone Continuity's native OS dialogs (`Call <number>?` or FaceTime/Phone `End`) **after** the human has already approved the call in Bluebox, or asked you for this call while `LiveAutonomous` is on. Never use them to click Approve/Allowlist/Posture controls inside Bluebox's own Airgap Console or `/oauth/authorize`.
 4. **NEVER ask the user to paste API keys, passwords, or secrets into chat.** Keys belong in environment variables on the person's computer (see `.env.example`). Bluebox never prints them; `brain status` and `doctor` only say `hasApiKey`. Never pass raw secrets into call objectives or `call_relay_reply`.
 5. **NEVER clone a voice without explicit recorded speaker consent.** `voice_clone` requires `speakerConsent: true` (formally enforced by `Voice.Machine`).
-6. **NEVER say that a call was recorded.** Bluebox keeps the written turns of a call and no audio.
+6. **NEVER say that a call from this Bluebox was recorded.** It keeps the written turns of a call and no audio. Only the hosted service, a different thing that is not open yet, records its calls, and it says so at the start of each one.
 7. **Respect the exclusive CoreAudio route lease.** At most one `MacContinuity` call holds `audioLeaseOwner`, and the user's real microphone is never restored until hangup is confirmed (`needsHangup` guard). You cannot vouch for a hang-up: `call_hangup` presses `End` itself, and only the human can say that a call Bluebox cannot see is over.
 
 ---
@@ -156,7 +157,12 @@ Through that address the Control Panel stays closed, and the voice API needs the
 
 Only SHA-256 hashes of issued tokens are persisted (`0o600` atomic `<dataDir>/oauth-state.json`).
 
-**Hosted links (not open yet):** There is a hosted service, not open yet, that gives a person one web address for the Bluebox on their own computer, so that they need no tunnel. When it is open, the person runs `bluebox connect <code>` with a code from their account page. Do not tell the user that it is open, and never buy, sign up or approve an agent for them. Dialing, copying a voice and reading contacts never pass a link. It sells no phone lines and no caller IDs.
+**The hosted service (not open yet):** Do not tell the user that it is open, and never buy, sign up, record a voice or approve an agent for them. You need none of it to use this skill. When it opens, a person can use it for four things:
+
+- **A link:** one web address for the Bluebox on their own computer, so that they need no tunnel. The person runs `bluebox connect <code>` with a code from their account page. Dialing, copying a voice and reading contacts never pass a link.
+- **Calls:** the person writes a number and a task on its website, and it calls ordinary numbers in the US and Canada, with a ready-made voice or a copy of their own. Every call says first that an AI is calling and that it is recorded. There is no tool or key for agents to start such a call.
+- **Speech:** `/v1/audio/speech` and `/v1/audio/transcriptions` with a key.
+- **Thinking:** a language model at `/v1/chat/completions` with a key. Its prices are not settled, so name none.
 
 ---
 
