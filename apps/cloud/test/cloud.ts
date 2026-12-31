@@ -20,6 +20,10 @@ interface WranglerFile {
   readonly send_email: unknown;
 }
 
+const STARTS_AT_MS = 1_800_000_000_000;
+const { now } = Date;
+const aheadMs = STARTS_AT_MS - now();
+
 export interface RunningCloud {
   readonly fetch: TestHarness["fetch"];
   readonly env: Env;
@@ -33,10 +37,17 @@ export async function startCloud(vars: Readonly<Record<string, string>> = {}): P
   const server = createTestHarness({
     root,
     workers: [
-      { config: { ...local, vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...vars } } },
+      {
+        config: {
+          ...local,
+          main: "test/worker-with-clock.js",
+          vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...vars, CLOCK_AHEAD_MS: String(aheadMs) },
+        },
+      },
     ],
   });
   await server.listen();
+  Date.now = () => now() + aheadMs;
   const env = await server.getWorker<Env>().getEnv();
   const migrations = path.join(root, "migrations");
   for (const file of fs.readdirSync(migrations).sort()) {

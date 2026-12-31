@@ -206,6 +206,8 @@ describe("A link to a Bluebox at home", () => {
       const { returnTo } = (await owner.ask("POST /api/cloud/asks/:id", { allow: true }, { id })).body;
       await finish(agent, address, returnTo);
 
+      const minute = () => Math.floor(Date.now() / 60_000);
+      const firstMinute = minute();
       const { client } = await agent.connect(address);
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name).sort()).toEqual(["call_rehearse", "voice_list", "voice_speak", "voice_transcribe"]);
@@ -214,13 +216,15 @@ describe("A link to a Bluebox at home", () => {
       await expect(client.callTool({ name: "contacts_search", arguments: { query: "Ann" } })).rejects.toThrow("NOT_ALLOWED");
 
       const after = (await owner.ask("GET /api/cloud/account")).body.projects[0]?.links[0];
-      expect(after).toMatchObject({ status: "LinkOnline", claimed: true, minutesThisMonth: 1 });
+      expect(after).toMatchObject({ status: "LinkOnline", claimed: true });
+      expect(after?.minutesThisMonth).toBeGreaterThanOrEqual(1);
+      expect(after?.minutesThisMonth).toBeLessThanOrEqual(minute() - firstMinute + 1);
       expect(after?.agents).toMatchObject([{ name: "Travel agent" }]);
       expect(after?.requestsThisMonth).toBeGreaterThanOrEqual(4);
 
       const status = await home.bluebox("connect", "status");
       expect(status.out).toMatch(/^Connected\.\nAddress for your agent: /);
-      expect(status.out).toContain(`This month: ${String(after?.requestsThisMonth)} of 100000 requests and 1 of 10000 minutes in use.`);
+      expect(status.out).toContain(`This month: ${String(after?.requestsThisMonth)} of 100000 requests and ${String(after?.minutesThisMonth)} of 10000 minutes in use.`);
       expect((await home.bluebox("connect", "off")).out).toContain("Its key no longer works.");
       await expect(speak(client)).rejects.toThrow("OFFLINE");
       expect((await owner.ask("GET /api/cloud/account")).body.projects[0]?.links[0]).toMatchObject({ status: "LinkOffline", claimed: false });

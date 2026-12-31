@@ -60,6 +60,13 @@ class Someone {
     await this.page.getByRole("link", { name, exact: true }).click();
   }
 
+  async seesPrices(): Promise<void> {
+    await this.page.waitForURL(`${SERVICE}/#pricing`);
+    const prices = this.page.getByRole("region", { name: "Pricing", exact: true });
+    await prices.getByText("Every price").click();
+    await prices.getByText("for 1,000 letters").waitFor();
+  }
+
   async sees(...texts: readonly string[]): Promise<void> {
     for (const text of texts) await this.page.getByText(text).first().waitFor();
   }
@@ -121,7 +128,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   })) {
     await ann.open(address);
     await ann.page.getByRole("heading").first().waitFor();
-    if (screen === "prices-closed") await ann.sees("Nothing is for sale right now.");
+    if (screen === "prices-closed") await ann.seesPrices();
     await ann.shoot(screen);
   }
   await ann.open("/sign-in");
@@ -131,27 +138,31 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.press("Send code");
   await ann.page.getByLabel("Code from the email").waitFor();
   assert.equal(town.mail.letters.length, 0);
-  say("closed: nothing is for sale, and a stranger gets no code");
+  say("closed: the prices are shown, and a stranger gets no code");
 
   await owner.open("/desk");
   await owner.follow("Sign in");
   await owner.signIn(OWNER);
+  await owner.sees("Owner page");
+  await owner.open("/billing");
+  await owner.sees("Nothing is for sale right now.");
+  await owner.open("/desk");
   await owner.sees("Owner page");
   await owner.shoot("desk-closed");
   for (const door of ["sign-ups", "links", "speaking"]) {
     await owner.press(`Open ${door}`);
     await owner.button(`Close ${door}`).waitFor();
   }
-  say("owner: signed in with an emailed code and opened sign-ups, links and speaking");
+  say("owner: signed in with an emailed code, found nothing for sale, and opened sign-ups, links and speaking");
 
   await ann.open("/prices");
-  await ann.page.getByRole("link", { name: "Get Link", exact: true }).waitFor();
+  await ann.seesPrices();
   await ann.shoot("prices");
-  await ann.follow("Get Link");
-  await ann.follow("Sign in");
+  await ann.follow("Try For Free");
   await ann.page.getByLabel("Your email").waitFor();
   await ann.shoot("sign-in");
   await ann.signIn("ann@example.com");
+  await ann.follow("Billing");
   await ann.sees("You have no plan.");
   await ann.shoot("billing-link");
   await ann.buy("Link");

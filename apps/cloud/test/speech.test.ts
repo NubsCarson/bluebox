@@ -195,17 +195,22 @@ describe("Hosted speech", () => {
 
   test("lets two jobs run at once, not three, and spends the last cent once", async () => {
     speech.feel("is slow");
-    const three = (await Promise.all(["one", "two", "three"].map((text) => speak(text)))).map((answer) => answer.error).sort();
-    expect(three).toEqual(["", "", "BUSY"]);
+    const asked = speech.asked.length;
+    const three = ["one", "two", "three"].map((text) => speak(text));
+    expect((await Promise.race(three)).error).toBe("BUSY");
+    await expect.poll(() => speech.asked.length).toBe(asked + 2);
     speech.feel("well");
+    expect((await Promise.all(three)).map((answer) => answer.error).sort()).toEqual(["", "", "BUSY"]);
     const before = await moneyLeft();
     await cloud.env.DB.prepare("UPDATE wallets SET state = json_set(state, '$.used', json_extract(state, '$.used') + ?) WHERE account_id = ?")
       .bind(before - 300, accountId)
       .run();
     expect(await moneyLeft()).toBe(300);
     speech.feel("is slow");
-    const last = (await Promise.all([speak("a".repeat(10)), speak("b".repeat(10))])).map((answer) => answer.error).sort();
-    expect(last).toEqual(["", "NO_MONEY"]);
+    const last = ["a", "b"].map((letter) => speak(letter.repeat(10)));
+    expect((await Promise.race(last)).error).toBe("NO_MONEY");
+    speech.feel("well");
+    expect((await Promise.all(last)).map((answer) => answer.error).sort()).toEqual(["", "NO_MONEY"]);
     expect(await moneyLeft()).toBe(0);
     await cloud.env.DB.prepare("UPDATE wallets SET state = json_set(state, '$.used', json_extract(state, '$.used') - ?) WHERE account_id = ?")
       .bind(before - 300, accountId)
@@ -226,6 +231,7 @@ describe("Hosted speech", () => {
     await expect.poll(() => speech.asked.length).toBe(asked + 1);
     leave.abort();
     await expect(waiting).rejects.toThrow();
+    speech.feel("well");
     await expect.poll(async () => (await run(readWallet(cloud.env.DB, accountId))).holds.length, { timeout: 5_000 }).toBe(0);
     expect(before - (await moneyLeft())).toBe(3_000);
   });

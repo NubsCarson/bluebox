@@ -212,7 +212,7 @@ describe.skipIf(notMac)('stop while a Mac call is being started (spec/call/index
     await withFakeMac(async (mac) => {
       mac.set("open-delay", "1.2");
       const dial = prepareAndDial(mac);
-      await until(() => mac.steps().includes(`dial tel:${NUMBER}`), 10_000);
+      await until(() => mac.steps().includes(`dial tel:${NUMBER}`));
       const stopped = await cli(["call", "kill-all", "--data-dir", mac.dir]);
       expect(await dial).toContain("Stop was pressed");
       expectHungUpFirst(mac);
@@ -228,7 +228,7 @@ describe.skipIf(notMac)('stop while a Mac call is being started (spec/call/index
         const page = await consoleFor(store);
         await mcp("call_prepare", { destination: NUMBER, objective: "Book a table", callId: "m1" });
         const dial = mcp("call_dial", { callId: "m1" });
-        await until(() => mac.steps().includes(`dial tel:${NUMBER}`), 10_000);
+        await until(() => mac.steps().includes(`dial tel:${NUMBER}`));
         expect((await page("killCall", { callId: "m1" })).status).toBe(200);
         expect(await dial).toMatchObject({ error: "CALL_STOPPED" });
         expectHungUpFirst(mac);
@@ -242,7 +242,7 @@ describe.skipIf(notMac)('stop while a Mac call is being started (spec/call/index
       mac.set("open-delay", "0.8");
       mac.set("end-fails", "yes");
       const dial = prepareAndDial(mac);
-      await until(() => mac.steps().includes(`dial tel:${NUMBER}`), 10_000);
+      await until(() => mac.steps().includes(`dial tel:${NUMBER}`));
       expect(await cli(["call", "kill-all", "--data-dir", mac.dir])).toMatchObject({ code: 1, out: expect.stringContaining("STILL ON THE LINE") as string });
       expect(await dial).toContain("STILL ON THE LINE");
       expect(mac.steps()).not.toContain("mic Room Mic");
@@ -268,7 +268,7 @@ describe.skipIf(notMac)('stop while a Mac call is being started (spec/call/index
     await withFakeMac(async (mac) => {
       mac.set("doctor-delay", "1.0");
       const dial = prepareAndDial(mac);
-      await until(mac.arming, 10_000);
+      await until(mac.arming);
       expect((await cli(["call", "kill-all", "--data-dir", mac.dir])).code).toBe(0);
       expect(await dial).toContain("Stop was pressed");
       expect(mac.steps().filter((step) => step.startsWith("dial"))).toEqual([]);
@@ -287,7 +287,7 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
         mac.set("banner", "yes");
         mac.set("end-delay", endDelay);
         const call = mac.startCall(person(true).ask, "--auto-ui");
-        await until(() => mac.steps().includes(`dial tel:${NUMBER}`), 15_000);
+        await until(() => mac.steps().includes(`dial tel:${NUMBER}`));
         mac.set("helper-delay", helperDelay);
         await pause(stopAfterMs);
         const stopped = await cli(["call", "kill-all", "--data-dir", mac.dir]);
@@ -305,7 +305,7 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
       await withFakeMac(async (mac) => {
         if (callerSays !== undefined) mac.set("caller-says", callerSays);
         const call = mac.startCall(person(true).ask);
-        await until(mac.onCall, 15_000);
+        await until(() => spokenOn(mac).includes(AI_DISCLOSURE_LINE));
         await pause(4500);
         expect(spokenOn(mac).filter((text) => text === AI_DISCLOSURE_LINE)).toHaveLength(1);
         expect(spokenOn(mac)[0]).toBe(AI_DISCLOSURE_LINE);
@@ -320,13 +320,11 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");
       const call = mac.startCall(person(true).ask, "--auto-ui");
-      await until(mac.onCall, 15_000);
-      await pause(1500);
+      await until(mac.endSeen);
       mac.set("blind", "yes");
       await pause(3000);
       expect(mac.microphone()).toBe("BlackHole 2ch");
       mac.set("blind", undefined);
-      await pause(1000);
       mac.hangUpFarSide();
       expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("the other side hung up") as string });
       expect(mac.steps()).toEqual(["mic BlackHole 2ch", `dial tel:${NUMBER}`, "call pressed", "mic Room Mic"]);
@@ -337,8 +335,7 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");
       const call = mac.startCall(person(true).ask, "--auto-ui");
-      await until(mac.onCall, 15_000);
-      await pause(1500);
+      await until(mac.endSeen);
       mac.hangUpFarSide();
       expect(await cli(["call", "kill-all", "--data-dir", mac.dir])).toMatchObject({ code: 0 });
       expect((await call).out).not.toContain("STILL ON THE LINE");
@@ -364,7 +361,7 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
         withPhoneCompany(answerEverything, (company) =>
           withBlueboxStore(dir, async (store) => {
             const call = startSipCall(store, company.port, person(true).ask, { llmUrl: brain });
-            await until(call.answered, 4000);
+            await until(call.answered);
             await company.speakToBluebox();
             expect(await call.result).toMatchObject({ ok: true });
             expect(company.methods()).toEqual(["INVITE", "ACK", "BYE"]);
@@ -388,13 +385,13 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
             return heard as Promise<{ readonly turn: { readonly callId: string; readonly turnId: string; readonly heard: string } }>;
           };
           const first = waitForCaller("Hello who is this");
-          await until(() => fs.existsSync(path.join(mac.dir, "caller-says")), 5_000);
+          await until(() => fs.existsSync(path.join(mac.dir, "caller-says")));
           const call = mac.startCall(person(true).ask, "--objective", "Ask for the opening hours");
           const { turn } = await first;
           const normal = await mcp("call_relay_reply", { callId: turn.callId, turnId: turn.turnId, text: "We open at nine." });
           expect(normal).toMatchObject({ delivered: true, endCall: false, callEnded: false });
           expect(normal).not.toHaveProperty("hangsUpAfterSpeaking");
-          await until(() => spokenOn(mac).includes("We open at nine."), 10_000);
+          await until(() => spokenOn(mac).includes("We open at nine."));
           await pause(1500);
           expect(mac.onCall()).toBe(true);
 
@@ -452,10 +449,13 @@ describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, 
         const pressCtrlC = () => {
           for (const listener of process.listeners("SIGINT")) if (!interruptsBefore.includes(listener)) listener("SIGINT");
         };
-        pressCtrlC();
-        await pause(700);
-        pressCtrlC();
-        await until(() => questions.length > 1, 3000);
+        await vi.waitFor(
+          () => {
+            pressCtrlC();
+            expect(questions.length).toBeGreaterThan(1);
+          },
+          { timeout: 20_000, interval: 300 },
+        );
         expect(questions[1]).toContain("give your microphone back");
         const mcp = await mcpFor(store, person(true).ask);
         expect(await mcp("call_hangup", { callId, hangupConfirmed: true })).toMatchObject({ error: "STILL_ON_THE_LINE" });
@@ -490,7 +490,7 @@ describe('a SIP call counts as over only when the phone company says so (spec/ca
       withPhoneCompany(company, (phone) =>
         withBlueboxStore(dir, async (store) => {
           const call = startSipCall(store, phone.port, person(true).ask);
-          await until(() => phone.methods().includes("INVITE"), 3000);
+          await until(() => phone.methods().includes("INVITE"));
           await pause(200);
           const stopped = await cli(["call", "kill-all", "--data-dir", dir]);
           expect(await call.result).toMatchObject({ ok: true, stoppedBy: "stop all" });
@@ -518,7 +518,7 @@ describe('a SIP call counts as over only when the phone company says so (spec/ca
       withPhoneCompany(company, (phone) =>
         withBlueboxStore(dir, async (store) => {
           const call = startSipCall(store, phone.port, person(true).ask);
-          await until(() => invite !== "", 3000);
+          await until(() => invite !== "");
           expect((await cli(["call", "kill-all", "--data-dir", dir])).code).toBe(0);
           expect(await call.result).toMatchObject({ ok: true, stoppedBy: "stop all" });
           expect(ringing).toBe(true);
@@ -537,7 +537,7 @@ describe('a SIP call counts as over only when the phone company says so (spec/ca
         withPhoneCompany(company, (phone) =>
           withBlueboxStore(dir, async (store) => {
             const call = startSipCall(store, phone.port, person(true).ask, { finalAnswerTimeoutMs: 700 });
-            await until(() => phone.methods().includes("INVITE"), 3000);
+            await until(() => phone.methods().includes("INVITE"));
             await pause(200);
             const callId = (await latestCall(store))?.callId ?? "";
             const first = await cli(["call", "kill-all", "--data-dir", dir]);
@@ -604,7 +604,7 @@ describe('a SIP call counts as over only when the phone company says so (spec/ca
             withPhoneCompany((msg) => (msg.method === "BYE" && !byeWorks ? undefined : { status: "200 OK" }), (phone) =>
               withBlueboxStore(other, async (store) => {
                 const call = startSipCall(store, phone.port, person(true).ask, { finalAnswerTimeoutMs: 700 });
-                await until(call.answered, 4000);
+                await until(call.answered);
                 const callId = (await latestCall(store))?.callId ?? "";
                 const stopped = await cli(["call", "kill-all", "--data-dir", main]);
                 await call.result;
@@ -665,7 +665,10 @@ describe('phone company streams (spec/call/index.md, "Story: Prepare calls idemp
             });
             await new Promise<void>((resolve) => ws.once("open", () => resolve()));
             ws.send(JSON.stringify({ event: "start", start: { streamSid: `MZ${callSid}`, accountSid: "ACtest", callSid } }));
-            await pause(120);
+            await vi.waitFor(
+              async () => expect((await Effect.runPromise(store.listOwnedRunningCalls())).map((record) => record.remoteCallId)).toContain(callSid),
+              { timeout: 20_000 },
+            );
             return () => closed;
           };
           const firstClosed = await open("CAone");
@@ -734,7 +737,7 @@ describe('a stop and an approval cannot be undone or steered by an agent (spec/p
 
           const asked = person(true);
           const call = startSipCall(store, company.port, asked.ask, { objective: "x".repeat(300), llmUrl: "http://127.0.0.1:9/v1" });
-          await until(call.answered, 4000);
+          await until(call.answered);
           expect(asked.questions[0]).toContain("x".repeat(300));
           expect(asked.questions[0]).toContain("language model http://127.0.0.1:9/v1");
           await cli(["call", "kill-all", "--data-dir", dir]);
@@ -784,7 +787,7 @@ describe('a stop and an approval cannot be undone or steered by an agent (spec/p
           await mcp("call_prepare", { destination: NUMBER, objective: "x", callId: "only-a-plan" });
           expect(await mcp("policy_status")).toMatchObject({ activeCalls: 0 });
           const call = startSipCall(store, company.port, person(true).ask);
-          await until(call.answered, 4000);
+          await until(call.answered);
           expect(await mcp("policy_status")).toMatchObject({ activeCalls: 1 });
           await cli(["call", "kill-all", "--data-dir", dir]);
           await call.result;

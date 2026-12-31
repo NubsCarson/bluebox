@@ -46,7 +46,7 @@ describe.skipIf(notMac)('a Mac call is over only when its End button was seen an
           mac.set("banner", "yes");
           if (autoUi) mac.set("call-hidden", "yes");
           const call = mac.startCall(person(true).ask, ...(autoUi ? ["--auto-ui"] : []));
-          await until(mac.bannerShown, 15_000);
+          await until(mac.bannerShown);
           await pause(clickAfterMs);
           mac.personPressesCall(endAfterMs);
           await pause(300);
@@ -75,7 +75,7 @@ describe.skipIf(notMac)('a Mac call is over only when its End button was seen an
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");
       const call = mac.startCall(person(true).ask);
-      await until(mac.bannerShown, 15_000);
+      await until(mac.bannerShown);
       await pause(500);
       expect((await killAll(mac)).code).toBe(0);
       expect((await call).code).toBe(0);
@@ -88,7 +88,7 @@ describe.skipIf(notMac)('a Mac call is over only when its End button was seen an
     await withFakeMac(async (mac) => {
       mac.set("banner", "yes");
       const call = mac.startCall(person(true).ask);
-      await until(mac.bannerShown, 15_000);
+      await until(mac.bannerShown);
       fs.rmSync(path.join(mac.dir, "banner-shown"));
       expect(await killAll(mac)).toMatchObject({ code: 1, out: expect.stringContaining("STILL ON THE LINE") as string });
       expect(mac.microphone()).toBe(VIRTUAL);
@@ -137,7 +137,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
         withFakeMac(async (mac) => {
           mac.set("caller-says", "Hello who is this");
           const call = mac.startCall(person(true).ask);
-          await until(() => spokenOn(mac).length === 2, 15_000);
+          await until(() => spokenOn(mac).length === 2);
           sinceStart(29 * 60 + 40);
           await pause(2500);
           expect(mac.onCall()).toBe(true);
@@ -160,9 +160,11 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
         withFakeMac(async (mac) => {
           mac.set("end-fails", "yes");
           const call = mac.startCall(person(true).ask);
-          await until(() => spokenOn(mac).length === 1, 8000);
+          await withBlueboxStore(mac.dir, (store) =>
+            vi.waitFor(async () => expect(await agentTexts(store)).toEqual([AI_DISCLOSURE_LINE]), { timeout: 20_000 }),
+          );
           sinceStart(30 * 60 + 20);
-          await until(() => mac.steps().includes("end failed"), 15_000);
+          await until(() => mac.steps().includes("end failed"));
           await pause(1500);
           expect(mac.onCall()).toBe(true);
           expect(mac.microphone()).toBe(VIRTUAL);
@@ -183,7 +185,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
         withFakeMac(async (mac) => {
           mac.set("banner", "yes");
           const call = mac.startCall(person(true).ask);
-          await until(mac.bannerShown, 8000);
+          await until(mac.bannerShown);
           await pause(2500);
           sinceStart(30 * 60 + 20);
           expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("This call has lasted 30 minutes") as string });
@@ -200,7 +202,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
         withPhoneCompany((msg) => (confirmsBye || msg.method !== "BYE" ? { status: "200 OK" } : undefined), (company) =>
           withBlueboxStore(dir, async (store) => {
             const call = startSipCall(store, company.port, person(true).ask, { finalAnswerTimeoutMs: 700 });
-            await until(call.answered, 4000);
+            await until(call.answered);
             await vi.waitFor(async () => expect(await agentTexts(store)).toHaveLength(1), { timeout: 10_000 });
             sinceStart(29 * 60 + 40);
             await pause(2500);
@@ -349,7 +351,8 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
         await withServer(talkativeBrain(), async (port) => {
           const call = cli(live("--auto-ui", "--llm-url", `http://127.0.0.1:${String(port)}`), asked.ask);
           await mac.live();
-          await until(() => mac.steps().includes("end pressed"), 300);
+          await pause(300);
+          expect(mac.steps()).not.toContain("end pressed");
           await withBlueboxStore(mac.dir, async (store) => {
             expect(await Effect.runPromise(store.getCallRecord("m1"))).toMatchObject({ status: "CallLive", objective: "Book a table for two", voiceId: "am_puck" });
           });
@@ -414,7 +417,7 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
             const start = () =>
               cli(["call", "live", "--id", "once", "--sip-host", "127.0.0.1", "--sip-port", String(company.port), "--sip-user", "t", "--llm-url", `http://127.0.0.1:${String(brainPort)}`, "--data-dir", dir]);
             const first = start();
-            await until(() => company.methods().includes("ACK"), 8000);
+            await until(() => company.methods().includes("ACK"));
             expect(await start()).toMatchObject({ code: 1, out: expect.stringContaining("was used already") as string });
             await cli(["call", "kill-all", "--data-dir", dir]);
             await first;
@@ -447,7 +450,7 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
             expect(company.methods()).toEqual([]);
             const asked = person(true);
             const call = cli(live("c1"), asked.ask);
-            await until(() => company.methods().includes("ACK"), 8000);
+            await until(() => company.methods().includes("ACK"));
             await cli(["call", "kill-all", "--data-dir", dir]);
             await call;
             expect(asked.questions[0]).toContain('"Sell something"');

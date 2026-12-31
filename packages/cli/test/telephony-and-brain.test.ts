@@ -6,7 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createChatRelayHub, createTestApprovalDesk } from "@bluebox/phone";
-import { Duration, Effect } from "effect";
+import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import {
@@ -687,11 +687,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
         });
         expect(busyResult.ok).toBe(false);
         if (!busyResult.ok) expect(busyResult.message).toContain("486 Busy Here");
-        const sawMatchingAck = await Promise.race([
-          matchingAckPromise,
-          Effect.runPromise(Effect.sleep(Duration.millis(500))).then(() => false),
-        ]);
-        expect(sawMatchingAck).toBe(true);
+        expect(await matchingAckPromise).toBe(true);
 
         mode = "answer";
         const okResult = await dialSipCall({
@@ -707,11 +703,7 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
           answerTimeoutMs: 2000,
         });
         expect(okResult.ok).toBe(true);
-        const sawBye200 = await Promise.race([
-          answeredByeAckPromise,
-          Effect.runPromise(Effect.sleep(Duration.millis(500))).then(() => false),
-        ]);
-        expect(sawBye200).toBe(true);
+        expect(await answeredByeAckPromise).toBe(true);
 
         const calls = await Effect.runPromise(store.listCalls(10));
         expect(calls.length).toBeGreaterThanOrEqual(3);

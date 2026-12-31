@@ -12,25 +12,22 @@ const SCRIPT = path.resolve(import.meta.dirname, "../../../scripts/setup-stripe.
 const TEST_KEY = "sk_test_1234567890abcdef";
 const WEBHOOK = ["--webhook", "https://cloud.example.com"];
 const PERSON_AT_A_TERMINAL = `
-import os, pty, sys
+import os, pty, select, subprocess, sys
 key, *command = sys.argv[1:]
-pid, line = pty.fork()
-if pid == 0:
-    os.execvp(command[0], command)
+line, seat = pty.openpty()
+child = subprocess.Popen(command, stdin=seat, stdout=seat, stderr=seat)
 seen, typed = b"", False
 while True:
-    try:
-        piece = os.read(line, 4096)
-    except OSError:
+    over = child.poll() is not None
+    if select.select([line], [], [], 0 if over else 0.05)[0]:
+        seen += os.read(line, 4096)
+    elif over:
         break
-    if not piece:
-        break
-    seen += piece
     if not typed and b"nothing is shown" in seen and seen.endswith(b": "):
         typed = True
         os.write(line, key.encode() + b"\\r")
 sys.stdout.write(seen.decode())
-sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+sys.exit(child.returncode)
 `;
 
 describe("Setting up the shop in Stripe", () => {
@@ -94,22 +91,28 @@ describe("Setting up the shop in Stripe", () => {
     for (const secret of [TEST_KEY, FAKE_WEBHOOK_SECRET]) expect(first.shown + second.shown).not.toContain(secret);
   }, 30_000);
 
-  test("takes only a test key from a person, and makes nothing when something is wrong", async () => {
-    for (const [key, args, why] of [
-      ["sk_live_1234567890abcdef", ["--local"], "That is not a test key."],
-      ["sk_test_wrong1234567890", ["--local"], "Stripe said no (401)"],
-      [TEST_KEY, ["--live", "--local"], "A live key never goes into a local file."],
-      [TEST_KEY, WEBHOOK, "--webhook needs --put or --local"],
-      [TEST_KEY, ["--local", "--webhook", "http://cloud.example.com"], "--webhook needs an https address"],
-    ] as const) {
-      const { worked, shown } = await setUp(key, ...args);
-      expect(worked, why).toBe(false);
-      expect(shown).toContain(why);
-      expect(shown).not.toContain(key);
-    }
-    const piped = await run(process.execPath, [SCRIPT, "--folder", folder, "--local"]);
-    expect(piped).toMatchObject({ worked: false, shown: expect.stringContaining("Run this in a terminal") as string });
+  const nothingIsMade = () => {
     expect(stripe.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
     expect(fs.existsSync(path.join(folder, ".dev.vars"))).toBe(false);
+  };
+
+  test.each([
+    ["sk_live_1234567890abcdef", ["--local"], "That is not a test key."],
+    ["sk_test_wrong1234567890", ["--local"], "Stripe said no (401)"],
+    [TEST_KEY, ["--live", "--local"], "A live key never goes into a local file."],
+    [TEST_KEY, WEBHOOK, "--webhook needs --put or --local"],
+    [TEST_KEY, ["--local", "--webhook", "http://cloud.example.com"], "--webhook needs an https address"],
+  ] as const)("takes only a test key, and makes nothing when something is wrong: %s with %j", async (key, args, why) => {
+    const { worked, shown } = await setUp(key, ...args);
+    expect(shown).toContain(why);
+    expect(worked).toBe(false);
+    expect(shown).not.toContain(key);
+    nothingIsMade();
+  }, 30_000);
+
+  test("takes a key only from a person at a terminal", async () => {
+    const piped = await run(process.execPath, [SCRIPT, "--folder", folder, "--local"]);
+    expect(piped).toMatchObject({ worked: false, shown: expect.stringContaining("Run this in a terminal") as string });
+    nothingIsMade();
   }, 30_000);
 });

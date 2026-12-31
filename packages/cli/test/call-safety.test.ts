@@ -39,14 +39,14 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
         withPhoneCompany(answerEverything, (company) =>
           withBlueboxStore(dir, async (store) => {
             const call = startSipCall(store, company.port, person(true).ask, { llmUrl: `http://127.0.0.1:${String(brainPort)}` });
-            await until(call.answered, 3000);
+            await until(call.answered);
             await company.speakToBluebox();
-            await until(() => company.voicePacketsAt.length > 10, 5000);
+            await until(() => company.voicePacketsAt.length > 10);
             expect(company.voicePacketsAt.length).toBeGreaterThan(10);
 
             const stoppedAt = performance.now();
             const stopped = cli(["call", "kill-all", "--data-dir", dir]);
-            const hungUpAfter = await until(() => company.methods().includes("BYE"), 3000);
+            const hungUpAfter = await until(() => company.methods().includes("BYE"));
             expect(hungUpAfter).toBeLessThan(1000);
             expect(await stopped).toMatchObject({ code: 0, out: expect.stringContaining("terminated 1 call(s)") as string });
             expect(await call.result).toMatchObject({ ok: true, stoppedBy: "stop all" });
@@ -74,7 +74,7 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
       withPhoneCompany(company, (phone) =>
         withBlueboxStore(dir, async (store) => {
           const call = startSipCall(store, phone.port, person(true).ask);
-          await until(call.answered, 3000);
+          await until(call.answered);
           const callId = (await latestCall(store))?.callId ?? "";
           const hangup = await cli(["call", "hangup", callId, "--data-dir", dir]);
           expect(hangup).toMatchObject({ code: 0, out: expect.stringContaining("CallKilled") as string });
@@ -104,10 +104,10 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
       withPhoneCompany(company, (phone) =>
         withBlueboxStore(dir, async (store) => {
           const call = startSipCall(store, phone.port, person(true).ask);
-          await until(() => phone.methods().includes("INVITE"), 3000);
+          await until(() => phone.methods().includes("INVITE"));
           await pause(100);
           const stopped = cli(["policy", "kill", "--data-dir", dir]);
-          expect(await until(() => phone.methods().includes("CANCEL"), 3000)).toBeLessThan(1000);
+          expect(await until(() => phone.methods().includes("CANCEL"))).toBeLessThan(1000);
           expect((await stopped).code).toBe(0);
           expect(await call.result).toMatchObject({ ok: true, stoppedBy: "stop all" });
           expect(phone.methods().at(-1)).toBe("ACK");
@@ -168,7 +168,9 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
             ws.send(
               JSON.stringify({ event: "start", start: { streamSid: "MZ1", ...ids, customParameters: { callId: callSid } } }),
             );
-            await pause(100);
+            await vi.waitFor(async () => expect(await Effect.runPromise(store.getCallRecord(callSid))).toMatchObject({ status: "CallLive" }), {
+              timeout: 20_000,
+            });
             return { ws, events, closedAt: () => closedAt };
           };
 
@@ -185,7 +187,7 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
           ]);
 
           const killedOne = console("killCall", { callId: "CAone" });
-          expect(await until(() => first.closedAt() > 0, 3000)).toBeLessThan(1000);
+          expect(await until(() => first.closedAt() > 0)).toBeLessThan(1000);
           expect((await killedOne)?.status).toBe(200);
           expect(first.events.at(-1)).toBe("clear");
           expect(hangUps).toEqual([
@@ -196,7 +198,7 @@ describe('stop ends a running call on every phone path (spec/call/index.md, "Sto
           expect(second.closedAt()).toBe(0);
 
           const killedAll = console("engageKillSwitch", {});
-          expect(await until(() => second.closedAt() > 0 && telnyx.closedAt() > 0, 3000)).toBeLessThan(1000);
+          expect(await until(() => second.closedAt() > 0 && telnyx.closedAt() > 0)).toBeLessThan(1000);
           expect(String((await killedAll)?.body)).toContain("terminated 2 call(s)");
           expect(hangUps.slice(2).map((hangUp) => hangUp.url).sort()).toEqual([
             "https://api.telnyx.com/v2/calls/v3%3Athree/actions/hangup",
@@ -232,7 +234,7 @@ describe.skipIf(process.platform !== "darwin")('Mac and iPhone calls (spec/call/
       const call = mac.startCall(person(true).ask);
       await mac.live();
       const stopped = cli(["call", "kill-all", "--data-dir", mac.dir]);
-      expect(await until(() => !mac.onCall(), 5000)).toBeLessThan(1000);
+      expect(await until(() => !mac.onCall())).toBeLessThan(1000);
       expect((await stopped).code).toBe(0);
       expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("stopped (stop all") as string });
       const order = mac.events().filter((event) => event !== "speaking");
@@ -416,7 +418,7 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
           expect(asked.questions).toEqual([expect.stringMatching(/the numbers you saved without asking you each time\. Saved now: .*415.*555.*0101/)]);
 
           const free = call();
-          await until(free.answered, 4000);
+          await until(free.answered);
           expect(free.answered()).toBe(true);
           expect((await policy()).auditLog.at(-1)).toMatchObject({ destination: NUMBER, permitted: true });
           await cli(["call", "kill-all", "--data-dir", dir]);
@@ -522,7 +524,7 @@ describe('only a person can approve a real call or a new number (spec/policy/ind
           await cli(["policy", "resume", "--data-dir", dir], person(true).ask);
           const asked = person(true);
           const call = startSipCall(store, company.port, asked.ask, { objective: "Ask about opening hours." });
-          await until(call.answered, 3000);
+          await until(call.answered);
           expect(asked.questions).toHaveLength(1);
           expect(asked.questions[0]).toContain(NUMBER);
           expect(asked.questions[0]).toContain("Ask about opening hours.");

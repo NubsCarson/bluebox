@@ -216,8 +216,8 @@ describe("Letters with codes", () => {
 
   test("write nothing more once a visitor is over the limit", async () => {
     for (let i = 0; i < 25; i += 1) await askFor(`many${String(i)}@example.com`, "203.0.113.98");
-    const { results } = await cloud.env.DB.prepare("SELECT count FROM tries WHERE what LIKE 'code-visitor:%'").all();
-    expect(results).toEqual([{ count: 20 }]);
+    const { results } = await cloud.env.DB.prepare("SELECT count, window FROM tries WHERE what LIKE 'code-visitor:%'").all();
+    expect(results).toEqual([{ count: 20, window: 1_800_000_000 }]);
   });
 });
 

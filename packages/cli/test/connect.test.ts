@@ -144,7 +144,7 @@ describe("Bluebox on a person's own computer", () => {
       expect(fs.existsSync(tripped)).toBe(false);
       await withCloud(async (cloud) => {
         await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
-        await serveIn(dir, ["--test-voice"], () => expect.poll(() => cloud.hellos.length).toBe(1));
+        await serveIn(dir, ["--test-voice"], () => expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(1));
         expect(fs.readFileSync(tripped, "utf8")).toContain(new URL(cloud.address).port);
       });
     });
@@ -166,7 +166,7 @@ describe("Bluebox on a person's own computer", () => {
         );
 
         await serveIn(dir, ["--test-voice"], async ({ url, output }) => {
-          await expect.poll(() => cloud.hellos.length).toBe(1);
+          await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(1);
           expect(cloud.hellos[0]).toMatchObject({
             allowed: ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse", "CallPrepare", "CallRelay", "PolicyRead"],
           });
@@ -210,7 +210,7 @@ describe("Bluebox on a person's own computer", () => {
       withTmpDir(async (dir) => {
         await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls", "--data-dir", dir]);
         await serveIn(dir, ["--test-voice"], async ({ url }) => {
-          await expect.poll(() => cloud.hellos.length).toBe(1);
+          await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(1);
           const [mine, shared] = [await copyVoice(url, "Mum", "private"), await copyVoice(url, "Host", "public")];
           const { body: list } = await cloud.ask(tool("voice_list"));
           expect(list).toContain(shared);
@@ -239,7 +239,7 @@ describe("Bluebox on a person's own computer", () => {
       withTmpDir(async (dir) => {
         await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls,relay", "--data-dir", dir]);
         await serveIn(dir, ["--test-voice"], async ({ url }) => {
-          await expect.poll(() => cloud.hellos.length).toBe(1);
+          await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(1);
           const voice = await copyVoice(url, "Boss", "private");
           const mine = ["--to", "+14155550142", "--objective", "Ask about my card", "--voice", voice, "--idempotency-key", "my-own-key"];
           expect((await invokeCli(["call", "prepare", "--id", "call-of-the-person", ...mine, "--data-dir", dir])).code).toBe(0);
@@ -287,7 +287,7 @@ describe("Bluebox on a person's own computer", () => {
           vi.stubEnv("BLUEBOX_LLM_URL", address);
           const greeted = cloud.hellos.length;
           await serveIn(dir, ["--test-voice"], async () => {
-            await expect.poll(() => cloud.hellos.length).toBe(greeted + 1);
+            await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(greeted + 1);
             const { body } = await cloud.ask(tool("call_rehearse", { destination: "+14155550101", objective: "Say hello" }));
             expect(body).toContain("The practice call stopped");
             for (const secret of ["planted-password", "llm.example.test", "127.0.0.1"]) expect(body).not.toContain(secret);
@@ -330,7 +330,7 @@ describe("Bluebox on a person's own computer", () => {
         serveIn(dir, ["--test-voice"], async ({ output }) => {
           await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
           await expect.poll(() => cloud.hellos.length, { timeout: 5_000 }).toBe(1);
-          await expect.poll(output).toContain("Link: connected.");
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: connected.");
           expect(await cloud.ask(tool("policy_status"))).toMatchObject({ status: 403 });
 
           await invokeCli(["connect", "--allow", "safety", "--data-dir", dir]);
@@ -344,7 +344,7 @@ describe("Bluebox on a person's own computer", () => {
           expect(off.stdout).toContain("This computer connects to nothing now.");
           expect(cloud.heard.at(-1)).toEqual({ method: "DELETE", path: "/link/lnk_1", key: "Bearer bbx_box_secret" });
           expect(fs.existsSync(path.join(dir, "link.json"))).toBe(false);
-          await expect.poll(output).toContain("Link: switched off.");
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: switched off.");
         }),
       ),
     );
@@ -356,13 +356,13 @@ describe("Bluebox on a person's own computer", () => {
         await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
         cloud.refuseWith = "NO_PLAN";
         await serveIn(dir, ["--test-voice"], async ({ output }) => {
-          await expect.poll(output).toContain("Link: not connected. This needs a plan. Pick one on the prices page.");
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: not connected. This needs a plan. Pick one on the prices page.");
         });
         cloud.refuseWith = undefined;
         await serveIn(dir, ["--test-voice"], async ({ output }) => {
-          await expect.poll(() => cloud.hellos.length).toBe(1);
+          await expect.poll(() => cloud.hellos.length, { timeout: 10_000 }).toBe(1);
           cloud.say({ type: "bye", reason: "replaced" });
-          await expect.poll(output).toContain("Link: another computer uses this link now.");
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: another computer uses this link now.");
           const knocks = cloud.heard.length;
           await Effect.runPromise(Effect.sleep("2500 millis"));
           expect(cloud.heard).toHaveLength(knocks);

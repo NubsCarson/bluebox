@@ -295,7 +295,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
           const result = dial(store, port, llmUrl);
           await until(() => requests.length === 1);
           respond(requests[0], "200 OK");
-          await pause(100);
+          await until(() => requests.some((msg) => msg.method === "ACK"));
           talk(400);
           await vi.waitFor(async () => expect((await turnsOfLatestCall(store)).turns).toHaveLength(2), { timeout: 20_000 });
           talk(400);
@@ -488,7 +488,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
       const finished = call();
       await until(() => requests.length === 1);
       respond(requests[0], "200 OK");
-      await pause(100);
+      await until(() => requests.some((msg) => msg.method === "ACK"));
       talk(400);
       const turn = await heard;
       expect(turn.heard.length).toBeGreaterThan(0);
@@ -508,7 +508,7 @@ describe('a connected agent answers real calls (spec/call/index.md, "Story: Prep
       const finished = call();
       await until(() => requests.length === 1);
       respond(requests[0], "200 OK");
-      await pause(100);
+      await until(() => requests.some((msg) => msg.method === "ACK"));
       talk(400);
       const { callId, turnId } = await first.heard;
       expect(await tool("call_relay_reply", { callId, turnId, text: "We open at nine." })).toMatchObject({ delivered: true, endCall: false, callEnded: false });

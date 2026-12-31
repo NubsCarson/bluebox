@@ -18,7 +18,7 @@ import {
 import { executeMcpTool, makeBlueboxRuntimeMcpLayer, type RawHttpRequest } from "@bluebox/mcp";
 import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
-import { expect, vi } from "vitest";
+import { vi } from "vitest";
 import { runBlueboxHelper } from "../src/commands/setup.ts";
 import { createCliTransports } from "../src/context.ts";
 import {
@@ -55,9 +55,12 @@ export function consoleRequest(dataDir: string, action?: string, payload?: Recor
   };
 }
 
-export async function until(check: () => boolean, limitMs: number): Promise<number> {
+export async function until(check: () => boolean, limitMs = 20_000): Promise<number> {
   const startedAt = performance.now();
-  while (!check() && performance.now() - startedAt < limitMs) await pause(10);
+  while (!check()) {
+    if (performance.now() - startedAt > limitMs) throw new Error(`Not true after ${String(limitMs)} ms: ${check.toString()}`);
+    await pause(10);
+  }
   return performance.now() - startedAt;
 }
 
@@ -314,6 +317,7 @@ export interface FakeMac {
   readonly hangUpFarSide: () => void;
   readonly microphone: () => string;
   readonly bannerShown: () => boolean;
+  readonly endSeen: () => boolean;
   readonly personPressesCall: (endAfterMs: number) => void;
   readonly startCall: (ask?: PersonPrompt, ...extra: readonly string[]) => ReturnType<typeof cli>;
   readonly live: (limitMs?: number) => Promise<void>;
@@ -371,7 +375,7 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
         `if [ -e "$D/blind" ]; then echo '{"ok":false,"trusted":false,"error":"accessibility_not_granted"}'; exit 3; fi`,
         `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; VERSION='"version":${String(HELPER_VERSION)},'; if [ -e "$D/old-helper" ]; then VERSION=; fi; echo "{\\"ok\\":true,$VERSION\\"trusted\\":true}"; exit 0; fi`,
         `SEEN='[]'; if [ -e "$D/banner-shown" ]; then SEEN='[{"title":"Call","inCallBanner":true,"clickToCall":true}]'; fi`,
-        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN}"; fi; exit 0; fi`,
+        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then : > "$D/end-seen"; echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN}"; fi; exit 0; fi`,
         `NONE="{\\"ok\\":false,\\"trusted\\":true,\\"error\\":\\"button_not_found\\",\\"visibleButtons\\":$SEEN}"`,
         `if [ "$3" = dismiss ]; then if [ -e "$D/banner-shown" ]; then /bin/rm "$D/banner-shown"; log "banner closed"; echo '{"ok":true}'; exit 0; fi; echo "$NONE"; exit 4; fi`,
         'if [ "$3" = call ]; then',
@@ -406,6 +410,7 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
           },
           microphone: () => (exists("mic-now") ? fs.readFileSync(path.join(dir, "mic-now"), "utf8") : "Room Mic"),
           bannerShown: () => exists("banner-shown"),
+          endSeen: () => exists("end-seen"),
           personPressesCall: (endAfterMs) => {
             fs.rmSync(path.join(dir, "banner-shown"));
             void pause(endAfterMs).then(() => {
@@ -418,9 +423,8 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
               ["call", "live", "--to", NUMBER, "--mode", "MacContinuity", "--data-dir", dir, "--llm-url", `http://127.0.0.1:${String(brainPort)}`, ...extra],
               ask,
             ),
-          live: async (limitMs = 8000) => {
+          live: async (limitMs) => {
             await until(() => events().includes(`dial tel:${NUMBER}`) && events().includes("speaking"), limitMs);
-            expect(events()).toContain(`dial tel:${NUMBER}`);
           },
         });
       } finally {
