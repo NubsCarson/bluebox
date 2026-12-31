@@ -103,7 +103,7 @@ export const CLOUD_REFUSALS = {
   CALL_RUNNING: { status: 429, message: "A call is already running. Wait for it to end, or hang up." },
   NO_CALL_TIME: { status: 402, message: "There is less than one minute of call time left. Add money, then try again." },
   NUMBER_REFUSED: { status: 400, message: "Bluebox calls ordinary phone numbers in the United States and Canada only." },
-  NO_CONSENT: { status: 400, message: `The recording must include you saying: "${CLOUD_VOICE_CONSENT}"` },
+  NO_CONSENT: { status: 400, message: `Say "${CLOUD_VOICE_CONSENT}" in the recording, then send it again.` },
   NO_VOICE: { status: 400, message: "Copy your voice first, or pick a ready-made voice." },
   STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
 } as const

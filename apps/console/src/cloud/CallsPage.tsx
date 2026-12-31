@@ -9,8 +9,6 @@ import { AskTwice, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, Si
 import { calls, showCalls, useWork } from "./state.ts";
 import { counted, dollars, momentWords } from "./words.ts";
 
-const STORY = 'spec/core/plans.md, "Story: Call as myself with fifteen minutes free"';
-
 const STATUS: Readonly<Record<CallView["status"], string>> = {
   starting: "Ringing",
   ringing: "Ringing",
@@ -51,7 +49,7 @@ function CallForm({ view }: { readonly view: CallsView }) {
   return (
     <SystemWindow title="New call" ariaLabel="New call" paneClassName="p-5 sm:p-7">
       <form
-        data-story={STORY}
+        data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"'
         data-quint="mayStartCall"
         action={(fields) =>
           work.run(
@@ -110,7 +108,7 @@ function VoiceWindow({ view }: { readonly view: CallsView }) {
     <SystemWindow title="Your voice" ariaLabel="Your voice" paneClassName="flex flex-col items-start gap-4 p-5 sm:p-7">
       {view.voiceCopy === null ? (
         <form
-          data-story={STORY}
+          data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"'
           data-quint="mayCopyVoice"
           action={(fields) => {
             const clip = fields.get("clip");
@@ -206,7 +204,7 @@ export default function CallsPage() {
     <Page>
       <SignedIn next="/calls">
         {() => (
-          <section aria-label="Calls" data-story={STORY} className="flex flex-col gap-6">
+          <section aria-label="Calls" data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"' className="flex flex-col gap-6">
             <PageTitle>Calls</PageTitle>
             <Loaded from={calls} next="/calls">
               {(view) => (

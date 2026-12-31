@@ -206,7 +206,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
 
     choose("Hello, this is me.");
     await button("Copy my voice").click();
-    await expect.element(page.getByRole("alert")).toHaveTextContent('The recording must include you saying: "I agree that Bluebox may copy my voice."');
+    await expect.element(page.getByRole("alert")).toHaveTextContent('Say "I agree that Bluebox may copy my voice." in the recording, then send it again.');
     expect(standIn.calls.voiceCopy).toBeNull();
     choose("I agree that Bluebox may copy my voice. And now I keep talking.");
     await button("Copy my voice").click();
