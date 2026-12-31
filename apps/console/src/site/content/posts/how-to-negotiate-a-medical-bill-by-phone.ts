@@ -81,10 +81,10 @@ export const post: Post = {
     },
     { h2: "Or let Bluebox make the call" },
     {
-      p: "Bluebox makes phone calls for you. You type what you need, such as \"Call the hospital billing office and ask for an itemized bill for my March visit\". Bluebox places the call, does the talking and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf, in a clone of your own voice or a ready-made one. The first 15 minutes are free.",
+      p: "Bluebox makes phone calls for you. You type what you need, such as \"Call my dentist's office and ask for an itemized bill for my March visit\". Bluebox places the call, does the talking and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf, in a clone of your own voice or a ready-made one. The first 15 minutes are free.",
     },
     {
-      p: "It cannot promise a lower bill, and a billing office may insist on speaking with you to verify who you are. Bluebox makes one call at a time, in English, for up to 30 minutes.",
+      p: "It cannot promise a lower bill, and a billing office may insist on speaking with you to verify who you are. It does not wait on hold or work through a phone menu, which many hospital billing lines use. Bluebox makes one call at a time, in English, for up to 30 minutes.",
     },
   ],
   faq: [

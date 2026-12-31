@@ -3,16 +3,13 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "english-second-language",
   name: "English calls",
-  keyword: "making phone calls in english as a second language",
   keywords: [
-    "how to make phone calls in english as a second language",
+    "someone to make phone calls in english for me",
     "afraid to make phone calls in english",
     "phone call anxiety second language",
-    "english phone call phrases for the bank",
-    "someone to make phone calls in english for me",
     "how to call a landlord in english",
   ],
-  title: "Making Phone Calls in English as a Second Language | Bluebox",
+  title: "Someone to Make Your Phone Calls in English | Bluebox",
   description:
     "Write what you need in your own time. Bluebox makes the call in English and tells you what was said. The first 15 minutes of calling are free.",
   headline: "Write it down. Bluebox makes the call.",
@@ -20,7 +17,7 @@ export const market: Market = {
   asks: [
     "Call my landlord and ask when the heating in apartment 4B will be repaired.",
     "Call the clinic and book the first available morning appointment for Mei Lin Chen.",
-    "Ask the bank's branch what documents I need to open a checking account.",
+    "Call the driving school and ask what documents I need to sign up.",
   ],
   points: [
     {

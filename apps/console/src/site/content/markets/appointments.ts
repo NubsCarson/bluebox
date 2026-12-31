@@ -3,16 +3,15 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "appointments",
   name: "Booking appointments",
-  keyword: "book a doctor's appointment without calling",
+  keyword: "ai to call and make a doctor appointment for me",
   keywords: [
-    "book doctor appointment without calling",
-    "make a dentist appointment without a phone call",
-    "schedule a vet appointment without calling",
+    "ai to make a doctor appointment",
+    "ai to make a dentist appointment",
     "someone to call and make an appointment for me",
     "app that calls to book appointments for you",
-    "phone anxiety making appointments",
+    "ai to schedule a vet appointment",
   ],
-  title: "Book a Doctor's Appointment Without Calling | Bluebox",
+  title: "AI to Call and Make a Doctor's Appointment for You | Bluebox",
   description:
     "Bluebox phones the doctor, dentist, vet, salon or mechanic for you, books the appointment, and tells you the details. Your first 15 minutes are free.",
   headline: "Get the appointment without making the call",
@@ -48,6 +47,14 @@ export const market: Market = {
     {
       q: "What does Bluebox need from me?",
       a: "Who to call, what the visit is for, and the days and times that work. Add what the office will ask for, such as your name, date of birth or insurance.",
+    },
+    {
+      q: "What if the front desk will not talk to an AI?",
+      a: "Some will not, most often when they need private details or have to check who you are. Bluebox tells you what they said, and that call is then yours to make.",
+    },
+    {
+      q: "What if the office answers with a phone menu?",
+      a: "Bluebox does not work through a phone menu or wait on hold. Give it a number that reaches the front desk.",
     },
     {
       q: "Which numbers can it call?",

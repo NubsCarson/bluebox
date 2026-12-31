@@ -3,7 +3,6 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "customer-service",
   name: "Customer service",
-  keyword: "ai to call customer service",
   keywords: [
     "ai that makes phone calls for me",
     "ai to call customer service for me",

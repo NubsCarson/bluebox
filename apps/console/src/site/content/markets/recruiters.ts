@@ -3,14 +3,8 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "recruiters",
   name: "Recruiters",
-  keyword: "ai phone calls for recruiters",
   keywords: [
-    "ai for recruiter phone calls",
     "ai interview scheduling calls",
-    "ai calls to candidates",
-    "ai assistant for recruiters",
-    "automate candidate reminder calls",
-    "ai reference check scheduling",
   ],
   title: "AI phone calls for recruiters, one at a time | Bluebox",
   description:

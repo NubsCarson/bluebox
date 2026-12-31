@@ -3,13 +3,8 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "real-estate",
   name: "Real estate",
-  keyword: "ai phone calls for real estate",
   keywords: [
-    "ai phone calls for real estate agents",
-    "ai cold calling for real estate",
-    "ai assistant for real estate agents phone calls",
     "ai showing confirmation calls",
-    "ai real estate lead follow up calls",
   ],
   title: "AI phone calls for real estate agents | Bluebox",
   description:

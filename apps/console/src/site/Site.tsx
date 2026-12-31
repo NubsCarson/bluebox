@@ -6,8 +6,8 @@ import { linksToHosted, type Place } from "../../gen/console.ts";
 import { DAY_LIMITS, ITEM_NAMES, dollars, priceOf } from "../cloud/words.ts";
 import { count } from "./analytics.ts";
 import { BLOG, HOME } from "./content/home.ts";
-import { CLONE_SLUG, MARKETS, POSTS, marketPath, postPath } from "./content/index.ts";
-import type { Block, Faq, Market, Post } from "./content/types.ts";
+import { CLONE_SLUG, MARKETS, OFFERED_POSTS, POSTS, isHeldBack, marketPath, postPath } from "./content/index.ts";
+import { wordsOf, type Block, type Faq, type Market, type Post, type Table } from "./content/types.ts";
 import { piecesOf } from "./content/rich.ts";
 import { BUTTON, BlueboxMark, Bubble, FILLED, OUTLINED, QUIET_LINK, Shell, WIDE } from "./Shell.tsx";
 import { VoiceTrial } from "./VoiceTrial.tsx";
@@ -368,7 +368,7 @@ export function BlogPage({ place, hosted }: SiteProps) {
         <p className="max-w-xl text-xl text-pretty text-muted-foreground">{BLOG.description}</p>
       </section>
       <section aria-label="Posts" className={cn(WIDE, "grid grid-cols-1 gap-5 pb-8 sm:grid-cols-2 lg:grid-cols-3")}>
-        {POSTS.map((post) => (
+        {OFFERED_POSTS.map((post) => (
           <PostCard key={post.slug} post={post} />
         ))}
       </section>
@@ -376,21 +376,47 @@ export function BlogPage({ place, hosted }: SiteProps) {
   );
 }
 
-function wordsOf(block: Block): readonly string[] {
-  if ("h2" in block) return [block.h2];
-  if ("p" in block) return [block.p];
-  return "ul" in block ? block.ul : block.ol;
-}
-
 function Rich({ text }: { readonly text: string }) {
   return piecesOf(text).map(({ words, href }) =>
     href === undefined ? (
       words
     ) : (
-      <a key={href} href={href} rel="noopener noreferrer" className={cn("text-foreground underline underline-offset-4", focusRing)}>
+      <a key={href} href={href} rel={href.startsWith("/") ? undefined : "noopener noreferrer"} className={cn("text-foreground underline underline-offset-4", focusRing)}>
         {words}
       </a>
     ),
+  );
+}
+
+function Comparison({ table: { head, rows } }: { readonly table: Table }) {
+  return (
+    <div role="region" aria-label={head.join(", ")} tabIndex={0} className={cn("overflow-x-auto rounded-xl border border-border", focusRing)}>
+      <table className="w-full min-w-2xl border-collapse sm:min-w-0 text-left text-sm leading-normal">
+        <thead className="bg-muted">
+          <tr>
+            {head.map((cell) => (
+              <th key={cell} scope="col" className="p-3 font-semibold">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name = "", ...cells]) => (
+            <tr key={name} className="border-t border-border align-top">
+              <th scope="row" className="p-3 font-semibold">
+                <Rich text={name} />
+              </th>
+              {cells.map((cell, at) => (
+                <td key={head[at + 1]} className="p-3">
+                  <Rich text={cell} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -403,6 +429,7 @@ function BlockView({ block }: { readonly block: Block }) {
       </p>
     );
   }
+  if ("table" in block) return <Comparison table={block.table} />;
   const items = "ul" in block ? block.ul : block.ol;
   const List = "ul" in block ? "ul" : "ol";
   return (
@@ -418,6 +445,8 @@ function BlockView({ block }: { readonly block: Block }) {
 
 export function PostPage({ place, hosted, post }: SiteProps & { readonly post: Post }) {
   const market = MARKETS.find((each) => each.slug === post.market);
+  const guide = market === undefined || (isHeldBack(market) && !isHeldBack(post)) ? undefined : market;
+  const { headline, sub } = guide ?? HOME;
   return (
     <Page place={place} hosted={hosted}>
       <article className={cn(NARROW, "flex flex-col gap-5 pt-8 pb-12 text-lg leading-relaxed")}>
@@ -427,18 +456,18 @@ export function PostPage({ place, hosted, post }: SiteProps & { readonly post: P
         {post.body.map((block) => (
           <BlockView key={wordsOf(block).join(" ")} block={block} />
         ))}
-        {market === undefined ? null : (
-          <aside aria-label="Bluebox" className="mt-6 flex flex-col items-start gap-4 rounded-xl bg-muted p-6 sm:p-8">
-            <h2 className="text-2xl font-bold text-balance">{market.headline}</h2>
-            <p className="text-pretty text-muted-foreground">{market.sub}</p>
-            <div className="flex flex-wrap items-center gap-4">
-              <StartButton place={place} hosted={hosted} where={`${post.slug}_post`} large />
-              <a href={marketPath(market.slug)} className={cn("text-base text-foreground", focusRing)}>
+        <aside aria-label="Bluebox" className="mt-6 flex flex-col items-start gap-4 rounded-xl bg-muted p-6 sm:p-8">
+          <h2 className="text-2xl font-bold text-balance">{headline}</h2>
+          <p className="text-pretty text-muted-foreground">{sub}</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <StartButton place={place} hosted={hosted} where={`${post.slug}_post`} large />
+            {guide === undefined ? null : (
+              <a href={marketPath(guide.slug)} className={cn("text-base text-foreground", focusRing)}>
                 How it works
               </a>
-            </div>
-          </aside>
-        )}
+            )}
+          </div>
+        </aside>
       </article>
       <Questions faq={post.faq} />
     </Page>

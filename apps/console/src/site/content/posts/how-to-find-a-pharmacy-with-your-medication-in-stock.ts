@@ -3,8 +3,8 @@ import type { Post } from "../types.ts";
 export const post: Post = {
   slug: "how-to-find-a-pharmacy-with-your-medication-in-stock",
   market: "medication",
-  keyword: "how to find a pharmacy with my medication in stock",
-  title: "How to Find a Pharmacy With Your Medication in Stock",
+  keyword: "how to check if a pharmacy has a medication in stock",
+  title: "How to Check If a Pharmacy Has Your Medication in Stock",
   description:
     "Which drugs are short right now, why pharmacies may not share stock by phone, a script for the call, and how transfers work for controlled prescriptions.",
   date: "2026-12-30",

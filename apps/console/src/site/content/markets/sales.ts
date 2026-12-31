@@ -3,16 +3,10 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "sales",
   name: "Sales follow-ups",
-  keyword: "ai cold calling",
   keywords: [
-    "ai cold calling legal",
-    "ai cold calling illegal",
-    "ai cold calling agent",
-    "ai cold calling software",
     "ai sales follow up calls",
-    "ai voice calls for sales",
   ],
-  title: "AI cold calling? Make the calls you owe instead | Bluebox",
+  title: "Make the Follow-Up Calls You Owe | Bluebox",
   description:
     "Bluebox makes your follow-up, confirmation and vendor calls one at a time, in your voice. Your first 15 minutes are free.",
   headline: "The follow-up calls you keep putting off, made",

@@ -7,7 +7,6 @@ export const market: Market = {
   keywords: [
     "find pharmacy with adderall in stock",
     "why can't i find a pharmacy with adderall in stock",
-    "how do you find out if a pharmacy has a medication in stock",
     "find a pharmacy that has my prescription in stock",
     "call pharmacies to check medication stock",
     "which pharmacy has my prescription",
@@ -44,6 +43,10 @@ export const market: Market = {
     {
       q: "Can it call more than one pharmacy?",
       a: "Yes, one call at a time. You start a call to each number, and it tells you what that pharmacy said.",
+    },
+    {
+      q: "What if the pharmacy answers with a phone menu?",
+      a: "Bluebox does not work through a phone menu or wait on hold, and many chain stores answer with one. It suits pharmacies where a person picks up.",
     },
     {
       q: "What can it ask?",

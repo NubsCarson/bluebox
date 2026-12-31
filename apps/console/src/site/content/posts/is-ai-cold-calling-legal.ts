@@ -19,7 +19,7 @@ export const post: Post = {
       p: "[The statute itself bars calls](https://www.law.cornell.edu/uscode/text/47/227) that use an artificial or prerecorded voice to cell phones and to residential lines without the prior express consent of the person called, with listed exceptions. Nothing in that wording depends on volume. One call placed by an AI voice is still a call that uses an artificial voice. Dialing the number by hand does not change that.",
     },
     {
-      p: "This post describes US federal rules and a few state and foreign examples as of December 2026. Rules vary by state and country and they change. It is general information, not legal advice.",
+      p: "This post describes US federal rules and a few state and foreign examples as of December 2026. Rules vary by state and country and they change. It is general information, not legal advice. If you only want an AI to run an errand for you, read [is AI calling illegal](/blog/is-ai-calling-illegal) instead.",
     },
     { h2: "What consent do you need for an AI voice call?" },
     {

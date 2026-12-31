@@ -1,6 +1,6 @@
 import { cn, focusRing } from "@repo/ui";
 import type { ReactNode } from "react";
-import { MARKETS, marketPath } from "./content/index.ts";
+import { OFFERED_MARKETS, marketPath } from "./content/index.ts";
 import { FEED_PATH } from "./meta.ts";
 
 export const WIDE = "mx-auto w-full max-w-6xl px-5 sm:px-8";
@@ -55,7 +55,7 @@ function Footer() {
         <nav aria-label="Who it's for">
           <h2 className="mb-3 font-semibold text-foreground">Bluebox calls for</h2>
           <ul className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-            {MARKETS.map((market) => (
+            {OFFERED_MARKETS.map((market) => (
               <li key={market.slug}>
                 <a href={marketPath(market.slug)} className={QUIET_LINK}>
                   {market.name}

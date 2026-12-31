@@ -92,7 +92,7 @@ export const post: Post = {
     },
     { h2: "Or let Bluebox make the call" },
     {
-      p: "Bluebox applies these rules to one job: phone calls. You clone your own voice from a short recording, confirm your consent, and type what you need, such as asking a pharmacy whether a prescription is in stock. Bluebox places the call, does the talking, and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf. You can pick a ready-made voice instead, and the first 15 minutes of calling are free.",
+      p: "Bluebox applies these rules to one job: phone calls. You clone your own voice from a short recording, confirm your consent, and type what you need, such as asking a restaurant for a table on Friday. Bluebox places the call, does the talking, and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf. You can pick a ready-made voice instead, and the first 15 minutes of calling are free.",
     },
   ],
   faq: [

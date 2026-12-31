@@ -2,10 +2,10 @@
 import { Plans } from "@bluebox/core";
 import { renderToString } from "react-dom/server";
 import { BLOG, HOME } from "./content/home.ts";
-import { POSTS, postPath } from "./content/index.ts";
+import { OFFERED_POSTS, postPath } from "./content/index.ts";
 import type { Block, Post } from "./content/types.ts";
 import { piecesOf } from "./content/rich.ts";
-import { FEED_PATH, NOT_FOUND, PAGES, SITE_NAME, absolute, listedPages, type PageMeta } from "./meta.ts";
+import { FEED_PATH, NOT_FOUND, PAGES, SITE_NAME, absolute, mayBeFound, offeredPages, type PageMeta } from "./meta.ts";
 import { sitePageAt } from "./pages.tsx";
 import { NotFoundPage } from "./Site.tsx";
 
@@ -52,7 +52,7 @@ function headOf(page: PageMeta, facts: BuildFacts): string {
   const lines = [
     `<title>${esc(page.title)}</title>`,
     `<meta name="description" content="${esc(page.description)}" />`,
-    `<meta name="robots" content="${page.index ? "index, follow, max-image-preview:large, max-snippet:-1" : "noindex, nofollow"}" />`,
+    `<meta name="robots" content="${mayBeFound(page) ? "index, follow, max-image-preview:large, max-snippet:-1" : "noindex, nofollow"}" />`,
     ...(page === NOT_FOUND ? [] : [`<link rel="canonical" href="${esc(url)}" />`]),
     `<link rel="alternate" type="application/rss+xml" title="${esc(BLOG.headline)}" href="${FEED_PATH}" />`,
     `<meta property="og:site_name" content="${SITE_NAME}" />`,
@@ -83,13 +83,17 @@ function fileOf(path: string): string {
 
 function richHtml(text: string): string {
   return piecesOf(text)
-    .map(({ words, href }) => (href === undefined ? esc(words) : `<a href="${esc(href)}">${esc(words)}</a>`))
+    .map(({ words, href }) => (href === undefined ? esc(words) : `<a href="${esc(href.startsWith("/") ? absolute(href) : href)}">${esc(words)}</a>`))
     .join("");
 }
 
 function blockHtml(block: Block): string {
   if ("h2" in block) return `<h2>${esc(block.h2)}</h2>`;
   if ("p" in block) return `<p>${richHtml(block.p)}</p>`;
+  if ("table" in block) {
+    const row = (cells: readonly string[], tag: "th" | "td") => `<tr>${cells.map((cell) => `<${tag}>${richHtml(cell)}</${tag}>`).join("")}</tr>`;
+    return `<table><thead>${row(block.table.head, "th")}</thead><tbody>${block.table.rows.map((cells) => row(cells, "td")).join("")}</tbody></table>`;
+  }
   const [tag, items] = "ul" in block ? (["ul", block.ul] as const) : (["ol", block.ol] as const);
   return `<${tag}>${items.map((item) => `<li>${richHtml(item)}</li>`).join("")}</${tag}>`;
 }
@@ -110,7 +114,7 @@ function feedItem(post: Post): string {
 }
 
 function newest(): string {
-  return POSTS.map((post) => post.date).sort().at(-1) ?? "2026-12-30";
+  return OFFERED_POSTS.map((post) => post.date).sort().at(-1) ?? "2026-12-30";
 }
 
 function feed(): string {
@@ -123,15 +127,15 @@ function feed(): string {
 <language>en-us</language>
 <lastBuildDate>${new Date(newest()).toUTCString()}</lastBuildDate>
 <atom:link href="${absolute(FEED_PATH)}" rel="self" type="application/rss+xml" />
-${POSTS.map(feedItem).join("\n")}
+${OFFERED_POSTS.map(feedItem).join("\n")}
 </channel>
 </rss>
 `;
 }
 
 function sitemap(): string {
-  const published = new Map(POSTS.map((post) => [postPath(post.slug), post.date]));
-  const urls = listedPages().map(
+  const published = new Map(OFFERED_POSTS.map((post) => [postPath(post.slug), post.date]));
+  const urls = offeredPages().map(
     (page) => `<url><loc>${absolute(page.path)}</loc><lastmod>${published.get(page.path) ?? newest()}</lastmod></url>`,
   );
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -151,7 +155,7 @@ Sitemap: ${absolute("/sitemap.xml")}
 }
 
 function forModels({ hosted }: BuildFacts): string {
-  const listed = listedPages().map((page) => `- [${page.title}](${absolute(page.path)}): ${page.description}`);
+  const listed = offeredPages().map((page) => `- [${page.title}](${absolute(page.path)}): ${page.description}`);
   const facts = [...FACTS, ...(hosted === undefined ? ["The service is not open yet. Nothing is for sale today."] : [])];
   return `# ${SITE_NAME}
 

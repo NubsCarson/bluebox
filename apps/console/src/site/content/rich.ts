@@ -3,7 +3,7 @@ export interface Piece {
   readonly href?: string;
 }
 
-const LINK = /\[([^[\]()]+)\]\((https?:\/\/[^\s()]+)\)/g;
+const LINK = /\[([^[\]()]+)\]\(((?:https?:\/)?\/[^\s()]*)\)/g;
 
 export function piecesOf(text: string): readonly Piece[] {
   const pieces: Piece[] = [];
