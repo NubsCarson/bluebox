@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, formatMicros } from "@bluebox/core";
+import { CLOUD_ITEMS, CLOUD_METERS, CLOUD_TOKEN_KINDS, Plans, formatMicros } from "@bluebox/core";
 import { defineCommand } from "../runner.ts";
 
 function describeItem(item: Plans.Item): string {
@@ -34,6 +34,7 @@ export const billingCommand = defineCommand({
           monthly: Plans.isMonthly(item),
         })),
         prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter) })),
+        tokenPrices: CLOUD_TOKEN_KINDS.map((kind) => ({ kind, thousandPriceMicros: Plans.thousandPriceMicros(kind) })),
       },
       lines: [
         "Running Bluebox yourself is free and complete. It needs no account.",
@@ -42,6 +43,7 @@ export const billingCommand = defineCommand({
         "What use costs there:",
         `  Speaking: ${formatMicros(Plans.chargeMicros("SpokenLetters", 1_000))} for 1,000 letters`,
         `  Listening to a file: ${formatMicros(Plans.chargeMicros("HeardSeconds", 60))} a minute`,
+        `  Thinking: ${formatMicros(Plans.tokenChargeMicros("TokensRead", 1_000_000))} for a million tokens read, ${formatMicros(Plans.tokenChargeMicros("TokensWritten", 1_000_000))} for a million written`,
       ],
     };
   },

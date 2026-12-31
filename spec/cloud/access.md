@@ -161,7 +161,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A program on the person's own computer gets a key without anybody copying one: the signed-in person asks for a code of ten letters and digits and types it into the program, and the program trades it for a new key. The code works once, for ten minutes, and a new code ends the one before it. That key is a key like the others: it is in the list and can be removed at once. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =

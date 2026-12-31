@@ -9,12 +9,14 @@ import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
 import { countTry } from "./tries.vibe"
 import { forgetOldMarks } from "./marks.vibe"
-import { addKey, addProject, closeAccess, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
+import { addKey, addProject, claimKey, closeAccess, newKeyCode, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { NO_COOKIE, askCode, openSession, tryCode } from "./sign-in.vibe"
 
 const LONGEST_TEXT = 320
+const LONGEST_CODE = 40
+const APP_KEY_NAME = "Bluebox app"
 const LONGEST_WINDOW = 86_400
 
 effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
@@ -55,6 +57,7 @@ export const accessOpenCalls: OpenHandlers<
   | "POST /api/cloud/sessions"
   | "POST /api/cloud/passkeys/challenge"
   | "POST /api/cloud/passkeys/sign-in"
+  | "POST /api/cloud/keys/claim"
 > = {
   "POST /api/cloud/codes": effect (asked) => {
     try fromOurPages(asked)
@@ -76,6 +79,11 @@ export const accessOpenCalls: OpenHandlers<
     try fromOurPages(asked)
     return try enter(asked, try usePasskey(asked))
   },
+  "POST /api/cloud/keys/claim": effect (asked) => {
+    try countTry(asked, "claim-visitor")
+    const code = try textField(try readFields(asked.request), "code", LONGEST_CODE)
+    return { gives: { key: try claimKey(asked.env.DB, code, asked.now) } }
+  },
 }
 
 export const accessPersonCalls: PersonHandlers<
@@ -88,6 +96,7 @@ export const accessPersonCalls: PersonHandlers<
   | "POST /api/cloud/projects"
   | "POST /api/cloud/projects/:id/keys"
   | "DELETE /api/cloud/keys/:id"
+  | "POST /api/cloud/keys/code"
 > = {
   "GET /api/cloud/account": show,
   "DELETE /api/cloud/account": effect (asked, person) => {
@@ -133,6 +142,14 @@ export const accessPersonCalls: PersonHandlers<
     try forgetKey(asked.env, person.accountId, keyId)
     return try show(asked, person)
   },
+  "POST /api/cloud/keys/code": effect (asked, person) => {
+    try mayAddAWayIn(asked, person)
+    const { projectId, name = APP_KEY_NAME } = try readFields(asked.request)
+    if (projectId !== undefined && typeof projectId !== "string") {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    return { gives: try newKeyCode(asked.env.DB, person.accountId, projectId, try readName(name), asked.now) }
+  },
 }
 
 export effect function tidyAccess(env: Env, now: number): void!! {
@@ -140,6 +157,7 @@ export effect function tidyAccess(env: Env, now: number): void!! {
     sql(env.DB, "DELETE FROM sign_in_codes WHERE expires_at <= ?", now),
     sql(env.DB, "DELETE FROM sessions WHERE expires_at <= ?", now),
     sql(env.DB, "DELETE FROM passkey_challenges WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM key_codes WHERE expires_at <= ?", now),
     sql(env.DB, "DELETE FROM tries WHERE window <= ?", now - LONGEST_WINDOW),
     sql(env.DB, "UPDATE links SET code_hash = NULL, code_expires_at = NULL WHERE code_expires_at <= ?", now),
   ])
