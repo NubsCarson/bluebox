@@ -322,7 +322,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its mailbox stays for 180 days, and longer while there is a hold or a debt. When somebody opens or already has another account with the same mailbox, however its address is written, and the old one was on hold, in a dispute or below zero, every open account of that mailbox is put on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180
@@ -332,6 +332,13 @@ pure val followsValues = Set(true, false)
 
 pure def followsThePerson(w: Wallet): bool =
   w.frozen or w.payments.some(p => p.disputed) or left(w) < 0
+
+pure def comesBackWith(sameMailbox: bool, follows: bool): bool =
+  sameMailbox and follows
+
+pure def lawAHoldFollowsTheMailboxAndNobodyElse(sameMailbox: bool, follows: bool): bool =
+  (follows and sameMailbox implies comesBackWith(sameMailbox, follows)) and
+  (not(sameMailbox) implies not(comesBackWith(sameMailbox, follows)))
 
 pure def staysRemembered(closedDay: int, today: int, follows: bool): bool =
   follows or today < closedDay + rememberedDays

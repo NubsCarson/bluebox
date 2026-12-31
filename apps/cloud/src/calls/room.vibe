@@ -14,6 +14,7 @@ const GOODBYE = "Thank you for your time. Goodbye."
 const BROKE = "The call ended early because something went wrong on our side."
 const SOUND_PART_BYTES = 8_000
 const LAST_MARK = "bye"
+const NOTICE_MARK = "notice"
 const QUIET = "Nobody said anything for two minutes, so Bluebox hung up."
 const DEAF_TURNS_ALLOWED = 2
 const GOODBYE_SECONDS = 10
@@ -110,11 +111,18 @@ export class CallRoom extends DurableObject<Env> {
       return
     } else if (message.event === "media" && typeof message.media?.payload === "string") {
       this.#hear(base64Decode(message.media.payload))
+    } else if (message.event === "mark" && message.mark?.name === NOTICE_MARK) {
+      this.ctx.waitUntil(runPromise(this.#noticePlayed()))
     } else if (message.event === "mark" && message.mark?.name === LAST_MARK) {
       this.#next(this.#hangUp())
     } else if (message.event === "stop") {
       this.#gone(socket)
     }
+  }
+
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+  effect #noticePlayed(): void!! {
+    try together(this.env.DB, [sql(this.env.DB, "UPDATE calls SET notice_played = 1 WHERE id = ?", this.#live?.id ?? "")])
   }
 
   // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used"
@@ -218,6 +226,9 @@ export class CallRoom extends DurableObject<Env> {
       this.#tell({ event: "media", streamSid: this.#stream, media: { payload: base64Encode(sound.subarray(at, at + SOUND_PART_BYTES)) } })
     }
     this.#quietBytes = -sound.byteLength
+    if (Plans.saysItIsAnAi(this.#turns.length)) {
+      this.#tell({ event: "mark", streamSid: this.#stream, mark: { name: NOTICE_MARK } })
+    }
     try this.#write(live, "bluebox", words)
     if (last) {
       this.#ending = true

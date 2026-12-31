@@ -37,7 +37,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
-  Object.assign(phone, { placing: Promise.resolve(), copying: Promise.resolve(), brainWorks: true, brainStops: "end_turn", copyAnswerIsLost: false, voiceShopWorks: true });
+  Object.assign(phone, { thinking: Promise.resolve(), placing: Promise.resolve(), copying: Promise.resolve(), brainWorks: true, brainStops: "end_turn", copyAnswerIsLost: false, voiceShopWorks: true });
   phone.lineSays.length = 0;
   await cloud.env.DB.batch([
     cloud.env.DB.prepare("UPDATE desk SET stopped = 0, signups_open = 1, calls_open = 1, day_total = 0, day_limit = 50000000"),
@@ -75,6 +75,11 @@ const callsOf = async (accountId: string) =>
       .all<Row>()
   ).results;
 
+async function noticePlayed(sid: string): Promise<boolean> {
+  const row = await cloud.env.DB.prepare("SELECT notice_played AS played FROM calls WHERE carrier_id = ?").bind(sid).first<{ readonly played: number }>();
+  return row?.played === 1;
+}
+
 async function pay(who: Visitor, id: string): Promise<string> {
   const accountId = await idOf(who);
   await run(recordPayment(cloud.env.DB, accountId, { id, item: "TopUp10", charged: 1000, returned: 0, disputed: false, readAt: 1 }, seconds()));
@@ -90,6 +95,7 @@ async function talking(who: Visitor, to = newNumber(), voice: string = CLOUD_VOI
   await line.answer();
   await until(() => (line.sound.length > already ? true : undefined), "The first words");
   await until(async () => ((await view(who)).calls[0]?.turns.length === 1 ? true : undefined), "The first words being kept");
+  await until(async () => ((await noticePlayed(placed.sid)) === line.marksComeBack ? true : undefined), "The phone company saying that they were played");
   return Object.assign(line, { sid: placed.sid });
 }
 
@@ -164,6 +170,31 @@ describe("Free time", () => {
     await first.ask("DELETE /api/cloud/account");
     expect((await view(await enter("bea+3@gmail.com"))).freeSeconds).toBe(Plans.freeCallSeconds);
   });
+});
+
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+test("An account that is deleted while Bluebox thinks of its next words gets no words and no report afterwards", async () => {
+  const abe = await enter("abe@example.com");
+  const accountId = await idOf(abe);
+  const line = await talking(abe);
+  const { wait, go } = later();
+  phone.thinking = wait;
+  const asked = phone.asked.length;
+  phone.lineSays.push("Your table is booked for Abe.");
+  phone.moves.push({ say: "Thank you, goodbye.", done: true, result: "A table for Abe is booked." });
+  line.talk();
+  await until(() => (phone.asked.length > asked ? true : undefined), "Bluebox thinking");
+  expect((await abe.ask("DELETE /api/cloud/account")).status).toBe(200);
+  go();
+  await until(() => (line.closed ? true : undefined), "The line closing");
+  expect(await line.end("completed", 30)).toBe(204);
+  const kept = await cloud.env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM call_turns WHERE call_id IN (SELECT id FROM calls WHERE account_id = ?1)) AS turns,
+       (SELECT COUNT(*) FROM calls WHERE account_id = ?1 AND (result <> '' OR task <> '' OR number <> '')) AS told`,
+  )
+    .bind(accountId)
+    .first();
+  expect(kept).toEqual({ turns: 0, told: 0 });
 });
 
 describe("A call and the phone company", () => {
@@ -254,6 +285,22 @@ describe("A call and the phone company", () => {
     phone.lengths.set(line.sid, 70);
     await tidy();
     expect((await view(eva)).calls[0]).toMatchObject({ status: "done", seconds: 70, freeSeconds: 70 });
+  });
+
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+  test("keeps no recording when the other side hung up before the words about it were played to the end", async () => {
+    const abby = await enter("abby@example.com");
+    expect((await start(abby)).error).toBe("");
+    const placed = await lastPlaced();
+    const line = new Line(placed);
+    line.marksComeBack = false;
+    await line.answer();
+    await until(() => (line.marks.includes("notice") ? true : undefined), "The mark after the first words");
+    await until(async () => ((await view(abby)).calls[0]?.turns.length === 1 ? true : undefined), "The first words being kept");
+    expect(await line.end("completed", 2)).toBe(204);
+    expect(await line.recording()).toBe(204);
+    expect((await view(abby)).calls[0]?.recorded).toBe(false);
+    expect(phone.unrecorded).toContain(recordingOf(placed.sid));
   });
 
   // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
@@ -363,6 +410,29 @@ describe("The owner's day", () => {
     await cloud.env.DB.prepare("UPDATE voice_demos SET answers = ? WHERE id = ?").bind(Plans.demoAnswers - 1, id).run();
     const answers = await Promise.all([1, 2, 3].map(() => trial(`/api/cloud/demo/${id}/say`, "192.0.2.1")));
     expect(answers.filter(({ error }) => error === undefined)).toHaveLength(1);
+  });
+});
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day"
+describe("Voice trials", () => {
+  test("from many homes of one network are counted together, and the owner is told when the day's are used up", async () => {
+    phone.clipSays = CLOUD_VOICE_SCRIPT;
+    const tried = [];
+    for (let i = 0; i < 16; i += 1) tried.push((await trial("/api/cloud/demo", `2001:db8:9:${i.toString(16)}00::1`)).error ?? "");
+    expect(tried).toEqual([...Array.from({ length: 5 * Plans.demosPerVisitorEachDay }, () => ""), "TOO_OFTEN"]);
+    const told = () => cloud.env.DB.prepare("SELECT what FROM attention WHERE id LIKE 'demos-%'").first<{ readonly what: string }>();
+    expect(await told()).toBeNull();
+    await cloud.env.DB.prepare("UPDATE tries SET count = ? WHERE what LIKE 'demo-day:%'").bind(Plans.demosPerDay).run();
+    expect((await trial("/api/cloud/demo", "192.0.2.77")).error).toBe("TOO_OFTEN");
+    expect((await told())?.what).toContain("Visitors used up the voice trials of the day");
+  });
+
+  test("that say no yes run into their own limit, and signing in with a code still works from there", async () => {
+    phone.clipSays = "No.";
+    for (let i = 0; i < 20; i += 1) expect((await trial("/api/cloud/demo", "192.0.2.78")).error).toBe("NO_CONSENT");
+    expect((await trial("/api/cloud/demo", "192.0.2.78")).error).toBe("TOO_OFTEN");
+    const neighbour = new Visitor(cloud, "192.0.2.78", cloud.address);
+    expect((await neighbour.enter(mail, "neighbour@example.com")).email).toBe("neighbour@example.com");
   });
 });
 

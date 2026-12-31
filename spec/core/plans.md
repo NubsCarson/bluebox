@@ -279,11 +279,17 @@ pure def lawTheFirstWordsSayAnAiIsCalling(turn: int): bool =
 
 ### A hosted call is recorded only after it said so, and only its owner can listen
 
-The first words of every hosted call also say that the call is recorded. The sound of a call is kept only when those words were spoken on it, so a call that ended before them leaves no recording. Only the account that made a call can listen to its recording or read what was said. Deleting the account ends a running call, deletes the recordings and what was said, and nothing about the call is written after that. A recording that the phone company does not delete at once is asked for again until it is gone.
+The first words of every hosted call also say that the call is recorded. The sound of a call is kept only when those words were played on it to the end, as the phone company reports it, so a call that ended before or during them leaves no recording. Only the account that made a call can listen to its recording or read what was said. Deleting the account ends a running call, deletes the recordings and what was said, and nothing about the call is written after that. A recording that the phone company does not delete at once is asked for again until it is gone.
 
 ```quint
+pure def wordsWereHeard(wordsSent: bool, wordsPlayed: bool): bool =
+  wordsSent and wordsPlayed
+
 pure def keepsRecording(saidItIsRecorded: bool): bool =
   saidItIsRecorded
+
+pure def lawWordsThatWereOnlySentKeepNoRecording(wordsSent: bool): bool =
+  not(keepsRecording(wordsWereHeard(wordsSent, false)))
 
 pure def mayHearCall(callIsTheListeners: bool): bool =
   callIsTheListeners
@@ -363,7 +369,7 @@ pure def lawNoCallIsOfferedWhileCallsAreClosed(speechOpen: bool): bool =
 
 ### A visitor's copy needs the same recorded yes, and there are only so many a day
 
-A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on, and stopping everything also stops the answers of a trial that is running.
+A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. The owner is told when the trials of a day are used up. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on, and stopping everything also stops the answers of a trial that is running.
 
 ```quint
 pure val demosPerVisitorEachDay = 3

@@ -85,7 +85,7 @@ export const CLOUD_KEY_STARTS = { api: "bbx_key_", box: "bbx_box_", agent: "bbx_
 
 export const CLOUD_REFUSALS = {
   SIGN_IN: { status: 401, message: "Sign in first." },
-  SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. A new key or passkey needs a sign-in from the last hour." },
+  SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. This needs a sign-in from the last hour." },
   TEST_PAYMENTS: { status: 409, message: "Payments are still tests. Put in Stripe's live key first." },
   NOT_OPEN: { status: 503, message: "This is not open yet." },
   STOPPED: { status: 503, message: "Work is stopped for now. Nothing was charged." },

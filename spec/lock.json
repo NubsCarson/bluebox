@@ -33,16 +33,24 @@
         "7469d901ce56"
       ],
       "Story: Open an account and keep my keys to myself / A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open": [
-        "58c597af35a5",
+        "5083f89dc112",
         "2ccb71aa09e1"
+      ],
+      "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes": [
+        "e30affe9761b",
+        "bd0bf5670479"
+      ],
+      "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit": [
+        "f9359a15c707",
+        "e4d6f488ff2a"
       ],
       "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed": [
         "88cc508943f3",
         "e9a940190e4b"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "5598946faee5",
-        "08f52c9319a9",
+        "65718bffe2c7",
+        "565c14c735f4",
         "2d8c3ec157cb"
       ]
     },
@@ -90,8 +98,8 @@
         "8186e334eb27"
       ],
       "Story: Pay first, then use / A hold or a debt comes back with the person": [
-        "d002d6dd6237",
-        "156d82bda435",
+        "9b1f694ba822",
+        "81d83fb7707f",
         "8186e334eb27"
       ],
       "## Story: Buy a plan or a top-up and get exactly that": [
@@ -312,8 +320,8 @@
         "835b3ad6ad46"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen": [
-        "ec52f24aa1fa",
-        "df351cc34448"
+        "ec4285eb53b7",
+        "779e644b62b6"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada": [
         "1ef16577e527",
@@ -331,7 +339,7 @@
         "63ec51cf7cdf"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day": [
-        "892a48308b3f",
+        "e1c89fb069d4",
         "887542e5f6a6",
         "246b39f13cfc"
       ],

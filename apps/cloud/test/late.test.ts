@@ -235,6 +235,46 @@ describe("A request whose sender waits halfway", () => {
   }, 30_000);
 });
 
+describe("A sign-in older than an hour", () => {
+  test("connects no computer, approves no agent and deletes nothing, but still takes ways in away", async () => {
+    const { who, account, project } = await enter("stolen@example.com");
+    await pay(account.id);
+    const { linkId, computer, view } = await newLink(who, project);
+    const askId = { id: await knock(linkId) };
+    const otherAsk = { id: await knock(linkId) };
+    const thief = new Visitor(cloud, "203.0.113.241", cloud.address);
+    thief.keep(who.cookie);
+    await cloud.env.DB.prepare("UPDATE sessions SET created_at = created_at - 3600 WHERE account_id = ?").bind(account.id).run();
+
+    expect((await thief.ask("POST /api/cloud/links/:id/code", undefined, { id: linkId })).error).toBe("SIGN_IN_AGAIN");
+    expect((await thief.ask("POST /api/cloud/projects/:id/links", { name: "Thief" }, { id: project })).error).toBe("SIGN_IN_AGAIN");
+    expect((await thief.ask("POST /api/cloud/asks/:id", { allow: true }, askId)).error).toBe("SIGN_IN_AGAIN");
+    expect((await thief.ask("DELETE /api/cloud/account")).error).toBe("SIGN_IN_AGAIN");
+    expect(await view()).toMatchObject({ claimed: true, codeWaiting: false, agents: [] });
+    expect((await who.ask("GET /api/cloud/account")).body.email).toBe("stolen@example.com");
+    expect((await who.ask("POST /api/cloud/asks/:id", { allow: false }, otherAsk)).status).toBe(200);
+
+    const back = await enter("stolen@example.com");
+    expect((await back.who.ask("POST /api/cloud/asks/:id", { allow: true }, askId)).status).toBe(200);
+    expect((await back.who.ask("POST /api/cloud/links/:id/code", undefined, { id: linkId })).status).toBe(200);
+    expect((await who.ask("DELETE /api/cloud/links/:id", undefined, { id: linkId })).status).toBe(200);
+    expect((await back.who.ask("DELETE /api/cloud/account")).status).toBe(200);
+    computer.leave();
+  }, 30_000);
+
+  test("leaves no code that connects a computer once the person signed out on every device", async () => {
+    const { who, account, project } = await enter("everywhere@example.com");
+    await pay(account.id);
+    const { linkId, computer } = await newLink(who, project);
+    const { code } = (await who.ask("POST /api/cloud/links/:id/code", undefined, { id: linkId })).body;
+    expect((await who.ask("DELETE /api/cloud/sessions/all")).status).toBe(200);
+    const claimed = await fetch(`${cloud.address}/api/cloud/links/claim`, { method: "POST", body: JSON.stringify({ code }) });
+    expect(await claimed.json()).toMatchObject({ error: "NOT_ALLOWED" });
+    expect((await enter("everywhere@example.com")).account.projects[0]?.links[0]).toMatchObject({ status: "LinkOnline", codeWaiting: false });
+    computer.leave();
+  }, 30_000);
+});
+
 describe("A body that never ends", () => {
   const slow = () => {
     let gone = false;

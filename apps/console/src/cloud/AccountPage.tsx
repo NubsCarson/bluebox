@@ -18,7 +18,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { SystemWindow } from "../components/shared.tsx";
 import { useResource } from "../resource.ts";
 import { leaveTo } from "./leave.ts";
-import { AskTwice, Command, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignedIn } from "./parts.tsx";
+import { AskTwice, Command, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignInAgain, SignedIn } from "./parts.tsx";
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { arrivals, showAccount, showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
@@ -129,16 +129,7 @@ function KeyHelp({ open }: { readonly open: boolean }) {
   );
 }
 
-function SignInAgain({ what }: { readonly what: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p>{what} needs a sign-in from the last hour.</p>
-      <LinkButton href="/sign-in?next=/account">Sign in again</LinkButton>
-    </div>
-  );
-}
-
-function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshCode: string | undefined }) {
+function LinkRow({ link, freshCode, mayAddKeys }: { readonly link: LinkView; readonly freshCode: string | undefined; readonly mayAddKeys: boolean }) {
   const [code, setCode] = useState<string>();
   const work = useWork();
   const shownCode = link.codeWaiting ? (code ?? freshCode) : undefined;
@@ -208,7 +199,9 @@ function LinkRow({ link, freshCode }: { readonly link: LinkView; readonly freshC
       {shownCode === undefined ? null : <ConnectSteps code={shownCode} />}
 
       <div className="flex flex-wrap gap-2">
-        {link.claimed ? (
+        {!mayAddKeys ? (
+          <SignInAgain what="A new connect command" next="/account" />
+        ) : link.claimed ? (
           <AskTwice
             action="Move this link to another computer"
             question={`Move the link ${link.name} to another computer? The computer connected now stops as soon as the new one connects.`}
@@ -252,24 +245,28 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
         <p>A link lets online agents use the Bluebox on your own computer. Your computer must be awake.</p>
         <ul>
           {project.links.map((link) => (
-            <LinkRow key={link.id} link={link} freshCode={newLink?.id === link.id ? newLink.code : undefined} />
+            <LinkRow key={link.id} link={link} freshCode={newLink?.id === link.id ? newLink.code : undefined} mayAddKeys={mayAddKeys} />
           ))}
         </ul>
-        <NameForm
-          label="Name of the computer"
-          button="Make a link"
-          hint="Desk Mac"
-          busy={linkWork.busy}
-          onName={(name, form) =>
-            linkWork.run("POST /api/cloud/projects/:id/links", { params: { id: project.id }, asks: { name } }, (gives) => {
-              const before = new Set(project.links.map(({ id }) => id));
-              const made = gives.account.projects.flatMap(({ links }) => links).find(({ id }) => !before.has(id));
-              setNewLink({ id: made?.id, code: gives.code });
-              showAccount(gives.account);
-              arrivals.reload();
-            }, form)
-          }
-        />
+        {mayAddKeys ? (
+          <NameForm
+            label="Name of the computer"
+            button="Make a link"
+            hint="Desk Mac"
+            busy={linkWork.busy}
+            onName={(name, form) =>
+              linkWork.run("POST /api/cloud/projects/:id/links", { params: { id: project.id }, asks: { name } }, (gives) => {
+                const before = new Set(project.links.map(({ id }) => id));
+                const made = gives.account.projects.flatMap(({ links }) => links).find(({ id }) => !before.has(id));
+                setNewLink({ id: made?.id, code: gives.code });
+                showAccount(gives.account);
+                arrivals.reload();
+              }, form)
+            }
+          />
+        ) : (
+          <SignInAgain what="A new link" next="/account" />
+        )}
         <Problem message={linkWork.problem} />
       </section>
 
@@ -307,7 +304,7 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
             }
           />
         ) : (
-          <SignInAgain what="A new key" />
+          <SignInAgain what="A new key" next="/account" />
         )}
         <Problem message={keyWork.problem} />
       </section>
@@ -380,7 +377,7 @@ function YouWindow({ person }: { readonly person: AccountView }) {
             ))}
           </ul>
           {!passkeysWork() ? null : !person.mayAddKeys ? (
-            <SignInAgain what="A new passkey" />
+            <SignInAgain what="A new passkey" next="/account" />
           ) : (
             <NameForm
               label="Name of the passkey"
@@ -406,13 +403,17 @@ function YouWindow({ person }: { readonly person: AccountView }) {
             Sign out on every device
           </PressButton>
           {person.owner ? <LinkButton href="/desk">Owner page</LinkButton> : null}
-          <AskTwice
-            action="Delete account"
-            question={`Delete account and everything in it? Links and keys stop at once. This cannot be undone.${lost}`}
-            yes="Yes, delete it"
-            busy={work.busy}
-            onYes={() => work.run("DELETE /api/cloud/account", {}, () => leaveTo("/"))}
-          />
+          {person.mayAddKeys ? (
+            <AskTwice
+              action="Delete account"
+              question={`Delete account and everything in it? Links and keys stop at once. This cannot be undone.${lost}`}
+              yes="Yes, delete it"
+              busy={work.busy}
+              onYes={() => work.run("DELETE /api/cloud/account", {}, () => leaveTo("/"))}
+            />
+          ) : (
+            <SignInAgain what="Deleting the account" next="/account" />
+          )}
         </div>
         <Problem message={work.problem} />
       </SystemWindow>

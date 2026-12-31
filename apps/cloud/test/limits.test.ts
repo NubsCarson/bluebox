@@ -2,7 +2,7 @@
 import http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { AccountView, Links, Plans } from "@bluebox/core";
-import { forgetOldMarks } from "../src/access/marks.vibe";
+import { forgetOldMarks, markOf } from "../src/access/marks.vibe";
 import { boxOf } from "../src/links/links.vibe";
 import { writingOnlyChanges } from "../src/links/platform.ts";
 import { LinkBook, monthOf } from "../src/links/book.vibe";
@@ -465,6 +465,25 @@ describe("A person who deletes an account and comes back", () => {
     await leave(free);
     expect(await mark(id)).toBeNull();
     expect(await frozen(await back("never-paid@example.com"))).toBe(false);
+  }, 30_000);
+
+  test("is held under another spelling of the same mailbox too, in every open account, and nobody else is", async () => {
+    const early = await enter("ma.x+early@example.com");
+    const max = await enter("max@example.com");
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "max@example.com", frozen: true });
+    await leave(max);
+    const again = await back("max+2@example.com");
+    expect([await frozen(again), await frozen(early)]).toEqual([true, true]);
+    expect(await frozen(await back("maxine@example.com"))).toBe(false);
+
+    const lee = await enter("l.ee@example.com");
+    const { id } = (await lee.ask("GET /api/cloud/account")).body;
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "l.ee@example.com", frozen: true });
+    await leave(lee);
+    const older = await run(markOf(db(), "l.ee@example.com"));
+    expect(older).not.toBe(await mark(id));
+    await db().prepare("UPDATE accounts SET email_mark = ? WHERE id = ?").bind(older, id).run();
+    expect(await frozen(await back("l.ee@example.com"))).toBe(true);
   }, 30_000);
 
   test("is forgotten after 180 days, unless there is still a hold", async () => {

@@ -189,7 +189,7 @@ All of it fits in Cloudflare's free plan while only the owner uses it. The owner
 
 Then add one rate limiting rule for the zone: Security, Security rules, Rate limiting rules. When the hostname is `cloud.blueboxphone.com` and one address sends more than 100 requests in 10 seconds, block it for 10 seconds. The service has its own limits, but each request that it refuses still costs a little. This rule stops a flood before it reaches the service.
 
-**After the first publish**, sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then. A new key or passkey needs a sign-in from the last hour.
+**After the first publish**, sign in on `/desk` and add a passkey on `/account`. One visitor gets at most 15 codes a day for one address, and all visitors together 45. A browser that signed in before has its own 15, so strangers cannot use those up. On a new computer, many strangers together could still keep you out for a day. A passkey works then too. A new key, passkey, link, connect command or approved agent, and deleting the account, need a sign-in from the last hour.
 
 **Before you open sign-ups**, make a Turnstile widget in the Cloudflare dashboard for the hostname `cloud.blueboxphone.com`. Add its site key to the Worker as the variable `TURNSTILE_SITE_KEY`, and its secret key as the secret `TURNSTILE_SECRET_KEY`. Without both, `/desk` refuses to open sign-ups, and you can still sign in yourself. From then on everybody who asks for a code passes the check, you too. If Cloudflare does not answer, no code is sent. A passkey still works.
 

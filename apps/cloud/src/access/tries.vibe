@@ -1,6 +1,13 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, sha256Hex } from "@bluebox/core"
+import {
+  codesPerAsker,
+  codesPerAskerEachDay,
+  codesPerMailbox,
+  codesPerMailboxEachDay,
+  networkTimes,
+} from "../../gen/cloud__access.ts"
 import { one } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
 
@@ -9,8 +16,10 @@ const HOUR = 3_600
 const DAY = 86_400
 
 const MOST_TRIES = {
-  "code-email-hour": { seconds: HOUR, most: 5 },
-  "code-email-day": { seconds: DAY, most: 15 },
+  "code-asker-hour": { seconds: HOUR, most: codesPerAsker },
+  "code-asker-day": { seconds: DAY, most: codesPerAskerEachDay },
+  "code-email-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-email-day": { seconds: DAY, most: codesPerMailboxEachDay },
   "code-visitor": { seconds: HOUR, most: 20 },
   "try-visitor": { seconds: HOUR, most: 60 },
   "passkey-visitor": { seconds: HOUR, most: 120 },
@@ -45,13 +54,13 @@ function counterOf(kind: Kind, who: string, now: number): readonly [string, numb
   return [`${kind}:${sha256Hex(who)}`, Math.floor(now / seconds) * seconds]
 }
 
-export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
+export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number, times = 1): boolean!! {
   const counted = try one(
     db,
     `INSERT INTO tries (what, window) VALUES (?, ?)
      ON CONFLICT (what, window) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
     ...counterOf(kind, who, now),
-    MOST_TRIES[kind].most,
+    MOST_TRIES[kind].most * times,
   )
   return counted !== null
 }
@@ -66,8 +75,19 @@ export effect function isUsedUp(db: D1Database, kind: Kind, who: string, now: nu
   return full !== null
 }
 
-export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked)): void!Refused {
-  if (!(try hasRoom(asked.env.DB, kind, who, asked.now))) {
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit"
+export effect function visitorHasRoom(asked: Asked, kind: Kind): boolean!! {
+  for (const [network, times] of networksOf(addressOf(asked))) {
+    if (!(try hasRoom(asked.env.DB, kind, network, asked.now, times))) {
+      return false
+    }
+  }
+  return true
+}
+
+export effect function countTry(asked: Asked, kind: Kind, who?: string): void!Refused {
+  const room = who === undefined ? visitorHasRoom(asked, kind) : hasRoom(asked.env.DB, kind, who, asked.now)
+  if (!(try room)) {
     throw new Refused({ code: "TOO_OFTEN" })
   }
 }
@@ -83,6 +103,27 @@ export function homeOf(address: string): string {
   return `${whole.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/64`
 }
 
+export function networksOf(address: string): readonly (readonly [string, number])[] {
+  const home = homeOf(address)
+  if (!home.endsWith("::/64")) {
+    return [[home, networkTimes("HomeNetwork")]]
+  }
+  const digits = home.slice(0, -"::/64".length).split(":").map((part) => part.padStart(4, "0")).join("")
+  return [
+    [home, networkTimes("HomeNetwork")],
+    [`${digits.slice(0, 14)}/56`, networkTimes("WiderNetwork")],
+    [`${digits.slice(0, 12)}/48`, networkTimes("WidestNetwork")],
+  ]
+}
+
+function addressOf(asked: Asked): string {
+  return asked.request.headers.get("cf-connecting-ip") ?? "unknown"
+}
+
 export function visitor(asked: Asked): string {
-  return homeOf(asked.request.headers.get("cf-connecting-ip") ?? "unknown")
+  return homeOf(addressOf(asked))
+}
+
+export function widestNetwork(asked: Asked): string {
+  return networksOf(addressOf(asked)).at(-1)?.[0] ?? ""
 }

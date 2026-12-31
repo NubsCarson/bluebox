@@ -1,10 +1,11 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
 import { Plans, base64Encode, type DemoAnswerView, type DemoView } from "@bluebox/core"
-import { countTry, hasRoom, visitor } from "../access/tries.vibe"
+import { countTry, hasRoom, visitorHasRoom } from "../access/tries.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, json, type Asked, type PlainRoute } from "../http.vibe"
 import { readDesk, takeFromTheDay } from "../money/gate.vibe"
+import { tellOwner } from "../money/attention.vibe"
 import { dayOf } from "../money/wallet.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { evenIfTheyLeave } from "../speech/model.ts"
@@ -46,8 +47,11 @@ effect function startDemo(asked: Asked): Response!Refused {
   if (!saysYes(try whatWasSaid(env, clip))) {
     throw new Refused({ code: "NO_CONSENT" })
   }
-  const mine = try hasRoom(env.DB, "demo-visitor", visitor(asked), now)
+  const mine = try visitorHasRoom(asked, "demo-visitor")
   const ours = mine && (try hasRoom(env.DB, "demo-day", "everybody", now))
+  if (mine && !ours) {
+    try tellOwner(env.DB, `demos-${dayOf(now)}`, "Visitors used up the voice trials of the day, so nobody can start another one until midnight UTC. Somebody may be attacking.", now)
+  }
   if (!Plans.mayStartDemo(true, mine ? 0 : Plans.demosPerVisitorEachDay, ours ? 0 : Plans.demosPerDay)) {
     throw new Refused({ code: "TOO_OFTEN", why: "That was the last try for today. Sign up to keep your voice and call with it." })
   }

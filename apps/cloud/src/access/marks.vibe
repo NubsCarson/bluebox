@@ -28,35 +28,47 @@ export effect function markOf(db: D1Database, email: string): string!! {
   return sha256Hex(`${key?.value ?? ""}:${email}`)
 }
 
-export effect function bringBackAHold(db: D1Database, openAccount: string, mark: string, now: number): void!Refused {
-  const closed = try many<{ readonly id: string }>(
+export interface Marks {
+  readonly mailbox: string
+  readonly address: string
+}
+
+export effect function marksOf(db: D1Database, email: string): Marks!! {
+  return { mailbox: try markOf(db, mailboxOf(email)), address: try markOf(db, email) }
+}
+
+export effect function bringBackAHold(db: D1Database, { mailbox, address }: Marks, now: number): void!Refused {
+  const known = try many<{ readonly id: string; readonly closedAt: number | null }>(
     db,
-    "SELECT id FROM accounts WHERE email_mark = ? AND closed_at IS NOT NULL",
-    mark,
+    "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark IN (?, ?)",
+    mailbox,
+    address,
   )
-  for (const { id } of closed) {
-    if (followsThePerson(try readWallet(db, id))) {
-      try setWallet(db, openAccount, { type: "freeze" }, now)
-      try tellOwner(
-        db,
-        `${openAccount}:back`,
-        "Somebody deleted an account that was on hold or owed money, and has a new one with the same email. The new one is on hold until you lift it.",
-        now,
-      )
+  const open = known.filter(({ closedAt }) => closedAt === null)
+  for (const { id, closedAt } of known) {
+    if (closedAt !== null && open.length > 0 && followsThePerson(try readWallet(db, id))) {
+      for (const held of open) {
+        try setWallet(db, held.id, { type: "freeze" }, now)
+        try tellOwner(
+          db,
+          `${held.id}:back`,
+          "Somebody deleted an account that was on hold or owed money, and has another one with the same mailbox. That one is on hold until you lift it.",
+          now,
+        )
+      }
       try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
     }
   }
 }
 
 export effect function passAHoldOn(db: D1Database, closedAccount: string, now: number): void!Refused {
-  const open = try one<{ readonly id: string; readonly mark: string }>(
+  const closed = try one<{ readonly mark: string }>(
     db,
-    `SELECT open.id AS id, open.email_mark AS mark FROM accounts AS open JOIN accounts AS closed ON closed.email_mark = open.email_mark
-     WHERE closed.id = ? AND open.closed_at IS NULL`,
+    "SELECT email_mark AS mark FROM accounts WHERE id = ? AND closed_at IS NOT NULL AND email_mark IS NOT NULL",
     closedAccount,
   )
-  if (open !== null) {
-    try bringBackAHold(db, open.id, open.mark, now)
+  if (closed !== null) {
+    try bringBackAHold(db, { mailbox: closed.mark, address: closed.mark }, now)
   }
 }
 

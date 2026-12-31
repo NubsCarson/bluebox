@@ -101,7 +101,12 @@ export default function PrivacyPage() {
       </p>
 
       <h2>Cookies</h2>
-      <p>One of ours, while you are signed in. It only keeps you signed in.</p>
+      <p>One of ours keeps you signed in, while you are signed in.</p>
+      <p>
+        Another of ours stays for a year after you sign in, or until you delete your account. It only says that this browser has
+        signed in to your account before, so nobody else can use up your sign-in codes. It does not hold your email address, and
+        it signs nobody in.
+      </p>
       <p>Where visits are counted, Google Analytics sets its own cookies to tell one visit from the next.</p>
     </Draft>
   );

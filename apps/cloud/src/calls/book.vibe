@@ -2,7 +2,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICES, Plans, type CallStatus, type CallView, type CallsView, type RefusalCode } from "@bluebox/core"
 import { left } from "../../gen/cloud__money.ts"
-import { mailboxOf, markOf } from "../access/marks.vibe"
+import { mailboxOf, marksOf } from "../access/marks.vibe"
 import { hasRoom, isUsedUp } from "../access/tries.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
@@ -68,8 +68,8 @@ effect function freeLeft(db: D1Database, person: Pick<Person, "accountId" | "ema
   if (had !== null) {
     return had.freeLeft
   }
-  const before = try one(db, "SELECT 1 FROM accounts WHERE email_mark = ? AND closed_at IS NOT NULL", try markOf(db, person.email))
-  const mailbox = try markOf(db, mailboxOf(person.email))
+  const { mailbox, address } = try marksOf(db, person.email)
+  const before = try one(db, "SELECT 1 FROM accounts WHERE email_mark IN (?, ?) AND closed_at IS NOT NULL", mailbox, address)
   try together(db, [sql(db, "INSERT OR IGNORE INTO free_calls_given (mailbox_mark, account_id) VALUES (?, ?)", mailbox, person.accountId)])
   const others = try one(db, "SELECT 1 FROM free_calls_given WHERE mailbox_mark = ? AND account_id <> ?", mailbox, person.accountId)
   const free = Plans.freeSecondsFor(before !== null, others !== null)
@@ -381,8 +381,12 @@ export effect function hangUp(env: Env, accountId: string, callId: string): void
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
 export effect function keepRecording(env: Env, callId: string, recordingId: string): void!! {
   const { DB: db } = env
-  const said = try one(db, "SELECT 1 FROM call_turns WHERE call_id = ? AND who = 'bluebox' LIMIT 1", callId)
-  const [kept = 0] = Plans.keepsRecording(said !== null)
+  const said = try one<{ readonly sent: number; readonly played: number }>(
+    db,
+    "SELECT EXISTS (SELECT 1 FROM call_turns WHERE call_id = calls.id AND who = 'bluebox') AS sent, notice_played AS played FROM calls WHERE id = ?",
+    callId,
+  )
+  const [kept = 0] = Plans.keepsRecording(Plans.wordsWereHeard(said?.sent === 1, said?.played === 1))
     ? try together(db, [sql(db, "UPDATE calls SET recording_id = ?1 WHERE id = ?2 AND (recording_id IS NULL OR recording_id = ?1) AND number <> ''", recordingId, callId)])
     : []
   if (kept !== 1) {

@@ -598,7 +598,10 @@ describe("When something goes wrong", () => {
     open("/account");
     await expect.element(words("A new key needs a sign-in from the last hour.")).toBeVisible();
     await expect.element(words("A new passkey needs a sign-in from the last hour.")).toBeVisible();
-    expect(page.getByLabelText("Name of the key").elements()).toHaveLength(0);
+    await expect.element(words("A new link needs a sign-in from the last hour.")).toBeVisible();
+    await expect.element(words("Deleting the account needs a sign-in from the last hour.")).toBeVisible();
+    for (const label of ["Name of the key", "Name of the computer"]) expect(page.getByLabelText(label).elements()).toHaveLength(0);
+    expect(button("Delete account").elements()).toHaveLength(0);
     await link("Sign in again").first().click();
     await signIn("ann@example.com");
     await expect.element(page.getByLabelText("Name of the key")).toBeVisible();
@@ -606,6 +609,18 @@ describe("When something goes wrong", () => {
     await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
     expect(standIn.signedIn).toBeNull();
     expect(standIn.seen).toContain("DELETE /api/cloud/sessions/all");
+  });
+
+  test("an old sign-in can refuse an agent, and signs in again to allow it and comes back to the question", async () => {
+    standIn.signedIn = { ...standIn.enter("ann@example.com"), mayAddKeys: false };
+    open("/approve/ask_1");
+    await expect.element(words("Allowing an agent needs a sign-in from the last hour.")).toBeVisible();
+    await expect.element(button("Do not allow")).toBeVisible();
+    expect(page.getByRole("button", { name: "Allow", exact: true }).elements()).toHaveLength(0);
+    await expect.element(link("Sign in again")).toHaveAttribute("href", "/sign-in?next=/approve/ask_1");
+    standIn.enter("ann@example.com");
+    open("/approve/ask_1");
+    await expect.element(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
   });
 
   test("moving a link asks first, and shows the new command only until it is used", async () => {

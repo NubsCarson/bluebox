@@ -17,7 +17,11 @@ const openCalls: OpenHandlers<keyof OpenCalls> = { ...moneyOpenCalls, ...accessO
 const personCalls: PersonHandlers<keyof PersonCalls> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls, ...callPersonCalls }
 
 function answerWith(reply: Reply<unknown>): Response {
-  return json(200, reply.gives, reply.cookie === undefined ? {} : { "set-cookie": reply.cookie })
+  const response = json(200, reply.gives)
+  for (const cookie of reply.cookies ?? []) {
+    response.headers.append("set-cookie", cookie)
+  }
+  return response
 }
 
 function split(name: string): { readonly method: string; readonly path: string } {

@@ -141,6 +141,7 @@ export interface FakePhone {
   brainStops: string;
   copyAnswerIsLost: boolean;
   voiceShopWorks: boolean;
+  thinking: Promise<void>;
   placing: Promise<void>;
   copying: Promise<void>;
   readonly close: () => Promise<void>;
@@ -201,7 +202,7 @@ export async function startPhone(): Promise<FakePhone> {
     return { status: 404 };
   });
 
-  const brain = await standIn(({ path, body }) => {
+  const brain = await standIn(async ({ path, body }) => {
     if (path !== "/v1/messages") return { status: 404 };
     if (!phone.brainWorks) return { status: 400 };
     const sent = JSON.parse(body.toString("utf8")) as {
@@ -212,6 +213,7 @@ export async function startPhone(): Promise<FakePhone> {
     const trial = sent.output_config?.format === undefined;
     asked.push(trial ? sent.messages.map(({ content }) => content).join(" | ") : (sent.messages[0]?.content ?? ""));
     const move = trial ? undefined : (moves.shift() ?? { say: "Could you say that again?", done: false, result: "" });
+    await phone.thinking;
     return {
       body: JSON.stringify({
         id: "msg_1",
@@ -292,6 +294,7 @@ export async function startPhone(): Promise<FakePhone> {
     brainStops: "end_turn",
     copyAnswerIsLost: false,
     voiceShopWorks: true,
+    thinking: Promise.resolve(),
     placing: Promise.resolve(),
     copying: Promise.resolve(),
     close: async () => {
