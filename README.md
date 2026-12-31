@@ -87,6 +87,12 @@ An agent on a website, such as ChatGPT or Claude in the browser, runs on another
 
 Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the voices. Run it again to update, then stop Bluebox and start it again. `BLUEBOX_VOICES=no` leaves the voices out.
 
+### As a Mac app
+
+`Bluebox.app` is the same Bluebox in a window: it starts the server and the voices and shows the Control Panel, and it stops them when you quit. It needs a Mac with an Apple chip and macOS 14.4 or later, and no command line tools: Node, uv and the call helpers are inside it, signed. The first time it opens it downloads the voices (about 4 GB). The command is inside the app, at `Bluebox.app/Contents/Resources/bluebox`.
+
+Build it with `apps/mac/build.sh`, which writes `apps/mac/dist/Bluebox-<version>.dmg`. Set `BLUEBOX_SIGN_ID` to your Developer ID certificate to sign it, and `BLUEBOX_NOTARY_KEY`, `BLUEBOX_NOTARY_KEY_ID` and `BLUEBOX_NOTARY_ISSUER` to have Apple notarize it. It is not for the Mac App Store: a sandboxed app may not hear another app's call or press its buttons.
+
 ### In a container
 
 ```sh
