@@ -8,7 +8,9 @@ import { count } from "./analytics.ts";
 import { BLOG, HOME } from "./content/home.ts";
 import { CLONE_SLUG, MARKETS, POSTS, marketPath, postPath } from "./content/index.ts";
 import type { Block, Faq, Market, Post } from "./content/types.ts";
-import { BlueboxMark, QUIET_LINK, Shell, WIDE } from "./Shell.tsx";
+import { piecesOf } from "./content/rich.ts";
+import { BUTTON, BlueboxMark, Bubble, FILLED, OUTLINED, QUIET_LINK, Shell, WIDE } from "./Shell.tsx";
+import { VoiceTrial } from "./VoiceTrial.tsx";
 import { startLink } from "./start.ts";
 
 export interface SiteProps {
@@ -17,9 +19,6 @@ export interface SiteProps {
 }
 
 const NARROW = "mx-auto w-full max-w-2xl px-5 sm:px-8";
-const FILLED = "bg-primary text-primary-foreground hover:bg-primary/90";
-const OUTLINED = "border border-border text-foreground hover:border-foreground";
-const BUTTON = cn("inline-flex items-center justify-center rounded-full font-semibold whitespace-nowrap no-underline transition-colors", focusRing);
 
 function StartButton({ place, hosted, where, large = false }: SiteProps & { readonly where: string; readonly large?: boolean }) {
   const { start, href, label, invite } = startLink(place, hosted);
@@ -80,9 +79,9 @@ function Hero({
 }) {
   return (
     <div data-bbx="hero" className="relative isolate overflow-hidden">
-      <section className={cn(WIDE, "grid grid-cols-1 items-center gap-10 pt-10 pb-14 lg:min-h-[calc(100svh-3.5rem)] lg:grid-cols-[1.1fr_1fr] lg:gap-16 lg:py-10")}>
+      <section className={cn(WIDE, "grid grid-cols-1 items-center gap-10 pt-10 pb-14 md:min-h-[calc(100svh-3.5rem)] md:grid-cols-[1.1fr_1fr] md:gap-8 md:py-10 lg:gap-16")}>
         <div data-bbx="rise" className="flex flex-col items-start gap-6">
-          <h1 data-bbx="shine" className="text-5xl leading-none font-bold tracking-tighter text-balance sm:text-7xl">
+          <h1 data-bbx="shine" className="text-5xl leading-none font-bold tracking-tighter text-balance sm:text-6xl lg:text-7xl">
             {title}
           </h1>
           <p className="max-w-lg text-lg text-pretty text-muted-foreground sm:text-xl">{sub}</p>
@@ -91,19 +90,6 @@ function Hero({
         {aside}
       </section>
     </div>
-  );
-}
-
-function Bubble({ mine = false, children }: { readonly mine?: boolean; readonly children: ReactNode }) {
-  return (
-    <p
-      className={cn(
-        "max-w-[90%] rounded-xl px-4 py-2.5 text-base text-pretty",
-        mine ? "self-end rounded-br-md bg-primary text-primary-foreground" : "self-start rounded-bl-md bg-muted text-foreground",
-      )}
-    >
-      {children}
-    </p>
   );
 }
 
@@ -120,36 +106,47 @@ function Asks({ asks }: { readonly asks: readonly string[] }) {
   );
 }
 
+const WAVE = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+
 function ExampleCall() {
+  const { ask, who, number, said, answer } = HOME.example;
   return (
-    <div
-      role="group"
-      aria-label="An example call"
-      data-bbx="call"
-      className="flex flex-col gap-4 rounded-xl border border-border bg-card/70 p-5 shadow-lg backdrop-blur sm:p-6"
-    >
-      <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
-        <span className="flex items-center gap-2 text-sm font-semibold">
-          <BlueboxMark className="size-5 shrink-0" />
-          Bluebox
-        </span>
-        <span className="flex items-center gap-2 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-          <span aria-hidden="true" data-bbx="pulse" className="size-1.5 rounded-full bg-ok" />
-          In your voice
-        </span>
+    <div role="group" aria-label="An example call" data-bbx="stage" className="mx-auto w-full max-w-md px-6 pt-14 pb-6 lg:pb-0">
+      <div data-bbx="phone" className="relative mx-auto w-64 sm:w-72">
+        <div data-bbx="float" className="absolute -top-12 -left-10 z-10 flex w-56 flex-col sm:-left-24 sm:w-64">
+          <Bubble mine small>
+            {ask}
+          </Bubble>
+        </div>
+        <div data-bbx="screen" className="flex h-full flex-col gap-3 overflow-hidden bg-card px-4 pt-3 pb-4 text-foreground">
+          <span aria-hidden="true" className="mx-auto h-5 w-20 shrink-0 rounded-full bg-foreground" />
+          <div className="flex flex-col items-center gap-1 pt-5 text-center sm:pt-12">
+            <span className="text-lg leading-tight font-bold">{who}</span>
+            <span className="text-sm text-muted-foreground">{number}</span>
+            <span className="mt-1 flex items-center gap-2 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+              <span aria-hidden="true" data-bbx="pulse" className="size-1.5 rounded-full bg-ok" />
+              On the call, in your voice
+            </span>
+          </div>
+          <span aria-hidden="true" data-bbx="wave" className="flex h-9 shrink-0 items-center justify-center gap-1">
+            {WAVE.map((bar) => (
+              <i key={bar} className="h-full w-1 rounded-full bg-primary" />
+            ))}
+          </span>
+          <div data-bbx="said" className="flex flex-col gap-2">
+            {said.map(({ you, words }) => (
+              <Bubble key={words} mine={you} small>
+                <span className="sr-only">{you ? "Bluebox, in your voice: " : "They: "}</span>
+                {words}
+              </Bubble>
+            ))}
+          </div>
+          <p data-bbx="done" className="mt-auto flex items-start gap-2 rounded-xl border border-border bg-background p-3 text-sm leading-snug font-medium">
+            <BlueboxMark className="mt-0.5 size-4 shrink-0" />
+            {answer}
+          </p>
+        </div>
       </div>
-      <Bubble mine>{HOME.example.ask}</Bubble>
-      <p className="flex items-center gap-3 self-start px-1 text-sm text-muted-foreground">
-        <span aria-hidden="true" data-bbx="wave" className="flex h-4 items-center gap-0.5">
-          <i className="h-full w-0.5 rounded-full bg-ok" />
-          <i className="h-full w-0.5 rounded-full bg-ok" />
-          <i className="h-full w-0.5 rounded-full bg-ok" />
-          <i className="h-full w-0.5 rounded-full bg-ok" />
-          <i className="h-full w-0.5 rounded-full bg-ok" />
-        </span>
-        {HOME.example.during}
-      </p>
-      <Bubble>{HOME.example.answer}</Bubble>
     </div>
   );
 }
@@ -338,7 +335,17 @@ export function MarketPage({ place, hosted, market }: SiteProps & { readonly mar
   const cloning = market.slug === CLONE_SLUG;
   return (
     <Page place={place} hosted={hosted}>
-      <Hero title={market.headline} sub={market.sub} aside={<Asks asks={market.asks} />}>
+      <Hero
+        title={market.headline}
+        sub={market.sub}
+        aside={
+          cloning && place === "HostedService" ? (
+            <VoiceTrial signUp={<Actions place={place} hosted={hosted} where="clone_trial" clone={false} />} />
+          ) : (
+            <Asks asks={market.asks} />
+          )
+        }
+      >
         <Actions place={place} hosted={hosted} where={`${market.slug}_hero`} clone={!cloning} />
       </Hero>
       <Trio label="Why Bluebox" items={market.points} />
@@ -375,16 +382,34 @@ function wordsOf(block: Block): readonly string[] {
   return "ul" in block ? block.ul : block.ol;
 }
 
+function Rich({ text }: { readonly text: string }) {
+  return piecesOf(text).map(({ words, href }) =>
+    href === undefined ? (
+      words
+    ) : (
+      <a key={href} href={href} rel="noopener noreferrer" className={cn("text-foreground underline underline-offset-4", focusRing)}>
+        {words}
+      </a>
+    ),
+  );
+}
+
 function BlockView({ block }: { readonly block: Block }) {
   if ("h2" in block) return <h2 className="mt-6 text-2xl font-bold tracking-tight text-balance">{block.h2}</h2>;
-  if ("p" in block) return <p className="text-pretty">{block.p}</p>;
+  if ("p" in block) {
+    return (
+      <p className="text-pretty">
+        <Rich text={block.p} />
+      </p>
+    );
+  }
   const items = "ul" in block ? block.ul : block.ol;
   const List = "ul" in block ? "ul" : "ol";
   return (
     <List className={cn("flex flex-col gap-2 pl-6", "ul" in block ? "list-disc" : "list-decimal")}>
       {items.map((item) => (
         <li key={item} className="text-pretty">
-          {item}
+          <Rich text={item} />
         </li>
       ))}
     </List>
@@ -416,18 +441,6 @@ export function PostPage({ place, hosted, post }: SiteProps & { readonly post: P
         )}
       </article>
       <Questions faq={post.faq} />
-      <section aria-label="Sources" className={cn(NARROW, "pb-8 text-sm")}>
-        <h2 className="mb-3 font-semibold">Sources</h2>
-        <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-muted-foreground">
-          {post.sources.map(({ name, url }) => (
-            <li key={url}>
-              <a href={url} rel="noopener noreferrer" className="wrap-break-word">
-                {name}
-              </a>
-            </li>
-          ))}
-        </ol>
-      </section>
     </Page>
   );
 }

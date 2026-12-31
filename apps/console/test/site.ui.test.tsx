@@ -145,8 +145,10 @@ describe("The pages that anyone may read", () => {
       expect(words, post.slug).toBeGreaterThanOrEqual(800);
       expect(post.sources.length, post.slug).toBeGreaterThanOrEqual(4);
       for (const { url } of post.sources) expect(new URL(url).protocol, url).toMatch(/^https?:$/);
+      const text = post.body.flatMap((block) => ("h2" in block ? [] : "p" in block ? [block.p] : "ul" in block ? block.ul : block.ol)).join("\n");
+      for (const { url } of post.sources) expect(text.split(`](${url})`).length - 1, `${post.slug} links ${url} once in its text`).toBe(1);
       expect(post.date, post.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(JSON.stringify(post), post.slug).not.toMatch(/\*\*|<\/?[a-z]+>|\]\(http|—/);
+      expect(JSON.stringify(post), post.slug).not.toMatch(/\*\*|<\/?[a-z]+>|—/);
     }
     const listed = PAGES.filter((page) => page.index);
     expect(new Set(listed.map((page) => page.title)).size).toBe(listed.length);
@@ -253,6 +255,7 @@ describe("The pages that anyone may read", () => {
     const open = models(HOSTED);
     expect(open).toContain("The first 15 minutes of calls are free, once per person.");
     expect(open).toContain("for up to 30 minutes each");
+    expect(open).toContain("Every call opens by saying that an AI assistant is calling and that the call is recorded.");
     expect(open).toContain("It does not wait on hold or work through a phone menu.");
     expect(open).toContain("It does not answer incoming calls, and it does not send texts or reminders.");
     expect(open).not.toMatch(/not open yet|open source|github|no account/i);

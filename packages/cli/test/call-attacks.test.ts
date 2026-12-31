@@ -43,7 +43,7 @@ import { pause, serveIn } from "./harness.ts";
 
 const { commands, connectToRelay, createCliVoiceClient, createTelephonyStreamHandler, dialSipCall, runCli, withBlueboxStore } = cliExports;
 const OTHER_NUMBER = "+14155550142";
-const onMac = describe.skipIf(process.platform !== "darwin");
+const notMac = process.platform !== "darwin";
 const auditOf = async (store: BlueboxStoreHandle) => (await Effect.runPromise(store.policyMachine.get())).auditLog;
 
 function editBeforeEvent(store: BlueboxStoreHandle, type: string, edit: () => void): BlueboxStoreHandle {
@@ -94,7 +94,7 @@ const dialThrough = {
   },
 };
 
-onMac('a real call is dialed only as a person approved it (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
+describe.skipIf(notMac)('a real call is dialed only as a person approved it (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', () => {
   for (const door of ["cli", "mcp"] as const) {
     test(`a rehearsal that is turned into a real call while it is dialed calls nobody, ${door} (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")`, async () => {
       await withFakeMac(async (mac) => {
@@ -198,7 +198,7 @@ onMac('a real call is dialed only as a person approved it (spec/policy/index.md,
   }, 30_000);
 });
 
-onMac('stop while a Mac call is being started (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+describe.skipIf(notMac)('stop while a Mac call is being started (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   const prepareAndDial = async (mac: FakeMac) => {
     await cli(["call", "prepare", "--to", NUMBER, "--id", "p1", "--objective", "Book a table", "--data-dir", mac.dir]);
     return withBlueboxStore(mac.dir, (store) => dialThrough.cli(store, person(true).ask, "p1"));
@@ -280,7 +280,7 @@ onMac('stop while a Mac call is being started (spec/call/index.md, "Story: Gate 
   }, 60_000);
 });
 
-onMac('Bluebox presses Call only while nobody has stopped it, and an agent cannot vouch for a hang-up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+describe.skipIf(notMac)('Bluebox presses Call only while nobody has stopped it, and an agent cannot vouch for a hang-up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   for (const [stopAfterMs, endDelay, helperDelay] of [[0, "0.8", "0"], [300, "0.8", "0.25"], [600, "0.8", "0.25"], [1000, "0.8", "0.1"]] as const) {
     test(`stop ${String(stopAfterMs)} ms after dialing with --auto-ui, End shows ${endDelay} s after Call, helper needs ${helperDelay} s (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")`, async () => {
       await withFakeMac(async (mac) => {

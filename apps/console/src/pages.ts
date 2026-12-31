@@ -9,8 +9,10 @@ interface PageEntry {
   readonly Page: ComponentType<PageProps>;
 }
 
+export const DASHBOARD: PageEntry = { title: "Dashboard", Page: lazy(() => import("./cloud/CallsPage.tsx")) };
+
 const PAGES: Readonly<Record<string, PageEntry>> = {
-  calls: { title: "Calls", Page: lazy(() => import("./cloud/CallsPage.tsx")) },
+  calls: DASHBOARD,
   run: { title: "Run it yourself", Page: lazy(() => import("./cloud/RunPage.tsx")) },
   "sign-in": { title: "Sign in", Page: lazy(() => import("./cloud/SignInPage.tsx")) },
   account: { title: "Account", Page: lazy(() => import("./cloud/AccountPage.tsx")) },

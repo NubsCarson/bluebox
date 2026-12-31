@@ -16,7 +16,7 @@ export const post: Post = {
       p: "AI handles two different phone jobs. An inbound receptionist answers calls coming into your business. An outbound caller places a call you would otherwise make yourself, to a supplier, a landlord or a customer. This guide covers the second kind: which calls are worth handing off, what the rules say when the person on the other end is your customer, and how to brief a caller so the call gets done the first time.",
     },
     {
-      p: "How much time is at stake? A September 2023 Censuswide survey of 251 US business owners, commissioned by the virtual assistant company Time etc, found they spent on average 36% of their work week on administrative tasks, in an average week of 45.5 hours. It is a small survey paid for by a vendor, so treat it as a rough signal. Phone calls are only one part of that admin, but they are the part that makes you wait on hold.",
+      p: "How much time is at stake? [A September 2023 Censuswide survey](https://www.timeetc.com/resources/how-to-achieve-more/the-big-price-of-small-tasks-how-entrepreneurs-may-be-unwittingly-keeping-their-businesses-small) of 251 US business owners, commissioned by the virtual assistant company Time etc, found they spent on average 36% of their work week on administrative tasks, in an average week of 45.5 hours. It is a small survey paid for by a vendor, so treat it as a rough signal. Phone calls are only one part of that admin, but they are the part that makes you wait on hold.",
     },
     { h2: "Inbound AI receptionist or outbound calling: which do you need" },
     {
@@ -45,10 +45,10 @@ export const post: Post = {
     },
     { h2: "Is it legal to use an AI voice to call your own customers" },
     {
-      p: "This is general US information, not legal advice, and state rules vary. In February 2024 the Federal Communications Commission ruled that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. The ruling says callers using them must have the prior express consent of the person called, unless there is an emergency or an exemption applies. It took effect on release.",
+      p: "This is general US information, not legal advice, and state rules vary. In February 2024 [the Federal Communications Commission ruled](https://docs.fcc.gov/public/attachments/DOC-400393A1.pdf) that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. [The ruling says](https://docs.fcc.gov/public/attachments/FCC-24-17A1.pdf) callers using them must have the prior express consent of the person called, unless there is an emergency or an exemption applies. It took effect on release.",
     },
     {
-      p: "The FCC rule behind it, 47 CFR 64.1200, draws a line between information and marketing.",
+      p: "The FCC rule behind it, [47 CFR 64.1200](https://www.law.cornell.edu/cfr/text/47/64.1200), draws a line between information and marketing.",
     },
     {
       ul: [
@@ -59,17 +59,17 @@ export const post: Post = {
       ],
     },
     {
-      p: "The Federal Trade Commission draws a similar line in its Telemarketing Sales Rule guidance. Purely informational messages that are not meant to induce a purchase fall outside the rule, but a call that combines information with a direct or indirect sales pitch does not. So an appointment confirmation should stay a confirmation. Adding a discount offer turns it into marketing. The same guidance says most sales calls made to a business are exempt from that rule.",
+      p: "The Federal Trade Commission draws a similar line in [its Telemarketing Sales Rule guidance](https://www.ftc.gov/business-guidance/resources/qa-telemarketers-sellers-about-dnc-provisions-tsr). Purely informational messages that are not meant to induce a purchase fall outside the rule, but a call that combines information with a direct or indirect sales pitch does not. So an appointment confirmation should stay a confirmation. Adding a discount offer turns it into marketing. The same guidance says most sales calls made to a business are exempt from that rule.",
     },
     {
       p: "The simple habit is to ask when you take the number. You might say: \"Is it OK if we call this number about your appointment? The call may come from an automated assistant.\" Note the answer in the customer's record, and stop calling anyone who asks you to.",
     },
     { h2: "How to chase an unpaid invoice by phone" },
     {
-      p: "The federal Fair Debt Collection Practices Act mostly governs outside collectors. The Consumer Financial Protection Bureau says it covers personal, family and household debts, does not cover business debts, and does not generally cover collection by the original creditor. It also says most states have their own debt collection laws and that some of those cover original creditors. Check your state before you set a routine.",
+      p: "The federal Fair Debt Collection Practices Act mostly governs outside collectors. [The Consumer Financial Protection Bureau says](https://www.consumerfinance.gov/ask-cfpb/what-laws-limit-what-debt-collectors-can-say-or-do-en-329/) it covers personal, family and household debts, does not cover business debts, and does not generally cover collection by the original creditor. It also says most states have their own debt collection laws and that some of those cover original creditors. Check your state before you set a routine.",
     },
     {
-      p: "Whatever the law requires, good manners get paid faster. The FTC notes that debt collectors may not call before 8 a.m. or after 9 p.m., which is a sensible limit for anyone.",
+      p: "Whatever the law requires, good manners get paid faster. [The FTC notes that debt collectors](https://consumer.ftc.gov/articles/debt-collection-faqs) may not call before 8 a.m. or after 9 p.m., which is a sensible limit for anyone.",
     },
     {
       ol: [

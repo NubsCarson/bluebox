@@ -7,7 +7,13 @@ export const HOME = {
   promise: "15 minutes free",
   example: {
     ask: "Call Dr. Patel's office and move my cleaning to next Friday afternoon.",
-    during: "Calling Dr. Patel's office",
+    who: "Dr. Patel's office",
+    number: "(415) 555-0134",
+    said: [
+      { you: true, words: "Hi, could I move my cleaning to next Friday afternoon?" },
+      { you: false, words: "Sure. We have 3:30 open." },
+      { you: true, words: "3:30 works. Thank you!" },
+    ],
     answer: "Done. Friday at 3:30 pm. They'll text you a reminder.",
   },
 } as const;

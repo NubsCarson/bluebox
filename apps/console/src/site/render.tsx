@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { BLOG, HOME } from "./content/home.ts";
 import { POSTS, postPath } from "./content/index.ts";
 import type { Block, Post } from "./content/types.ts";
+import { piecesOf } from "./content/rich.ts";
 import { FEED_PATH, NOT_FOUND, PAGES, SITE_NAME, absolute, listedPages, type PageMeta } from "./meta.ts";
 import { sitePageAt } from "./pages.tsx";
 import { NotFoundPage } from "./Site.tsx";
@@ -29,6 +30,7 @@ const FACTS: readonly string[] = [
   `The first ${String(Plans.freeCallSeconds / 60)} minutes of calls are free, once per person. After that you pay by the minute, in advance. Prices: ${absolute("/#pricing")}`,
   "One copy of your own voice is free. It is made from a recording in which you agree to it.",
   `Calls go to ordinary numbers in the United States and Canada, in English, for up to ${String(Plans.longestCallSeconds / 60)} minutes each.`,
+  "Every call opens by saying that an AI assistant is calling and that the call is recorded. Only the person who asked for the call can play the recording.",
   "There is nothing to install. You use it on the website.",
 ];
 
@@ -79,11 +81,17 @@ function fileOf(path: string): string {
   return path === "/" ? "index.html" : `${path.slice(1)}.html`;
 }
 
+function richHtml(text: string): string {
+  return piecesOf(text)
+    .map(({ words, href }) => (href === undefined ? esc(words) : `<a href="${esc(href)}">${esc(words)}</a>`))
+    .join("");
+}
+
 function blockHtml(block: Block): string {
   if ("h2" in block) return `<h2>${esc(block.h2)}</h2>`;
-  if ("p" in block) return `<p>${esc(block.p)}</p>`;
+  if ("p" in block) return `<p>${richHtml(block.p)}</p>`;
   const [tag, items] = "ul" in block ? (["ul", block.ul] as const) : (["ol", block.ol] as const);
-  return `<${tag}>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</${tag}>`;
+  return `<${tag}>${items.map((item) => `<li>${richHtml(item)}</li>`).join("")}</${tag}>`;
 }
 
 function feedItem(post: Post): string {

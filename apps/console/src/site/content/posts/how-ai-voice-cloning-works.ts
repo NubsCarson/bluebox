@@ -20,10 +20,10 @@ export const post: Post = {
     },
     { h2: "What are speaker embeddings and zero-shot text to speech" },
     {
-      p: "A speaker embedding is a list of numbers that summarizes a voice. A 2018 research paper published at NeurIPS, Transfer Learning from Speaker Verification to Multispeaker Text-To-Speech Synthesis, describes the approach many systems still follow. A speaker encoder network, first trained to tell speakers apart, produces a fixed-size embedding from seconds of reference speech. A synthesizer then generates speech from text, guided by that embedding. The authors reported natural speech for speakers the system had never seen in training.",
+      p: "A speaker embedding is a list of numbers that summarizes a voice. [A 2018 research paper published at NeurIPS](https://arxiv.org/abs/1806.04558), Transfer Learning from Speaker Verification to Multispeaker Text-To-Speech Synthesis, describes the approach many systems still follow. A speaker encoder network, first trained to tell speakers apart, produces a fixed-size embedding from seconds of reference speech. A synthesizer then generates speech from text, guided by that embedding. The authors reported natural speech for speakers the system had never seen in training.",
     },
     {
-      p: "Zero-shot means exactly that: the model is not retrained on your voice. It works from the reference clip alone. The 2023 VALL-E paper took a different route to the same goal. It treats audio as a sequence of tokens from a neural audio codec and trains a language model on them, much as a text model predicts the next word. Given your clip as a prompt, it continues in the same voice with new words.",
+      p: "Zero-shot means exactly that: the model is not retrained on your voice. It works from the reference clip alone. [The 2023 VALL-E paper](https://arxiv.org/abs/2301.02111) took a different route to the same goal. It treats audio as a sequence of tokens from a neural audio codec and trains a language model on them, much as a text model predicts the next word. Given your clip as a prompt, it continues in the same voice with new words.",
     },
     { h2: "How much audio do you need to clone a voice" },
     {
@@ -32,7 +32,7 @@ export const post: Post = {
     {
       ul: [
         "Research: the VALL-E paper reports synthesizing speech with only a 3-second enrolled recording of an unseen speaker, after training on 60,000 hours of English speech.",
-        "Commercial instant cloning: ElevenLabs documentation recommends approximately 1 to 2 minutes of clear audio and says recording more than 3 minutes yields little improvement.",
+        "Commercial instant cloning: [ElevenLabs documentation recommends](https://elevenlabs.io/docs/product-guides/voices/voice-cloning/instant-voice-cloning) approximately 1 to 2 minutes of clear audio and says recording more than 3 minutes yields little improvement.",
         "Commercial fine-tuned cloning: the same documentation lists 30 to 180 minutes of good audio for its professional option, which trains on the voice itself.",
       ],
     },
@@ -59,15 +59,15 @@ export const post: Post = {
     },
     {
       ul: [
-        "FCC: in a declaratory ruling released February 8, 2024, the Federal Communications Commission confirmed that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. Calls using them need the prior express consent of the person called unless an emergency or exemption applies, and must identify who is responsible for the call.",
-        "FTC: on February 15, 2024, the Federal Trade Commission finalized a rule against impersonating governments and businesses and proposed extending it to impersonation of individuals, citing voice cloning scams. In a notice published on October 1, 2026, the FTC said it had held a hearing on that proposal in January 2025 and was still evaluating its options.",
-        "Tennessee: the ELVIS Act took effect July 1, 2024. According to a Holland & Knight summary, it protects a person's voice as a property right, covers both the actual voice and a simulation of it, and can reach tools whose primary purpose is producing a specific person's voice without authorization.",
-        "Congress: the NO FAKES Act would create federal liability for distributing unauthorized digital replicas of a person's voice or likeness. A sponsor's release says it advanced unanimously out of the Senate Judiciary Committee on June 18, 2026. When we checked on December 31, 2026, we found no record of a vote by the full Senate or of it becoming law.",
+        "FCC: in [a declaratory ruling released February 8, 2024](https://docs.fcc.gov/public/attachments/FCC-24-17A1.pdf), the Federal Communications Commission confirmed that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. Calls using them need the prior express consent of the person called unless an emergency or exemption applies, and must identify who is responsible for the call.",
+        "FTC: on February 15, 2024, [the Federal Trade Commission finalized a rule](https://www.ftc.gov/news-events/news/press-releases/2024/02/ftc-proposes-new-protections-combat-ai-impersonation-individuals) against impersonating governments and businesses and proposed extending it to impersonation of individuals, citing voice cloning scams. In [a notice published on October 1, 2026](https://www.federalregister.gov/d/2026-20143), the FTC said it had held a hearing on that proposal in January 2025 and was still evaluating its options.",
+        "Tennessee: the ELVIS Act took effect July 1, 2024. According to [a Holland & Knight summary](https://www.hklaw.com/en/insights/publications/2024/04/first-of-its-kind-ai-law-addresses-deep-fakes-and-voice-clones), it protects a person's voice as a property right, covers both the actual voice and a simulation of it, and can reach tools whose primary purpose is producing a specific person's voice without authorization.",
+        "Congress: the NO FAKES Act would create federal liability for distributing unauthorized digital replicas of a person's voice or likeness. [A sponsor's release says](https://www.blackburn.senate.gov/2026/6/blackburn-coons-bipartisan-bill-to-protect-individuals-and-creators-from-deepfakes-passes-senate-judiciary-committee) it advanced unanimously out of the Senate Judiciary Committee on June 18, 2026. When we checked on December 31, 2026, we found no record of a vote by the full Senate or of it becoming law.",
       ],
     },
     { h2: "How to protect your family from voice clone scams" },
     {
-      p: "The same technology powers a common fraud. In a March 2023 consumer alert, the FTC warned that a scammer needs only a short audio clip of a relative, which could come from content posted online, and a voice cloning program to fake a family emergency call. Its advice is blunt: do not trust the voice.",
+      p: "The same technology powers a common fraud. In [a March 2023 consumer alert](https://consumer.ftc.gov/consumer-alerts/2023/03/scammers-use-ai-enhance-their-family-emergency-schemes), the FTC warned that a scammer needs only a short audio clip of a relative, which could come from content posted online, and a voice cloning program to fake a family emergency call. Its advice is blunt: do not trust the voice.",
     },
     {
       ul: [

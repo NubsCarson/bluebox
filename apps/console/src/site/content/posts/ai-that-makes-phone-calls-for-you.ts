@@ -13,12 +13,12 @@ export const post: Post = {
   body: [
     { h2: "Is there an AI that makes phone calls for you?" },
     {
-      p: "Yes. The idea has been public since May 2018, when Google described Duplex, a system built to hold a phone conversation for narrow tasks such as booking an appointment. Today there are several kinds of AI calling. They are built for different people, and most of the confusion comes from mixing them up. If you are one person who would rather not spend twenty minutes on the phone, only two of the four kinds below are meant for you.",
+      p: "Yes. The idea has been public since May 2018, when [Google described Duplex](https://research.google/blog/google-duplex-an-ai-system-for-accomplishing-real-world-tasks-over-the-phone/), a system built to hold a phone conversation for narrow tasks such as booking an appointment. Today there are several kinds of AI calling. They are built for different people, and most of the confusion comes from mixing them up. If you are one person who would rather not spend twenty minutes on the phone, only two of the four kinds below are meant for you.",
     },
     { h2: "The four kinds of AI calling" },
     {
       ul: [
-        "Features inside search and phones. In July 2025 Google began rolling out a feature in Search that, as TechCrunch reported, calls local businesses on your behalf to ask about pricing and availability. Apple's iOS 26 added Hold Assist, which waits on hold and notifies you when a live agent is available. These come with products you already use, and they are limited to the tasks the company chose.",
+        "Features inside search and phones. In July 2025 Google began rolling out a feature in Search that, [as TechCrunch reported](https://techcrunch.com/2025/07/16/google-rolls-out-ai-powered-business-calling-feature-brings-gemini-2-5-pro-to-ai-mode), calls local businesses on your behalf to ask about pricing and availability. [Apple's iOS 26 added Hold Assist](https://www.apple.com/newsroom/2025/06/apple-elevates-the-iphone-experience-with-ios-26/), which waits on hold and notifies you when a live agent is available. These come with products you already use, and they are limited to the tasks the company chose.",
         "Consumer calling apps. You type or say an errand, the app calls a number you choose and reports back. This is the kind most people mean when they search for an AI to make calls for them.",
         "Business outbound platforms. Companies use these to call lists of customers or leads. They are built for volume, and they are the kind of calling that robocall rules were written for.",
         "Inbound receptionists. These answer a business's phone, take messages and book appointments. They do not place calls for you.",
@@ -67,10 +67,10 @@ export const post: Post = {
     },
     { h2: "Is it legal to have AI make a call in the US?" },
     {
-      p: "The main federal law is the Telephone Consumer Protection Act, which restricts telemarketing calls, autodialers, and artificial or prerecorded voice messages. On February 8, 2024, the FCC announced a unanimous ruling that calls made with AI-generated voices count as artificial under that law. The FCC's release framed it as a tool against unsolicited robocalls that use cloned voices to scam families, imitate celebrities and misinform voters.",
+      p: "The main federal law is the Telephone Consumer Protection Act, which restricts telemarketing calls, autodialers, and artificial or prerecorded voice messages. On February 8, 2024, [the FCC announced a unanimous ruling](https://docs.fcc.gov/public/attachments/DOC-400393A1.pdf) that calls made with AI-generated voices count as artificial under that law. The FCC's release framed it as a tool against unsolicited robocalls that use cloned voices to scam families, imitate celebrities and misinform voters.",
     },
     {
-      p: "The headline said such robocalls were now illegal, but the ruling is not a ban on AI voices. A February 2024 analysis by the law firm Orrick put it plainly: the FCC did not ban the technology, it made AI-voice calls subject to the same consent requirements as other artificial-voice calls. The FTC's consumer guidance makes the same split for recorded messages. A sales robocall needs your written permission, while some purely informational messages are allowed.",
+      p: "The headline said such robocalls were now illegal, but the ruling is not a ban on AI voices. A February 2024 [analysis by the law firm Orrick](https://www.orrick.com/en/Insights/2024/02/Did-the-FCC-Really-Ban-AI-Generated-Voice-Calls-No-But-Restrictions-Apply) put it plainly: the FCC did not ban the technology, it made AI-voice calls subject to the same consent requirements as other artificial-voice calls. [The FTC's consumer guidance](https://consumer.ftc.gov/articles/robocalls) makes the same split for recorded messages. A sales robocall needs your written permission, while some purely informational messages are allowed.",
     },
     {
       p: "So the rules bite hardest on calls made in bulk to people who did not ask for them. A single errand call to a business is a different activity, but the consent rules are detailed, states add their own, and this is not legal advice. Whatever tool you use, do not use it to sell, to call lists, or to pretend to be someone else.",

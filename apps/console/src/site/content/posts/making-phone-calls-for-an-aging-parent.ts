@@ -27,31 +27,31 @@ export const post: Post = {
     },
     { h2: "Doctors and pharmacies: what HIPAA allows" },
     {
-      p: "The federal privacy rule gives providers room to talk with family. Under 45 CFR 164.510(b), a provider or health plan may share information that is directly relevant to a family member's involvement in the patient's care or payment for care. If the patient is present and able to decide, the provider may share when the patient agrees or does not object. If the patient is not present or is incapacitated, the provider may use professional judgment about what is in the patient's best interest.",
+      p: "[The federal privacy rule](https://www.law.cornell.edu/cfr/text/45/164.510) gives providers room to talk with family. Under 45 CFR 164.510(b), a provider or health plan may share information that is directly relevant to a family member's involvement in the patient's care or payment for care. If the patient is present and able to decide, the provider may share when the patient agrees or does not object. If the patient is not present or is incapacitated, the provider may use professional judgment about what is in the patient's best interest.",
     },
     {
-      p: "The word is may, not must. An office can decline to talk with you, and many prefer something in writing. That is usually a HIPAA authorization, a form your parent signs. Under the federal rule, a valid authorization says what information can be shared, who may share it, who may receive it, the purpose, and an expiration date or event, and it is signed and dated. Your parent can revoke it in writing. Ask each office for its own form.",
+      p: "The word is may, not must. An office can decline to talk with you, and many prefer something in writing. That is usually a HIPAA authorization, a form your parent signs. Under the federal rule, [a valid authorization says](https://www.law.cornell.edu/cfr/text/45/164.508) what information can be shared, who may share it, who may receive it, the purpose, and an expiration date or event, and it is signed and dated. Your parent can revoke it in writing. Ask each office for its own form.",
     },
     {
-      p: "A personal representative has a stronger position. Under 45 CFR 164.502(g), when applicable law gives someone authority to make health care decisions for an adult, the provider must generally treat that person as the patient for information relevant to that authority. State law decides who has that authority. A health care power of attorney is a common example. A provider may decline if it reasonably believes the patient could be endangered.",
+      p: "[A personal representative](https://www.law.cornell.edu/cfr/text/45/164.502) has a stronger position. Under 45 CFR 164.502(g), when applicable law gives someone authority to make health care decisions for an adult, the provider must generally treat that person as the patient for information relevant to that authority. State law decides who has that authority. A health care power of attorney is a common example. A provider may decline if it reasonably believes the patient could be endangered.",
     },
     { h2: "Medicare: form CMS-10106" },
     {
-      p: "Medicare needs written permission before 1-800-MEDICARE will share your parent's information with you. The form is called Authorization to Disclose Personal Health Information, form CMS-10106. The version we read is dated March 2026. On it, your parent names the people who may receive information, chooses any information or limited types such as eligibility, claims, plan enrollment or premium payments, and sets it to run indefinitely or for a set period.",
+      p: "[Medicare needs written permission](https://www.medicare.gov/basics/forms-publications-mailings/forms/other) before 1-800-MEDICARE will share your parent's information with you. The form is called Authorization to Disclose Personal Health Information, [form CMS-10106](https://www.cms.gov/cms10106-authorization-disclose-personal-health-information). The version we read is dated March 2026. On it, your parent names the people who may receive information, chooses any information or limited types such as eligibility, claims, plan enrollment or premium payments, and sets it to run indefinitely or for a set period.",
     },
     {
       p: "The form says the faster way to submit it is online through your parent's Medicare.gov account. It can also be mailed to the address printed on the form. Your parent can cancel it at any time in writing. If you sign as a personal representative, the form asks for a copy of the paperwork that shows you can act for your parent, such as a power of attorney. The form covers 1-800-MEDICARE, so ask any private Medicare plan about its own process.",
     },
     { h2: "Power of attorney basics" },
     {
-      p: "The Consumer Financial Protection Bureau describes a power of attorney as a legal document that allows someone else to act on your behalf. The person chosen is called the agent. A financial power of attorney made for planning ahead is generally durable, which means it stays in effect if the person becomes incapacitated.",
+      p: "[The Consumer Financial Protection Bureau describes](https://www.consumerfinance.gov/ask-cfpb/what-is-a-power-of-attorney-poa-en-1149/) a power of attorney as a legal document that allows someone else to act on your behalf. The person chosen is called the agent. A financial power of attorney made for planning ahead is generally durable, which means it stays in effect if the person becomes incapacitated.",
     },
     {
       p: "Your parent has to create it, so it is worth doing before a crisis. Authority over health care decisions is often set out in a separate document, and the rules come from state law. Banks, insurers and utilities may ask for a copy and take time to review it, so send it before the first urgent call.",
     },
     { h2: "Social Security: representative payee" },
     {
-      p: "A power of attorney does not reach Social Security benefits. A guide from the Consumer Financial Protection Bureau explains that the Social Security Administration appoints a representative payee to manage benefits for a person who needs help. Even an agent under a power of attorney, a trustee or a court-appointed guardian must still be appointed by the agency that pays the benefit.",
+      p: "A power of attorney does not reach Social Security benefits. [A guide from the Consumer Financial Protection Bureau](https://files.consumerfinance.gov/f/documents/cfpb_msem_national_representatives_guide.pdf) explains that the Social Security Administration appoints a representative payee to manage benefits for a person who needs help. Even an agent under a power of attorney, a trustee or a court-appointed guardian must still be appointed by the agency that pays the benefit.",
     },
     {
       p: "It works the other way too. The same guide says a payee only has authority over the benefit checks from the agency that made the appointment, not over other money, property or medical matters. To become a payee, contact the Social Security Administration.",

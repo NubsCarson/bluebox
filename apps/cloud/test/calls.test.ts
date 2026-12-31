@@ -1,11 +1,11 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
-import { CLOUD_OWN_VOICE, CLOUD_VOICES, CLOUD_VOICE_CONSENT, Plans, type CallsView } from "@bluebox/core";
+import { CLOUD_CALL_OPENING, CLOUD_OWN_VOICE, CLOUD_VOICES, CLOUD_VOICE_CONSENT, Plans, type CallsView, type DemoAnswerView, type DemoView } from "@bluebox/core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
 import { readWallet, recordPayment } from "../src/money/wallet.vibe";
 import { OWNER_EMAIL, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
-import { Line, startPhone, until, type FakePhone } from "./fake-phone.ts";
+import { Line, RECORDED_SOUND, recordingOf, startPhone, until, type FakePhone } from "./fake-phone.ts";
 import { startOpenCloud, type OpenCloud } from "./home.ts";
 import { Visitor } from "./people.ts";
 
@@ -72,6 +72,7 @@ describe("Hosted calls", () => {
     const placed = await lastPlaced();
     expect(placed).toMatchObject({ to: "+14155550134", from: "+14155550100", timeLimit: Plans.freeCallSeconds });
     expect(placed.statusCallback).toBe(`${cloud.address}/carrier/status/${begun.body.calls[0]?.id ?? ""}`);
+    expect(placed).toMatchObject({ recorded: true, recordingCallback: `${cloud.address}/carrier/recording/${begun.body.calls[0]?.id ?? ""}` });
     expect((await start(PHARMACY)).error).toBe("CALL_RUNNING");
     expect(phone.placed).toHaveLength(1);
 
@@ -87,7 +88,7 @@ describe("Hosted calls", () => {
     const line = new Line(placed);
     await line.answer();
     await until(() => (line.sound.length > 0 ? true : undefined), "The first words");
-    expect(phone.spoken[0]).toEqual({ voice: PRESET, words: "Hello, this is an AI assistant calling for a customer. Do you have amoxicillin 500 milligrams in stock?" });
+    expect(phone.spoken[0]).toEqual({ voice: PRESET, words: `${CLOUD_CALL_OPENING} Do you have amoxicillin 500 milligrams in stock?` });
     expect((await view()).calls[0]?.status).toBe("talking");
 
     line.hum();
@@ -107,20 +108,39 @@ describe("Hosted calls", () => {
     const after = await view();
     expect(after.calls[0]).toMatchObject({ status: "done", seconds: 95, freeSeconds: 95, charged: 0, result: "They have it in stock until 6 pm." });
     expect(after.calls[0]?.turns).toEqual([
-      { who: "bluebox", words: "Hello, this is an AI assistant calling for a customer. Do you have amoxicillin 500 milligrams in stock?" },
+      { who: "bluebox", words: `${CLOUD_CALL_OPENING} Do you have amoxicillin 500 milligrams in stock?` },
       { who: "them", words: "Yes, we have it until six." },
       { who: "bluebox", words: "Thank you. Goodbye." },
     ]);
     expect(after.freeSeconds).toBe(Plans.freeCallSeconds - 95);
     expect(await line.end("completed", 500)).toBe(204);
     expect(await view()).toEqual(after);
+
+    const listen = (who: Visitor) => fetch(`${cloud.address}/api/cloud/calls/${after.calls[0]?.id ?? ""}/recording`, { headers: { cookie: who.cookie } });
+    expect(after.calls[0]?.recorded).toBe(false);
+    expect((await listen(owner)).status).toBe(404);
+    expect(await line.recording("a-forged-token")).toBe(403);
+    expect((await view()).calls[0]?.recorded).toBe(false);
+    expect(await line.recording()).toBe(204);
+    expect((await view()).calls[0]?.recorded).toBe(true);
+    const sound = await listen(owner);
+    expect([sound.status, sound.headers.get("content-type")]).toEqual([200, "audio/mpeg"]);
+    expect(new Uint8Array(await sound.arrayBuffer())).toEqual(RECORDED_SOUND);
+    const stranger2 = new Visitor(cloud, "203.0.113.7", cloud.address);
+    await stranger2.enter(mail, "eve@example.com");
+    expect((await listen(stranger2)).status).toBe(404);
+    expect(phone.unrecorded).toEqual([]);
   });
 
   test("a call nobody answers, one the carrier refuses and one the person ends cost nothing", async () => {
     const free = (await view()).freeSeconds;
     await start(PHARMACY);
-    expect(await new Line(await lastPlaced()).end("no-answer", 0)).toBe(204);
+    const silent = new Line(await lastPlaced());
+    expect(await silent.end("no-answer", 0)).toBe(204);
     expect((await view()).calls[0]).toMatchObject({ status: "failed", seconds: 0, charged: 0, result: "Nobody answered. It cost nothing." });
+    expect(await silent.recording()).toBe(204);
+    expect((await view()).calls[0]?.recorded).toBe(false);
+    expect(phone.unrecorded).toEqual([recordingOf((await lastPlaced()).sid)]);
 
     phone.carrierWorks = false;
     expect((await start(PHARMACY)).error).toBe("PROVIDER_FAILED");
@@ -178,11 +198,16 @@ describe("Hosted calls", () => {
     const line = new Line(await lastPlaced());
     await line.answer();
     await until(() => (line.marks.includes("bye") ? true : undefined), "The call in the copied voice");
-    expect(phone.spoken.at(-1)).toEqual({ voice: "voice_1", words: "Hello, this is an AI assistant calling for a customer. Is the pharmacy open?" });
+    expect(phone.spoken.at(-1)).toEqual({ voice: "voice_1", words: `${CLOUD_CALL_OPENING} Is the pharmacy open?` });
     expect(await line.end("completed", 20)).toBe(204);
+    expect(await line.recording()).toBe(204);
+    const sounds = (await cloud.env.DB.prepare("SELECT recording_id AS id FROM calls WHERE account_id = ? AND recording_id IS NOT NULL").bind(ownerId).all<{ readonly id: string }>()).results.map(({ id }) => id);
+    expect(sounds).toContain(recordingOf((await lastPlaced()).sid));
 
     expect((await owner.ask("DELETE /api/cloud/account")).status).toBe(200);
     expect(phone.dropped).toEqual(["voice_1"]);
+    expect(phone.unrecorded).toEqual(expect.arrayContaining(sounds));
+    expect((await cloud.env.DB.prepare("SELECT COUNT(*) AS kept FROM calls WHERE recording_id IS NOT NULL").first())).toEqual({ kept: 0 });
     const rows = await cloud.env.DB.prepare("SELECT (SELECT COUNT(*) FROM voice_copies) AS copies, (SELECT COUNT(*) FROM call_turns) AS turns, (SELECT COUNT(*) FROM calls WHERE task <> '' OR number <> '') AS told").first();
     expect(rows).toEqual({ copies: 0, turns: 0, told: 0 });
 
@@ -190,5 +215,58 @@ describe("Hosted calls", () => {
     await again.enter(mail, OWNER_EMAIL);
     expect((await view(again)).freeSeconds).toBe(0);
     expect((await view(ann)).freeSeconds).toBe(Plans.freeCallSeconds);
+  });
+
+  // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
+  test("a visitor without an account talks with a copy of their own voice for two minutes, and the copy is then deleted", async () => {
+    const send = async (path: string, address: string, headers: Readonly<Record<string, string>> = { origin: cloud.address, "x-bluebox": "1" }) => {
+      const form = new FormData();
+      form.set("file", new Blob([new Uint8Array(2_000).fill(3)]), "me.webm");
+      const response = await fetch(`${cloud.address}${path}`, { method: "POST", headers: { ...headers, "cf-connecting-ip": address }, body: form });
+      return { status: response.status, body: (await response.json()) as Partial<DemoView & DemoAnswerView> & { readonly error?: string } };
+    };
+    const copies = phone.copied.length;
+    const drops = phone.dropped.length;
+    phone.clipSays = "Hello, this is my voice.";
+    expect((await send("/api/cloud/demo", "198.51.100.1", {})).status).toBe(403);
+    expect((await send("/api/cloud/demo", "198.51.100.1")).body.error).toBe("NO_CONSENT");
+    expect(phone.copied).toHaveLength(copies);
+
+    phone.clipSays = CLOUD_VOICE_CONSENT;
+    const made = await send("/api/cloud/demo", "198.51.100.1");
+    expect(made.status).toBe(200);
+    expect(made.body.secondsLeft).toBe(Plans.demoSeconds);
+    expect(phone.copied).toHaveLength(copies + 1);
+    const id = made.body.id ?? "";
+    const trialVoice = `voice_${String(copies + 1)}`;
+
+    phone.clipSays = "Do I really sound like this?";
+    phone.copySays.push("You do. This is a copy of your voice.");
+    const first = await send(`/api/cloud/demo/${id}/say`, "198.51.100.1");
+    expect(first.body).toMatchObject({ heard: "Do I really sound like this?", said: "You do. This is a copy of your voice." });
+    expect(phone.spoken.at(-1)).toEqual({ voice: trialVoice, words: "You do. This is a copy of your voice." });
+    expect(Buffer.from(first.body.sound ?? "", "base64").byteLength).toBe(12_000);
+    expect(first.body.secondsLeft).toBeGreaterThan(Plans.demoSeconds - 30);
+    phone.clipSays = "Say it again.";
+    await send(`/api/cloud/demo/${id}/say`, "198.51.100.1");
+    expect(phone.asked.at(-1)).toBe("Do I really sound like this? | You do. This is a copy of your voice. | Say it again.");
+    expect((await send("/api/cloud/demo/demo_unknown/say", "198.51.100.1")).body.error).toBe("DEMO_OVER");
+    const bea = new Visitor(cloud, "203.0.113.20", cloud.address);
+    await bea.enter(mail, "bea@example.com");
+    expect((await start(PHARMACY, trialVoice, bea)).error).toBe("BAD_REQUEST");
+    expect((await view(bea)).voices).toEqual([...CLOUD_VOICES]);
+
+    await cloud.env.DB.prepare("UPDATE voice_demos SET made_at = made_at - ? WHERE id = ?").bind(Plans.demoSeconds, id).run();
+    const late = await send(`/api/cloud/demo/${id}/say`, "198.51.100.1");
+    expect([late.status, late.body.error]).toEqual([410, "DEMO_OVER"]);
+    expect(phone.dropped.slice(drops)).toEqual([trialVoice]);
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS held FROM voice_demos").first()).toEqual({ held: 0 });
+
+    phone.clipSays = CLOUD_VOICE_CONSENT;
+    for (let more = 1; more < Plans.demosPerVisitorEachDay; more += 1) expect((await send("/api/cloud/demo", "198.51.100.1")).status).toBe(200);
+    expect((await send("/api/cloud/demo", "198.51.100.1")).body.error).toBe("TOO_OFTEN");
+    expect((await send("/api/cloud/demo", "198.51.100.2")).status).toBe(200);
+    await cloud.env.DB.prepare("UPDATE desk SET calls_open = 0").run();
+    expect((await send("/api/cloud/demo", "198.51.100.3")).body.error).toBe("NOT_OPEN");
   });
 });

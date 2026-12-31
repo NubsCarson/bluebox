@@ -16,14 +16,14 @@ export const post: Post = {
       p: "Prepare more than a native speaker would, and take control of the speed. Before you dial, write down your first sentence, the facts the other person will ask for, and the one result you need from the call. During the call, ask the person to slow down or repeat as often as you need. Before you hang up, say the result back to them. That is the whole method. The rest of this page fills in the details.",
     },
     {
-      p: "You are in large company. The US Census Bureau reported that 67.8 million people in the country spoke a language other than English at home in 2019, almost 1 in 5.",
+      p: "You are in large company. [The US Census Bureau reported](https://www.census.gov/library/stories/2022/12/languages-we-speak-in-united-states.html) that 67.8 million people in the country spoke a language other than English at home in 2019, almost 1 in 5.",
     },
     { h2: "Why are phone calls harder than talking face to face?" },
     {
-      p: "It is not your English. The phone takes away things every listener relies on. You cannot see the speaker's face, their gestures, or the form they are pointing at. A 2014 study in PLOS ONE tested English sentences in background noise with and without video of the speaker. Seeing the speaker improved understanding for native listeners and for Korean listeners who had learned English, and the gain depended partly on English proficiency. On a call, that help is gone for everyone.",
+      p: "It is not your English. The phone takes away things every listener relies on. You cannot see the speaker's face, their gestures, or the form they are pointing at. [A 2014 study in PLOS ONE](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0114439) tested English sentences in background noise with and without video of the speaker. Seeing the speaker improved understanding for native listeners and for Korean listeners who had learned English, and the gain depended partly on English proficiency. On a call, that help is gone for everyone.",
     },
     {
-      p: "The sound itself is also thinner. A phone carries less of the detail in speech than a voice in the same room. A 2017 study in the Journal of the Acoustical Society of America compared native English listeners with native Mandarin speakers who had learned English as a second language. The second-language listeners needed significantly more of the sound spectrum to recognize sentences equally well. Add a bad connection and a fast speaker, and the call is harder for reasons unrelated to how well you speak.",
+      p: "The sound itself is also thinner. A phone carries less of the detail in speech than a voice in the same room. A 2017 study in the [Journal of the Acoustical Society of America](https://pmc.ncbi.nlm.nih.gov/articles/PMC5614729) compared native English listeners with native Mandarin speakers who had learned English as a second language. The second-language listeners needed significantly more of the sound spectrum to recognize sentences equally well. Add a bad connection and a fast speaker, and the call is harder for reasons unrelated to how well you speak.",
     },
     { h2: "What to write down before you call" },
     {
@@ -75,13 +75,13 @@ export const post: Post = {
     },
     { h2: "Can you ask for an interpreter on the phone?" },
     {
-      p: "In US health care, often yes. Title VI of the Civil Rights Act of 1964 and Section 1557 of the Affordable Care Act prohibit discrimination based on national origin in programs that receive federal money. A December 2025 explainer from the National Health Law Program says covered health entities, which include hospitals, clinics, insurers and Medicaid agencies, must take reasonable steps to give meaningful access to people with limited English, and that language help must be free of charge, accurate and timely.",
+      p: "In US health care, often yes. Title VI of the Civil Rights Act of 1964 and Section 1557 of the Affordable Care Act prohibit discrimination based on national origin in programs that receive federal money. A December 2025 [explainer from the National Health Law Program](https://healthlaw.org/wp-content/uploads/2024/05/2025_12_11_T-VI-and-Sec-1557-explainer-2025-update.pdf) says covered health entities, which include hospitals, clinics, insurers and Medicaid agencies, must take reasonable steps to give meaningful access to people with limited English, and that language help must be free of charge, accurate and timely.",
     },
     {
       p: "The same explainer says the 2024 Section 1557 rule bars covered entities from requiring you to bring or pay for your own interpreter and from relying on children to interpret. It also says telephone interpreters are an accepted way to provide the service. So when you call a clinic or a health insurer, you can say: I need an interpreter in Vietnamese, please. Then wait. Connecting one can take a minute.",
     },
     {
-      p: "Some federal agencies offer this too. The IRS says its phone assistors can provide an interpreter in seven languages: Spanish, Mandarin, Cantonese, Korean, Vietnamese, Russian and Haitian Creole. Federal guidance is in flux: the Department of Justice says it suspended its language access website in 2025 pending review after an executive order made English the official language, while the National Health Law Program says the order does not change these duties. Rules also vary by state and by program. This is general information, not legal advice.",
+      p: "Some federal agencies offer this too. [The IRS says its phone assistors](https://www.irs.gov/help/let-us-help-you) can provide an interpreter in seven languages: Spanish, Mandarin, Cantonese, Korean, Vietnamese, Russian and Haitian Creole. Federal guidance is in flux: [the Department of Justice says](https://www.justice.gov/crt/limited-english-proficiency) it suspended its language access website in 2025 pending review after an executive order made English the official language, while the National Health Law Program says the order does not change these duties. Rules also vary by state and by program. This is general information, not legal advice.",
     },
     {
       p: "Private landlords and many private businesses may have no duty to provide an interpreter. Ask anyway. Some banks and utilities have a language line.",

@@ -13,7 +13,7 @@ export const post: Post = {
   body: [
     { h2: "The short answer" },
     {
-      p: "You cannot avoid contact completely, because a business needs details to price a job. You can avoid the phone tag. Write one job description, send the same text to each business by email or contact form, and ask for a written estimate back. The Federal Trade Commission's home improvement advice is to get multiple estimates, and a written record is easier to compare than five phone calls from memory.",
+      p: "You cannot avoid contact completely, because a business needs details to price a job. You can avoid the phone tag. Write one job description, send the same text to each business by email or contact form, and ask for a written estimate back. [The Federal Trade Commission's home improvement advice](https://consumer.ftc.gov/articles/how-avoid-home-improvement-scam) is to get multiple estimates, and a written record is easier to compare than five phone calls from memory.",
     },
     { h2: "What to include so quotes are comparable" },
     {
@@ -26,17 +26,17 @@ export const post: Post = {
         "Measurements and photos.",
         "Materials, brand or grade, if you have a preference.",
         "Your dates, and how flexible they are.",
-        "For a move: both addresses and a full inventory. The FTC says to check that each estimate lists all your property.",
+        "For a move: both addresses and a full inventory. The FTC says to check that [each estimate lists all your property](https://consumer.ftc.gov/consumer-alerts/2024/09/avoid-scams-when-you-hire-moving-company).",
         "For a car: year, make, model, mileage and the symptoms.",
         "What you want back: labor and materials listed separately, the total with taxes and fees, start and finish dates, and how long the price is good for.",
       ],
     },
     { h2: "How many quotes should you get?" },
     {
-      p: "At least three is the usual answer. The FTC's page on home repair scams says to get three written estimates. Its longer home improvement article says to get multiple estimates, to ask for an explanation if they differ a lot, and not to choose the lowest bidder automatically. For movers, a 2024 FTC consumer alert says to get written estimates from several companies.",
+      p: "At least three is the usual answer. [The FTC's page on home repair scams](https://consumer.ftc.gov/features/pass-it-on/home-repair-scams) says to get three written estimates. Its longer home improvement article says to get multiple estimates, to ask for an explanation if they differ a lot, and not to choose the lowest bidder automatically. For movers, a 2024 FTC consumer alert says to get written estimates from several companies.",
     },
     {
-      p: "For car repairs, the FTC suggests a second opinion when the work is expensive or complicated. It notes that many shops charge for diagnostic time, so ask about that fee before you bring the car in.",
+      p: "For car repairs, [the FTC suggests a second opinion](https://consumer.ftc.gov/articles/auto-repair-basics) when the work is expensive or complicated. It notes that many shops charge for diagnostic time, so ask about that fee before you bring the car in.",
     },
     { h2: "Ways to collect quotes without phone calls" },
     {
@@ -44,7 +44,7 @@ export const post: Post = {
         "Email each business directly, or use the contact form on its own website, and paste in your job description.",
         "Text, if the business lists a number for texts.",
         "Say in the message that you prefer a reply in writing.",
-        "For a move, ask for a virtual survey. The federal booklet Your Rights and Responsibilities When You Move says a mover's physical survey can be done on-site or virtually.",
+        "For a move, ask for a virtual survey. The federal booklet [Your Rights and Responsibilities When You Move](https://www.law.cornell.edu/cfr/text/49/appendix-A_to_part_375) says a mover's physical survey can be done on-site or virtually.",
         "Ask people you trust who they used. The FTC recommends starting with recommendations from people you know.",
       ],
     },
@@ -56,7 +56,7 @@ export const post: Post = {
     },
     { h2: "Be careful with lead-generation sites" },
     {
-      p: "Some sites that offer free quotes are not businesses that do the work. In a 2019 consumer alert, the FTC described lead generators as companies that collect your contact information and sell it to marketers. One form can turn into calls from several companies you never chose.",
+      p: "Some sites that offer free quotes are not businesses that do the work. In [a 2019 consumer alert](https://consumer.ftc.gov/consumer-alerts/2019/04/lead-generation-bait-switch), the FTC described lead generators as companies that collect your contact information and sell it to marketers. One form can turn into calls from several companies you never chose.",
     },
     {
       p: "Before you submit a form, read the small print near the button, which should say who may contact you. Look up the site's name with words like \"review\" or \"complaint\", as the FTC suggests. When you can, go to each business directly, leave the phone field blank if it is optional, and consider a separate email address for the project.",

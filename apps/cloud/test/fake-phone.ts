@@ -16,12 +16,20 @@ export interface Placed {
   readonly stream: string;
   readonly secret: string;
   readonly statusCallback: string;
+  readonly recordingCallback: string;
+  readonly recorded: boolean;
   readonly timeLimit: number;
 }
 
 const ACCOUNT = "ACtest";
 const TOKEN = "carrier-token";
 const LOOKS = 250;
+
+export const RECORDED_SOUND = new Uint8Array(4_000).fill(7);
+
+export function recordingOf(sid: string): string {
+  return sid.replace("CA", "RE");
+}
 
 export async function until<A>(look: () => A | undefined | Promise<A | undefined>, what: string): Promise<A> {
   for (let tried = 0; tried < LOOKS; tried += 1) {
@@ -83,12 +91,11 @@ export class Line {
     this.#sound(frames, 0xff);
   }
 
-  async end(status: string, seconds: number, token = TOKEN): Promise<number> {
-    const fields = { CallSid: this.#placed.sid, CallStatus: status, ...(status === "completed" ? { CallDuration: String(seconds) } : {}) };
+  async #tell(address: string, fields: Readonly<Record<string, string>>, token: string): Promise<number> {
     const signed = Object.entries(fields)
       .sort(([one], [other]) => (one < other ? -1 : 1))
-      .reduce((text, [name, value]) => `${text}${name}${value}`, this.#placed.statusCallback);
-    const response = await fetch(this.#placed.statusCallback, {
+      .reduce((text, [name, value]) => `${text}${name}${value}`, address);
+    const response = await fetch(address, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
@@ -96,8 +103,18 @@ export class Line {
       },
       body: new URLSearchParams(fields).toString(),
     });
-    this.#socket.close();
     return response.status;
+  }
+
+  async end(status: string, seconds: number, token = TOKEN): Promise<number> {
+    const fields = { CallSid: this.#placed.sid, CallStatus: status, ...(status === "completed" ? { CallDuration: String(seconds) } : {}) };
+    const answered = await this.#tell(this.#placed.statusCallback, fields, token);
+    this.#socket.close();
+    return answered;
+  }
+
+  recording(token = TOKEN): Promise<number> {
+    return this.#tell(this.#placed.recordingCallback, { CallSid: this.#placed.sid, RecordingSid: recordingOf(this.#placed.sid), RecordingStatus: "completed" }, token);
   }
 }
 
@@ -110,6 +127,8 @@ export interface FakePhone {
   readonly spoken: { readonly voice: string; readonly words: string }[];
   readonly copied: number[];
   readonly dropped: string[];
+  readonly unrecorded: string[];
+  readonly copySays: string[];
   readonly heard: { readonly bytes: number }[];
   readonly lineSays: string[];
   clipSays: string;
@@ -125,10 +144,12 @@ export async function startPhone(): Promise<FakePhone> {
   const spoken: { readonly voice: string; readonly words: string }[] = [];
   const copied: number[] = [];
   const dropped: string[] = [];
+  const unrecorded: string[] = [];
+  const copySays: string[] = [];
   const heard: { readonly bytes: number }[] = [];
   const lineSays: string[] = [];
 
-  const carrier = await standIn(({ path, body }) => {
+  const carrier = await standIn(({ method, path, body }) => {
     const form = new URLSearchParams(body.toString("utf8"));
     if (!phone.carrierWorks) return { status: 500 };
     if (path === `/2010-04-01/Accounts/${ACCOUNT}/Calls.json`) {
@@ -141,9 +162,19 @@ export async function startPhone(): Promise<FakePhone> {
         stream: /url="([^"]+)"/.exec(twiml)?.[1] ?? "",
         secret: /name="secret" value="([^"]+)"/.exec(twiml)?.[1] ?? "",
         statusCallback: form.get("StatusCallback") ?? "",
+        recordingCallback: form.get("RecordingStatusCallback") ?? "",
+        recorded: form.get("Record") === "true",
         timeLimit: Number(form.get("TimeLimit")),
       });
       return { status: 201, body: JSON.stringify({ sid, status: "queued" }) };
+    }
+    const recording = new RegExp(`^/2010-04-01/Accounts/${ACCOUNT}/Recordings/(RE\\d+)\\.(mp3|json)$`).exec(path)?.[1];
+    if (recording !== undefined && method === "GET") {
+      return unrecorded.includes(recording) ? { status: 404 } : { type: "audio/mpeg", body: RECORDED_SOUND };
+    }
+    if (recording !== undefined && method === "DELETE") {
+      unrecorded.push(recording);
+      return { status: 204, body: "" };
     }
     const sid = new RegExp(`^/2010-04-01/Accounts/${ACCOUNT}/Calls/(CA\\d+)\\.json$`).exec(path)?.[1];
     if (sid !== undefined && form.get("Status") === "completed") {
@@ -155,16 +186,21 @@ export async function startPhone(): Promise<FakePhone> {
 
   const brain = await standIn(({ path, body }) => {
     if (path !== "/v1/messages") return { status: 404 };
-    const sent = JSON.parse(body.toString("utf8")) as { readonly model: string; readonly messages: readonly { readonly content: string }[] };
-    asked.push(sent.messages[0]?.content ?? "");
-    const move = moves.shift() ?? { say: "Could you say that again?", done: false, result: "" };
+    const sent = JSON.parse(body.toString("utf8")) as {
+      readonly model: string;
+      readonly messages: readonly { readonly content: string }[];
+      readonly output_config?: { readonly format?: unknown };
+    };
+    const trial = sent.output_config?.format === undefined;
+    asked.push(trial ? sent.messages.map(({ content }) => content).join(" | ") : (sent.messages[0]?.content ?? ""));
+    const move = trial ? undefined : (moves.shift() ?? { say: "Could you say that again?", done: false, result: "" });
     return {
       body: JSON.stringify({
         id: "msg_1",
         type: "message",
         role: "assistant",
         model: sent.model,
-        content: [{ type: "text", text: JSON.stringify(move) }],
+        content: [{ type: "text", text: trial ? (copySays.shift() ?? "Hello to you too.") : JSON.stringify(move) }],
         stop_reason: "end_turn",
         stop_sequence: null,
         usage: { input_tokens: 1, output_tokens: 1 },
@@ -218,6 +254,8 @@ export async function startPhone(): Promise<FakePhone> {
     spoken,
     copied,
     dropped,
+    unrecorded,
+    copySays,
     heard,
     lineSays,
     clipSays: "",
