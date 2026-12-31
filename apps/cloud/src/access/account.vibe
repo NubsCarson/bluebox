@@ -171,19 +171,22 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
   const links = try viewLinks(env, accountId, now)
   const account = try one<{ readonly email: string | null }>(db, "SELECT email FROM accounts WHERE id = ?", accountId)
   const mark = typeof account?.email === "string" ? try markOf(db, account.email) : null
+  const usedFreeTime = `(EXISTS (SELECT 1 FROM call_time WHERE account_id = ?1 AND free_used > 0)
+    OR EXISTS (SELECT 1 FROM calls WHERE account_id = ?1 AND free_held > 0 AND status IN ('starting', 'ringing', 'talking')))`
   const inAccount = "IN (SELECT id FROM projects WHERE account_id = ?)"
   try together(db, [
     sql(
       db,
-      `UPDATE accounts SET email = NULL, closed_at = ?1, email_mark = CASE
-         WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?2) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?2)
-           OR EXISTS (SELECT 1 FROM call_time WHERE account_id = ?2 AND free_used > 0)
+      `UPDATE accounts SET email = NULL, closed_at = ?2, email_mark = CASE
+         WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?1) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?1)
+           OR ${usedFreeTime}
          THEN ?3 END
-       WHERE id = ?2`,
-      now,
+       WHERE id = ?1`,
       accountId,
+      now,
       mark,
     ),
+    sql(db, `DELETE FROM free_calls_given WHERE account_id = ?1 AND NOT ${usedFreeTime}`, accountId),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
     sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),

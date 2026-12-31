@@ -93,9 +93,10 @@ export const accessPersonCalls: PersonHandlers<
   "GET /api/cloud/account": show,
   "DELETE /api/cloud/account": effect (asked, person) => {
     try countTry(asked, "stripe-close", person.accountId)
-    try closeCalls(asked.env, person.accountId, asked.now)
+    try closeCalls(asked.env, person.accountId)
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
+    try closeCalls(asked.env, person.accountId)
     return { gives: null, cookie: NO_COOKIE }
   },
   "DELETE /api/cloud/sessions": effect (asked, person) => {

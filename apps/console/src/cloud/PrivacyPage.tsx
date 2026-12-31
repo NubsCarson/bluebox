@@ -8,11 +8,11 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "To check them. We cannot turn a fingerprint back into the key.",
   },
   {
-    what: "Fingerprints (hashes) of your internet address and email, for up to two days",
-    why: "To stop people from guessing codes.",
+    what: "Fingerprints (hashes) of your internet address, your email and the numbers you called, for up to two days",
+    why: "To stop people from guessing codes, and from ringing one number over and over.",
   },
   {
-    what: "A fingerprint (hash) of your email after you delete an account that ever paid, was on hold or used free call time, for 180 days",
+    what: "A fingerprint (hash) of your email after you delete an account that ever paid, was on hold, used free call time or had a free call running, for 180 days",
     why: "So that a hold or a debt does not go away with the account, and free minutes are given once. If there is a hold or a debt, we keep it until that is settled.",
   },
   {
@@ -20,8 +20,8 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "So you can read and hear what happened. Only you can play a recording. They are removed when you delete your account.",
   },
   {
-    what: "That you have a copy of your voice, and when it was made",
-    why: "To use it in your calls only. Deleting the copy or the account removes it.",
+    what: "That you have a copy of your voice, when it was made, the words heard in your recording and a fingerprint (hash) of it",
+    why: "To use it in your calls only, and to show that you said yes. Deleting the copy or the account removes it.",
   },
   { what: "Your passkeys' public halves", why: "To check your sign-in. The private half never leaves your device." },
   { what: "Names you give to projects, keys, links and passkeys", why: "So you can tell them apart." },

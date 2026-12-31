@@ -5,6 +5,8 @@ import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { countTry } from "../access/tries.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
+import { hangUpCalls } from "../calls/book.vibe"
+import { callsReady } from "../calls/carrier.vibe"
 import { hangUpLinks } from "../links/links.vibe"
 import { deskView, finishNote, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
 import { readDesk, readPlan } from "./gate.vibe"
@@ -140,8 +142,14 @@ export const moneyOwnerCalls: OwnerHandlers = {
     if (fields.name === "signupsOpen" && on && paymentsAreTests(env)) {
       throw new Refused({ code: "TEST_PAYMENTS" })
     }
+    if (fields.name === "callsOpen" && on && !callsReady(env)) {
+      throw new Refused({ code: "NOT_OPEN", why: "Put in the keys of the phone company and of the model first. Then open calls." })
+    }
     try setDeskSwitch(env.DB, fields.name, on)
     afterwards(asked, hangUpLinks(env, now))
+    if (fields.name === "stopped" && on) {
+      afterwards(asked, hangUpCalls(env))
+    }
     return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/day-limit": effect ({ env, now, request }) => {
@@ -157,8 +165,12 @@ export const moneyOwnerCalls: OwnerHandlers = {
   },
   "POST /api/cloud/desk/freeze": effect ({ env, now, request }) => {
     const fields = try readFields(request)
-    const accountId = try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
+    const frozen = try flag(fields, "frozen")
+    const accountId = try setHold(env.DB, try textField(fields, "email", 254), frozen, now)
     try hangUpLinks(env, now, accountId)
+    if (frozen) {
+      try hangUpCalls(env, accountId)
+    }
     return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/done": effect ({ env, now, request }) => {

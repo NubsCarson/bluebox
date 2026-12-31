@@ -2,7 +2,7 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import { Plans, type WalletView } from "@bluebox/core"
 import { linksFor, linksMayWork, type Desk } from "../../gen/cloud__desk.ts"
-import { one } from "../db.vibe"
+import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { readWallet } from "./wallet.vibe"
@@ -35,6 +35,22 @@ export effect function readDesk(db: D1Database): DeskRow!! {
     day: row?.day ?? 0,
     dayTotal: row?.day_total ?? 0,
     dayLimit: row?.day_limit ?? 0,
+  }
+}
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day"
+export effect function takeFromTheDay(db: D1Database, amount: number, day: number): void!Refused {
+  const [taken = 0] = try together(db, [
+    sql(
+      db,
+      `UPDATE desk SET day_total = (CASE WHEN day = ?2 THEN day_total ELSE 0 END) + ?1, day = ?2
+       WHERE id = 1 AND stopped = 0 AND day <= ?2 AND (CASE WHEN day = ?2 THEN day_total ELSE 0 END) + ?1 <= day_limit`,
+      amount,
+      day,
+    ),
+  ])
+  if (taken !== 1) {
+    throw new Refused({ code: "HOUSE_LIMIT" })
   }
 }
 

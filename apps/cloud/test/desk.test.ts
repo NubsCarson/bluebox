@@ -35,6 +35,15 @@ function job(units = 100): Job {
 const work = () => codeOf(hold(shop.cloud.env.DB, job(), now()));
 
 describe("The owner's desk", () => {
+  // spec/core/plans.md, "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on"
+  test("sells no money for calls that cannot be made, and does not open calls without the keys", async () => {
+    expect(await owner.refusal("POST /api/cloud/desk/switch", { name: "callsOpen", on: true })).toBe("NOT_OPEN");
+    await shop.cloud.env.DB.prepare("UPDATE desk SET calls_open = 1").run();
+    expect(await onSale()).toEqual([]);
+    expect(await ann.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("NOT_OPEN");
+    expect((await turn("callsOpen", false)).callsOpen).toBe(false);
+  });
+
   test("opens each service by itself, and sells only what can be used", async () => {
     expect(await onSale()).toEqual([]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Link" })).toBe("NOT_OPEN");

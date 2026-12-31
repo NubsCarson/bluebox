@@ -5,7 +5,10 @@ const ABROAD_AREAS: readonly string[] = [
   "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849",
   "868", "869", "876",
 ]
-const PREMIUM_AREAS: readonly string[] = ["900"]
+const PREMIUM_AREAS: readonly string[] = [
+  "500", "521", "522", "523", "524", "525", "526", "527", "528", "529", "533", "544", "566", "577", "588",
+  "600", "622", "633", "644", "655", "677", "688", "700", "710", "900",
+]
 const PREMIUM_EXCHANGES: readonly string[] = ["976"]
 
 export interface Dialed {

@@ -2,7 +2,7 @@
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
-import type { OwnLinkView } from "@bluebox/core";
+import { CLOUD_VOICE_SCRIPT, type OwnLinkView } from "@bluebox/core";
 import { cdp, page } from "vitest/browser";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
@@ -224,16 +224,16 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
 
     choose("Hello, this is me.");
     await button("Copy my voice").click();
-    await expect.element(page.getByRole("alert")).toHaveTextContent('Say "I agree that Bluebox may copy my voice." in the recording, then send it again.');
+    await expect.element(page.getByRole("alert")).toHaveTextContent('Begin with "I agree that Bluebox may copy my voice." and read only the words on the page, then send it again.');
     expect(standIn.calls.voiceCopy).toBeNull();
-    choose("I agree that Bluebox may copy my voice. And now I keep talking.");
+    choose(CLOUD_VOICE_SCRIPT);
     await button("Copy my voice").click();
     await expect.element(words("Your voice was copied on")).toBeVisible();
     await expect.element(page.getByLabelText("Voice", { exact: true })).toHaveValue("mine");
     await looksRight();
     await button("Delete the copy of your voice").click();
     await button("Delete it").click();
-    await expect.element(words("Record yourself saying this sentence")).toBeVisible();
+    await expect.element(words("Record yourself reading this aloud")).toBeVisible();
     expect(standIn.calls.voiceCopy).toBeNull();
   });
 
@@ -270,9 +270,9 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     standIn.micHears = "Hello, this is me.";
     await button("Record").click();
     await button("Stop and copy my voice").click();
-    await expect.element(page.getByRole("alert")).toHaveTextContent('Say "I agree that Bluebox may copy my voice." in the recording, then send it again.');
+    await expect.element(page.getByRole("alert")).toHaveTextContent('Begin with "I agree that Bluebox may copy my voice." and read only the words on the page, then send it again.');
     expect(standIn.demoSecondsLeft).toBe(0);
-    standIn.micHears = "I agree that Bluebox may copy my voice. And I keep talking.";
+    standIn.micHears = CLOUD_VOICE_SCRIPT;
     await button("Record").click();
     await button("Stop and copy my voice").click();
     await expect.element(trial.getByText("Now talk to yourself", { exact: false })).toBeVisible();

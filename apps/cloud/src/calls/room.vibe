@@ -4,7 +4,7 @@ import { CLOUD_CALL_OPENING, CLOUD_LIMITS, CLOUD_OWN_VOICE, Plans, base64Decode,
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { brainOf, endCall } from "./carrier.vibe"
+import { CARRIER_ID, brainOf, endCall } from "./carrier.vibe"
 import { LISTENING, PHONE_RATE, hear, plainSound, type Ear } from "./hearing.vibe"
 import { closeSocket, nextMove, openRoom, sameText, tellSocket, whenTold, type RoomSocket, type Turn } from "./outside.ts"
 import { writeWav } from "../speech/wav.vibe"
@@ -14,6 +14,10 @@ const GOODBYE = "Thank you for your time. Goodbye."
 const BROKE = "The call ended early because something went wrong on our side."
 const SOUND_PART_BYTES = 8_000
 const LAST_MARK = "bye"
+const QUIET = "Nobody said anything for two minutes, so Bluebox hung up."
+const DEAF_TURNS_ALLOWED = 2
+const PROVE_WITHIN_MS = 10_000
+const RUNNING = "('starting', 'ringing', 'talking')"
 
 interface Live {
   readonly id: string
@@ -25,7 +29,7 @@ interface Live {
 interface FromCarrier {
   readonly event?: string
   readonly streamSid?: string
-  readonly start?: { readonly customParameters?: { readonly secret?: unknown } }
+  readonly start?: { readonly callSid?: unknown; readonly customParameters?: { readonly secret?: unknown } }
   readonly media?: { readonly payload?: unknown }
   readonly mark?: { readonly name?: unknown }
 }
@@ -48,19 +52,39 @@ export class CallRoom extends DurableObject<Env> {
   #live: Live | undefined
   #stream = ""
   #ending = false
+  #quietBytes = 0
+  #deafTurns = 0
+  #broke = false
+  readonly #unproven = new Map<RoomSocket, number>()
   readonly #turns: Turn[] = []
   #work: Promise<void> = Promise.resolve()
 
   async fetch(request: Request): Promise<Response> {
     const id = new URL(request.url).pathname.split("/").at(-1) ?? ""
     const { answer, socket } = openRoom()
-    this.#line = socket
-    whenTold(socket, (data) => this.#fromCarrier(id, read<FromCarrier>(data)), () => this.#leave())
+    this.#unproven.set(socket, Date.now())
+    whenTold(socket, (data) => this.#fromCarrier(socket, id, read<FromCarrier>(data)), () => this.#gone(socket))
+    await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
     return answer
   }
 
-  #next(work: void!!): void {
-    this.#work = this.#work.then(() => runPromise(work))
+  async alarm(): Promise<void> {
+    for (const [socket, since] of this.#unproven) {
+      if (Date.now() - since >= PROVE_WITHIN_MS) {
+        this.#unproven.delete(socket)
+        closeSocket(socket)
+      }
+    }
+    if (this.#broke) {
+      await this.#tellItBroke()
+    }
+    if (this.#broke || this.#unproven.size > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    }
+  }
+
+  #next(work: void!Refused): void {
+    this.#work = this.#work.then(() => runPromise(work)).catch(() => this.#fail())
   }
 
   #leave(): void {
@@ -68,61 +92,122 @@ export class CallRoom extends DurableObject<Env> {
     this.#line = undefined
   }
 
-  #fromCarrier(id: string, message: FromCarrier | undefined): void {
-    if (message?.event === "start" && this.#live === undefined) {
-      this.#stream = message.streamSid ?? ""
-      const secret = message.start?.customParameters?.secret
-      this.#next(this.#begin(id, typeof secret === "string" ? secret : ""))
-    } else if (message?.event === "media" && this.#live !== undefined && !this.#ending && typeof message.media?.payload === "string") {
-      const heard = hear(this.#ear, base64Decode(message.media.payload))
-      this.#ear = heard.ear
-      for (const said of heard.said) {
-        this.#next(this.#listen(said))
-      }
-    } else if (message?.event === "mark" && message.mark?.name === LAST_MARK) {
-      this.#next(this.#hangUp())
-    } else if (message?.event === "stop") {
+  #gone(socket: RoomSocket): void {
+    this.#unproven.delete(socket)
+    if (socket === this.#line) {
       this.#leave()
+      this.#next(this.#over())
     }
   }
 
-  effect #listen(said: Uint8Array): void!! {
-    const words = whatWasSaid(this.env, writeWav({ rate: PHONE_RATE, channels: 1, samples: plainSound(said) })) catch () => ""
-    if (words !== "") {
+  #fromCarrier(socket: RoomSocket, id: string, message: FromCarrier | undefined): void {
+    if (message?.event === "start" && this.#unproven.delete(socket)) {
+      const begun = runPromise(this.#begin(socket, id, message)).catch(() => closeSocket(socket))
+      this.#work = this.#work.then(() => begun)
+    } else if (socket !== this.#line || message === undefined) {
+      return
+    } else if (message.event === "media" && !this.#ending && typeof message.media?.payload === "string") {
+      this.#hear(base64Decode(message.media.payload))
+    } else if (message.event === "mark" && message.mark?.name === LAST_MARK) {
+      this.#next(this.#hangUp())
+    } else if (message.event === "stop") {
+      this.#gone(socket)
+    }
+  }
+
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used"
+  #hear(sound: Uint8Array): void {
+    const heard = hear(this.#ear, sound)
+    this.#ear = heard.ear
+    this.#quietBytes = heard.ear.talking || heard.said.length > 0 ? 0 : this.#quietBytes + sound.byteLength
+    for (const said of heard.said) {
+      this.#next(this.#listen(said))
+    }
+    if (this.#quietBytes >= Plans.quietSecondsAllowed * PHONE_RATE && this.#live !== undefined) {
+      this.#ending = true
+      this.#next(this.#result(this.#live, QUIET))
+      this.#next(this.#hangUp())
+    }
+  }
+
+  effect #listen(said: Uint8Array): void!Refused {
+    const words = whatWasSaid(this.env, writeWav({ rate: PHONE_RATE, channels: 1, samples: plainSound(said) })) catch effect (refused) => {
+      this.#deafTurns += 1
+      if (this.#deafTurns > DEAF_TURNS_ALLOWED) {
+        throw refused
+      }
+      return null
+    }
+    if (words !== null) {
+      this.#deafTurns = 0
+    }
+    if (words !== null && words !== "") {
       try this.#turn(words)
     }
   }
 
-  effect #begin(id: string, secret: string): void!! {
-    const row = try one<{ readonly secret: string; readonly task: string; readonly voice: string; readonly voiceRef: string | null; readonly carrierId: string | null }>(
+  effect #begin(socket: RoomSocket, id: string, { streamSid = "", start }: FromCarrier): void!! {
+    const secret = start?.customParameters?.secret
+    const told = start?.callSid
+    const row = try one<{ readonly secret: string; readonly task: string; readonly voice: string; readonly voiceRef: string | null }>(
       this.env.DB,
-      `SELECT secret, task, voice, voice_ref AS voiceRef, carrier_id AS carrierId FROM calls WHERE id = ? AND status IN ('starting', 'ringing')`,
+      `SELECT secret, task, voice, voice_ref AS voiceRef FROM calls WHERE id = ? AND number <> '' AND status IN ('starting', 'ringing')`,
       id,
     )
-    if (row === null || !sameText(row.secret, secret)) {
-      this.#leave()
+    if (row === null || typeof secret !== "string" || !sameText(row.secret, secret)) {
+      closeSocket(socket)
       return
     }
+    const known = try one<{ readonly carrierId: string | null; readonly ending: number }>(
+      this.env.DB,
+      `UPDATE calls SET status = 'talking', carrier_id = COALESCE(carrier_id, ?)
+       WHERE id = ? AND status IN ('starting', 'ringing') RETURNING carrier_id AS carrierId, ending`,
+      typeof told === "string" && CARRIER_ID.test(told) ? told : null,
+      id,
+    )
     // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
     const own = row.voice === CLOUD_OWN_VOICE && row.voiceRef !== null
-    if (!Plans.maySpeakAs(own, own)) {
-      this.#leave()
+    if (known === null || known.ending === 1 || !Plans.maySpeakAs(own, own)) {
+      closeSocket(socket)
+      if (known !== null && known.carrierId !== null) {
+        endCall(this.env, known.carrierId) catch () => undefined
+      }
       return
     }
-    this.#live = { id, task: row.task, carrierId: row.carrierId ?? "", voice: row.voiceRef === null ? { preset: row.voice } : { copy: row.voiceRef } }
-    try together(this.env.DB, [sql(this.env.DB, `UPDATE calls SET status = 'talking' WHERE id = ? AND status IN ('starting', 'ringing')`, id)])
-    try this.#turn("")
+    this.#line = socket
+    this.#stream = streamSid
+    this.#live = { id, task: row.task, carrierId: known.carrierId ?? "", voice: row.voiceRef === null ? { preset: row.voice } : { copy: row.voiceRef } }
+    this.#next(this.#turn(""))
+  }
+
+  effect #write(live: Live, who: Turn["who"], words: string): void!! {
+    const turn = this.#turns.push({ who, words }) - 1
+    const [written = 0] = try together(this.env.DB, [
+      sql(
+        this.env.DB,
+        "INSERT INTO call_turns (call_id, turn, who, words, at) SELECT id, ?, ?, ?, ? FROM calls WHERE id = ? AND number <> ''",
+        turn,
+        who,
+        words,
+        seconds(),
+        live.id,
+      ),
+    ])
+    if (written === 0) {
+      try this.#hangUp()
+    }
   }
 
   effect #say(live: Live, words: string, last: boolean): void!Refused {
-    const turn = this.#turns.push({ who: "bluebox", words }) - 1
-    try together(this.env.DB, [
-      sql(this.env.DB, "INSERT OR IGNORE INTO call_turns (call_id, turn, who, words, at) VALUES (?, ?, 'bluebox', ?, ?)", live.id, turn, words, seconds()),
-    ])
     const sound = try phoneSound(this.env, live.voice, words)
+    if (this.#line === undefined) {
+      return
+    }
     for (let at = 0; at < sound.byteLength; at += SOUND_PART_BYTES) {
       this.#tell({ event: "media", streamSid: this.#stream, media: { payload: base64Encode(sound.subarray(at, at + SOUND_PART_BYTES)) } })
     }
+    this.#quietBytes = -sound.byteLength
+    try this.#write(live, "bluebox", words)
     if (last) {
       this.#ending = true
       this.#tell({ event: "mark", streamSid: this.#stream, mark: { name: LAST_MARK } })
@@ -135,56 +220,77 @@ export class CallRoom extends DurableObject<Env> {
     }
   }
 
-  effect #turn(heard: string): void!! {
+  effect #turn(heard: string): void!Refused {
     const live = this.#live
     const brain = brainOf(this.env)
     if (live === undefined || brain === undefined || this.#ending) {
       return
     }
-    return effect {
-      if (heard !== "") {
-        const turn = this.#turns.push({ who: "them", words: heard }) - 1
-        try together(this.env.DB, [
-          sql(this.env.DB, "INSERT OR IGNORE INTO call_turns (call_id, turn, who, words, at) VALUES (?, ?, 'them', ?, ?)", live.id, turn, heard, seconds()),
-        ])
-      }
-      if (this.#turns.length >= CLOUD_LIMITS.callTurns) {
-        try this.#result(live, "The call ran long, so Bluebox said goodbye before the task was finished.")
-        try this.#say(live, GOODBYE, true)
-        return
-      }
-      const first = Plans.saysItIsAnAi(this.#turns.length)
-      const move =
-        tryPromise(() => nextMove(brain, live.task, this.#turns)) catch effect () => {
-          throw new Refused({ code: "PROVIDER_FAILED" })
-        }
-      if (move.done) {
-        try this.#result(live, move.result.trim() === "" ? "The call ended." : move.result.trim())
-      }
-      try this.#say(live, first ? `${CLOUD_CALL_OPENING} ${move.say}`.trim() : move.say, move.done)
-    } catch effect () => {
-      try this.#fail()
+    if (heard !== "") {
+      try this.#write(live, "them", heard)
     }
+    if (this.#turns.length >= CLOUD_LIMITS.callTurns) {
+      try this.#result(live, "The call ran long, so Bluebox said goodbye before the task was finished.")
+      try this.#say(live, GOODBYE, true)
+      return
+    }
+    const first = Plans.saysItIsAnAi(this.#turns.length)
+    const move =
+      tryPromise(() => nextMove(brain, live.task, this.#turns)) catch effect () => {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+    if (move.done) {
+      try this.#result(live, move.result.trim() === "" ? "The call ended." : move.result.trim())
+    }
+    try this.#say(live, first ? `${CLOUD_CALL_OPENING} ${move.say}`.trim() : move.say, move.done)
   }
 
   effect #result(live: Live, result: string): void!! {
-    try together(this.env.DB, [sql(this.env.DB, "UPDATE calls SET result = ? WHERE id = ? AND result = ''", result, live.id)])
+    try together(this.env.DB, [sql(this.env.DB, "UPDATE calls SET result = ? WHERE id = ? AND result = '' AND number <> ''", result, live.id)])
   }
 
-  effect #fail(): void!! {
-    const live = this.#live
-    this.#ending = true
-    if (live !== undefined) {
-      try this.#result(live, BROKE)
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call that breaks on our side costs nothing and uses no free time"
+  async #fail(): Promise<void> {
+    if (this.#live === undefined || this.#line === undefined) {
+      return
     }
-    try this.#hangUp()
+    this.#ending = true
+    this.#broke = true
+    await this.#tellItBroke()
+    await runPromise(this.#hangUp()).catch(() => this.#leave())
+    if (this.#broke) {
+      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    }
+  }
+
+  async #tellItBroke(): Promise<void> {
+    const id = this.#live?.id ?? ""
+    const told = together(this.env.DB, [
+      sql(
+        this.env.DB,
+        `UPDATE calls SET broke = 1, ending = 1, result = CASE WHEN result = '' AND number <> '' THEN ? ELSE result END
+         WHERE id = ? AND ending = 0 AND status IN ${RUNNING}`,
+        BROKE,
+        id,
+      ),
+    ])
+    this.#broke = await runPromise(told).then(() => false, () => true)
+  }
+
+  effect #over(): void!! {
+    const id = this.#live?.id ?? ""
+    try together(this.env.DB, [sql(this.env.DB, `UPDATE calls SET ending = 1 WHERE id = ? AND status IN ${RUNNING}`, id)])
   }
 
   effect #hangUp(): void!! {
+    this.#ending = true
     const carrierId = this.#live?.carrierId ?? ""
     if (carrierId !== "") {
       endCall(this.env, carrierId) catch () => undefined
     }
     this.#leave()
+    if (!this.#broke) {
+      try this.#over()
+    }
   }
 }

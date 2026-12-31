@@ -23,7 +23,7 @@ function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    (desk.speakingOpen || desk.listeningOpen || desk.callsOpen) && !desk.stopped,
+    (desk.speakingOpen || desk.listeningOpen || Plans.callsOffered(desk.callsOpen, callsReady(env))) && !desk.stopped,
   )
 }
 

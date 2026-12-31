@@ -31,8 +31,8 @@ export function recordingOf(sid: string): string {
   return sid.replace("CA", "RE");
 }
 
-export async function until<A>(look: () => A | undefined | Promise<A | undefined>, what: string): Promise<A> {
-  for (let tried = 0; tried < LOOKS; tried += 1) {
+export async function until<A>(look: () => A | undefined | Promise<A | undefined>, what: string, looks = LOOKS): Promise<A> {
+  for (let tried = 0; tried < looks; tried += 1) {
     const found = await look();
     if (found !== undefined) return found;
     await Effect.runPromise(Effect.sleep("20 millis"));
@@ -69,9 +69,11 @@ export class Line {
   }
 
   async answer(secret = this.#placed.secret): Promise<void> {
-    await new Promise<void>((resolve) => {
-      this.#socket.once("open", () => resolve());
-    });
+    if (this.#socket.readyState !== WebSocket.OPEN) {
+      await new Promise<void>((resolve) => {
+        this.#socket.once("open", () => resolve());
+      });
+    }
     this.#say({ event: "connected", protocol: "Call", version: "1.0.0" });
     this.#say({ event: "start", streamSid: "MZ1", start: { streamSid: "MZ1", callSid: this.#placed.sid, customParameters: { secret } } });
   }
@@ -131,8 +133,13 @@ export interface FakePhone {
   readonly copySays: string[];
   readonly heard: { readonly bytes: number }[];
   readonly lineSays: string[];
+  readonly lengths: Map<string, number>;
   clipSays: string;
   carrierWorks: boolean;
+  brainWorks: boolean;
+  voiceShopWorks: boolean;
+  placing: Promise<void>;
+  copying: Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -148,8 +155,9 @@ export async function startPhone(): Promise<FakePhone> {
   const copySays: string[] = [];
   const heard: { readonly bytes: number }[] = [];
   const lineSays: string[] = [];
+  const lengths = new Map<string, number>();
 
-  const carrier = await standIn(({ method, path, body }) => {
+  const carrier = await standIn(async ({ method, path, body }) => {
     const form = new URLSearchParams(body.toString("utf8"));
     if (!phone.carrierWorks) return { status: 500 };
     if (path === `/2010-04-01/Accounts/${ACCOUNT}/Calls.json`) {
@@ -166,6 +174,7 @@ export async function startPhone(): Promise<FakePhone> {
         recorded: form.get("Record") === "true",
         timeLimit: Number(form.get("TimeLimit")),
       });
+      await phone.placing;
       return { status: 201, body: JSON.stringify({ sid, status: "queued" }) };
     }
     const recording = new RegExp(`^/2010-04-01/Accounts/${ACCOUNT}/Recordings/(RE\\d+)\\.(mp3|json)$`).exec(path)?.[1];
@@ -181,11 +190,16 @@ export async function startPhone(): Promise<FakePhone> {
       ended.push(sid);
       return { body: JSON.stringify({ sid, status: "completed" }) };
     }
+    if (sid !== undefined && method === "GET") {
+      const length = lengths.get(sid);
+      return { body: JSON.stringify(length === undefined ? { sid, status: "in-progress", duration: null } : { sid, status: "completed", duration: String(length) }) };
+    }
     return { status: 404 };
   });
 
   const brain = await standIn(({ path, body }) => {
     if (path !== "/v1/messages") return { status: 404 };
+    if (!phone.brainWorks) return { status: 400 };
     const sent = JSON.parse(body.toString("utf8")) as {
       readonly model: string;
       readonly messages: readonly { readonly content: string }[];
@@ -208,12 +222,14 @@ export async function startPhone(): Promise<FakePhone> {
     };
   });
 
-  const voice = await standIn(({ method, path, body }) => {
+  const voice = await standIn(async ({ method, path, body }) => {
     if (method === "POST" && path === "/voices/clone") {
-      copied.push(body.byteLength);
-      return { body: JSON.stringify({ id: `voice_${String(copied.length)}` }) };
+      const id = `voice_${String(copied.push(body.byteLength))}`;
+      await phone.copying;
+      return { body: JSON.stringify({ id }) };
     }
     if (method === "DELETE" && path.startsWith("/voices/")) {
+      if (!phone.voiceShopWorks) return { status: 500 };
       dropped.push(path.slice("/voices/".length));
       return { status: 204, body: "" };
     }
@@ -258,8 +274,13 @@ export async function startPhone(): Promise<FakePhone> {
     copySays,
     heard,
     lineSays,
+    lengths,
     clipSays: "",
     carrierWorks: true,
+    brainWorks: true,
+    voiceShopWorks: true,
+    placing: Promise.resolve(),
+    copying: Promise.resolve(),
     close: async () => {
       await Promise.all([carrier.close(), brain.close(), voice.close(), speech.close()]);
     },

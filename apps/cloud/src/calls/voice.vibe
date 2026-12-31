@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
-import { CLOUD_VOICE_CONSENT, base64Encode, utf8Decode } from "@bluebox/core"
+import { CLOUD_VOICE_CONSENT, CLOUD_VOICE_SCRIPT, Plans, base64Encode, utf8Decode } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
 import { Refused, readBytes } from "../http.vibe"
 import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf, readForm } from "../speech/model.ts"
@@ -24,7 +24,7 @@ export function copiesReady(env: Env): boolean {
 }
 
 function plain(words: string): string {
-  return words.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim()
+  return words.toLowerCase().replace(/[^a-z\s]/g, "").replace(/\s+/g, " ").replaceAll("blue box", "bluebox").trim()
 }
 
 effect function failed<A>(work: () => Promise<A>): A!Refused {
@@ -54,7 +54,14 @@ export effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
 }
 
 export function saysYes(said: string): boolean {
-  return plain(said).includes(plain(CLOUD_VOICE_CONSENT))
+  const heard = plain(said)
+  const yes = plain(CLOUD_VOICE_CONSENT)
+  const given = plain(CLOUD_VOICE_SCRIPT).slice(yes.length).split(" ")
+  const others = heard.slice(yes.length).split(" ").filter((word) => {
+    const at = given.indexOf(word)
+    return word !== "" && (at < 0 || given.splice(at, 1).length === 0)
+  })
+  return Plans.countsAsAYes(`${heard} `.startsWith(`${yes} `), others.length)
 }
 
 export effect function copyVoice(env: Env, clip: Uint8Array<ArrayBuffer>, name: string): string!Refused {

@@ -1,14 +1,17 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
-import { CLOUD_LIMITS, CLOUD_VOICE_CONSENT, Plans } from "@bluebox/core"
+import { CLOUD_LIMITS, Plans, sha256Hex } from "@bluebox/core"
 import { one, sql, together } from "../db.vibe"
-import { hasRoom } from "../access/tries.vibe"
+import { countTry } from "../access/tries.vibe"
+import type { Env } from "../env.vibe"
 import type { PersonHandlers } from "../handlers.vibe"
-import { Refused, json, readBytes, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { Refused, json, readBytes, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { rawResponse } from "../reply.ts"
 import { cameFromOurPages, readPerson } from "../session.vibe"
-import { callsView, forgetVoice, hangUp, keepRecording, recordingOf, settleCall, startCall } from "./book.vibe"
-import { cameFromCarrier, recordingSound } from "./carrier.vibe"
+import { evenIfTheyLeave } from "../speech/model.ts"
+import { callsView, endedAs, forgetVoice, hangUp, keepRecording, recordingOf, settleCall, startCall } from "./book.vibe"
+import { CARRIER_ID, cameFromCarrier, recordingSound, reportOf } from "./carrier.vibe"
+import { letGo } from "./leftovers.vibe"
 import { askRoom } from "./outside.ts"
 import { clipOf, copiesReady, copyVoice, saysYes, whatWasSaid } from "./voice.vibe"
 
@@ -16,28 +19,25 @@ export { tidyCalls } from "./book.vibe"
 
 const CLIP_BYTES = 5_000_000
 const FORM_EXTRA_BYTES = 100_000
-const NOBODY = ["busy", "failed", "no-answer", "canceled"]
+const MOST_SAID_LETTERS = 1_000
+const HAS_ONE = "You already have a copy of your voice. Delete it first to make a new one."
 
 export const callPersonCalls: PersonHandlers<
   "GET /api/cloud/calls" | "POST /api/cloud/calls" | "POST /api/cloud/calls/:id/end" | "DELETE /api/cloud/voice"
 > = {
   "GET /api/cloud/calls": effect ({ env, now }, person) => ({ gives: try callsView(env, person, now) }),
-  "POST /api/cloud/calls": effect ({ env, now, request }, person) => {
+  "POST /api/cloud/calls": effect ({ env, now, request, later }, person) => {
     const fields = try readFields(request)
-    try startCall(
-      env,
-      person,
-      {
-        to: try textField(fields, "to", 40),
-        task: try textField(fields, "task", CLOUD_LIMITS.callTaskLetters),
-        voice: try textField(fields, "voice", 40),
-      },
-      now,
-    )
+    const wanted = {
+      to: try textField(fields, "to", 40),
+      task: try textField(fields, "task", CLOUD_LIMITS.callTaskLetters),
+      voice: try textField(fields, "voice", 40),
+    }
+    try evenIfTheyLeave(later, startCall(env, person, wanted, now))
     return { gives: try callsView(env, person, now) }
   },
   "POST /api/cloud/calls/:id/end": effect ({ env, now, params }, person) => {
-    try hangUp(env, person.accountId, params.id ?? "", now)
+    try hangUp(env, person.accountId, params.id ?? "")
     return { gives: try callsView(env, person, now) }
   },
   "DELETE /api/cloud/voice": effect ({ env, now }, person) => {
@@ -47,6 +47,40 @@ export const callPersonCalls: PersonHandlers<
 }
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
+effect function makeCopy(env: Env, { accountId }: Person, clip: Uint8Array<ArrayBuffer>, now: number): void!Refused {
+  const { DB: db } = env
+  const held = try one<{ readonly held: number }>(db, "SELECT COUNT(*) AS held FROM voice_copies WHERE account_id = ?", accountId)
+  const said = try whatWasSaid(env, clip)
+  if (!Plans.mayCopyVoice(saysYes(said), held?.held ?? 0)) {
+    throw new Refused(saysYes(said) ? { code: "BAD_REQUEST", why: HAS_ONE } : { code: "NO_CONSENT" })
+  }
+  const [reserved = 0] = try together(db, [
+    sql(
+      db,
+      `INSERT OR IGNORE INTO voice_copies (account_id, provider_id, said, clip_mark, created_at)
+       SELECT id, '', ?, ?, ? FROM accounts WHERE id = ? AND closed_at IS NULL`,
+      said.slice(0, MOST_SAID_LETTERS),
+      sha256Hex(clip),
+      now,
+      accountId,
+    ),
+  ])
+  if (reserved !== 1) {
+    throw new Refused({ code: "BAD_REQUEST", why: HAS_ONE })
+  }
+  const providerId = copyVoice(env, clip, `bluebox-${accountId}`) catch effect (refused) => {
+    try together(db, [sql(db, "DELETE FROM voice_copies WHERE account_id = ? AND provider_id = ''", accountId)])
+    throw refused
+  }
+  const [kept = 0] = try together(db, [
+    sql(db, "UPDATE voice_copies SET provider_id = ? WHERE account_id = ? AND provider_id = '' AND created_at = ?", providerId, accountId, now),
+  ])
+  if (kept !== 1) {
+    try letGo(env, { kind: "voice", id: providerId })
+    throw new Refused({ code: "BAD_REQUEST", why: "The copy was deleted before it was finished." })
+  }
+}
+
 effect function keepVoice(asked: Asked): Response!Refused {
   const { env, now, request } = asked
   const person = try readPerson(asked)
@@ -57,21 +91,9 @@ effect function keepVoice(asked: Asked): Response!Refused {
   if (desk.stopped || !desk.callsOpen || !copiesReady(env)) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
-  if (!(try hasRoom(env.DB, "job-failed", person.accountId, now))) {
-    throw new Refused({ code: "TOO_OFTEN" })
-  }
+  try countTry(asked, "voice-copy", person.accountId)
   const clip = try clipOf(request, CLIP_BYTES)
-  const held = try one<{ readonly held: number }>(env.DB, "SELECT COUNT(*) AS held FROM voice_copies WHERE account_id = ?", person.accountId)
-  const said = try whatWasSaid(env, clip)
-  if (!Plans.mayCopyVoice(saysYes(said), held?.held ?? 0)) {
-    throw new Refused(
-      saysYes(said) ? { code: "BAD_REQUEST", why: "You already have a copy of your voice. Delete it first to make a new one." } : { code: "NO_CONSENT" },
-    )
-  }
-  const providerId = try copyVoice(env, clip, `bluebox-${person.accountId}`)
-  try together(env.DB, [
-    sql(env.DB, "INSERT INTO voice_copies (account_id, provider_id, said, created_at) VALUES (?, ?, ?, ?)", person.accountId, providerId, CLOUD_VOICE_CONSENT, now),
-  ])
+  try evenIfTheyLeave(asked.later, makeCopy(env, person, clip, now))
   return json(200, try callsView(env, person, now))
 }
 
@@ -81,17 +103,9 @@ effect function hearCarrier(asked: Asked): Response!Refused {
   if (!(try cameFromCarrier(env, url.pathname, fields, request.headers.get("x-twilio-signature") ?? ""))) {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
-  const status = fields.get("CallStatus") ?? ""
-  if (status === "completed" || NOBODY.includes(status)) {
-    const talked = Number(fields.get("CallDuration") ?? "0")
-    try settleCall(
-      env,
-      params.id ?? "",
-      status === "completed"
-        ? { seconds: Number.isSafeInteger(talked) ? talked : 0, status: "done", result: "The call ended." }
-        : { seconds: 0, status: "failed", result: "Nobody answered. It cost nothing." },
-      now,
-    )
+  const report = reportOf(fields.get("CallStatus"), fields.get("CallDuration"))
+  if (report.over) {
+    try settleCall(env, params.id ?? "", endedAs(report), now)
   }
   return rawResponse(204, null)
 }
@@ -104,7 +118,7 @@ effect function hearRecording(asked: Asked): Response!Refused {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
   const recordingId = fields.get("RecordingSid") ?? ""
-  if (fields.get("RecordingStatus") === "completed" && /^[A-Za-z0-9]{2,64}$/.test(recordingId)) {
+  if (fields.get("RecordingStatus") === "completed" && CARRIER_ID.test(recordingId)) {
     try keepRecording(env, params.id ?? "", recordingId)
   }
   return rawResponse(204, null)
@@ -119,6 +133,10 @@ effect function playRecording(asked: Asked): Response!Refused {
 effect function openStream(asked: Asked): Response!Refused {
   if (asked.request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     throw new Refused({ code: "BAD_REQUEST" })
+  }
+  const waited = try one(asked.env.DB, "SELECT 1 FROM calls WHERE id = ? AND status IN ('starting', 'ringing')", asked.params.id ?? "")
+  if (waited === null) {
+    throw new Refused({ code: "NOT_FOUND" })
   }
   return tryPromise(() => askRoom(asked.env.CALLROOM, asked.params.id ?? "", asked.request)) catch effect () => {
     throw new Refused({ code: "PROVIDER_FAILED" })

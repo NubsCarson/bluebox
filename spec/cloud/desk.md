@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and calls each open separately. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
+`stop` refuses the very next job of every customer and hangs up the computers that are connected through links and every hosted call that is running. The seconds such a call used are settled like those of any other call. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and calls each open separately. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 ```quint
 type Service = Links | Speaking | Listening | Calls
@@ -69,7 +69,7 @@ pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): boo
 
 ### Work starts only in an open service and inside the day's limit for all customers together
 
-The limit starts at $50 a day for the whole service. The owner can change it. Work that failed costs the customer nothing, but it still counts in the day, because the company behind the voices may bill it. Only a job that used less than was set aside gives the rest back to the day. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
+The limit starts at $50 a day for the whole service. The owner can change it. Work that failed costs the customer nothing, but it still counts in the day, because the company behind the voices may bill it. Only a job that used less than was set aside gives the rest back to the day. A hosted call that nobody answered is billed to nobody, so it gives everything back. Free call time and voice trials count in the day too, at what they cost to buy. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
 
 ```quint
 pure def linksMayWork(d: Desk): bool = not(d.stopped) and d.open.contains(Links)

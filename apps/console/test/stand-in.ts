@@ -6,6 +6,7 @@ import {
   CLOUD_REFUSALS,
   CLOUD_VOICES,
   CLOUD_VOICE_CONSENT,
+  CLOUD_VOICE_SCRIPT,
   Links,
   Plans,
   base64Encode,
@@ -387,7 +388,7 @@ export class StandIn {
     return this.calls;
   }
 
-  micHears = `${CLOUD_VOICE_CONSENT} And now I keep talking.`;
+  micHears = CLOUD_VOICE_SCRIPT;
   copySays = "This is a stand-in. The real service answers in a copy of your voice.";
   demoSecondsLeft = 0;
 

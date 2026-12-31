@@ -50,11 +50,11 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "e1d6b9ff0572",
+        "e9a6146ed459",
         "eaf66e62fe32"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "6c5581f634e0",
+        "ca906797e22a",
         "6a4bc3d2ae8d",
         "ade0dbd25a8f"
       ]
@@ -76,17 +76,17 @@
         "4ecaa864b3b0"
       ],
       "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds": [
-        "f759e832c120",
+        "167a0f88adbc",
         "e56ce6caa6ec",
         "8186e334eb27"
       ],
       "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once": [
-        "854b26dc215d",
+        "2f96db1ad52f",
         "dabf0244e0e1",
         "8186e334eb27"
       ],
       "Story: Pay first, then use / A hold or a debt comes back with the person": [
-        "f25204cc8e53",
+        "d002d6dd6237",
         "156d82bda435",
         "8186e334eb27"
       ],
@@ -248,7 +248,7 @@
         "e0304eecd6c6"
       ],
       "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on": [
-        "c5c1b09423e9",
+        "2e66ef91b122",
         "f70315658ae8",
         "5839d0ceb3a7"
       ],
@@ -260,33 +260,47 @@
         "21d5fe8f3396"
       ],
       "Story: Call as myself with fifteen minutes free / A new person gets fifteen minutes of calls free, once": [
-        "6b9eab7bfbb1",
-        "bfe337643d61"
+        "d5669ed2a1db",
+        "132470a7fc36"
       ],
       "Story: Call as myself with fifteen minutes free / Free seconds cost nothing, and every other second of a call is paid": [
-        "80e897bb93fc",
+        "537d88699547",
         "b8a7abeec139",
-        "4a556b24b904"
+        "f3da11d60b16"
+      ],
+      "Story: Call as myself with fifteen minutes free / A call that breaks on our side costs nothing and uses no free time": [
+        "ca6b8b2f9af3",
+        "9eed55539e63",
+        "46506fa7abce"
+      ],
+      "Story: Call as myself with fifteen minutes free / Every call counts in the owner's day, free or not, and an unanswered one gives all of it back": [
+        "16d3413f0abe",
+        "6510ff42523d",
+        "46506fa7abce"
       ],
       "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used": [
-        "94df4b4445f5",
-        "ebafc95d46d0"
+        "6357b5a6f4e0",
+        "01fbb6050776"
+      ],
+      "Story: Call as myself with fifteen minutes free / Nobody is rung over and over": [
+        "92bc348c3c64",
+        "2b854ede65cc"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call opens by saying that an AI is calling": [
         "49590b5a55fd",
         "835b3ad6ad46"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen": [
-        "3f8ffa5e369a",
+        "ec52f24aa1fa",
         "df351cc34448"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada": [
-        "ffbd9fa288df",
+        "1ef16577e527",
         "2ff6d25f9541"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner": [
-        "101105a856ed",
-        "1935ecf34bbe"
+        "6f3534699aff",
+        "61d577ed8876"
       ],
       "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on": [
         "e3b0c44298fc",
@@ -296,11 +310,12 @@
         "63ec51cf7cdf"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day": [
-        "3fc3465eac83",
-        "9f8dac47c989"
+        "892a48308b3f",
+        "887542e5f6a6",
+        "246b39f13cfc"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted": [
-        "d03d83e1e3f0",
+        "040cafe243ef",
         "f538bfd1da11"
       ]
     },

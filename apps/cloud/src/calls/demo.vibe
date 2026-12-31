@@ -4,8 +4,10 @@ import { countTry, hasRoom, visitor } from "../access/tries.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, json, type Asked, type PlainRoute } from "../http.vibe"
-import { readDesk } from "../money/gate.vibe"
+import { readDesk, takeFromTheDay } from "../money/gate.vibe"
+import { dayOf } from "../money/wallet.vibe"
 import { cameFromOurPages } from "../session.vibe"
+import { evenIfTheyLeave } from "../speech/model.ts"
 import { brainOf } from "./carrier.vibe"
 import { demoTalk, newCallId } from "./outside.ts"
 import { clipOf, copiesReady, copyVoice, dropVoice, saysYes, webSound, whatWasSaid } from "./voice.vibe"
@@ -38,7 +40,7 @@ effect function startDemo(asked: Asked): Response!Refused {
   if (desk.stopped || !desk.callsOpen || !copiesReady(env) || brainOf(env) === undefined) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
-  try countTry(asked, "try-visitor")
+  try countTry(asked, "demo-listen")
   const clip = try clipOf(request, CLIP_BYTES)
   if (!saysYes(try whatWasSaid(env, clip))) {
     throw new Refused({ code: "NO_CONSENT" })
@@ -48,9 +50,12 @@ effect function startDemo(asked: Asked): Response!Refused {
   if (!Plans.mayStartDemo(true, mine ? 0 : Plans.demosPerVisitorEachDay, ours ? 0 : Plans.demosPerDay)) {
     throw new Refused({ code: "TOO_OFTEN", why: "That was the last try for today. Sign up to keep your voice and call with it." })
   }
+  try takeFromTheDay(env.DB, Plans.demoDayMicros(Plans.demoSeconds), dayOf(now))
   const id = `demo_${newCallId()}`
-  const providerId = try copyVoice(env, clip, `bluebox-trial-${id.slice(-12)}`)
-  try together(env.DB, [sql(env.DB, "INSERT INTO voice_demos (id, provider_id, made_at) VALUES (?, ?, ?)", id, providerId, now)])
+  try evenIfTheyLeave(asked.later, effect {
+    const providerId = try copyVoice(env, clip, `bluebox-trial-${id.slice(-12)}`)
+    try together(env.DB, [sql(env.DB, "INSERT INTO voice_demos (id, provider_id, made_at) VALUES (?, ?, ?)", id, providerId, now)])
+  })
   const view: DemoView = { id, secondsLeft: Plans.demoSecondsLeft(0) }
   return json(200, view)
 }
@@ -62,6 +67,10 @@ effect function sayInDemo(asked: Asked): Response!Refused {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
   const id = params.id ?? ""
+  const desk = try readDesk(env.DB)
+  if (desk.stopped || !desk.callsOpen) {
+    throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
+  }
   const demo = try one<Demo>(env.DB, "SELECT provider_id AS providerId, made_at AS madeAt, answers, said FROM voice_demos WHERE id = ?", id)
   if (demo === null || !Plans.mayAnswerInDemo(now - demo.madeAt, demo.answers)) {
     if (demo !== null) {
@@ -73,7 +82,14 @@ effect function sayInDemo(asked: Asked): Response!Refused {
   if (brain === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  const heard = try whatWasSaid(env, try clipOf(request, TURN_BYTES))
+  const clip = try clipOf(request, TURN_BYTES)
+  const [counted = 0] = try together(env.DB, [
+    sql(env.DB, "UPDATE voice_demos SET answers = answers + 1 WHERE id = ? AND answers < ?", id, Plans.demoAnswers),
+  ])
+  if (counted !== 1) {
+    throw new Refused({ code: "DEMO_OVER" })
+  }
+  const heard = try whatWasSaid(env, clip)
   if (heard === "") {
     throw new Refused({ code: "BAD_REQUEST", why: "We heard nothing. Press the button, say something, and press it again." })
   }
@@ -82,7 +98,7 @@ effect function sayInDemo(asked: Asked): Response!Refused {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
   const sound = try webSound(env, demo.providerId, talk.reply)
-  try together(env.DB, [sql(env.DB, "UPDATE voice_demos SET answers = answers + 1, said = ? WHERE id = ?", talk.said, id)])
+  try together(env.DB, [sql(env.DB, "UPDATE voice_demos SET said = ? WHERE id = ?", talk.said, id)])
   const view: DemoAnswerView = { heard, said: talk.reply, sound: base64Encode(sound), secondsLeft: Plans.demoSecondsLeft(now - demo.madeAt) }
   return json(200, view)
 }

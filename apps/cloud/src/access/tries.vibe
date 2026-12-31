@@ -27,6 +27,13 @@ const MOST_TRIES = {
   "job-failed": { seconds: DAY, most: 100 },
   "letters-new-day": { seconds: DAY, most: 200 },
   "letters-day": { seconds: DAY, most: 1_000 },
+  "demo-listen": { seconds: HOUR, most: 20 },
+  "voice-copy": { seconds: DAY, most: 10 },
+  "call-hour": { seconds: HOUR, most: Plans.callsPerHour },
+  "call-day": { seconds: DAY, most: Plans.callsPerDay },
+  "call-number": { seconds: DAY, most: Plans.callsToOneNumberPerDay },
+  "call-number-all": { seconds: DAY, most: Plans.callsToOneNumberByAllPerDay },
+  "call-for-nothing": { seconds: DAY, most: Plans.callsForNothingPerDay },
   "demo-visitor": { seconds: DAY, most: Plans.demosPerVisitorEachDay },
   "demo-day": { seconds: DAY, most: Plans.demosPerDay },
 } as const

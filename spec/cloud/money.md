@@ -172,7 +172,7 @@ pure val eval_witness_sometimesUsedMoneyThatWasRefundedIsOwed = (
 
 ### Money is set aside before the work and charged once, only when the work succeeds
 
-The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
+The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. A hosted call sets its money aside in the same step that records the call, and settles both in one step, so neither can be left behind. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
 
 ```quint
 pure def dayTotalOn(w: Wallet, day: int): int =
@@ -284,7 +284,7 @@ pure val eval_witness_sometimesTwoJobsRunAtOnce = (
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
-An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
+An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's, and it also ends a hosted call that the account has running. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
 
 ```quint
 pure def canSetDayLimit(w: Wallet, limit: int): bool =
@@ -322,7 +322,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held or used free call time is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180

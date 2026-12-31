@@ -50,7 +50,6 @@ function headOf(page: PageMeta, facts: BuildFacts): string {
     `<meta name="twitter:image" content="${esc(image)}" />`,
     ...(page.published === undefined ? [] : [`<meta property="article:published_time" content="${page.published}" />`]),
     ...(facts.searchConsoleToken === undefined ? [] : [`<meta name="google-site-verification" content="${esc(facts.searchConsoleToken)}" />`]),
-    ...(facts.measurementId === undefined ? [] : ['<link rel="preconnect" href="https://www.googletagmanager.com" />']),
     ...page.jsonLd.map((data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`),
   ];
   return lines.join("\n    ");

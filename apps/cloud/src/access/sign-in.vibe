@@ -21,7 +21,7 @@ import { tellOwner } from "../money/attention.vibe"
 import { paymentsAreTests } from "../money/stripe.vibe"
 import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailWorks, sendCode } from "./mail.vibe"
-import { bringBackAHold, markOf } from "./marks.vibe"
+import { bringBackAHold, mailboxOf, markOf } from "./marks.vibe"
 import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
 import { countTry, hasRoom } from "./tries.vibe"
 
@@ -33,11 +33,6 @@ export effect function readEmail(raw: string): string!Refused {
     throw new Refused({ code: "BAD_REQUEST" })
   }
   return email
-}
-
-function mailboxOf(email: string): string {
-  const at = email.lastIndexOf("@")
-  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}${email.slice(at)}`
 }
 
 function nameInRules(env: Env, email: string): string {

@@ -1,5 +1,5 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { D1Database } from "@cloudflare/workers-types"
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { Plans, type RefusalCode, type WalletLineKind } from "@bluebox/core"
 import {
   dayTotalOn,
@@ -13,6 +13,7 @@ import {
   type Event,
   type Wallet,
 } from "../../gen/cloud__money.ts"
+import { sql } from "../db.vibe"
 import { Refused } from "../http.vibe"
 
 export interface Job {
@@ -81,7 +82,7 @@ export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
   return (try load(db, accountId)).wallet
 }
 
-const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT"]
+const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT", "SIGN_IN", "CALL_RUNNING", "BUSY", "NOT_FOUND"]
 
 function whyRefused(detail: string): RefusalCode | "again" | undefined {
   if (detail.includes("UNIQUE constraint failed: wallet_lines")) {
@@ -90,61 +91,69 @@ function whyRefused(detail: string): RefusalCode | "again" | undefined {
   return DESK_REFUSALS.find((code) => detail.includes(`desk:${code}`))
 }
 
+export effect function saveTogether(db: D1Database, work: readonly D1PreparedStatement[]): ("saved" | "again")!Refused {
+  return (tryPromise(() => db.batch([...work])) |> Effect.as(%, "saved" as const)) catch effect (failure) => {
+    const why = whyRefused(String(failure.cause))
+    if (why === undefined) {
+      return try Effect.die(failure)
+    }
+    if (why === "again") {
+      return "again" as const
+    }
+    throw new Refused({ code: why })
+  }
+}
+
 export effect function changeWallet(
   db: D1Database,
   accountId: string,
   now: number,
-  decide: (wallet: Wallet) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
+  decide: (wallet: Wallet) => {
+    readonly event: Event
+    readonly otherwise: RefusalCode
+    readonly line: (next: Wallet) => Line
+    readonly also?: readonly D1PreparedStatement[]
+  },
 ): { readonly before: Wallet; readonly after: Wallet }!Refused {
   for (let attempt = 0; attempt < TRIES_WHEN_TWO_WRITE_AT_ONCE; attempt += 1) {
     const { wallet, seq } = try load(db, accountId)
-    const { event, otherwise, line } = decide(wallet)
+    const { event, otherwise, line, also = [] } = decide(wallet)
     if (!enabled(wallet, event)) {
       throw new Refused({ code: otherwise })
     }
     const after = step(wallet, event)
     const entry = line(after)
-    const outcome =
-      (tryPromise(() =>
-        db.batch([
-          db
-            .prepare(
-              `INSERT INTO wallet_lines
-                 (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              accountId,
-              seq + 1,
-              entry.kind,
-              now,
-              entry.day,
-              entry.amount,
-              entry.holdId ?? null,
-              entry.unspent ?? 0,
-              entry.service ?? null,
-              entry.meter ?? null,
-              entry.units ?? 0,
-              entry.projectId ?? null,
-              entry.paymentId ?? null,
-            ),
-          db
-            .prepare(
-              `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
-               ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
-            )
-            .bind(accountId, JSON.stringify(after), seq + 1),
-        ]),
-      ) |> Effect.as(%, "saved" as const)) catch effect (failure) => {
-        const why = whyRefused(String(failure.cause))
-        if (why === undefined) {
-          return try Effect.die(failure)
-        }
-        if (why === "again") {
-          return "again" as const
-        }
-        throw new Refused({ code: why })
-      }
+    const state = try orDie(Effect.try(() => JSON.stringify(after)))
+    const outcome = try saveTogether(db, [
+      sql(
+        db,
+        `INSERT INTO wallet_lines
+           (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        accountId,
+        seq + 1,
+        entry.kind,
+        now,
+        entry.day,
+        entry.amount,
+        entry.holdId ?? null,
+        entry.unspent ?? 0,
+        entry.service ?? null,
+        entry.meter ?? null,
+        entry.units ?? 0,
+        entry.projectId ?? null,
+        entry.paymentId ?? null,
+      ),
+      sql(
+        db,
+        `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
+         ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
+        accountId,
+        state,
+        seq + 1,
+      ),
+      ...also,
+    ])
     if (outcome === "saved") {
       return { before: wallet, after }
     }
@@ -161,7 +170,12 @@ function whyNoJob(wallet: Wallet, amount: number): RefusalCode {
   return "DAY_LIMIT"
 }
 
-export effect function hold(db: D1Database, job: Job, now: number): Held!Refused {
+export effect function hold(
+  db: D1Database,
+  job: Job,
+  now: number,
+  also: (held: Held) => readonly D1PreparedStatement[] = () => [],
+): Held!Refused {
   const amount = Plans.chargeMicros(job.meter, job.mostUnits)
   const day = dayOf(now)
   const { before } = try changeWallet(db, job.accountId, now, (wallet) => ({
@@ -177,11 +191,18 @@ export effect function hold(db: D1Database, job: Job, now: number): Held!Refused
       units: job.mostUnits,
       projectId: job.projectId,
     }),
+    also: also({ ...job, holdId: wallet.nextHold, amount, day }),
   }))
   return { ...job, holdId: before.nextHold, amount, day }
 }
 
-export effect function finish(db: D1Database, held: Held, units: number, now: number): void!Refused {
+export effect function finish(
+  db: D1Database,
+  held: Held,
+  units: number,
+  now: number,
+  also: readonly D1PreparedStatement[] = [],
+): void!Refused {
   const charge = Plans.chargeMicros(held.meter, units)
   try changeWallet(db, held.accountId, now, () => ({
     event: { type: "finish", holdId: held.holdId, charge },
@@ -197,6 +218,7 @@ export effect function finish(db: D1Database, held: Held, units: number, now: nu
       units,
       projectId: held.projectId,
     }),
+    also,
   }))
 }
 
@@ -209,6 +231,29 @@ export effect function release(
     event: { type: "release", holdId: held.holdId },
     otherwise: "BAD_REQUEST",
     line: () => ({ kind: "release", amount: 0, day: held.day, holdId: held.holdId, unspent: held.amount }),
+  }))
+}
+
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Every call counts in the owner's day, free or not, and an unanswered one gives all of it back"
+export effect function releaseCall(
+  db: D1Database,
+  held: Held,
+  billedToUs: number,
+  now: number,
+  also: readonly D1PreparedStatement[],
+): void!Refused {
+  try changeWallet(db, held.accountId, now, () => ({
+    event: { type: "release", holdId: held.holdId },
+    otherwise: "BAD_REQUEST",
+    line: () => ({
+      kind: "release",
+      amount: 0,
+      day: held.day,
+      holdId: held.holdId,
+      unspent: Math.max(0, held.amount - billedToUs),
+      service: held.service,
+    }),
+    also,
   }))
 }
 

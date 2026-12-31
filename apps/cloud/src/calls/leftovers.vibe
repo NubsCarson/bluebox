@@ -1,0 +1,40 @@
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+import { many, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { dropRecording } from "./carrier.vibe"
+import { dropVoice } from "./voice.vibe"
+
+const SWEPT_AT_ONCE = 50
+
+export interface Leftover {
+  readonly kind: "recording" | "voice"
+  readonly id: string
+}
+
+effect function clear(env: Env, { kind, id }: Leftover): void!! {
+  const gone =
+    ((kind === "voice" ? dropVoice(env, id) : dropRecording(env, id)) |> Effect.as(%, true)) catch effect (refused) => {
+      try logWarning(`A ${kind} was not deleted yet and is tried again: ${refused.code}`)
+      return false
+    }
+  if (gone) {
+    try together(env.DB, [sql(env.DB, "DELETE FROM leftovers WHERE kind = ? AND id = ?", kind, id)])
+  }
+}
+
+export effect function tidyLeftovers(env: Env, only?: string): void!! {
+  const waiting = try many<Leftover>(
+    env.DB,
+    "SELECT kind, id FROM leftovers WHERE ?1 IS NULL OR id = ?1 LIMIT ?2",
+    only ?? null,
+    SWEPT_AT_ONCE,
+  )
+  for (const leftover of waiting) {
+    try clear(env, leftover)
+  }
+}
+
+export effect function letGo(env: Env, { kind, id }: Leftover): void!! {
+  try together(env.DB, [sql(env.DB, "INSERT OR IGNORE INTO leftovers (kind, id) VALUES (?, ?)", kind, id)])
+  try tidyLeftovers(env, id)
+}
