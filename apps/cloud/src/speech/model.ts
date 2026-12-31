@@ -4,6 +4,7 @@ import { postJson } from "../reply.ts";
 
 export const SPEAKING_MODEL = "@cf/deepgram/aura-1";
 export const LISTENING_MODEL = "@cf/openai/whisper-large-v3-turbo";
+export const THINKING_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 /** @throws {never} */
 export function hasModels(env: Env): boolean {
@@ -20,6 +21,15 @@ export async function askModel(env: Env, model: string, input: unknown): Promise
     throw new Error("The speech model refused");
   }
   return answer.headers.get("content-type") === "application/json" ? answer.json() : answer.body;
+}
+
+/** @throws {never} */
+export function asJson(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "null";
+  } catch {
+    return "null";
+  }
 }
 
 export async function bytesOf(answer: unknown): Promise<Uint8Array> {

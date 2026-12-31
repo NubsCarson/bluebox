@@ -37,7 +37,7 @@
         "2ccb71aa09e1"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "5598946faee5",
+        "3f6c854252a4",
         "08f52c9319a9",
         "2d8c3ec157cb"
       ]
@@ -50,13 +50,13 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "053b18560d00",
-        "c492749536d6"
+        "cc812ea67749",
+        "b715d7a702fe"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "6c5581f634e0",
+        "1116c8fb06d1",
         "6a4bc3d2ae8d",
-        "7d332f6ca2ba"
+        "a4962d79b356"
       ]
     },
     "spec/cloud/index.md": {
@@ -231,12 +231,17 @@
         "a92883d59fc2"
       ],
       "Story: See what hosting costs / Each use is priced in whole units, above what it costs to buy": [
-        "a9263e5a6744",
-        "aae80ddfe5e4"
+        "a65c8e095185",
+        "87ba2c4df910"
+      ],
+      "Story: See what hosting costs / Thinking sets aside the most a request can cost, and charges the tokens it used": [
+        "38e879fa0522",
+        "36a8efe91304",
+        "a02983778173"
       ],
       "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on": [
-        "c5c1b09423e9",
-        "f70315658ae8",
+        "3230e01e6f40",
+        "55a29694d468",
         "5839d0ceb3a7"
       ],
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [

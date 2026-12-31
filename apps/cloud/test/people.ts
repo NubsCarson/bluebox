@@ -1,9 +1,10 @@
-import type { AccountView, CloudCalls } from "@bluebox/core";
+import type { AccountView, AppKeyCalls, CloudCalls } from "@bluebox/core";
 import { SESSION_COOKIE } from "../src/session.vibe";
 import { PUBLIC_URL, type RunningCloud } from "./cloud.ts";
 import type { FakeMail } from "./fake-mail.ts";
 
-type Gives<K extends keyof CloudCalls> = CloudCalls[K]["gives"];
+type Calls = CloudCalls & AppKeyCalls;
+type Gives<K extends keyof Calls> = Calls[K]["gives"];
 
 export interface Answer<Body> {
   readonly status: number;
@@ -24,9 +25,9 @@ export class Visitor {
     this.#origin = origin;
   }
 
-  async ask<K extends keyof CloudCalls>(
+  async ask<K extends keyof Calls>(
     name: K,
-    asks?: CloudCalls[K]["asks"],
+    asks?: Calls[K]["asks"],
     params: Readonly<Record<string, string>> = {},
     headers: Readonly<Record<string, string>> = {},
   ): Promise<Answer<Gives<K>>> {

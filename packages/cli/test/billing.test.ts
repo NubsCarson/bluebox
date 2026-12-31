@@ -22,6 +22,7 @@ describe("The prices a person sees on their own computer", () => {
     expect(stdout).toContain("Top-up: $100.00 once, $100.00 to spend (not for sale yet)");
     expect(stdout).toContain("$0.03 for 1,000 letters");
     expect(stdout).toContain("$0.006 a minute");
+    expect(stdout).toContain("Thinking: $0.40 for a million tokens read, $3.00 for a million written");
 
     const json = JSON.parse((await invokeCli(["billing", "plans", "--json"])).stdout) as {
       readonly data: { readonly items: readonly { readonly item: Plans.Item; readonly priceCents: number }[] };

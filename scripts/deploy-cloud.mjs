@@ -13,7 +13,7 @@ const CONFIG = path.join(CLOUD, ".cache/deploy.json");
 const USAGE = `node scripts/deploy-cloud.mjs --owner you@example.com            Show the plan and check it on this computer. Nothing is sent.
 node scripts/deploy-cloud.mjs --owner you@example.com --publish  Publish it, after you type "publish".
   --owner   The email address of your Cloudflare sign-in. It also becomes the owner of the service.
-  --speech  Also connect the Cloudflare speech models. They cost money only when used.`;
+  --speech  Also connect the Cloudflare speech and language models. They cost money only when used.`;
 const NO_OWNER = "Missing: --owner you@example.com, the email address of the Cloudflare sign-in that publishes and owns the service.";
 
 export const TARGET = {
@@ -40,7 +40,7 @@ const yours = (owner) => [
   `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
   "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
-  `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
+  `Then open sign-ups, links, speech or thinking yourself on https://${TARGET.host}/desk.`,
 ];
 
 export function deployConfig(base, { owner, accountId, databaseId, speech = false }) {
@@ -97,6 +97,7 @@ export function whatIsOpen(offer) {
     ...(offer.signupsOpen ? ["sign-ups"] : []),
     ...offer.items.filter(({ offered }) => offered).map(({ item }) => `buying ${item}`),
     ...offer.prices.filter(({ open }) => open).map(({ meter }) => `hosted speech, ${meter}`),
+    ...(offer.tokenPrices ?? []).filter(({ open }) => open).map(({ kind }) => `hosted thinking, ${kind}`),
   ];
 }
 
