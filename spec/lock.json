@@ -182,7 +182,7 @@
     },
     "spec/core/index.md": {
       "@document": [
-        "34278b2a8e56"
+        "44b2c82994c9"
       ],
       "## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems": [
         "bcd3d721370d"
@@ -242,6 +242,23 @@
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
         "1105236f2d6c",
         "be7313bc4cb5"
+      ]
+    },
+    "spec/core/session.md": {
+      "@document": [
+        "6fab185a0eee"
+      ],
+      "## Story: Tell Bluebox whom to call, say yes, and get the answer": [
+        "4a43bc6cfaff"
+      ],
+      "Story: Tell Bluebox whom to call, say yes, and get the answer / Nothing is called until the person says yes to exactly the number and task shown": [
+        "1479fa0f1b01",
+        "3dcbf99c2bae"
+      ],
+      "Story: Tell Bluebox whom to call, say yes, and get the answer / A session makes one call, and it is done only when that call is over": [
+        "8f90e03038f1",
+        "0adf3ab02a4a",
+        "ca25cc547df5"
       ]
     },
     "spec/index.md": {

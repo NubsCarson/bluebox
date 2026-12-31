@@ -101,6 +101,7 @@ function isLiveConsoleSnapshot(value: unknown): value is ConsoleSnapshot {
     return false;
   }
   if (!isRecord(call) || typeof call.audioLeaseOwner !== "string" || !Array.isArray(call.calls)) return false;
+  if (!Array.isArray(value.sessions) || (value.model !== null && !isRecord(value.model))) return false;
   if (
     !isRecord(pairing) ||
     typeof pairing.clock !== "number" ||
@@ -293,11 +294,31 @@ function createConsoleStore(): ConsoleStore {
     audioPlayer.release();
   };
 
+  let stopWatch: (() => void) | undefined;
+
   const emit = (change: Partial<ConsoleStoreState>) => {
     state = { ...state, ...change };
     for (const listener of listeners) {
       listener();
     }
+    if (stopWatch === undefined && state.snapshot?.sessions.some((view) => view.working !== "")) watchSessions();
+  };
+
+  // spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+  const watchSessions = () => {
+    const fiber = Effect.runFork(
+      Effect.sleep("1 second").pipe(
+        Effect.andThen(Effect.tryPromise({ try: (signal) => fetchLiveSnapshot(signal), catch: () => undefined })),
+        Effect.orElseSucceed(() => "disconnected" as const),
+        Effect.map((found) => {
+          stopWatch = undefined;
+          if (typeof found !== "string") emit({ snapshot: found });
+        }),
+      ),
+    );
+    stopWatch = () => {
+      fiber.interruptUnsafe();
+    };
   };
 
   const drainLiveActionQueue = (gen: number) => {
@@ -435,6 +456,8 @@ function createConsoleStore(): ConsoleStore {
         if (listeners.size > 0) return;
         stopProbe?.();
         stopProbe = undefined;
+        stopWatch?.();
+        stopWatch = undefined;
         dispatchGen += 1;
         actionQueue.length = 0;
         drainingQueue = false;
@@ -477,6 +500,13 @@ export interface ConsoleActions {
   readonly revokePairing: (sessionId: string) => void;
   readonly revokeToken: (tokenId: string) => void;
   readonly switchOffLink: () => void;
+  readonly openSession: () => void;
+  readonly saySession: (sessionId: string, text: string) => void;
+  readonly confirmSession: (sessionId: string, destination: string, task: string) => void;
+  readonly withdrawSession: (sessionId: string) => void;
+  readonly signIn: (code: string) => void;
+  readonly useOwnModel: (model: { readonly url: string; readonly key: string; readonly model: string }) => void;
+  readonly signOut: () => void;
 }
 
 const actions: ConsoleActions = {
@@ -503,6 +533,14 @@ const actions: ConsoleActions = {
   revokePairing: (sessionId) => store.dispatch({ action: "revokePairing", payload: { sessionId } }),
   revokeToken: (tokenId) => store.dispatch({ action: "revokeToken", payload: { tokenId } }),
   switchOffLink: () => store.dispatch({ action: "switchOffLink" }),
+  openSession: () => store.dispatch({ action: "openSession" }),
+  saySession: (sessionId, text) => store.dispatch({ action: "saySession", payload: { sessionId, text } }),
+  confirmSession: (sessionId, destination, task) =>
+    store.dispatch({ action: "confirmSession", payload: { sessionId, destination, task } }),
+  withdrawSession: (sessionId) => store.dispatch({ action: "withdrawSession", payload: { sessionId } }),
+  signIn: (code) => store.dispatch({ action: "signIn", payload: { code } }),
+  useOwnModel: (payload) => store.dispatch({ action: "useOwnModel", payload }),
+  signOut: () => store.dispatch({ action: "signOut" }),
 };
 
 export function useConsole(): ConsoleStoreState & { readonly actions: ConsoleActions } {

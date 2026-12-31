@@ -356,6 +356,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
       return undefined;
     });
     await sees(container, "Live Daemon");
+    await press(container, "Safety & Allowlist");
     expect(window.location.hash).toBe("");
     expect(sent[0]).toMatchObject({ path: "/api/console/snapshot", key: server.key });
     expect(container.textContent).toContain(server.dir);
@@ -483,6 +484,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
         : undefined;
     });
     await sees(container, "Live Daemon");
+    await press(container, "Safety & Allowlist");
     await press(container, "LocalSafe");
     await press(container, "LiveAutonomous");
     expect(actions()).toHaveLength(1);
@@ -511,6 +513,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
       });
     });
     await sees(container, "Live Daemon");
+    await press(container, "Safety & Allowlist");
     await press(container, "Supervised");
     await vi.waitFor(() => expect(actions()).toHaveLength(1));
     await press(container, "Engage Kill Switch");
@@ -564,6 +567,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     });
     const container = openConsole(server.key);
     await sees(container, "Live Daemon");
+    await press(container, "Safety & Allowlist");
     await press(container, "Call Stage & Relay");
     await sees(container, "Task: Book a table for two");
     const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy call command"]');

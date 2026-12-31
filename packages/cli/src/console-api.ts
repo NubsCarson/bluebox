@@ -32,6 +32,7 @@ import {
   randomOpaqueToken,
   randomUserCode,
   rightsOfPairing,
+  searchContacts,
   type HttpResponseSpec,
   type RawHttpRequest,
 } from "@bluebox/mcp";
@@ -58,6 +59,7 @@ import {
   type VoiceEnvironmentReport,
 } from "@bluebox/voice";
 import { Effect } from "effect";
+import { forgetModel, readModel, saveOwnModel, signIn } from "./account.ts";
 import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
 import {
   GENERAL_CALL_TASK,
@@ -68,6 +70,7 @@ import {
   switchPosture,
 } from "./context.ts";
 import { nameCommand } from "./runner.ts";
+import { createSessionDesk, type SessionDesk, type SessionDeskOptions } from "./sessions.ts";
 
 interface ConsoleSessionState {
   counter: number;
@@ -355,6 +358,7 @@ async function buildLiveSnapshot(
   baseUrl: string,
   session: ConsoleSessionState,
   link: OwnLinkView | null,
+  desk: SessionDesk,
 ): Promise<ConsoleSnapshot> {
   const [snap, pendingTurns, voiceHealth] = await Promise.all([
     Effect.runPromise(store.getSnapshot(100)),
@@ -486,6 +490,8 @@ async function buildLiveSnapshot(
     policy: { ...snap.policy, keyring: Policy.emptyKeyring },
     call: callState,
     pairing: { ...snap.pairing, vault: Pairing.emptyTokenVault },
+    sessions: desk.view(),
+    model: modelView(store.dataDir),
     metadata: {
       engines,
       transcripts,
@@ -986,6 +992,43 @@ async function handleVoiceAndPairingAction(
   }
 }
 
+function modelView(dataDir: string): ConsoleSnapshot["model"] {
+  const model = readModel(dataDir);
+  return model === undefined ? null : { address: new URL(model.url).host, signedIn: model.signedIn };
+}
+
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+async function handleSessionAction(
+  dataDir: string,
+  desk: SessionDesk,
+  action: string,
+  payload: Readonly<Record<string, unknown>> | undefined,
+): Promise<ActionOutcome | undefined> {
+  const refusedIf = (message: string): ActionOutcome =>
+    message === "" ? { ok: true } : { ok: false, status: 409, error: "action_rejected", message };
+  const sessionId = readString(payload, "sessionId");
+  switch (action) {
+    case "openSession":
+      desk.open();
+      return { ok: true };
+    case "saySession":
+      return refusedIf(desk.say(sessionId, readString(payload, "text")));
+    case "withdrawSession":
+      return refusedIf(desk.withdraw(sessionId));
+    case "confirmSession":
+      return refusedIf(desk.confirm(sessionId, readString(payload, "destination"), readString(payload, "task")));
+    case "signIn":
+      return refusedIf(await signIn(dataDir, readString(payload, "code")));
+    case "useOwnModel":
+      return refusedIf(saveOwnModel(dataDir, readString(payload, "url"), readString(payload, "key"), readString(payload, "model")));
+    case "signOut":
+      forgetModel(dataDir);
+      return { ok: true };
+    default:
+      return undefined;
+  }
+}
+
 async function handleAction(
   store: BlueboxStoreHandle,
   voiceClient: VoiceClient,
@@ -1014,6 +1057,7 @@ export function createLiveConsoleApiHandler(options: {
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>;
   readonly getBaseUrl: () => string;
   readonly link?: { readonly view: () => OwnLinkView | null; readonly switchOff: () => Promise<string> };
+  readonly sessions?: Partial<Pick<SessionDeskOptions, "placeCall" | "searchContacts">>;
 }): (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined> {
   const session: ConsoleSessionState = {
     counter: 0,
@@ -1032,6 +1076,24 @@ export function createLiveConsoleApiHandler(options: {
       transports: options.transports ?? createCliTransports(options.store.dataDir, options.voiceClient),
     }),
   };
+
+  const act = (action: string, payload: Readonly<Record<string, unknown>> | undefined) =>
+    handleAction(options.store, options.voiceClient, options.relayHub, controls, session, action, payload);
+  const desk = createSessionDesk({
+    dataDir: options.store.dataDir,
+    act: async (action, payload) => {
+      const outcome = await act(action, payload);
+      return outcome.ok ? "" : outcome.message;
+    },
+    posture: async () => (await Effect.runPromise(options.store.policyMachine.get())).posture,
+    preparedCallFor: async (destination) =>
+      (await Effect.runPromise(options.store.callMachine.get())).calls.findLast(
+        (call) => call.destination === destination && call.status === "CallPrepared",
+      )?.callId ?? "",
+    turnsOf: (callId) => Effect.runPromise(options.store.listCallTurns(callId)),
+    searchContacts: (query) => searchContacts(query),
+    ...options.sessions,
+  });
 
   return async (request) => {
     if (!request.pathname.startsWith("/api/console/")) return undefined;
@@ -1072,6 +1134,7 @@ export function createLiveConsoleApiHandler(options: {
         options.getBaseUrl(),
         session,
         options.link?.view() ?? null,
+        desk,
       );
       return consoleJson(200, snapshot);
     }
@@ -1090,15 +1153,8 @@ export function createLiveConsoleApiHandler(options: {
       if (switchOff !== undefined) session.lastNotice = await switchOff();
       const outcome =
         switchOff === undefined
-          ? await handleAction(
-              options.store,
-              options.voiceClient,
-              options.relayHub,
-              controls,
-              session,
-              action,
-              isRecord(parsed.payload) ? parsed.payload : undefined,
-            )
+          ? ((await handleSessionAction(options.store.dataDir, desk, action, isRecord(parsed.payload) ? parsed.payload : undefined)) ??
+            (await act(action, isRecord(parsed.payload) ? parsed.payload : undefined)))
           : { ok: true as const };
       if (!outcome.ok) {
         return consoleJson(outcome.status, outcome);
@@ -1110,6 +1166,7 @@ export function createLiveConsoleApiHandler(options: {
         options.getBaseUrl(),
         session,
         options.link?.view() ?? null,
+        desk,
       );
       return consoleJson(200, { ...snapshot, ...(outcome.issuedToken ? { issuedToken: outcome.issuedToken } : {}) });
     }
