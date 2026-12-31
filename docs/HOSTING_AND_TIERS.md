@@ -114,10 +114,10 @@ A signed-in person writes a number and a task on `/calls`, and the service makes
 - **Numbers:** ordinary numbers in the United States and Canada. Emergency, premium and short numbers are refused.
 - **What it says first:** every call opens by saying that an AI assistant is calling and that the call is recorded.
 - **Recordings:** Twilio records each call. Bluebox keeps the recording only for a call whose opening was spoken, and deletes any other at Twilio. Only the person who asked for the call can play it, at `GET /api/cloud/calls/:id/recording`, and deleting the account deletes the recordings at Twilio.
-- **Trying a voice without an account:** `/clone-your-voice` copies a visitor's voice from a recording with the same spoken sentence, lets them talk with the copy for two minutes (`POST /api/cloud/demo`, `POST /api/cloud/demo/:id/say`), then deletes the copy at Cartesia. A visitor gets three tries a day and the service two hundred. A trial copy never makes a call.
+- **Trying a voice without an account:** `/clone-your-voice` copies a visitor's voice from a recording with the same spoken sentence, lets them talk with the copy for two minutes (`POST /api/cloud/demo`, `POST /api/cloud/demo/:id/say`), then deletes the copy at Cartesia. It works only while both calls and sign-ups are open on `/desk`, so opening calls to try them yourself does not open it to visitors. A visitor gets three tries a day and the service two hundred. A trial copy never makes a call.
 - **Voices:** the ready-made voices, or a copy of the person's own voice. A copy is made only from a recording that begins with "I agree that Bluebox may copy my voice." and then holds only the words the page gives to read. The person can delete it, and deleting the account deletes it too.
 - **How it is built:** Twilio carries the call and sends the sound to a Durable Object for that call. Cloudflare's speech model turns what the other side says into text, Claude chooses the answer, and Cloudflare's voices or Cartesia (for a copied voice) speak it. Twilio's own time limit ends a call when the covered time is used. When Twilio's message about the end is lost, the service asks Twilio for the call's length every five minutes until it knows. "Stop everything" and a hold end running calls.
-- **Settings:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `ANTHROPIC_API_KEY` and, for copied voices, `CARTESIA_API_KEY`, all as secrets. Then open "Calls" on `/desk`, which refuses to open without the first four.
+- **Settings:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `ANTHROPIC_API_KEY` and, for copied voices, `CARTESIA_API_KEY`, all as secrets. Publish with `--speech`, because calls hear and speak through Cloudflare's models. Then open "Calls" on `/desk`, which names what is missing and refuses to open without the first four and the models.
 
 None of this has run against real Twilio, Cartesia or Anthropic yet. The tests use stand-ins at those three addresses.
 
@@ -174,20 +174,28 @@ pnpm --filter @bluebox/cloud run dev:cloud
 node scripts/deploy-cloud.mjs --owner you@example.com
 ```
 
-[This script](../scripts/deploy-cloud.mjs) is a dry run. It builds, checks the pages for private data, lists what it would make, and lets wrangler pack the service without sending it. `--publish` does it, only from the Cloudflare sign-in that you name with `--owner`, and only after you type "publish". That address also becomes the owner of the service. It opens nothing and sets no secret. To run the service for yourself, change the names in `TARGET` at the top.
+[This script](../scripts/deploy-cloud.mjs) is a dry run. It builds, checks the pages for private data, lists what it would make, and lets wrangler pack the service without sending it. `--publish` does it, only from the Cloudflare sign-in that you name with `--owner`, and only after you type "publish". That address also becomes the owner of the service. It opens nothing and sets no secret. Calls, voice trials and hosted speech need `--speech` at every publish. When the service online has the speech models, a publish without it is refused, because it would take them away. To run the service for yourself, change the names in `TARGET` at the top.
 
 | What it makes | Cost when nobody uses it |
 | --- | ---: |
 | Worker `bluebox-cloud` with the pages, and a timer every five minutes | $0 |
 | Database `bluebox-cloud` (D1) | $0 |
-| Object class `Box` (Durable Objects) | $0 |
+| Object class `Box` (Durable Objects), one object for each link | $0 |
+| Object class `CallRoom` (Durable Objects), one object for each call | $0 |
+| With `--speech`: a connection to Workers AI for calls, voice trials and speech, paid only when used | $0 |
 | Address `cloud.blueboxphone.com` with its DNS record and certificate | $0 |
 
 All of it fits in Cloudflare's free plan while only the owner uses it. The owner has one link without a plan, so you need no Stripe to use your own service: open links on `/desk`, then make a link on `/account`. The free plan has two limits that matter: it sends email only to addresses you verified yourself, and it stops a request after 10 milliseconds of computing. We have not measured if that is enough. **Before other people can sign in, the account needs the Workers Paid plan, $5 a month.** It includes 3,000 emails a month. Set a spending limit there too.
 
 **Before the first publish**, in the Cloudflare dashboard: Email Service, Email Sending, Onboard Domain, `blueboxphone.com`. This adds DNS records under `cf-bounce` and, if there is none yet, a DMARC record that tells others to refuse mail that only pretends to come from you. Add your own address as a verified destination.
 
-Then add one rate limiting rule for the zone: Security, Security rules, Rate limiting rules. When the hostname is `cloud.blueboxphone.com` and one address sends more than 100 requests in 10 seconds, block it for 10 seconds. The service has its own limits, but each request that it refuses still costs a little. This rule stops a flood before it reaches the service.
+Then add one rate limiting rule for the zone: Security, Security rules, Rate limiting rules. On the free plan of a zone such a rule can look only at the path, not at the hostname, and there is one rule. Choose "Edit expression" and paste this:
+
+```text
+starts_with(http.request.uri.path, "/api/") or starts_with(http.request.uri.path, "/v1/") or starts_with(http.request.uri.path, "/mcp/") or starts_with(http.request.uri.path, "/oauth/") or starts_with(http.request.uri.path, "/link/") or starts_with(http.request.uri.path, "/.well-known/oauth-")
+```
+
+When one address sends more than 100 requests in 10 seconds, block it for 10 seconds. The public site has none of these paths. `/stripe/` and `/carrier/` are left out on purpose, because Stripe and Twilio send many messages from few addresses. The service has its own limits, but each request that it refuses still costs a little. This rule stops a flood before it reaches the service.
 
 **After the first publish**, sign in on `/desk` and add a passkey on `/account`. One visitor gets at most 15 codes a day for one address, and all visitors together 45. A browser that signed in before has its own 15, so strangers cannot use those up. On a new computer, many strangers together could still keep you out for a day. A passkey works then too. A new key, passkey, link, connect command or approved agent, and deleting the account, need a sign-in from the last hour.
 
@@ -213,7 +221,7 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
    ```
 
    The service puts an account on hold when Stripe blocks one of its payments. Stripe can be wrong about a card, so look at the note on `/desk` and lift the hold for an honest customer.
-7. On `/desk`, open links or speech, then sign-ups. Hosted speech also needs `--speech` when you publish.
+7. On `/desk`, open links, calls or speech, then sign-ups. Calls and hosted speech also need `--speech` when you publish. `/desk` names what is missing and refuses to open a service that cannot work.
 8. Change the texts that say hosting is not open: "What Is Free, and What We Host" and "Hosting" in the [README](../README.md) and "Hosted links" in [`SKILL.md`](../skills/bluebox/SKILL.md).
 
 **When something is wrong:** press "Stop everything" on `/desk`. It refuses all paid work, hangs up all links and lets nobody new in. Money, cards and plans stay as they are. An account on hold can still be charged by Stripe each month, so cancel its plan in Stripe if you do not want it back. `npx wrangler delete --name bluebox-cloud` takes the service offline and keeps the database.

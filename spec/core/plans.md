@@ -72,7 +72,7 @@ pure def lawWorkIsNeverFree(meter: Meter, units: int): bool =
 
 ### Something is for sale only when its price is set up and what it buys is switched on
 
-`Link` needs links switched on. `Pro` needs links and at least one thing that money buys. The $10 and $25 top-ups need at least one thing that money buys. That is speaking, listening, or calls. Calls count only when they can really be made, so an open switch without the keys of the phone company sells nothing. `Scale` and the $100 top-up have a price but are not for sale yet.
+`Link` needs links switched on. `Pro` needs links and at least one thing that money buys. The $10 and $25 top-ups need at least one thing that money buys. That is speaking, listening, or calls. Each of them counts only when it can really do its work, so an open switch sells nothing while a part is missing: the speech models for all three, and for calls also the keys of the phone company and of the model that talks. The owner page names the missing parts and refuses to open that switch. `Scale` and the $100 top-up have a price but are not for sale yet.
 
 ```quint
 pure def isOffered(thing: Item, priceReady: bool, linksOpen: bool, speechOpen: bool): bool =
@@ -91,6 +91,15 @@ pure def lawNothingIsSoldWithoutAPrice(thing: Item, linksOpen: bool, speechOpen:
 
 pure def lawMoneyForUseIsSoldOnlyWithSomethingToUse(thing: Item, priceReady: bool, linksOpen: bool): bool =
   creditMicros(thing) > 0 implies not(isOffered(thing, priceReady, linksOpen, false))
+
+pure val partsMissingValues = Set(0, 1, 5)
+
+pure def worksNow(switchedOn: bool, partsMissing: int): bool =
+  switchedOn and partsMissing == 0
+
+pure def lawAnOpenSwitchAloneSellsNoMoneyForUse(thing: Item, priceReady: bool, linksOpen: bool, switchedOn: bool, partsMissing: int): bool =
+  (creditMicros(thing) > 0 and partsMissing != 0)
+    implies not(isOffered(thing, priceReady, linksOpen, worksNow(switchedOn, partsMissing)))
 ```
 
 ### A plan is open for the time that was paid, plus three days
@@ -369,7 +378,7 @@ pure def lawNoCallIsOfferedWhileCallsAreClosed(speechOpen: bool): bool =
 
 ### A visitor's copy needs the same recorded yes, and there are only so many a day
 
-A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. The owner is told when the trials of a day are used up. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on, and stopping everything also stops the answers of a trial that is running.
+A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. The owner is told when the trials of a day are used up. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on and new people may open an account. So an owner who opens calls to try them, with sign-ups still closed, pays for no visitor. A trial that began before sign-ups were closed still runs to its end. Stopping everything also stops the answers of a trial that is running.
 
 ```quint
 pure val demosPerVisitorEachDay = 3
@@ -382,6 +391,12 @@ pure def demoDayMicros(talkSeconds: int): int =
 pure val visitorDemosTodayValues = Set(0, 2, 3)
 
 pure val demosTodayValues = Set(0, 199, 200)
+
+pure def trialsOffered(newPeopleWelcome: bool, callsOpen: bool, copiesReady: bool): bool =
+  newPeopleWelcome and callsOpen and copiesReady
+
+pure def lawNoTrialWhileSignupsAreClosed(callsOpen: bool, copiesReady: bool): bool =
+  not(trialsOffered(false, callsOpen, copiesReady))
 
 pure def mayStartDemo(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
   consentRecorded and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay

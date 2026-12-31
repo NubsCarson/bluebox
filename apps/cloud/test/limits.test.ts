@@ -6,7 +6,7 @@ import { forgetOldMarks, markOf } from "../src/access/marks.vibe";
 import { boxOf } from "../src/links/links.vibe";
 import { writingOnlyChanges } from "../src/links/platform.ts";
 import { LinkBook, monthOf } from "../src/links/book.vibe";
-import { OWNER_EMAIL, run } from "./cloud.ts";
+import { MODELS_CONNECTED, OWNER_EMAIL, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 import { FakeComputer, StubbornComputer, startOpenCloud, type OpenCloud } from "./home.ts";
@@ -37,7 +37,7 @@ beforeAll(async () => {
   stripe = new FakeStripe();
   await stripe.start();
   mail = await startMail();
-  cloud = await startOpenCloud({ ...stripe.vars(), CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
+  cloud = await startOpenCloud({ ...stripe.vars(), ...MODELS_CONNECTED, CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
   owner = await enter(OWNER_EMAIL);
 }, 60_000);
 

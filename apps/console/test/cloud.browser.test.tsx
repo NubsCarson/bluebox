@@ -657,6 +657,16 @@ describe("When something goes wrong", () => {
     expect(words("Customers see no address").elements()).toHaveLength(0);
   });
 
+  test("the owner reads what an open service is missing", async () => {
+    standIn.enter(OWNER);
+    standIn.desk = { ...standIn.desk, missing: [{ name: "callsOpen", parts: ["TWILIO_AUTH_TOKEN", "the speech models (publish again with --speech)"] }] };
+    open("/desk");
+    await expect.element(words("Calls: open, but it does not work")).toBeVisible();
+    await expect.element(words("Missing: TWILIO_AUTH_TOKEN, the speech models (publish again with --speech)")).toBeVisible();
+    expect(words("but it does not work").elements()).toHaveLength(1);
+    await looksRight();
+  });
+
   test("each finished charge is shown once in words and exact dollars, and money set aside is not called a charge", async () => {
     const line = { at: 1_798_000_000, meter: null, units: 0, amount: 0, projectId: null } as const;
     standIn.enter("ann@example.com");

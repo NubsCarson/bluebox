@@ -11,6 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 
 export const PUBLIC_URL = "http://localhost:8787";
 export const OWNER_EMAIL = "owner@example.com";
+export const MODELS_CONNECTED = { CLOUD_SPEECH_API: "http://127.0.0.1:9" };
 
 interface WranglerFile {
   readonly name: string;

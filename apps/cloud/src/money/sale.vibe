@@ -13,28 +13,33 @@ import { listPriceInStripe, priceOnSale } from "./payments.vibe"
 import { pathPart } from "./platform.ts"
 import { CheckoutSession, Named, PortalPage, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
 import { isClosed, readWallet } from "./wallet.vibe"
-import { callsReady } from "../calls/carrier.vibe"
+import { callsReady, partsMissing } from "../calls/carrier.vibe"
 import { lookAgain } from "./webhook.vibe"
 
 const MOST_ORDERS = 10
 const ORDER_SECONDS = 600
+
+function openMeters(env: Env, desk: DeskRow): Readonly<Record<Plans.Meter, boolean>> {
+  const works = (name: "speakingOpen" | "listeningOpen") => Plans.worksNow(desk[name] && !desk.stopped, partsMissing(env, name).length)
+  return {
+    SpokenLetters: works("speakingOpen"),
+    HeardSeconds: works("listeningOpen"),
+    CallSeconds: Plans.callsOffered(desk.callsOpen && !desk.stopped, callsReady(env)),
+  }
+}
 
 function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
   return Plans.isOffered(
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    (desk.speakingOpen || desk.listeningOpen || Plans.callsOffered(desk.callsOpen, callsReady(env))) && !desk.stopped,
+    Object.values(openMeters(env, desk)).includes(true),
   )
 }
 
 export effect function offer(env: Env): OfferView!! {
   const desk = try readDesk(env.DB)
-  const open: Readonly<Record<Plans.Meter, boolean>> = {
-    SpokenLetters: desk.speakingOpen && !desk.stopped,
-    HeardSeconds: desk.listeningOpen && !desk.stopped,
-    CallSeconds: Plans.callsOffered(desk.callsOpen && !desk.stopped, callsReady(env)),
-  }
+  const open = openMeters(env, desk)
   return {
     signupsOpen: newPeopleWelcome(env, desk),
     robotCheck: robotCheckOnPage(env),

@@ -1,5 +1,6 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
 import { Plans, base64Encode, type DemoAnswerView, type DemoView } from "@bluebox/core"
+import { newPeopleWelcome } from "../access/robots.vibe"
 import { countTry, hasRoom, visitorHasRoom } from "../access/tries.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
@@ -39,7 +40,7 @@ effect function startDemo(asked: Asked): Response!Refused {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
   const desk = try readDesk(env.DB)
-  if (desk.stopped || !desk.callsOpen || !copiesReady(env) || brainOf(env) === undefined) {
+  if (desk.stopped || !Plans.trialsOffered(newPeopleWelcome(env, desk), desk.callsOpen, copiesReady(env)) || brainOf(env) === undefined) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
   try countTry(asked, "demo-listen")

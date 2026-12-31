@@ -427,6 +427,17 @@ describe("Voice trials", () => {
     expect((await told())?.what).toContain("Visitors used up the voice trials of the day");
   });
 
+  test("begin only while sign-ups are open too, and one that began goes on when they close", async () => {
+    phone.clipSays = CLOUD_VOICE_SCRIPT;
+    const { id = "" } = await trial("/api/cloud/demo", "192.0.2.90");
+    await cloud.env.DB.prepare("UPDATE desk SET signups_open = 0").run();
+    const [copied, spent] = [phone.copied.length, await dayTotal()];
+    expect((await trial("/api/cloud/demo", "192.0.2.91")).error).toBe("NOT_OPEN");
+    expect(phone.copied).toHaveLength(copied);
+    expect(await dayTotal()).toBe(spent);
+    expect((await trial(`/api/cloud/demo/${id}/say`, "192.0.2.90")).error).toBeUndefined();
+  });
+
   test("that say no yes run into their own limit, and signing in with a code still works from there", async () => {
     phone.clipSays = "No.";
     for (let i = 0; i < 20; i += 1) expect((await trial("/api/cloud/demo", "192.0.2.78")).error).toBe("NO_CONSENT");

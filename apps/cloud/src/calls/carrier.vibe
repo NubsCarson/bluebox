@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on"
-import { utf8Decode } from "@bluebox/core"
+import { utf8Decode, type DeskSwitch } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { hasModels } from "../speech/model.ts"
@@ -29,8 +29,22 @@ export function brainOf(env: Env): { readonly key: string; readonly address: str
   return key === "" || env.CLOUD_BRAIN_MODEL === "" ? undefined : { key, address, model: env.CLOUD_BRAIN_MODEL }
 }
 
+// spec/core/plans.md, "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on"
+export function partsMissing(env: Env, name: DeskSwitch): readonly string[] {
+  const models = hasModels(env) ? [] : ["the speech models (publish again with --speech)"]
+  if (name === "callsOpen") {
+    const phone = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER"] as const
+    return [
+      ...phone.filter((key) => (env[key] ?? "") === ""),
+      ...(brainOf(env) === undefined ? [env.CLOUD_BRAIN_MODEL === "" ? "CLOUD_BRAIN_MODEL" : "ANTHROPIC_API_KEY"] : []),
+      ...models,
+    ]
+  }
+  return name === "speakingOpen" || name === "listeningOpen" ? models : []
+}
+
 export function callsReady(env: Env): boolean {
-  return carrierOf(env) !== undefined && brainOf(env) !== undefined && hasModels(env)
+  return partsMissing(env, "callsOpen").length === 0
 }
 
 function publicAddress(env: Env, path: string): string {

@@ -1,13 +1,13 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { D1Database } from "@cloudflare/workers-types"
-import type { WalletView } from "@bluebox/core"
+import { Plans, type WalletView } from "@bluebox/core"
 import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { robotCheckReady } from "../access/robots.vibe"
 import { countTry } from "../access/tries.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
 import { hangUpCalls } from "../calls/book.vibe"
-import { callsReady } from "../calls/carrier.vibe"
+import { partsMissing } from "../calls/carrier.vibe"
 import { hangUpLinks } from "../links/links.vibe"
 import { deskView, finishNote, isDeskSwitch, setDeskSwitch, setHold, setHouseLimit } from "./desk.vibe"
 import { readDesk, readPlan } from "./gate.vibe"
@@ -146,8 +146,9 @@ export const moneyOwnerCalls: OwnerHandlers = {
     if (fields.name === "signupsOpen" && on && !robotCheckReady(env)) {
       throw new Refused({ code: "NOT_OPEN", why: "Put in the two keys of Cloudflare Turnstile first. Then open sign-ups." })
     }
-    if (fields.name === "callsOpen" && on && !callsReady(env)) {
-      throw new Refused({ code: "NOT_OPEN", why: "Put in the keys of the phone company and of the model first. Then open calls." })
+    const missing = partsMissing(env, fields.name)
+    if (on && !Plans.worksNow(on, missing.length)) {
+      throw new Refused({ code: "NOT_OPEN", why: `This cannot work yet. Missing: ${missing.join(", ")}.` })
     }
     try setDeskSwitch(env.DB, fields.name, on)
     afterwards(asked, hangUpLinks(env, now))

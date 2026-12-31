@@ -99,6 +99,7 @@ export class StandIn {
     held: [],
     testPayments: false,
     robotCheckReady: true,
+    missing: [],
     supportEmail: SUPPORT,
     attention: [],
   };

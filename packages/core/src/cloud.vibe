@@ -222,6 +222,7 @@ export interface DeskView {
   readonly held: readonly { readonly email: string }[]
   readonly testPayments: boolean
   readonly robotCheckReady: boolean
+  readonly missing: readonly { readonly name: DeskSwitch; readonly parts: readonly string[] }[]
   readonly supportEmail: string | null
   readonly attention: readonly {
     readonly id: string

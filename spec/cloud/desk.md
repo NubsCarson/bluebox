@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer and hangs up the computers that are connected through links and every hosted call that is running. The seconds such a call used are settled like those of any other call. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and calls each open separately. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
+`stop` refuses the very next job of every customer and hangs up the computers that are connected through links and every hosted call that is running. The seconds such a call used are settled like those of any other call. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and calls each open separately. Speaking, listening and calls open only when nothing they need is missing, and the page names what is missing, also when it went missing later. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 ```quint
 type Service = Links | Speaking | Listening | Calls

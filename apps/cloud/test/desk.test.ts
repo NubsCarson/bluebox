@@ -44,6 +44,33 @@ describe("The owner's desk", () => {
     expect((await turn("callsOpen", false)).callsOpen).toBe(false);
   });
 
+  // spec/core/plans.md, "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on"
+  test("sells no money for speech without the speech models, opens no such switch, and names what each one misses", async () => {
+    const bare = await openShop({ CLOUD_SPEECH_API: "" });
+    try {
+      const boss = await visitor(bare.cloud, "boss", OWNER_EMAIL);
+      const offer = await boss.ask("GET /api/cloud/offer");
+      expect(offer.prices.filter((price) => price.open)).toEqual([]);
+      expect(offer.items.filter((entry) => entry.offered).map((entry) => entry.item)).toEqual(["Link"]);
+      expect(await boss.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("NOT_OPEN");
+      const models = "the speech models (publish again with --speech)";
+      expect(await boss.ask("GET /api/cloud/desk")).toMatchObject({
+        speakingOpen: true,
+        missing: [
+          { name: "speakingOpen", parts: [models] },
+          { name: "listeningOpen", parts: [models] },
+          { name: "callsOpen", parts: ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "ANTHROPIC_API_KEY", models] },
+        ],
+      });
+      for (const name of ["speakingOpen", "listeningOpen"] as const) {
+        expect((await boss.ask("POST /api/cloud/desk/switch", { name, on: false }))[name]).toBe(false);
+        expect(await boss.refusal("POST /api/cloud/desk/switch", { name, on: true })).toBe("NOT_OPEN");
+      }
+    } finally {
+      await bare.close();
+    }
+  });
+
   test("opens each service by itself, and sells only what can be used", async () => {
     expect(await onSale()).toEqual([]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Link" })).toBe("NOT_OPEN");
