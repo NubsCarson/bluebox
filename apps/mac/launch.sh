@@ -13,7 +13,8 @@ export PATH BLUEBOX_COMMAND BLUEBOX_HELPERS_DIR
 umask 077
 mkdir -p "$data/bin" "$data/state"
 
-if [ "$(cat "$data/state/app-helpers" 2>/dev/null || true)" != "$build" ]; then
+if [ "$(cat "$data/state/app-helpers" 2>/dev/null || true)" != "$build" ] ||
+  ! cmp -s "$helpers/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui" "$data/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui"; then
   for name in BlueboxHelper BlueboxListener; do
     rm -rf "$data/$name.app"
     ditto "$helpers/$name.app" "$data/$name.app"

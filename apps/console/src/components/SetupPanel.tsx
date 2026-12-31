@@ -1,3 +1,4 @@
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
 import { isRecord } from "@bluebox/core";
 import { Alert, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
@@ -11,19 +12,22 @@ interface SetupCheckItem {
   readonly id: string;
   readonly layer: "phone-carrier" | "phone-mac" | "voice" | "brain";
   readonly label: string;
-  readonly status: "ready" | "optional" | "action_needed";
+  readonly status: "ready" | "optional" | "check" | "action_needed";
   readonly detail: string;
   readonly settingsPane?: SetupSettingsPane;
 }
 
 interface SetupReport {
   readonly platform: string;
+  readonly command: string;
   readonly helperAppPath: string;
   readonly helperAppExists: boolean;
   readonly accessibilityTrusted: boolean;
   readonly blackHoleReady: boolean;
   readonly carrierSipReady: boolean;
   readonly carrierStreamsReady: boolean;
+  readonly canCall: boolean;
+  readonly missing: readonly { readonly id: string; readonly why: string }[];
   readonly items: readonly SetupCheckItem[];
 }
 
@@ -34,8 +38,9 @@ interface SetupStoreState {
 }
 
 const VALID_LAYERS = new Set<string>(["phone-carrier", "phone-mac", "voice", "brain"]);
-const VALID_STATUSES = new Set<string>(["ready", "optional", "action_needed"]);
+const VALID_STATUSES = new Set<string>(["ready", "optional", "check", "action_needed"]);
 const VALID_PANES = new Set<string>(["accessibility", "contacts", "microphone", "audio", "reveal-helper"]);
+const BLACKHOLE_PAGE = "https://existential.audio/blackhole/";
 const SETUP_TIMEOUT_MS = 10_000;
 const INITIAL_SETUP_STATE: SetupStoreState = { loading: true, report: null, error: "" };
 
@@ -62,12 +67,16 @@ function isSetupReport(value: unknown): value is SetupReport {
   if (!isRecord(value)) return false;
   return (
     typeof value.platform === "string" &&
+    typeof value.command === "string" &&
     typeof value.helperAppPath === "string" &&
     typeof value.helperAppExists === "boolean" &&
     typeof value.accessibilityTrusted === "boolean" &&
     typeof value.blackHoleReady === "boolean" &&
     typeof value.carrierSipReady === "boolean" &&
     typeof value.carrierStreamsReady === "boolean" &&
+    typeof value.canCall === "boolean" &&
+    Array.isArray(value.missing) &&
+    value.missing.every((each) => isRecord(each) && typeof each.id === "string" && typeof each.why === "string") &&
     Array.isArray(value.items) &&
     value.items.every(isSetupCheckItem)
   );
@@ -159,7 +168,38 @@ function getSetupSnapshot(): SetupStoreState {
 function statusPillLabel(status: SetupCheckItem["status"]): string {
   if (status === "ready") return "OK";
   if (status === "action_needed") return "Needed";
+  if (status === "check") return "Check yourself";
   return "Optional";
+}
+
+function CallReadiness({ report }: { readonly report: SetupReport }) {
+  if (report.platform !== "darwin") {
+    return (
+      <p className="text-sm text-muted-foreground">Calls through an iPhone need a Mac. On this computer there are voices and practice calls.</p>
+    );
+  }
+  return (
+    <section
+      aria-label="Ready to call"
+      data-story='spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"'
+      data-quint="macCanCall"
+      className="flex flex-col gap-1.5 border-2 border-border bg-card px-3.5 py-3 text-sm"
+    >
+      <h2 className="font-bold">{report.canCall ? "This Mac can call" : "This Mac cannot call yet"}</h2>
+      {report.canCall ? (
+        <p>Everything Bluebox can check is in place. Go through the lines marked Check yourself before the first call.</p>
+      ) : (
+        <>
+          <ul className="flex list-disc flex-col gap-0.5 pl-5">
+            {report.missing.map((each) => (
+              <li key={each.id}>{each.why}</li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">Until then Bluebox calls nobody, also after your yes.</p>
+        </>
+      )}
+    </section>
+  );
 }
 
 function isPointerOutsideDialog(dialog: HTMLDialogElement, clientX: number, clientY: number): boolean {
@@ -256,7 +296,7 @@ function AccessibilityGuideDialog({
 
           {accessibilityGranted ? (
             <div role="status" className="border-2 border-border bg-card p-3 text-sm font-bold text-foreground">
-              ✓ BlueboxHelper is enabled — hands-free Mac Continuity is ready.
+              ✓ BlueboxHelper is on. It can press Call and End for you.
             </div>
           ) : (
             <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-foreground">
@@ -358,9 +398,9 @@ export function SetupPanel() {
   const checkAccessibilityStatus = async () => {
     const updated = await fetchSetupReport();
     if (updated?.accessibilityTrusted) {
-      setNotice("BlueboxHelper Accessibility is ON — hands-free Mac Continuity is ready!");
+      setNotice("BlueboxHelper is on. It can press Call and End for you.");
     } else {
-      setNotice("Still waiting — drag BlueboxHelper.app into Accessibility and toggle it ON.");
+      setNotice("BlueboxHelper is still off. Switch it on in the Accessibility list, then check again.");
     }
   };
 
@@ -369,9 +409,7 @@ export function SetupPanel() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          Local voice needs zero permissions. Carrier SIP needs none either. Calls from this Mac need the toggles below, so Bluebox can also hang up for you.
-        </p>
+        <p className="text-sm text-muted-foreground">What Bluebox needs to speak, to listen and to call for you.</p>
         <button
           type="button"
           data-sys="btn"
@@ -396,6 +434,7 @@ export function SetupPanel() {
         </div>
       ) : report !== null ? (
         <div className="flex flex-col gap-2.5">
+          <CallReadiness report={report} />
           {report.items.map((item) => (
             <div
               key={item.id}
@@ -417,7 +456,11 @@ export function SetupPanel() {
                 <span className="text-xs text-muted-foreground">{item.detail}</span>
               </div>
 
-              {item.settingsPane === "accessibility" ? (
+              {item.id === "mac-blackhole" && item.status !== "ready" && report.platform === "darwin" ? (
+                <a href={BLACKHOLE_PAGE} target="_blank" rel="noreferrer" data-sys="btn" className={cn("btn shrink-0", focusRing)}>
+                  Get BlackHole
+                </a>
+              ) : item.settingsPane === "accessibility" ? (
                 <button
                   type="button"
                   data-sys="btn"
@@ -446,19 +489,19 @@ export function SetupPanel() {
         </div>
       ) : null}
 
-      <div className="border-t border-border pt-3">
-        <pre
-          data-sys="monaco"
-          className="overflow-x-auto border border-border bg-secondary p-3 text-xs text-foreground"
-        >
-          <code>{`# Live Voice Mode for ANY agent or CLI (zero phone call)
-pnpm bluebox talk --cmd "claude -p" --voice af_heart
+      {report === null ? null : (
+        <details className="border-t border-border pt-3 text-sm">
+          <summary className="cursor-pointer">For the terminal</summary>
+          <pre data-sys="monaco" className="mt-3 overflow-x-auto border border-border bg-secondary p-3 text-xs text-foreground">
+            <code>{`# Talk with an agent by voice. Nobody is called.
+${report.command} talk --cmd "claude -p" --voice af_heart
 
-# Carrier SIP (Telnyx, Twilio SIP, VoIP.ms, SignalWire)
+# Call through your phone company account (Telnyx, Twilio SIP, VoIP.ms, SignalWire)
 BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \\
-  pnpm bluebox call live --mode Carrier --to +14155550101`}</code>
-        </pre>
-      </div>
+  ${report.command} call live --mode Carrier --to +14155550101`}</code>
+          </pre>
+        </details>
+      )}
 
       <AccessibilityGuideDialog
         dialogRef={dialogRef}

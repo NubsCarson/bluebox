@@ -2,10 +2,12 @@
 import http from "node:http";
 import { Sessions, isRecord, type ConsoleSessionView } from "@bluebox/core";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { withBlueboxStore } from "../src/index.ts";
 import { placeCallWithBluebox, type CallOutcome } from "../src/sessions.ts";
-import { consoleFor, person, withDataDir, withServer } from "./call-rig.ts";
+import { createCliVoiceClient } from "../src/context.ts";
+import { inspectSetupStatus, missingForMacCall } from "../src/commands/setup.ts";
+import { consoleFor, person, withDataDir, withFakeMac, withServer } from "./call-rig.ts";
 import { pause } from "./harness.ts";
 
 const DENTIST = "+14155550102";
@@ -282,4 +284,49 @@ describe('Call sessions (spec/core/session.md, "Story: Tell Bluebox whom to call
       expect((await desk()).body.model).toEqual({ address: host, signedIn: false });
     });
   });
+});
+
+describe.skipIf(process.platform !== "darwin")('Setup and a yes give the same answer (spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer")', () => {
+  // spec/core/session.md, "A call starts only from a Mac that can speak into it and end it"
+  test("Setup names each thing the Mac still needs, in words that fit the app, and a call would stop for the same reasons", async () => {
+    await withFakeMac(async (mac) => {
+      vi.stubEnv("BLUEBOX_LLM_URL", "");
+      const setup = async () => {
+        const voices = createCliVoiceClient({ dataDir: mac.dir, testMode: true });
+        const report = await inspectSetupStatus(mac.dir, voices, { bypassCache: true });
+        expect((await missingForMacCall(mac.dir, voices)).length > 0).toBe(!report.canCall);
+        return {
+          canCall: report.canCall,
+          missing: report.missing.map((each) => each.id),
+          status: Object.fromEntries(report.items.map((item) => [item.id, item.status])),
+          words: report.items.map((item) => item.detail).join("\n"),
+        };
+      };
+      try {
+        const ready = await setup();
+        expect(ready).toMatchObject({ canCall: true, missing: [], status: { "mac-iphone": "check", "mac-listening": "check", "mac-blackhole": "ready" } });
+
+        mac.set("gone", "BlackHole 2ch");
+        mac.set("blind", "yes");
+        const bare = await setup();
+        expect(bare).toMatchObject({ canCall: false, missing: ["mac-accessibility", "mac-blackhole"], status: { "mac-accessibility": "action_needed", "mac-blackhole": "action_needed" } });
+        expect(bare.words).toContain("brew install blackhole-2ch");
+
+        vi.stubEnv("BLUEBOX_HELPERS_DIR", "/Applications/Bluebox.app/Contents/Helpers");
+        const app = await setup();
+        expect(app.missing).toEqual(bare.missing);
+        expect(app.words).not.toMatch(/pnpm|brew|setup-voice-env|BLUEBOX_/);
+
+        mac.set("gone", undefined);
+        mac.set("blind", undefined);
+        mac.set("old-helper", "yes");
+        const old = await setup();
+        expect(old.missing).toEqual(["mac-accessibility"]);
+        expect(old.words).toContain("Quit Bluebox and open it again");
+        expect(old.words).not.toContain("--rebuild-helper");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  }, 60_000);
 });

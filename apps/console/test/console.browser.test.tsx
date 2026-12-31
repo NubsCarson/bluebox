@@ -86,12 +86,18 @@ describe("Console browser", () => {
   test("live console renders single Prepare Rehearsal and modal Setup guide", async () => {
     const setupReport = {
       platform: "darwin",
+      command: "/Applications/Bluebox.app/Contents/Resources/bluebox",
       helperAppPath: "/Users/test/.bluebox/BlueboxHelper.app",
       helperAppExists: true,
       accessibilityTrusted: false,
-      blackHoleReady: true,
+      blackHoleReady: false,
       carrierSipReady: false,
       carrierStreamsReady: false,
+      canCall: false,
+      missing: [
+        { id: "mac-ax", why: "BlueboxHelper may not press Call and End yet." },
+        { id: "mac-blackhole", why: "BlackHole 2ch is not installed, and Bluebox speaks into the call through it." },
+      ],
       items: [
         {
           id: "voice-local",
@@ -100,6 +106,8 @@ describe("Console browser", () => {
           status: "ready",
           detail: "Warm local daemon",
         },
+        { id: "mac-blackhole", layer: "phone-mac", label: "BlackHole 2ch", status: "action_needed", detail: "A free sound driver" },
+        { id: "mac-iphone", layer: "phone-mac", label: "Calls from Your iPhone", status: "check", detail: "Bluebox cannot see this from here." },
         {
           id: "mac-ax",
           layer: "phone-mac",
@@ -126,7 +134,7 @@ describe("Console browser", () => {
       }
       if (url.endsWith("/api/console/setup")) {
         return Promise.resolve(
-          new Response(JSON.stringify(setupReport), {
+          new Response(JSON.stringify(openCalls.length === 0 ? setupReport : { ...setupReport, accessibilityTrusted: true, canCall: true, missing: [] }), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -178,6 +186,19 @@ describe("Console browser", () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain("BlueboxHelper Accessibility");
     });
+    // spec/core/session.md, "A call starts only from a Mac that can speak into it and end it"
+    const readiness = () =>
+      container.querySelector(
+        '[aria-label="Ready to call"][data-quint="macCanCall"][data-story=\'spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"\']',
+      );
+    expect(readiness()?.textContent).toContain("This Mac cannot call yet");
+    expect(readiness()?.querySelectorAll("li")).toHaveLength(2);
+    expect(container.textContent).toContain("Check yourself");
+    const getBlackHole = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "Get BlackHole");
+    expect(getBlackHole?.href).toBe("https://existential.audio/blackhole/");
+    expect(getBlackHole?.target).toBe("_blank");
+    expect(container.querySelector("details pre")?.textContent).toContain("/Applications/Bluebox.app/Contents/Resources/bluebox call live");
+    expect(container.textContent).not.toContain("pnpm bluebox");
 
     findButton(container, "Enable…").click();
     const setupDialog = container.querySelector<HTMLDialogElement>('dialog[data-sys="setup-dialog"]');
@@ -196,6 +217,13 @@ describe("Console browser", () => {
     findButton(container, "Done").click();
     await vi.waitFor(() => {
       expect(setupDialog?.open).toBe(false);
+      expect(container.textContent).toContain("Opened Accessibility settings.");
     });
+
+    findButton(container, "Refresh").click();
+    await vi.waitFor(() => {
+      expect(readiness()?.textContent).toContain("This Mac can call");
+    });
+    expect(readiness()?.querySelector("li")).toBeNull();
   });
 });

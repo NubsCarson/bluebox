@@ -74,6 +74,21 @@ pure def stepWhatWasCalledNeverChanges(before: Session, after: Session): bool =
   hasCall(before) implies (after.callId == before.callId and after.called == before.called)
 ```
 
+### A call starts only from a Mac that can speak into it and end it
+
+Bluebox speaks into a call through BlackHole 2ch with its own voices, and it hangs up by letting BlueboxHelper press End. The person must have installed the first, the voices must be running, and the helper must be in place and allowed to press buttons. When one of these is missing, a yes calls nobody and the person reads what is missing. The Setup tab gives the same answer before anybody asks for a call. Whether the iPhone lets this Mac make calls cannot be seen from the Mac, so Setup says that the person has to check it.
+
+```quint
+pure def macCanCall(soundDriver: bool, voicesRunning: bool, helperInPlace: bool, helperAllowed: bool): bool =
+  soundDriver and voicesRunning and helperInPlace and helperAllowed
+
+pure def lawNoCallStartsThatBlueboxCannotEnd(soundDriver: bool, voicesRunning: bool, helperInPlace: bool, helperAllowed: bool): bool =
+  not(helperInPlace and helperAllowed) implies not(macCanCall(soundDriver, voicesRunning, helperInPlace, helperAllowed))
+
+pure def lawNoCallStartsWithoutAVoiceInIt(soundDriver: bool, voicesRunning: bool, helperInPlace: bool, helperAllowed: bool): bool =
+  not(soundDriver and voicesRunning) implies not(macCanCall(soundDriver, voicesRunning, helperInPlace, helperAllowed))
+```
+
 ### A session makes one call, and it is done only when that call is over
 
 Once a session calls, the agent proposes nothing more in it: a second call needs a new session. Bluebox marks the session done after the call has ended and the line is closed, and adds what was said. A session that is done stays done.
