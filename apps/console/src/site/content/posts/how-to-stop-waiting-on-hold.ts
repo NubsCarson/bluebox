@@ -17,24 +17,24 @@ export const post: Post = {
     },
     { h2: "Take the callback if one is offered" },
     {
-      p: "Many phone systems offer to call you back when your place in line comes up. Take it. You keep your spot without keeping the phone to your ear. The IRS, for example, says on its telephone assistance page that callers may get the option of a return call when wait times exceed 15 minutes. If the recording does not offer one, ask the first person you reach whether they can call you back if the line drops.",
+      p: "Many phone systems offer to call you back when your place in line comes up. Take it. You keep your spot without keeping the phone to your ear. The IRS, for example, says on [its telephone assistance page](https://www.irs.gov/help/telephone-assistance) that callers may get the option of a return call when wait times exceed 15 minutes. If the recording does not offer one, ask the first person you reach whether they can call you back if the line drops.",
     },
     {
       p: "Then keep your phone off silent and answer unknown numbers for the rest of the day. A missed callback often means starting over.",
     },
     { h2: "What is the best time to call customer service?" },
     {
-      p: "Early, and not on a Monday. A January 2025 Bankrate article, citing call-center software maker Talkdesk, reported that customer service wait times are lowest on average at 7 a.m. and that Mondays have the longest waits. The IRS says its own waits are longer on Mondays and Tuesdays and shorter Wednesday through Friday.",
+      p: "Early, and not on a Monday. [A January 2025 Bankrate article](https://www.bankrate.com/banking/how-to-avoid-long-call-center-holds/), citing call-center software maker Talkdesk, reported that customer service wait times are lowest on average at 7 a.m. and that Mondays have the longest waits. The IRS says its own waits are longer on Mondays and Tuesdays and shorter Wednesday through Friday.",
     },
     {
       p: "Patterns differ by company, so check the hours on the contact page and call close to opening time. Bankrate also points to other routes that skip the phone line: chat on the website or in the app, the company's social media accounts, and for banks, a branch visit.",
     },
     { h2: "Let your phone wait on hold for you" },
     {
-      p: "Two phone makers build this in. On an iPhone, Apple's Hold Assist works during a call: tap More, then Hold Assist. The phone alerts you when it detects a live agent and shows a transcript of anything you missed. Apple's support page says it is available on iPhone 12, iPhone SE (3rd generation) and later, and not in every country or region. Set the phone to ring, or you will not hear the alert.",
+      p: "Two phone makers build this in. On an iPhone, [Apple's Hold Assist](https://support.apple.com/en-us/127521) works during a call: tap More, then Hold Assist. The phone alerts you when it detects a live agent and shows a transcript of anything you missed. Apple's support page says it is available on iPhone 12, iPhone SE (3rd generation) and later, and not in every country or region. Set the phone to ring, or you will not hear the alert.",
     },
     {
-      p: "On a Google Pixel, Hold for Me does the same job. Google's help page lists Pixel 3 and newer models in Australia, Canada, Japan, the UK and the US. You turn it on in the Phone app settings, then tap Hold for me on each call. Google warns that it may not detect every hold, or every time a representative returns, so stay within earshot.",
+      p: "On a Google Pixel, [Hold for Me does the same job](https://support.google.com/phoneapp/answer/10071878). Google's help page lists Pixel 3 and newer models in Australia, Canada, Japan, the UK and the US. You turn it on in the Phone app settings, then tap Hold for me on each call. Google warns that it may not detect every hold, or every time a representative returns, so stay within earshot.",
     },
     {
       p: "Neither feature dials, works the menu or speaks for you. You still place the call, and you still need to be there when a person picks up.",
@@ -54,10 +54,10 @@ export const post: Post = {
     },
     { h2: "Cancelling a subscription by phone" },
     {
-      p: "You may have read that a federal \"click-to-cancel\" rule requires easy cancellation. It is not in effect. The Federal Trade Commission's 2024 rule was vacated in court in 2025. In March 2026 the FTC asked for public comment on whether to amend its Negative Option Rule, including by adopting provisions of the vacated rule. As of December 2026 we found no replacement rule. The FTC's consumer advice still says businesses must make cancelling simple.",
+      p: "You may have read that a federal \"click-to-cancel\" rule requires easy cancellation. It is not in effect. The Federal Trade Commission's 2024 rule was vacated in court in 2025. In March 2026 [the FTC asked for public comment](https://www.ftc.gov/news-events/news/press-releases/2026/03/ftc-seeks-public-comment-response-advance-notice-proposed-rulemaking-regarding-negative-option) on whether to amend its Negative Option Rule, including by adopting provisions of the vacated rule. As of December 2026 we found no replacement rule. [The FTC's consumer advice](https://consumer.ftc.gov/articles/getting-and-out-free-trials-auto-renewals-and-negative-option-subscriptions) still says businesses must make cancelling simple.",
     },
     {
-      p: "State law may give you more. California's amended automatic renewal law took effect July 1, 2025. According to a June 2025 summary by the law firm Cooley, a business must let you cancel in the same medium you used to sign up, must answer a toll-free cancellation line promptly during business hours, and must process a cancellation voicemail or return the call within one business day. Rules vary by state, and this is not legal advice. Your state attorney general's website is the place to check.",
+      p: "State law may give you more. California's amended automatic renewal law took effect July 1, 2025. According to [a June 2025 summary by the law firm Cooley](https://www.cooley.com/news/insight/2025/2025-06-04-california-automatic-renewal-law-amendments-take-effect-on-july-1-2025), a business must let you cancel in the same medium you used to sign up, must answer a toll-free cancellation line promptly during business hours, and must process a cancellation voicemail or return the call within one business day. Rules vary by state, and this is not legal advice. Your state attorney general's website is the place to check.",
     },
     {
       p: "A script that works: \"I am calling to cancel my subscription, effective today. Please confirm the cancellation date and give me a confirmation number.\" If you are offered a discount to stay and do not want it: \"No thank you. Please process the cancellation now.\"",
@@ -76,7 +76,7 @@ export const post: Post = {
       ],
     },
     {
-      p: "The FTC advises keeping a copy of any cancellation request along with notes about your conversations. USA.gov gives the same advice for complaints: gather receipts, contracts and records of contact first, go to the company, and if that fails, take it to your local consumer protection office or another agency.",
+      p: "The FTC advises keeping a copy of any cancellation request along with notes about your conversations. [USA.gov gives the same advice](https://www.usa.gov/company-product-service-complaints) for complaints: gather receipts, contracts and records of contact first, go to the company, and if that fails, take it to your local consumer protection office or another agency.",
     },
     { h2: "Or let Bluebox make the call" },
     {

@@ -112,16 +112,16 @@ function serveStandInCloud(): Plugin {
           return;
         }
         const method = req.method ?? "GET";
-        const body = method === "GET" ? undefined : new Uint8Array(await buffer(req));
-        const headers = { "x-bluebox": String(req.headers["x-bluebox"] ?? "") };
+        const body = method === "GET" || method === "HEAD" ? undefined : new Uint8Array(await buffer(req));
+        const headers = { "x-bluebox": String(req.headers["x-bluebox"] ?? ""), "content-type": String(req.headers["content-type"] ?? "") };
         const answer = await standIn.answer(new Request(url, { method, headers, body }));
         if (answer === undefined) {
           next();
           return;
         }
         res.statusCode = answer.status;
-        res.setHeader("content-type", "application/json");
-        res.end(await answer.text());
+        res.setHeader("content-type", answer.headers.get("content-type") ?? "application/json");
+        res.end(new Uint8Array(await answer.arrayBuffer()));
       });
     },
   };

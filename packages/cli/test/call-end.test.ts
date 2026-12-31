@@ -30,11 +30,11 @@ import {
 } from "./call-rig.ts";
 import { knock, pause, withServe } from "./harness.ts";
 
-const onMac = describe.skipIf(process.platform !== "darwin");
+const notMac = process.platform !== "darwin";
 const VIRTUAL = "BlackHole 2ch";
 const killAll = (mac: FakeMac) => cli(["call", "kill-all", "--data-dir", mac.dir]);
 
-onMac('a Mac call is over only when its End button was seen and is gone (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+describe.skipIf(notMac)('a Mac call is over only when its End button was seen and is gone (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   for (const [name, autoUi, clickAfterMs, endAfterMs] of [
     ["the person presses Call, End shows 3 s later", false, 700, 3000],
     ["the person presses Call, End shows 4.5 s later", false, 700, 4500],
@@ -131,7 +131,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
     return turns.filter(({ speaker }) => speaker === "TurnAgent").map(({ text }) => text);
   };
 
-  onMac("on the Mac", () => {
+  describe.skipIf(notMac)("on the Mac", () => {
     test('a Mac call goes on for its whole time, then says why it ends and hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {
@@ -241,7 +241,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
   }, 60_000);
 });
 
-onMac('the microphone that comes back is a real one (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+describe.skipIf(notMac)('the microphone that comes back is a real one (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
   for (const [gone, back, code] of [
     ["Room Mic", "Laptop Mic", 0],
     ["Speakers", "Room Mic", 0],
@@ -337,7 +337,7 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
   const agentPrepares = (dir: string, input: Record<string, unknown>) =>
     withBlueboxStore(dir, async (store) => (await mcpFor(store, person(false).ask))("call_prepare", { destination: NUMBER, objective: "Book a table for two", ...input }));
 
-  onMac("on the Mac", () => {
+  describe.skipIf(notMac)("on the Mac", () => {
     test('call live --id takes number, task, voice and kind from the prepared call and shows them in the window (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
       await withFakeMac(async (mac) => {
         await agentPrepares(mac.dir, { callId: "m1", voiceId: "am_puck", mode: "MacContinuity" });
@@ -390,7 +390,7 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
     );
   }, 60_000);
 
-  onMac("on the Mac without a prepared call", () => {
+  describe.skipIf(notMac)("on the Mac without a prepared call", () => {
     test('the window shows a voice that is not the usual one (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
       await withFakeMac(async (mac) => {
         const asked = person(false);

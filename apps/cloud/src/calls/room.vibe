@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call opens by saying that an AI is calling"
 import { DurableObject } from "cloudflare:workers"
-import { CLOUD_LIMITS, CLOUD_OWN_VOICE, Plans, base64Decode, base64Encode } from "@bluebox/core"
+import { CLOUD_CALL_OPENING, CLOUD_LIMITS, CLOUD_OWN_VOICE, Plans, base64Decode, base64Encode } from "@bluebox/core"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
@@ -10,7 +10,6 @@ import { closeSocket, nextMove, openRoom, sameText, tellSocket, whenTold, type R
 import { writeWav } from "../speech/wav.vibe"
 import { phoneSound, whatWasSaid } from "./voice.vibe"
 
-const OPENING = "Hello, this is an AI assistant calling for a customer."
 const GOODBYE = "Thank you for your time. Goodbye."
 const BROKE = "The call ended early because something went wrong on our side."
 const SOUND_PART_BYTES = 8_000
@@ -162,7 +161,7 @@ export class CallRoom extends DurableObject<Env> {
       if (move.done) {
         try this.#result(live, move.result.trim() === "" ? "The call ended." : move.result.trim())
       }
-      try this.#say(live, first ? `${OPENING} ${move.say}`.trim() : move.say, move.done)
+      try this.#say(live, first ? `${CLOUD_CALL_OPENING} ${move.say}`.trim() : move.say, move.done)
     } catch effect () => {
       try this.#fail()
     }

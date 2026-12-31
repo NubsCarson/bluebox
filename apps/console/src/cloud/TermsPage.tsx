@@ -39,7 +39,8 @@ export default function TermsPage() {
       <ul>
         <li>
           The hosted service calls ordinary numbers in the United States and Canada, never an emergency number. Every call
-          says first that an AI assistant is calling. You are responsible for the calls you ask for.
+          says first that an AI assistant is calling and that the call is recorded. You are responsible for the calls you
+          ask for, and for calling only where recording a call this way is allowed.
         </li>
         <li>A copy of a voice is made only from your own voice, with your recorded yes, and speaks only in your own calls.</li>
         <li>A call needs one minute covered, lasts at most 30 minutes, and one runs at a time. Free minutes are given once.</li>

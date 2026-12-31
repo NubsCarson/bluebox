@@ -1,13 +1,15 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
 import { CLOUD_VOICE_CONSENT, base64Encode, utf8Decode } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
-import { Refused } from "../http.vibe"
-import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf } from "../speech/model.ts"
+import { Refused, readBytes } from "../http.vibe"
+import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf, readForm } from "../speech/model.ts"
 import { ask } from "./outside.ts"
 
 const VOICE_VERSION = "2026-08-14"
 const VOICE_MODEL = "sonic-3.6"
 const PHONE_SOUND = { container: "raw", encoding: "pcm_mulaw", sample_rate: 8_000 } as const
+const WEB_SOUND = { container: "wav", encoding: "pcm_s16le", sample_rate: 24_000 } as const
+const FORM_EXTRA_BYTES = 100_000
 
 function voiceShop(env: Env): { readonly address: string; readonly headers: Readonly<Record<string, string>> } | undefined {
   const standIn = standInAddress(env.CLOUD_VOICE_API)
@@ -29,6 +31,18 @@ effect function failed<A>(work: () => Promise<A>): A!Refused {
   return tryPromise(work) catch effect () => {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
+}
+
+export effect function clipOf(request: Request, most: number): Uint8Array<ArrayBuffer>!Refused {
+  const body = try readBytes(request, most + FORM_EXTRA_BYTES)
+  const form =
+    tryPromise(() => readForm(body, request.headers.get("content-type") ?? "")) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+  if (form.file === undefined || form.file.byteLength === 0 || form.file.byteLength > most) {
+    throw new Refused({ code: form.file === undefined || form.file.byteLength === 0 ? "BAD_REQUEST" : "TOO_LARGE" })
+  }
+  return new Uint8Array(form.file)
 }
 
 export effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
@@ -79,6 +93,10 @@ export effect function phoneSound(env: Env, voice: { readonly preset: string } |
     }
     return sound
   }
+  return try copySound(env, voice.copy, words, PHONE_SOUND)
+}
+
+effect function copySound(env: Env, copy: string, words: string, format: typeof PHONE_SOUND | typeof WEB_SOUND): Uint8Array<ArrayBuffer>!Refused {
   const shop = voiceShop(env)
   if (shop === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
@@ -88,11 +106,16 @@ export effect function phoneSound(env: Env, voice: { readonly preset: string } |
       url: `${shop.address}/tts/bytes`,
       method: "POST",
       headers: shop.headers,
-      json: { model_id: VOICE_MODEL, transcript: words, voice: { id: voice.copy }, language: "en", output_format: PHONE_SOUND },
+      json: { model_id: VOICE_MODEL, transcript: words, voice: { id: copy }, language: "en", output_format: format },
     }),
   )
   if (answer.status >= 300 || answer.bytes.byteLength === 0) {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
   return answer.bytes
+}
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted"
+export effect function webSound(env: Env, copy: string, words: string): Uint8Array<ArrayBuffer>!Refused {
+  return try copySound(env, copy, words, WEB_SOUND)
 }

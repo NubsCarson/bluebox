@@ -2,6 +2,7 @@
 import type { OpenCalls, PersonCalls } from "@bluebox/core"
 import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
 import { callPersonCalls, callRoutes } from "./calls/calls.vibe"
+import { demoRoutes } from "./calls/demo.vibe"
 import type { Env } from "./env.vibe"
 import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
 import { MAX_JSON_BYTES, json, readBytes, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
@@ -57,6 +58,7 @@ const routes: readonly PlainRoute[] = [
   ...linkRoutes,
   ...speechRoutes,
   ...callRoutes,
+  ...demoRoutes,
   ...Object.entries(openCalls).map(([name, run]): PlainRoute => ({
     ...split(name),
     run: (asked) => asAnyone(asked, run),

@@ -35,22 +35,30 @@ function publicAddress(env: Env, path: string): string {
   return `${new URL(env.CLOUD_PUBLIC_URL).origin}${path}`
 }
 
-effect function askCarrier(env: Env, path: string, form: Readonly<Record<string, string>>): Readonly<Record<string, unknown>>!Refused {
+effect function reachCarrier(
+  env: Env,
+  path: string,
+  method: "GET" | "POST" | "DELETE",
+  form?: Readonly<Record<string, string>>,
+): { readonly status: number; readonly bytes: Uint8Array<ArrayBuffer> }!Refused {
   const carrier = carrierOf(env)
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  const answer =
-    tryPromise(() =>
-      ask({
-        url: `${carrier.address}/2010-04-01/Accounts/${carrier.account}/${path}`,
-        method: "POST",
-        headers: { authorization: `Basic ${btoa(`${carrier.account}:${carrier.token}`)}` },
-        form: new URLSearchParams({ ...form }).toString(),
-      }),
-    ) catch effect () => {
-      throw new Refused({ code: "PROVIDER_FAILED" })
-    }
+  return tryPromise(() =>
+    ask({
+      url: `${carrier.address}/2010-04-01/Accounts/${carrier.account}/${path}`,
+      method,
+      headers: { authorization: `Basic ${btoa(`${carrier.account}:${carrier.token}`)}` },
+      ...(form === undefined ? {} : { form: new URLSearchParams({ ...form }).toString() }),
+    }),
+  ) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+effect function askCarrier(env: Env, path: string, form: Readonly<Record<string, string>>): Readonly<Record<string, unknown>>!Refused {
+  const answer = try reachCarrier(env, path, "POST", form)
   const body = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as unknown) catch () => null
   if (answer.status >= 300 || typeof body !== "object" || body === null) {
     throw new Refused({ code: "PROVIDER_FAILED" })
@@ -69,6 +77,8 @@ export effect function placeCall(
     From: carrierOf(env)?.from ?? "",
     Twiml: `<Response><Connect><Stream url="${stream}"><Parameter name="secret" value="${call.secret}"/></Stream></Connect></Response>`,
     StatusCallback: publicAddress(env, `/carrier/status/${call.id}`),
+    Record: "true",
+    RecordingStatusCallback: publicAddress(env, `/carrier/recording/${call.id}`),
     Timeout: String(RING_SECONDS),
     TimeLimit: String(call.seconds),
   })
@@ -80,6 +90,22 @@ export effect function placeCall(
 
 export effect function endCall(env: Env, carrierId: string): void!Refused {
   try askCarrier(env, `Calls/${carrierId}.json`, { Status: "completed" })
+}
+
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+export effect function recordingSound(env: Env, recordingId: string): Uint8Array<ArrayBuffer>!Refused {
+  const answer = try reachCarrier(env, `Recordings/${recordingId}.mp3`, "GET")
+  if (answer.status >= 300 || answer.bytes.byteLength === 0) {
+    throw new Refused({ code: answer.status === 404 ? "NOT_FOUND" : "PROVIDER_FAILED" })
+  }
+  return answer.bytes
+}
+
+export effect function dropRecording(env: Env, recordingId: string): void!Refused {
+  const answer = try reachCarrier(env, `Recordings/${recordingId}.json`, "DELETE")
+  if (answer.status >= 300 && answer.status !== 404) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
 }
 
 export effect function cameFromCarrier(env: Env, path: string, fields: URLSearchParams, signature: string): boolean!! {

@@ -17,7 +17,7 @@ export const post: Post = {
     },
     { h2: "Ask for an itemized bill first" },
     {
-      p: "The Consumer Financial Protection Bureau, on a page last reviewed in October 2026, says to make sure the provider calculated the bill accurately and that you owe it before you pay. Ask for an itemized list of charges and look for errors, such as being charged twice for the same service. The CFPB also notes you may have already paid, or been confused with someone who has a similar name.",
+      p: "[The Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/what-should-i-do-if-i-cant-pay-a-medical-bill-en-2125/), on a page last reviewed in October 2026, says to make sure the provider calculated the bill accurately and that you owe it before you pay. Ask for an itemized list of charges and look for errors, such as being charged twice for the same service. The CFPB also notes you may have already paid, or been confused with someone who has a similar name.",
     },
     {
       ul: [
@@ -33,20 +33,20 @@ export const post: Post = {
     },
     { h2: "Ask about financial assistance and charity care" },
     {
-      p: "Under section 501(r) of the tax code, tax-exempt hospitals must have a written financial assistance policy. The IRS says the policy must spell out who is eligible, whether the help is free or discounted care, and how to apply. The hospital must post the policy, the application and a plain language summary on its website, and put a conspicuous notice on billing statements with a phone number to call.",
+      p: "Under section 501(r) of the tax code, tax-exempt hospitals must have [a written financial assistance policy](https://www.irs.gov/charities-non-profits/financial-assistance-policy-and-emergency-medical-care-policy-section-501r4). The IRS says the policy must spell out who is eligible, whether the help is free or discounted care, and how to apply. The hospital must post the policy, the application and a plain language summary on its website, and put a conspicuous notice on billing statements with a phone number to call.",
     },
     {
-      p: "Timing matters. The IRS says a tax-exempt hospital must wait at least 120 days from the first bill after discharge before it starts extraordinary collection actions, which include selling the debt, reporting it to credit agencies and garnishing wages. You have 240 days from that first bill to apply for assistance. So ask even if the bill is months old.",
+      p: "Timing matters. [The IRS says a tax-exempt hospital](https://www.irs.gov/charities-non-profits/billing-and-collections-section-501r6) must wait at least 120 days from the first bill after discharge before it starts extraordinary collection actions, which include selling the debt, reporting it to credit agencies and garnishing wages. You have 240 days from that first bill to apply for assistance. So ask even if the bill is months old.",
     },
     {
       p: "These IRS rules cover tax-exempt hospitals, not every provider. The CFPB notes that some states have their own charity care laws, so rules vary by place. Ask any billing office whether it has a financial assistance program.",
     },
     { h2: "Check whether the No Surprises Act applies" },
     {
-      p: "The Centers for Medicare and Medicaid Services says the No Surprises Act protects you from unexpected out-of-network bills for emergency room visits, and for certain non-emergency care and air ambulance services. The CFPB points out that ground ambulance rides are not protected.",
+      p: "[The Centers for Medicare and Medicaid Services says](https://www.cms.gov/medical-bill-rights) the No Surprises Act protects you from unexpected out-of-network bills for emergency room visits, and for certain non-emergency care and air ambulance services. The CFPB points out that ground ambulance rides are not protected.",
     },
     {
-      p: "If you are not using insurance, CMS says providers must give you a good faith estimate of what your care will cost when you schedule at least three business days ahead, or when you ask for one. You may be able to dispute a bill that is at least $400 more than the estimate. CMS runs a help desk for questions and complaints at 1-800-985-3059.",
+      p: "If you are not using insurance, CMS says providers must give you [a good faith estimate](https://www.cms.gov/medical-bill-rights/help/guides/good-faith-estimate) of what your care will cost when you schedule at least three business days ahead, or when you ask for one. You may be able to dispute a bill that is at least $400 more than the estimate. CMS runs a help desk for questions and complaints at 1-800-985-3059.",
     },
     { h2: "What to say when you call the billing office" },
     {
@@ -67,7 +67,7 @@ export const post: Post = {
     },
     { h2: "Does medical debt still show up on credit reports?" },
     {
-      p: "It can. The CFPB finalized a rule in January 2025 that would have taken medical bills off credit reports. A federal court in Texas vacated that rule on July 11, 2025, according to the National Consumer Law Center, which last updated its summary in December 2026. There is no federal ban.",
+      p: "It can. The CFPB finalized a rule in January 2025 that would have taken medical bills off credit reports. A federal court in Texas vacated that rule on July 11, 2025, according to [the National Consumer Law Center](https://library.nclc.org/article/latest-keeping-medical-debt-out-credit-reports), which last updated its summary in December 2026. There is no federal ban.",
     },
     {
       p: "What remains is narrower. NCLC reports that under the three credit bureaus' voluntary policies, medical debt is not reported until it is more than one year delinquent, paid medical debt is removed, and medical debts under $500 are not reported. It also counts fifteen states and the District of Columbia with laws limiting medical debt reporting.",

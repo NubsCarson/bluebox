@@ -203,6 +203,24 @@ pure def lawTheFirstWordsSayAnAiIsCalling(turn: int): bool =
   turn == 0 implies saysItIsAnAi(turn)
 ```
 
+### A hosted call is recorded only after it said so, and only its owner can listen
+
+The first words of every hosted call also say that the call is recorded. The sound of a call is kept only when those words were spoken on it, so a call that ended before them leaves no recording. Only the account that made a call can listen to its recording or read what was said. Deleting the account deletes the recordings.
+
+```quint
+pure def keepsRecording(saidItIsRecorded: bool): bool =
+  saidItIsRecorded
+
+pure def mayHearCall(callIsTheListeners: bool): bool =
+  callIsTheListeners
+
+pure def lawNoCallIsRecordedBeforeItSaidSo(saidItIsRecorded: bool): bool =
+  keepsRecording(saidItIsRecorded) implies saidItIsRecorded
+
+pure def lawOnlyTheOwnerHearsACall(callIsTheListeners: bool): bool =
+  mayHearCall(callIsTheListeners) == callIsTheListeners
+```
+
 ### A hosted call goes only to an ordinary number in the United States or Canada
 
 Emergency numbers, numbers that bill the caller extra, and numbers in other countries are never dialed.
@@ -250,4 +268,67 @@ pure def callsOffered(callsOpen: bool, speechOpen: bool): bool =
 
 pure def lawNoCallIsOfferedWhileCallsAreClosed(speechOpen: bool): bool =
   not(callsOffered(false, speechOpen))
+```
+
+## Story: Talk to a copy of my own voice before I sign up
+
+> As a visitor who wonders whether a copy would really sound like me, I want to record my voice and talk with the copy for two minutes without an account, so that I can hear it before I sign up.
+
+### A visitor's copy needs the same recorded yes, and there are only so many a day
+
+A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. A trial is offered only while calls and copied voices are switched on.
+
+```quint
+pure val demosPerVisitorEachDay = 3
+
+pure val demosPerDay = 200
+
+pure val visitorDemosTodayValues = Set(0, 2, 3)
+
+pure val demosTodayValues = Set(0, 199, 200)
+
+pure def mayStartDemo(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
+  consentRecorded and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay
+
+pure def lawNoTrialCopyWithoutAYes(visitorDemosToday: int, demosToday: int): bool =
+  not(mayStartDemo(false, visitorDemosToday, demosToday))
+
+pure def lawTrialsStopAtTheLimits(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
+  (visitorDemosToday >= demosPerVisitorEachDay or demosToday >= demosPerDay)
+    implies not(mayStartDemo(consentRecorded, visitorDemosToday, demosToday))
+```
+
+### A trial copy talks for two minutes, and is then deleted
+
+The copy answers what the visitor says, in the visitor's own voice, for two minutes from the moment it was made and for at most twenty answers. After that it says nothing more and is deleted. A trial copy never makes a phone call. To keep a voice and call with it, the visitor signs up and records it on the account.
+
+```quint
+pure val demoSeconds = 120
+
+pure val demoAnswers = 20
+
+pure val secondsSinceMadeValues = Set(0, 60, 119, 120, 500)
+
+pure val answersGivenValues = Set(0, 19, 20)
+
+pure def mayAnswerInDemo(secondsSinceMade: int, answersGiven: int): bool =
+  secondsSinceMade >= 0 and secondsSinceMade < demoSeconds and answersGiven < demoAnswers
+
+pure def demoSecondsLeft(secondsSinceMade: int): int =
+  if (secondsSinceMade < 0 or secondsSinceMade >= demoSeconds) 0 else demoSeconds - secondsSinceMade
+
+pure def mayCallWith(voiceIsATrialCopy: bool): bool =
+  not(voiceIsATrialCopy)
+
+pure def lawATrialCopyNeverCalls(voiceIsATrialCopy: bool): bool =
+  voiceIsATrialCopy implies not(mayCallWith(voiceIsATrialCopy))
+
+pure def lawATrialEndsAfterTwoMinutes(secondsSinceMade: int, answersGiven: int): bool =
+  secondsSinceMade >= demoSeconds implies not(mayAnswerInDemo(secondsSinceMade, answersGiven))
+
+pure def lawATrialEndsAfterItsAnswers(secondsSinceMade: int): bool =
+  not(mayAnswerInDemo(secondsSinceMade, demoAnswers))
+
+pure def lawNoTimeIsLeftOnceATrialIsOver(secondsSinceMade: int, answersGiven: int): bool =
+  demoSecondsLeft(secondsSinceMade) == 0 implies not(mayAnswerInDemo(secondsSinceMade, answersGiven))
 ```

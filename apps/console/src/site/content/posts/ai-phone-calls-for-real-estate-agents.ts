@@ -29,24 +29,24 @@ export const post: Post = {
     },
     { h2: "Does calling leads fast really matter?" },
     {
-      p: "The best known research says yes. A 2011 Harvard Business Review article by James Oldroyd, Kristina McElheran and David Elkington, The Short Life of Online Sales Leads, summed up its findings by saying most companies are not responding nearly fast enough to online inquiries. You will see many exact figures quoted from that work on vendor sites. Treat the direction as solid and the precise multiples with care, since they are often repeated without the original context.",
+      p: "The best known research says yes. A 2011 Harvard Business Review article by James Oldroyd, Kristina McElheran and David Elkington, [The Short Life of Online Sales Leads](https://scholarsarchive.byu.edu/facpub/9711), summed up its findings by saying most companies are not responding nearly fast enough to online inquiries. You will see many exact figures quoted from that work on vendor sites. Treat the direction as solid and the precise multiples with care, since they are often repeated without the original context.",
     },
     {
       p: "For an agent the practical point is simple. A person who filled in a form about a listing is thinking about it now. A call the same hour, by you or on your behalf, finds them while they still remember which house it was.",
     },
     { h2: "Does the Do Not Call Registry apply to real estate agents?" },
     {
-      p: "Yes. The National Association of Realtors states that real estate professionals must comply with the Do Not Call Registry for any cold calling, and tells members to check the registry every 31 days and to know their state's own list. The FTC's guidance for sellers gives the main exceptions: an established business relationship, which lasts 18 months after a transaction and three months after an inquiry, or the person's written permission. Either way, you must stop when someone asks you not to call again.",
+      p: "Yes. [The National Association of Realtors states](https://www.nar.realtor/telemarketing-cold-calling) that real estate professionals must comply with the Do Not Call Registry for any cold calling, and tells members to check the registry every 31 days and to know their state's own list. [The FTC's guidance for sellers](https://www.ftc.gov/business-guidance/resources/qa-telemarketers-sellers-about-dnc-provisions-tsr) gives the main exceptions: an established business relationship, which lasts 18 months after a transaction and three months after an inquiry, or the person's written permission. Either way, you must stop when someone asks you not to call again.",
     },
     {
-      p: "That matters most for two classic prospecting lists. Guidance collected on NAR's telemarketing page says you may not call a for-sale-by-owner seller, or an owner whose listing has expired, if the number is on the registry and the purpose of the call is to offer to list the property. The FTC adds that sales calls to homes are limited to between 8 a.m. and 9 p.m. in the time zone of the person called.",
+      p: "That matters most for two classic prospecting lists. Guidance collected on NAR's telemarketing page says you may not call a for-sale-by-owner seller, or an owner whose listing has expired, if the number is on the registry and the purpose of the call is to offer to list the property. [The FTC adds that sales calls](https://www.ftc.gov/business-guidance/resources/complying-telemarketing-sales-rule) to homes are limited to between 8 a.m. and 9 p.m. in the time zone of the person called.",
     },
     { h2: "Is it legal to use an AI voice to call real estate leads?" },
     {
-      p: "With the right consent, yes. Without it, no. On February 8, 2024 the FCC announced a ruling, effective immediately, that calls made with AI-generated voices are artificial under the Telephone Consumer Protection Act. The statute bars artificial voice calls to cell phones and residential lines without the prior express consent of the person called, and lets that person sue for $500 per violation, or up to three times that if the violation was willful or knowing.",
+      p: "With the right consent, yes. Without it, no. On February 8, 2024 [the FCC announced a ruling](https://docs.fcc.gov/public/attachments/DOC-400393A1.pdf), effective immediately, that calls made with AI-generated voices are artificial under the Telephone Consumer Protection Act. [The statute bars artificial voice calls](https://www.law.cornell.edu/uscode/text/47/227) to cell phones and residential lines without the prior express consent of the person called, and lets that person sue for $500 per violation, or up to three times that if the violation was willful or knowing.",
     },
     {
-      p: "NAR's Legal Affairs team spelled out what this means in a March 2025 one-sheet. Agents can telemarket without prior express written consent only so long as they do not use a random or sequential number autodialer, do not use artificial voice messages, and follow the Do Not Call restrictions. Use an artificial voice for marketing and you are in written consent territory. NAR calls prior express written consent the gold standard under the TCPA.",
+      p: "NAR's Legal Affairs team spelled out what this means in [a March 2025 one-sheet](https://www.nar.realtor/sites/default/files/2025-03/TCPA-Best-Practices-NAR-One-Sheet-2025-03-17.pdf). Agents can telemarket without prior express written consent only so long as they do not use a random or sequential number autodialer, do not use artificial voice messages, and follow the Do Not Call restrictions. Use an artificial voice for marketing and you are in written consent territory. NAR calls prior express written consent the gold standard under the TCPA.",
     },
     {
       p: "The same one-sheet covers the FCC's one-to-one consent rule. It was scheduled for January 27, 2025, and the Eleventh Circuit vacated it on January 24, 2025. NAR's message was that agents must still comply with the TCPA and the registry. Some states have stricter mini-TCPA laws. Rules vary by state, and this article is general information, not legal advice. Ask your broker or a lawyer before you change how you prospect.",
@@ -55,7 +55,7 @@ export const post: Post = {
     {
       ol: [
         "Put consent on your inquiry forms. Example: I agree that [agent name] may call me at this number about my request, including with an AI or prerecorded voice. Consent is not a condition of any purchase.",
-        "Keep two lists, as NAR advises: people who gave written consent, and people who opted out.",
+        "[Keep two lists, as NAR advises](https://www.nar.realtor/magazine/real-estate-news/law-and-ethics/more-telemarketing-lawsuits-ensnare-agents-brokerages): people who gave written consent, and people who opted out.",
         "Check numbers against the Do Not Call Registry before you call, even when a vendor's platform does the dialing.",
         "Ask every vendor that touches your calls to warrant its TCPA compliance or indemnify you, another NAR tip.",
         "Follow your brokerage's written TCPA and Do Not Call policy. If there is none, ask for one.",

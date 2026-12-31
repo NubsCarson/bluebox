@@ -13,27 +13,27 @@ export const post: Post = {
   body: [
     { h2: "What is phone anxiety, and how common is it?" },
     {
-      p: "Phone anxiety, sometimes called telephobia, is fear or dread about making or answering phone calls. It is an everyday term, not a diagnosis by itself. The UK's NHS lists speaking on the phone among the ordinary activities that people with social anxiety may worry about. You can also dislike calls without having any condition at all.",
+      p: "Phone anxiety, sometimes called telephobia, is fear or dread about making or answering phone calls. It is an everyday term, not a diagnosis by itself. [The UK's NHS lists](https://www.nhs.uk/mental-health/conditions/social-anxiety/) speaking on the phone among the ordinary activities that people with social anxiety may worry about. You can also dislike calls without having any condition at all.",
     },
     {
-      p: "It tends to show up as putting calls off for days, rehearsing over and over, a racing heart when the phone rings, or replaying the call afterward to look for mistakes. The US National Institute of Mental Health (NIMH) describes the same kinds of signs for social anxiety in general: a racing heart, a mind that goes blank, and expecting the worst.",
+      p: "It tends to show up as putting calls off for days, rehearsing over and over, a racing heart when the phone rings, or replaying the call afterward to look for mistakes. The [US National Institute of Mental Health](https://www.nimh.nih.gov/health/publications/social-anxiety-disorder-more-than-just-shyness) (NIMH) describes the same kinds of signs for social anxiety in general: a racing heart, a mind that goes blank, and expecting the worst.",
     },
     {
-      p: "It is common enough that you are close to the average. A 2025 Research Co. poll of 1,000 US adults found that 50% feel anxious when they have to phone a person they do not know. For Americans aged 18 to 34 it was 57%, and for those 55 and over it was 38%.",
+      p: "It is common enough that you are close to the average. [A 2025 Research Co. poll](https://researchco.ca/2025/09/08/communication-na/) of 1,000 US adults found that 50% feel anxious when they have to phone a person they do not know. For Americans aged 18 to 34 it was 57%, and for those 55 and over it was 38%.",
     },
     {
-      p: "In the UK, a 2024 Uswitch survey of 2,000 adults found that 23% of 18 to 34 year olds say they never answer voice calls, and 61% would always prefer to get a message. These surveys measure habits and feelings, not diagnoses. They do show that dreading a call is an ordinary experience, not a personal flaw.",
+      p: "In the UK, [a 2024 Uswitch survey](https://www.uswitch.com/media-centre/2024/04/Call-me-maybe-quarter-young-people-never-answer-phone/) of 2,000 adults found that 23% of 18 to 34 year olds say they never answer voice calls, and 61% would always prefer to get a message. These surveys measure habits and feelings, not diagnoses. They do show that dreading a call is an ordinary experience, not a personal flaw.",
     },
     { h2: "Why do phone calls make me anxious when texts do not?" },
     {
       p: "A call happens in real time. You cannot draft, delete and send when ready. You cannot see the other person's face, so pauses are hard to read. You do not know what they will ask. And someone nearby may be listening to your half of it.",
     },
     {
-      p: "Research backs up the split. A 2007 study by Reid and Reid in the journal CyberPsychology and Behavior surveyed 158 people and found that socially anxious participants preferred texting to talking. Calls can also carry a sense of alarm: in the 2024 Uswitch survey, 56% of 18 to 34 year olds said an unexpected call from friends or family would make them assume bad news.",
+      p: "Research backs up the split. [A 2007 study by Reid and Reid](https://doi.org/10.1089/cpb.2006.9936) in the journal CyberPsychology and Behavior surveyed 158 people and found that socially anxious participants preferred texting to talking. Calls can also carry a sense of alarm: in the 2024 Uswitch survey, 56% of 18 to 34 year olds said an unexpected call from friends or family would make them assume bad news.",
     },
     { h2: "How to get over phone call anxiety, step by step" },
     {
-      p: "NIMH describes exposure therapy as a method that gradually confronts the situations you have been avoiding, and the NHS suggests breaking challenging situations into smaller parts. You can borrow that idea for calls. This is self-help, not therapy.",
+      p: "[NIMH describes exposure therapy](https://www.nimh.nih.gov/health/publications/phobias-and-phobia-related-disorders) as a method that gradually confronts the situations you have been avoiding, and the NHS suggests breaking challenging situations into smaller parts. You can borrow that idea for calls. This is self-help, not therapy.",
     },
     {
       ol: [

@@ -145,8 +145,10 @@ describe("The pages that anyone may read", () => {
       expect(words, post.slug).toBeGreaterThanOrEqual(800);
       expect(post.sources.length, post.slug).toBeGreaterThanOrEqual(4);
       for (const { url } of post.sources) expect(new URL(url).protocol, url).toMatch(/^https?:$/);
+      const text = post.body.flatMap((block) => ("h2" in block ? [] : "p" in block ? [block.p] : "ul" in block ? block.ul : block.ol)).join("\n");
+      for (const { url } of post.sources) expect(text.split(`](${url})`).length - 1, `${post.slug} links ${url} once in its text`).toBe(1);
       expect(post.date, post.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(JSON.stringify(post), post.slug).not.toMatch(/\*\*|<\/?[a-z]+>|\]\(http|—/);
+      expect(JSON.stringify(post), post.slug).not.toMatch(/\*\*|<\/?[a-z]+>|—/);
     }
     const listed = PAGES.filter((page) => page.index);
     expect(new Set(listed.map((page) => page.title)).size).toBe(listed.length);

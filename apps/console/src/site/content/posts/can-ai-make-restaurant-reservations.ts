@@ -20,20 +20,20 @@ export const post: Post = {
     },
     { h2: "What AI assistants can book online today" },
     {
-      p: "Google added restaurant search with live availability to AI Mode in Search in August 2025. Its announcement said the feature looks across booking platforms, shows a list of open times, and links you to the booking page to finish. It named OpenTable, Resy and Tock among its partners, and at launch it was limited to paying subscribers in the US. In April 2026 Google announced the same kind of feature for the UK, again with links to booking partners.",
+      p: "[Google added restaurant search](https://blog.google/products/search/ai-mode-agentic-personalized/) with live availability to AI Mode in Search in August 2025. Its announcement said the feature looks across booking platforms, shows a list of open times, and links you to the booking page to finish. It named OpenTable, Resy and Tock among its partners, and at launch it was limited to paying subscribers in the US. In April 2026 [Google announced the same kind of feature](https://blog.google/company-news/inside-google/around-the-globe/google-europe/united-kingdom/ai-mode-restaurants-uk/) for the UK, again with links to booking partners.",
     },
     {
-      p: "ChatGPT added reservations in August 2026. OpenAI's help page says it can show times from OpenTable, Resy or Yelp, depending on the restaurant, and can complete some bookings in the chat. The same page lists the gaps: it does not change, cancel or display existing reservations, and a booking that needs a credit card is finished with the provider. It also says Resy bookings are available in the United States only.",
+      p: "ChatGPT added reservations in August 2026. [OpenAI's help page says](https://help.openai.com/en/articles/9237897-chatgpt-search) it can show times from OpenTable, Resy or Yelp, depending on the restaurant, and can complete some bookings in the chat. The same page lists the gaps: it does not change, cancel or display existing reservations, and a booking that needs a credit card is finished with the provider. It also says Resy bookings are available in the United States only.",
     },
     {
       p: "The common thread is that these tools book what the platforms list. They are a faster front door to the same inventory you would see in the OpenTable or Resy app.",
     },
     { h2: "Can AI call a restaurant for you?" },
     {
-      p: "Yes. Google showed this first in May 2018 with Duplex, a system built to hold a phone conversation for narrow tasks such as booking an appointment. Google's help page for business owners now lists the automated calls a business may receive: booking appointments with details such as time and party size, checking restaurant wait times, and confirming prices and availability. That page says the calls are available in most US states and that a business can opt out.",
+      p: "Yes. [Google showed this first in May 2018](https://research.google/blog/google-duplex-an-ai-system-for-accomplishing-real-world-tasks-over-the-phone/) with Duplex, a system built to hold a phone conversation for narrow tasks such as booking an appointment. [Google's help page for business owners](https://support.google.com/business/answer/7690269?hl=en) now lists the automated calls a business may receive: booking appointments with details such as time and party size, checking restaurant wait times, and confirming prices and availability. That page says the calls are available in most US states and that a business can opt out.",
     },
     {
-      p: "In July 2025 Google began rolling out a calling feature in Search to US users. TechCrunch reported that it phones local businesses to ask about pricing and availability, and that each call starts by saying it is an automated system calling from Google on behalf of a user. Separate apps also place calls on your behalf to a number you choose. Check what any of them say at the start of the call. A caller that announces it is an AI is the honest kind.",
+      p: "In July 2025 [Google began rolling out a calling feature](https://techcrunch.com/2025/07/16/google-rolls-out-ai-powered-business-calling-feature-brings-gemini-2-5-pro-to-ai-mode) in Search to US users. TechCrunch reported that it phones local businesses to ask about pricing and availability, and that each call starts by saying it is an automated system calling from Google on behalf of a user. Separate apps also place calls on your behalf to a number you choose. Check what any of them say at the start of the call. A caller that announces it is an AI is the honest kind.",
     },
     { h2: "Why the phone still matters for restaurants" },
     {
@@ -41,10 +41,10 @@ export const post: Post = {
     },
     { h2: "Are reservation bots legal?" },
     {
-      p: "This is a different thing from asking an assistant to book your own dinner. Reservation bots grab tables at popular restaurants the moment they are released so that someone can resell them. In the New York governor's 2024 announcement, the state restaurant association said bots had been hoarding reservations and selling them for a profit.",
+      p: "This is a different thing from asking an assistant to book your own dinner. Reservation bots grab tables at popular restaurants the moment they are released so that someone can resell them. In [the New York governor's 2024 announcement](https://www.governor.ny.gov/news/bon-appetit-governor-hochul-signs-legislation-cracking-down-black-market-restaurant), the state restaurant association said bots had been hoarding reservations and selling them for a profit.",
     },
     {
-      p: "New York acted first. On December 19, 2024, Governor Kathy Hochul signed a bill, called the Restaurant Reservation Anti-Piracy Act by its Assembly sponsor, that bars third-party reservation services from arranging unauthorized reservations. A February 2025 summary by the law firm Holland & Knight says the law took effect on February 17, 2025, covers listing or selling reservations on a website or app without a written agreement with the restaurant, and allows civil penalties of up to $1,000 per violation per day.",
+      p: "New York acted first. On December 19, 2024, Governor Kathy Hochul signed a bill, called the Restaurant Reservation Anti-Piracy Act by its Assembly sponsor, that bars third-party reservation services from arranging unauthorized reservations. A February 2025 [summary by the law firm Holland & Knight](https://hklaw.com/en/insights/publications/2025/02/new-york-curbs-scalping-of-restaurant-reservations) says the law took effect on February 17, 2025, covers listing or selling reservations on a website or app without a written agreement with the restaurant, and allows civil penalties of up to $1,000 per violation per day.",
     },
     {
       p: "The law is aimed at marketplaces, not at a person booking a table to eat at. Rules differ by state and can change, and this is not legal advice. A simple test is useful anywhere: book only for yourself, and never sell a table.",

@@ -2,6 +2,7 @@ import { renderToString } from "react-dom/server";
 import { BLOG } from "./content/home.ts";
 import { POSTS, postPath } from "./content/index.ts";
 import type { Block, Post } from "./content/types.ts";
+import { piecesOf } from "./content/rich.ts";
 import { FEED_PATH, PAGES, SITE_NAME, absolute, type PageMeta } from "./meta.ts";
 import { sitePageAt } from "./pages.tsx";
 
@@ -59,11 +60,17 @@ function fileOf(path: string): string {
   return path === "/" ? "index.html" : `${path.slice(1)}.html`;
 }
 
+function richHtml(text: string): string {
+  return piecesOf(text)
+    .map(({ words, href }) => (href === undefined ? esc(words) : `<a href="${esc(href)}">${esc(words)}</a>`))
+    .join("");
+}
+
 function blockHtml(block: Block): string {
   if ("h2" in block) return `<h2>${esc(block.h2)}</h2>`;
-  if ("p" in block) return `<p>${esc(block.p)}</p>`;
+  if ("p" in block) return `<p>${richHtml(block.p)}</p>`;
   const [tag, items] = "ul" in block ? (["ul", block.ul] as const) : (["ol", block.ol] as const);
-  return `<${tag}>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</${tag}>`;
+  return `<${tag}>${items.map((item) => `<li>${richHtml(item)}</li>`).join("")}</${tag}>`;
 }
 
 function feedItem(post: Post): string {

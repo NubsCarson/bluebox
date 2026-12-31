@@ -16,8 +16,8 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "So that a hold or a debt does not go away with the account, and free minutes are given once. If there is a hold or a debt, we keep it until that is settled.",
   },
   {
-    what: "Your calls: the number, what you asked for, what was said as text, and the report",
-    why: "So you can read what happened. They are removed when you delete your account.",
+    what: "Your calls: the number, what you asked for, what was said as text, the report, and a recording of the sound",
+    why: "So you can read and hear what happened. Only you can play a recording. They are removed when you delete your account.",
   },
   {
     what: "That you have a copy of your voice, and when it was made",
@@ -53,8 +53,9 @@ export default function PrivacyPage() {
         pass through and are gone.
       </p>
       <p>
-        We do not keep the sound of a call, or the recording you send to copy your voice. We keep what was said in a call
-        as text, so you can read it.
+        Every call says at the start that it is recorded. The recording is kept with your call, and only you can play it.
+        We do not keep the recording you send to copy your voice. If you try your voice without an account, the copy and
+        what was said are deleted after two minutes.
       </p>
       <p>We do not sell data. The pages have no ads.</p>
 
@@ -76,11 +77,12 @@ export default function PrivacyPage() {
           <strong>Google</strong> counts visits to the public pages, where that is switched on.
         </li>
         <li>
-          <strong>Twilio</strong> carries the phone calls. It sees the number called and carries the sound of the call.
+          <strong>Twilio</strong> carries the phone calls. It sees the number called, carries the sound of the call and
+          keeps its recording until you delete your account.
         </li>
         <li>
           <strong>Cartesia</strong> makes and keeps the copy of your voice, and speaks with it in your calls, until you delete
-          the copy or your account.
+          the copy or your account. A copy made to try your voice is deleted there after two minutes.
         </li>
         <li>
           <strong>Anthropic</strong> reads the task you wrote and what was said in the call, to choose what Bluebox says
