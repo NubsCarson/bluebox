@@ -9,7 +9,7 @@ const cloud = await startCloud();
 const db = cloud.env.DB;
 await addAccount(cloud.env, "acc_desk", "desk@example.com");
 
-const SERVICE_SWITCHES = { Links: "linksOpen", Speaking: "speakingOpen", Listening: "listeningOpen" } as const;
+const SERVICE_SWITCHES = { Links: "linksOpen", Speaking: "speakingOpen", Listening: "listeningOpen", Calls: "callsOpen" } as const;
 const REFUSALS = ["desk:STOPPED", "desk:NOT_OPEN", "desk:HOUSE_LIMIT", "CHECK constraint failed"];
 
 let line = 0;

@@ -39,7 +39,7 @@ describe("Console browser", () => {
     return { container, root };
   }
 
-  test("landing renders 9 launchers, WebP, popover menu focus, and modal About", async () => {
+  test('the front page offers a start, and every page wears the same plain header with no menu bar (spec/console/index.md, "Story: Start calling as myself from any page")', async () => {
     const pageErrors: unknown[] = [];
     const onError = (event: ErrorEvent) => pageErrors.push(event.error ?? event.message);
     window.addEventListener("error", onError);
@@ -52,54 +52,34 @@ describe("Console browser", () => {
       }),
     );
 
-    const { container, root } = mountRoot();
-    root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
-
+    const front = mountRoot();
+    front.root.render(<App initialPath="/" />);
     await vi.waitFor(() => {
-      expect(container.querySelectorAll('a[aria-label*="with bluebox skill"]')).toHaveLength(9);
+      expect(front.container.querySelector("h1")?.textContent).toBe("Never make a phone call again.");
     });
-
-    const launchers = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[aria-label*="with bluebox skill"]'));
-    for (const link of launchers) {
-      const href = link.getAttribute("href") ?? "";
-      expect(href.length).toBeGreaterThan(0);
-      expect(href.toLowerCase().startsWith("javascript:")).toBe(false);
+    const starts = Array.from(front.container.querySelectorAll<HTMLAnchorElement>('a[data-quint="startsAt"]'));
+    expect(starts.length).toBeGreaterThan(1);
+    for (const start of starts) {
+      expect(start.dataset.story).toBe('spec/console/index.md, "Story: Start calling as myself from any page"');
+      expect(start.getAttribute("href")).toBe("/console");
+      expect(start.getBoundingClientRect().width).toBeGreaterThan(0);
     }
-
-    expect(container.querySelector('picture > source[type="image/webp"]')).not.toBeNull();
-    expect(container.querySelectorAll('button.close[aria-label^="Close "]')).toHaveLength(0);
-
-    const fileTrigger = container.querySelector<HTMLButtonElement>("#sys-menu-trigger-file");
-    const filePop = container.querySelector<HTMLDivElement>("#sys-menu-file");
-    expect(fileTrigger).not.toBeNull();
-    expect(filePop).not.toBeNull();
-
-    fileTrigger?.focus();
-    fileTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const { container, root } = mountRoot();
+    root.render(<App initialPath="/terms" />);
     await vi.waitFor(() => {
-      expect(filePop?.matches(":popover-open")).toBe(true);
-      expect(document.activeElement?.textContent).toContain("Control Panel");
+      expect(container.querySelector('a[aria-label="bluebox Home"]')).not.toBeNull();
     });
-
-    filePop?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => {
-      expect(filePop?.matches(":popover-open")).toBe(false);
-    });
-
-    container.querySelector<HTMLButtonElement>("#sys-menu-trigger-special")?.click();
-    await vi.waitFor(() => {
-      expect(findButton(container, "About Bluebox")).toBeDefined();
-    });
-    findButton(container, "About Bluebox").click();
-
-    const aboutDialog = container.querySelector<HTMLDialogElement>('dialog[data-sys="about-dialog"]');
-    await vi.waitFor(() => {
-      expect(aboutDialog?.matches(":modal")).toBe(true);
-    });
-    findButton(container, "OK").click();
-    await vi.waitFor(() => {
-      expect(aboutDialog?.open).toBe(false);
-    });
+    const header = container.querySelector("header");
+    expect(Array.from(header?.querySelectorAll("a") ?? [], (link) => link.getAttribute("href"))).toEqual(["/"]);
+    expect(Array.from(container.querySelectorAll("footer a"), (link) => link.getAttribute("href"))).toEqual(
+      expect.arrayContaining(["/blog", "/#pricing"]),
+    );
+    expect(container.querySelector('[role="menubar"]')).toBeNull();
+    expect(container.querySelector("dialog")).toBeNull();
+    for (const text of [front.container.textContent, container.textContent]) {
+      expect(text).not.toMatch(/github|open source/i);
+    }
+    expect(getComputedStyle(header ?? document.body).fontFamily).not.toMatch(/Chicago|Geneva/);
     expect(pageErrors).toEqual([]);
   });
 
@@ -170,7 +150,7 @@ describe("Console browser", () => {
     const { container, root } = mountRoot();
 
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#key=key-from-terminal`);
-    root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+    root.render(<App initialPath="/console" />);
 
     await vi.waitFor(
       () => {

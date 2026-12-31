@@ -23,7 +23,9 @@
     "test",
     "gen/*.ts",
     "gen/*.vibe",
-    "*.config.ts"
+    "*.config.ts",
+    "prerender.ts",
+    "og-images.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/declarations"

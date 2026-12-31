@@ -138,8 +138,9 @@ export function tryServeStatic(
   if (!isContainedPath(realRoot, candidate)) {
     return undefined;
   }
-  const candidateExists = pathEntryExists(candidate);
-  const containedCandidate = candidateExists ? resolveContainedFile(realRoot, candidate) : undefined;
+  const page = path.extname(rel) === "" ? resolveContainedFile(realRoot, `${candidate}.html`) : undefined;
+  const candidateExists = page === undefined && pathEntryExists(candidate);
+  const containedCandidate = page ?? (candidateExists ? resolveContainedFile(realRoot, candidate) : undefined);
   if (candidateExists && !containedCandidate) {
     return undefined;
   }

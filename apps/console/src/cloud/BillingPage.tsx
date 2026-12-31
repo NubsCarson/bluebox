@@ -22,7 +22,7 @@ function PlanWindow({ money, offer }: { readonly money: WalletView; readonly off
         <p>You have no plan.</p>
       ) : (
         <>
-          <p data-sys="chicago" className="text-xl font-bold">
+          <p className="text-xl font-bold">
             {ITEM_NAMES[item]}, {priceOf(item)}
           </p>
           <p>
@@ -61,7 +61,7 @@ function BuyRow({ item, current, only }: { readonly item: Plans.Item; readonly c
   return (
     <li className="flex flex-col items-start gap-2 border-t-2 border-border pt-4 first:border-t-0 first:pt-0">
       <div className="flex w-full flex-wrap items-baseline justify-between gap-x-4">
-        <h3 data-sys="chicago" className="text-xl font-bold">
+        <h3 className="text-xl font-bold">
           {ITEM_NAMES[item]}
         </h3>
         <span>{priceOf(item)}</span>

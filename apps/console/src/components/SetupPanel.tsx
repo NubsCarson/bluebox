@@ -203,17 +203,18 @@ function AccessibilityGuideDialog({
         pressedOutsideRef.current = false;
       }}
     >
-      <div className="window">
-        <div className="title-bar">
-          <form method="dialog">
-            <button type="submit" aria-label="Close Accessibility guide" className="close" />
-          </form>
-          <h2 id="accessibility-guide-title" className="title">
+      <div className="rounded-xl border border-border bg-card shadow-lg">
+        <div className="flex items-center justify-between gap-4 px-5 pt-5">
+          <h2 id="accessibility-guide-title" className="text-lg font-semibold">
             Enable BlueboxHelper
           </h2>
+          <form method="dialog">
+            <button type="submit" aria-label="Close Accessibility guide" data-sys="btn" className={cn("btn", focusRing)}>
+              ✕
+            </button>
+          </form>
         </div>
-        <div className="separator" />
-        <div className="window-pane flex flex-col gap-4 p-4">
+        <div className="flex flex-col gap-4 p-5">
           <div
             data-motion={animPaused ? "paused" : undefined}
             className="flex flex-col gap-2.5 border-2 border-border bg-secondary p-3"

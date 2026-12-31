@@ -1,6 +1,6 @@
 # Hosted Plans and Prices
 
-What hosted Bluebox sells, what each thing costs, and what a payment opens. Running Bluebox yourself needs none of this: it is free, complete and needs no account. The Mac program, the website and the hosted service all read these numbers from here, so a price is written once.
+What hosted Bluebox sells, what each thing costs, what a new person gets free, and what a payment opens. Running Bluebox yourself needs none of this: it is free, complete and needs no account. The Mac program, the website and the hosted service all read these numbers from here, so a price is written once.
 
 Money is counted in whole millionths of a US dollar. One cent is 10,000 of them.
 
@@ -43,18 +43,22 @@ pure def lawEveryItemGivesALinkOrMoney(thing: Item): bool =
 
 ### Each use is priced in whole units, above what it costs to buy
 
-Speaking costs 30 millionths of a dollar a letter, which is $30 for a million letters. Listening to a file costs 100 millionths a second, started seconds counted whole, which is $0.006 a minute. A link has no price for use. The price of a unit is at least 1.32 times the list price of the speech model behind it, which leaves room for card fees, tax handling and disputes.
+Speaking costs 30 millionths of a dollar a letter, which is $30 for a million letters. Listening to a file costs 100 millionths a second, started seconds counted whole, which is $0.006 a minute. A call costs 1,500 millionths a second, which is $0.09 a minute, and that pays for the phone line, the listening, the thinking and the speaking of the call, which together are counted at 800 millionths a second to buy. A link has no price for use. The price of a unit is at least 1.32 times the list price of the speech model behind it, which leaves room for card fees, tax handling and disputes.
 
 ```quint
-type Meter = SpokenLetters | HeardSeconds
+type Meter = SpokenLetters | HeardSeconds | CallSeconds
 
 pure val unitsValues = Set(0, 1, 60, 1000, 2000)
 
 pure def unitPriceMicros(meter: Meter): int =
-  if (meter == SpokenLetters) 30 else 100
+  if (meter == SpokenLetters) 30
+  else if (meter == HeardSeconds) 100
+  else 1500
 
 pure def unitCostMicros(meter: Meter): int =
-  if (meter == SpokenLetters) 15 else 9
+  if (meter == SpokenLetters) 15
+  else if (meter == HeardSeconds) 9
+  else 800
 
 pure def chargeMicros(meter: Meter, units: int): int =
   units * unitPriceMicros(meter)
@@ -107,4 +111,143 @@ pure def lawAnUnpaidPlanIsNeverOpen(now: int): bool =
 
 pure def lawAPlanClosesAfterTheGrace(paidUntil: int, now: int): bool =
   now >= paidUntil + graceSeconds implies not(planOpen(paidUntil, now))
+```
+
+## Story: Call as myself with fifteen minutes free
+
+> As a person who would rather not make a phone call, I want the hosted service to make my calls in my own voice, with my first fifteen minutes free, so that I can try it before I pay anything.
+
+### A new person gets fifteen minutes of calls free, once
+
+The free time is 900 seconds of calls. It is given once to a person. A person whose earlier account is still remembered gets none again. A call uses free seconds first and paid seconds after. Free time is not money: it buys nothing else and cannot be paid out.
+
+```quint
+pure val freeCallSeconds = 900
+
+pure val secondsValues = Set(0, 1, 60, 900, 901, 2000)
+pure val freeLeftValues = Set(0, 1, 60, 900)
+
+pure def freeSecondsFor(hadAnAccountBefore: bool): int =
+  if (hadAnAccountBefore) 0 else freeCallSeconds
+
+pure def freeSecondsUsed(seconds: int, freeLeft: int): int =
+  if (seconds < freeLeft) seconds else freeLeft
+
+pure def paidCallSeconds(seconds: int, freeLeft: int): int =
+  seconds - freeSecondsUsed(seconds, freeLeft)
+
+pure def lawAReturningPersonGetsNoFreeTimeAgain(hadAnAccountBefore: bool): bool =
+  freeSecondsFor(hadAnAccountBefore) == (if (hadAnAccountBefore) 0 else 900)
+
+pure def lawFreeTimeIsNeverUsedBeyondWhatIsLeft(seconds: int, freeLeft: int): bool =
+  freeSecondsUsed(seconds, freeLeft) <= freeLeft and paidCallSeconds(seconds, freeLeft) >= 0
+
+pure def lawEverySecondIsFreeOrPaid(seconds: int, freeLeft: int): bool =
+  freeSecondsUsed(seconds, freeLeft) + paidCallSeconds(seconds, freeLeft) == seconds
+```
+
+### Free seconds cost nothing, and every other second of a call is paid
+
+A call is charged for the seconds that were not free, at the price of a call second. Seconds are counted from the moment somebody answers. A call that nobody answers costs nothing and uses no free time.
+
+```quint
+pure def callChargeMicros(seconds: int, freeLeft: int): int =
+  chargeMicros(CallSeconds, paidCallSeconds(seconds, freeLeft))
+
+pure def lawFreeTimeCostsNothing(seconds: int, freeLeft: int): bool =
+  seconds <= freeLeft implies callChargeMicros(seconds, freeLeft) == 0
+
+pure def lawAPaidSecondIsNeverFree(seconds: int, freeLeft: int): bool =
+  seconds > freeLeft implies callChargeMicros(seconds, freeLeft) > 0
+```
+
+### A call starts only when a minute of it is covered, one at a time, and ends when its time is used
+
+A call may last thirty minutes at most, and never longer than the free seconds and the paid seconds that were set aside for it. It starts only when at least one minute is covered and the account has no other call running.
+
+```quint
+pure val longestCallSeconds = 1800
+pure val shortestCallSeconds = 60
+
+pure val paidForValues = Set(0, 59, 60, 1800, 5000)
+pure val callsRunningValues = Set(0, 1)
+
+pure def secondsAllowed(freeLeft: int, paidFor: int): int =
+  if (freeLeft + paidFor > longestCallSeconds) longestCallSeconds else freeLeft + paidFor
+
+pure def mayStartCall(callsRunning: int, freeLeft: int, paidFor: int): bool =
+  callsRunning == 0 and secondsAllowed(freeLeft, paidFor) >= shortestCallSeconds
+
+pure def lawOneCallAtATime(freeLeft: int, paidFor: int): bool =
+  not(mayStartCall(1, freeLeft, paidFor))
+
+pure def lawACallNeverRunsPastWhatIsCovered(freeLeft: int, paidFor: int): bool =
+  secondsAllowed(freeLeft, paidFor) <= longestCallSeconds and
+  (freeLeft >= 0 and paidFor >= 0 implies secondsAllowed(freeLeft, paidFor) <= freeLeft + paidFor)
+
+pure def lawNoCallStartsWithoutAMinute(callsRunning: int, freeLeft: int, paidFor: int): bool =
+  freeLeft + paidFor < shortestCallSeconds implies not(mayStartCall(callsRunning, freeLeft, paidFor))
+```
+
+### A hosted call opens by saying that an AI is calling
+
+The first words of every hosted call say that an AI assistant is calling for somebody. This holds for a copied voice too.
+
+```quint
+pure val turnValues = Set(0, 1, 5)
+
+pure def saysItIsAnAi(turn: int): bool =
+  turn == 0
+
+pure def lawTheFirstWordsSayAnAiIsCalling(turn: int): bool =
+  turn == 0 implies saysItIsAnAi(turn)
+```
+
+### A hosted call goes only to an ordinary number in the United States or Canada
+
+Emergency numbers, numbers that bill the caller extra, and numbers in other countries are never dialed.
+
+```quint
+type NumberKind = OrdinaryNumber | EmergencyNumber | PremiumNumber | AbroadNumber | NotANumber
+
+pure def mayDial(kind: NumberKind): bool =
+  kind == OrdinaryNumber
+
+pure def lawOnlyOrdinaryNumbersAreDialed(kind: NumberKind): bool =
+  mayDial(kind) implies (kind != EmergencyNumber and kind != PremiumNumber and kind != AbroadNumber and kind != NotANumber)
+```
+
+### A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner
+
+An account can hold one copy of its owner's voice, made free from the owner's own recording. The recording counts as a yes only when the owner says in it that Bluebox may copy the voice. Deleting the account deletes the copy. A copied voice is used only in calls of the account that made it. The preset voices are for everyone.
+
+```quint
+pure val voiceCopiesPerAccount = 1
+
+pure val copiesHeldValues = Set(0, 1, 2)
+
+pure def mayCopyVoice(consentRecorded: bool, copiesHeld: int): bool =
+  consentRecorded and copiesHeld < voiceCopiesPerAccount
+
+pure def maySpeakAs(voiceIsACopy: bool, voiceIsTheCallers: bool): bool =
+  not(voiceIsACopy) or voiceIsTheCallers
+
+pure def lawNoVoiceIsCopiedWithoutAYes(copiesHeld: int): bool =
+  not(mayCopyVoice(false, copiesHeld))
+
+pure def lawAnAccountHoldsOneCopy(consentRecorded: bool, copiesHeld: int): bool =
+  copiesHeld >= voiceCopiesPerAccount implies not(mayCopyVoice(consentRecorded, copiesHeld))
+
+pure def lawACopiedVoiceSpeaksOnlyForItsOwner(voiceIsTheCallers: bool): bool =
+  maySpeakAs(true, voiceIsTheCallers) == voiceIsTheCallers and maySpeakAs(false, voiceIsTheCallers)
+```
+
+### Hosted calls are offered only when calls and a voice to speak with are switched on
+
+```quint
+pure def callsOffered(callsOpen: bool, speechOpen: bool): bool =
+  callsOpen and speechOpen
+
+pure def lawNoCallIsOfferedWhileCallsAreClosed(speechOpen: bool): bool =
+  not(callsOffered(false, speechOpen))
 ```

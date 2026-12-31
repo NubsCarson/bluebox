@@ -227,7 +227,7 @@ export function Page({ children }: { readonly children: ReactNode }) {
   const hosted = here.place === "HostedService";
   return (
     <AppShell
-      onHomePage={false}
+     
       statusSlot={
         <LinkButton href={hosted ? "/account" : "/console"}>{hosted ? "Account" : "Console"}</LinkButton>
       }
@@ -241,7 +241,7 @@ export function Page({ children }: { readonly children: ReactNode }) {
 
 export function PageTitle({ children }: { readonly children: ReactNode }) {
   return (
-    <h1 data-sys="chicago" className="self-start bg-background text-3xl leading-tight font-bold text-balance">
+    <h1 className="text-3xl leading-tight font-bold tracking-tight text-balance sm:text-4xl">
       {children}
     </h1>
   );

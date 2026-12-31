@@ -1,0 +1,72 @@
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call opens by saying that an AI is calling"
+export const PHONE_RATE = 8_000
+const FRAME_BYTES = 160
+const LOUD = 700
+const FRAMES_TO_START = 3
+const FRAMES_KEPT_BEFORE = 10
+const QUIET_FRAMES_TO_END = 35
+const MOST_FRAMES = 750
+const FEWEST_FRAMES = 10
+
+export interface Ear {
+  readonly talking: boolean
+  readonly loud: number
+  readonly quiet: number
+  readonly frames: readonly Uint8Array[]
+}
+
+export const LISTENING: Ear = { talking: false, loud: 0, quiet: 0, frames: [] }
+
+function sampleOf(coded: number): number {
+  const bits = ~coded & 0xff
+  const size = ((((bits & 0x0f) << 3) + 0x84) << ((bits >> 4) & 7)) - 0x84
+  return (bits & 0x80) === 0 ? size : -size
+}
+
+function isLoud(frame: Uint8Array): boolean {
+  return frame.reduce((sum, coded) => sum + Math.abs(sampleOf(coded)), 0) >= LOUD * frame.byteLength
+}
+
+function joined(frames: readonly Uint8Array[]): Uint8Array {
+  const whole = new Uint8Array(frames.reduce((size, frame) => size + frame.byteLength, 0))
+  frames.reduce((at, frame) => {
+    whole.set(frame, at)
+    return at + frame.byteLength
+  }, 0)
+  return whole
+}
+
+function hearFrame(ear: Ear, frame: Uint8Array): { readonly ear: Ear; readonly said?: Uint8Array } {
+  const loud = isLoud(frame)
+  if (!ear.talking) {
+    const run = loud ? ear.loud + 1 : 0
+    const frames = [...ear.frames, frame].slice(-FRAMES_KEPT_BEFORE)
+    return { ear: { talking: run >= FRAMES_TO_START, loud: run, quiet: 0, frames } }
+  }
+  const frames = [...ear.frames, frame]
+  const quiet = loud ? 0 : ear.quiet + 1
+  if (quiet < QUIET_FRAMES_TO_END && frames.length < MOST_FRAMES) {
+    return { ear: { ...ear, quiet, frames } }
+  }
+  return frames.length - quiet < FEWEST_FRAMES ? { ear: LISTENING } : { ear: LISTENING, said: joined(frames) }
+}
+
+export function hear(ear: Ear, sound: Uint8Array): { readonly ear: Ear; readonly said: readonly Uint8Array[] } {
+  let now = ear
+  const said: Uint8Array[] = []
+  for (let at = 0; at < sound.byteLength; at += FRAME_BYTES) {
+    const heard = hearFrame(now, sound.subarray(at, at + FRAME_BYTES))
+    now = heard.ear
+    if (heard.said !== undefined) {
+      said.push(heard.said)
+    }
+  }
+  return { ear: now, said }
+}
+
+export function plainSound(coded: Uint8Array): Uint8Array<ArrayBuffer> {
+  const samples = new Uint8Array(coded.byteLength * 2)
+  const view = new DataView(samples.buffer)
+  coded.forEach((byte, at) => view.setInt16(at * 2, sampleOf(byte), true))
+  return samples
+}

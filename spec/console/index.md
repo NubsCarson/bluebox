@@ -10,7 +10,7 @@ The same built pages are served in three places: by `bluebox serve` on a person'
 
 ### Only the hosted service sells, and a copy on my own computer never calls it
 
-A copy on a person's own computer shows no buying button and makes no request to the hosted service. The public site shows the prices and at most one link to the hosted service, and only when that address was given when the site was built. Buying buttons appear only on the hosted service, and only for what it offers right now.
+A copy on a person's own computer shows no buying button and makes no request to the hosted service. The public site shows the prices and links to the hosted service only at the one address that was given when the site was built, and not at all when none was given. Buying buttons appear only on the hosted service, and only for what it offers right now.
 
 ```quint
 type Place = OwnComputer | PublicSite | HostedService
@@ -48,4 +48,46 @@ pure def lawNothingIsSoldWithoutAnAnsweredOffer(blueboxAnswers: bool, knownPubli
 
 pure def lawARunningBlueboxIsAlwaysOnesOwn(offerAnswers: bool, knownPublicAddress: bool): bool =
   placeOf(true, offerAnswers, knownPublicAddress) == OwnComputer
+```
+
+## Story: Start calling as myself from any page
+
+> As a person who would rather not make a phone call, I want every page to send me to the one place where I can start here, so that I can try my free minutes and clone my voice without finding my way first.
+
+### The start button leads to the one place that can start a person here
+
+Every public page has the same start button. On a person's own computer it opens the Control Panel of that copy and leaves the computer for nothing. On the hosted service it opens the sign-in page there. The public site sends a person to sign in at the hosted service only when it was told that address when it was built, and to the prices on the front page in every other case.
+
+```quint
+type Start = OpenControlPanel | SignInHere | SignInAtHosted | SeePrices
+
+pure def startsAt(place: Place, hostedAddressKnown: bool): Start =
+  if (place == OwnComputer) OpenControlPanel
+  else if (place == HostedService) SignInHere
+  else if (hostedAddressKnown) SignInAtHosted
+  else SeePrices
+
+pure def lawStartLeavesOnlyWhereThePagesMayLink(place: Place, hostedAddressKnown: bool): bool =
+  (startsAt(place, hostedAddressKnown) == SignInAtHosted) == linksToHosted(place, hostedAddressKnown)
+
+pure def lawAnOwnCopyStartsInItsOwnControlPanel(hostedAddressKnown: bool): bool =
+  startsAt(OwnComputer, hostedAddressKnown) == OpenControlPanel
+```
+
+### Visits are counted only on the public pages, and never against a person's wish
+
+The pages count visits only on a page that anyone may read, such as the front page, a guide or the prices, and never on a page of an account. They count only when a measurement id was given when they were built, the address is the public site or the hosted service, and the browser did not ask not to be tracked. A copy on a person's own computer is never counted.
+
+```quint
+pure def countsVisits(place: Place, anyoneMayReadThePage: bool, measurementIdGiven: bool, askedNotToBeTracked: bool): bool =
+  place != OwnComputer and anyoneMayReadThePage and measurementIdGiven and not(askedNotToBeTracked)
+
+pure def lawAnOwnCopyIsNeverCounted(anyoneMayReadThePage: bool, measurementIdGiven: bool, askedNotToBeTracked: bool): bool =
+  not(countsVisits(OwnComputer, anyoneMayReadThePage, measurementIdGiven, askedNotToBeTracked))
+
+pure def lawAWishNotToBeTrackedIsKept(place: Place, anyoneMayReadThePage: bool, measurementIdGiven: bool): bool =
+  not(countsVisits(place, anyoneMayReadThePage, measurementIdGiven, true))
+
+pure def lawAnAccountPageIsNeverCounted(place: Place, measurementIdGiven: bool, askedNotToBeTracked: bool): bool =
+  not(countsVisits(place, false, measurementIdGiven, askedNotToBeTracked))
 ```

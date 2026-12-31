@@ -39,7 +39,7 @@ describe("Running Bluebox yourself", () => {
     expect(lines.at(-1)).toBe('main "$@"');
     expect(INSTALL_LINE).toBe("curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh");
     expect(read("README.md")).toContain(`${INSTALL_LINE}\n${START_LINE}\n`);
-    for (const page of ["App", "cloud/RunPage"]) expect(read(`apps/console/src/${page}.tsx`), page).toContain("INSTALL_LINE");
+    expect(read("apps/console/src/cloud/RunPage.tsx")).toContain("INSTALL_LINE");
   });
 
   test("running the install line again updates Bluebox and keeps the settings file", () => {

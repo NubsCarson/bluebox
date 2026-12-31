@@ -1,4 +1,4 @@
-import type { AccountView, CloudCalls, DeskView, WalletView } from "@bluebox/core";
+import type { AccountView, CallsView, CloudCalls, DeskView, WalletView } from "@bluebox/core";
 import { Effect } from "effect";
 import { useState, useTransition } from "react";
 import { createResource } from "../resource.ts";
@@ -38,6 +38,12 @@ export const arrivals = createResource<null>(null, async (signal) => {
   await Effect.runPromiseExit(lookForTheComputer, { signal });
   return null;
 });
+
+export const calls = createResource<Reply<CallsView> | null>(null, (signal) => callCloud("GET /api/cloud/calls", { signal }));
+
+export function showCalls(gives: CallsView): void {
+  calls.set({ ok: true, gives });
+}
 
 export function showWallet(gives: WalletView): void {
   wallet.set({ ok: true, gives });

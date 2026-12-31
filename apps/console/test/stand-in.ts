@@ -1,11 +1,15 @@
 import {
   CLOUD_ITEMS,
   CLOUD_METERS,
+  CLOUD_OWN_VOICE,
   CLOUD_REFUSALS,
+  CLOUD_VOICES,
+  CLOUD_VOICE_CONSENT,
   Links,
   Plans,
   type AccountView,
   type AskView,
+  type CallsView,
   type CloudCalls,
   type DeskView,
   type LinkView,
@@ -54,6 +58,7 @@ export class StandIn {
     linksOpen: true,
     speakingOpen: true,
     listeningOpen: false,
+    callsOpen: true,
     dayTotal: 1_230_000,
     dayLimit: 50_000_000,
     accounts: 1,
@@ -65,6 +70,7 @@ export class StandIn {
     supportEmail: SUPPORT,
     attention: [],
   };
+  calls: CallsView = { open: true, freeSeconds: 900, paidSeconds: 0, voiceCopy: null, voices: [...CLOUD_VOICES], calls: [] };
   ask: AskView = {
     id: "ask_1",
     agentName: "Travel helper",
@@ -103,7 +109,7 @@ export class StandIn {
       prices: CLOUD_METERS.map((meter) => ({
         meter,
         unitPriceMicros: Plans.unitPriceMicros(meter),
-        open: meter === "SpokenLetters" ? speakingOpen : listeningOpen,
+        open: meter === "SpokenLetters" ? speakingOpen : meter === "HeardSeconds" ? listeningOpen : this.desk.callsOpen,
       })),
     };
   }
@@ -290,6 +296,22 @@ export class StandIn {
       return this.wallet;
     },
     "POST /api/cloud/portal": () => ({ url: `${this.origin}/stand-in/stripe?portal=1` }),
+    "GET /api/cloud/calls": () => this.calls,
+    "POST /api/cloud/calls": ({ to, task, voice }) => {
+      const number = `+1${to.replace(/\D/g, "").replace(/^1/, "")}`;
+      if (!this.calls.open) return refuse("NOT_OPEN");
+      if (!/^\+1[2-9]\d{9}$/.test(number)) return refuse("NUMBER_REFUSED");
+      if (this.calls.calls.some(({ status }) => status === "ringing")) return refuse("CALL_RUNNING");
+      if (this.calls.freeSeconds < 60) return refuse("NO_CALL_TIME");
+      const call = { id: this.#id("call"), number, task, voice, status: "ringing", seconds: 0, freeSeconds: 0, charged: 0, result: "", createdAt: NOW, turns: [] } as const;
+      this.calls = { ...this.calls, calls: [call, ...this.calls.calls] };
+      return this.calls;
+    },
+    "POST /api/cloud/calls/:id/end": (_, { id }) => this.endCall(id, 0, "You ended the call."),
+    "DELETE /api/cloud/voice": () => {
+      this.calls = { ...this.calls, voiceCopy: null, voices: [...CLOUD_VOICES] };
+      return this.calls;
+    },
     "GET /api/cloud/desk": () => this.desk,
     "POST /api/cloud/desk/switch": ({ name, on }) => {
       this.desk = { ...this.desk, [name]: on };
@@ -314,6 +336,26 @@ export class StandIn {
   };
   #passkeyOwner: AccountView | null = null;
 
+  endCall(id: string, seconds: number, result: string): CallsView {
+    this.calls = {
+      ...this.calls,
+      freeSeconds: this.calls.freeSeconds - seconds,
+      calls: this.calls.calls.map((call) =>
+        call.id === id
+          ? {
+              ...call,
+              status: "done",
+              seconds,
+              freeSeconds: seconds,
+              result,
+              turns: seconds === 0 ? [] : [{ who: "bluebox", words: "Hello, this is an AI assistant calling for a customer." }, { who: "them", words: "Yes, we have it." }],
+            }
+          : call,
+      ),
+    };
+    return this.calls;
+  }
+
   #allowed(name: string, headers: Headers): RefusalCode | undefined {
     const open = ["offer", "codes", "sessions", "passkeys/challenge", "passkeys/sign-in", "links/claim"];
     if (open.some((path) => name === `GET /api/cloud/${path}` || name === `POST /api/cloud/${path}`)) return undefined;
@@ -326,6 +368,15 @@ export class StandIn {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith("/api/cloud/")) return undefined;
     this.seen.push(`${request.method} ${pathname}`);
+    if (request.method === "POST" && pathname === "/api/cloud/voice") {
+      const clip = (await request.formData()).get("file");
+      const said = clip instanceof File ? await clip.text() : "";
+      if (!said.includes(CLOUD_VOICE_CONSENT)) {
+        return Response.json({ error: "NO_CONSENT", message: CLOUD_REFUSALS.NO_CONSENT.message }, { status: 400 });
+      }
+      this.calls = { ...this.calls, voiceCopy: { createdAt: NOW }, voices: [CLOUD_OWN_VOICE, ...CLOUD_VOICES] };
+      return Response.json(this.calls);
+    }
     for (const [name, handler] of Object.entries(this.#handlers)) {
       const [method, pattern = ""] = name.split(" ");
       const wanted = pattern.split("/");

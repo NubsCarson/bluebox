@@ -14,6 +14,7 @@ const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly 
   { name: "linksOpen", what: "Links", means: "Links carry requests, and Link plans can be sold" },
   { name: "speakingOpen", what: "Speaking", means: "Hosted speech turns text into sound" },
   { name: "listeningOpen", what: "Listening", means: "Hosted speech turns sound into text" },
+  { name: "callsOpen", what: "Calls", means: "Bluebox makes phone calls for customers, and voices can be copied" },
 ];
 
 function SwitchesWindow({ view }: { readonly view: DeskView }) {

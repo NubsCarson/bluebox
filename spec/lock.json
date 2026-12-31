@@ -119,12 +119,25 @@
         "ea71da0c1e08"
       ],
       "Story: Choose between running Bluebox myself and paying for hosting / Only the hosted service sells, and a copy on my own computer never calls it": [
-        "4806b2e8227d",
+        "6719b24fd8bc",
         "f0e0cfc4d4cb"
       ],
       "Story: Choose between running Bluebox myself and paying for hosting / An address the pages do not know counts as the person's own computer": [
         "7c1f7421f63f",
         "0c67991b8031",
+        "1fc141f995bb"
+      ],
+      "## Story: Start calling as myself from any page": [
+        "385bd61b21aa"
+      ],
+      "Story: Start calling as myself from any page / The start button leads to the one place that can start a person here": [
+        "c0ffed57ee14",
+        "fdddf9b1648a",
+        "1fc141f995bb"
+      ],
+      "Story: Start calling as myself from any page / Visits are counted only on the public pages, and never against a person's wish": [
+        "9707921aeb6a",
+        "67bfefcd40ae",
         "1fc141f995bb"
       ]
     },
@@ -221,7 +234,7 @@
     },
     "spec/core/plans.md": {
       "@document": [
-        "7bd2bfd67f83"
+        "747349dd9937"
       ],
       "## Story: See what hosting costs": [
         "77627bea75df"
@@ -242,6 +255,26 @@
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
         "1105236f2d6c",
         "be7313bc4cb5"
+      ],
+      "## Story: Call as myself with fifteen minutes free": [
+        "21d5fe8f3396"
+      ],
+      "Story: Call as myself with fifteen minutes free / A new person gets fifteen minutes of calls free, once": [
+        "52b98a0e3f07",
+        "bfe337643d61"
+      ],
+      "Story: Call as myself with fifteen minutes free / A call is priced by the second, above what it costs": [
+        "23e9a6ee67ef",
+        "c51b8ea0df55",
+        "db11118f0e8d"
+      ],
+      "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner": [
+        "5d4440459ece",
+        "1935ecf34bbe"
+      ],
+      "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on": [
+        "e3b0c44298fc",
+        "99ed7abab6f8"
       ]
     },
     "spec/index.md": {

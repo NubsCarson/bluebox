@@ -46,6 +46,7 @@ describe("The owner's desk", () => {
     expect((await ann.ask("GET /api/cloud/offer")).prices).toEqual([
       { meter: "SpokenLetters", unitPriceMicros: 30, open: true },
       { meter: "HeardSeconds", unitPriceMicros: 100, open: false },
+      { meter: "CallSeconds", unitPriceMicros: 1500, open: false },
     ]);
     for (const item of ["Scale", "TopUp100"]) {
       expect(await ann.refusal("POST /api/cloud/checkout", { item })).toBe("NOT_OPEN");

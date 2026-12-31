@@ -1,4 +1,4 @@
-// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"; spec/console/index.md, "Story: Start calling as myself from any page"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
@@ -8,9 +8,7 @@ const bodyText = extract((state) => state.document.body?.innerText ?? "");
 
 const pathname = extract((state) => state.document.location.pathname.replace(/\/+$/, "") || "/");
 
-const launcherCount = extract(
-  (state) => state.document.querySelectorAll('a[aria-label*="with bluebox skill"]').length,
-);
+const startCount = extract((state) => state.document.querySelectorAll('a[data-quint="startsAt"]').length);
 
 const homeHref = extract(
   (state) => state.document.querySelector('a[aria-label="bluebox Home"]')?.getAttribute("href") ?? "",
@@ -22,9 +20,7 @@ export const nothingIsSoldAwayFromTheHostedService = always(() => buyingButtons.
 
 export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/");
 
-export const allNineAgentLaunchersStayVisible = always(
-  () => pathname.current !== "/" || launcherCount.current === 9,
-);
+export const theFrontPageAlwaysOffersAStart = always(() => pathname.current !== "/" || startCount.current > 0);
 
 export const zeroPersonalDataLeaks = always(
   () =>

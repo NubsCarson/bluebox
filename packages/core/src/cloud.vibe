@@ -7,7 +7,7 @@ export * as Plans from "../gen/core__plans.effect.vibe"
 
 export const CLOUD_ADDRESS = "https://cloud.blueboxphone.com"
 export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
-export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
+export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "CallSeconds"]
 
 export const CLOUD_VOICES = [
   "asteria",
@@ -36,7 +36,13 @@ export const CLOUD_LIMITS = {
   linkRequestsAtOnce: 8,
   linkAnswerSeconds: 55,
   staleHoldSeconds: 600,
+  callTaskLetters: 1_000,
+  callsShown: 20,
+  callTurns: 60,
 } as const
+
+export const CLOUD_VOICE_CONSENT = "I agree that Bluebox may copy my voice."
+export const CLOUD_OWN_VOICE = "mine"
 
 export const LINK_SCOPES: Readonly<Record<Permission, string>> = {
   VoiceRead: "voice:read",
@@ -94,6 +100,11 @@ export const CLOUD_REFUSALS = {
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
   PROVIDER_FAILED: { status: 502, message: "The speech service did not answer. Nothing was charged." },
+  CALL_RUNNING: { status: 429, message: "A call is already running. Wait for it to end, or hang up." },
+  NO_CALL_TIME: { status: 402, message: "There is less than one minute of call time left. Add money, then try again." },
+  NUMBER_REFUSED: { status: 400, message: "Bluebox calls ordinary phone numbers in the United States and Canada only." },
+  NO_CONSENT: { status: 400, message: `The recording must include you saying: "${CLOUD_VOICE_CONSENT}"` },
+  NO_VOICE: { status: 400, message: "Copy your voice first, or pick a ready-made voice." },
   STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
 } as const
 
@@ -195,6 +206,7 @@ export interface DeskView {
   readonly linksOpen: boolean
   readonly speakingOpen: boolean
   readonly listeningOpen: boolean
+  readonly callsOpen: boolean
   readonly dayTotal: number
   readonly dayLimit: number
   readonly accounts: number
@@ -227,7 +239,32 @@ export interface OwnLinkView {
   readonly allowed: readonly Permission[]
 }
 
-export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen"
+export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen" | "callsOpen"
+
+export type CallStatus = "starting" | "ringing" | "talking" | "done" | "failed"
+
+export interface CallView {
+  readonly id: string
+  readonly number: string
+  readonly task: string
+  readonly voice: string
+  readonly status: CallStatus
+  readonly seconds: number
+  readonly freeSeconds: number
+  readonly charged: number
+  readonly result: string
+  readonly createdAt: number
+  readonly turns: readonly { readonly who: "bluebox" | "them"; readonly words: string }[]
+}
+
+export interface CallsView {
+  readonly open: boolean
+  readonly freeSeconds: number
+  readonly paidSeconds: number
+  readonly voiceCopy: { readonly createdAt: number } | null
+  readonly voices: readonly string[]
+  readonly calls: readonly CallView[]
+}
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
@@ -298,6 +335,13 @@ export interface PersonCalls {
   readonly "POST /api/cloud/checkout": { readonly asks: { readonly item: Item }; readonly gives: { readonly url: string } }
   readonly "POST /api/cloud/checkout/arrived": { readonly asks: { readonly session: string }; readonly gives: WalletView }
   readonly "POST /api/cloud/portal": { readonly asks: null; readonly gives: { readonly url: string } }
+  readonly "GET /api/cloud/calls": { readonly asks: null; readonly gives: CallsView }
+  readonly "POST /api/cloud/calls": {
+    readonly asks: { readonly to: string; readonly task: string; readonly voice: string }
+    readonly gives: CallsView
+  }
+  readonly "POST /api/cloud/calls/:id/end": { readonly asks: null; readonly gives: CallsView }
+  readonly "DELETE /api/cloud/voice": { readonly asks: null; readonly gives: CallsView }
 }
 
 export interface OwnerCalls {

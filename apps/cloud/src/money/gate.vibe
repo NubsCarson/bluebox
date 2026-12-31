@@ -13,6 +13,7 @@ export interface DeskRow {
   readonly linksOpen: boolean
   readonly speakingOpen: boolean
   readonly listeningOpen: boolean
+  readonly callsOpen: boolean
   readonly day: number
   readonly dayTotal: number
   readonly dayLimit: number
@@ -30,6 +31,7 @@ export effect function readDesk(db: D1Database): DeskRow!! {
     linksOpen: row?.links_open === 1,
     speakingOpen: row?.speaking_open === 1,
     listeningOpen: row?.listening_open === 1,
+    callsOpen: row?.calls_open === 1,
     day: row?.day ?? 0,
     dayTotal: row?.day_total ?? 0,
     dayLimit: row?.day_limit ?? 0,
@@ -44,6 +46,7 @@ export function deskState(row: DeskRow): Desk {
       ...(row.linksOpen ? (["Links"] as const) : []),
       ...(row.speakingOpen ? (["Speaking"] as const) : []),
       ...(row.listeningOpen ? (["Listening"] as const) : []),
+      ...(row.callsOpen ? (["Calls"] as const) : []),
     ],
     day: row.day,
     dayTotal: row.dayTotal,

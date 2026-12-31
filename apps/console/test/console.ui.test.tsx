@@ -1,9 +1,7 @@
 // @vitest-environment happy-dom
 // spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
-import fs from "node:fs";
-import path from "node:path";
 import { withBlueboxStore } from "@bluebox/cli";
-import { BLUEBOX_VERSION, type ConsoleSnapshot } from "@bluebox/core";
+import type { ConsoleSnapshot } from "@bluebox/core";
 import { Effect } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -80,137 +78,30 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     );
   }
 
-  test("renders / landing with Woz hardware hub, 9 agent launchers, 2600 Hz showcase, interactive posture bento, copy buttons, and quickstart", async () => {
+  test('renders / with one headline and a start button that opens this copy\'s Control Panel (spec/console/index.md, "Story: Start calling as myself from any page")', async () => {
     stubDisconnectedEndpoint();
     const { container, root } = mountRoot();
 
     await act(async () => {
-      root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
+      root.render(<App initialPath="/" />);
       await flushMicrotasks();
     });
 
-    const homeLink = container.querySelector('a[aria-label="bluebox Home"]');
-    expect(homeLink?.getAttribute("href")).toBe("/");
-    expect(container.textContent).toContain("Own your");
-    expect(container.textContent).toContain("voice.");
-    expect(container.textContent).toContain("Rules proved in Dafny");
-
-    const launchers = Array.from(container.querySelectorAll('a[aria-label*="with bluebox skill"]'));
-    expect(launchers).toHaveLength(9);
-    const hrefs = launchers.map((el) => el.getAttribute("href") ?? "");
-    expect(hrefs.some((href) => href.startsWith("antigravity://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("codex://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("claude://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("grokbot://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("https://chatgpt.com/"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("cursor://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("openclaw://"))).toBe(true);
-    expect(hrefs.some((href) => href.startsWith("hermes://"))).toBe(true);
-
-    const hwImg = container.querySelector('img[src="/bluebox-hardware.png"]');
-    expect(hwImg).not.toBeNull();
-    expect(container.textContent).toContain("Paradee-8M · 84 ms");
-    expect(container.textContent).toContain("Phonon-2 · 47 ms");
-    const benchmarks = fs.readFileSync(path.join(import.meta.dirname, "../../../docs/BENCHMARKS.md"), "utf8");
-    expect(benchmarks).toContain("| `paradee-8m` | `af_heart` | 5.30s | **84.0 ms** |");
-    expect(benchmarks).toContain("| `phonon-2` | paradee-8m wav | 5.30s | **47.4 ms** |");
-    expect(container.textContent).toContain(`Bluebox ${BLUEBOX_VERSION}`);
-    expect(container.textContent).toContain("Browser demo · install locally to run live");
-
-    act(() => {
-      findButton(container, "2600 Hz").click();
-    });
-    expect(container.textContent).toContain("2600 Hz");
-
-    await act(async () => {
-      findButton(container, "Hear Paradee-8M").click();
-      await flushMicrotasks();
-    });
-    expect(container.textContent).toContain("Paradee-8M sample");
-
-    const localSafeBtn = findButton(container, "LocalSafe");
-    const liveAutoBtn = findButton(container, "LiveAutonomous");
-    act(() => {
-      localSafeBtn.click();
-    });
-    expect(localSafeBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Outbound phone dialing stays hard-blocked.");
-    act(() => {
-      liveAutoBtn.click();
-    });
-    expect(liveAutoBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Calls to your saved numbers go out without asking.");
-
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText },
-    });
-
-    const copyPromptButton = container.querySelector('button[aria-label="Copy SKILL.md prompt"]') as HTMLButtonElement;
-    await act(async () => {
-      copyPromptButton.click();
-      await Promise.resolve();
-    });
-    expect(writeText).toHaveBeenCalledWith("Read http://127.0.0.1:4290/SKILL.md and follow it.");
-
-    const copyQuickstartButton = container.querySelector(
-      'button[aria-label="Copy quickstart commands"]',
-    ) as HTMLButtonElement;
-    await act(async () => {
-      copyQuickstartButton.click();
-      await Promise.resolve();
-    });
-    expect(writeText).toHaveBeenCalledWith(
-      "curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh\n~/.local/bin/bluebox serve --spawn-voice",
-    );
-
-    const quickstartRegion = container.querySelector('pre[role="region"]');
-    expect(quickstartRegion?.getAttribute("tabindex")).toBe("0");
-  });
-
-  test("lights up live Open Console pill on / and auditions Paradee-8M when daemon is live", async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: string }[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const method = init?.method ?? "GET";
-      const body = typeof init?.body === "string" ? init.body : "";
-      requests.push({ url, method, body });
-      if (url.endsWith("/health")) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ ok: true, service: "bluebox" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), {
-          status: 200,
-          headers: { "content-type": "audio/wav" },
-        }),
-      );
-    });
-
-    const { container, root } = mountRoot();
-    await act(async () => {
-      root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
-      await flushMicrotasks();
-    });
-
-    const liveConsoleLink = container.querySelector('a[aria-label="Open Console"]');
-    expect(liveConsoleLink?.getAttribute("href")).toBe("/console");
-    expect(liveConsoleLink?.querySelector('[data-bbx="pulse"]')).not.toBeNull();
-
-    await act(async () => {
-      findButton(container, "Hear Paradee-8M").click();
-      await flushMicrotasks();
-    });
-
-    const ttsReq = requests.find((r) => r.url.endsWith("/tts/bytes"));
-    expect(ttsReq?.method).toBe("POST");
-    expect(ttsReq?.body).toContain('"paradee-8m"');
-    expect(ttsReq?.body).toContain('"af_heart"');
+    expect(container.querySelector('a[aria-label="bluebox Home"]')?.getAttribute("href")).toBe("/");
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("h1")?.textContent).toBe("Never make a phone call again.");
+    const starts = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[data-quint="startsAt"]'));
+    expect(starts.length).toBeGreaterThan(1);
+    for (const start of starts) {
+      expect(start.dataset.story).toBe('spec/console/index.md, "Story: Start calling as myself from any page"');
+      expect(start.getAttribute("href")).toBe("/console");
+    }
+    expect(starts.map((start) => start.textContent)).toEqual(["Dashboard", "Try For Free"]);
+    expect(Array.from(container.querySelector("main")?.children ?? [], (part) => part.getAttribute("aria-label") ?? part.getAttribute("data-bbx"))).toEqual(["hero", "Pricing"]);
+    expect(Array.from(container.querySelectorAll("header a"), (link) => link.textContent)).toEqual(["Bluebox", "Dashboard"]);
+    expect(container.textContent).not.toMatch(/Every call says|Your next call is on us|Questions/);
+    expect(Array.from(container.querySelectorAll("a"), (anchor) => anchor.href).filter((href) => /github|vibestack|vibelang/i.test(href))).toEqual([]);
+    expect(container.textContent).not.toMatch(/open source|GitHub|MIT/);
   });
 
   test("renders /console offline connection card without fake static data when daemon is disconnected", async () => {
@@ -218,7 +109,7 @@ describe('Bluebox Console UI (spec/policy/index.md, "Story: Isolate provider sec
     const { container, root } = mountRoot();
 
     await act(async () => {
-      root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+      root.render(<App initialPath="/console" />);
       await flushMicrotasks();
     });
 
@@ -299,7 +190,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+    root.render(<App initialPath="/console" />);
     unmount = () => {
       root.unmount();
       container.remove();

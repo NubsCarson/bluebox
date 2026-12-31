@@ -9,7 +9,7 @@ export function leaveTo(address: string): string {
   return "";
 }
 
-const OUR_PAGES = /^\/(?:account|billing|desk|prices|approve\/[A-Za-z0-9_-]{1,128})$/;
+const OUR_PAGES = /^\/(?:account|billing|calls|desk|approve\/[A-Za-z0-9_-]{1,128})$/;
 
 export function nextPage(raw: string | null): string {
   const url = raw !== null && URL.canParse(raw, window.location.origin) ? new URL(raw, window.location.origin) : undefined;

@@ -12,8 +12,16 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "To stop people from guessing codes.",
   },
   {
-    what: "A fingerprint (hash) of your email after you delete an account that ever paid or was on hold, for 180 days",
-    why: "So that a hold or a debt does not go away with the account. If there is one, we keep it until that is settled.",
+    what: "A fingerprint (hash) of your email after you delete an account that ever paid, was on hold or used free call time, for 180 days",
+    why: "So that a hold or a debt does not go away with the account, and free minutes are given once. If there is a hold or a debt, we keep it until that is settled.",
+  },
+  {
+    what: "Your calls: the number, what you asked for, what was said as text, and the report",
+    why: "So you can read what happened. They are removed when you delete your account.",
+  },
+  {
+    what: "That you have a copy of your voice, and when it was made",
+    why: "To use it in your calls only. Deleting the copy or the account removes it.",
   },
   { what: "Your passkeys' public halves", why: "To check your sign-in. The private half never leaves your device." },
   { what: "Names you give to projects, keys, links and passkeys", why: "So you can tell them apart." },
@@ -44,13 +52,39 @@ export default function PrivacyPage() {
         We do not store the text you speak, the sound you send, or what an agent says to your Bluebox over a link. They
         pass through and are gone.
       </p>
-      <p>We do not sell data. The pages have no ads and no trackers.</p>
+      <p>
+        We do not keep the sound of a call, or the recording you send to copy your voice. We keep what was said in a call
+        as text, so you can read it.
+      </p>
+      <p>We do not sell data. The pages have no ads.</p>
+
+      <h2>Counting visits</h2>
+      <p>
+        The pages that anyone may read can count visits with Google Analytics: which page was opened, where the
+        visit came from, and whether a start button was pressed. Advertising features are switched off. Account pages are
+        never counted. Neither is a copy on your own
+        computer, or a browser that asks not to be tracked (Do Not Track or Global Privacy Control).
+      </p>
 
       <h2>Who else handles data for us</h2>
       <ul>
         <li>
           <strong>Cloudflare</strong> runs the service, stores the list above, sends the sign-in emails and runs hosted
           speech.
+        </li>
+        <li>
+          <strong>Google</strong> counts visits to the public pages, where that is switched on.
+        </li>
+        <li>
+          <strong>Twilio</strong> carries the phone calls. It sees the number called and carries the sound of the call.
+        </li>
+        <li>
+          <strong>Cartesia</strong> makes and keeps the copy of your voice, and speaks with it in your calls, until you delete
+          the copy or your account.
+        </li>
+        <li>
+          <strong>Anthropic</strong> reads the task you wrote and what was said in the call, to choose what Bluebox says
+          next.
         </li>
         <li>
           <strong>Stripe</strong> takes payments. It keeps your card, your invoices and the address you give it. We never see
@@ -65,7 +99,8 @@ export default function PrivacyPage() {
       </p>
 
       <h2>Cookies</h2>
-      <p>One, while you are signed in. It only keeps you signed in.</p>
+      <p>One of ours, while you are signed in. It only keeps you signed in.</p>
+      <p>Where visits are counted, Google Analytics sets its own cookies to tell one visit from the next.</p>
     </Draft>
   );
 }

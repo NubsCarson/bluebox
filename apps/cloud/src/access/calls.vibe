@@ -1,4 +1,5 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { closeCalls } from "../calls/book.vibe"
 import type { AccountView } from "@bluebox/core"
 import { isFresh } from "../../gen/cloud__access.ts"
 import { one, sql, together } from "../db.vibe"
@@ -92,6 +93,7 @@ export const accessPersonCalls: PersonHandlers<
   "GET /api/cloud/account": show,
   "DELETE /api/cloud/account": effect (asked, person) => {
     try countTry(asked, "stripe-close", person.accountId)
+    try closeCalls(asked.env, person.accountId, asked.now)
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
     return { gives: null, cookie: NO_COOKIE }

@@ -1,14 +1,11 @@
 import { Alert, cn, focusRing } from "@repo/ui";
 import { Component, lazy, Suspense, type ReactNode } from "react";
-import { AgentLauncherBar } from "./components/AgentLauncherBar.tsx";
-import { BentoShowcase } from "./components/BentoShowcase.tsx";
-import { CopyButton } from "./components/CopyButton.tsx";
-import { HardwareShowcase } from "./components/HardwareShowcase.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
-import { INSTALL_LINE, START_LINE } from "./commands.ts";
 import { pageAt } from "./pages.ts";
-import { hostedAddress, surroundings } from "./place.ts";
+import { hostedAddress, placeForNow, surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
+import { sitePageAt } from "./site/pages.tsx";
+import { HomePage } from "./site/Site.tsx";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
 
@@ -23,83 +20,9 @@ function readAddress(initialPath?: string): URL {
   return new URL(initialPath ?? window.location.href, defaultOrigin());
 }
 
-const QUICKSTART_SNIPPET = `${INSTALL_LINE}
-${START_LINE}`;
-
-function WaysToUse({ hostingOpen }: { readonly hostingOpen: boolean }) {
-  return (
-    <SystemWindow title="Two ways to use it" ariaLabel="Two ways to use it" paneClassName="p-5 sm:p-7">
-      <div data-sys="words" className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-        <div className="flex flex-col items-start gap-3">
-          <h2 data-sys="chicago" className="text-xl font-bold">
-            Run it yourself
-          </h2>
-          <p>Free and complete, on your own computer. No account.</p>
-          <a href="/run" data-sys="btn" className={cn("btn btn-default text-foreground no-underline", focusRing)}>
-            How to run it
-          </a>
-        </div>
-        <div className="flex flex-col items-start gap-3">
-          <h2 data-sys="chicago" className="text-xl font-bold">
-            Let us host a part
-          </h2>
-          <p>
-            One address that lets online agents use your Bluebox, for a monthly price.
-            {hostingOpen ? null : " Not open yet."}
-          </p>
-          <a href="/prices" data-sys="btn" className={cn("btn text-foreground no-underline", focusRing)}>
-            See the prices
-          </a>
-        </div>
-      </div>
-    </SystemWindow>
-  );
-}
-
-function PublicLandingMain({
-  nodeOrigin,
-  liveNodeDetected,
-  hostingOpen,
-}: {
-  readonly nodeOrigin: string;
-  readonly liveNodeDetected: boolean;
-  readonly hostingOpen: boolean;
-}) {
-  return (
-    <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-6">
-      <AgentLauncherBar nodeOrigin={nodeOrigin} />
-
-      <WaysToUse hostingOpen={hostingOpen} />
-
-      <HardwareShowcase liveNodeDetected={liveNodeDetected} />
-
-      <BentoShowcase />
-
-      <SystemWindow title="Quickstart" ariaLabel="Quickstart commands" collapsible paneClassName="p-5 sm:p-6">
-        <figure className="flex flex-col gap-3">
-          <figcaption id="quickstart-caption" className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span>Run locally (needs Node 26, pnpm 10 and uv)</span>
-            <CopyButton text={QUICKSTART_SNIPPET} variant="subtle" ariaLabel="Copy quickstart commands" />
-          </figcaption>
-          <pre
-            role="region"
-            aria-labelledby="quickstart-caption"
-            tabIndex={0}
-            data-sys="monaco"
-            className="overflow-x-auto border-2 border-border bg-card p-3.5 text-xs leading-relaxed text-foreground"
-          >
-            <code>{QUICKSTART_SNIPPET}</code>
-          </pre>
-        </figure>
-      </SystemWindow>
-    </main>
-  );
-}
-
 function LoadingFallback({ title, what }: { readonly title: string; readonly what: string }) {
   return (
     <AppShell
-      onHomePage={false}
       statusSlot={
         <span aria-label="Page state" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
           Loading
@@ -130,7 +53,6 @@ class PageErrorBoundary extends Component<{ readonly children: ReactNode }, Erro
     if (this.state.error !== null) {
       return (
         <AppShell
-          onHomePage={false}
           statusSlot={
             <span aria-label="Page state" data-sys="monaco" className="border border-border bg-card px-2 py-0.5 text-xs">
               Error
@@ -139,7 +61,7 @@ class PageErrorBoundary extends Component<{ readonly children: ReactNode }, Erro
         >
           <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
             <SystemWindow title="That did not work" className="mx-auto mt-6 w-full max-w-lg" paneClassName="flex flex-col gap-4">
-              <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
+              <h1 className="text-lg font-bold text-foreground">
                 This page did not load
               </h1>
               <Alert variant="destructive">{this.state.error.message}</Alert>
@@ -165,13 +87,7 @@ class PageErrorBoundary extends Component<{ readonly children: ReactNode }, Erro
   }
 }
 
-export function App({
-  nodeOrigin = defaultOrigin(),
-  initialPath,
-}: {
-  readonly nodeOrigin?: string;
-  readonly initialPath?: string;
-}) {
+export function App({ initialPath }: { readonly initialPath?: string }) {
   const address = readAddress(initialPath);
   if (address.pathname.split("/")[1] === "console") {
     return (
@@ -194,33 +110,11 @@ export function App({
     );
   }
 
-  return <HomePage nodeOrigin={nodeOrigin} />;
+  return <SitePages address={address} />;
 }
 
-function HomePage({ nodeOrigin }: { readonly nodeOrigin: string }) {
+function SitePages({ address }: { readonly address: URL }) {
   const here = useResource(surroundings);
-  const hosted = here.place === "HostedService";
-  return (
-    <AppShell
-      onHomePage
-      statusSlot={
-        <a
-          href={hosted ? "/account" : "/console"}
-          aria-label={hosted ? "Open your account" : "Open Console"}
-          data-sys="btn"
-          className={cn("btn inline-flex items-center gap-1.5 text-foreground no-underline", focusRing)}
-        >
-          {here.live ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
-          <span className="hidden sm:inline">{hosted ? "Your account" : "Open Console"}</span>
-          <span className="sm:hidden">{hosted ? "Account" : "Console"}</span>
-        </a>
-      }
-    >
-      <PublicLandingMain
-        nodeOrigin={nodeOrigin}
-        liveNodeDetected={here.live}
-        hostingOpen={hosted || hostedAddress() !== undefined}
-      />
-    </AppShell>
-  );
+  const site = { place: here.settled ? here.place : placeForNow(), hosted: hostedAddress() };
+  return sitePageAt(address.pathname, site) ?? <HomePage {...site} />;
 }

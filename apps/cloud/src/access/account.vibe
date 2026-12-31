@@ -177,6 +177,7 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
       db,
       `UPDATE accounts SET email = NULL, closed_at = ?1, email_mark = CASE
          WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?2) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?2)
+           OR EXISTS (SELECT 1 FROM call_time WHERE account_id = ?2 AND free_used > 0)
          THEN ?3 END
        WHERE id = ?2`,
       now,

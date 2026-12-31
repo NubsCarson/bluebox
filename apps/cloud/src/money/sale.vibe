@@ -12,6 +12,7 @@ import { hasEnded, listPriceInStripe, priceOnSale } from "./payments.vibe"
 import { pathPart } from "./platform.ts"
 import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
 import { readWallet } from "./wallet.vibe"
+import { callsReady } from "../calls/carrier.vibe"
 import { lookAgain } from "./webhook.vibe"
 
 const MOST_ORDERS = 10
@@ -22,7 +23,7 @@ function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    (desk.speakingOpen || desk.listeningOpen) && !desk.stopped,
+    (desk.speakingOpen || desk.listeningOpen || desk.callsOpen) && !desk.stopped,
   )
 }
 
@@ -31,6 +32,7 @@ export effect function offer(env: Env): OfferView!! {
   const open: Readonly<Record<Plans.Meter, boolean>> = {
     SpokenLetters: desk.speakingOpen && !desk.stopped,
     HeardSeconds: desk.listeningOpen && !desk.stopped,
+    CallSeconds: Plans.callsOffered(desk.callsOpen && !desk.stopped, callsReady(env)),
   }
   return {
     signupsOpen: newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env),

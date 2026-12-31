@@ -1,0 +1,38 @@
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada"
+import type { Plans } from "@bluebox/core"
+
+const ABROAD_AREAS: readonly string[] = [
+  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849",
+  "868", "869", "876",
+]
+const PREMIUM_AREAS: readonly string[] = ["900"]
+const PREMIUM_EXCHANGES: readonly string[] = ["976"]
+
+export interface Dialed {
+  readonly kind: Plans.NumberKind
+  readonly number: string
+}
+
+export function readNumber(raw: string): Dialed {
+  const typed = raw.trim()
+  const digits = typed.replace(/[\s().-]/g, "")
+  if (!/^\+?\d+$/.test(digits)) {
+    return { kind: "NotANumber", number: "" }
+  }
+  const plain = digits.replace(/^\+/, "")
+  if (/^(?:[2-9]11|988)$/.test(plain)) {
+    return { kind: "EmergencyNumber", number: plain }
+  }
+  if (digits.startsWith("+") && !plain.startsWith("1")) {
+    return { kind: plain.length >= 7 && plain.length <= 15 ? "AbroadNumber" : "NotANumber", number: `+${plain}` }
+  }
+  const [, area = "", exchange = "", line = ""] = /^1?([2-9]\d{2})([2-9]\d{2})(\d{4})$/.exec(plain) ?? []
+  if (line === "" || /^[2-9]11$/.test(area) || /^[2-9]11$/.test(exchange)) {
+    return { kind: "NotANumber", number: "" }
+  }
+  const number = `+1${area}${exchange}${line}`
+  if (PREMIUM_AREAS.includes(area) || PREMIUM_EXCHANGES.includes(exchange)) {
+    return { kind: "PremiumNumber", number }
+  }
+  return { kind: ABROAD_AREAS.includes(area) ? "AbroadNumber" : "OrdinaryNumber", number }
+}

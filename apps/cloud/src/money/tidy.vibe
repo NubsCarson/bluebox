@@ -34,7 +34,7 @@ effect function giveBackOpenJobs(db: D1Database, now: number): void!! {
            JOIN wallet_lines AS job
              ON job.account_id = wallets.account_id AND job.kind = 'hold'
              AND job.hold_id = json_extract(open.value, '$.id')
-           WHERE json_array_length(wallets.state, '$.holds') > 0 AND job.at <= ?
+           WHERE json_array_length(wallets.state, '$.holds') > 0 AND job.service IS NOT 'Calls' AND job.at <= ?
            LIMIT ?`,
         )
         .bind(now - CLOUD_LIMITS.staleHoldSeconds, MOST_JOBS_AT_ONCE)

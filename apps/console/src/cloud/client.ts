@@ -1,4 +1,4 @@
-import type { AccountView, AskView, CloudCalls, DeskView, OfferView, RefusalCode, WalletView } from "@bluebox/core";
+import type { AccountView, AskView, CallsView, CloudCalls, DeskView, OfferView, RefusalCode, WalletView } from "@bluebox/core";
 import { withTimeout } from "../timeout.ts";
 
 export interface Refusal {
@@ -41,6 +41,7 @@ function has<T>(fields: Readonly<Partial<Record<keyof T & string, FieldKind>>>):
 const isAccount = has<AccountView>({ id: "string", email: "string", owner: "boolean", passkeys: "list", projects: "list" });
 const isWallet = has<WalletView>({ left: "number", stopped: "boolean", frozen: "boolean", plan: "record", lines: "list" });
 const isDesk = has<DeskView>({ stopped: "boolean", dayTotal: "number", dayLimit: "number", held: "list", attention: "list" });
+const isCalls = has<CallsView>({ open: "boolean", freeSeconds: "number", paidSeconds: "number", voices: "list", calls: "list" });
 const isUrl = has<{ readonly url: string }>({ url: "string" });
 const isCode = has<{ readonly code: string; readonly account: AccountView }>({ code: "string", account: "record" });
 const isNothing = (value: unknown): value is null => value === null;
@@ -73,6 +74,10 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "POST /api/cloud/checkout": isUrl,
   "POST /api/cloud/checkout/arrived": isWallet,
   "POST /api/cloud/portal": isUrl,
+  "GET /api/cloud/calls": isCalls,
+  "POST /api/cloud/calls": isCalls,
+  "POST /api/cloud/calls/:id/end": isCalls,
+  "DELETE /api/cloud/voice": isCalls,
   "GET /api/cloud/desk": isDesk,
   "POST /api/cloud/desk/switch": isDesk,
   "POST /api/cloud/desk/day-limit": isDesk,
@@ -117,5 +122,25 @@ export async function callCloud<K extends keyof CloudCalls>(name: K, sending: Se
     return ANSWERS[name](body) ? { ok: true, gives: body } : noAnswer(method);
   } catch {
     return noAnswer(method);
+  }
+}
+
+export async function sendVoice(clip: File): Promise<Reply<CallsView>> {
+  const form = new FormData();
+  form.set("file", clip);
+  try {
+    const response = await fetch("/api/cloud/voice", {
+      method: "POST",
+      headers: { accept: "application/json", "x-bluebox": "1" },
+      body: form,
+      signal: withTimeout(undefined, ANSWER_TIMEOUT_MS) ?? null,
+    });
+    const body = (await response.json()) as unknown;
+    if (!response.ok) {
+      return isRefusal(body) ? { ok: false, refusal: body } : noAnswer("POST");
+    }
+    return isCalls(body) ? { ok: true, gives: body } : noAnswer("POST");
+  } catch {
+    return noAnswer("POST");
   }
 }

@@ -1,0 +1,93 @@
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on"
+import { utf8Decode } from "@bluebox/core"
+import { standInAddress, type Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { hasModels } from "../speech/model.ts"
+import { ask, carrierSignature, sameText } from "./outside.ts"
+
+const RING_SECONDS = 30
+
+interface Carrier {
+  readonly address: string
+  readonly account: string
+  readonly token: string
+  readonly from: string
+}
+
+function carrierOf(env: Env): Carrier | undefined {
+  const { TWILIO_ACCOUNT_SID: account = "", TWILIO_AUTH_TOKEN: token = "", TWILIO_FROM_NUMBER: from = "" } = env
+  return account === "" || token === "" || from === ""
+    ? undefined
+    : { address: standInAddress(env.CLOUD_CARRIER_API) ?? "https://api.twilio.com", account, token, from }
+}
+
+export function brainOf(env: Env): { readonly key: string; readonly address: string | undefined; readonly model: string } | undefined {
+  const address = standInAddress(env.CLOUD_BRAIN_API)
+  const key = env.ANTHROPIC_API_KEY ?? (address === undefined ? "" : "stand-in")
+  return key === "" || env.CLOUD_BRAIN_MODEL === "" ? undefined : { key, address, model: env.CLOUD_BRAIN_MODEL }
+}
+
+export function callsReady(env: Env): boolean {
+  return carrierOf(env) !== undefined && brainOf(env) !== undefined && hasModels(env)
+}
+
+function publicAddress(env: Env, path: string): string {
+  return `${new URL(env.CLOUD_PUBLIC_URL).origin}${path}`
+}
+
+effect function askCarrier(env: Env, path: string, form: Readonly<Record<string, string>>): Readonly<Record<string, unknown>>!Refused {
+  const carrier = carrierOf(env)
+  if (carrier === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const answer =
+    tryPromise(() =>
+      ask({
+        url: `${carrier.address}/2010-04-01/Accounts/${carrier.account}/${path}`,
+        method: "POST",
+        headers: { authorization: `Basic ${btoa(`${carrier.account}:${carrier.token}`)}` },
+        form: new URLSearchParams({ ...form }).toString(),
+      }),
+    ) catch effect () => {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  const body = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as unknown) catch () => null
+  if (answer.status >= 300 || typeof body !== "object" || body === null) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return body as Readonly<Record<string, unknown>>
+}
+
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used"
+export effect function placeCall(
+  env: Env,
+  call: { readonly id: string; readonly to: string; readonly secret: string; readonly seconds: number },
+): string!Refused {
+  const stream = publicAddress(env, `/carrier/stream/${call.id}`).replace(/^http/, "ws")
+  const answer = try askCarrier(env, "Calls.json", {
+    To: call.to,
+    From: carrierOf(env)?.from ?? "",
+    Twiml: `<Response><Connect><Stream url="${stream}"><Parameter name="secret" value="${call.secret}"/></Stream></Connect></Response>`,
+    StatusCallback: publicAddress(env, `/carrier/status/${call.id}`),
+    Timeout: String(RING_SECONDS),
+    TimeLimit: String(call.seconds),
+  })
+  if (typeof answer.sid !== "string" || !/^[A-Za-z0-9]{2,64}$/.test(answer.sid)) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return answer.sid
+}
+
+export effect function endCall(env: Env, carrierId: string): void!Refused {
+  try askCarrier(env, `Calls/${carrierId}.json`, { Status: "completed" })
+}
+
+export effect function cameFromCarrier(env: Env, path: string, fields: URLSearchParams, signature: string): boolean!! {
+  const token = carrierOf(env)?.token
+  if (token === undefined || signature === "") {
+    return false
+  }
+  const signed = [...new Set(fields.keys())].sort().reduce((text, name) => `${text}${name}${fields.get(name) ?? ""}`, publicAddress(env, path))
+  const expected = tryPromise(() => carrierSignature(token, signed)) catch () => ""
+  return expected !== "" && sameText(expected, signature)
+}

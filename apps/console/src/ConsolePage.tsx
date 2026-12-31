@@ -45,10 +45,10 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
 
 function ConsoleOfflineView({ statusBadge, locked }: { readonly statusBadge: React.ReactNode; readonly locked: boolean }) {
   return (
-    <AppShell onHomePage={false} statusSlot={statusBadge}>
+    <AppShell statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
         <SystemWindow title={locked ? "Control Panel Locked" : "Daemon Offline"} className="mx-auto mt-6 w-full max-w-xl" paneClassName="flex flex-col gap-4">
-          <h1 data-sys="chicago" className="text-lg font-bold text-foreground">
+          <h1 className="text-lg font-bold text-foreground">
             {locked ? "Open the Control Panel From Your Terminal" : "No Local Bluebox Daemon Connected"}
           </h1>
           <pre
@@ -92,7 +92,7 @@ function ConsoleHeader({
     <div className="flex flex-col gap-4 border-b border-border pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 data-sys="chicago" className="text-xl font-bold text-foreground">
+          <h1 className="text-xl font-bold text-foreground">
             Control Panel
           </h1>
           <output aria-label="Active posture" data-sys="monaco" className="border border-border bg-secondary px-2 py-0.5 text-xs">
@@ -180,7 +180,7 @@ export default function ConsolePage() {
 
   if (connectionState === "connecting") {
     return (
-      <AppShell onHomePage={false} statusSlot={statusBadge}>
+      <AppShell statusSlot={statusBadge}>
         <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6">
           <SystemWindow title="Control Panel" className="mx-auto mt-6 w-full max-w-lg" paneClassName="text-center">
             <h1 className="text-base font-bold text-foreground">Connecting to Bluebox…</h1>
@@ -208,7 +208,7 @@ export default function ConsolePage() {
   ];
 
   return (
-    <AppShell onHomePage={false} statusSlot={statusBadge}>
+    <AppShell statusSlot={statusBadge}>
       <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-6 pb-20 sm:px-6">
         <SystemWindow
           id="console"

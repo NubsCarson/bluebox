@@ -38,13 +38,13 @@ function MoneyWindow({ money, offer }: { readonly money: WalletView; readonly of
         <dl className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <dt>Left to spend</dt>
-            <dd data-sys="chicago" className="text-3xl font-bold">
+            <dd className="text-3xl font-bold">
               {dollars(money.left)}
             </dd>
           </div>
           <div>
             <dt>Used today</dt>
-            <dd data-sys="chicago" className="text-xl">
+            <dd className="text-xl">
               {dollars(money.usedToday)} of {dollars(money.dayLimitToday)}
             </dd>
           </div>
@@ -58,6 +58,9 @@ function MoneyWindow({ money, offer }: { readonly money: WalletView; readonly of
           >
             {money.stopped ? "Allow work again" : "Stop all work"}
           </PressButton>
+          <LinkButton href="/calls" strong>
+            Calls
+          </LinkButton>
           <LinkButton href="/billing">Billing</LinkButton>
         </div>
         <Problem message={work.problem} />
@@ -243,7 +246,7 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
         data-story='spec/core/link.md, "Story: Reach my own Bluebox from an online agent"'
         className="flex flex-col gap-3"
       >
-        <h3 data-sys="chicago" className="text-xl font-bold">
+        <h3 className="text-xl font-bold">
           Links
         </h3>
         <p>A link lets online agents use the Bluebox on your own computer. Your computer must be awake.</p>
@@ -275,7 +278,7 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
         data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
         className="flex flex-col gap-3"
       >
-        <h3 data-sys="chicago" className="text-xl font-bold">
+        <h3 className="text-xl font-bold">
           Keys
         </h3>
         <p>A key lets your own programs use hosted speech and the links in this project. Keep it secret.</p>
@@ -355,7 +358,7 @@ function YouWindow({ person }: { readonly person: AccountView }) {
       <SystemWindow title="You" paneClassName="flex flex-col gap-4 p-5 sm:p-7">
         <p className="break-words">Signed in as {person.email}</p>
         <div className="flex flex-col gap-2">
-          <h3 data-sys="chicago" className="text-xl font-bold">
+          <h3 className="text-xl font-bold">
             Passkeys
           </h3>
           <p>A passkey signs you in with your fingerprint, face or device code. No email needed.</p>

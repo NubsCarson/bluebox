@@ -15,6 +15,7 @@
     "walk": "node test/walk.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "catalog:",
     "@bluebox/core": "workspace:*",
     "@bluebox/mcp": "workspace:*",
     "@modelcontextprotocol/sdk": "catalog:",

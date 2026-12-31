@@ -1,4 +1,4 @@
-// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+// spec/core/plans.md, "Story: See what hosting costs"; spec/core/plans.md, "Story: Call as myself with fifteen minutes free"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
@@ -35,7 +35,7 @@ function open(path: string): void {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  root.render(<App initialPath={path} nodeOrigin={window.location.origin} />);
+  root.render(<App initialPath={path} />);
 }
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -122,16 +122,17 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
   });
 
   test("a new person sees the price, signs up, pays once and sees the plan", async () => {
-    open("/prices");
-    await expect.element(link("Get Link")).toBeVisible();
+    open("/");
+    await expect.element(words("Your first 15 minutes of calls")).toBeVisible();
+    await expect.element(words("A minute, after that")).toBeVisible();
+    await expect.element(link("Try For Free")).toBeVisible();
+    await words("Every price").click();
     await expect.element(words("The highest limit is $25 a day, and $10 a day until seven days after your first payment.")).toBeVisible();
-    await expect.element(words("All customers together can use $50 a day.")).toBeVisible();
-    await expect.element(words("It makes no real phone calls")).toBeVisible();
-    await expect.element(words("It does not copy voices")).toBeVisible();
-    await expect.element(words("only while your computer is awake")).toBeVisible();
+    await expect.element(words("You pay first and spend after. At zero, work stops. You never get a bill for more.")).toBeVisible();
+    expect(page.getByRole("link", { name: /Blog|Prices/ }).elements().filter((found) => found.closest("header") !== null)).toHaveLength(0);
     await looksRight();
 
-    await link("Get Link").click();
+    open("/billing?item=Link");
     await expect.element(link("Sign in")).toBeVisible();
     await looksRight();
     await link("Sign in").click();
@@ -160,6 +161,62 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("Then it renews.")).toBeVisible();
     await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
     await looksRight();
+  });
+
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
+  test("a person makes a free call, reads the report, and copies their voice only with a recorded yes", async () => {
+    const story = 'spec/core/plans.md, "Story: Call as myself with fifteen minutes free"';
+    const choose = (said: string) => {
+      const input = page.getByLabelText("Your recording").element() as HTMLInputElement;
+      const files = new DataTransfer();
+      files.items.add(new File([said], "me.webm", { type: "audio/webm" }));
+      input.files = files.files;
+    };
+    const ask = async (number: string) => {
+      await page.getByLabelText("Number to call").fill(number);
+      await page.getByLabelText("What should Bluebox do?").fill("Ask whether they have it in stock.");
+      await button("Call").click();
+    };
+    open("/sign-in?next=/calls");
+    await signIn("ann@example.com");
+    await expect.element(page.getByRole("heading", { level: 1 })).toHaveTextContent("Calls");
+    await expect.element(words("15 minutes free")).toBeVisible();
+    expect(container?.querySelector('form[data-quint="mayStartCall"]')?.getAttribute("data-story")).toBe(story);
+    expect(container?.querySelector('form[data-quint="mayCopyVoice"]')?.getAttribute("data-story")).toBe(story);
+    await looksRight();
+
+    await ask("911");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Bluebox calls ordinary phone numbers in the United States and Canada only.");
+    expect(standIn.calls.calls).toHaveLength(0);
+    await ask("(415) 555-0134");
+    await expect.element(words("+14155550134")).toBeVisible();
+    await expect.element(words("Ringing")).toBeVisible();
+    expect(standIn.calls.calls[0]).toMatchObject({ number: "+14155550134", task: "Ask whether they have it in stock.", voice: "asteria" });
+    await ask("(415) 555-0135");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("A call is already running. Wait for it to end, or hang up.");
+    expect(standIn.calls.calls).toHaveLength(1);
+
+    standIn.endCall(standIn.calls.calls[0]?.id ?? "", 120, "Yes. It is in stock until 6 pm.");
+    await button("Look again").click();
+    await expect.element(words("Yes. It is in stock until 6 pm.")).toBeVisible();
+    await expect.element(words("13 minutes free")).toBeVisible();
+    await expect.element(words("120 seconds, free.")).toBeVisible();
+    await words("What was said").click();
+    await expect.element(words("Hello, this is an AI assistant calling for a customer.")).toBeVisible();
+
+    choose("Hello, this is me.");
+    await button("Copy my voice").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent('The recording must include you saying: "I agree that Bluebox may copy my voice."');
+    expect(standIn.calls.voiceCopy).toBeNull();
+    choose("I agree that Bluebox may copy my voice. And now I keep talking.");
+    await button("Copy my voice").click();
+    await expect.element(words("Your voice was copied on")).toBeVisible();
+    await expect.element(page.getByLabelText("Voice", { exact: true })).toHaveValue("mine");
+    await looksRight();
+    await button("Delete the copy of your voice").click();
+    await button("Delete it").click();
+    await expect.element(words("Record yourself saying this sentence")).toBeVisible();
+    expect(standIn.calls.voiceCopy).toBeNull();
   });
 
   test("a customer adds money, makes a link and a key, approves an agent, takes both away and stops", async () => {
@@ -286,9 +343,6 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("No account is on hold.")).toBeVisible();
     expect(standIn.wallet.frozen).toBe(false);
 
-    open("/prices");
-    await expect.element(words("Nothing is for sale right now.")).toBeVisible();
-    expect(page.getByRole("link", { name: /^Get / }).elements()).toHaveLength(0);
     open("/billing");
     await expect.element(words("Nothing is for sale right now.")).toBeVisible();
     expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(0);
@@ -598,12 +652,13 @@ describe("On a person's own computer", () => {
       return Promise.resolve(Response.json({ service: "bluebox", link }));
     });
     vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", "https://cloud.example.com");
-    open("/prices");
+    open("/");
+    await words("Every price").click();
     await expect.element(words("It sells nothing, and it never calls us unless you link it.")).toBeVisible();
     link = { address: "https://cloud.example.com/mcp/lnk_1", connected: true, allowed: ["VoiceRead"] };
-    open("/prices");
-    await expect.element(words("It is linked to the hosted service, because you set that up.")).toBeVisible();
-    expect(page.getByRole("link", { name: /^Get |hosted service/ }).elements()).toHaveLength(0);
+    open("/");
+    await expect.element(page.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+    expect(page.getByRole("link", { name: /^Get |hosted service|Sign In/ }).elements()).toHaveLength(0);
     open("/account");
     await expect.element(words("There are no accounts here")).toBeVisible();
     expect(new Set(asked)).toEqual(new Set(["/health", "/api/console/snapshot"]));

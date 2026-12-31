@@ -752,6 +752,13 @@ describe('direct SIP/RTP security, static containment, Console Origin/Host guard
       const okSvg = tryServeStatic(staticDir, { method: "GET", pathname: "/logo.svg" });
       expect(okSvg?.headers?.["content-security-policy"]).toContain("sandbox");
 
+      fs.mkdirSync(path.join(staticDir, "blog"));
+      fs.writeFileSync(path.join(staticDir, "blog.html"), "<!doctype html><title>Blog</title>", "utf8");
+      fs.writeFileSync(path.join(staticDir, "blog", "a-post.html"), "<!doctype html><title>A post</title>", "utf8");
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/blog" })?.body).toContain("<title>Blog</title>");
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/blog/a-post" })?.body).toContain("<title>A post</title>");
+      expect(tryServeStatic(staticDir, { method: "GET", pathname: "/blog/no-such-post" })?.body).toBe("<!doctype html><html></html>");
+
       expect(tryServeStatic(staticDir, { method: "GET", pathname: "/escape.txt" })).toBeUndefined();
       expect(tryServeStatic(staticDir, { method: "GET", pathname: "/%2e%2e/secret.txt" })).toBeUndefined();
       expect(tryServeStatic(staticDir, { method: "GET", pathname: "/index.html%00.png" })).toBeUndefined();

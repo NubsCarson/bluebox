@@ -10,14 +10,15 @@ Bluebox is MIT-licensed, all of it, including the hosted service. Running it you
 
 | | Run it yourself | Let us run it (when it opens) |
 | --- | --- | --- |
-| Price | Free | From $5 a month, or top up from $10 |
+| Price | Free | 15 minutes of calls free, then $0.09 a minute. Links from $5 a month, top-ups from $10 |
 | Account | None | An email address |
 | Where sound goes | Stays on your computer, unless you set up a cloud voice | Passes through our service and Cloudflare. We do not store it |
-| Fast local voices and copying your own voice | Yes, on an Apple Silicon Mac | No. Hosted speech uses a different English voice |
+| Fast local voices | Yes, on an Apple Silicon Mac | No. Hosted speech uses a different English voice |
+| Copying your own voice | Yes, with consent | Yes, one copy, from your recorded yes |
 | Practice calls | Yes | Through a link to your own Bluebox |
-| Real calls | Yes, after your yes in your Mac's own window | No |
+| Real calls | Yes, after your yes in your Mac's own window | Yes |
 | An address your online agents can reach | You set up your own tunnel | Yes, a link |
-| Has to be awake | Your computer | Your computer for a link. Not for hosted speech |
+| Has to be awake | Your computer | Your computer for a link. Not for calls or hosted speech |
 
 `bluebox serve` is for one person on their own computer. `bluebox console` opens the Control Panel and hands your browser its key. The Control Panel, the relay and the page that approves an agent answer only that computer, also when a tunnel is in front of it. From outside, an agent reaches `/mcp` and the speech addresses, and only with the token of an agent you approved. A plain TCP tunnel can hide where a visitor comes from, so do not use one. It has no hosted mode and refuses to start with `BLUEBOX_MODE=hosted`.
 
@@ -114,7 +115,7 @@ A refusal says which part is wrong.
 
 | Page | For |
 | --- | --- |
-| `/prices` | Prices, what hosting does not do, and the comparison with running it yourself |
+| `/#pricing` | The prices, on the front page. The old `/prices` address leads there |
 | `/run` | The guide to running it yourself |
 | `/sign-in` | Signing in or signing up, with an emailed code or a passkey |
 | `/account` | Money left, the stop button, links, agents, keys, charges, passkeys, deleting the account |
@@ -211,7 +212,15 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 
 `apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, `licenses.txt` with the notices of everything built into the pages, and [`_headers`](../apps/console/public/_headers) with the security headers. The other pages (`/prices`, `/console` and so on) are the same `index.html`.
 
-Set `VITE_BLUEBOX_HOSTED_URL` to the address of the hosted service when you build, and the prices page shows one link to it. It must start with `https://`. Leave it empty while the service is closed.
+Set `VITE_BLUEBOX_HOSTED_URL` to the address of the hosted service when you build, and every start button on the public site leads to its sign-in page. It must start with `https://`. Leave it empty while the service is closed: the start buttons then lead to the prices.
+
+The build writes one HTML file for every public page (the front page, a page for each kind of caller under `/for/`, `/clone-your-voice`, the blog and each post), each with its own title, description, canonical address, share picture and structured data, plus `sitemap.xml`, `rss.xml`, `robots.txt` and `llms.txt`. The words live in `apps/console/src/site/content/`. After adding a market or a post, run `node og-images.ts` in `apps/console` to draw its share picture.
+
+To be found and to count visits:
+
+1. Set `VITE_GA_MEASUREMENT_ID` to the Google Analytics 4 id (`G-…`) when you build. Visits are counted only on pages anyone may read, never on account pages, a person's own copy, or a browser that asks not to be tracked. Clicks on a start button arrive as the event `start_click`, and on "Clone your voice" as `clone_click`: mark `start_click` as a key event.
+2. In Google Search Console add `blueboxphone.com`, choose the HTML tag, and set its token as `VITE_GOOGLE_SITE_VERIFICATION`. After the site is published, submit `https://blueboxphone.com/sitemap.xml` there, and do the same in Bing Webmaster Tools.
+3. Link the Search Console property to the Analytics property, so searches and visits show together.
 
 ### Step 1: Build & Dry-Run Verify Locally (`pnpm console:check`)
 
@@ -230,7 +239,7 @@ pnpm --filter @bluebox/console exec vite preview --host 127.0.0.1 --port 4173
 ```
 
 Verify that:
-- `http://127.0.0.1:4173/` shows the start page, and `/prices` shows no buying button.
+- `http://127.0.0.1:4173/` shows the start page, and its prices show no buying button.
 - `http://127.0.0.1:4173/SKILL.md` and `http://127.0.0.1:4173/.well-known/agent-skills/bluebox/SKILL.md` return `text/markdown`.
 - `http://127.0.0.1:4173/console` gracefully reports disconnected/offline when no local `bluebox serve` daemon is attached.
 

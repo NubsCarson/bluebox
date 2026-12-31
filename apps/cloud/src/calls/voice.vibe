@@ -1,0 +1,98 @@
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
+import { CLOUD_VOICE_CONSENT, base64Encode, utf8Decode } from "@bluebox/core"
+import { standInAddress, type Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf } from "../speech/model.ts"
+import { ask } from "./outside.ts"
+
+const VOICE_VERSION = "2026-08-14"
+const VOICE_MODEL = "sonic-3.6"
+const PHONE_SOUND = { container: "raw", encoding: "pcm_mulaw", sample_rate: 8_000 } as const
+
+function voiceShop(env: Env): { readonly address: string; readonly headers: Readonly<Record<string, string>> } | undefined {
+  const standIn = standInAddress(env.CLOUD_VOICE_API)
+  const key = env.CARTESIA_API_KEY ?? (standIn === undefined ? "" : "stand-in")
+  return key === ""
+    ? undefined
+    : { address: standIn ?? "https://api.cartesia.ai", headers: { authorization: `Bearer ${key}`, "cartesia-version": VOICE_VERSION } }
+}
+
+export function copiesReady(env: Env): boolean {
+  return voiceShop(env) !== undefined
+}
+
+function plain(words: string): string {
+  return words.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim()
+}
+
+effect function failed<A>(work: () => Promise<A>): A!Refused {
+  return tryPromise(work) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
+  const heard = (try failed(() => askModel(env, LISTENING_MODEL, { audio: base64Encode(clip) }))) as { readonly text?: unknown } | null | undefined
+  if (typeof heard?.text !== "string") {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return heard.text.trim()
+}
+
+export function saysYes(said: string): boolean {
+  return plain(said).includes(plain(CLOUD_VOICE_CONSENT))
+}
+
+export effect function copyVoice(env: Env, clip: Uint8Array<ArrayBuffer>, name: string): string!Refused {
+  const shop = voiceShop(env)
+  if (shop === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const answer = try failed(() =>
+    ask({ url: `${shop.address}/voices/clone`, method: "POST", headers: shop.headers, file: { fields: { name, language: "en" }, name: "clip", bytes: clip } }),
+  )
+  const made = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as { readonly id?: unknown } | null) catch () => null
+  if (answer.status >= 300 || typeof made?.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(made.id)) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return made.id
+}
+
+export effect function dropVoice(env: Env, providerId: string): void!Refused {
+  const shop = voiceShop(env)
+  if (shop === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const answer = try failed(() => ask({ url: `${shop.address}/voices/${providerId}`, method: "DELETE", headers: shop.headers }))
+  if (answer.status >= 300 && answer.status !== 404) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export effect function phoneSound(env: Env, voice: { readonly preset: string } | { readonly copy: string }, words: string): Uint8Array!Refused {
+  if ("preset" in voice) {
+    const sound = try failed(async () =>
+      bytesOf(await askModel(env, SPEAKING_MODEL, { text: words, speaker: voice.preset, encoding: "mulaw", container: "none", sample_rate: PHONE_SOUND.sample_rate })),
+    )
+    if (sound.byteLength === 0) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    return sound
+  }
+  const shop = voiceShop(env)
+  if (shop === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const answer = try failed(() =>
+    ask({
+      url: `${shop.address}/tts/bytes`,
+      method: "POST",
+      headers: shop.headers,
+      json: { model_id: VOICE_MODEL, transcript: words, voice: { id: voice.copy }, language: "en", output_format: PHONE_SOUND },
+    }),
+  )
+  if (answer.status >= 300 || answer.bytes.byteLength === 0) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return answer.bytes
+}

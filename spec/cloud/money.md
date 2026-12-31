@@ -322,7 +322,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid or was held is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held or used free call time is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180

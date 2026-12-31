@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import vibelang from "vibelang-vite";
 import { defineConfig, type Connect, type Plugin } from "vite";
+import { prerenderSite } from "./prerender.ts";
 import type * as standInModule from "./test/stand-in.ts";
 
 const SKILL_FILE = path.resolve(import.meta.dirname, "../../skills/bluebox/SKILL.md");
@@ -53,19 +54,9 @@ function serveBlueboxSkill(): Plugin {
   };
 }
 
-const COPIED_IN = ["@sakun/system.css", "tailwindcss", "vibestack"];
+const COPIED_IN = ["tailwindcss", "vibestack"];
 const LICENSE_FILE = /^(?:licen[cs]e|notice|copying|third[-_]party)/i;
-const FONTS_AND_LOGOS = `Fonts in these pages
-  ChiKareGo2 and FindersKeepers by Giles Booth, Creative Commons Attribution
-    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3780
-    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3809
-  Monaco by Jamie Place, Creative Commons Attribution Share Alike 3.0
-    https://fontstruct.com/fontstructions/show/753435
-    https://creativecommons.org/licenses/by-sa/3.0/
-  ChicagoFLF by Robin Casady, public domain
-  The fonts come unchanged from @sakun/system.css.
-
-The names and logos of other products belong to their owners.`;
+const LOGOS = `The names and logos of other products belong to their owners.`;
 
 function packageFolder(moduleId: string): string | undefined {
   const file = moduleId.replace(/^\0/, "").split("?")[0] ?? "";
@@ -94,7 +85,7 @@ function shipLicenses(): Plugin {
       ]);
       const own = fs.readFileSync(path.resolve(import.meta.dirname, "../../LICENSE"), "utf8").trim();
       const others = [...folders].map(describePackage).sort();
-      const source = [`Bluebox\n\n${own}`, FONTS_AND_LOGOS, ...others].join(`\n\n${"-".repeat(72)}\n\n`);
+      const source = [`Bluebox\n\n${own}`, LOGOS, ...others].join(`\n\n${"-".repeat(72)}\n\n`);
       this.emitFile({ type: "asset", fileName: "licenses.txt", source: `${source}\n` });
     },
   };
@@ -141,6 +132,7 @@ export default defineConfig(({ mode }) => ({
     ...(mode === "stand-in" ? [serveStandInCloud()] : []),
     serveBlueboxSkill(),
     shipLicenses(),
+    prerenderSite(),
     vibelang(),
     react(),
     tailwindcss(),
@@ -152,7 +144,6 @@ export default defineConfig(({ mode }) => ({
           groups: [
             { name: "vendor-react", test: /node_modules\/(?:react|react-dom|scheduler)\// },
             { name: "vendor-effect", test: /node_modules\/(?:effect|vibelang-runtime)\// },
-            { name: "vendor-deeplinks", test: /node_modules\/agent-deeplinks\// },
             { name: "vendor-ui", test: /node_modules\/@radix-ui\// },
           ],
         },
