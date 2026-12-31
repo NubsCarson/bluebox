@@ -173,11 +173,14 @@ export class StandIn {
     };
   }
 
+  #codes = 0;
+
   readonly #handlers: Handlers = {
     "GET /api/cloud/offer": () => this.offer(),
     "POST /api/cloud/codes": ({ email }) => {
       this.#email = email;
-      return { codeId: "code_1" };
+      this.#codes += 1;
+      return { codeId: `code_${String(this.#codes)}` };
     },
     "POST /api/cloud/sessions": ({ code }) =>
       code.toUpperCase().replace(/\s/g, "") === RIGHT_CODE ? this.enter(this.#email) : refuse("NOT_ALLOWED"),

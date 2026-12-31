@@ -1,11 +1,11 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { DeskSwitch, DeskView } from "@bluebox/core";
-import { Alert, Input } from "@repo/ui";
+import { Alert, Field, Input } from "@repo/ui";
 import { useState } from "react";
 import { SystemWindow } from "../components/shared.tsx";
 import { callCloud } from "./client.ts";
 import { fieldText } from "./forms.ts";
-import { AmountForm, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { AmountForm, AskForm, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { desk, showDesk, useWork } from "./state.ts";
 import { dollars, momentWords } from "./words.ts";
 
@@ -83,25 +83,28 @@ function MoneyWindow({ view }: { readonly view: DeskView }) {
 function HoldWindow({ view }: { readonly view: DeskView }) {
   const [done, setDone] = useState("");
   const work = useWork();
-  const hold = (email: string, frozen: boolean) => {
+  const hold = (email: string, frozen: boolean, form?: HTMLFormElement) => {
     setDone("");
     work.run("POST /api/cloud/desk/freeze", { asks: { email, frozen } }, (gives) => {
       setDone(frozen ? `${email} is on hold now.` : `${email} is not on hold now.`);
       showDesk(gives);
-    });
+    }, form);
   };
   return (
     <SystemWindow title="Accounts on hold" ariaLabel="Accounts on hold" paneClassName="flex flex-col gap-3 p-5 sm:p-7">
       <p>Putting an account on hold refuses its next job. It keeps its money.</p>
-      <form aria-label="Hold one account" action={(fields) => hold(fieldText(fields, "email"), true)} className="flex flex-col gap-1.5">
-        <label htmlFor="hold-email">Email of the account</label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input id="hold-email" name="email" type="email" required autoComplete="off" className="min-w-0 flex-1 basis-44" />
-          <PressButton submit busy={work.busy}>
-            Put on hold
-          </PressButton>
-        </div>
-      </form>
+      <AskForm aria-label="Hold one account" onAsk={(fields, form) => hold(fieldText(fields, "email"), true, form)}>
+        <Field label="Email of the account">
+          {(control) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <Input {...control} name="email" type="email" required maxLength={254} autoComplete="off" className="min-w-0 flex-1 basis-44" />
+              <PressButton submit busy={work.busy}>
+                Put on hold
+              </PressButton>
+            </div>
+          )}
+        </Field>
+      </AskForm>
       {done === "" ? null : (
         <p role="status" className="break-words">
           {done}

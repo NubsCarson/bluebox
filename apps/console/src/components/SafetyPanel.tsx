@@ -1,7 +1,8 @@
 import { Policy, formatPhoneDisplay, normalizePhoneNumber, type ConsoleSnapshot } from "@bluebox/core";
-import { Button, Card, CardTitle, Checkbox, Input, Label, cn, focusRing } from "@repo/ui";
+import { Button, Card, CardTitle, Checkbox, Field, Input, Label, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
 import type { ConsoleActions } from "../useConsole.ts";
+import { phoneHint } from "./phone-hint.ts";
 
 const POSTURE_OPTIONS: readonly {
   readonly posture: Policy.SafetyPosture;
@@ -57,27 +58,26 @@ function AllowlistCard({
         </span>
       </div>
 
-      <form onSubmit={handleAddAllowlist} className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <Input
-            aria-label="Allowlist phone number"
-            placeholder="+1 (555) 010-0199"
-            value={phoneInput}
-            invalid={phoneInput.trim() !== "" && normalizedPreview === undefined}
-            onChange={(event) => setPhoneInput(event.target.value)}
-            className="font-mono text-xs"
-          />
-          <Button type="submit" size="sm" disabled={!canAdd}>
-            Add
-          </Button>
-        </div>
-        {phoneInput.trim() !== "" ? (
-          <p className="font-mono text-xs text-muted-foreground">
-            {normalizedPreview !== undefined
-              ? `Normalized E.164: ${normalizedPreview} (${formatPhoneDisplay(normalizedPreview)})`
-              : "Invalid phone number — enter E.164 (+country...) or 10-digit NANP."}
-          </p>
-        ) : null}
+      <form onSubmit={handleAddAllowlist}>
+        <Field label="Phone Number" hint={phoneHint(phoneInput)}>
+          {(control) => (
+            <div className="flex items-center gap-2">
+              <Input
+                {...control}
+                type="tel"
+                autoComplete="off"
+                placeholder="+1 (555) 010-0199"
+                value={phoneInput}
+                invalid={phoneInput.trim() !== "" && normalizedPreview === undefined}
+                onChange={(event) => setPhoneInput(event.target.value)}
+                className="font-mono"
+              />
+              <Button type="submit" size="sm" disabled={!canAdd}>
+                Add
+              </Button>
+            </div>
+          )}
+        </Field>
       </form>
 
       {snapshot.policy.allowlist.length === 0 ? (

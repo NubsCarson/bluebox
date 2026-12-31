@@ -153,8 +153,11 @@ dialog[data-sys="setup-dialog"]::backdrop {
   animation-play-state: paused;
 }
 
-[data-sys="words"] input {
+[data-sys="words"] :is(input, select) {
   height: 2.75rem;
+}
+
+[data-sys="words"] :is(input, select, textarea, label) {
   font-size: 1rem;
 }
 

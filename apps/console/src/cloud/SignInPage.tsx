@@ -1,13 +1,13 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { CLOUD_LIMITS, type AccountView } from "@bluebox/core";
-import { Input } from "@repo/ui";
+import { Field, Input } from "@repo/ui";
 import { useState } from "react";
 import { SystemWindow } from "../components/shared.tsx";
 import type { PageProps } from "../pages.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { fieldText } from "./forms.ts";
 import { leaveTo, nextPage } from "./leave.ts";
-import { HostedOnly, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
+import { AskForm, HostedOnly, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
 import { passkeysWork, signInWithPasskey } from "./passkeys.ts";
 import { useWork } from "./state.ts";
 
@@ -40,27 +40,29 @@ export default function SignInPage({ address }: PageProps) {
             )}
 
             {sent === null ? (
-              <form
+              <AskForm
                 aria-label="Get a code"
                 data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
                 data-quint="askCode"
-                action={(fields) => sendCode(fieldText(fields, "email"))}
+                onAsk={(fields) => sendCode(fieldText(fields, "email"))}
                 className="flex flex-col gap-2"
               >
-                <label htmlFor="email">Your email</label>
-                <Input id="email" name="email" type="email" required maxLength={254} autoComplete="email" inputMode="email" />
+                <Field label="Your email">
+                  {(control) => <Input {...control} name="email" type="email" required maxLength={254} autoComplete="email" />}
+                </Field>
                 <div>
                   <PressButton submit strong busy={work.busy}>
                     Send code
                   </PressButton>
                 </div>
-              </form>
+              </AskForm>
             ) : (
-              <form
+              <AskForm
+                key={sent.codeId}
                 aria-label="Enter the code"
                 data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
                 data-quint="tryCode"
-                action={(fields) => {
+                onAsk={(fields) => {
                   const code = fieldText(fields, "code");
                   work.attempt(async () => {
                     const reply = await callCloud("POST /api/cloud/sessions", { asks: { codeId: sent.codeId, code } });
@@ -73,19 +75,23 @@ export default function SignInPage({ address }: PageProps) {
                   If {sent.email} can sign in, a code is on its way. It works once, for{" "}
                   {String(CLOUD_LIMITS.signInCodeSeconds / 60)} minutes.
                 </p>
-                <label htmlFor="code">Code from the email</label>
-                <Input
-                  id="code"
-                  name="code"
-                  required
-                  autoFocus
-                  autoComplete="one-time-code"
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  pattern="\s*(?:[A-Za-z2-9][\s\-]*){8}"
-                  title="Eight letters and digits"
-                  className="max-w-48"
-                />
+                <Field label="Code from the email">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      name="code"
+                      required
+                      autoFocus
+                      autoComplete="one-time-code"
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      pattern="\s*(?:[A-Za-z2-9][\s\-]*){8}"
+                      title="Eight letters and digits"
+                      invalid={work.problem === WRONG_CODE}
+                      className="max-w-48"
+                    />
+                  )}
+                </Field>
                 <div className="flex flex-wrap gap-2">
                   <PressButton submit strong busy={work.busy}>
                     Sign in
@@ -95,7 +101,7 @@ export default function SignInPage({ address }: PageProps) {
                   </PressButton>
                   <PressButton onPress={() => setSent(null)}>Use another email</PressButton>
                 </div>
-              </form>
+              </AskForm>
             )}
 
             <Problem message={work.problem} />

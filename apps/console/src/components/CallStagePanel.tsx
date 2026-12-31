@@ -8,10 +8,11 @@ import {
   normalizePhoneNumber,
   type ConsoleSnapshot,
 } from "@bluebox/core";
-import { Button, Card, CardTitle, Input, Label, Textarea, cn, focusRing } from "@repo/ui";
+import { Button, Card, CardTitle, Field, Input, Select, Textarea, cn, focusRing } from "@repo/ui";
 import { useState, type FormEvent } from "react";
 import type { ConsoleActions } from "../useConsole.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { phoneHint } from "./phone-hint.ts";
 
 const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: string }[] = [
   { mode: "Rehearsal", label: "Rehearsal" },
@@ -277,34 +278,40 @@ function ChatRelayCard({
       {activeCall && activeCall.status === "CallLive" ? (
         <div className="flex flex-col gap-3 border-t border-border pt-3">
           <form onSubmit={handleSendReply} className="flex flex-col gap-2">
-            <Label htmlFor="bluebox-relay-reply" className="text-xs text-muted-foreground">
-              Speak Agent Reply
-            </Label>
-            <Textarea
-              id="bluebox-relay-reply"
-              aria-label="Agent relay reply"
-              placeholder="Type what Bluebox should speak to the caller…"
-              value={relayDraft}
-              onChange={(event) => setRelayDraft(event.target.value)}
-              rows={2}
-            />
+            <Field label="Speak Agent Reply">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  placeholder="Type what Bluebox should speak to the caller…"
+                  value={relayDraft}
+                  onChange={(event) => setRelayDraft(event.target.value)}
+                  className="min-h-16"
+                />
+              )}
+            </Field>
             <Button type="submit" size="sm" disabled={relayDraft.trim() === ""}>
               Send Agent Reply
             </Button>
           </form>
 
           {activeCall.mode === "Rehearsal" ? (
-            <form onSubmit={handleSimulateCaller} className="flex items-center gap-2">
-              <Input
-                aria-label="Simulate caller utterance"
-                placeholder="Simulate caller utterance…"
-                value={callerDraft}
-                onChange={(event) => setCallerDraft(event.target.value)}
-                className="text-xs"
-              />
-              <Button type="submit" size="sm" variant="secondary" disabled={callerDraft.trim() === ""}>
-                Caller Says
-              </Button>
+            <form onSubmit={handleSimulateCaller}>
+              <Field label="Simulate Caller">
+                {(control) => (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      {...control}
+                      autoComplete="off"
+                      placeholder="Can I book a table for two?"
+                      value={callerDraft}
+                      onChange={(event) => setCallerDraft(event.target.value)}
+                    />
+                    <Button type="submit" size="sm" variant="secondary" disabled={callerDraft.trim() === ""}>
+                      Caller Says
+                    </Button>
+                  </div>
+                )}
+              </Field>
             </form>
           ) : null}
         </div>
@@ -391,58 +398,46 @@ export function CallStagePanel({
 
           <form onSubmit={handlePrepare} className="flex flex-col gap-3">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="bluebox-call-dest" className="text-xs text-muted-foreground">
-                  Destination
-                </Label>
-                <Input
-                  id="bluebox-call-dest"
-                  aria-label="Call destination"
-                  placeholder="+1 (555) 010-0199"
-                  value={destinationInput}
-                  invalid={destinationInput.trim() !== "" && normalizedDestination === undefined}
-                  onChange={(event) => setDestinationInput(event.target.value)}
-                  className="font-mono text-xs"
+              <Field label="Destination" hint={phoneHint(destinationInput)}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="tel"
+                    autoComplete="off"
+                    placeholder="+1 (555) 010-0199"
+                    value={destinationInput}
+                    invalid={destinationInput.trim() !== "" && normalizedDestination === undefined}
+                    onChange={(event) => setDestinationInput(event.target.value)}
+                    className="font-mono"
+                  />
+                )}
+              </Field>
+
+              <Field label="Voice">
+                {(control) => (
+                  <Select {...control} value={effectiveVoiceId} onChange={(event) => setSelectedVoiceId(event.target.value)}>
+                    {voiceChoices.map((voice) => (
+                      <option key={voice.voiceId} value={voice.voiceId}>
+                        {voice.name} ({voice.voiceId})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </div>
+
+            <Field label="Task">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  placeholder="What should the agent do on this call?"
+                  value={taskInput}
+                  maxLength={300}
+                  onChange={(event) => setTaskInput(event.target.value)}
+                  className="min-h-16"
                 />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="bluebox-call-voice" className="text-xs text-muted-foreground">
-                  Voice
-                </Label>
-                <select
-                  id="bluebox-call-voice"
-                  aria-label="Call voice"
-                  value={effectiveVoiceId}
-                  onChange={(event) => setSelectedVoiceId(event.target.value)}
-                  className={cn(
-                    "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
-                    focusRing,
-                  )}
-                >
-                  {voiceChoices.map((voice) => (
-                    <option key={voice.voiceId} value={voice.voiceId}>
-                      {voice.name} ({voice.voiceId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="bluebox-call-task" className="text-xs text-muted-foreground">
-                Task
-              </Label>
-              <Textarea
-                id="bluebox-call-task"
-                aria-label="Call task"
-                placeholder="What should the agent do on this call?"
-                value={taskInput}
-                maxLength={300}
-                onChange={(event) => setTaskInput(event.target.value)}
-                rows={2}
-              />
-            </div>
+              )}
+            </Field>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Call mode" className="flex flex-wrap items-center gap-1.5">

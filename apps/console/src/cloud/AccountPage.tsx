@@ -260,14 +260,14 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
           button="Make a link"
           hint="Desk Mac"
           busy={linkWork.busy}
-          onName={(name) =>
+          onName={(name, form) =>
             linkWork.run("POST /api/cloud/projects/:id/links", { params: { id: project.id }, asks: { name } }, (gives) => {
               const before = new Set(project.links.map(({ id }) => id));
               const made = gives.account.projects.flatMap(({ links }) => links).find(({ id }) => !before.has(id));
               setNewLink({ id: made?.id, code: gives.code });
               showAccount(gives.account);
               arrivals.reload();
-            })
+            }, form)
           }
         />
         <Problem message={linkWork.problem} />
@@ -299,11 +299,11 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
             button="Make a key"
             hint="Laptop"
             busy={keyWork.busy}
-            onName={(name) =>
+            onName={(name, form) =>
               keyWork.run("POST /api/cloud/projects/:id/keys", { params: { id: project.id }, asks: { name } }, (gives) => {
                 setNewKey(gives.key);
                 showAccount(gives.account);
-              })
+              }, form)
             }
           />
         ) : (
@@ -387,13 +387,13 @@ function YouWindow({ person }: { readonly person: AccountView }) {
               button="Add a passkey"
               hint="This laptop"
               busy={work.busy}
-              onName={(name) =>
+              onName={(name, form) =>
                 work.attempt(async () => {
                   const reply = await addPasskey(person, name);
                   if (!reply.ok) return reply.refusal.message;
                   showAccount(reply.gives);
                   return "";
-                })
+                }, form)
               }
             />
           )}
@@ -430,7 +430,7 @@ function NewProjectWindow() {
         button="Make a project"
         hint="Reception"
         busy={work.busy}
-        onName={(name) => work.run("POST /api/cloud/projects", { asks: { name } }, showAccount)}
+        onName={(name, form) => work.run("POST /api/cloud/projects", { asks: { name } }, showAccount, form)}
       />
       <Problem message={work.problem} />
     </SystemWindow>

@@ -1,11 +1,10 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
 import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICE_CONSENT, Plans, type CallView, type CallsView } from "@bluebox/core";
-import { Alert, Input, Textarea, cn, focusRing } from "@repo/ui";
-import { useId } from "react";
+import { Alert, Field, Input, Select, Textarea, cn, focusRing } from "@repo/ui";
 import { SystemWindow } from "../components/shared.tsx";
 import { sendVoice } from "./client.ts";
 import { fieldText } from "./forms.ts";
-import { AskTwice, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { AskForm, AskTwice, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { calls, showCalls, useWork } from "./state.ts";
 import { counted, dollars, momentWords } from "./words.ts";
 
@@ -43,49 +42,50 @@ function TimeWindow({ view }: { readonly view: CallsView }) {
 
 function CallForm({ view }: { readonly view: CallsView }) {
   const work = useWork();
-  const toId = useId();
-  const taskId = useId();
-  const voiceId = useId();
   return (
     <SystemWindow title="New call" ariaLabel="New call" paneClassName="p-5 sm:p-7">
-      <form
+      <AskForm
         data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"'
         data-quint="mayStartCall"
-        action={(fields) =>
+        onAsk={(fields, form) =>
           work.run(
             "POST /api/cloud/calls",
             { asks: { to: fieldText(fields, "to"), task: fieldText(fields, "task"), voice: fieldText(fields, "voice") } },
             showCalls,
+            form,
           )
         }
         className="flex flex-col gap-4"
       >
         {view.open ? null : <Alert variant="info">Calls are not open yet.</Alert>}
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={toId}>Number to call</label>
-          <Input id={toId} name="to" type="tel" required maxLength={40} autoComplete="off" placeholder="(415) 555-0134" className="max-w-xs" />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={taskId}>What should Bluebox do?</label>
-          <Textarea
-            id={taskId}
-            name="task"
-            required
-            rows={3}
-            maxLength={CLOUD_LIMITS.callTaskLetters}
-            placeholder="Ask whether they have my prescription in stock, and until when they are open."
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={voiceId}>Voice</label>
-          <select key={view.voices[0]} id={voiceId} name="voice" defaultValue={view.voices[0]} className={cn("max-w-xs border border-border bg-background p-2", focusRing)}>
-            {view.voices.map((name) => (
-              <option key={name} value={name}>
-                {voiceName(name)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Field label="Number to call">
+          {(control) => (
+            <Input {...control} name="to" type="tel" required maxLength={40} autoComplete="off" placeholder="(415) 555-0134" className="max-w-xs" />
+          )}
+        </Field>
+        <Field label="What should Bluebox do?">
+          {(control) => (
+            <Textarea
+              {...control}
+              name="task"
+              required
+              className="min-h-24"
+              maxLength={CLOUD_LIMITS.callTaskLetters}
+              placeholder="Ask whether they have my prescription in stock, and until when they are open."
+            />
+          )}
+        </Field>
+        <Field label="Voice">
+          {(control) => (
+            <Select key={view.voices[0]} {...control} name="voice" defaultValue={view.voices[0]} className="max-w-xs">
+              {view.voices.map((name) => (
+                <option key={name} value={name}>
+                  {voiceName(name)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
         <div>
           <PressButton submit strong busy={work.busy}>
             Call
@@ -96,21 +96,20 @@ function CallForm({ view }: { readonly view: CallsView }) {
           at most {minutes(Plans.longestCallSeconds)}.
         </p>
         <Problem message={work.problem} />
-      </form>
+      </AskForm>
     </SystemWindow>
   );
 }
 
 function VoiceWindow({ view }: { readonly view: CallsView }) {
   const work = useWork();
-  const fileId = useId();
   return (
     <SystemWindow title="Your voice" ariaLabel="Your voice" paneClassName="flex flex-col items-start gap-4 p-5 sm:p-7">
       {view.voiceCopy === null ? (
-        <form
+        <AskForm
           data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"'
           data-quint="mayCopyVoice"
-          action={(fields) => {
+          onAsk={(fields, form) => {
             const clip = fields.get("clip");
             work.attempt(async () => {
               if (!(clip instanceof File) || clip.size === 0) return "Choose a recording of your voice first.";
@@ -118,19 +117,20 @@ function VoiceWindow({ view }: { readonly view: CallsView }) {
               if (!reply.ok) return reply.refusal.message;
               showCalls(reply.gives);
               return "";
-            });
+            }, form);
           }}
           className="flex flex-col items-start gap-3"
         >
           <p>Record yourself saying this sentence, then keep talking for ten seconds or more:</p>
           <p className="font-bold">&ldquo;{CLOUD_VOICE_CONSENT}&rdquo;</p>
-          <label htmlFor={fileId}>Your recording</label>
-          <Input id={fileId} name="clip" type="file" accept="audio/*" required className="max-w-xs" />
+          <Field label="Your recording">
+            {(control) => <Input {...control} name="clip" type="file" accept="audio/*" required className="max-w-xs" />}
+          </Field>
           <PressButton submit busy={work.busy}>
             Copy my voice
           </PressButton>
           <p className="text-muted-foreground">The copy speaks only in your own calls. You can delete it at any time.</p>
-        </form>
+        </AskForm>
       ) : (
         <>
           <p>Your voice was copied on {momentWords(view.voiceCopy.createdAt)}. It speaks only in your own calls.</p>

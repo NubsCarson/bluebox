@@ -1,6 +1,6 @@
 import type { AccountView, OfferView } from "@bluebox/core";
-import { Alert, Input, cn, focusRing } from "@repo/ui";
-import { useId, useState, type ReactNode } from "react";
+import { Alert, Field, Input, cn, focusRing } from "@repo/ui";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { AppShell, SystemWindow } from "../components/shared.tsx";
 import { hostedAddress, surroundings } from "../place.ts";
@@ -110,6 +110,21 @@ export function Problem({ message }: { readonly message: string }) {
   return message === "" ? null : <Alert variant="destructive">{message}</Alert>;
 }
 
+export function AskForm({
+  onAsk,
+  ...props
+}: Omit<ComponentProps<"form">, "action" | "onSubmit"> & { readonly onAsk: (fields: FormData, form: HTMLFormElement) => void }) {
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onAsk(new FormData(event.currentTarget), event.currentTarget);
+      }}
+      {...props}
+    />
+  );
+}
+
 export function NameForm({
   label,
   button,
@@ -121,27 +136,30 @@ export function NameForm({
   readonly button: string;
   readonly hint: string;
   readonly busy: boolean;
-  readonly onName: (name: string) => void;
+  readonly onName: (name: string, form: HTMLFormElement) => void;
 }) {
-  const id = useId();
   return (
-    <form
-      action={(fields) => {
+    <AskForm
+      onAsk={(fields, form) => {
         const name = fieldText(fields, "name");
-        if (name !== "") onName(name);
+        if (name !== "") onName(name, form);
       }}
-      className="flex flex-col gap-1.5"
     >
-      <label htmlFor={id}>{label}</label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input id={id} name="name" required maxLength={60} placeholder={hint} autoComplete="off" className="min-w-0 flex-1 basis-44" />
-        <PressButton submit busy={busy}>
-          {button}
-        </PressButton>
-      </div>
-    </form>
+      <Field label={label}>
+        {(control) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <Input {...control} name="name" required maxLength={60} placeholder={hint} autoComplete="off" className="min-w-0 flex-1 basis-44" />
+            <PressButton submit busy={busy}>
+              {button}
+            </PressButton>
+          </div>
+        )}
+      </Field>
+    </AskForm>
   );
 }
+
+const NOT_AN_AMOUNT = "Write an amount in dollars, like 5 or 7.50.";
 
 export function AmountForm<T>({
   label,
@@ -152,31 +170,41 @@ export function AmountForm<T>({
   readonly set: (micros: number) => Promise<Reply<T>>;
   readonly show: (gives: T) => void;
 }) {
-  const id = useId();
   const work = useWork();
   return (
-    <form
-      action={(fields) => {
+    <AskForm
+      onAsk={(fields, form) => {
         const micros = parseDollars(fieldText(fields, "dollars"));
         work.attempt(async () => {
-          if (micros === undefined) return "Write an amount in dollars, like 5 or 7.50.";
+          if (micros === undefined) return NOT_AN_AMOUNT;
           const reply = await set(micros);
           if (!reply.ok) return reply.refusal.message;
           show(reply.gives);
           return "";
-        });
+        }, form);
       }}
       className="flex flex-col gap-1.5"
     >
-      <label htmlFor={id}>{label}</label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input id={id} name="dollars" required inputMode="decimal" autoComplete="off" className="max-w-32" />
-        <PressButton submit busy={work.busy}>
-          Set the limit
-        </PressButton>
-      </div>
+      <Field label={label}>
+        {(control) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              {...control}
+              name="dollars"
+              required
+              inputMode="decimal"
+              autoComplete="off"
+              invalid={work.problem === NOT_AN_AMOUNT}
+              className="max-w-32"
+            />
+            <PressButton submit busy={work.busy}>
+              Set the limit
+            </PressButton>
+          </div>
+        )}
+      </Field>
       <Problem message={work.problem} />
-    </form>
+    </AskForm>
   );
 }
 

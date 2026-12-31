@@ -18,6 +18,11 @@ function findButton(container: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
+function labeled(container: HTMLElement, label: string): HTMLInputElement | HTMLTextAreaElement | null {
+  const name = Array.from(container.querySelectorAll("label")).find(({ textContent }) => textContent === label);
+  return name ? container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[id="${name.htmlFor}"]`) : null;
+}
+
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Reflect.set(proto, "value", value, input);
@@ -209,7 +214,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
 
   async function type(container: HTMLElement, label: string, value: string): Promise<void> {
     const field = await vi.waitFor(() => {
-      const found = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`);
+      const found = labeled(container, label);
       if (!found) throw new Error(`Field not found: ${label}`);
       return found;
     });
@@ -260,7 +265,13 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
       key: server.key,
       body: '{"action":"setPosture","payload":{"nextPosture":"Supervised"}}',
     });
-    await type(container, "Allowlist phone number", "(415) 555-0123");
+    await type(container, "Phone Number", "911");
+    await sees(container, "Invalid phone number");
+    const number = labeled(container, "Phone Number");
+    expect(number?.getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector(`[id="${number?.getAttribute("aria-describedby") ?? ""}"]`)?.textContent).toContain("Invalid phone number");
+    expect(findButton(container, "Add").disabled).toBe(true);
+    await type(container, "Phone Number", "(415) 555-0123");
     await press(container, "Add");
     await sees(container, "Added +1 (415) 555-0123 to allowlist");
     (container.querySelector("#bluebox-require-disclosure") as HTMLButtonElement).click();
@@ -284,10 +295,10 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     ).toHaveLength(1);
     await press(container, "Prepare Rehearsal");
     await press(container, "Start Rehearsal");
-    await type(container, "Simulate caller utterance", "Can we book a table at 7pm?");
+    await type(container, "Simulate Caller", "Can we book a table at 7pm?");
     await press(container, "Caller Says");
     await sees(container, "Can we book a table at 7pm?");
-    await type(container, "Agent relay reply", "Yes, 7pm is confirmed with sk_car_1234567890abcdef.");
+    await type(container, "Speak Agent Reply", "Yes, 7pm is confirmed with sk_car_1234567890abcdef.");
     await press(container, "Send Agent Reply");
     await sees(container, "Yes, 7pm is confirmed with [REDACTED:CARTESIA_KEY].");
     expect((await serverSnapshot()).call).toMatchObject({
@@ -306,10 +317,10 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     expect(speech?.key).toBeNull();
     expect(speech?.body).toContain('"af_heart"');
 
-    await type(container, "Cloned voice name", "Studio Host");
+    await type(container, "Voice Name", "Studio Host");
     (container.querySelector("#bluebox-speaker-consent") as HTMLButtonElement).click();
     expect(findButton(container, "Clone Voice").disabled).toBe(true);
-    const picker = container.querySelector('input[aria-label="Voice sample audio file"]') as HTMLInputElement;
+    const picker = labeled(container, "Voice Sample") as HTMLInputElement;
     Object.defineProperty(picker, "files", {
       configurable: true,
       value: [new File(["RIFF".padEnd(200, "x")], "me.wav", { type: "audio/wav" })],
@@ -323,7 +334,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     });
 
     await press(container, "Agent Pairing");
-    await type(container, "Agent client name", "claude-code-mcp");
+    await type(container, "Agent Client Name", "claude-code-mcp");
     await press(container, "Request Code");
     await sees(container, "If you approve, it may: see your list of voices;");
     await sees(container, "read all your calls and what was said in them.");
@@ -465,8 +476,8 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     expect(container.querySelector("code")?.textContent).toBe(copied[0]);
 
     await press(container, "Mac Continuity");
-    await type(container, "Call destination", "(415) 555-0123");
-    await type(container, "Call task", "Ask when the shop opens");
+    await type(container, "Destination", "(415) 555-0123");
+    await type(container, "Task", "Ask when the shop opens");
     await press(container, "Prepare MacContinuity");
     await sees(container, "Task: Ask when the shop opens");
   });

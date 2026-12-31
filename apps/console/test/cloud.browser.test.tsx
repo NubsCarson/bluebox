@@ -144,9 +144,12 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await page.getByLabelText("Code from the email").fill("AAAA-AAAA");
     await button("Sign in").click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("That code did not work. Look at it again, or ask for a new one.");
+    await expect.element(page.getByLabelText("Code from the email")).toHaveValue("AAAA-AAAA");
+    await expect.element(page.getByLabelText("Code from the email")).toHaveAttribute("aria-invalid", "true");
     await looksRight();
     await button("Send a new code").click();
     await vi.waitFor(() => expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/codes")).toHaveLength(2));
+    await expect.element(page.getByLabelText("Code from the email")).toHaveValue("");
     await page.getByLabelText("Code from the email").fill(" abcd-2345 ");
     await button("Sign in").click();
 
@@ -188,9 +191,12 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await ask("911");
     await expect.element(page.getByRole("alert")).toHaveTextContent("Bluebox calls ordinary phone numbers in the United States and Canada only.");
     expect(standIn.calls.calls).toHaveLength(0);
+    await expect.element(page.getByLabelText("Number to call")).toHaveValue("911");
+    await expect.element(page.getByLabelText("What should Bluebox do?")).toHaveValue("Ask whether they have it in stock.");
     await ask("(415) 555-0134");
     await expect.element(words("+14155550134")).toBeVisible();
     await expect.element(words("Ringing")).toBeVisible();
+    await expect.element(page.getByLabelText("Number to call")).toHaveValue("");
     expect(standIn.calls.calls[0]).toMatchObject({ number: "+14155550134", task: "Ask whether they have it in stock.", voice: "asteria" });
     await ask("(415) 555-0135");
     await expect.element(page.getByRole("alert")).toHaveTextContent("A call is already running. Wait for it to end, or hang up.");
@@ -531,12 +537,16 @@ describe("When something goes wrong", () => {
     await limit.fill("7.505");
     await button("Set the limit").click();
     await expect.element(words("Write an amount in dollars")).toBeVisible();
+    await expect.element(limit).toHaveValue("7.505");
+    await expect.element(limit).toHaveAttribute("aria-invalid", "true");
     await limit.fill("26");
     await button("Set the limit").click();
     await expect.element(words("Something in this request is missing or wrong.")).toBeVisible();
     await limit.fill("4.35");
     await button("Set the limit").click();
     await expect.element(words("Your limit is $4.35 a day.")).toBeVisible();
+    await expect.element(limit).toHaveValue("");
+    await expect.element(limit).not.toHaveAttribute("aria-invalid");
     expect(standIn.wallet.dayLimit).toBe(4_350_000);
   });
 
