@@ -281,6 +281,10 @@
         "49590b5a55fd",
         "835b3ad6ad46"
       ],
+      "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen": [
+        "3f8ffa5e369a",
+        "df351cc34448"
+      ],
       "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada": [
         "ffbd9fa288df",
         "2ff6d25f9541"
@@ -292,6 +296,17 @@
       "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on": [
         "e3b0c44298fc",
         "99ed7abab6f8"
+      ],
+      "## Story: Talk to a copy of my own voice before I sign up": [
+        "63ec51cf7cdf"
+      ],
+      "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day": [
+        "3fc3465eac83",
+        "9f8dac47c989"
+      ],
+      "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted": [
+        "d03d83e1e3f0",
+        "f538bfd1da11"
       ]
     },
     "spec/core/session.md": {

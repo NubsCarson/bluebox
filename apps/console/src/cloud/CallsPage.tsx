@@ -1,11 +1,12 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
-import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICE_CONSENT, Plans, type CallView, type CallsView } from "@bluebox/core";
+import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICE_CONSENT, Plans, type AccountView, type CallView, type CallsView } from "@bluebox/core";
 import { Alert, Field, Input, Select, Textarea, cn, focusRing } from "@repo/ui";
 import { SystemWindow } from "../components/shared.tsx";
 import { sendVoice } from "./client.ts";
 import { fieldText } from "./forms.ts";
 import { AskForm, AskTwice, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
-import { calls, showCalls, useWork } from "./state.ts";
+import { useResource } from "../resource.ts";
+import { calls, showCalls, useWork, wallet } from "./state.ts";
 import { counted, dollars, momentWords } from "./words.ts";
 
 const STATUS: Readonly<Record<CallView["status"], string>> = {
@@ -22,6 +23,20 @@ function minutes(seconds: number): string {
 
 function voiceName(voice: string): string {
   return voice === CLOUD_OWN_VOICE ? "Your own voice" : `${voice.charAt(0).toUpperCase()}${voice.slice(1)}`;
+}
+
+function AccountWindow({ person }: { readonly person: AccountView }) {
+  const money = useResource(wallet);
+  return (
+    <SystemWindow title="Your account" ariaLabel="Your account" paneClassName="flex flex-col items-start gap-3 p-5 sm:p-7">
+      <p className="text-xl font-bold break-all">{person.email}</p>
+      {money?.ok === true ? <p>{dollars(money.gives.left)} left to spend.</p> : null}
+      <div className="flex flex-wrap gap-3">
+        <LinkButton href="/billing">Billing</LinkButton>
+        <LinkButton href="/account">Account</LinkButton>
+      </div>
+    </SystemWindow>
+  );
 }
 
 function TimeWindow({ view }: { readonly view: CallsView }) {
@@ -168,6 +183,17 @@ function CallRow({ call }: { readonly call: CallView }) {
           {momentWords(call.createdAt)}. {counted(call.seconds, "second")}, {call.charged === 0 ? "free" : dollars(call.charged)}.
         </p>
       )}
+      {call.recorded ? (
+        <audio
+          controls
+          preload="none"
+          aria-label={`Recording of the call to ${call.number}`}
+          data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"'
+          data-quint="mayHearCall"
+          src={`/api/cloud/calls/${encodeURIComponent(call.id)}/recording`}
+          className="h-10 w-full"
+        />
+      ) : null}
       {call.turns.length === 0 ? null : (
         <details className="w-full">
           <summary className={cn("cursor-pointer", focusRing)}>What was said</summary>
@@ -203,9 +229,10 @@ export default function CallsPage() {
   return (
     <Page>
       <SignedIn next="/calls">
-        {() => (
-          <section aria-label="Calls" data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"' className="flex flex-col gap-6">
-            <PageTitle>Calls</PageTitle>
+        {(person) => (
+          <section aria-label="Dashboard" data-story='spec/core/plans.md, "Story: Call as myself with fifteen minutes free"' className="flex flex-col gap-6">
+            <PageTitle>Dashboard</PageTitle>
+            <AccountWindow person={person} />
             <Loaded from={calls} next="/calls">
               {(view) => (
                 <>
@@ -216,9 +243,6 @@ export default function CallsPage() {
                 </>
               )}
             </Loaded>
-            <div>
-              <LinkButton href="/account">Your account</LinkButton>
-            </div>
           </section>
         )}
       </SignedIn>

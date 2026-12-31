@@ -29,7 +29,7 @@ export const post: Post = {
     },
     { h2: "Start with the patient portal" },
     {
-      p: "Most people in the United States now have a portal available. A federal data brief from the health IT office at HHS found that in 2024, 77 percent of individuals were offered online access to their medical records by a provider or insurer, and 65 percent were offered access and used it.",
+      p: "Most people in the United States now have a portal available. [A federal data brief](https://www.healthit.gov/data/data-briefs/individuals-access-and-use-patient-portals-and-smartphone-health-apps-2024) from the health IT office at HHS found that in 2024, 77 percent of individuals were offered online access to their medical records by a provider or insurer, and 65 percent were offered access and used it.",
     },
     {
       p: "Having a portal is not the same as being able to book in it. Some portals let you pick a time for certain visit types. Others only let you request an appointment or send a message, and staff reply later. If you do not have a login, the sign-up link is often on the practice's website or on paperwork from a past visit.",
@@ -43,10 +43,10 @@ export const post: Post = {
     },
     { h2: "How many offices still need a phone call?" },
     {
-      p: "There is no solid national figure for the share of practices that only book by phone. The surveys that exist all point the same way: the phone is still the main route. In a July 2025 poll by the Medical Group Management Association, 71 percent of medical groups said fewer than a quarter of their patients use digital tools to schedule. Only 3 percent said more than three quarters do.",
+      p: "There is no solid national figure for the share of practices that only book by phone. The surveys that exist all point the same way: the phone is still the main route. In a July 2025 [poll by the Medical Group Management Association](https://www.mgma.com/mgma-stat/meeting-pressure-on-patient-digital-self-scheduling), 71 percent of medical groups said fewer than a quarter of their patients use digital tools to schedule. Only 3 percent said more than three quarters do.",
     },
     {
-      p: "Online tools also hand people back to the phone. A 2022 survey of 1,005 patients, run by OnePoll for the health software company Notable and reported by TechTarget, found that 70 percent had started booking online and were sent to a call center to finish. An older Phreesia survey of nearly 14,000 patients in 2018 found 65 percent preferred to schedule by phone and 18 percent online.",
+      p: "Online tools also hand people back to the phone. A 2022 survey of 1,005 patients, run by OnePoll for the health software company Notable and [reported by TechTarget](https://www.techtarget.com/patientengagement/news/366584744/Online-Appointment-Scheduling-Falls-Short-Dissuades-Care-Access-for-61), found that 70 percent had started booking online and were sent to a call center to finish. [An older Phreesia survey](https://www.phreesia.com/wp-content/uploads/2019/05/AppointmentsReferrals-Survey-WhitePaper.pdf) of nearly 14,000 patients in 2018 found 65 percent preferred to schedule by phone and 18 percent online.",
     },
     {
       p: "Two of those surveys come from companies that sell scheduling software, and one is several years old, so treat the numbers as rough. The practical point holds: expect to need a call for some offices, especially small ones.",

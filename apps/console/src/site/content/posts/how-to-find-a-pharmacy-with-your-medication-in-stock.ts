@@ -13,7 +13,7 @@ export const post: Post = {
   body: [
     { h2: "The short answer" },
     {
-      p: "The FDA's shortage database tells you whether a drug is short nationally. It does not tell you which store has it. To find that out you still have to ask pharmacies directly, by phone or in person, with the exact drug, strength, form and quantity. Then you get the prescription to the store that can fill it.",
+      p: "[The FDA's shortage database](https://www.accessdata.fda.gov/scripts/drugshortages/default.cfm) tells you whether a drug is short nationally. It does not tell you which store has it. To find that out you still have to ask pharmacies directly, by phone or in person, with the exact drug, strength, form and quantity. Then you get the prescription to the store that can fill it.",
     },
     {
       p: "This guide is general information for the United States. It is not medical advice. Your prescriber and your pharmacist are the people to ask about your treatment, and pharmacy rules vary by state.",
@@ -23,17 +23,17 @@ export const post: Post = {
       p: "The FDA keeps a public Drug Shortages database. When we checked it on December 30, 2026, it listed several ADHD stimulants as currently in shortage: amphetamine mixed salts tablets, the generic form of Adderall, lisdexamfetamine capsules and chewable tablets, the generic form of Vyvanse, methylphenidate extended-release tablets and extended-release film, and the dextroamphetamine patch.",
     },
     {
-      p: "GLP-1 drugs are a mixed picture. The FDA says it determined that the tirzepatide shortage was resolved in December 2024 and the semaglutide shortage in February 2025. The same FDA page warns that patients and prescribers may still see intermittent and limited local supply disruptions. Liraglutide injection was still listed as in shortage when we checked.",
+      p: "GLP-1 drugs are a mixed picture. [The FDA says it determined](https://www.fda.gov/drugs/drug-alerts-and-statements/fda-clarifies-policies-compounders-national-glp-1-supply-begins-stabilize) that the tirzepatide shortage was resolved in December 2024 and the semaglutide shortage in February 2025. The same FDA page warns that patients and prescribers may still see intermittent and limited local supply disruptions. Liraglutide injection was still listed as in shortage when we checked.",
     },
     {
-      p: "Shortages reach well beyond these names. AJMC reported in July 2026 that the American Society of Health-System Pharmacists counted 227 active shortages in the second quarter of 2026, below a peak of 323 in early 2024, and that 16 percent of active shortages involved controlled substances. The lists change, so look at the FDA database on the day you search.",
+      p: "Shortages reach well beyond these names. [AJMC reported in July 2026](https://www.ajmc.com/view/active-us-drug-shortages-rise-for-third-straight-quarter) that the American Society of Health-System Pharmacists counted 227 active shortages in the second quarter of 2026, below a peak of 323 in early 2024, and that 16 percent of active shortages involved controlled substances. The lists change, so look at the FDA database on the day you search.",
     },
     { h2: "Why can't I find a pharmacy with Adderall in stock?" },
     {
-      p: "Part of it is supply. NBC News reported in 2023 that the FDA confirmed the Adderall shortage in October 2022 after demand rose during the pandemic. Because Adderall is a controlled substance, the DEA limits how much of the active ingredient drugmakers can produce in a given period. A pharmacy cannot simply order more when its shelf is empty.",
+      p: "Part of it is supply. [NBC News reported in 2023](https://www.nbcnews.com/health/health-news/adderall-shortage-pharmacies-still-unable-stock-enough-drug-patients-rcna80260) that the FDA confirmed the Adderall shortage in October 2022 after demand rose during the pandemic. Because Adderall is a controlled substance, the DEA limits how much of the active ingredient drugmakers can produce in a given period. A pharmacy cannot simply order more when its shelf is empty.",
     },
     {
-      p: "Part of it is that stock is hard to see from outside. The Baltimore Banner reported in 2023 on a patient who found that large chains would not give her information on their stock by phone, citing restrictions for controlled substances. Policies differ by chain and by store. Some pharmacies will not confirm controlled-substance stock by phone to anyone: not to you, not to a relative, not to an AI assistant. Others will answer for a patient they already know.",
+      p: "Part of it is that stock is hard to see from outside. [The Baltimore Banner reported in 2023](https://www.thebanner.com/community/public-health/adhd-medication-shortage-causes-BDDT6SACVZDGXE7ZIAZOONAQ7Q/) on a patient who found that large chains would not give her information on their stock by phone, citing restrictions for controlled substances. Policies differ by chain and by store. Some pharmacies will not confirm controlled-substance stock by phone to anyone: not to you, not to a relative, not to an AI assistant. Others will answer for a patient they already know.",
     },
     { h2: "How do you find out if a pharmacy has a medication in stock?" },
     {
@@ -65,7 +65,7 @@ export const post: Post = {
     },
     { h2: "Can a prescription be transferred to another pharmacy?" },
     {
-      p: "For controlled substances there is a federal rule. Under a DEA regulation that took effect on August 28, 2023, an electronic prescription for a Schedule II to V controlled substance may be transferred from one retail pharmacy to another for its first fill. It can happen one time only, and only at the patient's request.",
+      p: "For controlled substances there is a federal rule. Under [a DEA regulation that took effect](https://www.govinfo.gov/content/pkg/FR-2023-07-27/html/2023-15847.htm) on August 28, 2023, an electronic prescription for a Schedule II to V controlled substance may be transferred from one retail pharmacy to another for its first fill. It can happen one time only, and only at the patient's request.",
     },
     {
       p: "The conditions are strict. The prescription has to stay electronic, the transfer has to be communicated directly between two licensed pharmacists, and it is allowed only where state or other applicable law permits it. The rule does not cover paper, phoned-in or faxed prescriptions. Schedule II prescriptions cannot be refilled, so every fill starts with a new prescription.",
@@ -75,7 +75,7 @@ export const post: Post = {
     },
     { h2: "Ask your prescriber about alternatives, and ask for help" },
     {
-      p: "The FDA's advice for a drug that is already in its shortage database is to talk with your health care provider or pharmacist about other treatment options during the shortage. Bring your notes from the calls: which strengths, forms, and brand or generic versions pharmacies said they had. Whether a different strength, form or medication is right for you is your prescriber's decision.",
+      p: "[The FDA's advice](https://www.fda.gov/drugs/drug-safety-and-availability/drug-shortages) for a drug that is already in its shortage database is to talk with your health care provider or pharmacist about other treatment options during the shortage. Bring your notes from the calls: which strengths, forms, and brand or generic versions pharmacies said they had. Whether a different strength, form or medication is right for you is your prescriber's decision.",
     },
     {
       p: "You also do not have to make every call alone. These options are free:",

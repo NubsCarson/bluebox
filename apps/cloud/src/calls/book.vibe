@@ -8,7 +8,7 @@ import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { finish, hold, readWallet, release, type Held } from "../money/wallet.vibe"
-import { callsReady, endCall, placeCall } from "./carrier.vibe"
+import { callsReady, dropRecording, endCall, placeCall } from "./carrier.vibe"
 import { readNumber } from "./number.vibe"
 import { newCallId } from "./outside.ts"
 import { copiesReady, dropVoice } from "./voice.vibe"
@@ -36,11 +36,12 @@ interface CallRow {
   readonly charged: number
   readonly result: string
   readonly createdAt: number
+  readonly recordingId: string | null
 }
 
 const CALL_COLUMNS = `id, account_id AS accountId, project_id AS projectId, number, task, voice, status, carrier_id AS carrierId,
   free_held AS freeHeld, paid_held AS paidHeld, hold_id AS holdId, hold_amount AS holdAmount, hold_day AS holdDay,
-  seconds, free_used AS freeUsed, charged, result, created_at AS createdAt`
+  seconds, free_used AS freeUsed, charged, result, created_at AS createdAt, recording_id AS recordingId`
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A new person gets fifteen minutes of calls free, once"
 effect function freeLeft(db: D1Database, person: Pick<Person, "accountId" | "email">, now: number): number!! {
@@ -95,6 +96,7 @@ export effect function callsView(env: Env, person: Pick<Person, "accountId" | "e
         charged: row.charged,
         result: row.result,
         createdAt: row.createdAt,
+        recorded: row.recordingId !== null,
         turns: turns.filter((turn) => turn.callId === row.id).map(({ who, words }) => ({ who, words })),
       }),
     ),
@@ -292,6 +294,30 @@ export effect function hangUp(env: Env, accountId: string, callId: string, now: 
   try endCall(env, row.carrierId)
 }
 
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+export effect function keepRecording(env: Env, callId: string, recordingId: string): void!Refused {
+  const { DB: db } = env
+  const said = try one(db, "SELECT 1 FROM call_turns WHERE call_id = ? AND who = 'bluebox' LIMIT 1", callId)
+  const [kept = 0] = Plans.keepsRecording(said !== null)
+    ? try together(db, [sql(db, "UPDATE calls SET recording_id = ? WHERE id = ? AND recording_id IS NULL AND number <> ''", recordingId, callId)])
+    : []
+  if (kept !== 1) {
+    try dropRecording(env, recordingId)
+  }
+}
+
+export effect function recordingOf(env: Env, accountId: string, callId: string): string!Refused {
+  const row = try one<{ readonly accountId: string; readonly recordingId: string | null }>(
+    env.DB,
+    "SELECT account_id AS accountId, recording_id AS recordingId FROM calls WHERE id = ?",
+    callId,
+  )
+  if (row === null || row.recordingId === null || !Plans.mayHearCall(row.accountId === accountId)) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return row.recordingId
+}
+
 export effect function forgetVoice(env: Env, accountId: string): void!Refused {
   const copy = try one<{ readonly providerId: string }>(env.DB, "SELECT provider_id AS providerId FROM voice_copies WHERE account_id = ?", accountId)
   if (copy !== null) {
@@ -311,9 +337,17 @@ export effect function closeCalls(env: Env, accountId: string, now: number): voi
     try settleCall(env, row.id, { seconds: 0, status: "failed", result: "" }, now)
   }
   try forgetVoice(env, accountId)
+  const recorded = try many<{ readonly recordingId: string }>(
+    db,
+    "SELECT recording_id AS recordingId FROM calls WHERE account_id = ? AND recording_id IS NOT NULL",
+    accountId,
+  )
+  for (const { recordingId } of recorded) {
+    try dropRecording(env, recordingId)
+  }
   try together(db, [
     sql(db, "DELETE FROM call_turns WHERE call_id IN (SELECT id FROM calls WHERE account_id = ?)", accountId),
-    sql(db, "UPDATE calls SET number = '', task = '', result = '', voice_ref = NULL WHERE account_id = ?", accountId),
+    sql(db, "UPDATE calls SET number = '', task = '', result = '', voice_ref = NULL, recording_id = NULL WHERE account_id = ?", accountId),
   ])
 }
 

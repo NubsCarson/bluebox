@@ -13,14 +13,14 @@ export const post: Post = {
   body: [
     { h2: "Why are phone calls so hard with ADHD?" },
     {
-      p: "A phone call looks like one small task. It is really several at once. You have to start it, remember why you called, listen to a voice with nothing to look at, hold on to what was said, and reply right away. Each of those leans on executive function, the set of brain functions that CHADD, the US ADHD organization, describes as activating, organizing, integrating and managing other functions.",
+      p: "A phone call looks like one small task. It is really several at once. You have to start it, remember why you called, listen to a voice with nothing to look at, hold on to what was said, and reply right away. Each of those leans on executive function, the set of brain functions that [CHADD, the US ADHD organization](https://chadd.org/about-adhd/executive-function-skills/), describes as activating, organizing, integrating and managing other functions.",
     },
     {
       p: "CHADD notes that difficulties with executive functions are closely tied to ADHD. So if you can write a long email but cannot make a two-minute call, that is not laziness or rudeness. It is a task shaped in the exact way that is hardest for you. Research on ADHD and phone calls specifically is thin, so this article draws on what is known about executive function and on what ADHD organizations report.",
     },
     { h2: "Task initiation: why you cannot start the call" },
     {
-      p: "One of the executive function clusters CHADD lists, from the work of psychologist Tom Brown, is organizing, prioritizing and activating for tasks. In plain words, getting started. The National Institute of Mental Health (NIMH) lists disorganization and procrastination among the signs of ADHD in adults.",
+      p: "One of the executive function clusters CHADD lists, from the work of psychologist Tom Brown, is organizing, prioritizing and activating for tasks. In plain words, getting started. The [National Institute of Mental Health](https://www.nimh.nih.gov/health/publications/adhd-what-you-need-to-know) (NIMH) lists disorganization and procrastination among the signs of ADHD in adults.",
     },
     {
       p: "A call has hidden first steps that make starting harder. You need the number, the opening hours, your account details and a quiet moment. You do not know how long you will be on hold or who will pick up. There is no draft to save and come back to. With that many unknowns, the call slides to tomorrow, then to next week.",
@@ -30,11 +30,11 @@ export const post: Post = {
       p: "Another cluster on CHADD's list is using working memory and accessing recall. On a call, working memory carries everything. The date they offered, the reference number, the thing you meant to ask next. Nothing stays on a screen for you to check.",
     },
     {
-      p: "Listening itself can be the hard part. In a 2026 article, the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among common workplace challenges. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
+      p: "Listening itself can be the hard part. In [a 2026 article](https://add.org/adhd-and-auditory-processing/), the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among common workplace challenges. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
     },
     { h2: "Autism and phone calls" },
     {
-      p: "Many autistic people also find calls hard, often for different reasons. In a 2021 study in the journal Autism titled Anything but the phone, researchers Philippa Howard and Felicity Sedgewick asked autistic adults how they prefer to communicate. For contacting unknown people or organizations, email was generally preferred and phone calls were very unpopular.",
+      p: "Many autistic people also find calls hard, often for different reasons. In [a 2021 study in the journal Autism](https://doi.org/10.1177/13623613211014995) titled Anything but the phone, researchers Philippa Howard and Felicity Sedgewick asked autistic adults how they prefer to communicate. For contacting unknown people or organizations, email was generally preferred and phone calls were very unpopular.",
     },
     {
       p: "The authors concluded that services should move away from relying on phone calls and offer written options such as email and live messaging. That frames the issue well. The difficulty is not a defect in the caller. It is a mismatch between one narrow channel and the way a person communicates best. Some people are both autistic and ADHD, and may recognize both sets of reasons.",
@@ -65,10 +65,10 @@ export const post: Post = {
     },
     { h2: "Accommodations and alternatives you can ask for" },
     {
-      p: "Often the best fix is a different channel. Check for online booking, a web form, live chat or email before you call. Ask a clinic or business if they can text or email you instead. An NHS leaflet from Oxford Health in the UK on adjustments for autistic people suggests agreeing a day and time for calls, deciding who will make the call, sharing likely questions ahead of time, and sending a written summary afterward. You can ask any service for the same things.",
+      p: "Often the best fix is a different channel. Check for online booking, a web form, live chat or email before you call. Ask a clinic or business if they can text or email you instead. [An NHS leaflet from Oxford Health](https://www.oxfordhealth.nhs.uk/leaflets/title/reasonable-adjustments-and-autism-phone-calls) in the UK on adjustments for autistic people suggests agreeing a day and time for calls, deciding who will make the call, sharing likely questions ahead of time, and sending a written summary afterward. You can ask any service for the same things.",
     },
     {
-      p: "At work, the Job Accommodation Network (JAN), a US service that advises on workplace accommodations, lists options for ADHD that include written instructions, a quiet workspace, noise cancellation, to-do lists and reminders. ADDA says formal accommodations need documentation from your doctor. Rights and processes differ by country and employer, so check what applies to you. Nothing here is medical or legal advice. If you think you may have ADHD, NIMH says it is never too late to seek a diagnosis.",
+      p: "At work, the [Job Accommodation Network](https://askjan.org/disabilities/Attention-Deficit-Hyperactivity-Disorder-AD-HD.cfm) (JAN), a US service that advises on workplace accommodations, lists options for ADHD that include written instructions, a quiet workspace, noise cancellation, to-do lists and reminders. ADDA says formal accommodations need documentation from your doctor. Rights and processes differ by country and employer, so check what applies to you. Nothing here is medical or legal advice. If you think you may have ADHD, NIMH says it is never too late to seek a diagnosis.",
     },
     { h2: "Or let Bluebox make the call" },
     {

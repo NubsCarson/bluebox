@@ -1,6 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
-import { sha256Hex } from "@bluebox/core"
+import { Plans, sha256Hex } from "@bluebox/core"
 import { one } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
 
@@ -27,6 +27,8 @@ const MOST_TRIES = {
   "job-failed": { seconds: DAY, most: 100 },
   "letters-new-day": { seconds: DAY, most: 200 },
   "letters-day": { seconds: DAY, most: 1_000 },
+  "demo-visitor": { seconds: DAY, most: Plans.demosPerVisitorEachDay },
+  "demo-day": { seconds: DAY, most: Plans.demosPerDay },
 } as const
 
 type Kind = keyof typeof MOST_TRIES

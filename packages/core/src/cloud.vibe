@@ -43,6 +43,8 @@ export const CLOUD_LIMITS = {
 } as const
 
 export const CLOUD_VOICE_CONSENT = "I agree that Bluebox may copy my voice."
+
+export const CLOUD_CALL_OPENING = "Hello, this is an AI assistant calling for a customer. This call is recorded."
 export const CLOUD_OWN_VOICE = "mine"
 
 export const LINK_SCOPES: Readonly<Record<Permission, string>> = {
@@ -106,6 +108,7 @@ export const CLOUD_REFUSALS = {
   NUMBER_REFUSED: { status: 400, message: "Bluebox calls ordinary phone numbers in the United States and Canada only." },
   NO_CONSENT: { status: 400, message: `Say "${CLOUD_VOICE_CONSENT}" in the recording, then send it again.` },
   NO_VOICE: { status: 400, message: "Copy your voice first, or pick a ready-made voice." },
+  DEMO_OVER: { status: 410, message: "The two minutes are over. Sign up to keep your voice and call with it." },
   STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
 } as const
 
@@ -258,7 +261,20 @@ export interface CallView {
   readonly charged: number
   readonly result: string
   readonly createdAt: number
+  readonly recorded: boolean
   readonly turns: readonly { readonly who: "bluebox" | "them"; readonly words: string }[]
+}
+
+export interface DemoView {
+  readonly id: string
+  readonly secondsLeft: number
+}
+
+export interface DemoAnswerView {
+  readonly heard: string
+  readonly said: string
+  readonly sound: string
+  readonly secondsLeft: number
 }
 
 export interface CallsView {

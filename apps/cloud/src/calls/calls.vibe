@@ -7,11 +7,10 @@ import { Refused, json, readBytes, readFields, textField, type Asked, type Plain
 import { readDesk } from "../money/gate.vibe"
 import { rawResponse } from "../reply.ts"
 import { cameFromOurPages, readPerson } from "../session.vibe"
-import { readForm } from "../speech/model.ts"
-import { callsView, forgetVoice, hangUp, settleCall, startCall } from "./book.vibe"
-import { cameFromCarrier } from "./carrier.vibe"
+import { callsView, forgetVoice, hangUp, keepRecording, recordingOf, settleCall, startCall } from "./book.vibe"
+import { cameFromCarrier, recordingSound } from "./carrier.vibe"
 import { askRoom } from "./outside.ts"
-import { copiesReady, copyVoice, saysYes, whatWasSaid } from "./voice.vibe"
+import { clipOf, copiesReady, copyVoice, saysYes, whatWasSaid } from "./voice.vibe"
 
 export { tidyCalls } from "./book.vibe"
 
@@ -61,22 +60,15 @@ effect function keepVoice(asked: Asked): Response!Refused {
   if (!(try hasRoom(env.DB, "job-failed", person.accountId, now))) {
     throw new Refused({ code: "TOO_OFTEN" })
   }
-  const body = try readBytes(request, CLIP_BYTES + FORM_EXTRA_BYTES)
-  const form =
-    tryPromise(() => readForm(body, request.headers.get("content-type") ?? "")) catch effect () => {
-      throw new Refused({ code: "BAD_REQUEST" })
-    }
-  if (form.file === undefined || form.file.byteLength === 0 || form.file.byteLength > CLIP_BYTES) {
-    throw new Refused({ code: form.file === undefined ? "BAD_REQUEST" : "TOO_LARGE" })
-  }
+  const clip = try clipOf(request, CLIP_BYTES)
   const held = try one<{ readonly held: number }>(env.DB, "SELECT COUNT(*) AS held FROM voice_copies WHERE account_id = ?", person.accountId)
-  const said = try whatWasSaid(env, form.file)
+  const said = try whatWasSaid(env, clip)
   if (!Plans.mayCopyVoice(saysYes(said), held?.held ?? 0)) {
     throw new Refused(
       saysYes(said) ? { code: "BAD_REQUEST", why: "You already have a copy of your voice. Delete it first to make a new one." } : { code: "NO_CONSENT" },
     )
   }
-  const providerId = try copyVoice(env, new Uint8Array(form.file), `bluebox-${person.accountId}`)
+  const providerId = try copyVoice(env, clip, `bluebox-${person.accountId}`)
   try together(env.DB, [
     sql(env.DB, "INSERT INTO voice_copies (account_id, provider_id, said, created_at) VALUES (?, ?, ?, ?)", person.accountId, providerId, CLOUD_VOICE_CONSENT, now),
   ])
@@ -104,6 +96,26 @@ effect function hearCarrier(asked: Asked): Response!Refused {
   return rawResponse(204, null)
 }
 
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+effect function hearRecording(asked: Asked): Response!Refused {
+  const { env, params, request, url } = asked
+  const fields = new URLSearchParams(new TextDecoder().decode(try readBytes(request, FORM_EXTRA_BYTES)))
+  if (!(try cameFromCarrier(env, url.pathname, fields, request.headers.get("x-twilio-signature") ?? ""))) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const recordingId = fields.get("RecordingSid") ?? ""
+  if (fields.get("RecordingStatus") === "completed" && /^[A-Za-z0-9]{2,64}$/.test(recordingId)) {
+    try keepRecording(env, params.id ?? "", recordingId)
+  }
+  return rawResponse(204, null)
+}
+
+effect function playRecording(asked: Asked): Response!Refused {
+  const person = try readPerson(asked)
+  const recordingId = try recordingOf(asked.env, person.accountId, asked.params.id ?? "")
+  return rawResponse(200, try recordingSound(asked.env, recordingId), { "content-type": "audio/mpeg", "content-disposition": "inline" })
+}
+
 effect function openStream(asked: Asked): Response!Refused {
   if (asked.request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     throw new Refused({ code: "BAD_REQUEST" })
@@ -116,5 +128,7 @@ effect function openStream(asked: Asked): Response!Refused {
 export const callRoutes: readonly PlainRoute[] = [
   { method: "POST", path: "/api/cloud/voice", run: keepVoice },
   { method: "POST", path: "/carrier/status/:id", run: hearCarrier },
+  { method: "POST", path: "/carrier/recording/:id", run: hearRecording },
+  { method: "GET", path: "/api/cloud/calls/:id/recording", run: playRecording },
   { method: "GET", path: "/carrier/stream/:id", run: openStream },
 ]

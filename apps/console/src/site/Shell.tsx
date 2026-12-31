@@ -4,7 +4,24 @@ import { MARKETS, marketPath } from "./content/index.ts";
 import { FEED_PATH } from "./meta.ts";
 
 export const WIDE = "mx-auto w-full max-w-6xl px-5 sm:px-8";
+export const FILLED = "bg-primary text-primary-foreground hover:bg-primary/90";
+export const OUTLINED = "border border-border text-foreground hover:border-foreground";
+export const BUTTON = cn("inline-flex items-center justify-center rounded-full font-semibold whitespace-nowrap no-underline transition-colors", focusRing);
 export const QUIET_LINK = cn("text-muted-foreground no-underline hover:text-foreground hover:underline", focusRing);
+
+export function Bubble({ mine = false, small = false, children }: { readonly mine?: boolean; readonly small?: boolean; readonly children: ReactNode }) {
+  return (
+    <p
+      className={cn(
+        "max-w-[90%] rounded-xl text-pretty",
+        small ? "px-3 py-2 text-sm leading-snug" : "px-4 py-2.5 text-base",
+        mine ? "self-end rounded-br-md bg-primary text-primary-foreground" : "self-start rounded-bl-md bg-muted text-foreground",
+      )}
+    >
+      {children}
+    </p>
+  );
+}
 
 export function BlueboxMark({ className }: { readonly className: string }) {
   return (

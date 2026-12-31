@@ -5,6 +5,9 @@ import { AskTwice } from "./cloud/parts.tsx";
 import { CONSOLE_LINE, START_LINE } from "./commands.ts";
 import { SafetyPanel } from "./components/SafetyPanel.tsx";
 import { AppShell, SystemWindow } from "./components/shared.tsx";
+import { DASHBOARD } from "./pages.ts";
+import { surroundings } from "./place.ts";
+import { useResource } from "./resource.ts";
 import { useConsole, type ConsoleActions, type ConsoleConnectionState } from "./useConsole.ts";
 
 const LazyCallStagePanel = lazy(() =>
@@ -43,6 +46,18 @@ function ConsoleStatusBadge({ connectionState }: { readonly connectionState: Con
       {connectionState === "live" ? <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" /> : null}
       {{ live: "Live Daemon", connecting: "Connecting", locked: "Locked", disconnected: "Offline" }[connectionState]}
     </span>
+  );
+}
+
+// spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+function WithoutDaemon({ statusBadge }: { readonly statusBadge: React.ReactNode }) {
+  const here = useResource(surroundings);
+  if (!here.settled) return null;
+  if (here.place !== "HostedService") return <ConsoleOfflineView statusBadge={statusBadge} locked={false} />;
+  return (
+    <Suspense fallback={null}>
+      <DASHBOARD.Page address={new URL(window.location.href)} />
+    </Suspense>
   );
 }
 
@@ -193,6 +208,9 @@ export default function ConsolePage() {
     );
   }
 
+  if (connectionState === "disconnected") {
+    return <WithoutDaemon statusBadge={statusBadge} />;
+  }
   if (connectionState !== "live" || snapshot === undefined) {
     return <ConsoleOfflineView statusBadge={statusBadge} locked={connectionState === "locked"} />;
   }

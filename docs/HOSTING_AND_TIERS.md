@@ -117,7 +117,9 @@ A signed-in person writes a number and a task on `/calls`, and the service makes
 
 - **Time:** each mailbox gets 15 free minutes once. After that a call costs $0.09 a minute from the money paid in. A call needs one minute covered, lasts at most 30 minutes, and one runs at a time.
 - **Numbers:** ordinary numbers in the United States and Canada. Emergency, premium and short numbers are refused.
-- **What it says first:** every call opens by saying that an AI assistant is calling.
+- **What it says first:** every call opens by saying that an AI assistant is calling and that the call is recorded.
+- **Recordings:** Twilio records each call. Bluebox keeps the recording only for a call whose opening was spoken, and deletes any other at Twilio. Only the person who asked for the call can play it, at `GET /api/cloud/calls/:id/recording`, and deleting the account deletes the recordings at Twilio.
+- **Trying a voice without an account:** `/clone-your-voice` copies a visitor's voice from a recording with the same spoken sentence, lets them talk with the copy for two minutes (`POST /api/cloud/demo`, `POST /api/cloud/demo/:id/say`), then deletes the copy at Cartesia. A visitor gets three tries a day and the service two hundred. A trial copy never makes a call.
 - **Voices:** the ready-made voices, or a copy of the person's own voice. A copy is made only from a recording in which the person says "I agree that Bluebox may copy my voice." The person can delete it, and deleting the account deletes it too.
 - **How it is built:** Twilio carries the call and sends the sound to a Durable Object for that call. Cloudflare's speech model turns what the other side says into text, Claude chooses the answer, and Cloudflare's voices or Cartesia (for a copied voice) speak it. Twilio's own time limit ends a call when the covered time is used.
 - **Settings:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `ANTHROPIC_API_KEY` and, for copied voices, `CARTESIA_API_KEY`, all as secrets. Then open "Calls" on `/desk`.

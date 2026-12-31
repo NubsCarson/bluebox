@@ -9,8 +9,8 @@ CREATE TABLE wallet_lines_with_thinking (
   amount INTEGER NOT NULL DEFAULT 0,
   hold_id INTEGER,
   unspent INTEGER NOT NULL DEFAULT 0 CHECK (unspent >= 0),
-  service TEXT CHECK (service IN ('Speaking', 'Listening', 'Thinking')),
-  meter TEXT CHECK (meter IN ('SpokenLetters', 'HeardSeconds', 'Tokens')),
+  service TEXT CHECK (service IN ('Speaking', 'Listening', 'Calls', 'Thinking')),
+  meter TEXT CHECK (meter IN ('SpokenLetters', 'HeardSeconds', 'CallSeconds', 'Tokens')),
   units INTEGER NOT NULL DEFAULT 0 CHECK (units >= 0),
   project_id TEXT,
   payment_id TEXT,
@@ -38,6 +38,7 @@ BEGIN
     WHEN desk.stopped = 1 THEN RAISE(ABORT, 'desk:STOPPED')
     WHEN NEW.service = 'Speaking' AND desk.speaking_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN NEW.service = 'Listening' AND desk.listening_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN NEW.service = 'Calls' AND desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN NEW.service = 'Thinking' AND desk.thinking_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN NEW.day < desk.day THEN RAISE(ABORT, 'desk:HOUSE_LIMIT')
     WHEN (CASE WHEN desk.day = NEW.day THEN desk.day_total ELSE 0 END) + NEW.amount > desk.day_limit

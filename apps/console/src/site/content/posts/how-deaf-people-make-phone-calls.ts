@@ -25,38 +25,38 @@ export const post: Post = {
     },
     { h2: "Text relay and 711" },
     {
-      p: "The Telecommunications Relay Service (TRS) is the oldest option. You dial 711 and reach a communications assistant. You type, the assistant reads your words aloud to the other person, then types what they say back to you. The US Department of Justice's ADA guidance describes it as a free nationwide service reached by calling 7-1-1.",
+      p: "The Telecommunications Relay Service (TRS) is the oldest option. You dial 711 and reach a communications assistant. You type, the assistant reads your words aloud to the other person, then types what they say back to you. The [US Department of Justice's ADA guidance](https://www.ada.gov/resources/effective-communication/) describes it as a free nationwide service reached by calling 7-1-1.",
     },
     {
-      p: "Relay was built for TTY machines, the text telephones many deaf people once had at home. The National Institute on Deafness and Other Communication Disorders (NIDCD) says TTYs have almost become a thing of the past, and that people can now place relay calls using almost any device with a keypad. The National Association of the Deaf (NAD) notes that relay services are free to relay users and run around the clock.",
+      p: "Relay was built for TTY machines, the text telephones many deaf people once had at home. The [National Institute on Deafness and Other Communication Disorders](https://www.nidcd.nih.gov/health/assistive-devices-people-hearing-voice-speech-or-language-disorders) (NIDCD) says TTYs have almost become a thing of the past, and that people can now place relay calls using almost any device with a keypad. The [National Association of the Deaf](https://www.nad.org/resources/technology/telephone-and-relay-services/) (NAD) notes that relay services are free to relay users and run around the clock.",
     },
     { h2: "Video relay service (VRS)" },
     {
       p: "If American Sign Language is your language, typing English can be slow and stiff. Video relay fixes that. The ADA guidance describes VRS as a free, subscriber-based service for people who use sign language and have a videophone, smartphone or computer with video. You sign to an interpreter on screen. The interpreter speaks to the hearing person and signs their reply back to you.",
     },
     {
-      p: "A 2022 Congressional Research Service report explains how it is paid for. The Federal Communications Commission (FCC) regulates VRS, the service is free to the caller, and providers are reimbursed from the TRS Fund, which is financed by providers of interstate telecommunications services. VRS providers must give each user a 10-digit phone number, which also lets users make 911 calls. VRS is not the same as video remote interpreting, a fee-based service for in-person conversations.",
+      p: "[A 2022 Congressional Research Service report](https://www.everycrsreport.com/files/2022-07-29_R42830_c527ba4cbd1852381e9f9590b3ffaf7dbd9adb84.html) explains how it is paid for. The Federal Communications Commission (FCC) regulates VRS, the service is free to the caller, and providers are reimbursed from the TRS Fund, which is financed by providers of interstate telecommunications services. VRS providers must give each user a 10-digit phone number, which also lets users make 911 calls. VRS is not the same as video remote interpreting, a fee-based service for in-person conversations.",
     },
     { h2: "IP Relay and real-time text (RTT)" },
     {
       p: "IP Relay is text relay over the internet. NAD describes it as internet-based communication through text relay services. You type in an app or web page instead of on a TTY, and an operator voices the call.",
     },
     {
-      p: "Real-time text is different. It is built into the phone, and each character is sent as you type, so the other person reads along instead of waiting for you to hit send. Apple's iPhone guide says software RTT needs no additional devices and lets you set a relay number for relay calls. It also says RTT is not supported by all carriers or in all countries or regions, so check with your carrier.",
+      p: "Real-time text is different. It is built into the phone, and each character is sent as you type, so the other person reads along instead of waiting for you to hit send. [Apple's iPhone guide](https://support.apple.com/guide/iphone/iph3e2e47fe/ios) says software RTT needs no additional devices and lets you set a relay number for relay calls. It also says RTT is not supported by all carriers or in all countries or regions, so check with your carrier.",
     },
     { h2: "Captioned phones for people who speak" },
     {
       p: "Many hard of hearing and late-deafened people speak for themselves and only need help with the listening half. NIDCD says captioned telephones let you carry on a spoken conversation while a transcript of the other person's words appears on a screen.",
     },
     {
-      p: "The internet version is called IP Captioned Telephone Service, or IP CTS. Guidance from the American Speech-Language-Hearing Association (ASHA) and the American Academy of Audiology says it works with a phone and an internet-connected device or as a smartphone app, and that it is free to people with hearing loss. It is funded through the TRS Fund, which the FCC administers. The same guidance says the FCC prohibits its use by people who do not have a hearing loss, so providers ask you to confirm that you need it.",
+      p: "The internet version is called IP Captioned Telephone Service, or IP CTS. [Guidance from the American Speech-Language-Hearing Association](https://www.asha.org/aud/Captioned-Phone-Services/) (ASHA) and the American Academy of Audiology says it works with a phone and an internet-connected device or as a smartphone app, and that it is free to people with hearing loss. It is funded through the TRS Fund, which the FCC administers. The same guidance says the FCC prohibits its use by people who do not have a hearing loss, so providers ask you to confirm that you need it.",
     },
     { h2: "Speech-to-speech relay for speech differences" },
     {
       p: "Relay is not only for deaf callers. The ADA guidance notes that TRS also serves callers who have speech disabilities. With speech-to-speech relay, you talk in your own voice or with a speech device, and a trained operator repeats your words to the other person when needed.",
     },
     {
-      p: "Maryland's state relay program, for example, says its service is free and open to anyone who can hear clearly but has trouble being understood, and it names stuttering, stroke, Parkinson's and cerebral palsy. You dial 711, ask for a speech-to-speech call, and tell the operator how much help you want. State relay programs can differ in the details, so check yours.",
+      p: "[Maryland's state relay program](https://mdod.maryland.gov/tam/Pages/sts.aspx), for example, says its service is free and open to anyone who can hear clearly but has trouble being understood, and it names stuttering, stroke, Parkinson's and cerebral palsy. You dial 711, ask for a speech-to-speech call, and tell the operator how much help you want. State relay programs can differ in the details, so check yours.",
     },
     { h2: "What businesses must do, and what to say" },
     {
@@ -71,7 +71,7 @@ export const post: Post = {
       ],
     },
     {
-      p: "Everything above describes the United States. Other countries run their own services with their own rules. In the UK, for example, Relay UK lets you type in an app while a relay assistant speaks your words, and the service itself is free, with normal call charges. Look up the national relay service where you live.",
+      p: "Everything above describes the United States. Other countries run their own services with their own rules. In the UK, for example, [Relay UK](https://www.relayuk.bt.com/) lets you type in an app while a relay assistant speaks your words, and the service itself is free, with normal call charges. Look up the national relay service where you live.",
     },
     { h2: "Where an AI caller like Bluebox fits" },
     {
