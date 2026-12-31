@@ -10,12 +10,12 @@ export const market: Market = {
     "help managing phone calls for elderly mother",
     "can i call medicare for my parent",
     "calling my parent's pharmacy for them",
-    "caregiver phone calls on hold",
+    "phone calls for family caregivers",
   ],
   title: "Help Making Phone Calls for Elderly Parents | Bluebox",
   description:
     "Bluebox calls your parent's doctor, pharmacy, insurer or utility for you and tells you what was said. Your first 15 minutes of calling are free.",
-  headline: "Fewer hours on hold for your parent's care",
+  headline: "Care for your parent without making every call",
   sub: "Bluebox calls the doctor's office, pharmacy, insurer or utility you choose, does the talking, and tells you what was said.",
   asks: [
     "Call Mom's cardiologist and confirm her appointment on the 14th at 10 am.",
@@ -24,8 +24,8 @@ export const market: Market = {
   ],
   points: [
     {
-      title: "Hand off the hold time",
-      body: "Bluebox places the call, waits, does the talking, and tells you what was said.",
+      title: "Hand off the call",
+      body: "Type who to call and what to ask. Bluebox places the call and does the talking.",
     },
     {
       title: "It sounds like you",

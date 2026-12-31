@@ -16,6 +16,7 @@ describe('The built site keeps secrets out (spec/policy/index.md, "Story: Isolat
       fs.mkdirSync(path.join(tmpDir, "assets"), { recursive: true });
       fs.mkdirSync(path.join(tmpDir, ".well-known/agent-skills/bluebox"), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, "index.html"), "<!doctype html><title>bluebox</title>");
+      fs.writeFileSync(path.join(tmpDir, "404.html"), "<!doctype html><title>Page not found</title>");
       fs.writeFileSync(
         path.join(tmpDir, "_headers"),
         [

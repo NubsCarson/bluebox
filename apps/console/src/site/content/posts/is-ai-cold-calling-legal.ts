@@ -24,13 +24,13 @@ export const post: Post = {
     { h2: "What consent do you need for an AI voice call?" },
     {
       ul: [
-        "A sales call to a consumer: prior express written consent. The FTC describes a signed agreement, which can be electronic, that shows the person agreed to these calls from that specific seller and names the number to call. It cannot be a condition of buying.",
+        "A sales call to a consumer: prior express written consent. The FTC describes a signed agreement, which can be electronic, that shows the person agreed to these calls from that specific seller and names the number to call. It cannot be a condition of buying. Courts do not all agree on the word written: on February 25, 2026 the Fifth Circuit held that the statute asks only for prior express consent, which can be spoken. Written consent is the safer standard to meet.",
         "A call that sells nothing, to a cell phone: the statute still asks for prior express consent. The word written is in the FCC's telemarketing rules, not in this part of the statute.",
         "Consent from a lead seller: the FTC says a seller must get permission for prerecorded sales calls directly from the consumer, not through a lead generator, and that affiliates and marketing partners are not covered by it.",
       ],
     },
     {
-      p: "You may have read about the FCC's one-to-one consent rule, adopted in December 2023, which would have required separate consent for each seller. The Eleventh Circuit vacated it on January 24, 2025 in a challenge brought by the Insurance Marketing Coalition, days before it was due to take effect. Law firm Kelley Drye reported that the FCC then confirmed the previous requirements for prior express written consent remain in effect.",
+      p: "You may have read about the FCC's one-to-one consent rule, adopted in December 2023, which would have required separate consent for each seller. The Eleventh Circuit vacated it on January 24, 2025 in a challenge brought by the Insurance Marketing Coalition, days before it was due to take effect. Law firm Kelley Drye reported that the FCC had postponed the rule minutes before the decision and said the previous requirements for prior express written consent remain in effect.",
     },
     { h2: "What do the Do Not Call Registry and the FTC rule add?" },
     {
@@ -46,7 +46,7 @@ export const post: Post = {
     },
     { h2: "Is AI cold calling businesses legal?" },
     {
-      p: "It is less restricted, and less clear. The FTC says most calls to a business to solicit sales are exempt from the Do Not Call provisions, with an exception for sellers of nondurable office and cleaning supplies. That exemption does not switch off the TCPA.",
+      p: "It is less restricted, and less clear. The FTC says most calls to a business to solicit sales are exempt from the Do Not Call provisions, with an exception for sellers of nondurable office and cleaning supplies. Since May 16, 2024 the FTC's rule also prohibits material misrepresentations and false or misleading statements in sales calls to businesses. The exemption does not switch off the TCPA either.",
     },
     {
       p: "The TCPA's artificial voice limits turn on the line, not on the buyer. The statute names cell phones and residential lines. A company's main landline is neither, but a founder's or a sales manager's direct number is often a cell phone, and you usually cannot tell before you dial. Treat an AI voice call to a business contact who never agreed to it as a real risk, not a loophole.",
@@ -125,6 +125,14 @@ export const post: Post = {
     {
       name: "Federal Trade Commission: Complying with the Telemarketing Sales Rule",
       url: "https://www.ftc.gov/business-guidance/resources/complying-telemarketing-sales-rule",
+    },
+    {
+      name: "Federal Register (FTC): Telemarketing Sales Rule, final rule on business calls and records (April 16, 2024)",
+      url: "https://www.govinfo.gov/content/pkg/FR-2024-04-16/html/2024-07180.htm",
+    },
+    {
+      name: "US Court of Appeals for the Fifth Circuit: Bradford v. Sovereign Pest Control of TX, No. 24-20379 (February 25, 2026)",
+      url: "https://www.ca5.uscourts.gov/opinions/pub/24/24-20379-CV0.pdf",
     },
     {
       name: "Kelley Drye: Eleventh Circuit Vacates TCPA 1:1 Consent Rule",

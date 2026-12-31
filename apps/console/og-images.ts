@@ -37,4 +37,7 @@ for (const { file, words, label } of cards) {
   await page.setContent(card(words, label));
   await page.screenshot({ path: path.join(OUT, file) });
 }
+await page.setViewportSize({ width: 512, height: 512 });
+await page.setContent(`<style>*{margin:0}svg{display:block;width:512px;height:512px}</style>${MARK}`);
+await page.screenshot({ path: path.join(OUT, "logo.png"), omitBackground: true });
 await browser.close();

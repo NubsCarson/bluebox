@@ -135,6 +135,10 @@
         "fdddf9b1648a",
         "1fc141f995bb"
       ],
+      "Story: Start calling as myself from any page / An address without a page says so and is never listed": [
+        "222326a1398c",
+        "db222c7fc1c4"
+      ],
       "Story: Start calling as myself from any page / Visits are counted only on the public pages, and never against a person's wish": [
         "9707921aeb6a",
         "67bfefcd40ae",

@@ -5,7 +5,7 @@ import { pageAt } from "./pages.ts";
 import { hostedAddress, placeForNow, surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
 import { sitePageAt } from "./site/pages.tsx";
-import { HomePage } from "./site/Site.tsx";
+import { NotFoundPage } from "./site/Site.tsx";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
 
@@ -116,5 +116,5 @@ export function App({ initialPath }: { readonly initialPath?: string }) {
 function SitePages({ address }: { readonly address: URL }) {
   const here = useResource(surroundings);
   const site = { place: here.settled ? here.place : placeForNow(), hosted: hostedAddress() };
-  return sitePageAt(address.pathname, site) ?? <HomePage {...site} />;
+  return sitePageAt(address.pathname, site) ?? <NotFoundPage {...site} />;
 }

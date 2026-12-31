@@ -14,9 +14,9 @@ export const market: Market = {
   ],
   title: "Find a Pharmacy With My Medication in Stock | Bluebox",
   description:
-    "Bluebox calls the pharmacies you choose, asks if your prescription is in stock, and tells you what they said. Your first 15 minutes are free.",
+    "Bluebox calls the pharmacy you choose, asks if your prescription is in stock, and tells you what they said. Your first 15 minutes are free.",
   headline: "Find out which pharmacy has your medication",
-  sub: "Tell Bluebox what you take. It calls each pharmacy you choose, asks about stock, and reports back.",
+  sub: "Tell Bluebox what you take and which pharmacy to call. It asks about stock and reports back.",
   asks: [
     "Call Main Street Pharmacy and ask if generic Adderall XR 20 mg is in stock.",
     "Ask Oak Avenue Pharmacy when they expect Wegovy 1 mg and whether they keep a waitlist.",
@@ -43,7 +43,7 @@ export const market: Market = {
     },
     {
       q: "Can it call more than one pharmacy?",
-      a: "Yes, one after another. Give it each number and it tells you what each pharmacy said.",
+      a: "Yes, one call at a time. You start a call to each number, and it tells you what that pharmacy said.",
     },
     {
       q: "What can it ask?",

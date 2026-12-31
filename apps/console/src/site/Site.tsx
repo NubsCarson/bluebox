@@ -276,6 +276,30 @@ export function HomePage({ place, hosted }: SiteProps) {
   );
 }
 
+export function NotFoundPage({ place, hosted }: SiteProps) {
+  return (
+    <Page place={place} hosted={hosted}>
+      <section
+        aria-label="Page not found"
+        data-story='spec/console/index.md, "Story: Start calling as myself from any page"'
+        className={cn(NARROW, "flex flex-col items-start gap-6 py-20")}
+      >
+        <h1 className="text-4xl font-bold tracking-tight text-balance sm:text-5xl">There is no page here.</h1>
+        <p className="text-xl text-pretty text-muted-foreground">The address may be old or have a typing mistake.</p>
+        <Actions place={place} hosted={hosted} where="not_found" clone={false} />
+        <nav aria-label="Try instead" className="flex flex-wrap gap-x-6 gap-y-2">
+          <a href="/" className={QUIET_LINK}>
+            Front page
+          </a>
+          <a href="/blog" className={QUIET_LINK}>
+            Blog
+          </a>
+        </nav>
+      </section>
+    </Page>
+  );
+}
+
 function Crumbs({ trail }: { readonly trail: readonly { readonly name: string; readonly href?: string }[] }) {
   return (
     <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">

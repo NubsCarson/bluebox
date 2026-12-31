@@ -1,3 +1,5 @@
+// spec/console/index.md, "Story: Start calling as myself from any page / An address without a page says so and is never listed"
+import { isListed } from "../../gen/console.ts";
 import { BLOG, HOME } from "./content/home.ts";
 import { MARKETS, POSTS, marketAt, marketPath, postAt, postPath } from "./content/index.ts";
 import type { Faq, Market, Post } from "./content/types.ts";
@@ -28,7 +30,7 @@ const ORGANIZATION: Json = {
   "@id": absolute("/#organization"),
   name: SITE_NAME,
   url: absolute("/"),
-  logo: absolute("/favicon.svg"),
+  logo: absolute("/logo.png"),
 };
 
 function faqPage(faq: readonly Faq[]): Json {
@@ -173,11 +175,18 @@ const APP_PAGES: readonly PageMeta[] = [
   plain("/account", "Account", "Your Bluebox account.", false),
   plain("/calls", "Calls", "Your Bluebox calls.", false),
   plain("/billing", "Billing", "Your Bluebox billing.", false),
+  plain("/approve", "Allow an agent", "Allow an agent to use your Bluebox.", false),
   plain("/desk", "Owner", "Owner's page.", false),
   plain("/console", "Control Panel", "The Bluebox Control Panel.", false),
 ];
 
+export const NOT_FOUND: PageMeta = plain("/404", "Page not found", "This page does not exist.", false);
+
 export const PAGES: readonly PageMeta[] = [homeMeta(), ...MARKETS.map(marketMeta), blogMeta(), ...POSTS.map(postMeta), ...APP_PAGES];
+
+export function listedPages(): readonly PageMeta[] {
+  return PAGES.filter((page) => isListed(true, page.index));
+}
 
 export function metaAt(pathname: string): PageMeta | undefined {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;

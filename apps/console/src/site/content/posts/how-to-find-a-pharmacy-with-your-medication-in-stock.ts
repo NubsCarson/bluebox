@@ -20,7 +20,7 @@ export const post: Post = {
     },
     { h2: "Which medications are in shortage right now?" },
     {
-      p: "The FDA keeps a public Drug Shortages database. When we checked it on December 30, 2026, it listed several ADHD stimulants as currently in shortage: amphetamine mixed salts tablets, the generic form of Adderall, lisdexamfetamine capsules and chewable tablets, the generic form of Vyvanse, methylphenidate extended-release tablets and extended-release film, and the dextroamphetamine patch.",
+      p: "The FDA keeps a public Drug Shortages database. When we checked it on December 31, 2026, it listed several ADHD stimulants as currently in shortage: amphetamine mixed salts tablets, the generic form of Adderall, lisdexamfetamine capsules and chewable tablets, the generic form of Vyvanse, methylphenidate extended-release tablets and extended-release film, and the dextroamphetamine patch.",
     },
     {
       p: "GLP-1 drugs are a mixed picture. The FDA says it determined that the tirzepatide shortage was resolved in December 2024 and the semaglutide shortage in February 2025. The same FDA page warns that patients and prescribers may still see intermittent and limited local supply disruptions. Liraglutide injection was still listed as in shortage when we checked.",

@@ -25,7 +25,7 @@ export const market: Market = {
   points: [
     {
       title: "Start with one sentence",
-      body: "No hold music, no menu, no finding the right moment. You type the request and you are done.",
+      body: "No dialing, no rehearsing, no finding the right moment. You type the request and Bluebox makes the call.",
     },
     {
       title: "Nothing to remember",

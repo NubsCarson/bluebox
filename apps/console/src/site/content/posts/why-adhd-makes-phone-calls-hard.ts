@@ -30,7 +30,7 @@ export const post: Post = {
       p: "Another cluster on CHADD's list is using working memory and accessing recall. On a call, working memory carries everything. The date they offered, the reference number, the thing you meant to ask next. Nothing stays on a screen for you to check.",
     },
     {
-      p: "Listening itself can be the hard part. In a 2026 article, the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among common workplace challenges. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
+      p: "Listening itself can be the hard part. In a 2026 article, the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among the things adults with auditory processing difficulties may struggle with at work. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
     },
     { h2: "Autism and phone calls" },
     {

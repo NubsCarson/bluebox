@@ -257,6 +257,7 @@ dialog[data-sys="setup-dialog"]::backdrop {
 }
 
 [data-bbx="shine"] {
+  padding-bottom: 0.12em;
   background: linear-gradient(180deg, var(--foreground) 55%, color-mix(in oklch, var(--foreground) 55%, var(--primary)));
   background-clip: text;
   color: var(--foreground);
@@ -304,7 +305,7 @@ dialog[data-sys="setup-dialog"]::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-bbx="rise"] > *,
+  [data-bbx="rise"] > * + *,
   [data-bbx="call"] > * {
     animation: bbx-rise 600ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }

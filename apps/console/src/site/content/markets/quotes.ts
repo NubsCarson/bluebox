@@ -14,7 +14,7 @@ export const market: Market = {
   ],
   title: "Get Quotes Without Calling Around Yourself | Bluebox",
   description:
-    "Bluebox calls the movers, plumbers or auto shops you choose, asks your questions and tells you what each one said. Your first 15 minutes are free.",
+    "Bluebox calls the mover, plumber or auto shop you choose, asks your questions and tells you what they said. Your first 15 minutes are free.",
   headline: "Get quotes without calling around.",
   sub: "Give Bluebox the job and a number. It calls the business and tells you what they quoted.",
   asks: [
@@ -43,7 +43,7 @@ export const market: Market = {
     },
     {
       q: "Can it call several businesses?",
-      a: "Yes, one after another. Each hears the same job description, and you get each answer.",
+      a: "Yes, one call at a time. You start a call to each one with the same job description, and you get each answer.",
     },
     {
       q: "Which numbers can it call?",

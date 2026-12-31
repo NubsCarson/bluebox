@@ -143,7 +143,7 @@ export const post: Post = {
     },
     {
       name: "Cornell Legal Information Institute: 49 CFR Appendix A to Part 375, Your Rights and Responsibilities When You Move",
-      url: "https://www.law.cornell.edu/cfr/text/49/part-375/appendix-A",
+      url: "https://www.law.cornell.edu/cfr/text/49/appendix-A_to_part_375",
     },
   ],
 };

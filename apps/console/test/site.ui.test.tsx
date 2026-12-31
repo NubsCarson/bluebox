@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // spec/console/index.md, "Story: Start calling as myself from any page"
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { countVisits } from "../src/site/analytics.ts";
@@ -195,10 +195,73 @@ describe("The pages that anyone may read", () => {
       expect(html, post.slug).toContain('"@type":"BlogPosting"');
       expect(html, post.slug).toContain(`<meta property="article:published_time" content="${post.date}" />`);
     }
+    expect(home).toContain('"logo":"https://blueboxphone.com/logo.png"');
     expect(files.get("robots.txt")).toContain("Sitemap: https://blueboxphone.com/sitemap.xml");
     expect(() => buildSite("<html></html>", { hosted: undefined, measurementId: undefined, searchConsoleToken: undefined })).toThrow(
       /slot/,
     );
+  });
+
+  test('an address without a page says so with the same start button, and is never listed (spec/console/index.md, "Story: Start calling as myself from any page / An address without a page says so and is never listed")', async () => {
+    vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", HOSTED);
+    for (const path of ["/nope", "/for/nobody", "/blog/nothing"]) {
+      const lost = await look(`https://blueboxphone.com${path}`);
+      expect(lost.heading, path).toBe("There is no page here.");
+      expect(new Set(lost.starts.map((start) => start.href)), path).toEqual(new Set([`${HOSTED}/sign-in?next=/calls`]));
+      expect(lost.starts.every((start) => start.story === STORY), path).toBe(true);
+      expect(lost.links, path).toContain("https://blueboxphone.com/");
+      expect(metaAt(path), path).toBeUndefined();
+    }
+    expect((await look("https://blueboxphone.com/")).heading).toBe("Never make a phone call again.");
+
+    const files = new Map(buildSite(TEMPLATE, { hosted: HOSTED, measurementId: undefined, searchConsoleToken: undefined }).map(({ file, text }) => [file, text]));
+    const lost = files.get("404.html") ?? "";
+    expect(lost).toContain("<title>Page not found | Bluebox</title>");
+    expect(lost).toContain("There is no page here.");
+    expect(lost).toContain('content="noindex, nofollow"');
+    expect(lost).not.toContain('rel="canonical"');
+    for (const list of ["sitemap.xml", "llms.txt"]) {
+      expect(files.get(list), list).not.toMatch(/\/(?:404|approve|account|calls|sign-in)\b/);
+    }
+    expect(files.get("approve.html")).toContain('content="noindex, nofollow"');
+  });
+
+  test("the browser takes over a built page without drawing it again", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("", { status: 404 })));
+    const complaints = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const files = new Map(buildSite(TEMPLATE, { hosted: undefined, measurementId: undefined, searchConsoleToken: undefined }).map(({ file, text }) => [file, text]));
+    for (const [file, path] of [["index.html", "/"], ["for/customer-service.html", "/for/customer-service"], ["blog/how-ai-voice-cloning-works.html", "/blog/how-ai-voice-cloning-works"], ["404.html", "/nope"]] as const) {
+      (window as unknown as AddressBar).happyDOM.setURL(`https://blueboxphone.com${path}`);
+      const container = document.createElement("div");
+      container.innerHTML = /<div id="root">([\s\S]*)<\/div><\/body>/.exec(files.get(file) ?? "")?.[1] ?? "";
+      document.body.append(container);
+      const heading = container.querySelector("h1");
+      expect(heading, path).not.toBeNull();
+      const redrawn = vi.fn();
+      const root = await act(() => Promise.resolve(hydrateRoot(container, <App />, { onRecoverableError: redrawn })));
+      expect(redrawn, path).not.toHaveBeenCalled();
+      expect(container.querySelector("h1"), path).toBe(heading);
+      act(() => root.unmount());
+      container.remove();
+    }
+    expect(complaints).not.toHaveBeenCalled();
+  });
+
+  test('the pages and the file for language models promise only calls that are made (spec/core/plans.md, "Story: Call as myself with fifteen minutes free")', () => {
+    const models = (hosted: string | undefined) =>
+      buildSite(TEMPLATE, { hosted, measurementId: undefined, searchConsoleToken: undefined }).find(({ file }) => file === "llms.txt")?.text ?? "";
+    const open = models(HOSTED);
+    expect(open).toContain("The first 15 minutes of calls are free, once per person.");
+    expect(open).toContain("for up to 30 minutes each");
+    expect(open).toContain("It does not wait on hold or work through a phone menu.");
+    expect(open).toContain("It does not answer incoming calls, and it does not send texts or reminders.");
+    expect(open).not.toMatch(/not open yet|open source|github|no account/i);
+    expect(models(undefined)).toContain("The service is not open yet. Nothing is for sale today.");
+
+    for (const market of MARKETS) {
+      const promises = [market.title, market.description, market.headline, market.sub, ...market.keywords, market.keyword, ...market.points.flatMap(({ title, body }) => [title, body])].join(" ");
+      expect(promises, market.slug).not.toMatch(/\bon hold\b|hold (?:music|time)|\bmenus?\b|\bwaits\b/i);
+    }
   });
 
   test('a visit is counted only on a public page of a public address, with an id, and never against a wish (spec/console/index.md, "Story: Start calling as myself from any page / Visits are counted only on the public pages, and never against a person\'s wish")', () => {

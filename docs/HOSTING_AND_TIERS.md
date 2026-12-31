@@ -224,11 +224,11 @@ Then add one rate limiting rule for the zone: Security, Security rules, Rate lim
 
 > Steps 1 and 2 only build and check on your own machine. Do not run the publishing commands before you have decided to publish.
 
-`apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, `licenses.txt` with the notices of everything built into the pages, and [`_headers`](../apps/console/public/_headers) with the security headers. The other pages (`/prices`, `/console` and so on) are the same `index.html`.
+`apps/console/dist/` holds only files: `index.html`, `/assets/*`, `SKILL.md` in two places, `licenses.txt` with the notices of everything built into the pages, and [`_headers`](../apps/console/public/_headers) with the security headers. `404.html` answers every address that has no page, and [`_redirects`](../apps/console/public/_redirects) sends `/prices` to the prices and opens `/approve/…` addresses.
 
 Set `VITE_BLUEBOX_HOSTED_URL` to the address of the hosted service when you build, and every start button on the public site leads to its sign-in page. It must start with `https://`. Leave it empty while the service is closed: the start buttons then lead to the prices.
 
-The build writes one HTML file for every public page (the front page, a page for each kind of caller under `/for/`, `/clone-your-voice`, the blog and each post), each with its own title, description, canonical address, share picture and structured data, plus `sitemap.xml`, `rss.xml`, `robots.txt` and `llms.txt`. The words live in `apps/console/src/site/content/`. After adding a market or a post, run `node og-images.ts` in `apps/console` to draw its share picture.
+The build writes one HTML file for every public page (the front page, a page for each kind of caller under `/for/`, `/clone-your-voice`, the blog and each post), each with its own title, description, canonical address, share picture and structured data, plus `sitemap.xml`, `rss.xml`, `robots.txt` and `llms.txt`. The words live in `apps/console/src/site/content/`. After adding a market or a post, run `node og-images.ts` in `apps/console` to draw its share picture. The same command draws `logo.png`, the logo that search engines show.
 
 To be found and to count visits:
 
@@ -244,7 +244,7 @@ pnpm build
 pnpm console:check
 ```
 
-`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, `licenses.txt`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**: no email address (except of the authors in `licenses.txt`), home folder or key. Put your own words, such as a private handle, into `BLUEBOX_PRIVATE_WORDS`, with commas between them, and it looks for those too.
+`pnpm console:check` runs [`scripts/verify-console-dist.mjs`](../scripts/verify-console-dist.mjs) (also supports `--json` and `--dir <path>`) to verify `apps/console/dist/` contains `index.html`, `404.html`, `_headers`, `SKILL.md`, `.well-known/agent-skills/bluebox/SKILL.md`, `licenses.txt`, built JS/CSS assets, security/markdown headers, and **0 personal or secret leaks**: no email address (except of the authors in `licenses.txt`), home folder or key. Put your own words, such as a private handle, into `BLUEBOX_PRIVATE_WORDS`, with commas between them, and it looks for those too.
 
 Preview locally without deploying:
 
@@ -259,7 +259,7 @@ Verify that:
 
 ### Step 2: Cloudflare Workers Static Assets & Pages (Canonical `blueboxphone.com` · `$0` Staging `bluebox-voice.pages.dev`)
 
-Both read `apps/console/dist/_headers` and serve `index.html` for the other pages (`not_found_handling = "single-page-application"` on Workers, or automatic on Pages when there is no `404.html`).
+Both read `apps/console/dist/_headers` and `_redirects`. An address without a page gets `404.html` with the status 404: Pages does this because the file is there, and Workers need `not_found_handling = "404-page"`.
 
 **Option A — Direct CLI deploy (run manually only when ready to publish):**
 
@@ -273,7 +273,9 @@ npx wrangler pages deploy apps/console/dist \
   --branch=main
 ```
 
-Attach `blueboxphone.com` and `www.blueboxphone.com` via Workers Static Assets custom domains (`routes = [{ pattern = "blueboxphone.com", custom_domain = true }, { pattern = "www.blueboxphone.com", custom_domain = true }]`) or in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**.
+Attach `blueboxphone.com` via a Workers Static Assets custom domain (`routes = [{ pattern = "blueboxphone.com", custom_domain = true }]`) or in **Cloudflare Dashboard → Workers & Pages → `bluebox-voice` → Custom domains**.
+
+Send `www.blueboxphone.com` to `https://blueboxphone.com` with one redirect in the Cloudflare dashboard, because a `_redirects` file cannot redirect one domain to another: **Bulk Redirects**, source `www.blueboxphone.com`, target `https://blueboxphone.com`, status 301, with the query string, subpath matching and the path suffix kept. `www` needs a proxied DNS record and no custom domain of its own. Until then every page still names its `https://blueboxphone.com` address as canonical. Check with `curl -I https://www.blueboxphone.com/blog` (301) and `curl -I https://blueboxphone.com/nope` (404).
 
 **Option B — Cloudflare Pages Git Integration:**
 - **Production branch:** `main`
@@ -285,9 +287,8 @@ Attach `blueboxphone.com` and `www.blueboxphone.com` via Workers Static Assets c
 
 If hosting the static onboarding site on GitHub Pages (`*.github.io`) instead of Cloudflare Pages:
 
-1. Because GitHub Pages does not perform SPA fallback automatically for `/console`, copy `apps/console/dist/index.html` to `apps/console/dist/404.html` inside the publish workflow artifact step (and add an empty `.nojekyll` file so `.well-known/agent-skills/bluebox/SKILL.md` is not ignored by Jekyll):
+1. Add an empty `.nojekyll` file inside the publish workflow artifact step so `.well-known/agent-skills/bluebox/SKILL.md` is not ignored by Jekyll. `404.html` is already in the build. GitHub Pages reads neither `_headers` nor `_redirects`:
    ```sh
-   cp apps/console/dist/index.html apps/console/dist/404.html
    touch apps/console/dist/.nojekyll
    ```
 2. Publish `apps/console/dist/` using `actions/upload-pages-artifact` + `actions/deploy-pages`.

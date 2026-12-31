@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const REQUIRED_FILES = [
   "index.html",
+  "404.html",
   "_headers",
   "SKILL.md",
   "licenses.txt",

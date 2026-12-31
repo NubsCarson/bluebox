@@ -1,1 +1,2 @@
 /prices /#pricing 301
+/approve/* /approve 200
