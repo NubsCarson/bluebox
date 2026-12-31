@@ -33,6 +33,8 @@ const MOVE_SHAPE = {
   additionalProperties: false,
 };
 
+const CANNOT_GO_ON: Move = { say: "I am sorry, I cannot go on with this call. Goodbye.", done: true, result: "Bluebox could not go on with this task, so it said goodbye." };
+
 const HOW_TO_CALL = `You are Bluebox, an AI assistant on a live phone call. You are calling for a customer, who gave you one task.
 Speak as a polite person would on the phone: one or two short sentences at a time, plain words, no lists, no symbols.
 You have already said that you are an AI assistant calling for somebody and that the call is recorded. If they ask, say so again. Never say you are a person.
@@ -149,6 +151,7 @@ export async function nextMove(
     ],
     output_config: { effort: "low", format: { type: "json_schema", schema: MOVE_SHAPE } },
   });
+  if (message.stop_reason === "refusal" || message.stop_reason === "max_tokens") return CANNOT_GO_ON;
   const text = message.stop_reason === "end_turn" ? message.content.find((block) => block.type === "text")?.text : undefined;
   const move = text === undefined ? undefined : (JSON.parse(text) as Partial<Move> | null);
   if (typeof move?.say !== "string" || typeof move.done !== "boolean" || typeof move.result !== "string") {

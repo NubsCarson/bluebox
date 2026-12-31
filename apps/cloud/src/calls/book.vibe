@@ -176,7 +176,8 @@ effect function settle(env: Env, row: CallRow, ended: Ended, now: number): void!
     try releaseCall(db, held, paidKept, now, closed)
   }
   if (broke || seconds === 0) {
-    try hasRoom(db, "call-for-nothing", row.accountId, now)
+    const account = try one<{ readonly email: string | null }>(db, "SELECT email FROM accounts WHERE id = ?", row.accountId)
+    try hasRoom(db, "call-for-nothing", typeof account?.email === "string" ? mailboxOf(account.email) : row.accountId, now)
   }
 }
 
@@ -196,14 +197,14 @@ export effect function settleCall(env: Env, callId: string, ended: Ended, now: n
 }
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Nobody is rung over and over"
-effect function mayRing(db: D1Database, accountId: string, number: string, now: number, counts: boolean): void!Refused {
+effect function mayRing(db: D1Database, caller: string, number: string, now: number, counts: boolean): void!Refused {
   const limits = [
-    ["call-hour", accountId, "You started ten calls in the last hour. Wait a little, then call again."],
-    ["call-day", accountId, "You started thirty calls today. You can call again after midnight UTC."],
-    ["call-number", `${accountId}:${number}`, "You rang this number five times today. You can ring it again after midnight UTC."],
+    ["call-hour", caller, "You started ten calls in the last hour. Wait a little, then call again."],
+    ["call-day", caller, "You started thirty calls today. You can call again after midnight UTC."],
+    ["call-number", `${caller}:${number}`, "You rang this number five times today. You can ring it again after midnight UTC."],
     ["call-number-all", number, "Bluebox has rung this number as often as it may today. You can ring it after midnight UTC."],
   ] as const
-  if (!counts && (try isUsedUp(db, "call-for-nothing", accountId, now))) {
+  if (!counts && (try isUsedUp(db, "call-for-nothing", caller, now))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Ten of your calls did not go through today. You can call again after midnight UTC. They cost nothing." })
   }
   for (const [kind, who, why] of limits) {
@@ -308,7 +309,8 @@ export effect function startCall(
   if ((try one(db, `SELECT 1 FROM calls WHERE account_id = ? AND status IN ${RUNNING}`, person.accountId)) !== null) {
     throw new Refused({ code: "CALL_RUNNING" })
   }
-  try mayRing(db, person.accountId, dialed.number, now, false)
+  const caller = mailboxOf(person.email)
+  try mayRing(db, caller, dialed.number, now, false)
   const free = try freeLeft(db, person, now)
   const project = try one<{ readonly id: string }>(db, "SELECT id FROM projects WHERE account_id = ? ORDER BY created_at, id LIMIT 1", person.accountId)
   const call: NewCall = {
@@ -323,7 +325,7 @@ export effect function startCall(
   }
   const seconds = try reserve(db, call, free, now)
   const carrierId = (effect {
-    try mayRing(db, person.accountId, dialed.number, now, true)
+    try mayRing(db, caller, dialed.number, now, true)
     return try placeCall(env, { id: call.id, to: dialed.number, secret: call.secret, seconds })
   }) catch effect (refused) => {
     try settleCall(env, call.id, { seconds: 0, status: "failed", result: "The call could not be started. It cost nothing." }, now)
@@ -381,7 +383,7 @@ export effect function keepRecording(env: Env, callId: string, recordingId: stri
   const { DB: db } = env
   const said = try one(db, "SELECT 1 FROM call_turns WHERE call_id = ? AND who = 'bluebox' LIMIT 1", callId)
   const [kept = 0] = Plans.keepsRecording(said !== null)
-    ? try together(db, [sql(db, "UPDATE calls SET recording_id = ? WHERE id = ? AND recording_id IS NULL AND number <> ''", recordingId, callId)])
+    ? try together(db, [sql(db, "UPDATE calls SET recording_id = ?1 WHERE id = ?2 AND (recording_id IS NULL OR recording_id = ?1) AND number <> ''", recordingId, callId)])
     : []
   if (kept !== 1) {
     try letGo(env, { kind: "recording", id: recordingId })

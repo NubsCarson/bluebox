@@ -4,8 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { left } from "../gen/cloud__money.ts";
 import { forgetOldMarks } from "../src/access/marks.vibe";
 import { readNumber } from "../src/calls/number.vibe";
-import { hold, readWallet, recordPayment } from "../src/money/wallet.vibe";
-import { OWNER_EMAIL, run } from "./cloud.ts";
+import { hold, readWallet, recordPayment, saveTogether, setWallet } from "../src/money/wallet.vibe";
+import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { Line, recordingOf, startPhone, until, type FakePhone } from "./fake-phone.ts";
 import { startOpenCloud, type OpenCloud } from "./home.ts";
@@ -37,7 +37,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
-  Object.assign(phone, { placing: Promise.resolve(), copying: Promise.resolve(), brainWorks: true, voiceShopWorks: true });
+  Object.assign(phone, { placing: Promise.resolve(), copying: Promise.resolve(), brainWorks: true, brainStops: "end_turn", copyAnswerIsLost: false, voiceShopWorks: true });
   phone.lineSays.length = 0;
   await cloud.env.DB.batch([
     cloud.env.DB.prepare("UPDATE desk SET stopped = 0, signups_open = 1, calls_open = 1, day_total = 0, day_limit = 50000000"),
@@ -156,6 +156,10 @@ describe("Free time", () => {
       expect((await view(other)).freeSeconds, alias).toBe(0);
       expect((await start(other)).error).toBe("NO_CALL_TIME");
     }
+    expect((await view(await enter("b-ea@protonmail.com"))).freeSeconds).toBe(Plans.freeCallSeconds);
+    for (const alias of ["bea@proton.me", "b_e.a+1@pm.me"]) expect((await view(await enter(alias))).freeSeconds, alias).toBe(0);
+    expect((await view(await enter("bea@me.com"))).freeSeconds).toBe(Plans.freeCallSeconds);
+    expect((await view(await enter("bea@icloud.com"))).freeSeconds).toBe(0);
     expect((await view(await enter("bea@example.com"))).freeSeconds).toBe(Plans.freeCallSeconds);
     await first.ask("DELETE /api/cloud/account");
     expect((await view(await enter("bea+3@gmail.com"))).freeSeconds).toBe(Plans.freeCallSeconds);
@@ -237,6 +241,32 @@ describe("A call and the phone company", () => {
     expect((await run(readWallet(cloud.env.DB, accountId))).holds).toEqual([]);
   });
 
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Free seconds cost nothing, and every other second of a call is paid"
+  test("a call that ended without its length is not free, and waits until the phone company says it", async () => {
+    const eva = await enter("eva@example.com");
+    const line = await talking(eva);
+    expect(await line.end("completed", null)).toBe(204);
+    expect((await view(eva)).calls[0]?.status).toBe("talking");
+    phone.lengths.set(line.sid, null);
+    await cloud.env.DB.prepare("UPDATE calls SET ending = 1 WHERE status = 'talking'").run();
+    await tidy();
+    expect((await view(eva)).calls[0]?.status).toBe("talking");
+    phone.lengths.set(line.sid, 70);
+    await tidy();
+    expect((await view(eva)).calls[0]).toMatchObject({ status: "done", seconds: 70, freeSeconds: 70 });
+  });
+
+  // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"
+  test("a message about a recording that comes twice does not delete the recording", async () => {
+    const eve = await enter("eve@example.com");
+    const line = await talking(eve);
+    expect(await line.end("completed", 10)).toBe(204);
+    expect(await line.recording()).toBe(204);
+    expect(await line.recording()).toBe(204);
+    expect(phone.unrecorded).not.toContain(recordingOf(line.sid));
+    expect((await view(eve)).calls[0]?.recorded).toBe(true);
+  });
+
   // spec/cloud/money.md, "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds"
   test("money and the call are set aside together or not at all, and an old hold without a call goes back", async () => {
     const fay = await enter("fay@example.com");
@@ -297,6 +327,26 @@ describe("The owner's day", () => {
     expect(await first.end("completed", 10)).toBe(204);
   });
 
+  // spec/cloud/money.md, "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once"
+  test("a hold or a stop that comes while a free call is being started still refuses it", async () => {
+    const ivy = await enter("ivy@example.com");
+    const accountId = await idOf(ivy);
+    await view(ivy);
+    const row = () =>
+      saveTogether(cloud.env.DB, [
+        cloud.env.DB.prepare(
+          `INSERT INTO calls (id, account_id, project_id, number, task, voice, status, secret, created_at, free_held, house_day)
+           VALUES ('call_late', ?, '', '+14155550000', 'late', 'x', 'starting', 's', 0, 60, ?)`,
+        ).bind(accountId, Math.floor(seconds() / 86_400)),
+      ]);
+    for (const [on, off, why] of [["freeze", "unfreeze", "FROZEN"], ["stop", "resume", "STOPPED"]] as const) {
+      await run(setWallet(cloud.env.DB, accountId, { type: on }, seconds()));
+      expect(await codeOf(row())).toBe(why);
+      await run(setWallet(cloud.env.DB, accountId, { type: off }, seconds()));
+    }
+    expect((await view(ivy)).calls).toEqual([]);
+  });
+
   // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day"
   test("counts a voice trial, and stopping everything or twenty answers ends it", async () => {
     phone.clipSays = CLOUD_VOICE_SCRIPT;
@@ -340,9 +390,39 @@ describe("Ringing", () => {
     expect(await ring(kim, newNumber())).toBe("TOO_OFTEN");
   });
 
+  test("somebody who deletes the account and comes back goes on with the same counts", async () => {
+    const [target, address] = [newNumber(), "p.am@gmail.com"];
+    for (let rung = 0; rung < Plans.callsToOneNumberPerDay; rung += 1) {
+      const pam = await enter(address);
+      expect((await start(pam, target)).error).toBe("");
+      expect(await new Line(await lastPlaced()).end("no-answer", 0)).toBe(204);
+      expect((await pam.ask("DELETE /api/cloud/account")).status).toBe(200);
+    }
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'code-%'").run();
+    const back = await enter("pam+1@gmail.com");
+    expect((await start(back, target)).error).toBe("TOO_OFTEN");
+    for (let rung = Plans.callsToOneNumberPerDay; rung < Plans.callsForNothingPerDay; rung += 1) {
+      expect((await start(back)).error).toBe("");
+      expect(await new Line(await lastPlaced()).end("no-answer", 0)).toBe(204);
+    }
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'call-hour:%'").run();
+    expect((await start(back)).error).toBe("TOO_OFTEN");
+  });
+
+  test("an account starts thirty calls a day", async () => {
+    const pat = await enter("pat@example.com");
+    for (let rung = 0; rung < Plans.callsPerDay; rung += 1) {
+      await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'call-hour:%'").run();
+      expect((await start(pat)).error).toBe("");
+      expect(await new Line(await lastPlaced()).end("completed", 1)).toBe(204);
+    }
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'call-hour:%'").run();
+    expect((await start(pat)).error).toBe("TOO_OFTEN");
+  });
+
   // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada"
   test("numbers that follow a person or belong to a special service are not ordinary", () => {
-    for (const area of ["500", "521", "533", "588", "600", "700", "710", "900"]) expect(readNumber(`${area} 555 0134`).kind, area).toBe("PremiumNumber");
+    for (const area of ["500", "521", "532", "533", "538", "550", "588", "589", "600", "700", "710", "900"]) expect(readNumber(`${area} 555 0134`).kind, area).toBe("PremiumNumber");
     for (const area of ["212", "416", "530", "567", "605", "701", "800", "888"]) expect(readNumber(`${area} 555 0134`).kind, area).toBe("OrdinaryNumber");
   });
 });
@@ -366,6 +446,42 @@ describe("A call that goes wrong", () => {
     expect(after.freeSeconds).toBe(Plans.freeCallSeconds);
     expect(left(await run(readWallet(cloud.env.DB, accountId)))).toBe(paid);
     expect(await dayTotal()).toBe(1_000 * COST);
+  });
+
+  test("is paid when the task itself makes the model stop, say nothing or never end, so nobody can choose a free call", async () => {
+    const pru = await enter("pru@example.com");
+    const cases = [
+      { stops: "end_turn", moves: [{ say: " ", done: true, result: "It is done." }], result: "It is done." },
+      { stops: "refusal", moves: [], result: "Bluebox could not go on with this task, so it said goodbye." },
+      { stops: "max_tokens", moves: [], result: "Bluebox could not go on with this task, so it said goodbye." },
+    ];
+    for (const { stops, moves, result } of cases) {
+      const line = await talking(pru);
+      phone.moves.push(...moves);
+      phone.brainStops = stops;
+      phone.lineSays.push("Hello?");
+      line.talk();
+      await until(() => (line.closed ? true : undefined), `Bluebox hanging up after ${stops}`);
+      phone.brainStops = "end_turn";
+      expect(await line.end("completed", 100)).toBe(204);
+      expect((await view(pru)).calls[0], stops).toMatchObject({ status: "done", freeSeconds: 100, result });
+    }
+  });
+
+  test("hangs up after the goodbye although the phone company never says that it was played", async () => {
+    const rex = await enter("rex@example.com");
+    const line = await talking(rex);
+    line.marksComeBack = false;
+    phone.moves.push({ say: "Goodbye.", done: true, result: "Done." });
+    phone.lineSays.push("Bye.");
+    line.talk();
+    await until(() => (line.marks.includes("bye") ? true : undefined), "The goodbye");
+    line.hum(100);
+    expect(phone.ended).not.toContain(line.sid);
+    line.hum(700);
+    await until(() => (line.closed ? true : undefined), "Bluebox hanging up");
+    expect(phone.ended).toContain(line.sid);
+    expect(await line.end("completed", 20)).toBe(204);
   });
 
   test("hangs up when the database fails in the middle of a call, instead of staying silent and counting on", async () => {
@@ -431,7 +547,8 @@ describe("A copied voice", () => {
   test("needs a recording that begins with the yes and holds nobody else's words, and what was heard is kept as proof", async () => {
     const tom = await enter("tom@example.com");
     const others = "Good evening, this is a famous person speaking about something else entirely.";
-    for (const said of [`I never said ${CLOUD_VOICE_CONSENT}`, `${others} ${CLOUD_VOICE_CONSENT}`, `${CLOUD_VOICE_CONSENT} ${others}`]) {
+    const [russian, chinese] = ["Добрый вечер, с вами говорит известный человек.", "大家晚上好我是一位名人"];
+    for (const said of [`I never said ${CLOUD_VOICE_CONSENT}`, `${others} ${CLOUD_VOICE_CONSENT}`, `${CLOUD_VOICE_CONSENT} ${others}`, `${russian} ${CLOUD_VOICE_CONSENT}`, `${CLOUD_VOICE_CONSENT} ${russian}`, `${CLOUD_VOICE_CONSENT} ${chinese}`]) {
       expect(await upload(tom, said), said).toEqual({ status: 400, error: "NO_CONSENT" });
     }
     const heard = CLOUD_VOICE_SCRIPT.replace("Bluebox", "Blue Box").replace("table for two", "table, um, for 2");
@@ -460,6 +577,25 @@ describe("A copied voice", () => {
     phone.voiceShopWorks = true;
     await tidy();
     expect(phone.dropped).toContain(id);
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS waiting FROM leftovers").first()).toEqual({ waiting: 0 });
+  });
+
+  test("that was made although the answer was lost is found by its name and deleted, and a new one stays", async () => {
+    const una = await enter("una@example.com");
+    phone.copyAnswerIsLost = true;
+    expect((await upload(una, CLOUD_VOICE_SCRIPT)).error).toBe("PROVIDER_FAILED");
+    phone.clipSays = CLOUD_VOICE_SCRIPT;
+    expect((await trial("/api/cloud/demo", "192.0.2.9")).error).toBe("PROVIDER_FAILED");
+    phone.copyAnswerIsLost = false;
+    const made = phone.copied.length;
+    const lost = [`voice_${String(made - 1)}`, `voice_${String(made)}`];
+    expect((await upload(una, CLOUD_VOICE_SCRIPT)).status).toBe(200);
+    await tidy();
+    expect(phone.dropped).not.toContain(lost[0]);
+    await cloud.env.DB.prepare("UPDATE leftovers SET since = since - 700").run();
+    await tidy();
+    expect(phone.dropped).toEqual(expect.arrayContaining(lost));
+    expect(phone.dropped).not.toContain(`voice_${String(made + 1)}`);
     expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS waiting FROM leftovers").first()).toEqual({ waiting: 0 });
   });
 

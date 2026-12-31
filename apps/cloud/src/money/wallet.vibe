@@ -82,7 +82,7 @@ export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
   return (try load(db, accountId)).wallet
 }
 
-const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT", "SIGN_IN", "CALL_RUNNING", "BUSY", "NOT_FOUND"]
+const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "FROZEN", "NOT_OPEN", "HOUSE_LIMIT", "SIGN_IN", "CALL_RUNNING", "BUSY", "NOT_FOUND"]
 
 function whyRefused(detail: string): RefusalCode | "again" | undefined {
   if (detail.includes("UNIQUE constraint failed: wallet_lines")) {

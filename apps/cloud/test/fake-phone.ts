@@ -44,6 +44,7 @@ export class Line {
   readonly sound: number[] = [];
   readonly marks: string[] = [];
   closed = false;
+  marksComeBack = true;
   readonly #socket: WebSocket;
   readonly #placed: Placed;
 
@@ -59,7 +60,7 @@ export class Line {
       if (message.event === "media") this.sound.push(Buffer.from(message.media?.payload ?? "", "base64").byteLength);
       if (message.event === "mark") {
         this.marks.push(message.mark?.name ?? "");
-        this.#say({ event: "mark", streamSid: "MZ1", mark: message.mark });
+        if (this.marksComeBack) this.#say({ event: "mark", streamSid: "MZ1", mark: message.mark });
       }
     });
   }
@@ -108,8 +109,8 @@ export class Line {
     return response.status;
   }
 
-  async end(status: string, seconds: number, token = TOKEN): Promise<number> {
-    const fields = { CallSid: this.#placed.sid, CallStatus: status, ...(status === "completed" ? { CallDuration: String(seconds) } : {}) };
+  async end(status: string, seconds: number | null, token = TOKEN): Promise<number> {
+    const fields = { CallSid: this.#placed.sid, CallStatus: status, ...(status === "completed" && seconds !== null ? { CallDuration: String(seconds) } : {}) };
     const answered = await this.#tell(this.#placed.statusCallback, fields, token);
     this.#socket.close();
     return answered;
@@ -133,10 +134,12 @@ export interface FakePhone {
   readonly copySays: string[];
   readonly heard: { readonly bytes: number }[];
   readonly lineSays: string[];
-  readonly lengths: Map<string, number>;
+  readonly lengths: Map<string, number | null>;
   clipSays: string;
   carrierWorks: boolean;
   brainWorks: boolean;
+  brainStops: string;
+  copyAnswerIsLost: boolean;
   voiceShopWorks: boolean;
   placing: Promise<void>;
   copying: Promise<void>;
@@ -153,9 +156,10 @@ export async function startPhone(): Promise<FakePhone> {
   const dropped: string[] = [];
   const unrecorded: string[] = [];
   const copySays: string[] = [];
+  const names = new Map<string, string>();
   const heard: { readonly bytes: number }[] = [];
   const lineSays: string[] = [];
-  const lengths = new Map<string, number>();
+  const lengths = new Map<string, number | null>();
 
   const carrier = await standIn(async ({ method, path, body }) => {
     const form = new URLSearchParams(body.toString("utf8"));
@@ -192,7 +196,7 @@ export async function startPhone(): Promise<FakePhone> {
     }
     if (sid !== undefined && method === "GET") {
       const length = lengths.get(sid);
-      return { body: JSON.stringify(length === undefined ? { sid, status: "in-progress", duration: null } : { sid, status: "completed", duration: String(length) }) };
+      return { body: JSON.stringify(length === undefined ? { sid, status: "in-progress", duration: null } : { sid, status: "completed", duration: length === null ? null : String(length) }) };
     }
     return { status: 404 };
   });
@@ -215,7 +219,7 @@ export async function startPhone(): Promise<FakePhone> {
         role: "assistant",
         model: sent.model,
         content: [{ type: "text", text: trial ? (copySays.shift() ?? "Hello to you too.") : JSON.stringify(move) }],
-        stop_reason: "end_turn",
+        stop_reason: phone.brainStops,
         stop_sequence: null,
         usage: { input_tokens: 1, output_tokens: 1 },
       }),
@@ -225,8 +229,14 @@ export async function startPhone(): Promise<FakePhone> {
   const voice = await standIn(async ({ method, path, body }) => {
     if (method === "POST" && path === "/voices/clone") {
       const id = `voice_${String(copied.push(body.byteLength))}`;
+      names.set(id, /name="name"\r\n\r\n([^\r]+)/.exec(body.toString("latin1"))?.[1] ?? "");
       await phone.copying;
+      if (phone.copyAnswerIsLost) return { status: 500 };
       return { body: JSON.stringify({ id }) };
+    }
+    if (method === "GET" && path.startsWith("/voices?")) {
+      const data = [...names].filter(([id]) => !dropped.includes(id)).map(([id, name]) => ({ id, name }));
+      return { body: JSON.stringify({ data, has_more: false, next_page: null }) };
     }
     if (method === "DELETE" && path.startsWith("/voices/")) {
       if (!phone.voiceShopWorks) return { status: 500 };
@@ -249,6 +259,7 @@ export async function startPhone(): Promise<FakePhone> {
       if (fromLine) heard.push({ bytes: sound.byteLength });
       return { body: JSON.stringify({ text: fromLine ? (lineSays.shift() ?? "") : phone.clipSays }) };
     }
+    if ((sent.text ?? "").trim() === "") return { status: 400 };
     spoken.push({ voice: sent.speaker ?? "", words: sent.text ?? "" });
     return { type: "audio/basic", body: new Uint8Array(9_000).fill(6) };
   });
@@ -278,6 +289,8 @@ export async function startPhone(): Promise<FakePhone> {
     clipSays: "",
     carrierWorks: true,
     brainWorks: true,
+    brainStops: "end_turn",
+    copyAnswerIsLost: false,
     voiceShopWorks: true,
     placing: Promise.resolve(),
     copying: Promise.resolve(),

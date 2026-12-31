@@ -8,11 +8,19 @@ import { tellOwner } from "../money/attention.vibe"
 import { DAY_SECONDS, dayOf, readWallet, setWallet } from "../money/wallet.vibe"
 
 const FIRST_RUN_OF_THE_DAY = 300
+const SAME_HOST: ReadonlyMap<string, string> = new Map([
+  ["googlemail.com", "gmail.com"],
+  ["protonmail.com", "proton.me"],
+  ["pm.me", "proton.me"],
+  ["me.com", "icloud.com"],
+  ["mac.com", "icloud.com"],
+])
 
 export function mailboxOf(email: string): string {
   const at = email.lastIndexOf("@")
-  const host = email.slice(at).replace(/^@googlemail\.com$/, "@gmail.com")
-  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}${host}`
+  const host = SAME_HOST.get(email.slice(at + 1)) ?? email.slice(at + 1)
+  const name = email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")
+  return `${host === "proton.me" ? name.replace(/[-_]/g, "") : name}@${host}`
 }
 
 export effect function markOf(db: D1Database, email: string): string!! {

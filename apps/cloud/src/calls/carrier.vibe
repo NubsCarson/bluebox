@@ -103,12 +103,12 @@ export interface CarrierReport {
 }
 
 export function reportOf(status: unknown, duration: unknown): CarrierReport {
-  const talked = Number(duration ?? 0)
+  const counted = /^\d{1,9}$/.test(String(duration ?? ""))
   const answered = status === "completed"
   return {
-    over: answered || NOBODY.includes(String(status)),
+    over: (answered && counted) || NOBODY.includes(String(status)),
     answered,
-    seconds: answered && Number.isSafeInteger(talked) ? Math.max(0, talked) : 0,
+    seconds: answered && counted ? Number(duration) : 0,
   }
 }
 
@@ -122,7 +122,11 @@ export effect function askAboutCall(env: Env, carrierId: string): CarrierReport!
   if (answer.status >= 300 || typeof status !== "string") {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
-  return reportOf(status, duration)
+  const report = reportOf(status, duration)
+  if (report.answered && !report.over) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return report
 }
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"

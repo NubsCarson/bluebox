@@ -11,9 +11,9 @@ import { cameFromOurPages, readPerson } from "../session.vibe"
 import { evenIfTheyLeave } from "../speech/model.ts"
 import { callsView, endedAs, forgetVoice, hangUp, keepRecording, recordingOf, settleCall, startCall } from "./book.vibe"
 import { CARRIER_ID, cameFromCarrier, recordingSound, reportOf } from "./carrier.vibe"
-import { letGo } from "./leftovers.vibe"
+import { copyAndKeep } from "./leftovers.vibe"
 import { askRoom } from "./outside.ts"
-import { clipOf, copiesReady, copyVoice, saysYes, whatWasSaid } from "./voice.vibe"
+import { clipOf, copiesReady, saysYes, whatWasSaid } from "./voice.vibe"
 
 export { tidyCalls } from "./book.vibe"
 
@@ -68,16 +68,11 @@ effect function makeCopy(env: Env, { accountId }: Person, clip: Uint8Array<Array
   if (reserved !== 1) {
     throw new Refused({ code: "BAD_REQUEST", why: HAS_ONE })
   }
-  const providerId = copyVoice(env, clip, `bluebox-${accountId}`) catch effect (refused) => {
-    try together(db, [sql(db, "DELETE FROM voice_copies WHERE account_id = ? AND provider_id = ''", accountId)])
+  const keep = (providerId: string) =>
+    sql(db, "UPDATE voice_copies SET provider_id = ? WHERE account_id = ? AND provider_id = '' AND created_at = ?", providerId, accountId, now)
+  copyAndKeep(env, clip, accountId, now, keep) catch effect (refused) => {
+    try together(db, [sql(db, "DELETE FROM voice_copies WHERE account_id = ? AND provider_id = '' AND created_at = ?", accountId, now)])
     throw refused
-  }
-  const [kept = 0] = try together(db, [
-    sql(db, "UPDATE voice_copies SET provider_id = ? WHERE account_id = ? AND provider_id = '' AND created_at = ?", providerId, accountId, now),
-  ])
-  if (kept !== 1) {
-    try letGo(env, { kind: "voice", id: providerId })
-    throw new Refused({ code: "BAD_REQUEST", why: "The copy was deleted before it was finished." })
   }
 }
 

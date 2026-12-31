@@ -12,8 +12,9 @@ CREATE INDEX free_calls_given_by_account ON free_calls_given (account_id);
 DELETE FROM call_time WHERE free_used = 0 AND free_left > 0;
 
 CREATE TABLE leftovers (
-  kind TEXT NOT NULL CHECK (kind IN ('recording', 'voice')),
+  kind TEXT NOT NULL CHECK (kind IN ('recording', 'voice', 'voice-name')),
   id TEXT NOT NULL,
+  since INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (kind, id)
 ) WITHOUT ROWID;
 
@@ -34,6 +35,10 @@ BEGIN
   WHERE EXISTS (SELECT 1 FROM calls WHERE account_id = NEW.account_id AND status IN ('starting', 'ringing', 'talking'));
   SELECT RAISE(ABORT, 'desk:BUSY')
   WHERE NEW.free_held > COALESCE((SELECT free_left FROM call_time WHERE account_id = NEW.account_id), 0);
+  SELECT RAISE(ABORT, 'desk:STOPPED')
+  WHERE EXISTS (SELECT 1 FROM wallets WHERE account_id = NEW.account_id AND json_extract(state, '$.stopped'));
+  SELECT RAISE(ABORT, 'desk:FROZEN')
+  WHERE EXISTS (SELECT 1 FROM wallets WHERE account_id = NEW.account_id AND json_extract(state, '$.frozen'));
   SELECT CASE
     WHEN desk.stopped = 1 THEN RAISE(ABORT, 'desk:STOPPED')
     WHEN desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')

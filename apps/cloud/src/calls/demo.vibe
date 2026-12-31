@@ -9,8 +9,9 @@ import { dayOf } from "../money/wallet.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { evenIfTheyLeave } from "../speech/model.ts"
 import { brainOf } from "./carrier.vibe"
+import { copyAndKeep } from "./leftovers.vibe"
 import { demoTalk, newCallId } from "./outside.ts"
-import { clipOf, copiesReady, copyVoice, dropVoice, saysYes, webSound, whatWasSaid } from "./voice.vibe"
+import { clipOf, copiesReady, dropVoice, saysYes, webSound, whatWasSaid } from "./voice.vibe"
 
 const CLIP_BYTES = 5_000_000
 const TURN_BYTES = 2_000_000
@@ -52,10 +53,8 @@ effect function startDemo(asked: Asked): Response!Refused {
   }
   try takeFromTheDay(env.DB, Plans.demoDayMicros(Plans.demoSeconds), dayOf(now))
   const id = `demo_${newCallId()}`
-  try evenIfTheyLeave(asked.later, effect {
-    const providerId = try copyVoice(env, clip, `bluebox-trial-${id.slice(-12)}`)
-    try together(env.DB, [sql(env.DB, "INSERT INTO voice_demos (id, provider_id, made_at) VALUES (?, ?, ?)", id, providerId, now)])
-  })
+  const keep = (providerId: string) => sql(env.DB, "INSERT INTO voice_demos (id, provider_id, made_at) VALUES (?, ?, ?)", id, providerId, now)
+  try evenIfTheyLeave(asked.later, copyAndKeep(env, clip, "trial", now, keep))
   const view: DemoView = { id, secondsLeft: Plans.demoSecondsLeft(0) }
   return json(200, view)
 }

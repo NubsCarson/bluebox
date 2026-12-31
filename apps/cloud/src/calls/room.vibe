@@ -16,6 +16,8 @@ const SOUND_PART_BYTES = 8_000
 const LAST_MARK = "bye"
 const QUIET = "Nobody said anything for two minutes, so Bluebox hung up."
 const DEAF_TURNS_ALLOWED = 2
+const GOODBYE_SECONDS = 10
+const MOST_SAID_LETTERS = 1_000
 const PROVE_WITHIN_MS = 10_000
 const RUNNING = "('starting', 'ringing', 'talking')"
 
@@ -106,7 +108,7 @@ export class CallRoom extends DurableObject<Env> {
       this.#work = this.#work.then(() => begun)
     } else if (socket !== this.#line || message === undefined) {
       return
-    } else if (message.event === "media" && !this.#ending && typeof message.media?.payload === "string") {
+    } else if (message.event === "media" && typeof message.media?.payload === "string") {
       this.#hear(base64Decode(message.media.payload))
     } else if (message.event === "mark" && message.mark?.name === LAST_MARK) {
       this.#next(this.#hangUp())
@@ -117,6 +119,14 @@ export class CallRoom extends DurableObject<Env> {
 
   // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used"
   #hear(sound: Uint8Array): void {
+    if (this.#ending) {
+      this.#quietBytes += sound.byteLength
+      if (this.#quietBytes >= GOODBYE_SECONDS * PHONE_RATE) {
+        this.#quietBytes = -Infinity
+        this.#next(this.#hangUp())
+      }
+      return
+    }
     const heard = hear(this.#ear, sound)
     this.#ear = heard.ear
     this.#quietBytes = heard.ear.talking || heard.said.length > 0 ? 0 : this.#quietBytes + sound.byteLength
@@ -125,6 +135,7 @@ export class CallRoom extends DurableObject<Env> {
     }
     if (this.#quietBytes >= Plans.quietSecondsAllowed * PHONE_RATE && this.#live !== undefined) {
       this.#ending = true
+      this.#quietBytes = -Infinity
       this.#next(this.#result(this.#live, QUIET))
       this.#next(this.#hangUp())
     }
@@ -242,7 +253,12 @@ export class CallRoom extends DurableObject<Env> {
     if (move.done) {
       try this.#result(live, move.result.trim() === "" ? "The call ended." : move.result.trim())
     }
-    try this.#say(live, first ? `${CLOUD_CALL_OPENING} ${move.say}`.trim() : move.say, move.done)
+    const words = `${first ? CLOUD_CALL_OPENING : ""} ${move.say.trim().slice(0, MOST_SAID_LETTERS)}`.trim()
+    if (words !== "") {
+      try this.#say(live, words, move.done)
+    } else if (move.done) {
+      try this.#hangUp()
+    }
   }
 
   effect #result(live: Live, result: string): void!! {
