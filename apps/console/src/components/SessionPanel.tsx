@@ -64,9 +64,9 @@ function ModelCard({ snapshot, actions }: { readonly snapshot: ConsoleSnapshot; 
         <summary className="cursor-pointer">Use your own model instead</summary>
         <form onSubmit={submitOwn} className="mt-3 flex flex-col gap-2">
           <Input aria-label="Model address" placeholder="https://api.example.com/v1" value={own.url} onChange={(event) => setOwn({ ...own, url: event.target.value })} className="text-xs" />
-          <Input aria-label="Model key" type="password" placeholder="Key" value={own.key} onChange={(event) => setOwn({ ...own, key: event.target.value })} className="text-xs" />
+          <Input aria-label="Model key" type="password" placeholder="Key, if the model needs one" value={own.key} onChange={(event) => setOwn({ ...own, key: event.target.value })} className="text-xs" />
           <Input aria-label="Model name" placeholder="Model name" value={own.model} onChange={(event) => setOwn({ ...own, model: event.target.value })} className="text-xs" />
-          <Button type="submit" size="sm" variant="secondary" disabled={own.url.trim() === "" || own.key.trim() === ""} className="self-start">
+          <Button type="submit" size="sm" variant="secondary" disabled={own.url.trim() === ""} className="self-start">
             Use this model
           </Button>
         </form>

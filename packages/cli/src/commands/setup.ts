@@ -178,6 +178,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const modelRunning =
     brain.selected.kind !== "chat-relay" && brain.probes.some((probe) => probe.kind === brain.selected.kind && probe.reachable);
 
+  const macCallsWanted = process.platform === "darwin" && !carrierSipReady && !carrierStreamsReady;
   const items: SetupCheckItem[] = [
     {
       id: "voice-local",
@@ -212,20 +213,20 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       id: "mac-blackhole",
       layer: "phone-mac",
       label: "Mac Continuity Audio (BlackHole 2ch)",
-      status: process.platform !== "darwin" ? "optional" : blackHoleReady ? "ready" : "optional",
+      status: blackHoleReady ? "ready" : macCallsWanted ? "action_needed" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
           : blackHoleReady
             ? "BlackHole 2ch virtual audio detected."
-            : "Optional (for free iPhone Continuity): brew install blackhole-2ch.",
+            : 'Needed for calls through your iPhone: Bluebox speaks into the call through it. Install BlackHole 2ch from existential.audio/blackhole, or with "brew install blackhole-2ch".',
       ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
     },
     {
       id: "mac-accessibility",
       layer: "phone-mac",
       label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : "optional",
+      status: accessibilityTrusted ? "ready" : helperTooOld || macCallsWanted ? "action_needed" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
@@ -235,6 +236,16 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
               ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
               : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
       ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
+    },
+    {
+      id: "mac-iphone",
+      layer: "phone-mac",
+      label: "iPhone Calls on This Mac",
+      status: "optional",
+      detail:
+        process.platform !== "darwin"
+          ? "macOS only"
+          : "Bluebox cannot see this from here. On the iPhone, open Settings, Apps, Phone, Calls on Other Devices, and turn this Mac on. Both must use the same Apple Account, and FaceTime must be signed in on the Mac.",
     },
     {
       id: "mac-contacts",
@@ -265,6 +276,22 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     carrierStreamsReady,
     items,
   };
+}
+
+export async function missingForMacCall(dataDir: string, voiceClient: VoiceClient): Promise<readonly string[]> {
+  if (process.platform !== "darwin") return ["A call through an iPhone needs a Mac."];
+  const report = await inspectSetupStatus(dataDir, voiceClient, { bypassCache: true });
+  const voices = report.items.find((item) => item.id === "voice-local")?.status === "ready";
+  return [
+    ...(report.helperAppExists ? [] : ["Bluebox's helper for the Phone window is not installed. Start Bluebox again to install it."]),
+    ...(report.blackHoleReady
+      ? []
+      : ['BlackHole 2ch is not installed, and Bluebox speaks into the call through it. Install it from existential.audio/blackhole or with "brew install blackhole-2ch".']),
+    ...(!report.helperAppExists || report.accessibilityTrusted
+      ? []
+      : ["BlueboxHelper may not press the Phone window's buttons yet. Open the Setup tab and turn it on under Accessibility."]),
+    ...(voices ? [] : ["The voices are not running yet. On a first start they take a few minutes to download."]),
+  ];
 }
 
 export async function inspectSetupStatus(

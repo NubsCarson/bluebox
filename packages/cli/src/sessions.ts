@@ -90,7 +90,7 @@ function readAnswer(body: unknown): ModelAnswer | undefined {
 async function askModel(model: SavedModel, messages: readonly ModelMessage[], withTools: boolean): Promise<ModelAnswer> {
   const response = await fetch(`${model.url}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${model.key}` },
+    headers: { "content-type": "application/json", ...(model.key === "" ? {} : { authorization: `Bearer ${model.key}` }) },
     body: JSON.stringify({
       ...(model.model === "" ? {} : { model: model.model }),
       messages,
@@ -123,6 +123,7 @@ export interface SessionDeskOptions {
   readonly turnsOf: (callId: string) => Promise<readonly { readonly speaker: string; readonly text: string }[]>;
   readonly searchContacts: (query: string) => Promise<unknown>;
   readonly placeCall?: (callId: string, onProgress: (line: string) => void) => Promise<CallOutcome>;
+  readonly missing?: () => Promise<readonly string[]>;
 }
 
 export interface SessionDesk {
@@ -166,8 +167,9 @@ export function placeCallWithBluebox(dataDir: string): NonNullable<SessionDeskOp
       });
       child.on("close", (code) => {
         const result = tryParseJsonRecord(out.trim());
-        const detail = typeof result?.message === "string" ? result.message : "";
-        resolve({ ok: code === 0, detail: scrubSecrets(detail).text });
+        const said = code === 0 ? result?.message : (result?.error ?? result?.message);
+        const detail = typeof said === "string" ? said : "";
+        resolve({ ok: code === 0, detail: scrubSecrets(detail === "" && code !== 0 ? "The call could not start, and Bluebox did not say why." : detail).text });
       });
     });
 }
@@ -237,7 +239,7 @@ export function createSessionDesk(options: SessionDeskOptions): SessionDesk {
     const turns = await options.turnsOf(entry.session.callId);
     const said = turns.filter((turn) => turn.speaker !== "TurnSystem").map((turn) => `${turn.speaker === "TurnAgent" ? "Bluebox" : "They"}: ${turn.text}`);
     if (said.length === 0) {
-      entry.messages.push({ from: "agent", text: outcome.detail === "" ? "The call ended before anybody spoke." : outcome.detail });
+      entry.messages.push({ from: "agent", text: outcome.ok ? "The call ended before anybody spoke." : "The call did not go through." });
       return;
     }
     const model = readModel(options.dataDir);
@@ -256,6 +258,8 @@ export function createSessionDesk(options: SessionDeskOptions): SessionDesk {
   };
 
   const call = async (entry: Entry, destination: string, task: string) => {
+    const missing = (await options.missing?.()) ?? [];
+    if (missing.length > 0) throw new Error(`Nothing was called. ${missing.join(" ")}`);
     if ((await options.posture()) === "LocalSafe") {
       const refused = await options.act("setPosture", { nextPosture: "Supervised" });
       if (refused !== "") throw new Error(refused);
@@ -273,7 +277,7 @@ export function createSessionDesk(options: SessionDeskOptions): SessionDesk {
       entry.working = line;
     });
     send(entry, { type: "finish" });
-    if (!outcome.ok && outcome.detail !== "") entry.notice = outcome.detail;
+    if (!outcome.ok) entry.notice = `${outcome.detail} Start a new call to try again.`;
     await report(entry, outcome);
   };
 

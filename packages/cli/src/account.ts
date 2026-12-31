@@ -15,13 +15,18 @@ export interface SavedModel {
   readonly signedIn: boolean;
 }
 
+function withVersion(url: string): string {
+  return url.endsWith("/v1") ? url : `${url}/v1`;
+}
+
 export function readModel(dataDir: string): SavedModel | undefined {
   const saved = tryParseJsonRecord(readTextIfExists(path.join(dataDir, MODEL_FILE)) ?? "");
-  if (typeof saved?.url !== "string" || typeof saved.key !== "string" || !validateBrainUrl(saved.url).ok) {
+  const checked = typeof saved?.url === "string" && typeof saved.key === "string" ? validateBrainUrl(saved.url) : undefined;
+  if (saved === undefined || typeof saved.key !== "string" || !checked?.ok) {
     return undefined;
   }
   return {
-    url: saved.url,
+    url: withVersion(checked.url),
     key: saved.key,
     model: typeof saved.model === "string" ? saved.model : "",
     signedIn: saved.signedIn === true,
@@ -32,14 +37,15 @@ export function useSavedModel(dataDir: string): void {
   const saved = readModel(dataDir);
   if (saved === undefined || process.env.BLUEBOX_LLM_URL?.trim()) return;
   process.env.BLUEBOX_LLM_URL = saved.url;
-  process.env.BLUEBOX_LLM_API_KEY = saved.key;
+  if (saved.key !== "") process.env.BLUEBOX_LLM_API_KEY = saved.key;
   if (saved.model !== "") process.env.BLUEBOX_LLM_MODEL = saved.model;
 }
 
 function keep(dataDir: string, model: SavedModel): void {
   writePrivateFile(path.join(dataDir, MODEL_FILE), `${JSON.stringify(model, undefined, 2)}\n`);
   process.env.BLUEBOX_LLM_URL = model.url;
-  process.env.BLUEBOX_LLM_API_KEY = model.key;
+  if (model.key === "") delete process.env.BLUEBOX_LLM_API_KEY;
+  else process.env.BLUEBOX_LLM_API_KEY = model.key;
   if (model.model === "") delete process.env.BLUEBOX_LLM_MODEL;
   else process.env.BLUEBOX_LLM_MODEL = model.model;
 }
@@ -57,8 +63,7 @@ export function forgetModel(dataDir: string): void {
 export function saveOwnModel(dataDir: string, url: string, key: string, model: string): string {
   const checked = validateBrainUrl(url);
   if (!checked.ok) return checked.message;
-  if (key.trim() === "") return "Enter the key of the language model.";
-  keep(dataDir, { url: checked.url, key: key.trim(), model: model.trim(), signedIn: false });
+  keep(dataDir, { url: withVersion(checked.url), key: key.trim(), model: model.trim(), signedIn: false });
   return "";
 }
 

@@ -4,6 +4,7 @@ import { Sessions, isRecord, type ConsoleSessionView } from "@bluebox/core";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { withBlueboxStore } from "../src/index.ts";
+import { placeCallWithBluebox, type CallOutcome } from "../src/sessions.ts";
 import { consoleFor, person, withDataDir, withServer } from "./call-rig.ts";
 import { pause } from "./harness.ts";
 
@@ -26,6 +27,11 @@ function scriptedModel(asked: Asked[]): http.Server {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
+      if (req.url !== "/v1/chat/completions") {
+        res.statusCode = 404;
+        res.end("{}");
+        return;
+      }
       if (req.headers.authorization !== "Bearer test-key") {
         res.statusCode = 401;
         res.end(JSON.stringify({ error: { message: "This key does not work." } }));
@@ -76,6 +82,9 @@ async function withSession(
     readonly asked: Asked[];
     readonly questions: string[];
     readonly placed: string[];
+    readonly needs: string[];
+    readonly ends: (outcome: CallOutcome) => void;
+    readonly dir: string;
     readonly proposed: () => Promise<ConsoleSessionView>;
     readonly record: (callId: string) => Promise<{ readonly destination: string; readonly objective: string } | undefined>;
   }) => Promise<void>,
@@ -83,6 +92,8 @@ async function withSession(
 ): Promise<void> {
   const asked: Asked[] = [];
   const placed: string[] = [];
+  const needs: string[] = [];
+  let outcome: CallOutcome | undefined;
   await withServer(scriptedModel(asked), (port) =>
     withDataDir(
       (dir) =>
@@ -90,8 +101,10 @@ async function withSession(
           const human = person(answer);
           const desk = await consoleFor(store, human.ask, {
             searchContacts: () => Promise.resolve({ contacts: [{ name: "Dr. Patel's office", phones: [{ label: "work", e164: DENTIST }] }] }),
+            missing: () => Promise.resolve([...needs]),
             placeCall: async (callId) => {
               placed.push(callId);
+              if (outcome !== undefined) return outcome;
               await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnAgent", text: "Hi, I am calling for Sam Lee about a cleaning." }));
               await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnCaller", text: "Friday at 3:30 works." }));
               return { ok: true, detail: "" };
@@ -104,6 +117,11 @@ async function withSession(
             asked,
             questions: human.questions,
             placed,
+            needs,
+            ends: (next) => {
+              outcome = next;
+            },
+            dir,
             proposed: async () => {
               const view = await sessionOf(desk);
               expect((await desk("saySession", { sessionId: view.sessionId, text: "Call Dr. Patel's office and move my cleaning to next Friday afternoon" })).status).toBe(200);
@@ -208,6 +226,60 @@ describe('Call sessions (spec/core/session.md, "Story: Tell Bluebox whom to call
       expect(after.session).toEqual(Sessions.initial);
       const { body } = await desk();
       expect(body.model).toBeNull();
+    });
+  });
+
+  // spec/core/session.md, "Nothing is called until the person says yes to exactly the number and task shown"
+  test("a yes on a Mac that is not ready calls nobody, says what is missing, and calls once it is there", async () => {
+    await withSession(async ({ desk, questions, placed, needs, proposed }) => {
+      const shown = await proposed();
+      needs.push("BlackHole 2ch is not installed.");
+      await desk("confirmSession", { sessionId: shown.sessionId, destination: DENTIST, task: TASK });
+      const stopped = await settled(desk);
+
+      expect(stopped.notice).toBe("Nothing was called. BlackHole 2ch is not installed.");
+      expect(stopped.session).toMatchObject({ status: "SessionProposed", proposed: { destination: DENTIST, task: TASK }, callId: "" });
+      expect(placed).toEqual([]);
+      expect(questions).toEqual([]);
+
+      needs.length = 0;
+      await desk("confirmSession", { sessionId: shown.sessionId, destination: DENTIST, task: TASK });
+      const done = await settled(desk);
+      expect(placed).toHaveLength(1);
+      expect(done.session.status).toBe("SessionDone");
+    });
+  });
+
+  // spec/core/session.md, "A session makes one call, and it is done only when that call is over"
+  test("a call that could not start tells the person why", async () => {
+    await withSession(async ({ desk, placed, ends, dir, proposed }) => {
+      const shown = await proposed();
+      ends({ ok: false, detail: "Touch ID was not given." });
+      await desk("confirmSession", { sessionId: shown.sessionId, destination: DENTIST, task: TASK });
+      const done = await settled(desk);
+
+      expect(placed).toHaveLength(1);
+      expect(done.session.status).toBe("SessionDone");
+      expect(done.notice).toBe("Touch ID was not given. Start a new call to try again.");
+      expect(done.messages.at(-1)).toEqual({ from: "agent", text: "The call did not go through." });
+
+      const real = await placeCallWithBluebox(dir)("no-such-call", () => undefined);
+      expect(real.ok).toBe(false);
+      expect(real.detail).toContain("no-such-call");
+    });
+  }, 60_000);
+
+  test("a model address without /v1 and a model without a key are both taken", async () => {
+    await withSession(async ({ desk, asked, proposed }) => {
+      const host = ((await desk()).body.model as { readonly address: string }).address;
+      expect((await desk("useOwnModel", { url: `http://${host}`, key: "test-key", model: "tiny" })).status).toBe(200);
+      const before = asked.length;
+      const shown = await proposed();
+      expect(shown.session.status).toBe("SessionProposed");
+      expect(asked.length).toBeGreaterThan(before);
+
+      expect((await desk("useOwnModel", { url: `http://${host}/v1`, key: "", model: "tiny" })).status).toBe(200);
+      expect((await desk()).body.model).toEqual({ address: host, signedIn: false });
     });
   });
 });

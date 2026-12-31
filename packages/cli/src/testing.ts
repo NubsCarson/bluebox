@@ -23,7 +23,7 @@ export async function createTestConsole(
     approvals: createTestApprovalDesk(answer, store),
     transports: createCliTransports(store.dataDir, voiceClient),
     getBaseUrl: () => "http://127.0.0.1:4290",
-    sessions,
+    sessions: { missing: () => Promise.resolve([]), ...sessions },
   });
   return async (target, init = {}) => {
     const incoming = new http.IncomingMessage(new Socket());

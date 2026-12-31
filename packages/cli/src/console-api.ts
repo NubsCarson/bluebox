@@ -60,7 +60,7 @@ import {
 } from "@bluebox/voice";
 import { Effect } from "effect";
 import { forgetModel, readModel, saveOwnModel, signIn } from "./account.ts";
-import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
+import { inspectSetupStatus, missingForMacCall, openMacSystemSettingsPane } from "./commands/setup.ts";
 import {
   GENERAL_CALL_TASK,
   createCliTransports,
@@ -1057,7 +1057,7 @@ export function createLiveConsoleApiHandler(options: {
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>;
   readonly getBaseUrl: () => string;
   readonly link?: { readonly view: () => OwnLinkView | null; readonly switchOff: () => Promise<string> };
-  readonly sessions?: Partial<Pick<SessionDeskOptions, "placeCall" | "searchContacts">>;
+  readonly sessions?: Partial<Pick<SessionDeskOptions, "placeCall" | "searchContacts" | "missing">>;
 }): (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined> {
   const session: ConsoleSessionState = {
     counter: 0,
@@ -1092,6 +1092,7 @@ export function createLiveConsoleApiHandler(options: {
       )?.callId ?? "",
     turnsOf: (callId) => Effect.runPromise(options.store.listCallTurns(callId)),
     searchContacts: (query) => searchContacts(query),
+    missing: () => missingForMacCall(options.store.dataDir, options.voiceClient),
     ...options.sessions,
   });
 
