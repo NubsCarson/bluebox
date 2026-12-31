@@ -28,6 +28,7 @@ const LONGEST_MESSAGE = 2 * CLOUD_LIMITS.linkMessageBytes + 100_000;
 const FIRST_WAIT_SECONDS = 1;
 const LONGEST_WAIT_SECONDS = 60;
 const QUIET_SECONDS = 30;
+const REREAD_SECONDS = 1;
 const PLAIN_REASON = /^[\x20-\x7e]{1,200}$/;
 
 export interface SavedLink {
@@ -293,7 +294,9 @@ export function keepLinked(options: {
   watcher.on("error", () => {
     watcher.close();
   });
-  refresh();
+  const rereading = Effect.runFork(
+    Effect.sync(refresh).pipe(Effect.ignoreCause, Effect.andThen(Effect.sleep(Duration.seconds(REREAD_SECONDS))), Effect.forever),
+  );
   return {
     view: () => {
       const link = readLink(options.dataDir);
@@ -301,6 +304,7 @@ export function keepLinked(options: {
     },
     close: async () => {
       watcher.close();
+      await Effect.runPromise(Fiber.interrupt(rereading));
       await Effect.runPromise(Fiber.interrupt(running));
     },
   };

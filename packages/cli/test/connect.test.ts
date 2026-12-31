@@ -350,6 +350,22 @@ describe("Bluebox on a person's own computer", () => {
     );
   }, 60_000);
 
+  test("follows a change that the computer never reported", async () => {
+    await withCloud(async (cloud) =>
+      withTmpDir(async (dir) => {
+        const silence = path.join(dir, "silence.mjs");
+        fs.writeFileSync(silence, `import fs from "node:fs"; import { EventEmitter } from "node:events"; fs.watch = () => Object.assign(new EventEmitter(), { close() {} });`);
+        vi.stubEnv("NODE_OPTIONS", `--import=${silence}`);
+        await serveIn(dir, ["--test-voice"], async ({ output }) => {
+          await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--data-dir", dir]);
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: connected.");
+          await invokeCli(["connect", "off", "--data-dir", dir]);
+          await expect.poll(output, { timeout: 10_000 }).toContain("Link: switched off.");
+        });
+      }),
+    );
+  }, 60_000);
+
   test("says why the hosted service said no, and does not fight another computer for the link", async () => {
     await withCloud(async (cloud) =>
       withTmpDir(async (dir) => {
