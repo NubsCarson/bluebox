@@ -570,7 +570,7 @@ describe('a SIP call counts as over only when the phone company says so (spec/ca
           const sip = ["--sip-host", "127.0.0.1", "--sip-port", String(phone.port), "--sip-user", "t"];
           const child = startCallProgram(
             ["--mode", "Carrier", ...sip, "--data-dir", dir, "--llm-url", "http://127.0.0.1:9"],
-            { ...process.env, PATH: "/nonexistent" },
+            { ...process.env, PATH: "/nonexistent", BLUEBOX_VOICE_TEST_SYNTH: "1" },
           );
           await until(() => phone.methods().includes("ACK"), 30_000);
           child.kill(signal);

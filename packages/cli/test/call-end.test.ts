@@ -155,12 +155,12 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
       );
     }, 60_000);
 
-    test('a Mac call that is too long counts as over only once End was pressed, and somebody who never spoke hears no goodbye (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    test('a Mac call that is too long counts as over only once End was pressed, and somebody who heard only the opening hears why it ends (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {
           mac.set("end-fails", "yes");
           const call = mac.startCall(person(true).ask);
-          await mac.live();
+          await until(() => spokenOn(mac).length === 1, 8000);
           sinceStart(30 * 60 + 20);
           await until(() => mac.steps().includes("end failed"), 15_000);
           await pause(1500);
@@ -172,8 +172,23 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
           mac.set("end-fails", undefined);
           expect((await call).out).toContain("STILL ON THE LINE");
           expect(mac.onCall()).toBe(false);
-          expect(spokenOn(mac)).toEqual([AI_DISCLOSURE_LINE]);
+          expect(spokenOn(mac)).toEqual([AI_DISCLOSURE_LINE, TOO_LONG_GOODBYE]);
           expect(mac.steps().slice(-2)).toEqual(["end pressed", "mic Room Mic"]);
+        }),
+      );
+    }, 60_000);
+
+    test('a Mac call that is too long before anybody spoke ends without a word (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+      await withClock((sinceStart) =>
+        withFakeMac(async (mac) => {
+          mac.set("banner", "yes");
+          const call = mac.startCall(person(true).ask);
+          await until(mac.bannerShown, 8000);
+          await pause(2500);
+          sinceStart(30 * 60 + 20);
+          expect(await call).toMatchObject({ code: 0, out: expect.stringContaining("This call has lasted 30 minutes") as string });
+          expect(spokenOn(mac)).toEqual([]);
+          expect(mac.steps()).toEqual([`mic ${VIRTUAL}`, `dial tel:${NUMBER}`, "banner closed", "mic Room Mic"]);
         }),
       );
     }, 60_000);
