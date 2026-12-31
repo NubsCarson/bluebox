@@ -103,7 +103,7 @@ onMac('a real call is dialed only as a person approved it (spec/policy/index.md,
           await cli(["call", "prepare", "--to", NUMBER, "--mode", "Rehearsal", "--id", "flipped", "--data-dir", mac.dir]);
           const flipping = editBeforeEvent(store, "armCall", () => editStoredCall(mac.dir, "flipped", { mode: "MacContinuity" }));
           const nobody = person(false);
-          expect(await dialThrough[door](flipping, nobody.ask, "flipped")).toContain("was changed after a person was asked");
+          expect(await dialThrough[door](flipping, nobody.ask, "flipped")).toContain("was changed while it was being started. Nothing was called.");
           expect([mac.steps(), nobody.questions]).toEqual([[], []]);
           expect((await auditOf(store)).some((entry) => entry.permitted)).toBe(false);
           await cli(["call", "prepare", "--to", NUMBER, "--mode", "Rehearsal", "--id", "honest", "--data-dir", mac.dir]);
@@ -127,7 +127,7 @@ onMac('a real call is dialed only as a person approved it (spec/policy/index.md,
               return Promise.resolve({ approved: true, detail: "yes" });
             }, callId);
             expect(asked[0]).toContain(NUMBER);
-            expect(result).toContain("was changed after a person was asked");
+            expect(result).toContain("was changed while it was being started. Nothing was called.");
           }
           expect((await auditOf(store)).map((entry) => `${entry.destination} ${String(entry.permitted)}`)).toEqual([
             `${NUMBER} false`,
@@ -137,7 +137,7 @@ onMac('a real call is dialed only as a person approved it (spec/policy/index.md,
 
           await prepare("arming");
           const late = editBeforeEvent(store, "markArmed", () => editStoredCall(mac.dir, "arming", { destination: OTHER_NUMBER }));
-          expect(await dialThrough[door](late, person(true).ask, "arming")).toContain("was changed after a person was asked");
+          expect(await dialThrough[door](late, person(true).ask, "arming")).toContain("was changed while it was being started. Nothing was called.");
           expect(mac.steps()).toEqual(["mic BlackHole 2ch", "mic Room Mic"]);
 
           await prepare("honest");
