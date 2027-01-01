@@ -17,6 +17,7 @@ const PAGES: Readonly<Record<string, PageEntry>> = {
   call: { title: "Call", Page: lazy(() => import("./calls/CallPage.tsx")) },
   "set-up": { title: "Set-up", Page: lazy(() => import("./calls/SetUpPage.tsx")) },
   calls: { title: "Calls from your phone", Page: lazy(() => import("./calls/CallsPage.tsx")) },
+  phone: { title: "Cloud Phone", Page: lazy(() => import("./cloud-phone/PhonePage.tsx")) },
   plans: PLANS,
   prices: PLANS,
   developers: { title: "For developers", Page: lazy(() => import("./cloud/DevelopersPage.tsx")) },

@@ -1,0 +1,43 @@
+[data-cloud-phone] {
+  --bb-black: #0f0c0a;
+  --bb-surface: #181310;
+  --bb-surface-raised: #221c17;
+  --bb-cream: #f4ead5;
+  --bb-cream-muted: #bfb49f;
+  --bb-blue: #1450f0;
+  --bb-red: #d3271a;
+  --bb-amber: #ff9a1f;
+  --bb-ok: #38c97a;
+  --bb-line: #332a23;
+  --bb-input-line: #5b4d41;
+  --background: var(--bb-black);
+  --foreground: var(--bb-cream);
+  --card: var(--bb-surface);
+  --card-foreground: var(--bb-cream);
+  --popover: var(--bb-surface-raised);
+  --popover-foreground: var(--bb-cream);
+  --primary: var(--bb-blue);
+  --primary-foreground: #fff;
+  --secondary: var(--bb-surface-raised);
+  --secondary-foreground: var(--bb-cream);
+  --muted: var(--bb-surface-raised);
+  --muted-foreground: var(--bb-cream-muted);
+  --accent: #2c241d;
+  --accent-foreground: var(--bb-cream);
+  --destructive: var(--bb-red);
+  --destructive-foreground: #fff;
+  --border: var(--bb-line);
+  --input: var(--bb-input-line);
+  --ring: var(--bb-blue);
+  --ok: var(--bb-ok);
+  --warn: var(--bb-amber);
+  --info: #6d9bff;
+
+  color-scheme: dark;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+[data-cloud-phone-tabs] {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
