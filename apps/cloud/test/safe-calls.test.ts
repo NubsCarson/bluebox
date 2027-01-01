@@ -588,7 +588,7 @@ describe("A call that goes wrong", () => {
     line.hum(Plans.quietSecondsAllowed * 50 - 100);
     expect(line.closed).toBe(false);
     line.hum(200);
-    await until(() => (line.closed ? true : undefined), "Bluebox hanging up");
+    await until(() => (line.closed ? true : undefined), "Bluebox hanging up", 1_200);
     expect(phone.ended).toContain(line.sid);
     expect(await line.end("completed", 125)).toBe(204);
     expect((await view(rae)).calls[0]?.result).toBe("Nobody said anything for two minutes, so Bluebox hung up.");
