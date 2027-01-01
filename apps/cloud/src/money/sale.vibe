@@ -5,7 +5,7 @@ import { mailGoesTo } from "../access/sign-in.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import { supportEmail, type Env } from "../env.vibe"
 import { hasVoiceService } from "../speech/voice-service.ts"
-import { Refused, type Person } from "../http.vibe"
+import { Refused, type Asked, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
 import { deskState, readDesk, readPlan, type DeskRow } from "./gate.vibe"
 import { mayBuy, mayBuyNow } from "../../gen/cloud__money.ts"
@@ -38,7 +38,8 @@ function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
   )
 }
 
-export effect function offer(env: Env, now: number): OfferView!! {
+export effect function offer(asked: Pick<Asked, "env" | "now" | "request">): OfferView!! {
+  const { env } = asked
   const desk = try readDesk(env.DB)
   const open: Readonly<Record<Plans.Meter, boolean>> = {
     SpokenLetters: speakingWorks(env, desk),
@@ -47,7 +48,7 @@ export effect function offer(env: Env, now: number): OfferView!! {
   }
   return {
     signupsOpen: newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env),
-    mailGoesTo: try mailGoesTo(env, now),
+    mailGoesTo: try mailGoesTo(asked),
     stopped: desk.stopped,
     dayLimit: desk.dayLimit,
     freeCalls: freeCallsMayStart(deskState(desk)),

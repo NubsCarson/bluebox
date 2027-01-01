@@ -176,7 +176,7 @@ pure def lawTroubleThatPassesIsTriedAgain(earsStatus: int): bool =
 
 ### Live sound is paid by the minute that was set aside, and only for the seconds that were sent
 
-Before the first sound one minute is set aside, and when it is used up it is charged and the next one is set aside. So a call never costs more than the wallet has, and a stop, a removed key or a closed service ends the listening at the next minute. When the line ends or rests, the started seconds of the open minute are charged and the rest goes back. A minute in which the ears are gone for good costs nothing. Sound that is played again after a break is not charged again. In a [free call](./free.md) nothing is charged, and the line also tells when its three minutes are over.
+Before the first sound one minute is set aside, and when it is used up it is charged and the next one is set aside. Each minute counts in the day in which it begins, so a call that runs over midnight UTC goes on, whoever else calls on the new day. So a call never costs more than the wallet has, and a stop, a removed key or a closed service ends the listening at the next minute. When the line ends or rests, the started seconds of the open minute are charged and the rest goes back. A minute in which the ears are gone for good costs nothing. Sound that is played again after a break is not charged again. In a [free call](./free.md) nothing is charged, and the line also tells when its three minutes are over.
 
 ```quint
 type LiveEnd = MinuteIsFull | LineRests | TheyLeft | EarsAreGone

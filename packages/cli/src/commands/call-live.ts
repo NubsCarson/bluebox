@@ -73,7 +73,7 @@ import {
 } from "../context.ts";
 import { announceNote, createLineNote } from "../call-note.ts";
 import { holdTheMacLine, promptAfter, talkWhileTheyListen, type MacHold, type MacTalk } from "../hold/attach.ts";
-import { MARK_AS_FREE, whyItEnded } from "../free-call.ts";
+import { MARK_AS_FREE, sayWhatWasNotSaidYet, whyItEnded } from "../free-call.ts";
 import { HOLD_GOODBYE, MESSAGE_GOODBYE } from "../hold/keeper.ts";
 import type { LineEvent } from "../hold/line-sound.ts";
 import {
@@ -1526,14 +1526,16 @@ export async function runLiveCallCommand(
     ...(caller.isNew ? [`the name ${callerName}`] : []),
   ];
   const pickedService = isLocal || brain.baseUrl === CLOUD_ADDRESS ? [] : [`hosted service ${brain.baseUrl}`];
-  const openHosted = () =>
-    openHostedCall({
+  const openHosted = async () => {
+    await sayWhatWasNotSaidYet(store);
+    return openHostedCall({
       dataDir: options.dataDir,
       voiceId: options.voiceId,
       callerName,
       begin: (service) => writeFirstWords(service, callerName, options),
       goodbyes: [TOO_LONG_GOODBYE, HOLD_GOODBYE, MESSAGE_GOODBYE],
     });
+  };
 
   if (resolvedMode === "Carrier") {
     if (!sipHost || !sipUser) {

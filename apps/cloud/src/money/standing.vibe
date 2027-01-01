@@ -6,6 +6,7 @@ import type { Work } from "../../gen/cloud__free.ts"
 import { maySpeakAnything } from "../../gen/cloud__voices.ts"
 import { KEY_HOLDER, noteUse, type KnownKey } from "../access/account.vibe"
 import { macIn, marksOf } from "../access/marks.vibe"
+import { network } from "../access/tries.vibe"
 import { allAtOnce, sql } from "../db.vibe"
 import { freeCallPays } from "../free/free.vibe"
 import { Refused, afterwards, type Asked } from "../http.vibe"
@@ -108,7 +109,7 @@ function paysFree({ request }: Pick<Asked, "request">, { plan, known }: Standing
 
 effect function withTheFreeCall({ env, now, request }: Pick<Asked, "env" | "now" | "request">, standing: Standing, work: Work): Standing!Refused {
   const { payments } = try mustWork(standing.known.wallet)
-  const who = try marksOf(env.DB, standing.accountId, macIn(request))
+  const who = try marksOf(env.DB, standing.accountId, macIn(request), network({ request }))
   const { id } = try freeCallPays(env.DB, who, payments.length > 0, work, now)
   return { ...standing, free: id }
 }

@@ -34,12 +34,12 @@ const MESSAGES: Readonly<Record<Told, LiveMessage["type"]>> = {
   NothingSaid: "nothing",
 }
 
-interface Minute {
+export interface Minute {
   readonly held: Held
   bytes: number
 }
 
-interface Purse {
+export interface Purse {
   readonly pays: () => Standing!Refused
   first?: Standing
   minute?: Minute
@@ -54,7 +54,7 @@ effect function readRate(url: URL): number!Refused {
   return rate
 }
 
-effect function setAside(asked: Asked, purse: Purse): Minute!Refused {
+export effect function setAside(asked: Asked, purse: Purse): Minute!Refused {
   const began = Date.now()
   let wait = 0
   for (;;) {
@@ -80,7 +80,7 @@ effect function setAside(asked: Asked, purse: Purse): Minute!Refused {
 }
 
 // spec/cloud/ears.md, "Story: Be heard right and at once / Live sound is paid by the minute that was set aside, and only for the seconds that were sent"
-effect function settle(asked: Asked, purse: Purse, end: LiveEnd, rate: number): void!! {
+export effect function settle(asked: Asked, purse: Purse, end: LiveEnd, rate: number): void!! {
   const { DB: db } = asked.env
   const { minute } = purse
   if (minute === undefined) {

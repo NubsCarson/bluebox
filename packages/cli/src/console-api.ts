@@ -74,6 +74,7 @@ import { findPlaces } from "./find.ts";
 import { NOT_A_NAME_MESSAGE, nameInTask, readCallerName, saveCallerName } from "./first-words.ts";
 import { describeCallEnds, isTheIPhoneReady, nameNumber, readNames, rememberTheIPhone, type HomeCalls } from "./home-calls.ts";
 import { SIGNED_IN_ROUTE, createMacSignIn } from "./mac-key.ts";
+import { SAID_TO_OTHERS, thatWasAMistake } from "./never-list.ts";
 import { createPastCalls } from "./past-calls.ts";
 import { nameCommand } from "./runner.ts";
 import { MOST_SOUND_LETTERS, VOICES_ROUTE, createVoicesAtHome } from "./voices-at-home.ts";
@@ -665,8 +666,12 @@ async function handlePolicyAction(
       if (!Policy.enabled(cur, { type: action, destination })) {
         return { ok: false, status: 409, error: "action_rejected", message: `${formatPhoneDisplay(destination)} is not on this list.` };
       }
-      await Effect.runPromise(store.policyMachine.send({ type: action, destination }));
-      if (action === "forgetNumber") nameNumber(store.dataDir, destination, "");
+      if (action === "allowCallsAgain") {
+        if (!(await thatWasAMistake(store, destination))) return { ok: false, status: 409, ...SAID_TO_OTHERS };
+      } else {
+        await Effect.runPromise(store.policyMachine.send({ type: action, destination }));
+        nameNumber(store.dataDir, destination, "");
+      }
       const words = action === "forgetNumber" ? `Removed ${formatPhoneDisplay(destination)}` : `${formatPhoneDisplay(destination)} may be called again`;
       appendAudit(session, "policy", words, "Human Operator", words);
       return { ok: true };

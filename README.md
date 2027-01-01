@@ -361,23 +361,23 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,236 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,279 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 36 | A copied voice needs the speaker's consent. A voice in use cannot be deleted. Without a key nothing speaks, and no engine on your computer steps in unasked |
-| [`spec/policy/index.md`](spec/policy/index.md) | 75 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
+| [`spec/policy/index.md`](spec/policy/index.md) | 79 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
 | [`spec/call/index.md`](spec/call/index.md) | 90 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 42 | An agent can never connect itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 10 | The four above agree with each other |
 | [`spec/core/plans.md`](spec/core/plans.md) | 15 | Each price is above what it costs. Nothing is sold while it is switched off |
 | [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
 | [`spec/cloud/money.md`](spec/cloud/money.md) | 129 | Nobody spends more than they paid. Each payment counts once |
-| [`spec/cloud/free.md`](spec/cloud/free.md) | 39 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
+| [`spec/cloud/free.md`](spec/cloud/free.md) | 66 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
 | [`spec/cloud/voices.md`](spec/cloud/voices.md) | 124 | Nobody speaks with somebody else's voice. A removed voice stays removed |
 | [`spec/cloud/brain.md`](spec/cloud/brain.md) | 15 | An answer never costs more than was set aside. Words that were sent are paid, and an answer without a word costs nothing |
-| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 51 | One switch stops all paid work |
-| [`spec/cloud/access.md`](spec/cloud/access.md) | 81 | A sign-in code works once. A removed key never works again |
+| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 53 | One switch stops all paid work |
+| [`spec/cloud/access.md`](spec/cloud/access.md) | 88 | A sign-in code works once. A removed key never works again |
 | [`spec/console/index.md`](spec/console/index.md) | 12 | A copy on your own computer sells nothing |
 | [`spec/console/calls.md`](spec/console/calls.md) | 28 | A call that may be on the line can always be ended |
 

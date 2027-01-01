@@ -395,5 +395,6 @@ export function whyNoCheck(error: string): string {
 export function whyNotSaved(error: string): string {
   if (error === "person_required") return "Nobody said yes in the small window on your Mac, so nothing was changed.";
   if (error === "invalid_phone") return "Bluebox never calls this number, so it is not saved.";
+  if (error === "said_to_others") return "Another Bluebox heard the same from them, so this number stays on the list. Write to us if that is wrong.";
   return error === "no_answer" ? "Bluebox did not answer. Look at this page again in a moment." : "That did not work. Nothing was changed.";
 }

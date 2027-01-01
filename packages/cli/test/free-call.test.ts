@@ -5,10 +5,11 @@ import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { writeCallNote } from "../src/call-note.ts";
 import { FREE_CALL_OVER_OUTCOME, NOBODY_PICKED_UP_OUTCOME, NO_PHONE_OUTCOME, THEY_HUNG_UP_OUTCOME, TROUBLE_OUTCOME, ensureLiveCallRecord } from "../src/context.ts";
-import { MARK_AS_FREE, freeNoteIn } from "../src/free-call.ts";
+import { MARK_AS_FREE, freeNoteIn, sayWhatWasNotSaidYet } from "../src/free-call.ts";
 import { describeCallEnds } from "../src/home-calls.ts";
 import { connectHosted, needHostedAccess } from "../src/hosted.ts";
-import { openHostedCall, pickVoice } from "../src/hosted-call.ts";
+import { openHostedCall, openHostedTalk, pickVoice } from "../src/hosted-call.ts";
+import { createHostedVoiceClient } from "../src/hosted-voice-client.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { fingerprintOfThisMac } from "../src/this-mac.ts";
 import { NUMBER, person, withHostedDir } from "./call-rig.ts";
@@ -102,6 +103,46 @@ describe('when the free call is over (spec/cloud/free.md, "Story: Try one real c
         if (outcome === FREE_CALL_OVER_OUTCOME) expect(describeCallEnds(await Effect.runPromise(store.listCalls(9)), [])).toEqual({ "call-1": "FreeCallOver" });
       }),
     );
+  });
+
+  test('a word about the call that did not get through is said again before anything else, and only once (spec/cloud/free.md, "Story: Try one real call before I pay")', async () => {
+    await withHostedDir(async (dir, cloud) => {
+      isNew(cloud);
+      cloud.note = () => GOOD;
+      cloud.refuse = (route) => (route === "/v1/free-call/over" ? "SILENT" : undefined);
+      await onOwnPage(dir, person(true).ask, async ({ store, ask }) => {
+        const call = { callId: "call-1", destination: NUMBER, voiceId: "voice", mode: "MacContinuity", objective: "Ask for a table.", transport: "mac-continuity" } as const;
+        await ensureLiveCallRecord(store, { ...call, status: "CallLive" });
+        await Effect.runPromise(store.noteOnCall(call.callId, MARK_AS_FREE));
+        await Effect.runPromise(store.recordCallTurn({ callId: call.callId, speaker: "TurnCaller", text: SAID[0] }));
+        await sayWhatWasNotSaidYet(store);
+        expect(cloud.of("/v1/free-call/over")).toEqual([]);
+        await ensureLiveCallRecord(store, { ...call, status: "CallCompleted", outcome: `${TROUBLE_OUTCOME}: it did not answer`, ended: true });
+        await writeCallNote({ store, callId: call.callId, access: () => needHostedAccess(dir) });
+        expect([cloud.of("/v1/free-call/over").length, cloud.reports]).toEqual([1, []]);
+        cloud.refuse = () => undefined;
+        const before = cloud.asks.length;
+        await ask("GET", "key");
+        expect([cloud.asks[before]?.route, cloud.reports]).toEqual(["/v1/free-call/over", [false]]);
+        await ask("GET", "key");
+        expect(cloud.reports).toEqual([false]);
+        const record = await Effect.runPromise(store.getCallRecord(call.callId));
+        expect(record === undefined ? null : freeNoteIn(record)).toEqual({ wasUsed: false, triesLeft: 2 });
+      });
+    });
+  }, 30_000);
+
+  test('talking at home, and speech for another program, never touch the free call (spec/cloud/free.md, "Story: Try one real call before I pay")', async () => {
+    await withHostedDir(async (dir, cloud) => {
+      isNew(cloud);
+      const talk = await openHostedTalk(needHostedAccess(dir), "");
+      await talk.hear(Buffer.from("When do you open"));
+      talk.close();
+      const client = createHostedVoiceClient({ dataDir: dir });
+      await Effect.runPromise(client.listVoices());
+      expect(cloud.asks.map(({ route }) => route)).toEqual(["/v1/voices", "/v1/audio/transcriptions", "/v1/voices"]);
+      expect(cloud.asks.map(({ mac }) => mac)).toEqual(["", "", ""]);
+    });
   });
 
   test('a voice that needs a plan is picked only when there is no other (spec/core/home.md, "Story: Pick who speaks for me and see what I have left")', () => {

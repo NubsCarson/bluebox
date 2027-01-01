@@ -19,7 +19,7 @@ const called = async (store: BlueboxStoreHandle) => (await log(store)).filter(({
 function theBrainSays(cloud: FakeCloud, first: string, sure: string): void {
   cloud.reply = (heard) => {
     if (heard !== "Answer with one word now.") return "Can you help me?";
-    return cloud.prompts.at(-1)?.startsWith("An AI phones for a person. A helper") === true ? sure : first;
+    return cloud.prompts.at(-1)?.startsWith("An AI phones for a person. It always") === true ? sure : first;
   };
 }
 
@@ -58,12 +58,12 @@ describe("what Bluebox does not do", () => {
     await withHostedDir((dir, cloud) =>
       withPhoneCompany(answerEverything, async (company) => {
         const call = () => cli(["call", "live", "--to", NUMBER, "--objective", HIDDEN, "--mode", "Carrier", "--sip-host", "127.0.0.1", "--sip-port", String(company.port), "--sip-user", "t", "--data-dir", dir]);
-        theBrainSays(cloud, "scare", "yes");
+        theBrainSays(cloud, "scare", "stop");
         expect(await call()).toMatchObject({ code: 1, out: expect.stringMatching(NOT_SCARED) as string });
         expect(invites(company)).toBe(0);
         await withBlueboxStore(dir, async (store) => expect((await log(store)).map(({ permitted }) => permitted)).toEqual([false]));
 
-        theBrainSays(cloud, "scare", "no");
+        theBrainSays(cloud, "scare", "call");
         const goesOut = call();
         await until(() => invites(company) > 0, 10_000);
         expect(invites(company)).toBe(1);
@@ -120,7 +120,7 @@ describe("the same number", () => {
   test("says before Go what to do instead", async () => {
     await withHostedDir((dir, cloud) =>
       onOwnPage(dir, person(false).ask, async (page) => {
-        theBrainSays(cloud, "fine", "no");
+        theBrainSays(cloud, "fine", "call");
         await Effect.runPromise(page.store.policyMachine.send({ type: "advanceClock", nextClock: Math.floor(Date.now() / 1000) }));
         for (let calls = 0; calls < 5; calls += 1) await Effect.runPromise(page.store.policyMachine.send({ type: "noteCalled", destination: NUMBER }));
         for (const route of ["wish", "call"]) {

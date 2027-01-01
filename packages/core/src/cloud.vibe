@@ -264,7 +264,11 @@ export interface DeskView {
   readonly used: number
   readonly held: readonly { readonly email: string; readonly voices: number }[]
   readonly line: { readonly waiting: number; readonly invited: number; readonly notMailedYet: number }
-  readonly neverCalled: { readonly works: boolean; readonly numbers: number }
+  readonly neverCalled: {
+    readonly works: boolean
+    readonly numbers: number
+    readonly many: readonly { readonly email: string; readonly numbers: number }[]
+  }
   readonly testPayments: boolean
   readonly supportEmail: string | null
   readonly attention: readonly {
@@ -410,6 +414,7 @@ export interface OwnerCalls {
     readonly asks: { readonly number: string; readonly on: boolean }
     readonly gives: DeskView
   }
+  readonly "POST /api/cloud/desk/never-from": { readonly asks: { readonly email: string }; readonly gives: DeskView }
   readonly "POST /api/cloud/desk/done": { readonly asks: { readonly id: string }; readonly gives: DeskView }
 }
 

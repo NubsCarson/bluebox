@@ -1,7 +1,9 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core";
+import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { tidyAccess } from "../src/access/calls.vibe";
+import { mailIsBroken, noteMail, sendMail } from "../src/access/mail.vibe";
 import { OWNER_EMAIL, PUBLIC_URL, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { Visitor } from "./people.ts";
@@ -38,6 +40,17 @@ function stranger(): Visitor {
 
 const now = () => Math.floor(Date.now() / 1000);
 const lettersTo = (email: string) => mail.letters.filter((letter) => letter.to === email);
+const fresh = () => {
+  visitors += 1;
+  return new Visitor(cloud, `2001:db8:${visitors.toString(16)}::1`);
+};
+const notes = async () => (await owner.ask("GET /api/cloud/desk")).body.attention.map(({ what }) => what);
+const quiet = async () => {
+  for (let before = -1; before !== mail.letters.length; ) {
+    before = mail.letters.length;
+    await run(Effect.sleep("400 millis"));
+  }
+};
 const line = async () => (await cloud.env.DB.prepare("SELECT email, let_in_at IS NOT NULL AS isIn FROM line ORDER BY rowid").all<{ readonly email: string; readonly isIn: number }>()).results;
 const linkIn = (email: string) => /#leave=([\w-]+)/.exec(lettersTo(email).at(-1)?.text ?? "")?.[1] ?? "";
 const getInLine = async (email: string) => (await stranger().ask("POST /api/cloud/line", { email })).status;
@@ -64,6 +77,26 @@ describe("The line", () => {
     const many = [];
     for (let turn = 0; turn < 12; turn += 1) many.push((await flood.ask("POST /api/cloud/line", { email: `flood${String(turn)}@example.com` })).status);
     expect(many).toEqual([...Array.from({ length: 10 }, () => 200), 429, 429]);
+  });
+
+  test("keeps one place for a mailbox, however its address is written, and an invitation moves it", async () => {
+    for (const email of ["victim@gmail.com", "v.ictim@gmail.com", "victim+1@gmail.com", "Vic.tim+2@gmail.com"]) expect(await getInLine(email)).toBe(200);
+    expect(await line()).toEqual([{ email: "victim@gmail.com", isIn: 0 }]);
+    expect((await owner.ask("POST /api/cloud/desk/invite", { email: "vic.tim@gmail.com" })).body.line).toMatchObject({ waiting: 0, invited: 1 });
+    expect(await line()).toEqual([{ email: "vic.tim@gmail.com", isIn: 1 }]);
+  });
+
+  test("takes forty addresses a day from one network, and says on a full day to come back tomorrow", async () => {
+    const answers = [];
+    for (let at = 0; at < 42; at += 1) {
+      const visitor = new Visitor(cloud, `2001:db8:77:${Math.floor(at / 10).toString(16)}::1`);
+      answers.push((await visitor.ask("POST /api/cloud/line", { email: `many${String(at)}@example.org` })).body);
+    }
+    const tomorrow = { error: "TOO_OFTEN", message: "So many people got in line today. Try again tomorrow." };
+    expect([answers.filter((answer) => answer === null).length, answers.slice(40)]).toEqual([40, [tomorrow, tomorrow]]);
+    expect((await fresh().ask("POST /api/cloud/line", { email: "honest@example.com" })).status).toBe(200);
+    await cloud.env.DB.prepare("UPDATE tries SET count = 20000 WHERE what LIKE 'line-house:%'").run();
+    expect((await fresh().ask("POST /api/cloud/line", { email: "late@example.com" })).body).toEqual(tomorrow);
   });
 
   test("lets the ten in who waited longest, with one mail each and never a second one, and an account opens while sign-ups are closed", async () => {
@@ -128,6 +161,8 @@ describe("The line", () => {
     await expect.poll(() => lettersTo("gone@example.com").length).toBe(1);
     expect(lettersTo("nobody@example.com")).toHaveLength(0);
     const old = linkIn("gone@example.com");
+    expect((await stranger().ask("POST /api/cloud/line/link", { email: "g.one+1@example.com" })).body).toMatchObject({ error: "TOO_OFTEN", message: expect.stringContaining("once a day") as string });
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'line-link:%'").run();
     await asks.ask("POST /api/cloud/line/link", { email: "gone@example.com" });
     await expect.poll(() => lettersTo("gone@example.com").length).toBe(2);
     const leave = (token: string) => stranger().ask("POST /api/cloud/line/leave", { token });
@@ -196,6 +231,65 @@ describe("The one yes", () => {
 });
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line"
+describe("Strangers", () => {
+  test("cannot close sign-in for anybody with the mail that takes an address out of the line", async () => {
+    await owner.enter(mail, OWNER_EMAIL);
+    const all = Array.from({ length: 130 }, (_, at) => `other${String(at)}@example.org`);
+    await cloud.env.DB.batch(all.map((email, at) => cloud.env.DB.prepare("INSERT INTO line (email, joined_at, mailbox) VALUES (?, ?, ?)").bind(email, at, email)));
+    const before = mail.letters.length;
+    const answers: unknown[] = [];
+    for (const [at, email] of [...all, ...all].entries()) {
+      answers.push((await new Visitor(cloud, `2001:db8:ffff:${Math.floor(at / 10).toString(16)}::1`).ask("POST /api/cloud/line/link", { email })).body);
+      if (at % 20 === 19) await quiet();
+    }
+    await quiet();
+    expect(mail.letters.length - before).toBe(100);
+    expect(answers.at(-1)).toEqual({ error: "TOO_OFTEN", message: "No more of these mails go out today. Try again tomorrow." });
+    expect((await fresh().ask("GET /api/cloud/offer")).body.mailGoesTo).toBe("Everybody");
+    expect(await notes()).toContainEqual(expect.stringContaining("the link that takes an address out of the line"));
+    const sent = lettersTo(OWNER_EMAIL).length;
+    await owner.ask("POST /api/cloud/codes", { email: OWNER_EMAIL });
+    await expect.poll(() => lettersTo(OWNER_EMAIL).length).toBe(sent + 1);
+    expect(await cloud.env.DB.prepare("SELECT 1 FROM tries WHERE what LIKE 'letters-day:%' AND count > 1").first()).toBeNull();
+  }, 120_000);
+
+  test("use up forty codes of one network and not those of the others, and the owner hears when half are gone", async () => {
+    await owner.enter(mail, OWNER_EMAIL);
+    await cloud.env.DB.prepare("UPDATE desk SET signups_open = 1").run();
+    const before = mail.letters.length;
+    const says: unknown[] = [];
+    for (let at = 0; at < 60; at += 1) {
+      const visitor = new Visitor(cloud, `2001:db8:99:${Math.floor(at / 15).toString(16)}::1`);
+      says.push((await visitor.ask("POST /api/cloud/codes", { email: `nobody${String(at)}@example.net` })).body.mailGoesTo);
+    }
+    await quiet();
+    expect(mail.letters.length - before).toBe(40);
+    expect(says).toEqual([...Array.from({ length: 40 }, () => "Everybody"), ...Array.from({ length: 20 }, () => "PeopleWithAnAccount")]);
+    const inside = new Visitor(cloud, "2001:db8:99:ffff::1");
+    expect((await inside.ask("POST /api/cloud/codes", { email: OWNER_EMAIL })).body.mailGoesTo).toBe("PeopleWithAnAccount");
+    const honest = fresh();
+    expect((await honest.ask("POST /api/cloud/codes", { email: "honest3@example.com" })).body.mailGoesTo).toBe("Everybody");
+    await mail.codeFor("honest3@example.com");
+    expect(await notes()).not.toContainEqual(expect.stringContaining("Half of today's"));
+    await cloud.env.DB.prepare("UPDATE tries SET count = 99 WHERE what LIKE 'letters-new-day:%'").run();
+    await fresh().ask("POST /api/cloud/codes", { email: "hundredth@example.com" });
+    await expect.poll(notes).toContainEqual(expect.stringContaining("Half of today's sign-in codes for new people are gone."));
+  }, 60_000);
+
+  test("who were let in leave the last two hundred mails to people with an account", async () => {
+    await owner.enter(mail, OWNER_EMAIL);
+    await fill("letters-day", 800);
+    await owner.ask("POST /api/cloud/desk/invite", { email: "guest800@example.com" });
+    await quiet();
+    expect(lettersTo("guest800@example.com")).toHaveLength(0);
+    expect((await stranger().ask("GET /api/cloud/offer")).body.mailGoesTo).toBe("PeopleWithAnAccount");
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await run(tidyAccess(cloud.env, now()));
+    expect(lettersTo("guest800@example.com")).toHaveLength(1);
+  });
+});
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line"
 describe("When no more mails go out", () => {
   const saysTo = async (email: string) => (await stranger().ask("POST /api/cloud/codes", { email })).body.mailGoesTo;
   const offered = async () => (await stranger().ask("GET /api/cloud/offer")).body.mailGoesTo;
@@ -223,6 +317,38 @@ describe("When no more mails go out", () => {
     mail.refuse(false);
     await owner.ask("POST /api/cloud/codes", { email: OWNER_EMAIL });
     await expect.poll(offered).toBe("Everybody");
+  });
+
+  test("one address that the company refuses says nothing about the others, and leaves the line", async () => {
+    await cloud.env.DB.prepare("UPDATE desk SET signups_open = 1").run();
+    mail.refuseAddress("@refused.example");
+    for (const name of ["x", "y", "z", "q"]) await fresh().ask("POST /api/cloud/codes", { email: `${name}@refused.example` });
+    await owner.ask("POST /api/cloud/desk/invite", { email: "w@refused.example" });
+    await quiet();
+    await expect.poll(line).toEqual([]);
+    expect(await offered()).toBe("Everybody");
+    expect(await cloud.env.DB.prepare("SELECT 1 FROM tries WHERE what LIKE 'mail:%'").first()).toBeNull();
+  });
+
+  test("an answer of the real mail service is sorted by its code, and a silent failure counts only for three addresses in a row", async () => {
+    const ends = async (problem: unknown) =>
+      run(sendMail({ ...cloud.env, CLOUD_MAIL_API: "", MAIL: { send: () => (problem === undefined ? Promise.resolve() : Promise.reject(problem as Error)) } }, { to: "ann@example.com", subject: "", text: "" }));
+    const withCode = (code: string) => Object.assign(new Error(code), { code });
+    expect(await ends(undefined)).toBe("Sent");
+    for (const code of ["E_VALIDATION_ERROR", "E_RECIPIENT_SUPPRESSED", "E_DELIVERY_FAILED"]) expect(await ends(withCode(code)), code).toBe("NotThisAddress");
+    for (const code of ["E_DAILY_LIMIT_EXCEEDED", "E_SENDER_NOT_VERIFIED", "E_INTERNAL_SERVER_ERROR"]) expect(await ends(withCode(code)), code).toBe("CompanyFails");
+    expect(await ends(new Error("network"))).toBe("Unclear");
+
+    const { DB } = cloud.env;
+    const isBroken = () => run(mailIsBroken(DB, now()));
+    const seen = [];
+    for (const to of ["a@example.com", "a+1@example.com", "b@example.com", "c@example.com"]) {
+      await run(noteMail(DB, "Unclear", to, now()));
+      seen.push(await isBroken());
+    }
+    expect(seen).toEqual([false, false, false, true]);
+    await run(noteMail(DB, "Sent", "d@example.com", now()));
+    expect(await isBroken()).toBe(false);
   });
 
   test("somebody who was let in is no stranger and still gets the code", async () => {

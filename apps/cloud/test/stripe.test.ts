@@ -322,7 +322,7 @@ describe("Buying on Stripe's page", () => {
     await run(settlePayment(takenOut, shop.stripe.renew(subscription).payment.id, now()));
     expect((await wallet(una)).left).toBe(2 * PLAN_MONEY);
     expect((await wallet(una)).plan.paidUntil).toBeGreaterThan(paidUntil);
-    expect((await run(offer(takenOut, now()))).items.find(({ item }) => item === "Creator")?.offered).toBe(false);
+    expect((await run(offer({ env: takenOut, now: now(), request: new Request("http://localhost/") }))).items.find(({ item }) => item === "Creator")?.offered).toBe(false);
     expect(await codeOf(buy(takenOut, { accountId: una.id, email: "", owner: false, sessionHash: "", signedInAt: 0 }, "Creator", now()))).toBe("NOT_OPEN");
 
     shop.stripe.addPrice("price_creator_new", 1900, true);
@@ -719,10 +719,10 @@ describe("A service as the publish script leaves it", () => {
       Object.entries(env).filter(([name]) => !/^(?:STRIPE_PRICE_(?!LINK)|STRIPE_MANAGED|CLOUD_SUPPORT)/.test(name)),
     ) as unknown as typeof env;
     expect(published.STRIPE_PRICE_STUDIO_MONTHLY).toBeUndefined();
-    const { items, supportEmail } = await run(offer(published, now()));
+    const { items, supportEmail } = await run(offer({ env: published, now: now(), request: new Request("http://localhost/") }));
     expect(items.filter(({ offered }) => offered).map(({ item }) => item)).toEqual(["Link"]);
     expect(supportEmail).toBeNull();
-    expect((await run(offer({ ...published, CLOUD_SUPPORT_EMAIL: " help@example.com " }, now()))).supportEmail).toBe("help@example.com");
+    expect((await run(offer({ env: { ...published, CLOUD_SUPPORT_EMAIL: " help@example.com " }, now: now(), request: new Request("http://localhost/") }))).supportEmail).toBe("help@example.com");
   });
 });
 

@@ -1,7 +1,15 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
-import { lettersADay, lettersToNewPeopleADay } from "../../gen/cloud__access.ts"
+import {
+  addressesADay,
+  addressesANetworkADay,
+  asksANetworkADay,
+  lettersADay,
+  lettersToNewPeopleADay,
+  linkLettersADay,
+  linkLettersAMailboxADay,
+} from "../../gen/cloud__access.ts"
 import { findsADay, houseFindsADay, wishesADay } from "../../gen/cloud__find.ts"
 import { addsADay, asksADay } from "../../gen/cloud__never.ts"
 import { checksADay, copiesADay, houseCopiesADay, previewsADay, sentencesADay } from "../../gen/cloud__voices.ts"
@@ -16,6 +24,7 @@ const MOST_TRIES = {
   "code-email-hour": { seconds: HOUR, most: 5 },
   "code-email-day": { seconds: DAY, most: 15 },
   "code-visitor": { seconds: HOUR, most: 20 },
+  "code-network": { seconds: DAY, most: asksANetworkADay },
   "try-visitor": { seconds: HOUR, most: 60 },
   "passkey-visitor": { seconds: HOUR, most: 120 },
   "claim-visitor": { seconds: HOUR, most: 30 },
@@ -41,11 +50,14 @@ const MOST_TRIES = {
   "letters-new-day": { seconds: DAY, most: lettersToNewPeopleADay },
   "letters-day": { seconds: DAY, most: lettersADay },
   "line-visitor": { seconds: HOUR, most: 10 },
-  "line-house": { seconds: DAY, most: 20_000 },
-  "line-link": { seconds: DAY, most: 3 },
+  "line-network": { seconds: DAY, most: addressesANetworkADay },
+  "line-house": { seconds: DAY, most: addressesADay },
+  "line-link": { seconds: DAY, most: linkLettersAMailboxADay },
+  "line-link-day": { seconds: DAY, most: linkLettersADay },
   "line-leave": { seconds: HOUR, most: 30 },
   "never-ask": { seconds: DAY, most: asksADay },
   "never-add": { seconds: DAY, most: addsADay },
+  "never-mistake": { seconds: DAY, most: addsADay },
 } as const
 
 type Kind = keyof typeof MOST_TRIES
@@ -59,13 +71,13 @@ function counterOf(kind: Kind, who: string, now: number): readonly [string, numb
   return [`${kind}:${sha256Hex(who)}`, windowOf(kind, now)]
 }
 
-export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
+export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number, most: number = MOST_TRIES[kind].most): boolean!! {
   const counted = try one(
     db,
     `INSERT INTO tries (what, window) VALUES (?, ?)
      ON CONFLICT (what, window) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
     ...counterOf(kind, who, now),
-    MOST_TRIES[kind].most,
+    most,
   )
   return counted !== null
 }
@@ -83,13 +95,16 @@ export effect function howMany(db: D1Database, kind: Kind, who: string, now: num
   return counted?.count ?? 0
 }
 
-export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked)): void!Refused {
+export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked), why?: string): void!Refused {
   if (!(try hasRoom(asked.env.DB, kind, who, asked.now))) {
-    throw new Refused({ code: "TOO_OFTEN" })
+    throw new Refused({ code: "TOO_OFTEN", why })
   }
 }
 
-export function homeOf(address: string): string {
+const HOME_PARTS = 4
+const NETWORK_PARTS = 3
+
+function partOf(address: string, parts: number): string {
   if (!address.includes(":") || address.includes(".")) {
     return address
   }
@@ -97,9 +112,25 @@ export function homeOf(address: string): string {
   const left = before.split(":").filter((part) => part !== "")
   const right = (after ?? "").split(":").filter((part) => part !== "")
   const whole = [...left, ...Array.from({ length: Math.max(0, 8 - left.length - right.length) }, () => "0"), ...right]
-  return `${whole.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/64`
+  return `${whole.slice(0, parts).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/${parts * 16}`
 }
 
-export function visitor(asked: Asked): string {
-  return homeOf(asked.request.headers.get("cf-connecting-ip") ?? "unknown")
+export function homeOf(address: string): string {
+  return partOf(address, HOME_PARTS)
+}
+
+export function networkOf(address: string): string {
+  return partOf(address, NETWORK_PARTS)
+}
+
+function addressOf({ request }: Pick<Asked, "request">): string {
+  return request.headers.get("cf-connecting-ip") ?? "unknown"
+}
+
+export function visitor(asked: Pick<Asked, "request">): string {
+  return homeOf(addressOf(asked))
+}
+
+export function network(asked: Pick<Asked, "request">): string {
+  return networkOf(addressOf(asked))
 }

@@ -100,6 +100,16 @@ function clock(): number {
   return Math.floor(Date.now() / 1000)
 }
 
+// spec/cloud/ears.md, "Story: Be heard right and at once / Live sound is paid by the minute that was set aside, and only for the seconds that were sent"
+export function askedNow(asked: Omit<Asked, "now">): Asked {
+  return {
+    ...asked,
+    get now() {
+      return clock()
+    },
+  }
+}
+
 function matchPath(pattern: string, pathname: string): Readonly<Record<string, string>> | undefined {
   const wanted = pattern.split("/")
   const given = pathname.split("/")
@@ -126,16 +136,7 @@ export effect function answer(request: Request, env: Env, later: Asked["later"])
   for (const route of routes) {
     const params = route.method === request.method ? matchPath(route.path, url.pathname) : undefined
     if (params !== undefined) {
-      const asked = {
-        request,
-        url,
-        env,
-        params,
-        get now() {
-          return clock()
-        },
-        later,
-      }
+      const asked = askedNow({ request, url, env, params, later })
       return route.run(asked) catch (refused) => {
         const part = partThatFails(refused.code, `${route.method} ${route.path}`)
         if (part !== undefined) {

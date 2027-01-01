@@ -16,7 +16,7 @@ import {
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { SOUND_RATE, pickVoice, wavMadeByAi } from "./hosted-call.ts";
-import { HostedTrouble, connectHosted, needHostedAccess, readPickedVoice, whyNoKey, type HostedEngines, type HostedVoiceEntry } from "./hosted.ts";
+import { HostedTrouble, connectHosted, needHostedAccess, notForACall, readPickedVoice, whyNoKey, type HostedEngines, type HostedVoiceEntry } from "./hosted.ts";
 
 const HEALTH_KEPT_MS = 60_000;
 const LISTEN_RATE = 16_000;
@@ -59,7 +59,7 @@ export function createHostedVoiceClient(options: {
     const key = `${access.address} ${access.key}`;
     if (connection?.key !== key) {
       connection?.engines.close();
-      connection = { key, engines: connectHosted(access) };
+      connection = { key, engines: connectHosted(notForACall(access)) };
     }
     return connection.engines;
   };

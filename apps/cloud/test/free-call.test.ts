@@ -4,6 +4,7 @@ import { FREE_CALL_HEADER, Plans, type FreeCallView } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { answerSeconds, goodbyeSeconds, mostFreeMicros, mostTries, noWordsSeconds, readySeconds } from "../gen/cloud__free.ts";
 import { tidyFree } from "../src/free/free.vibe";
+import { writeBackup } from "../src/watch/backup.ts";
 import { watchMoney } from "../src/watch/money.vibe";
 import { Caller } from "./caller.ts";
 import { OWNER_EMAIL, run } from "./cloud.ts";
@@ -14,7 +15,7 @@ import { startMail, type FakeMail } from "./fake-mail.ts";
 import { startSpeech, voiceVars, type FakeSpeech } from "./fake-speech.ts";
 import { startOpenCloud, type OpenCloud } from "./home.ts";
 import { Visitor } from "./people.ts";
-import { giveMoney, givePlan, makeVoice } from "./voice.ts";
+import { FORM, formOf, giveMoney, givePlan, makeVoice, recording } from "./voice.ts";
 import { oneDoor } from "./whole-call-ears.ts";
 
 const PATIENT = { timeout: 8_000, interval: 20 } as const;
@@ -69,15 +70,14 @@ interface Person {
   readonly id: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly key: string;
-  readonly mac: string;
 }
 
-async function newPerson(email?: string, mac = `mac ${String(people + 1)}`): Promise<Person> {
+async function newPerson(email?: string, mac = `mac ${String(people + 1)}`, address = `198.51.100.${String(people + 1)}`): Promise<Person> {
   people += 1;
-  const who = new Visitor(cloud, `198.51.100.${String(people)}`, cloud.address);
+  const who = new Visitor(cloud, address, cloud.address);
   const account = await who.enter(mail, email ?? `person${String(people)}@example.com`);
   const { key } = (await who.ask("POST /api/cloud/projects/:id/keys", { name: "My Mac" }, { id: account.projects[0]?.id ?? "" })).body;
-  return { who, id: account.id, key, mac: macOf(mac), headers: { authorization: `Bearer ${key}`, [FREE_CALL_HEADER]: macOf(mac) } };
+  return { who, id: account.id, key, headers: { authorization: `Bearer ${key}`, "cf-connecting-ip": address, [FREE_CALL_HEADER]: macOf(mac) } };
 }
 
 const errorOf = async (response: Awaited<ReturnType<OpenCloud["fetch"]>>) => {
@@ -95,8 +95,8 @@ const isOver = async ({ headers }: Pick<Person, "headers">, reached: boolean) =>
   (await (await post("/v1/free-call/over", headers, { reached })).json()) as { readonly used: boolean; readonly tries_left: number };
 const left = async ({ headers }: Pick<Person, "headers">) =>
   ((await (await cloud.fetch("/v1/left", { headers: { ...headers } })).json()) as { readonly free_call: { readonly answer: FreeCallView["answer"]; readonly tries_left: number } | null }).free_call;
-const line = async ({ key, mac }: Person) => {
-  const caller = new Caller(cloud.address, key, "", { [FREE_CALL_HEADER]: mac });
+const line = async ({ key, headers }: Person) => {
+  const caller = new Caller(cloud.address, key, "", headers);
   expect(await caller.status).toBe(101);
   return caller;
 };
@@ -110,6 +110,8 @@ const earlier = async ({ id }: Pick<Person, "id">, column: "ready_at" | "line_at
   const before = { ready_at: "ready_at = ready_at - ?1", line_at: "line_at = line_at - ?1, ready_at = ready_at - ?1", words_at: "words_at = words_at - ?1, line_at = line_at - ?1, ready_at = ready_at - ?1" };
   await cloud.env.DB.prepare(`UPDATE free_calls SET ${before[column]} WHERE account_id = ?2 AND settled_at = 0`).bind(seconds, id).run();
 };
+const writesDown = ({ headers }: Pick<Person, "headers">, file: Uint8Array) =>
+  cloud.fetch("/v1/audio/transcriptions", { method: "POST", headers: { ...headers, ...FORM }, body: formOf(file, {}) });
 const wordsCame = (person: Person) => expect.poll(async () => (await row(person))?.words_at ?? 0, PATIENT).toBeGreaterThan(0);
 
 async function callsSomebody(person: Person): Promise<void> {
@@ -166,7 +168,7 @@ describe("One free call", () => {
     await cleo.who.ask("DELETE /api/cloud/account");
     expect(await thinks(await newPerson("cleo@example.com", "one more Mac"))).toBe("NO_PLAN");
     const stored = JSON.stringify((await cloud.env.DB.prepare("SELECT mail_mark, mac_mark FROM free_calls").all()).results);
-    expect([stored.includes("cleo"), stored.includes(cleo.mac)]).toEqual([false, false]);
+    expect([stored.includes("cleo"), stored.includes(macOf("the Mac of Cleo"))]).toEqual([false, false]);
   }, 30_000);
 
   test("is still there when nobody was reached, and is gone after three tries", async () => {
@@ -291,5 +293,89 @@ describe("The money for free calls", () => {
     expect(await thinks(mia)).toBe("STOPPED");
     await flip("stopped", false);
     expect(await thinks(mia)).toBe("");
+  });
+});
+
+// spec/cloud/free.md, "Story: Try one real call before I pay"
+describe("Somebody who wants more than the one free call", () => {
+  test("gets none for another spelling of the same mailbox, also under the other name of the mail company", async () => {
+    const nina = await newPerson("nina@gmail.com");
+    await callsSomebody(nina);
+    await isOver(nina, true);
+    for (const email of ["n.ina+2@gmail.com", "ni.na@googlemail.com"]) expect(await thinks(await newPerson(email)), email).toBe("NO_PLAN");
+  }, 30_000);
+
+  test("uses up a fifth of the free money of a day from one network, and the others still have theirs", async () => {
+    const many = [];
+    for (let at = 0; at < 10; at += 1) many.push(await newPerson(undefined, `Mac ${String(at)} of many`, "203.0.113.77"));
+    const answers = [];
+    for (const person of many) answers.push(await thinks(person));
+    expect(answers).toEqual([...Array.from({ length: 8 }, () => ""), "FREE_BUSY", "FREE_BUSY"]);
+    const honest = await newPerson();
+    expect([await left(many[9] ?? honest), await thinks(honest)]).toMatchObject([{ answer: "TooManyAtOnce" }, ""]);
+    await cloud.env.DB.prepare("UPDATE free_calls SET spent = ? WHERE account_id <> ?").bind(mostFreeMicros, honest.id).run();
+    const late = await newPerson(undefined, "one more Mac of many", "203.0.113.77");
+    expect([await thinks(late), await left(late), await left(honest)]).toMatchObject(["FREE_LIMIT", { answer: "UsedUpForToday" }, { answer: "ItIsThere" }]);
+    const stored = (await cloud.env.DB.prepare("SELECT * FROM free_calls").all<{ readonly net_mark: string; readonly mac_mark: string }>()).results;
+    expect(JSON.stringify(stored)).not.toContain("203.0.113");
+    const pieces: string[] = [];
+    await writeBackup(cloud.env.DB, { put: (_: string, text: string) => Promise.resolve(void pieces.push(text)), get: () => Promise.resolve(null) } as never, Math.floor(Date.now() / 1000));
+    const inTheCopy = (mark: string) => pieces.some((piece) => piece.includes(mark));
+    expect(stored.map((each) => [inTheCopy(each.mac_mark), each.net_mark.length, inTheCopy(each.net_mark)])).toEqual(stored.map(() => [true, 64, false]));
+    await cloud.env.DB.prepare("UPDATE free_calls SET day = day - 2").run();
+    await run(tidyFree(cloud.env, Math.floor(Date.now() / 1000)));
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS count FROM free_calls WHERE net_mark <> ''").first()).toEqual({ count: 0 });
+  }, 60_000);
+
+  test("cannot keep a line on which nobody speaks by opening it again and again", async () => {
+    const rex = await newPerson();
+    for (let turn = 0; turn < 14; turn += 1) {
+      const caller = await line(rex);
+      caller.hangUp();
+      await expect.poll(async () => (await row(rex))?.line_at ?? 0, PATIENT).toBeGreaterThan(0);
+      await earlier(rex, "line_at", 100);
+    }
+    expect((await left(rex))?.tries_left).toBeLessThanOrEqual(1);
+  }, 30_000);
+
+  test("hears no copied voice on any door", async () => {
+    const ray = await newPerson();
+    const own = await makeVoice(ray.who, speech);
+    const reads = async (voice: string) => errorOf(await post("/v1/audio/speech", ray.headers, { input: "Hello", voice }));
+    const types = async () => errorOf(await ray.who.send("/api/cloud/speak", JSON.stringify({ text: "Hello", voiceId: own }), { "content-type": "application/json" }));
+    expect([await speaks(ray, own), await reads(own), await types(), await reads("ready_skylar")]).toEqual(["NO_PLAN", "NO_PLAN", "NO_PLAN", ""]);
+    const kim = await newPerson();
+    expect([await speaks(kim, own), await reads(own)]).toEqual(["NOT_FOUND", "NO_PLAN"]);
+  }, 30_000);
+});
+
+// spec/cloud/free.md, "Story: Try one real call before I pay / One free call belongs to one email address and one Mac, and only a call that reached somebody uses it up"
+describe("Nobody loses the free call without a call", () => {
+  test("when several questions about the first wish come in the same moment", async () => {
+    const sam = await newPerson();
+    expect(await Promise.all(Array.from({ length: 6 }, () => thinks(sam)))).toEqual(Array.from({ length: 6 }, () => ""));
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS count FROM free_calls WHERE account_id = ?").bind(sam.id).first()).toEqual({ count: 1 });
+  });
+
+  test("when the Mac could not say at once that nobody was reached: its later word counts more than the guess of the service", async () => {
+    const [tom, uma] = [await newPerson(), await newPerson()];
+    for (const person of [tom, uma]) {
+      await callsSomebody(person);
+      await earlier(person, "words_at", Plans.freeCallSeconds + goodbyeSeconds + answerSeconds);
+    }
+    await run(tidyFree(cloud.env, Math.floor(Date.now() / 1000)));
+    expect([await left(tom), await left(uma)]).toMatchObject([{ answer: "ItIsUsedUp" }, { answer: "ItIsUsedUp" }]);
+    expect([await isOver(tom, false), await isOver(uma, true)]).toEqual([{ used: false, tries_left: mostTries - 1 }, { used: true, tries_left: 0 }]);
+    expect([await isOver(uma, false), await thinks(uma), await thinks(tom)]).toEqual([{ used: true, tries_left: 0 }, "NO_PLAN", ""]);
+  }, 30_000);
+
+  test("when the ears make up words in a silent piece before the call", async () => {
+    const vic = await newPerson();
+    speech.hear("Thank you.");
+    expect((await writesDown(vic, recording(1, 0))).status).toBe(200);
+    expect(await row(vic)).toMatchObject({ words_at: 0, line_at: 0 });
+    expect((await writesDown(vic, recording(1))).status).toBe(200);
+    expect((await row(vic))?.words_at).toBeGreaterThan(0);
+    speech.hear("Hello from the file.");
   });
 });

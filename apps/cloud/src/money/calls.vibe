@@ -8,7 +8,7 @@ import { countTry } from "../access/tries.vibe"
 import { viewFree } from "../free/calls.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
 import { hangUpLinks } from "../links/links.vibe"
-import { setNever } from "../never/never.vibe"
+import { forgetWhatOneSaid, setNever } from "../never/never.vibe"
 import { deleteRemovedVoices, deleteVoicesOfHeld } from "../voices/voices.vibe"
 import { deskView, finishNote, isDeskSwitch, setDeskSwitch, setFreeLimit, setHold, setHouseLimit } from "./desk.vibe"
 import { readDesk, readPlan } from "./gate.vibe"
@@ -72,13 +72,13 @@ effect function walletView(db: D1Database, accountId: string, now: number): Wall
     frozen: wallet.frozen,
     disputed: disputed !== null && disputed.count > 0,
     plan: { item, paidUntil, ending, open },
-    freeCall: try viewFree(db, { accountId, mac: undefined, hasEverPaid: wallet.payments.length > 0 }, now),
+    freeCall: try viewFree(db, { accountId, hasEverPaid: wallet.payments.length > 0 }, now),
     lines,
   }
 }
 
 export const moneyOpenCalls: OpenHandlers<"GET /api/cloud/offer"> = {
-  "GET /api/cloud/offer": effect ({ env, now }) => ({ gives: try offer(env, now) }),
+  "GET /api/cloud/offer": effect (asked) => ({ gives: try offer(asked) }),
 }
 
 export const moneyPersonCalls: PersonHandlers<
@@ -195,6 +195,10 @@ export const moneyOwnerCalls: OwnerHandlers = {
   "POST /api/cloud/desk/never": effect ({ env, now, request }) => {
     const fields = try readFields(request)
     try setNever(env, try textField(fields, "number", 40), try flag(fields, "on"), now)
+    return { gives: try deskView(env, now) }
+  },
+  "POST /api/cloud/desk/never-from": effect ({ env, now, request }) => {
+    try forgetWhatOneSaid(env, try textField(try readFields(request), "email", 254), now)
     return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/done": effect ({ env, now, request }) => {

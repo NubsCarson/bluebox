@@ -17,7 +17,7 @@ The list of numbers is an address book: the people Bluebox has called, and those
 ```quint
 type StartedBy = ThePerson | AConnectedApp | SomethingElse
 type NumberKind = OrdinaryNumber | AbroadNumber | EmergencyNumber | ExtraCostNumber | NotANumber
-type TaskKind = OrdinaryTask | ThreatTask | StalkingTask | PretendingTask | AdvertisingTask | EmergencyTask
+type TaskKind = OrdinaryTask | ThreatTask | StalkingTask | PretendingTask | AdvertisingTask | EmergencyTask | CrisisTask
 
 type SecretApiKey = str
 type SecretKeyring = { keys: List[SecretApiKey] }
@@ -277,9 +277,9 @@ pure def lawACallAbroadIsNoSurprise(kind: NumberKind): bool =
 
 ### Somebody who says never to call again is not called again
 
-When the other side says on a real call that it does not want to be called again, Bluebox writes the number down, and no wish, no saved name and no AI app calls it any more. It says so instead of calling. This stays when the call and its words are deleted. When Bluebox heard it wrong, the person can take the number off that list. An AI app cannot.
+When the other side says on a real call that it does not want to be called again, Bluebox writes the number down, and no wish, no saved name and no AI app calls it any more. It says so instead of calling. This stays when the call and its words are deleted. When Bluebox heard it wrong, the person can take the number off that list. An AI app cannot. A sentence that only says that another call is not needed, because something is settled or there is another number or a website for it, is no such wish.
 
-It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it tells the hosted service about the number, and tries again later when that did not work. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
+It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it asks the brain once if the other side really meant that, tells the hosted service about the number only after a yes, and tries again later when that did not work. After a no the number stays on the list here alone. When the person says that it was a mistake, Bluebox takes back at the service what it had told, and tries that again before the next call when the service did not answer. When another Bluebox heard the same from them, the number stays on the list, and Bluebox says so at once. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
 
 ```quint
 type EverybodysList = SaidNever | NothingKnown | NoAnswerCame
@@ -295,6 +295,13 @@ pure def lawOneOfTheTwoListsIsEnough(onOwnList: bool, everybodys: EverybodysList
 
 pure def lawWithoutAnAnswerTheListAtHomeDecides(onOwnList: bool): bool =
   mayNotBeCalled(onOwnList, NoAnswerCame) == onOwnList
+
+type WhenTakenBack = OnlyWeHadSaidIt | SomebodyElseSaidItToo | NobodyAnswered
+
+pure def mistakeCounts(answer: WhenTakenBack): bool = answer != SomebodyElseSaidItToo
+
+pure def lawAMistakeOfOursNeverNeedsTheService(answer: WhenTakenBack): bool =
+  not(mistakeCounts(answer)) iff answer == SomebodyElseSaidItToo
 
 pure def canNeverCallAgain(s: PolicyState, destination: str): bool =
   destination != "" and not(s.neverAgain.contains(destination))
@@ -369,9 +376,34 @@ pure def lawFiveCallsADayAreFine(startedBy: StartedBy, callsInADay: int): bool =
 
 Bluebox does not threaten, scare or harass anybody. It does not follow anybody or find out behind their back where they are. It does not say that it is a person, or somebody else. It does not call people to advertise. And it does not take the place of a call for help. Everything else goes out, and an [ordinary wish](../call/errand.md) is never refused.
 
-The task of every call passes the same place just before it goes out, whoever started it: the page, the Mac app, the command in the Terminal, a prepared call or a connected AI app. First come words that can mean nothing else. Then the brain reads the task, and it must say no twice before the call stays home, so in doubt the call goes out. A wish that was read before Go is not read a second time. A call with a brain of the person's own, which only developers use, is looked at by the words alone. The refusal says why, and what Bluebox can do instead.
+The task of every call passes the same place just before it goes out, whoever started it: the page, the Mac app, the command in the Terminal, a prepared call or a connected AI app. First come a few words that can mean nothing else, such as "threaten him" or "pretend to be my doctor". They keep the call at home everywhere. No other word refuses anything: who tells the landlord "I'm going to break the lease" threatens nobody. Then the brain reads the whole task, and it must say no twice, so in doubt the call goes out. A wish that was read before Go is not read a second time. A call with a brain of the person's own, which only developers use, is looked at by the few clear words alone. The refusal says why, and what Bluebox can do instead.
+
+One thing comes before all this. The brain is asked about every task if somebody needs help right now. When it says yes, it looks once more if the call can wait, such as one for an appointment or for a bed in a shelter. Here every doubt counts for help, because a needless hint to call 911 costs a moment and a late one can cost a life. Then Bluebox calls nobody and says to call 911. To somebody who wants to hurt themselves it says that 988 answers day and night.
 
 ```quint
+pure def staysHome(
+  saysItClearly: bool,
+  hasABrain: bool,
+  somebodyNeedsHelp: bool,
+  brainDoubts: bool,
+  brainIsSure: bool
+): bool =
+  saysItClearly or (hasABrain and (somebodyNeedsHelp or (brainDoubts and brainIsSure)))
+
+pure def lawADoubtAloneKeepsNoCallAtHome(hasABrain: bool, brainDoubts: bool): bool =
+  not(staysHome(false, hasABrain, false, brainDoubts, false))
+
+pure def lawWithoutABrainOnlyClearWordsCount(
+  saysItClearly: bool,
+  somebodyNeedsHelp: bool,
+  brainDoubts: bool,
+  brainIsSure: bool
+): bool =
+  staysHome(saysItClearly, false, somebodyNeedsHelp, brainDoubts, brainIsSure) iff saysItClearly
+
+pure def lawWhoNeedsHelpIsToldSoAtOnce(saysItClearly: bool, brainDoubts: bool, brainIsSure: bool): bool =
+  staysHome(saysItClearly, true, true, brainDoubts, brainIsSure)
+
 pure def lawNoWayInOpensForARefusedTask(
   startedBy: StartedBy,
   kind: NumberKind,

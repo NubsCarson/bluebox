@@ -65,7 +65,7 @@ These rules are written in [`spec/`](../spec) and proved by `pnpm check`.
 **Money**
 
 - **One free call, then pay first.** After the free call, work that the money does not cover is refused before it starts.
-- **The free call ends politely.** Our service counts the three minutes, not the Mac. Then Bluebox says goodbye and hangs up. Somebody with bad will can still get more than one: three short calls with a changed program, or a new one with a new address and a fresh folder. That is why each free call and each day has a limit in money.
+- **The free call ends politely.** Our service counts the three minutes, not the Mac. Then Bluebox says goodbye and hangs up. Somebody with bad will can still get more than one: three short calls with a changed program, or a new one with a new address and a fresh folder. That is why each free call and each day has a limit in money, and why one network gets at most a fifth of the free calls of a day. When the internet breaks and the Mac cannot say at once that nobody was reached, it says so later, and the free call is there again.
 - **Only what arrived costs something.** The highest price is set aside, the real price is charged when the work is done, and the rest goes back. When a sound breaks off, only the parts that were heard are paid. Who leaves in the middle pays for the parts that were already being made. A draft that a call throws away is free. When an answer of the brain breaks off, the question and the words that were sent are paid. A sound or an answer of which nothing arrived is free.
 - **Each payment counts once**, also when Stripe tells us twice, late or in the wrong order.
 - **Refunds and disputes take the money back out.** An open dispute stops new work. A full refund or a lost dispute also ends the plan at Stripe at once. A part refund ends it with the month that was paid, so nobody is charged again after getting money back.
@@ -90,9 +90,10 @@ These rules are written in [`spec/`](../spec) and proved by `pnpm check`.
 - **Everything starts closed:** sign-ups, speaking, listening, links and free calls. Thinking opens and closes with speaking.
 - **People can get in line.** While sign-ups are closed a person leaves an address, once. On `/desk` you let the next ten in with one press, or invite one address. Each gets one mail, and a link in it takes the address away.
 - **One yes.** Nobody opens an account without ticking that they are 18 or older and agree to the terms and the privacy page. The day and the version are kept.
-- **Never call again.** A number that said so to one Bluebox is called by none. You can add one on `/desk` when somebody writes to you. The service keeps only a keyed fingerprint of it.
+- **Never call again.** A number that said so to one Bluebox is called by none. You can add one on `/desk` when somebody writes to you. The service keeps only keyed fingerprints of it and of the account that heard it. Who said "That was a mistake" takes only their own word back. When one account adds more than three a day, `/desk` shows it, and one press takes all its numbers off.
 - **A voice that should not exist.** Put the account on hold on `/desk`, then delete its voices there.
 - **One switch stops everything.** The next job after it is refused.
+- **A full day refuses new calls, not running ones.** A tenth of the daily limit is kept on top of it for calls that are running.
 - **A hold stays.** Somebody who deletes an account that is on hold or owes money finds the hold again under the same email.
 
 ---

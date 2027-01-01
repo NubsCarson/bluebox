@@ -10,7 +10,7 @@ export const OUR_PARTS = `SELECT type, name, sql FROM sqlite_master
 
 export const OUR_COLUMNS = `SELECT tables.name AS tableName, columns.name AS name, columns.pk AS key
   FROM sqlite_master AS tables JOIN pragma_table_info(tables.name) AS columns
-  WHERE tables.type = 'table' AND tables.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND tables.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+  WHERE tables.type = 'table' AND columns.name <> 'net_mark' AND tables.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND tables.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
   ORDER BY tables.rowid, columns.cid`;
 
 export const ONLY_WHOLE_WALLETS = `DELETE FROM wallet_lines

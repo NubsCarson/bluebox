@@ -58,7 +58,7 @@ effect function mailNotes(env: Env, to: string, now: number): void!! {
     `Your owner page: ${env.CLOUD_PUBLIC_URL}/desk`,
     ...(fresh.length === 0 ? [] : ['If you want nothing more to happen until you are back, press "Stop everything" there.']),
   ].join("\n")
-  if (try sendMail(env, { to, subject: subjectOf(fresh), text })) {
+  if ((try sendMail(env, { to, subject: subjectOf(fresh), text })) === "Sent") {
     const ids = asList([...fresh, ...solved].map(({ id }) => id))
     try together(db, [
       sql(db, "UPDATE attention SET mailed_at = ? WHERE id IN (SELECT value FROM json_each(?))", now, ids),
@@ -109,7 +109,7 @@ effect function mailReport(env: Env, to: string, now: number, backupAt: number):
     "This mail comes every morning. If it does not come, something is wrong.",
   ].join("\n")
   const subject = waiting > 0 ? `Bluebox today: ${waiting} waiting for you` : failed > 0 ? `Bluebox today: ${failed === 1 ? "one job" : `${failed} jobs`} failed` : "Bluebox today: all well"
-  return try sendMail(env, { to, subject, text })
+  return (try sendMail(env, { to, subject, text })) === "Sent"
 }
 
 export effect function writeToOwner(env: Env, now: number): void!! {

@@ -154,6 +154,7 @@ export function thinkLike({ reading, answers, note }: Scene, unknown: (asked: st
     const heard = messages.at(-1)?.content ?? "";
     if (heard.startsWith("Say only")) return "ready";
     if (told.includes("Answer with one word: pretend, scare")) return "fine";
+    if (told.includes("Answer with one word: danger, crisis")) return "fine";
     if (told.includes("Answer with exactly these seven lines")) {
       const { call, town, task, question } = reading;
       return [`CALL: ${call}`, "KIND: business", `TOWN: ${town}`, `TASK: ${task}`, `FIRST: ${question}`, "PRIVATE: -", "NO: -"].join("\n");

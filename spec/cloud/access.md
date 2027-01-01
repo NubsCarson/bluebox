@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
+While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for the whole network a visitor comes from, for new people together and for everybody together. The owner is told when half of the codes for new people are gone, and when one of the last two limits is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -168,11 +168,11 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### An address stands in line once, and only the owner lets somebody in while sign-ups are closed
 
-Who wants to come later leaves an email address, and nothing else. The answer is the same for every address, so nobody learns who is in line or who has an account. An address that is already in line, was let in, or has an account is not written down a second time.
+Who wants to come later leaves an email address, and nothing else. The answer is the same for every address, so nobody learns who is in line or who has an account. An address that is already in line, was let in, or has an account is not written down a second time. One mailbox has one place, however its address is written, by the same rule as for codes: so dots, anything behind a plus sign and the second name of a mail company, like googlemail.com for gmail.com, make no second place. One network puts at most 40 addresses in line a day, and all networks together 20,000. After that the page says: try again tomorrow.
 
 The owner page shows how many people are in line. One press lets the ten in who have waited longest. The owner can also type an address and invite somebody who never stood in line. Both open an account while sign-ups are closed, for this address only. While everything is stopped, or payments are still tests, nobody can be let in, and an invitation waits.
 
-Who is let in gets one mail and never a second one. It is tried again every five minutes until it went out. It says that it is their turn, and it has a link that takes the address away. Until then nobody in line gets a mail, except when they ask for that link on the page. A link takes the address away at once, for somebody who waits and for somebody who was let in. It works only from the mailbox itself, and only the newest one works. When the account opens, the address leaves the line by itself. Who neither comes nor leaves is taken off the list a year after getting in line, or a year after being let in.
+Who is let in gets one mail and never a second one. It is tried again every five minutes until it went out. It says that it is their turn, and it has a link that takes the address away. An address that the company which sends our mails refuses by name is taken off the list, because no code could reach it either. Until then nobody in line gets a mail, except when they ask for that link on the page. One mailbox gets that mail at most once a day. A link takes the address away at once, for somebody who waits and for somebody who was let in. It works only from the mailbox itself, and only the newest one works. When the account opens, the address leaves the line by itself. Who neither comes nor leaves is taken off the list a year after getting in line, or a year after being let in.
 
 ```quint
 pure val letInAtOnce = 10
@@ -184,6 +184,26 @@ pure def staysInLine(waitedSeconds: int): bool = waitedSeconds < lineKeptSeconds
 
 pure def lawNoAddressIsKeptForEver(waitedSeconds: int): bool =
   waitedSeconds >= lineKeptSeconds implies not(staysInLine(waitedSeconds))
+
+pure val placesForAMailbox = 1
+pure val addressesANetworkADay = 40
+pure val addressesADay = 20000
+
+pure val placesOfTheMailboxValues = Set(0, 1)
+pure val addressesOfTheNetworkValues = Set(0, 39, 40)
+pure val addressesTodayValues = Set(0, 19999, 20000)
+
+pure def getsAPlace(placesOfTheMailbox: int, addressesOfTheNetwork: int, addressesToday: int): bool =
+  placesOfTheMailbox < placesForAMailbox and
+  addressesOfTheNetwork < addressesANetworkADay and
+  addressesToday < addressesADay
+
+pure def lawOneMailboxStandsInLineOnce(placesOfTheMailbox: int, addressesOfTheNetwork: int, addressesToday: int): bool =
+  placesOfTheMailbox >= 1 implies not(getsAPlace(placesOfTheMailbox, addressesOfTheNetwork, addressesToday))
+
+pure def lawOneNetworkDoesNotFillTheLine(placesOfTheMailbox: int, addressesOfTheNetwork: int, addressesToday: int): bool =
+  addressesOfTheNetwork >= addressesANetworkADay implies
+    not(getsAPlace(placesOfTheMailbox, addressesOfTheNetwork, addressesToday))
 
 pure def isKnown(s: Access, email: str): bool =
   s.accounts.contains(email) or s.inLine.contains(email) or s.invited.contains(email)
@@ -244,30 +264,73 @@ pure def lawAYesToOtherWordsDoesNotCount(shownVersion: int, wordsVersion: int): 
 
 ### When no more sign-in mails go out, the page says so and shows the line
 
-The service sends at most 200 sign-in mails a day to people without an account and 1,000 in all, so that nobody can use it to flood mailboxes. Somebody who was let in is no stranger and counts only to the 1,000. When the 200 are used up, people with an account still get their code. When the 1,000 are used up, or the company that sends our mails does not take them, nobody does. Then a passkey still works.
+The service sends at most 200 sign-in mails a day to people without an account and 1,000 in all, so that nobody can use it to flood mailboxes. Somebody who was let in is no stranger and counts only to the 1,000. The last 200 of the 1,000 are kept for people who have an account. One network uses up at most 40 of the codes for new people a day, so that one visitor with many addresses cannot shut the others out. A network is one internet address or, with the new long ones, the whole block that one customer gets. When the 200 are used up, people with an account still get their code. When the 1,000 are used up, or the company that sends our mails does not take them, nobody does. Then a passkey still works.
 
-The page says this before somebody asks for a code, and again in the answer to it. It says the same to everybody, so it tells nothing about one address. Whoever is new can get in line right there.
+A mail with the link that takes an address out of the line has nothing to do with these 1,000. Such mails have a small room of their own, 100 a day, because anybody can ask for them with anybody's address.
+
+Our mails count as broken at once when the company answers with an error of its own. When it refuses one address by name, that says nothing about the others, and the page stays as it is. When nobody can say whose fault it was, three different addresses in a row are needed. The next mail that goes out ends it, or 15 minutes.
+
+The page says this before somebody asks for a code, and again in the answer to it. It says the same to everybody in one network, whatever address they typed, so it tells nothing about one address. Whoever is new can get in line right there.
 
 ```quint
 type WhoGetsMail = Everybody | PeopleWithAnAccount | Nobody
 
 pure val lettersToNewPeopleADay = 200
+pure val newLettersToldAt = 100
 pure val lettersADay = 1000
+pure val lettersKeptForAccounts = 200
+pure val asksANetworkADay = 40
+pure val linkLettersADay = 100
+pure val linkLettersAMailboxADay = 1
+pure val unclearAddressesInARow = 3
 
 pure val newLettersValues = Set(0, 199, 200)
-pure val allLettersValues = Set(0, 200, 999, 1000)
+pure val allLettersValues = Set(0, 200, 799, 800, 999, 1000)
+pure val asksOfTheNetworkValues = Set(0, 39, 40)
+pure val companyErrorsValues = Set(0, 1)
+pure val unclearAddressesValues = Set(0, 1, 2, 3)
+pure val linkLettersValues = Set(0, 99, 100)
+pure val linkLettersOfTheMailboxValues = Set(0, 1)
 
-pure def whoGetsMail(newLetters: int, allLetters: int, mailIsBroken: bool): WhoGetsMail =
+pure def isMailBroken(companyErrors: int, unclearAddresses: int): bool =
+  companyErrors > 0 or unclearAddresses >= unclearAddressesInARow
+
+pure def whoGetsMail(newLetters: int, allLetters: int, asksOfTheNetwork: int, mailIsBroken: bool): WhoGetsMail =
   if (mailIsBroken or allLetters >= lettersADay) Nobody
-  else if (newLetters >= lettersToNewPeopleADay) PeopleWithAnAccount
+  else if (
+    newLetters >= lettersToNewPeopleADay or
+    allLetters >= lettersADay - lettersKeptForAccounts or
+    asksOfTheNetwork >= asksANetworkADay
+  ) PeopleWithAnAccount
   else Everybody
 
-pure def lawNobodyWaitsForAMailThatDoesNotCome(newLetters: int, allLetters: int): bool =
-  whoGetsMail(newLetters, allLetters, true) == Nobody and
-  whoGetsMail(newLetters, lettersADay, false) == Nobody
+pure def linkLetterGoesOut(linkLetters: int, linkLettersOfTheMailbox: int): bool =
+  linkLetters < linkLettersADay and linkLettersOfTheMailbox < linkLettersAMailboxADay
 
-pure def lawManyNewPeopleShutNobodyOut(newLetters: int, allLetters: int): bool =
-  allLetters < lettersADay implies whoGetsMail(newLetters, allLetters, false) != Nobody
+pure def lawNobodyWaitsForAMailThatDoesNotCome(newLetters: int, allLetters: int, asksOfTheNetwork: int): bool =
+  whoGetsMail(newLetters, allLetters, asksOfTheNetwork, true) == Nobody and
+  whoGetsMail(newLetters, lettersADay, asksOfTheNetwork, false) == Nobody
+
+pure def lawManyNewPeopleShutNobodyOut(newLetters: int, allLetters: int, asksOfTheNetwork: int): bool =
+  allLetters < lettersADay implies whoGetsMail(newLetters, allLetters, asksOfTheNetwork, false) != Nobody
+
+pure def lawTheLastLettersAreForPeopleWithAnAccount(newLetters: int, allLetters: int, asksOfTheNetwork: int): bool =
+  allLetters >= lettersADay - lettersKeptForAccounts implies
+    whoGetsMail(newLetters, allLetters, asksOfTheNetwork, false) != Everybody
+
+pure def lawOneNetworkLeavesCodesForOthers(newLetters: int, allLetters: int): bool =
+  asksANetworkADay * 5 <= lettersToNewPeopleADay and
+  whoGetsMail(newLetters, allLetters, asksANetworkADay, false) != Everybody
+
+pure def lawNobodyFloodsMailboxesWithLinks(linkLetters: int, linkLettersOfTheMailbox: int): bool =
+  (linkLetters >= linkLettersADay or linkLettersOfTheMailbox >= 1) implies
+    not(linkLetterGoesOut(linkLetters, linkLettersOfTheMailbox))
+
+pure def lawOneRefusedAddressShutsNobodyOut(unclearAddresses: int): bool =
+  unclearAddresses <= 1 implies not(isMailBroken(0, unclearAddresses))
+
+pure def lawAnErrorOfTheCompanyCountsAtOnce(companyErrors: int, unclearAddresses: int): bool =
+  companyErrors >= 1 implies isMailBroken(companyErrors, unclearAddresses)
 ```
 
 ### A key belongs to one account for ever and never works again once it is removed

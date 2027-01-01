@@ -54,5 +54,3 @@ __pycache__/
 /.muse/worktrees/
 /.worktrees.json*
 # vibestack:end
-
-**/__traces__/

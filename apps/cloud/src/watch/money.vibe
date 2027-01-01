@@ -50,14 +50,14 @@ export effect function watchMoney(env: Env, now: number): void!! {
     db,
     state === "UsedUp",
     USED_UP,
-    `Today's limit for all customers is used up. That is ${soFar}, with failed jobs. New work is refused until midnight UTC, or until you raise the limit.`,
+    `Today's limit for all customers is used up. That is ${soFar}, with failed jobs. New calls are refused until midnight UTC, or until you raise the limit. Calls that are running can finish, with up to a tenth more.`,
     now,
   )
   try noteWhen(
     db,
     state === "NearlyUsedUp",
     NEARLY,
-    `Today's limit for all customers is nearly used up. It is ${soFar}, with failed jobs. When it is reached, new work is refused until midnight UTC.`,
+    `Today's limit for all customers is nearly used up. It is ${soFar}, with failed jobs. When it is reached, new calls are refused until midnight UTC, and calls that are running can finish.`,
     now,
   )
   try noteWhen(

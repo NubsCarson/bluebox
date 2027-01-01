@@ -21,6 +21,7 @@ import {
   connectHosted,
   isRefusal,
   needHostedAccess,
+  notForACall,
   readPickedVoice,
   thinkWhole,
   type HostedAccess,
@@ -198,7 +199,7 @@ function withVoice(engines: HostedEngines, voiceId: string, first: FirstWords, l
 }
 
 export async function openHostedTalk(access: HostedAccess, voiceId: string, picked = ""): Promise<HostedCall> {
-  const engines = connectHosted(access);
+  const engines = connectHosted(notForACall(access));
   try {
     return withVoice(engines, pickVoice(await engines.voices(), voiceId, picked).id, sayOnlyWhoItIs(""), new Map());
   } catch (cause: unknown) {

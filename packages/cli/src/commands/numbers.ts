@@ -19,12 +19,13 @@ export const numbersCommand = defineCommand({
       return { ok: false, exitCode: 2, message: `Unknown numbers subcommand "${asked}". Expected list, add, remove, or allow-again.` };
     }
 
-    const [{ Policy, formatPhoneDisplay, normalizePhoneNumber }, { whyNotCalled }, { Effect }, { resolveDataDir, withBlueboxStore }, { nameNumber, readNames }] = await Promise.all([
+    const [{ Policy, formatPhoneDisplay, normalizePhoneNumber }, { whyNotCalled }, { Effect }, { resolveDataDir, withBlueboxStore }, { nameNumber, readNames }, { SAID_TO_OTHERS, thatWasAMistake }] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
       import("effect"),
       import("../context.ts"),
       import("../home-calls.ts"),
+      import("../never-list.ts"),
     ]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
@@ -50,10 +51,15 @@ export const numbersCommand = defineCommand({
       const event = { add: { type: "saveNumber", destination }, remove: { type: "forgetNumber", destination }, "allow-again": { type: "allowCallsAgain", destination } }[sub] as Rule.Event;
       const changes = Policy.enabled(before, event);
       if (!changes && sub !== "add") return { ok: false, exitCode: 1, message: `${display} is not on this list.` };
+      if (sub === "allow-again") {
+        if (!(await thatWasAMistake(store, destination))) return { ok: false, exitCode: 1, message: SAID_TO_OTHERS.message };
+        const { addressBook, neverAgain } = await Effect.runPromise(store.policyMachine.get());
+        return { ok: true, data: { destination, display, addressBook, neverAgain }, lines: [`Bluebox may call ${display} again.`] };
+      }
       const { addressBook, neverAgain } = changes ? await Effect.runPromise(store.policyMachine.send(event)) : before;
       if (sub === "remove") nameNumber(dataDir, destination, "");
       if (sub === "add" && flags.name !== undefined) nameNumber(dataDir, destination, flags.name.trim());
-      const words = { add: `Saved ${display}.`, remove: `Removed ${display}.`, "allow-again": `Bluebox may call ${display} again.` }[sub];
+      const words = { add: `Saved ${display}.`, remove: `Removed ${display}.` }[sub];
       return { ok: true, data: { destination, display, addressBook, neverAgain }, lines: [words] };
     });
   },

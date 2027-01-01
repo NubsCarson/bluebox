@@ -160,6 +160,11 @@ export function readHostedAccess(dataDir: string): HostedAccess | undefined {
     : undefined;
 }
 
+// spec/cloud/free.md, "Story: Try one real call before I pay / One free call belongs to one email address and one Mac, and only a call that reached somebody uses it up"
+export function notForACall({ address, key }: HostedAccess): HostedAccess {
+  return { address, key };
+}
+
 export function chooseEngines(
   dataDir: string,
   askedForLocal: boolean,

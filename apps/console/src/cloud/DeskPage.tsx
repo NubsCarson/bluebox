@@ -315,10 +315,34 @@ function NeverWindow({ never }: { readonly never: DeskView["neverCalled"] }) {
             </PressButton>
           </div>
         </form>
+        {never.many.length === 0 ? null : <WhoSaidMany many={never.many} />}
         <NameNumberOff busy={work.busy} onOff={(number) => set(number, false)} />
         {done === "" ? null : <p role="status">{done}</p>}
         <Problem message={work.problem} />
       </Panel>
+    </div>
+  );
+}
+
+function WhoSaidMany({ many }: { readonly many: DeskView["neverCalled"]["many"] }) {
+  const work = useWork();
+  return (
+    <div className="flex flex-col gap-2">
+      <p>These accounts put more than three numbers in one day on the list. If that looks wrong, take their numbers off and put the account on hold.</p>
+      <ul aria-label="Accounts with many numbers on the list">
+        {many.map(({ email, numbers }) => (
+          <li key={email} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
+            <span className="min-w-0 break-words">
+              {email}
+              <span className="block text-muted-foreground">{counted(numbers, "number")}</span>
+            </span>
+            <PressButton label={`Take the numbers of ${email} off`} busy={work.busy} onPress={() => work.run("POST /api/cloud/desk/never-from", { asks: { email } }, showDesk)}>
+              Take its numbers off
+            </PressButton>
+          </li>
+        ))}
+      </ul>
+      <Problem message={work.problem} />
     </div>
   );
 }

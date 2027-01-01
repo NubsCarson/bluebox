@@ -3,7 +3,7 @@ import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { tidyAccess } from "../src/access/calls.vibe";
 import { closeAccess } from "../src/access/account.vibe";
-import { homeOf } from "../src/access/tries.vibe";
+import { homeOf, networkOf } from "../src/access/tries.vibe";
 import { OWNER_EMAIL, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { newDevice } from "./device.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
@@ -168,6 +168,7 @@ describe("Letters with codes", () => {
     expect(homeOf("2001:db8:1:1::7")).toBe(homeOf("2001:0DB8:0001:0001:ffff:1:2:3"));
     expect(homeOf("2001:db8:1:1::7")).not.toBe(homeOf("2001:db8:1:2::7"));
     expect(homeOf("::1")).toBe("0:0:0:0::/64");
+    expect([networkOf("2001:db8:1:1::7"), networkOf("203.0.113.7")]).toEqual(["2001:db8:1::/48", "203.0.113.7"]);
     expect([homeOf("203.0.113.7"), homeOf("::ffff:203.0.113.7")]).toEqual(["203.0.113.7", "::ffff:203.0.113.7"]);
 
     const answers = [];

@@ -11,15 +11,19 @@ export interface Letter {
 export interface FakeMail extends StandIn {
   readonly letters: readonly Letter[];
   readonly refuse: (refusing: boolean) => void;
+  readonly refuseAddress: (ending: string) => void;
   readonly codeFor: (email: string, seen?: number) => Promise<string>;
 }
 
 export async function startMail(port = 0): Promise<FakeMail> {
   const letters: Letter[] = [];
   let refusing = false;
+  let notTo = "nobody";
   const server = await standIn(({ body }) => {
     if (refusing) return { status: 500 };
-    letters.push(JSON.parse(body.toString("utf8")) as Letter);
+    const letter = JSON.parse(body.toString("utf8")) as Letter;
+    if (letter.to.endsWith(notTo)) return { status: 422 };
+    letters.push(letter);
     return {};
   }, port);
   return {
@@ -27,6 +31,9 @@ export async function startMail(port = 0): Promise<FakeMail> {
     letters,
     refuse: (next) => {
       refusing = next;
+    },
+    refuseAddress: (ending) => {
+      notTo = ending;
     },
     codeFor: async (email, seen = 0) => {
       for (let look = 0; look < 250; look += 1) {

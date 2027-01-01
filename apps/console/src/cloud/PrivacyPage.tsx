@@ -20,8 +20,8 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "To write you one mail when it is your turn. We keep it until you open your account, until you take it away with the link in the mail, or for one year.",
   },
   {
-    what: "A keyed fingerprint of a phone number that must never be called again, and the day",
-    why: "So that nobody's Bluebox calls it. We keep no number, and not who had called it.",
+    what: "A keyed fingerprint of a phone number that must never be called again, the day, and a keyed fingerprint of the account whose Bluebox heard it",
+    why: "So that nobody's Bluebox calls it, and so that a mistake can be taken back. We keep no number, and nobody can read from it who called whom.",
   },
   {
     what: "Fingerprints (hashes) of sign-in codes, sessions and keys",
@@ -29,7 +29,7 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
   },
   {
     what: "Fingerprints (hashes) of your internet address and email, for up to two days",
-    why: "To stop people from guessing codes.",
+    why: "To stop people from guessing codes, and one network from using up the free calls of everybody.",
   },
   {
     what: "A fingerprint (hash) of your email after you delete an account that ever paid or was on hold, for 180 days",

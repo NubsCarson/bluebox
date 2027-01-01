@@ -5,11 +5,13 @@ import { freeCallsMayStart } from "../../gen/cloud__desk.ts"
 import {
   enabled,
   freeCallIsThere,
-  freeMoneyLeft,
+  freeMoneyFor,
+  lineBeginsAt,
   mayGetReady,
   momentAt,
   mostFreeMicros,
   mostTries,
+  networksShare,
   step,
   worksNow,
   type Event,
@@ -30,6 +32,7 @@ import { deskState, readDesk } from "../money/gate.vibe"
 import { DAY_SECONDS, dayOf } from "../money/wallet.vibe"
 
 const WORK_KEPT_DAYS = 40
+const NETWORK_KEPT_DAYS = 2
 const RUNS_ELSEWHERE = "Your free call is on its way already."
 
 export interface FreeRow extends FreeTimes {
@@ -38,16 +41,18 @@ export interface FreeRow extends FreeTimes {
   readonly macMark: string
   readonly settledAt: number
   readonly reached: number
+  readonly guessed: number
 }
 
 export interface FreeStanding {
   readonly ofTheAccount: Past
   readonly ofTheMac: Past
   readonly running: FreeRow | undefined
+  readonly guess: FreeRow | undefined
 }
 
 const COLUMNS = `id, mail_mark AS mailMark, mac_mark AS macMark, ready_at AS readyAt, line_at AS lineAt, words_at AS wordsAt,
-  settled_at AS settledAt, reached`
+  settled_at AS settledAt, reached, guessed`
 
 function pastOf(rows: readonly FreeRow[]): Past {
   return {
@@ -60,18 +65,21 @@ function pastOf(rows: readonly FreeRow[]): Past {
 export effect function readFree(db: D1Database, { mailMark, macMark }: WhoTries): FreeStanding!! {
   const rows = try many<FreeRow>(db, `SELECT ${COLUMNS} FROM free_calls WHERE mail_mark = ? OR mac_mark = ?`, mailMark, macMark)
   const ofTheAccount = rows.filter((row) => row.mailMark === mailMark)
+  const ofBoth = ofTheAccount.filter((row) => row.macMark === macMark)
   return {
     ofTheAccount: pastOf(ofTheAccount),
     ofTheMac: pastOf(rows.filter((row) => row.macMark === macMark)),
-    running: ofTheAccount.find((row) => row.settledAt === 0 && row.macMark === macMark),
+    running: ofBoth.find(({ settledAt }) => settledAt === 0),
+    guess: ofBoth.find(({ guessed }) => guessed === 1),
   }
 }
 
-export function freeCallIn({ ofTheAccount, ofTheMac, running }: FreeStanding): FreeCall {
+export function freeCallIn({ ofTheAccount, ofTheMac, running, guess }: FreeStanding): FreeCall {
   return {
     stage: running === undefined ? "NoCall" : running.wordsAt > 0 ? "TheyTalk" : running.lineAt > 0 ? "OnTheLine" : "GettingReady",
     tries: Math.max(ofTheAccount.tries, ofTheMac.tries),
     isUsed: ofTheAccount.isUsed || ofTheMac.isUsed,
+    isGuess: guess !== undefined,
   }
 }
 
@@ -86,11 +94,12 @@ effect function settle(db: D1Database, standing: FreeStanding, event: Event, now
   const [settled] = try together(db, [
     sql(
       db,
-      `UPDATE free_calls SET settled_at = ?1, reached = ?2, spent = spent + held, held = 0,
-         line_at = CASE WHEN line_at = 0 AND ?3 = 1 THEN ?1 ELSE line_at END
-       WHERE id = ?4 AND settled_at = 0`,
+      `UPDATE free_calls SET settled_at = ?1, reached = ?2, guessed = ?3, spent = spent + held, held = 0,
+         line_at = CASE WHEN line_at = 0 AND ?4 = 1 THEN ?1 ELSE line_at END
+       WHERE id = ?5 AND settled_at = 0`,
       now,
       after.isUsed ? 1 : 0,
+      after.isGuess ? 1 : 0,
       after.tries > before.tries ? 1 : 0,
       running.id,
     ),
@@ -98,41 +107,57 @@ effect function settle(db: D1Database, standing: FreeStanding, event: Event, now
   return settled === 1
 }
 
-const SET_ASIDE_OR_SPENT = `(SELECT COALESCE(SUM(CASE WHEN settled_at = 0 THEN ${mostFreeMicros} ELSE spent END), 0) FROM free_calls WHERE day = ?5)`
-const LIMIT_WHILE_OPEN = "(SELECT free_limit FROM desk WHERE id = 1 AND stopped = 0 AND free_open = 1 AND speaking_open = 1 AND listening_open = 1)"
-const MAY_GET_READY = `${SET_ASIDE_OR_SPENT} + ${mostFreeMicros} <= ${LIMIT_WHILE_OPEN}
+const SET_ASIDE_OR_SPENT = `SELECT COALESCE(SUM(CASE WHEN settled_at = 0 THEN ${mostFreeMicros} ELSE spent END), 0) FROM free_calls WHERE day = ?5`
+const WHILE_OPEN = "FROM desk WHERE id = 1 AND stopped = 0 AND free_open = 1 AND speaking_open = 1 AND listening_open = 1"
+const MAY_GET_READY = `(${SET_ASIDE_OR_SPENT}) + ${mostFreeMicros} <= (SELECT free_limit ${WHILE_OPEN})
+  AND (${SET_ASIDE_OR_SPENT} AND net_mark = ?7) + ${mostFreeMicros} <= (SELECT MAX(free_limit / ${networksShare}, ${mostFreeMicros}) ${WHILE_OPEN})
   AND NOT EXISTS (SELECT 1 FROM free_calls WHERE (mail_mark = ?3 OR mac_mark = ?4) AND (reached = 1 OR settled_at = 0))
   AND (SELECT COUNT(*) FROM free_calls WHERE mail_mark = ?3 AND line_at > 0) < ${mostTries}
   AND (SELECT COUNT(*) FROM free_calls WHERE mac_mark = ?4 AND line_at > 0) < ${mostTries}`
 
-function makeReady(db: D1Database, { accountId, mailMark, macMark }: WhoTries, now: number): readonly D1PreparedStatement[] {
-  const values = [newId("free"), accountId, mailMark, macMark, dayOf(now), now] as const
+function makeReady(db: D1Database, { accountId, mailMark, macMark, netMark }: WhoTries, now: number): readonly D1PreparedStatement[] {
+  const values = [newId("free"), accountId, mailMark, macMark, dayOf(now), now, netMark] as const
   return [
     sql(
       db,
-      `UPDATE free_calls SET settled_at = 0, account_id = ?2, mail_mark = ?3, mac_mark = ?4, day = ?5, ready_at = ?6
+      `UPDATE free_calls SET settled_at = 0, account_id = ?2, mail_mark = ?3, mac_mark = ?4, day = ?5, ready_at = ?6, net_mark = ?7
        WHERE ?1 <> '' AND ${MAY_GET_READY} AND id = (
          SELECT id FROM free_calls WHERE (mail_mark = ?3 OR mac_mark = ?4) AND settled_at > 0 AND line_at = 0 ORDER BY spent DESC LIMIT 1)`,
       ...values,
     ),
     sql(
       db,
-      `INSERT INTO free_calls (id, account_id, mail_mark, mac_mark, day, ready_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ${MAY_GET_READY}`,
+      `INSERT INTO free_calls (id, account_id, mail_mark, mac_mark, day, ready_at, net_mark) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${MAY_GET_READY}`,
       ...values,
     ),
   ]
 }
 
-export effect function freeOn(db: D1Database, now: number): { readonly spent: number; readonly running: number; readonly calls: number; readonly setAside: number }!! {
+interface FreeDay {
+  readonly spent: number
+  readonly running: number
+  readonly calls: number
+  readonly setAside: number
+}
+
+export effect function freeOn(db: D1Database, now: number, netMark?: string): FreeDay!! {
   const day = try one<Readonly<Record<"spent" | "running" | "calls" | "whole", number>>>(
     db,
     `SELECT COALESCE(SUM(spent), 0) AS spent, COALESCE(SUM(settled_at = 0), 0) AS running, COALESCE(SUM(line_at > 0), 0) AS calls,
        COALESCE(SUM(CASE WHEN settled_at = 0 THEN ${mostFreeMicros} ELSE spent END), 0) AS whole
-     FROM free_calls WHERE day = ?`,
+     FROM free_calls WHERE day = ?1 AND (?2 IS NULL OR net_mark = ?2)`,
     dayOf(now),
+    netMark ?? null,
   )
   const { spent, running, calls, whole } = day ?? { spent: 0, running: 0, calls: 0, whole: 0 }
   return { spent, running, calls, setAside: whole - spent }
+}
+
+// spec/cloud/free.md, "Story: Try one real call before I pay / A free call can cost us 25 cents at most, and all free calls of a day what the owner allows"
+export effect function freeMoneyNow(db: D1Database, netMark: string, freeLimit: number, now: number): FreeMoney!! {
+  const ofAll = try freeOn(db, now)
+  const here = netMark === "" ? { spent: 0, setAside: 0 } : try freeOn(db, now, netMark)
+  return freeMoneyFor(ofAll.spent, ofAll.setAside, here.spent, here.setAside, freeLimit)
 }
 
 const NO_MONEY_TODAY: Readonly<Record<Exclude<FreeMoney, "OneMoreFits">, "FREE_LIMIT" | "FREE_BUSY">> = {
@@ -153,8 +178,7 @@ export effect function getReady(db: D1Database, who: WhoTries, hasEverPaid: bool
   if (!freeCallsMayStart(deskState(desk))) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NO_PLAN" })
   }
-  const { spent, setAside } = try freeOn(db, now)
-  const money = freeMoneyLeft(spent, setAside, desk.freeLimit)
+  const money = try freeMoneyNow(db, who.netMark, desk.freeLimit, now)
   if (money !== "OneMoreFits") {
     throw new Refused({ code: NO_MONEY_TODAY[money] })
   }
@@ -180,7 +204,13 @@ export effect function freeCallPays(db: D1Database, who: WhoTries, hasEverPaid: 
     }
     try settleByItself(db, standing, now)
   }
-  return try getReady(db, who, hasEverPaid, now)
+  return try getReady(db, who, hasEverPaid, now) catch effect (refused) => {
+    const mine = (try readFree(db, who)).running
+    if (mine === undefined) {
+      throw refused
+    }
+    return mine
+  }
 }
 
 effect function settleByItself(db: D1Database, standing: FreeStanding, now: number): boolean!! {
@@ -188,13 +218,17 @@ effect function settleByItself(db: D1Database, standing: FreeStanding, now: numb
   return try settle(
     db,
     standing,
-    running !== undefined && running.lineAt === 0 ? { type: "letItGo" } : { type: "endIt", reachedSomebody: (running?.wordsAt ?? 0) > 0 },
+    { type: running?.lineAt === 0 ? "letItGo" : "guessIt" },
     now,
   )
 }
 
 export effect function openTheLine(db: D1Database, callId: string, now: number): void!! {
-  try together(db, [sql(db, "UPDATE free_calls SET line_at = ? WHERE id = ? AND settled_at = 0 AND words_at = 0", now, callId)])
+  const times = try timesOf(db, callId)
+  if (times === null) {
+    return
+  }
+  try together(db, [sql(db, "UPDATE free_calls SET line_at = ? WHERE id = ? AND settled_at = 0 AND words_at = 0", lineBeginsAt(times, now), callId)])
 }
 
 export effect function hearWords(db: D1Database, callId: string, now: number): void!! {
@@ -221,19 +255,34 @@ export effect function endIt(db: D1Database, who: WhoTries, reachedSomebody: boo
   return try settle(db, try readFree(db, who), { type: "endIt", reachedSomebody }, now)
 }
 
+export effect function correctIt(db: D1Database, who: WhoTries, reachedSomebody: boolean): boolean!! {
+  const standing = try readFree(db, who)
+  const event = { type: "correctIt", reachedSomebody } as const
+  const before = freeCallIn(standing)
+  if (standing.guess === undefined || !enabled(before, event)) {
+    return false
+  }
+  const { isUsed, isGuess } = step(before, event)
+  const [corrected] = try together(db, [
+    sql(db, "UPDATE free_calls SET reached = ?, guessed = ? WHERE id = ? AND guessed = 1", isUsed ? 1 : 0, isGuess ? 1 : 0, standing.guess.id),
+  ])
+  return corrected === 1
+}
+
 export effect function tidyFree({ DB: db }: Pick<Env, "DB">, now: number): void!! {
   const rows = try many<FreeRow>(db, `SELECT ${COLUMNS} FROM free_calls WHERE settled_at = 0`)
   try eachOnItsOwn(
     rows.filter((row) => momentAt(row, now) === "ItIsOver"),
     "A free call was not settled",
     effect (row) => {
-      try settleByItself(db, { ...(try readFree(db, { accountId: "", mailMark: row.mailMark, macMark: row.macMark })), running: row }, now)
+      try settleByItself(db, { ...(try readFree(db, { accountId: "", mailMark: row.mailMark, macMark: row.macMark, netMark: "" })), running: row }, now)
     },
   )
   const longGone = "SELECT id FROM accounts WHERE closed_at <= ?"
   const before = now - rememberedDays * DAY_SECONDS
   try together(db, [
     sql(db, "DELETE FROM free_work WHERE at < ?", now - WORK_KEPT_DAYS * DAY_SECONDS),
+    sql(db, "UPDATE free_calls SET net_mark = '' WHERE net_mark <> '' AND day <= ?", dayOf(now) - NETWORK_KEPT_DAYS),
     sql(db, `DELETE FROM free_work WHERE call_id IN (SELECT id FROM free_calls WHERE settled_at > 0 AND account_id IN (${longGone}))`, before),
     sql(db, `DELETE FROM free_calls WHERE settled_at > 0 AND account_id IN (${longGone})`, before),
   ])

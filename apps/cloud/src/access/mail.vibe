@@ -1,48 +1,79 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
+import { sha256Hex } from "@bluebox/core"
+import { isMailBroken } from "../../gen/cloud__access.ts"
 import { one, sql, together } from "../db.vibe"
 import { standInAddress, type Env } from "../env.vibe"
 import { tellOwner } from "../money/attention.vibe"
 import { DAY_SECONDS } from "../money/wallet.vibe"
 import { postJson } from "../reply.ts"
+import { mailboxOf } from "./marks.vibe"
 
+export type MailEnd = "Sent" | "NotThisAddress" | "CompanyFails" | "Unclear"
+
+const ABOUT_ONE_ADDRESS: ReadonlySet<unknown> = new Set(["E_VALIDATION_ERROR", "E_RECIPIENT_SUPPRESSED", "E_DELIVERY_FAILED"])
+const NOT_ABOUT_THE_LETTER: ReadonlySet<number> = new Set([401, 403, 408, 429])
 const BROKEN = "mail:broken"
+const UNCLEAR = "mail:unclear:"
 const BROKEN_SECONDS = 900
 
 export function mailWorks(env: Env): boolean {
   return env.CLOUD_MAIL_FROM !== "" && (standInAddress(env.CLOUD_MAIL_API) !== undefined || env.MAIL !== undefined)
 }
 
+function endWith(status: number): MailEnd {
+  if (status < 300) return "Sent"
+  return status >= 400 && status < 500 && !NOT_ABOUT_THE_LETTER.has(status) ? "NotThisAddress" : "CompanyFails"
+}
+
+function endOf(problem: unknown): MailEnd {
+  const { code } = (typeof problem === "object" && problem !== null ? problem : {}) as { readonly code?: unknown }
+  if (ABOUT_ONE_ADDRESS.has(code)) return "NotThisAddress"
+  return typeof code === "string" ? "CompanyFails" : "Unclear"
+}
+
 export effect function sendMail(
   env: Env,
   letter: { readonly to: string; readonly subject: string; readonly text: string },
-): boolean!! {
+): MailEnd!! {
   const mail = { from: env.CLOUD_MAIL_FROM, ...letter }
   const standIn = standInAddress(env.CLOUD_MAIL_API)
-  return tryPromise(async () => {
+  return tryPromise(async (): Promise<MailEnd> => {
     if (standIn === undefined) {
       await env.MAIL?.send(mail)
-      return true
+      return "Sent"
     }
-    return (await postJson(standIn, mail)).ok
-  }) catch () => false
+    return endWith((await postJson(standIn, mail)).status)
+  }) catch ({ cause }) => endOf(cause)
 }
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line"
-export effect function noteMail(db: D1Database, wasSent: boolean, now: number): void!! {
+export effect function noteMail(db: D1Database, end: MailEnd, to: string, now: number): void!! {
+  if (end === "NotThisAddress") {
+    return
+  }
+  const what = end === "CompanyFails" ? BROKEN : `${UNCLEAR}${sha256Hex(mailboxOf(to))}`
   try together(db, [
-    wasSent
-      ? sql(db, "DELETE FROM tries WHERE what = ?", BROKEN)
-      : sql(db, "INSERT INTO tries (what, window) VALUES (?, ?) ON CONFLICT (what, window) DO UPDATE SET count = count + 1", BROKEN, now),
+    end === "Sent"
+      ? sql(db, "DELETE FROM tries WHERE what = ? OR what LIKE ?", BROKEN, `${UNCLEAR}%`)
+      : sql(db, "INSERT INTO tries (what, window) VALUES (?, ?) ON CONFLICT (what, window) DO UPDATE SET count = count + 1", what, now),
   ])
 }
 
 export effect function mailIsBroken(db: D1Database, now: number): boolean!! {
-  return (try one(db, "SELECT 1 FROM tries WHERE what = ? AND window > ? LIMIT 1", BROKEN, now - BROKEN_SECONDS)) !== null
+  const seen = try one<{ readonly errors: number; readonly addresses: number }>(
+    db,
+    `SELECT COUNT(*) FILTER (WHERE what = ?1) AS errors, COUNT(DISTINCT what) FILTER (WHERE what <> ?1) AS addresses
+     FROM tries WHERE (what = ?1 OR what LIKE ?2) AND window > ?3`,
+    BROKEN,
+    `${UNCLEAR}%`,
+    now - BROKEN_SECONDS,
+  )
+  return isMailBroken(seen?.errors ?? 0, seen?.addresses ?? 0)
 }
 
 export effect function sendCode(env: Env, to: string, code: string, now: number): void!! {
-  const sent = try sendMail(env, {
+  const end = try sendMail(env, {
     to,
     subject: "Your Bluebox code",
     text: [
@@ -52,8 +83,8 @@ export effect function sendCode(env: Env, to: string, code: string, now: number)
       "If you did not ask for it, do nothing. Never give this code to anybody.",
     ].join("\n"),
   })
-  try noteMail(env.DB, sent, now)
-  if (!sent) {
+  try noteMail(env.DB, end, to, now)
+  if (end === "CompanyFails" || end === "Unclear") {
     try tellOwner(
       env.DB,
       `mail-${Math.floor(now / DAY_SECONDS)}`,

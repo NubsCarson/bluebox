@@ -93,6 +93,7 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "POST /api/cloud/desk/invite": isDesk,
   "POST /api/cloud/desk/voices": isDesk,
   "POST /api/cloud/desk/never": isDesk,
+  "POST /api/cloud/desk/never-from": isDesk,
   "POST /api/cloud/desk/done": isDesk,
 };
 

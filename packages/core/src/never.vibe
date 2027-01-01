@@ -2,14 +2,21 @@
 const WHOM = "(?:me|us|here|this (?:number|phone|line|house|place)|(?:my|our) (?:number|phone|line|house|home|cell))"
 const FOR_GOOD = "(?:again|any ?more|ever|ever again)"
 const ONLY_FOR_NOW = "(?! (?:before|until|till|after|today|tonight|tomorrow|at|on|in the|during|between|unless|for (?:a|an|the|another)|this (?:week|month)|so (?:early|late)|that|if|with|sir|ma am|dude|bro|names?))"
+const WHAT_IS_SETTLED = "(?:order|appointment|booking|reservation|table|room|package|parcel|delivery|refund|payment|ticket|request|repair|car|food|pizza)"
+const IS_SETTLED = "(?:(?:is|s|was|has|will|ll) )?(?:been |be |now |already |all )*(?:booked|done|settled|fixed|paid|confirmed|shipped|ready|sent|cancel\\w*|on (?:its|the) way|taken care)"
+const OTHER_WAY = "(?:web ?site|web page|app|online|form|portal|e ?mail|text|front desk|main (?:number|line|office)|other (?:number|line|office|store|location))"
+const NOT_NEEDED = `(?! (?:(?:about|for) (?:this|that|the|your) (?:\\w+ )?${WHAT_IS_SETTLED}\\b|(?:because |as |since )?(?:your|the|this) ${WHAT_IS_SETTLED}\\b|(?:because |as |since )?(?:it|everything|that) ${IS_SETTLED}\\b|we (?:ll|will) (?:call|ring|phone|contact|text|e ?mail) you|i (?:ll|will) (?:call|ring|phone|contact|text|e ?mail) you|(?:just |please |instead |simply ){0,2}(?:use|go to|go on|visit|check|see|try|write|e ?mail|text|book|order) (?:\\w+ ){0,3}${OTHER_WAY}\\b))`
+const AND_NOT_FOR_TONIGHT = "(?! (?:for|because|as|since) )(?!.*\\b(?:new|other|right|correct|better) number\\b)"
 
 const SAYS_NEVER: readonly RegExp[] = [
-  new RegExp(`\\b(?:never|don t you ever|do not ever|don t ever) (?:call|phone|ring|contact|dial) (?:${WHOM}|back|again)\\b${ONLY_FOR_NOW}`, "u"),
-  new RegExp(`\\b(?:don t|do not|please don t|stop) (?:call|calling|phone|phoning|ring|ringing|contact|contacting) (?:(?:${WHOM}|back) )?${FOR_GOOD}\\b${ONLY_FOR_NOW}`, "u"),
+  new RegExp(`\\b(?:never|don t you ever|do not ever|don t ever) (?:call|phone|ring|contact|dial) (?:${WHOM}|back|again)\\b${ONLY_FOR_NOW}${NOT_NEEDED}`, "u"),
+  new RegExp(`\\b(?:don t|do not|please don t|stop) (?:call|calling|phone|phoning|ring|ringing|contact|contacting) (?:(?:${WHOM}|back) )?${FOR_GOOD}\\b${ONLY_FOR_NOW}${NOT_NEEDED}`, "u"),
   new RegExp(`\\bstop (?:calling|phoning|ringing|contacting) ${WHOM}\\b${ONLY_FOR_NOW}`, "u"),
-  /\b(?:take|get|remove|delete) (?:me|us|this number|(?:my|our) (?:number|name)) (?:off|from|out of) (?:of )?(?:your|the|this|that) (?:\w+ ){0,2}(?:list|database|system|records)\b/u,
+  new RegExp(`\\b(?:take|get|remove|delete) (?:me|us|this number|(?:my|our) (?:number|name)) (?:off|from|out of) (?:of )?(?:your|the|this|that) (?:\\w+ ){0,2}(?:list|database|system|records)\\b${AND_NOT_FOR_TONIGHT}`, "u"),
   /\bput (?:me|us|this number|(?:my|our) number) on (?:your|the) (?:do not call|don t call|no call) list\b/u,
   /\b(?:lose|forget|delete) (?:my|our|this) number\b/u,
+  /\b(?:don t|do not) want (?:any |you to )?(?:more calls|call (?:me |us |here )?(?:again|any ?more))\b/u,
+  /\bquit (?:calling|phoning) (?:me|us|here|this number)\b/u,
   /\bno (?:me|nos) (?:llame|llamen|llames) (?:mas|nunca|nunca mas|otra vez|de nuevo)\b/u,
   /\bno (?:vuelva|vuelvan|vuelvas) a llamar(?:me|nos)?\b/u,
   /\brufen sie (?:mich|uns|hier|diese nummer|bitte)* ?(?:\w+ )?(?:nie|niemals|nicht|nie wieder|nicht mehr) (?:wieder |mehr )?(?:hier |mich |uns )?an\b/u,

@@ -1529,7 +1529,7 @@ describe("The owner page", () => {
     await page.viewport(width, height);
     await inColors(scheme);
     standIn.enter(OWNER);
-    standIn.desk = { ...standIn.desk, line: { waiting: 1_213, invited: 0, notMailedYet: 0 }, held: [{ email: "thief@example.com", voices: 2 }] };
+    standIn.desk = { ...standIn.desk, line: { waiting: 1_213, invited: 0, notMailedYet: 0 }, held: [{ email: "thief@example.com", voices: 2 }], neverCalled: { works: true, numbers: 20, many: [{ email: "evil@example.com", numbers: 20 }] } };
     open("/desk");
     await expect.element(words("1,213 people are in line.")).toBeVisible();
     await button("Let the next 10 in").click();
@@ -1541,6 +1541,8 @@ describe("The owner page", () => {
     await button("Never call it again").click();
     await expect.element(words("Nobody's Bluebox calls this number any more.")).toBeVisible();
     expect(standIn.never).toEqual(["+1 415 555 0123"]);
+    await button("Take the numbers of evil@example.com off").click();
+    await expect.element(words("1 number on the list.")).toBeVisible();
     await button("Delete all 2 voices of thief@example.com").click();
     await looksRight();
     await button("Yes, delete").click();

@@ -33,6 +33,7 @@ import {
 } from "./context.ts";
 import { runBlueboxHelper } from "./commands/setup.ts";
 import { readCallerName, type FirstWords } from "./first-words.ts";
+import { sayWhatWasNotSaidYet } from "./free-call.ts";
 import { LINE_DEAD_OUTCOME, MENU_ENDED_OUTCOME } from "./hold/keeper.ts";
 import { fetchOpening, forgetFetchedLines, pickVoice } from "./hosted-call.ts";
 import {
@@ -181,6 +182,7 @@ export function createHomeCalls(options: {
 
   const account = async (): Promise<HomeAccount> => {
     try {
+      await sayWhatWasNotSaidYet(store);
       const access = readHostedAccess(dataDir);
       return access === undefined ? { lastFour: null, voice: null, left: null, problem: null, freeCall: null } : await lookAt(access);
     } catch (cause: unknown) {

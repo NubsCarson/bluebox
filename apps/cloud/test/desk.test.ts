@@ -102,6 +102,33 @@ describe("The owner's desk", () => {
     expect((await owner.ask("POST /api/cloud/desk/day-limit", { micros: 200_000_000 })).dayLimit).toBe(200_000_000);
   });
 
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together"
+  test("a full day ends no call that is running, up to a tenth more, and refuses every new one", async () => {
+    const { DB } = shop.cloud.env;
+    const noon = (Math.floor(now() / 86_400) + 0.5) * 86_400;
+    const dora = await visitor(shop.cloud, "dora");
+    const { url } = await whileOnAPlan(shop.cloud, dora.id, "TopUp10", () => dora.ask("POST /api/cloud/checkout", { item: "TopUp10" }));
+    await tellAll(shop, shop.stripe.pay(sessionOf(url)).messages);
+    const minute = { accountId: dora.id, projectId: null, service: "Listening", meter: "HeardSeconds", mostUnits: 60 } as const;
+    const sentence = { ...job(10), accountId: dora.id };
+    const full = (total: number) => DB.prepare("UPDATE desk SET day_limit = 1000000, day = ?, day_total = ?").bind(Math.floor(noon / 86_400), total).run();
+
+    await DB.prepare("UPDATE desk SET listening_open = 1").run();
+    await full(1_000_000);
+    expect([await codeOf(hold(DB, minute, noon)), await codeOf(hold(DB, sentence, noon))]).toEqual(["HOUSE_LIMIT", "HOUSE_LIMIT"]);
+    await full(900_000);
+    const heard = await run(hold(DB, minute, noon));
+    await full(1_000_000);
+    await run(finish(DB, await run(hold(DB, sentence, noon)), 10, noon));
+    await run(finish(DB, heard, 60, noon));
+    await full(1_000_000);
+    expect(await codeOf(hold(DB, sentence, noon + 1_799))).toBe("done");
+    expect(await codeOf(hold(DB, sentence, noon + 1_801))).toBe("HOUSE_LIMIT");
+    await full(1_100_000);
+    expect(await codeOf(hold(DB, minute, noon))).toBe("HOUSE_LIMIT");
+    await DB.prepare("UPDATE desk SET day_limit = 200000000, day_total = 0, listening_open = 0").run();
+  });
+
   test("holds one account and nobody else, and only the owner can touch the desk", async () => {
     const cat = await visitor(shop.cloud, "cat");
     await owner.ask("POST /api/cloud/desk/freeze", { email: " Cat@Example.com ", frozen: true });

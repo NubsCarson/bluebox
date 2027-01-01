@@ -24,7 +24,7 @@ import { Effect } from "effect";
 import { describeCallNotes } from "./call-note.ts";
 import { findPlaces } from "./find.ts";
 import { readCallerName, saveCallerName } from "./first-words.ts";
-import { FREE_FOR_ONE_PLACE, freeNoteIn } from "./free-call.ts";
+import { FREE_FOR_ONE_PLACE, freeNoteIn, sayWhatWasNotSaidYet } from "./free-call.ts";
 import { describeCallEnds, nameNumber, readNames, type HomeAnswer, type HomeCalls } from "./home-calls.ts";
 import { connectHosted, readHostedAccess, thinkWhole } from "./hosted.ts";
 import { answerSaved, cleanText } from "./saved.ts";
@@ -216,6 +216,7 @@ export function createErrands(options: {
     desks.set(app, desk);
     return desk;
   };
+  const ask = (app: string, asked: Parameters<WishDesk["ask"]>[0]) => sayWhatWasNotSaidYet(store).then(() => deskOf(app).ask(asked));
   const kept = tryParseJson(readTextIfExists(file) ?? "");
   let errands: readonly Errand[] = Array.isArray(kept) ? kept.flatMap(readErrand) : [];
   let running: Running | undefined;
@@ -402,7 +403,7 @@ export function createErrands(options: {
 
   const start = async (app: string, asked: Readonly<Record<string, unknown>> | undefined): Promise<HomeAnswer<StartView>> => {
     const startedAfterStop = store.lastStop();
-    const answer = await deskOf(app).ask(asked);
+    const answer = await ask(app, asked);
     if (!answer.ok) return answer;
     return answer.gives.state === "ready" ? go(app, answer.gives.wishId, startedAfterStop) : { ok: true, gives: answer.gives };
   };
@@ -434,7 +435,7 @@ export function createErrands(options: {
   return {
     answer: (method, route, asked) => {
       const app = cleanText(asked?.app).slice(0, MOST_APP_LETTERS);
-      if (route === "wish" && method === "POST") return deskOf(THE_PERSON).ask(asked);
+      if (route === "wish" && method === "POST") return ask(THE_PERSON, asked);
       if (route === "go" && method === "POST") return go(THE_PERSON, cleanText(asked?.wishId), store.lastStop());
       if (route === "call" && method === "POST") return start(app, asked);
       if (route === "dial" && method === "POST") return dial(cleanText(asked?.callId));

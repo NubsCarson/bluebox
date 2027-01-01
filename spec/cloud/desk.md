@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and [free calls](./free.md) each open separately. While sign-ups are closed the owner can still [let single people in](./access.md). Copying a voice and thinking have no switch of their own: both are open exactly while speaking is. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner can put one account on hold and [delete its voices](./voices.md) and can add a number that [Bluebox never calls again](./never.md). The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
+`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking, listening and [free calls](./free.md) each open separately. While sign-ups are closed the owner can still [let single people in](./access.md). Copying a voice and thinking have no switch of their own: both are open exactly while speaking is. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner can put one account on hold and [delete its voices](./voices.md), can add a number that [Bluebox never calls again](./never.md), and can take off all numbers that one account put there. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 Every five minutes the service cleans up by itself: money that was set aside, old sign-ins, links and voices. Each of these jobs runs on its own. When one fails, the others still finish, and it is tried again after five minutes. When it failed three times within fifteen minutes, [the owner gets a note](./watch.md) that goes away when the job works again. So a damaged wallet can never keep a removed voice alive.
 
@@ -75,7 +75,11 @@ pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): boo
 
 ### Work starts only in an open service and inside the day's limit for all customers together
 
-The limit starts at $200 a day for the whole service. The owner can change it. When a job ends, only what it cost stays in the day: the price that was charged or, for work that failed or was [dropped](./money.md#work-that-is-dropped-costs-little-and-a-pause-is-short), what we had to pay for it ourselves. The rest of what was set aside goes back to the day. So nobody can close the service for everybody with work that never ran. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
+The limit starts at $200 a day for the whole service. The owner can change it. When a job ends, only what it cost stays in the day: the price that was charged or, for work that failed or was [dropped](./money.md#work-that-is-dropped-costs-little-and-a-pause-is-short), what we had to pay for it ourselves. The rest of what was set aside goes back to the day. So nobody can close the service for everybody with work that never ran.
+
+A full day ends no call that is running. It refuses new ones. For an account that is in a call, a tenth of the limit is kept on top of it, so that the call can be finished: $20 with the first limit. An account is in a call while live listening runs for it, and for 30 minutes after that, because a call can wait on hold that long. When this tenth is used up, too, nothing starts any more. So the most that one day can cost is the limit and a tenth of it.
+
+A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
 
 ```quint
 pure def linksMayWork(d: Desk): bool = not(d.stopped) and d.open.contains(Links)
@@ -90,16 +94,21 @@ pure def lawOnlyTheOwnerNeedsNoPlanForALink(planLinks: int): bool =
 
 pure def lawAStoppedDeskWorksNoLinks(d: Desk): bool = d.stopped implies not(linksMayWork(d))
 
-pure def canStart(d: Desk, service: Service, amount: int, day: int): bool =
+pure def keptForCalls(dayLimit: int): int = dayLimit / 10
+
+pure def roomOn(d: Desk, isInCall: bool): int =
+  if (isInCall) d.dayLimit + keptForCalls(d.dayLimit) else d.dayLimit
+
+pure def canStart(d: Desk, service: Service, amount: int, day: int, isInCall: bool): bool =
   not(d.stopped) and
   service != Links and
   service != FreeCalls and
   d.open.contains(service) and
   amount > 0 and
   day >= d.day and
-  totalOn(d, day) + amount <= d.dayLimit
+  totalOn(d, day) + amount <= roomOn(d, isInCall)
 
-pure def start(d: Desk, service: Service, amount: int, day: int): Desk =
+pure def start(d: Desk, service: Service, amount: int, day: int, isInCall: bool): Desk =
   { ...d, day: day, dayTotal: totalOn(d, day) + amount }
 
 pure def canGiveBack(d: Desk, amount: int, day: int): bool =
@@ -118,8 +127,21 @@ pure def stepNothingStartsWhileStoppedOrOverTheLimit(before: Desk, via: str, aft
   via == "start" implies (
     not(before.stopped) and
     before.open.size() > 0 and
-    after.dayTotal <= after.dayLimit
+    after.dayTotal <= after.dayLimit + keptForCalls(after.dayLimit)
   )
+
+pure def lawAFullDayRefusesEveryNewCall(d: Desk, service: Service, amount: int): bool =
+  (d.dayTotal >= d.dayLimit) implies not(canStart(d, service, amount, d.day, false))
+
+pure def lawAFullDayEndsNoCallThatIsRunning(d: Desk, service: Service, amount: int): bool =
+  (
+    not(d.stopped) and
+    (service == Speaking or service == Listening) and
+    d.open.contains(service) and
+    d.dayTotal == d.dayLimit and
+    amount > 0 and
+    amount <= keptForCalls(d.dayLimit)
+  ) implies canStart(d, service, amount, d.day, true)
 
 pure def sometimesTheDayIsFull(d: Desk): bool =
   d.dayLimit > 0 and d.dayTotal == d.dayLimit
@@ -129,7 +151,7 @@ pure def sometimesAnOpenServiceIsStopped(d: Desk): bool =
 
 pure val eval_witness_sometimesTheDayIsFull = (
   ("openService", Speaking),
-  ("start", Speaking, 200000000, 1)
+  ("start", Speaking, 200000000, 1, false)
 )
 
 pure val eval_witness_sometimesAnOpenServiceIsStopped = (
@@ -140,7 +162,7 @@ pure val eval_witness_sometimesAnOpenServiceIsStopped = (
 
 ### Free calls have a switch and a limit of their own, and need speaking and listening
 
-A [free call](./free.md) hears, thinks and speaks like a paid one, so it needs speaking and listening to be open as well. Its money never counts in the limit for all customers together. The limit for free calls starts at $10 a day, and the owner can change it. A limit of zero gives no free call. On the owner page both stand side by side, with what the free calls of the day have cost so far and how many they were. The most that one day can cost us is therefore the one limit plus the other.
+A [free call](./free.md) hears, thinks and speaks like a paid one, so it needs speaking and listening to be open as well. Its money never counts in the limit for all customers together. The limit for free calls starts at $10 a day, and the owner can change it. A limit of zero gives no free call. On the owner page both stand side by side, with what the free calls of the day have cost so far and how many they were. The most that one day can cost us is therefore the one limit with its tenth for running calls, plus the other.
 
 ```quint
 pure def freeCallsMayStart(d: Desk): bool =

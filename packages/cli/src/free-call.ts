@@ -1,12 +1,14 @@
 // spec/cloud/free.md, "Story: Try one real call before I pay"
-import { tryParseJsonRecord, type Call, type FreeCallNote } from "@bluebox/core";
-import type { CallRecord } from "@bluebox/phone";
+import { Call, tryParseJsonRecord, type FreeCallNote } from "@bluebox/core";
+import type { BlueboxStoreHandle, CallRecord } from "@bluebox/phone";
+import { Effect } from "effect";
 import { FREE_CALL_OVER_OUTCOME, MONEY_RAN_OUT_OUTCOME, TROUBLE_OUTCOME } from "./context.ts";
-import { HostedTrouble, connectHosted, isOutOfMoney, type HostedAccess } from "./hosted.ts";
+import { HostedTrouble, connectHosted, isOutOfMoney, readHostedAccess, type HostedAccess } from "./hosted.ts";
 
 export const FREE_CALL_GOODBYE = "I have to hang up now. Thank you for your time, and goodbye.";
 export const FREE_FOR_ONE_PLACE = "Your free call was for one place.";
 const REPORT_MS = 5_000;
+const CALLS_LOOKED_AT = 20;
 
 const IS_FREE = "this call is free";
 
@@ -45,5 +47,28 @@ export async function sayThatTheFreeCallIsOver(
     return {};
   } finally {
     service.close();
+  }
+}
+
+function isStillToBeSaid(record: CallRecord): boolean {
+  const { free, freeWasUsed, noteUntil } = marksIn(record);
+  const isWritten = typeof noteUntil !== "number" || noteUntil <= Date.now();
+  return free === IS_FREE && typeof freeWasUsed !== "number" && isWritten && Call.isTerminalCall(record.status) && record.endedAt !== undefined;
+}
+
+export async function sayWhatWasNotSaidYet(store: Pick<BlueboxStoreHandle, "dataDir" | "listCalls" | "listCallTurns" | "noteOnCall">): Promise<void> {
+  try {
+    const calls = await Effect.runPromise(store.listCalls(CALLS_LOOKED_AT));
+    if (calls.some(({ status, endedAt }) => endedAt === undefined && Call.isRunningCall(status))) return;
+    for (const record of calls.filter(isStillToBeSaid).sort((one, other) => one.createdAt - other.createdAt)) {
+      const theySpoke = (await Effect.runPromise(store.listCallTurns(record.callId))).some(({ speaker }) => speaker === "TurnCaller");
+      const { ending } = marksIn(record);
+      const reached = hasReachedSomebody(record.outcome, theySpoke, ending === "NobodyPickedUp" ? ending : undefined);
+      const change = await sayThatTheFreeCallIsOver(record, readHostedAccess(store.dataDir), reached);
+      if (Object.keys(change).length === 0) return;
+      await Effect.runPromise(store.noteOnCall(record.callId, change));
+    }
+  } catch {
+    return;
   }
 }

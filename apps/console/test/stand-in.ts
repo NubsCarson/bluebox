@@ -129,7 +129,7 @@ export class StandIn {
     used: 0,
     held: [],
     line: { waiting: 0, invited: 0, notMailedYet: 0 },
-    neverCalled: { works: true, numbers: 0 },
+    neverCalled: { works: true, numbers: 0, many: [] },
     testPayments: false,
     supportEmail: SUPPORT,
     attention: [],
@@ -539,7 +539,14 @@ export class StandIn {
     },
     "POST /api/cloud/desk/never": ({ number, on }) => {
       this.never = on ? [...this.never, number] : this.never.filter((each) => each !== number);
-      this.desk = { ...this.desk, neverCalled: { works: true, numbers: this.never.length } };
+      this.desk = { ...this.desk, neverCalled: { ...this.desk.neverCalled, numbers: this.desk.neverCalled.numbers + (on ? 1 : -1) } };
+      return this.desk;
+    },
+    "POST /api/cloud/desk/never-from": ({ email }) => {
+      const { many, numbers } = this.desk.neverCalled;
+      const gone = many.find((one) => one.email === email);
+      if (gone === undefined) return refuse("NOT_FOUND", "No account has this email.");
+      this.desk = { ...this.desk, neverCalled: { works: true, numbers: numbers - gone.numbers, many: many.filter((one) => one !== gone) } };
       return this.desk;
     },
     "POST /api/cloud/desk/done": ({ id }) => {

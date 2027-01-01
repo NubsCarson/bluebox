@@ -188,6 +188,7 @@ describe("Bringing the database back", () => {
         "DELETE FROM line WHERE email = 'leaves@example.com'",
         `INSERT INTO line (email, joined_at) VALUES ('it''s.new@example.com', ${String(later)})`,
         `INSERT INTO never_call (number_hash, added_at) VALUES ('new', ${String(later)})`,
+        `INSERT INTO never_said (number_hash, said_by, added_at) VALUES ('new', 'an account', ${String(later)})`,
       ].join(";"),
     );
     said.length = 0;
@@ -209,10 +210,11 @@ describe("Bringing the database back", () => {
     expect(rows("SELECT COUNT(*) AS count FROM wallets WHERE json_extract(state, '$.damaged') IS NULL")).toEqual([{ count: 3 }]);
     expect(rows("SELECT email FROM line ORDER BY email")).toEqual([{ email: "it's.new@example.com" }, { email: "stays@example.com" }]);
     expect(rows("SELECT number_hash AS number FROM never_call ORDER BY 1")).toEqual([{ number: "new" }, { number: "old" }]);
+    expect(rows("SELECT number_hash AS number, said_by AS who FROM never_said")).toEqual([{ number: "new", who: "an account" }]);
     expect(rows("SELECT stopped FROM desk")).toEqual([{ stopped: 1 }]);
     expect(rows("SELECT compared_day AS day FROM stripe_state")).toEqual([{ day: 0 }]);
     const words = said.join("\n");
-    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "Customers used $1.23 since then.", "--bookmark=the-bookmark-before"]) {
+    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "new words of somebody who wants no calls since then: 1. They are kept.", "Customers used $1.23 since then.", "--bookmark=the-bookmark-before"]) {
       expect(words).toContain(line);
     }
     for (const wrong of ["yesterday", "2026-01-01", new Date(Date.now() + 60_000).toISOString(), "2020-01-01T00:00:00Z"]) {

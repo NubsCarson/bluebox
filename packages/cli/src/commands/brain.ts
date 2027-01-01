@@ -367,14 +367,14 @@ function formatReplyOutput(
 const PRACTICE_PROMPT = "You are an AI voice assistant practising a phone call.";
 
 async function createHostedCallBrain(dataDir: string): Promise<CallBrain> {
-  const [{ toErrorMessage }, { CallBrainError }, { answerInSentences }, { connectHosted, needHostedAccess }, { Effect }] =
+  const [{ toErrorMessage }, { CallBrainError }, { answerInSentences }, { connectHosted, needHostedAccess, notForACall }, { Effect }] =
     await Promise.all([import("@bluebox/core"), import("@bluebox/phone"), import("../hosted-call.ts"), import("../hosted.ts"), import("effect")]);
   return {
     kind: "live",
     reply: (turn) =>
       Effect.tryPromise({
         try: async () => {
-          const engines = connectHosted(needHostedAccess(dataDir));
+          const engines = connectHosted(notForACall(needHostedAccess(dataDir)));
           try {
             const history = turn.history.flatMap((entry): ChatTurnMessage[] =>
               entry.speaker === "TurnSystem" ? [] : [{ role: entry.speaker === "TurnAgent" ? "assistant" : "user", content: entry.text }],
@@ -432,14 +432,14 @@ export async function createLiveCallBrain(
 }
 
 async function checkHostedBrain(dataDirFlag: string | undefined, cwd: string): Promise<CommandResult> {
-  const [{ toErrorMessage }, { answerInSentences, describeHostedBrain }, { connectHosted, needHostedAccess }, { resolveDataDir }] = await Promise.all([
+  const [{ toErrorMessage }, { answerInSentences, describeHostedBrain }, { connectHosted, needHostedAccess, notForACall }, { resolveDataDir }] = await Promise.all([
     import("@bluebox/core"),
     import("../hosted-call.ts"),
     import("../hosted.ts"),
     import("../context.ts"),
   ]);
   try {
-    const engines = connectHosted(needHostedAccess(resolveDataDir(dataDirFlag, cwd)));
+    const engines = connectHosted(notForACall(needHostedAccess(resolveDataDir(dataDirFlag, cwd))));
     try {
       const { latencyMs } = await answerInSentences(engines, { callerName: "" }, "Answer with one word.", [{ role: "user", content: "Are you there?" }], () => undefined);
       const brain = describeHostedBrain(engines.address);

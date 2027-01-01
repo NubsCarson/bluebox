@@ -166,7 +166,7 @@ export function backups(tools, store = STORE) {
 
 const SINCE = {
   accounts: "created_at", projects: "created_at", customers: undefined, orders: "created_at", passkeys: "created_at",
-  api_keys: "created_at", links: "created_at", voices: "created_at", line: undefined, never_call: "added_at",
+  api_keys: "created_at", links: "created_at", voices: "created_at", line: undefined, never_call: "added_at", never_said: "added_at",
 };
 
 const THE_LINE = "the line";
@@ -180,7 +180,7 @@ const removals = (since) => ({
   "voices removed": `SELECT 'UPDATE voices SET name = ' || quote(name) || ', removed_at = ' || removed_at || ', provider_gone_at = ' || quote(provider_gone_at) || ' WHERE id = ' || quote(id) || ';' AS command FROM voices WHERE removed_at >= ${since} OR provider_gone_at >= ${since}`,
 });
 
-const NEW_ONES = { never_call: "numbers that are never called again" };
+const NEW_ONES = { never_call: "numbers that are never called again", never_said: "words of somebody who wants no calls" };
 
 const AFTERWARDS = `${SIGN_EVERYBODY_OUT}
 UPDATE desk SET stopped = 1 WHERE id = 1;

@@ -219,7 +219,7 @@ export async function withCloud<A>(run: (cloud: FakeCloud) => Promise<A>): Promi
     const isCheck = text.startsWith("Say only");
     const isQuestion = text === "Write the question now.";
     const isNote = prompt.startsWith("You read what was said");
-    const isJudge = [prompt, text].some((words) => words.startsWith("An AI phones for a person"));
+    const isJudge = [prompt, text].some((words) => words.startsWith("An AI phones for a person") || words.startsWith("A person typed the text below"));
     if (!isCheck && !isQuestion && !isNote && !isJudge) replies += 1;
     const answered = isCheck ? "ready" : isQuestion ? cloud.question : isNote ? cloud.note(text) : cloud.reply(text, replies);
     const words = answered.split(/(?<=\s)/);

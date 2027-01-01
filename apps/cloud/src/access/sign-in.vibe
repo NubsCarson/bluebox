@@ -7,7 +7,10 @@ import {
   codeTries,
   enabled,
   initial,
+  lettersADay,
+  lettersKeptForAccounts,
   mustAgree,
+  newLettersToldAt,
   ownerEmail,
   step,
   whoGetsMail,
@@ -27,7 +30,7 @@ import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailIsBroken, mailWorks, sendCode } from "./mail.vibe"
 import { bringBackAHold, mailboxOf, markOf } from "./marks.vibe"
 import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
-import { countTry, hasRoom, howMany } from "./tries.vibe"
+import { countTry, hasRoom, howMany, network } from "./tries.vibe"
 
 const EVERYBODY = "everybody"
 const EMAIL = /^[^\s@<>",;:\\()[\]]{1,64}@[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\.[a-z]{2,63}$/
@@ -65,14 +68,16 @@ export effect function accessNow(env: Env, now: number, email: string): Access!!
 }
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line"
-export effect function mailGoesTo(env: Env, now: number): MailGoesTo!! {
+export effect function mailGoesTo(asked: Pick<Asked, "env" | "now" | "request">): MailGoesTo!! {
+  const { env, now } = asked
   const { DB: db } = env
-  const { newLetters, allLetters, isBroken } = try all({
+  const { asksOfTheNetwork, newLetters, allLetters, isBroken } = try all({
+    asksOfTheNetwork: howMany(db, "code-network", network(asked), now),
     newLetters: howMany(db, "letters-new-day", EVERYBODY, now),
     allLetters: howMany(db, "letters-day", EVERYBODY, now),
     isBroken: mailIsBroken(db, now),
   })
-  return whoGetsMail(newLetters, allLetters, isBroken || !mailWorks(env))
+  return whoGetsMail(newLetters, allLetters, asksOfTheNetwork, isBroken || !mailWorks(env))
 }
 
 function hashOf(codeId: string, code: string): string {
@@ -90,29 +95,54 @@ export effect function askCode(asked: Asked, rawEmail: string): { readonly codeI
   try countTry(asked, "code-email-hour", mailbox)
   try countTry(asked, "code-email-day", mailbox)
   const codeId = newId("code")
-  const goesTo = try mailGoesTo(env, now)
-  afterwards(asked, mailCode(env, now, codeId, email))
+  const goesTo = try mailGoesTo(asked)
+  const networkHasRoom = try hasRoom(env.DB, "code-network", network(asked), now)
+  afterwards(asked, mailCode(env, now, codeId, email, networkHasRoom))
   return { codeId, mailGoesTo: goesTo }
 }
 
-effect function mailCode(env: Env, now: number, codeId: string, email: string): void!! {
+effect function tellAboutLetters(env: Env, hasAccount: boolean, now: number): void!! {
+  try tellOwner(
+    env.DB,
+    `letters-${Math.floor(now / DAY_SECONDS)}`,
+    hasAccount
+      ? "So many sign-in codes were sent that no more are sent today. A passkey still works."
+      : "New people asked for so many sign-in codes that no more are sent to them today. The page shows them the line instead. Many may have come at once, or somebody may be attacking. You can close sign-ups.",
+    now,
+  )
+}
+
+effect function newLetterFits(env: Env, now: number): boolean!! {
+  if (!(try hasRoom(env.DB, "letters-new-day", EVERYBODY, now))) {
+    return false
+  }
+  const count = try howMany(env.DB, "letters-new-day", EVERYBODY, now)
+  if (count >= newLettersToldAt) {
+    try tellOwner(
+      env.DB,
+      `half-${Math.floor(now / DAY_SECONDS)}`,
+      "Half of today's sign-in codes for new people are gone. If you did not expect so many, somebody may be using them up. You can close sign-ups.",
+      now,
+    )
+  }
+  return true
+}
+
+effect function mailCode(env: Env, now: number, codeId: string, email: string, networkHasRoom: boolean): void!! {
   const access = try accessNow(env, now, email)
   if (!enabled(access, { type: "askCode", codeId, email: nameInRules(env, email) })) {
     return
   }
-  const isNew = access.accounts.length + access.invited.length === 0 && nameInRules(env, email) !== ownerEmail
-  const full =
-    (isNew && !(try hasRoom(env.DB, "letters-new-day", EVERYBODY, now))) ||
-    (nameInRules(env, email) !== ownerEmail && !(try hasRoom(env.DB, "letters-day", EVERYBODY, now)))
-  if (full) {
-    try tellOwner(
-      env.DB,
-      `letters-${Math.floor(now / DAY_SECONDS)}`,
-      isNew
-        ? "New people asked for so many sign-in codes that no more are sent to them today. The page shows them the line instead. Many may have come at once, or somebody may be attacking. You can close sign-ups."
-        : "So many sign-in codes were sent that no more are sent today. A passkey still works.",
-      now,
-    )
+  const isOwner = nameInRules(env, email) === ownerEmail
+  const hasAccount = access.accounts.length > 0
+  const isNew = !isOwner && !hasAccount && access.invited.length === 0
+  if (isNew && !networkHasRoom) {
+    return
+  }
+  const most = hasAccount ? lettersADay : lettersADay - lettersKeptForAccounts
+  const fits = isOwner || ((!isNew || (try newLetterFits(env, now))) && (try hasRoom(env.DB, "letters-day", EVERYBODY, now, most)))
+  if (!fits) {
+    try tellAboutLetters(env, hasAccount, now)
     return
   }
   const code = newSignInCode()

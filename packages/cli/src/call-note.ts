@@ -8,7 +8,7 @@ import { hasReachedSomebody, sayThatTheFreeCallIsOver } from "./free-call.ts";
 import { LINE_DEAD_OUTCOME } from "./hold/keeper.ts";
 import { readRecording } from "./hold/prompts.ts";
 import { connectHosted, thinkWhole, type HostedAccess, type HostedEngines } from "./hosted.ts";
-import { tellWhoSaidNever } from "./never-list.ts";
+import { askIfMeant, tellWhoSaidNever } from "./never-list.ts";
 
 export const NOTHING_IS_CLEAR = "It is not clear what came out. Their exact words are below.";
 const LONGEST_NOTE = 120;
@@ -129,7 +129,8 @@ export async function writeCallNote(options: {
   readonly signal?: AbortSignal;
 }): Promise<CallNote | undefined> {
   const { store, callId } = options;
-  const telling = tellWhoSaidNever(store, options.access()).catch(() => undefined);
+  const everybody = options.access();
+  const telling = (everybody === undefined ? Promise.resolve() : tellWhoSaidNever(store, everybody, askIfMeant(store, everybody))).catch(() => undefined);
   const save = (note: CallNote | undefined) =>
     Effect.runPromise(
       store.noteOnCall(callId, { ending: note?.ending ?? null, answer: note?.answer ?? null, proof: note?.proof ?? null, noteUntil: null }).pipe(Effect.catch(() => Effect.void)),
@@ -175,7 +176,8 @@ export async function writeCallNote(options: {
     return undefined;
   } finally {
     await save(note);
-    await Promise.all([telling, reportFreeCall().catch(() => undefined)]);
+    await telling;
+    await reportFreeCall().catch(() => undefined);
   }
 }
 

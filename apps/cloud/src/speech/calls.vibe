@@ -14,7 +14,7 @@ import { evenIfTheyLeave, hasModels, readForm } from "./model.ts"
 import { say, type Format } from "./speak.vibe"
 import { readText } from "./text.vibe"
 import { hasVoiceService } from "./voice-service.ts"
-import { readWav, secondsOf } from "./wav.vibe"
+import { isQuiet, readWav, secondsOf } from "./wav.vibe"
 
 const MODEL_SECONDS = 55
 const FORM_EXTRA_BYTES = 100_000
@@ -163,7 +163,7 @@ effect function listen(asked: Asked): Response!Refused {
     { service: "Listening", meter: "HeardSeconds", mostUnits: secondsOf(sound) },
     model((signal) => hearPiece(asked.env, sound, language, signal)),
   )
-  if (free !== undefined && text.trim() !== "") {
+  if (free !== undefined && text.trim() !== "" && !isQuiet(sound)) {
     try hearWords(asked.env.DB, free, asked.now)
   }
   return format === "text"

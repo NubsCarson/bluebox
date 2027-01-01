@@ -18,6 +18,7 @@ export interface WhoTries {
   readonly accountId: string
   readonly mailMark: string
   readonly macMark: string
+  readonly netMark: string
 }
 
 const MAC_PRINT = /^[0-9a-f]{64}$/
@@ -27,12 +28,21 @@ export function macIn(request: Request): string | undefined {
   return MAC_PRINT.test(given) ? given : undefined
 }
 
-export function mailboxOf(email: string): string {
-  const at = email.lastIndexOf("@")
-  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}${email.slice(at)}`
+const SAME_MAILBOX: Readonly<Record<string, string>> = {
+  "googlemail.com": "gmail.com",
+  "protonmail.com": "proton.me",
+  "pm.me": "proton.me",
+  "me.com": "icloud.com",
+  "mac.com": "icloud.com",
 }
 
-export effect function marksOf(db: D1Database, accountId: string, mac: string | undefined): WhoTries!! {
+export function mailboxOf(email: string): string {
+  const at = email.lastIndexOf("@")
+  const company = email.slice(at + 1)
+  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}@${SAME_MAILBOX[company] ?? company}`
+}
+
+export effect function marksOf(db: D1Database, accountId: string, mac: string | undefined, network?: string): WhoTries!! {
   const row = try one<{ readonly email: string | null; readonly key: string }>(
     db,
     "SELECT email, (SELECT value FROM mark_key WHERE id = 1) AS key FROM accounts WHERE id = ?",
@@ -43,6 +53,7 @@ export effect function marksOf(db: D1Database, accountId: string, mac: string | 
     accountId,
     mailMark: sha256Hex(`${key}:mailbox:${mailboxOf(row?.email ?? accountId)}`),
     macMark: mac === undefined ? "" : sha256Hex(`${key}:mac:${mac}`),
+    netMark: network === undefined ? "" : sha256Hex(`${key}:network:${network}`),
   }
 }
 

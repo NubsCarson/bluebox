@@ -3,7 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types"
 import type { DeskView } from "@bluebox/core"
 
 const MOST_SHOWN = 50
-const TOLD_ONCE = /^(?:mail|letters)-\d+$|:(?:unclear|nobody|closed|twice)$/
+const TOLD_ONCE = /^(?:mail|letters|half|links)-\d+$|:never-\d+$|:(?:unclear|nobody|closed|twice)$/
 const ABOUT_A_HOLD = /:(?:LostDispute|over|back)$/
 
 export function isDoneByHand(id: string): boolean {
