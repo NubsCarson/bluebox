@@ -62,8 +62,9 @@ export class Visitor {
   }
 
   async enter(mail: FakeMail, email: string): Promise<AccountView> {
+    const sentBefore = mail.letters.length;
     const { codeId } = (await this.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).body;
-    const answer = await this.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor(email) });
+    const answer = await this.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor(email, sentBefore) });
     this.keep(answer.cookie);
     return answer.body;
   }
