@@ -52,7 +52,7 @@ Leave the second line running. In another terminal, enter your Bluebox key once 
 ~/.local/bin/bluebox console
 ```
 
-You make the key on your account page at [blueboxphone.com](https://blueboxphone.com/account), where you also copy your voice. **The hosted service is not open yet**, so today nobody can get a key. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
+You make the key on your account page at [app.blueboxphone.com](https://app.blueboxphone.com/account), where you also copy your voice. **The hosted service is not open yet**, so today nobody can get a key. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
 
 A practice call, where no phone rings:
 

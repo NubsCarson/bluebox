@@ -24,9 +24,9 @@ A person copies their own voice and types what it says. The same voice can also 
 | Accounts, money, pages | Our own code at Cloudflare. Stripe takes the payments | Online |
 | The phone line, dialing, hanging up, the address book, stopping | The Bluebox program | The person's own Mac |
 
-There is one address for everything: `https://blueboxphone.com`. The pages, the accounts and the addresses for programs are all there.
+There is one address for everything: `https://app.blueboxphone.com`. The pages of the program, the accounts and the addresses for programs are all there. The website, `https://blueboxphone.com`, is another Worker that is published on its own. A mistake in one of them cannot take the other one down.
 
-The program on the Mac is free and small. It has no voice, no ears and no brain of its own. It needs a Bluebox key, which the person makes on the website and enters once with `bluebox key add`. Without a key it calls nobody and says where to get one. How to install it is in the [README](../README.md#start).
+The program on the Mac is free and small. It has no voice, no ears and no brain of its own. It needs a Bluebox key, which the person makes on their account page and enters once with `bluebox key add`. Without a key it calls nobody and says where to get one. How to install it is in the [README](../README.md#start).
 
 The code is open (MIT), also the code of the hosted service. Anybody may run the whole service for themselves, with their own accounts at Cartesia, Cloudflare and Stripe. The steps are the same as in [Put it online](#5-put-it-online).
 
@@ -156,9 +156,7 @@ One program does the rest, [`scripts/cloud.mjs`](../scripts/cloud.mjs). Without 
 4. **You:** at Cloudflare, take the Workers Paid plan, $5 a month, and set a spending alert. Then:
    - Storage, R2: switch it on. It asks for a card and costs nothing up to 10 GB. The daily copy of the database goes there.
    - Email Service, Email Sending, Onboard Domain, `blueboxphone.com`. This adds DNS records under `cf-bounce` and, if there is none yet, a DMARC record that tells others to refuse mail that only pretends to come from you. Add your own address as a verified destination.
-   - `blueboxphone.com`, SSL/TLS, Edge Certificates: switch on "Always Use HTTPS". Today the address also answers without a lock.
-
-The older website stays where it is (Cloudflare Pages, project `bluebox-voice`). Do not take the address off it.
+   - `blueboxphone.com`, SSL/TLS, Edge Certificates: switch on "Always Use HTTPS". It counts for the website and for the service.
 
 **Try the real keys first.** Nothing goes online for it. It costs about 20 cents, asks for the keys in hidden prompts and never saves them:
 
@@ -181,9 +179,9 @@ node scripts/first-real-test.mjs
    The brain is at Cloudflare and needs no key. For Cerebras add `--brain cerebras`, at every publish, because each one sets it again. Neither ever steps in for the other.
 6. **You:** run `npx wrangler login`, then `node scripts/cloud.mjs publish`, and type "publish". Your sign-in address also becomes the owner of the service. Commit first: it refuses changes that are not committed.
 
-   It makes the database and the store, brings the database up to date, puts the service online and walks the way of a stranger. The older website is replaced in one moment, see [below](#how-the-older-website-is-replaced).
+   It makes the database and the store, brings the database up to date, puts the service online at its address and walks the way of a stranger. The website does not change, see [below](#two-addresses).
 7. **You:** wait for the first mail, "Bluebox today". It comes within five minutes. If it does not, the email part of step 4 is not right, and nobody can sign in. Then sign in on `/desk` and add a passkey on `/account`. One address gets at most 15 codes a day, so a stranger who asks for codes in your name could keep you out for a day. A passkey still works then.
-8. **You:** in Cloudflare, add one rate limiting rule (Security, Security rules): when the hostname is `blueboxphone.com` and one address sends more than 100 requests in 10 seconds, block it for 10 seconds.
+8. **You:** in Cloudflare, add one rate limiting rule (Security, Security rules): when the URI Path starts with `/` and one address sends more than 100 requests in 10 seconds, block it for 10 seconds. The free plan of a domain has one such rule and it cannot name a host, so it brakes the website and the service together.
 9. **You:** put in the key from Cartesia, from the folder `apps/cloud`. The command asks for it and does not show it:
 
    ```sh
@@ -208,18 +206,20 @@ The script sets the other addresses. All names are in [`.env.example`](../.env.e
 
 Finding a number needs a second database with a list of American places. `node apps/cloud/places/load/load.mjs` makes one for each month, named like `bluebox-places-2026-12-16-0`, fills it and opens it. Every publish connects the newest one that is open. While there is none, finding is closed and says so. Everything else works. After the first list is open, publish again and set the variable `CLOUD_FIND_KIND` to `overture`.
 
-### How the older website is replaced
+### Two addresses
 
-A Worker route is a rule in front of an address. Publishing sets one, `blueboxphone.com/*`, only after the new pages are uploaded. From then on the new service answers, and the older website still stands behind it. So there is no minute without a page and no wait for DNS or a certificate. `node scripts/cloud.mjs old-site` takes the rule away again. That is how Cloudflare describes its routes. At this address it has not been tried yet, so look at the page while you publish. If the rule does not work, people simply go on seeing the older website.
+`blueboxphone.com` is the website, `app.blueboxphone.com` is the service. Publishing makes the DNS record and the certificate of the second one by itself. That takes some minutes the first time. Nobody should open the address before that, because a look too early is remembered for half an hour as an address that is missing. The website is not touched.
 
-`www.blueboxphone.com` leads to `blueboxphone.com` from then on. The older website had no address that the new one does not have. Addresses that move get a line in the file `_redirects` beside the pages, and every publish checks that each of them leads to a page in one step.
+Pick the address before the first customer comes and never change it. A passkey works only at the address where it was made, a Mac keeps the address with its key, and the links of agents and the messages from Stripe carry it, too.
+
+The pages of the website are not put into the service. Both have a page `/prices`, and only the one of the program sells something.
 
 ### Sell
 
 12. **You:** start with Stripe's test key. Run this and paste it. The key stays hidden:
 
     ```sh
-    node scripts/setup-stripe.mjs --webhook https://blueboxphone.com --put
+    node scripts/setup-stripe.mjs --webhook https://app.blueboxphone.com --put
     ```
 
     [This script](../scripts/setup-stripe.mjs) makes what is missing in Stripe, hands the two secrets to Cloudflare and prints the price ids. Run it again and it changes nothing. Stripe shows the secret of a webhook only once: if you lost it, delete the webhook in Stripe and run the script again.
@@ -253,7 +253,7 @@ Cartesia limits how many calls can be heard live at the same moment: 20 with the
 | --- | --- | --- |
 | Anything, and you want it to stop | "Stop everything" on `/desk`, also from a phone. Or `node scripts/cloud.mjs stop` | Seconds |
 | The new version is bad | `node scripts/cloud.mjs back` | Under a minute |
-| The first version ever is bad | `node scripts/cloud.mjs old-site` | Under a minute |
+| The first version ever is bad | `node scripts/cloud.mjs stop`. Or `take-away`, then nobody finds it any more | Under a minute |
 | Data was damaged | `node scripts/cloud.mjs restore --at 2026-12-31T08:00:00Z`, a moment before the damage, up to 30 days ago | A few minutes |
 | The database is gone | `node scripts/cloud.mjs backups`, then `restore --from` with one of the names, then `publish` | About ten minutes |
 
@@ -266,6 +266,8 @@ Cartesia limits how many calls can be heard live at the same moment: 20 with the
 - What people deleted since then stays deleted: accounts, voices, keys, passkeys, links. New people keep their account and their voice.
 - Payments of the last seven days are read again from Stripe by themselves. What was used since then is given to the customers. The program says how much that is before it asks you.
 - Everybody signs in again. Everything stays stopped until you say `go-on`.
+- Did it break off in the middle? Type the same line again at once, on the same computer. It stops everything first and goes on where it was. Until the end, what changed since that moment lies in `apps/cloud/.cache/bring-back.json`, which only you can read. Do not delete it, and do not let work go on at `/desk` before the script says "The database is back".
+- Was it the wrong moment? The restore ends with a line for `node scripts/cloud.mjs undo`. Type it right away: what people do after the restore is lost with it. What they removed stays removed, only who left the line in these minutes stands in it again.
 - After `--from` a copy nothing is left that says what was deleted after that copy. Tell your customers.
 
 Cloudflare can take the database back to any minute of the last 30 days. The daily copies in the store `bluebox-backup` are for the case that the database itself is deleted. They are kept for 30 days, too, and hold no session and no code.
@@ -287,7 +289,7 @@ Every five minutes the service looks at itself. What needs a person stands on `/
 | Mails cannot be sent | Tried again every five minutes. A passkey still works | Nothing by mail. No morning mail |
 | The whole service or its timer is down | Nothing can happen | Nothing by mail. No morning mail |
 
-For the last two somebody outside has to look. `https://blueboxphone.com/api/cloud/health` answers 200 while all is well and 503 when the timer stands still. **You:** let a free watching service ask that address every five minutes and call your phone.
+For the last two somebody outside has to look. `https://app.blueboxphone.com/api/cloud/health` answers 200 while all is well and 503 when the timer stands still. **You:** let a free watching service ask that address every five minutes and call your phone.
 
 ---
 
@@ -329,10 +331,10 @@ The program on the Mac, the pages and the service share one contract, [`packages
 They have the same shape as those of OpenAI and Cartesia. The program on the Mac uses them for calls.
 
 ```sh
-curl https://blueboxphone.com/v1/audio/speech -H "Authorization: Bearer YOUR_KEY" \
+curl https://app.blueboxphone.com/v1/audio/speech -H "Authorization: Bearer YOUR_KEY" \
   -d '{"input": "Hello"}' -o hello.wav
-curl https://blueboxphone.com/v1/audio/transcriptions -H "Authorization: Bearer YOUR_KEY" -F file=@hello.wav
-curl https://blueboxphone.com/v1/chat/completions -H "Authorization: Bearer YOUR_KEY" \
+curl https://app.blueboxphone.com/v1/audio/transcriptions -H "Authorization: Bearer YOUR_KEY" -F file=@hello.wav
+curl https://app.blueboxphone.com/v1/chat/completions -H "Authorization: Bearer YOUR_KEY" \
   -d '{"model": "bluebox-brain", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
@@ -356,7 +358,7 @@ curl https://blueboxphone.com/v1/chat/completions -H "Authorization: Bearer YOUR
 | `/desk` | The owner's switches, limits, accounts on hold and things that need a person |
 | `/terms`, `/privacy` | Drafts |
 
-`pnpm console:check` looks at the built pages for missing files and private data. The pages can also stand alone on any host for plain files that answers every address with `index.html`. At `blueboxphone.com` they then show the prices and sell nothing. `VITE_BLUEBOX_HOSTED_URL`, set when you build, gives them one link to the hosted service.
+`pnpm console:check` looks at the built pages for missing files and private data. The pages can also stand alone on any host for plain files that answers every address with `index.html`. At `app.blueboxphone.com` they then show the prices and sell nothing. `VITE_BLUEBOX_HOSTED_URL`, set when you build, gives them one link to the hosted service.
 
 ---
 

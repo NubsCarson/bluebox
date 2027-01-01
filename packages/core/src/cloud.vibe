@@ -5,7 +5,7 @@ import { creditMicros, type FreeCallAnswer, type Item, type Meter } from "../gen
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
-export const CLOUD_ADDRESS = "https://blueboxphone.com"
+export const CLOUD_ADDRESS = "https://app.blueboxphone.com"
 export const CLOUD_ITEMS: readonly Item[] = ["Bluebox", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "ThoughtTokens"]
 export const CLOUD_BRAIN_MODEL = "bluebox-brain"

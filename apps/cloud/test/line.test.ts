@@ -110,6 +110,7 @@ describe("The line", () => {
     expect(Array.from({ length: 12 }, (_, turn) => lettersTo(`wait${String(turn)}@example.com`).length)).toEqual([...Array.from({ length: 10 }, () => 1), 0, 0]);
     const [letter] = lettersTo("wait0@example.com");
     expect(letter?.text).toContain(`${PUBLIC_URL}/sign-in`);
+    expect(letter?.text).toContain("You got in line for Bluebox, or we invited you.");
     expect(letter?.text).toMatch(/\/line#leave=[\w-]{20,}/);
 
     const first = stranger();

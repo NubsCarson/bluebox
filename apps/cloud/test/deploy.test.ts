@@ -23,14 +23,12 @@ interface Choices {
   readonly placesName?: string | undefined;
   readonly speech?: boolean;
   readonly brain?: string;
-  readonly shows?: string;
-  readonly isWww?: boolean;
 }
 
 interface Tools {
   readonly wrangler: (args: readonly string[], env?: Readonly<Record<string, string>>) => string;
   readonly writeConfig: (choices: Choices) => string;
-  readonly look: () => Promise<Offer | undefined>;
+  readonly look: (times?: number, afterMs?: number) => Promise<Offer | undefined>;
   readonly ask: (question: string) => Promise<string>;
   readonly say: (text: string) => void;
   readonly owner: string;
@@ -44,7 +42,6 @@ interface Script {
     base: unknown,
     choices: Choices,
   ) => Readonly<Record<string, unknown>> & { readonly vars: Readonly<Record<string, string>> };
-  readonly wwwConfig: (base: unknown, choices: { readonly accountId: string }) => Readonly<Record<string, unknown>>;
   readonly publish: (tools: Tools) => Promise<boolean>;
 }
 
@@ -65,15 +62,19 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
   const did: string[] = [];
   const said: string[] = [];
   const configs: Choices[] = [];
-  const offers = [...(options.offers ?? [undefined, CLOSED])];
+  const looks: number[] = [];
+  const offers = [...(options.offers ?? [CLOSED])];
   const places = (options.places ?? []).map((name) => ({ name, uuid: `id of ${name}` }));
   let databases: { readonly name: string; readonly uuid: string }[] = [];
   let store = "";
+  let isOnline = false;
   const publish = () =>
     script.publish({
       wrangler: (args, env) => {
         did.push(`${args.join(" ")}${env?.CLOUDFLARE_ACCOUNT_ID === undefined ? "" : ` in ${env.CLOUDFLARE_ACCOUNT_ID}`}`);
         if (args[0] === "whoami") return JSON.stringify(who);
+        if (args[0] === "deploy") isOnline = true;
+        if (args[0] === "deployments") return isOnline ? JSON.stringify([{ versions: [{ version_id: "one" }] }]) : "";
         if (args[1] === "create") databases = [{ name: "bluebox-cloud", uuid: "db_1" }];
         if (args[2] === "info") return JSON.stringify({ bookmark: "bookmark-1" });
         if (args[2] === "list") return store;
@@ -86,16 +87,19 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
       },
       writeConfig: (choices) => {
         configs.push(choices);
-        return choices.isWww === true ? "www.json" : "deploy.json";
+        return "deploy.json";
       },
-      look: () => Promise.resolve(offers.shift()),
+      look: (_, afterMs = 0) => {
+        looks.push(afterMs);
+        return Promise.resolve(offers.shift());
+      },
       ask: () => Promise.resolve(options.typed ?? "publish"),
       say: (text) => said.push(text),
       owner: OWNER,
       accountId: options.accountId,
       commit: "abc123",
     });
-  return { did, said, configs, publish };
+  return { did, said, configs, looks, publish };
 }
 
 describe("Publishing the service", () => {
@@ -123,27 +127,28 @@ describe("Publishing the service", () => {
     }
     const unsure = rehearse(ME, { typed: "yes" });
     expect(await unsure.publish()).toBe(false);
-    expect(unsure.did).toEqual(["whoami --json"]);
+    expect(unsure.did).toEqual(["whoami --json", "deployments list --name bluebox-cloud --json in acc_1"]);
+    expect(unsure.looks).toEqual([]);
   });
 
   test("makes the database once, always in the one account, and publishes after the database is ready", async () => {
-    const trial = rehearse(ME, { offers: [undefined, CLOSED, CLOSED, CLOSED] });
+    const trial = rehearse(ME, { offers: [CLOSED, CLOSED, CLOSED] });
     expect(await trial.publish()).toBe(true);
+    const online = "deployments list --name bluebox-cloud --json in acc_1";
     const list = "d1 list --json in acc_1";
     const store = "r2 bucket list in acc_1";
     const rest = (bookmark: string) => [
       "d1 migrations apply DB --remote --config deploy.json in acc_1",
       `deploy --config deploy.json --tag abc123 --message Bluebox abc123. Database before: ${bookmark} in acc_1`,
-      "deploy --config www.json in acc_1",
     ];
-    expect(trial.did).toEqual(["whoami --json", list, "d1 create bluebox-cloud in acc_1", list, store, "r2 bucket create bluebox-backup in acc_1", ...rest("none")]);
+    expect(trial.did).toEqual(["whoami --json", online, list, "d1 create bluebox-cloud in acc_1", list, store, "r2 bucket create bluebox-backup in acc_1", ...rest("none")]);
     const choices = { owner: OWNER, accountId: "acc_1", databaseId: "db_1", placesId: undefined, placesName: undefined, speech: false, brain: "cloudflare" };
-    expect(trial.configs).toEqual([choices, { ...choices, isWww: true }]);
+    expect(trial.configs).toEqual([choices]);
     expect(trial.said.join("\n")).toContain("So finding a number stays closed, and the service says so.");
     expect(trial.said.at(-1)).toBe("Published. Open there now: nothing.");
     trial.did.length = 0;
     expect(await trial.publish()).toBe(true);
-    expect(trial.did).toEqual(["whoami --json", list, store, "d1 time-travel info bluebox-cloud --json --config deploy.json in acc_1", ...rest("bookmark-1")]);
+    expect(trial.did).toEqual(["whoami --json", online, list, store, "d1 time-travel info bluebox-cloud --json --config deploy.json in acc_1", ...rest("bookmark-1")]);
   });
 
   test("connects the newest open list of places, and publishes nothing without a store for the backup", async () => {
@@ -157,19 +162,35 @@ describe("Publishing the service", () => {
     expect(early.said.join("\n")).toContain("There is no open list of places");
     const poor = rehearse(ME, { noStore: true });
     await expect(poor.publish()).rejects.toThrow("Switch on R2 once at Cloudflare");
-    expect(poor.did.some((line) => line.startsWith("deploy") || line.includes("migrations"))).toBe(false);
+    expect(poor.did.some((line) => line.startsWith("deploy ") || line.includes("migrations"))).toBe(false);
   });
 
   test("says so loudly when something opened by itself, and keeps quiet about what the owner had opened", async () => {
     const open = { ...CLOSED, signupsOpen: true };
-    await expect(rehearse(ME, { offers: [undefined, open] }).publish()).rejects.toThrow("These opened by themselves: sign-ups.");
-    expect(await rehearse(ME, { offers: [open, open] }).publish()).toBe(true);
-    const silent = rehearse(ME, { offers: [undefined, undefined] });
+    await expect(rehearse(ME, { offers: [open] }).publish()).rejects.toThrow("These opened by themselves: sign-ups.");
+    const again = rehearse(ME, { offers: [CLOSED, CLOSED, open] });
+    await again.publish();
+    await expect(again.publish()).rejects.toThrow("These opened by themselves: sign-ups.");
+    const opened = rehearse(ME, { offers: [CLOSED, open, open] });
+    expect([await opened.publish(), await opened.publish()]).toEqual([true, true]);
+    const silent = rehearse(ME, { offers: [undefined] });
     expect(await silent.publish()).toBe(true);
     expect(silent.said.at(-1)).toContain("does not answer yet");
   });
 
-  test("publishes to one address, with no price, no stand-in and no key", () => {
+  test("never asks for the new address before it is there, and gives it a minute, because a look too early is remembered as missing", async () => {
+    const broken = rehearse(ME, { noStore: true });
+    await expect(broken.publish()).rejects.toThrow();
+    await expect(broken.publish()).rejects.toThrow();
+    expect(broken.looks).toEqual([]);
+    const trial = rehearse(ME, { offers: [CLOSED, CLOSED, CLOSED] });
+    await trial.publish();
+    expect(trial.looks).toEqual([60_000]);
+    await trial.publish();
+    expect(trial.looks).toEqual([60_000, 0, 0]);
+  });
+
+  test("publishes to an address of its own and leaves the website alone, with no price, no stand-in and no key", () => {
     const config = script.deployConfig(base, { owner: OWNER, accountId: "acc_1", databaseId: "db_1" });
     expect(`https://${script.TARGET.host}`).toBe(CLOUD_ADDRESS);
     expect(config).toMatchObject({
@@ -178,7 +199,8 @@ describe("Publishing the service", () => {
       workers_dev: false,
       preview_urls: false,
       keep_vars: true,
-      routes: [{ pattern: "blueboxphone.com/*", zone_name: "blueboxphone.com" }],
+      routes: [{ pattern: "app.blueboxphone.com", custom_domain: true }],
+      assets: { directory: path.join(root, "apps/console/dist") },
       r2_buckets: [{ binding: "BACKUP", bucket_name: "bluebox-backup" }],
       d1_databases: [{ binding: "DB", database_id: "db_1" }],
       vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_OWNER_EMAIL: OWNER, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
@@ -191,8 +213,6 @@ describe("Publishing the service", () => {
       ["CLOUD_BRAIN_API", "https://api.cerebras.ai/v1"],
     ]);
     expect(script.deployConfig(base, { owner: OWNER, databaseId: "db_1", placesId: "db_2" }).d1_databases).toMatchObject([{ binding: "DB" }, { binding: "PLACES", database_id: "db_2" }]);
-    expect(script.deployConfig(base, { owner: OWNER, databaseId: "db_1", shows: "/stripe/*" })).toMatchObject({ routes: [{ pattern: "blueboxphone.com/stripe/*" }] });
-    expect(script.wwwConfig(base, { accountId: "acc_1" })).toMatchObject({ name: "bluebox-www", routes: [{ pattern: "www.blueboxphone.com/*" }], workers_dev: false });
     const env = config.vars as unknown as Env;
     expect([hasVoiceService(env), hasVoiceService({ ...env, CLOUD_VOICE_KEY: "key" })]).toEqual([false, true]);
   });

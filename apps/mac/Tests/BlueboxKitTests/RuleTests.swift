@@ -96,7 +96,7 @@ private func snapshot(status: String, mode: String = "MacContinuity", end: Strin
     private func goes(_ address: String) throws -> Way { try way(to: #require(URL(string: address))) }
 
     @Test func toTheBrowserOrToMail() throws {
-        #expect(try goes("https://blueboxphone.com/plans#more") == .inTheBrowser)
+        #expect(try goes("https://app.blueboxphone.com/plans#more") == .inTheBrowser)
         #expect(try goes("mailto:help@blueboxphone.com") == .inTheBrowser)
     }
 

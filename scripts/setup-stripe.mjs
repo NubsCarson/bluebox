@@ -24,7 +24,7 @@ const stop = (why) => { process.stderr.write(`${why}\n`); process.exit(1); };
 
 if (ask.live && ask.local) stop("A live key never goes into a local file.");
 if (ask.webhook && !ask.put && !ask.local) stop("--webhook needs --put or --local, because Stripe shows its secret only once.");
-if (ask.webhook && !/^https:\/\/[^/]+$/.test(ask.webhook)) stop("--webhook needs an https address without a path, for example https://blueboxphone.com");
+if (ask.webhook && !/^https:\/\/[^/]+$/.test(ask.webhook)) stop("--webhook needs an https address without a path, for example https://app.blueboxphone.com");
 const folder = resolve(ask.folder), settings = join(folder, ".dev.vars");
 if ((ask.put || ask.local) && !existsSync(join(folder, "wrangler.jsonc"))) stop(`${folder} is not the cloud folder of Bluebox.`);
 const api = process.env.CLOUD_STRIPE_API || "https://api.stripe.com";

@@ -124,15 +124,13 @@ function doorChecks(ask) {
 function nameChecks(at) {
   const { protocol, hostname } = new URL(at);
   if (protocol !== "https:") return [];
-  const leadsTo = async (from, to) => {
-    const { status, headers } = await open(from)("/plans?from=old");
-    must([301, 308].includes(status) && headers.get("location") === `${to}/plans?from=old`, `${from} answered ${status} ${headers.get("location") ?? ""}`);
-  };
   return [
-    [`www.${hostname} leads to ${hostname}`, () => leadsTo(`https://www.${hostname}`, at)],
     [
       `http leads to https. If not, switch on "Always Use HTTPS" at Cloudflare`,
-      () => leadsTo(`http://${hostname}`, at),
+      async () => {
+        const { status, headers } = await open(`http://${hostname}`)("/plans?from=old");
+        must([301, 308].includes(status) && headers.get("location") === `${at}/plans?from=old`, `It answered ${status} ${headers.get("location") ?? ""}`);
+      },
     ],
   ];
 }

@@ -476,7 +476,8 @@ describe("The person's own Mac", () => {
     ] as const;
     const made = clones();
     for (const [method, path, body, headers] of calls) {
-      expect((await withKey(copied, method, path, body, headers)).body.error, path).toBe("NOT_ALLOWED");
+      const { body: refused } = await withKey(copied, method, path, body, headers);
+      expect(refused, path).toMatchObject({ error: "NOT_ALLOWED", message: expect.stringContaining(`Do that on ${cloud.address}/voice,`) as string });
       for (const wrong of ["bbx_key_wrong", mac.replace("bbx_key_", "bbx_box_"), mac.replace("bbx_key_", "bbx_agent_"), sha256Hex(mac)]) {
         expect((await withKey(wrong, method, path, body, headers)).body.error, path).toBe("SIGN_IN");
       }

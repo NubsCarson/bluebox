@@ -66,7 +66,7 @@ Say "stop Bluebox for now" or "take Bluebox off this Mac" to your agent, or run 
 | `~/.local/bin/bluebox uninstall` | Deletes nothing. It says what would go and what stays. |
 | `~/.local/bin/bluebox uninstall --yes` | Takes the calls with every word, the saved names and numbers, the settings, the key of this Mac, the program itself, and its part in the settings of every agent. It cannot be undone. |
 
-It says "gone" only when nothing of it is awake or left. What stays is not on this Mac or not its own: your account with the plan and your copied voice ([end them on the website](https://blueboxphone.com/account)), the sound part BlackHole of another maker, the Mac app, and a plugin that an agent holds itself.
+It says "gone" only when nothing of it is awake or left. What stays is not on this Mac or not its own: your account with the plan and your copied voice ([end them on your account page](https://app.blueboxphone.com/account)), the sound part BlackHole of another maker, the Mac app, and a plugin that an agent holds itself.
 
 ## What Your Agent May Ask You
 

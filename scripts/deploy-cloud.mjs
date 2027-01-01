@@ -10,11 +10,11 @@ import { verifyConsoleDist } from "./verify-console-dist.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLOUD = path.join(ROOT, "apps/cloud");
-export const SITE = path.join(ROOT, "site/.cache/site");
+export const PAGES = path.join(ROOT, "apps/console/dist");
 const CONFIG = path.join(CLOUD, ".cache/deploy.json");
-const WWW_CONFIG = path.join(CLOUD, ".cache/www.json");
 const PATIENT = 20;
 const LOOK_AGAIN_MS = 3_000;
+const NEW_ADDRESS = { times: 100, afterMs: 60_000 };
 const MOST_SHOWN = 160;
 const MOST_OUTPUT_BYTES = 1_000_000_000;
 const USAGE = `node scripts/deploy-cloud.mjs --owner you@example.com            Show the plan and check it on this computer. Nothing is sent.
@@ -29,10 +29,9 @@ export const TARGET = {
   worker: "bluebox-cloud",
   database: "bluebox-cloud",
   zone: "blueboxphone.com",
-  host: "blueboxphone.com",
+  host: "app.blueboxphone.com",
   mailFrom: "codes@blueboxphone.com",
   backup: "bluebox-backup",
-  www: "bluebox-www",
 };
 
 const SET_BY_HAND = /^(?:STRIPE_|CLOUD_FIND_|CLOUD_SUPPORT_EMAIL$)/;
@@ -58,8 +57,7 @@ const RESOURCES = [
   [`Database ${TARGET.database} (D1)`, "$0"],
   ["Object class Box (Durable Objects), one small object for each link", "$0"],
   [`Store ${TARGET.backup} (R2), for a copy of the database each day. Free up to 10 GB`, "$0"],
-  [`A rule that sends ${TARGET.host} to the Worker. The older website stays under it, untouched`, "$0"],
-  [`Worker ${TARGET.www}, which sends www.${TARGET.host} to ${TARGET.host}`, "$0"],
+  [`The address ${TARGET.host} with its DNS record and certificate. The website at ${TARGET.zone} is another Worker and stays as it is`, "$0"],
 ];
 
 const yours = (owner) => [
@@ -67,7 +65,7 @@ const yours = (owner) => [
   `Switch on "Always Use HTTPS": Cloudflare, ${TARGET.zone}, SSL/TLS, Edge Certificates. $0.`,
   `Email: Cloudflare, Email Service, Email Sending, Onboard Domain, ${TARGET.zone}. This adds DNS records. $0.`,
   `Your own address ${owner} as a verified destination, so that codes reach you on the free plan. $0.`,
-  `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
+  `One rate limiting rule for ${TARGET.zone}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
   "Before you open speaking: an account at Cartesia with a paid plan (the free one copies no voices). You pay it yourself. Then put its key in as a secret, in apps/cloud: npx wrangler secret put CLOUD_VOICE_KEY.",
   "Before people call: one long random secret for the list of numbers that must never be called again, in apps/cloud: openssl rand -hex 32 | npx wrangler secret put CLOUD_NEVER_KEY. Never change it later, or the list is empty.",
@@ -75,16 +73,14 @@ const yours = (owner) => [
   `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
 ];
 
-const routeOf = (pattern) => ({ pattern, zone_name: TARGET.zone });
-
-export function deployConfig(base, { owner, accountId, databaseId, placesId, placesName = "bluebox-places", speech = false, brain = "cloudflare", shows = "/*" }) {
+export function deployConfig(base, { owner, accountId, databaseId, placesId, placesName = "bluebox-places", speech = false, brain = "cloudflare" }) {
   const { vars, assets, d1_databases: databases, ...rest } = base;
   return {
     ...rest,
     name: TARGET.worker,
     ...(accountId === undefined ? {} : { account_id: accountId }),
     main: path.join(CLOUD, rest.main),
-    assets: { ...assets, directory: SITE },
+    assets: { ...assets, directory: PAGES },
     d1_databases: databases
       .map((database) => ({
         ...database,
@@ -94,7 +90,7 @@ export function deployConfig(base, { owner, accountId, databaseId, placesId, pla
         migrations_dir: path.join(CLOUD, database.migrations_dir),
       }))
       .filter(({ database_id: id }) => id !== undefined),
-    routes: [routeOf(`${TARGET.host}${shows}`)],
+    routes: [{ pattern: TARGET.host, custom_domain: true }],
     workers_dev: false,
     preview_urls: false,
     keep_vars: true,
@@ -108,19 +104,6 @@ export function deployConfig(base, { owner, accountId, databaseId, placesId, pla
       CLOUD_MAIL_FROM: TARGET.mailFrom,
     },
     ...(usesWorkersAi(speech, brain) ? { ai: { binding: "AI" } } : {}),
-  };
-}
-
-export function wwwConfig(base, { accountId }) {
-  return {
-    name: TARGET.www,
-    ...(accountId === undefined ? {} : { account_id: accountId }),
-    main: path.join(CLOUD, "dist/src/www.js"),
-    send_metrics: false,
-    compatibility_date: base.compatibility_date,
-    routes: [routeOf(`www.${TARGET.host}/*`)],
-    workers_dev: false,
-    preview_urls: false,
   };
 }
 
@@ -161,12 +144,23 @@ function makeStore(inAccount) {
   }
 }
 
+function wasPublished(said) {
+  try {
+    const deployments = JSON.parse(said);
+    return Array.isArray(deployments) && deployments.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function publish({ wrangler, writeConfig, look, ask, say, owner, accountId, speech = false, brain = "cloudflare", commit = "unknown" }) {
   const account = pickAccount(JSON.parse(wrangler(["whoami", "--json"]) || "{}"), owner, accountId);
-  const before = await look();
+  const isOnline = wasPublished(wrangler(["deployments", "list", "--name", TARGET.worker, "--json"], { CLOUDFLARE_ACCOUNT_ID: account.id }, true));
+  const before = isOnline ? await look() : undefined;
   const openBefore = before === undefined ? [] : whatIsOpen(before);
   say(`Account: ${account.name}, ${account.id}`);
-  say(before === undefined ? "The service does not answer at the address yet. What is there now stays until the last step." : `Open there now: ${openBefore.join(", ") || "nothing"}.`);
+  if (!isOnline) say("The service was never online. Nobody should open its address before it is there: a look too early is remembered for half an hour as an address that is missing.");
+  else say(before === undefined ? "The service does not answer at the address yet." : `Open there now: ${openBefore.join(", ") || "nothing"}.`);
   if ((await ask('Type "publish" to put it online: ')) !== "publish") {
     say("Nothing was changed.");
     return false;
@@ -198,11 +192,11 @@ export async function publish({ wrangler, writeConfig, look, ask, say, owner, ac
     inAccount("d1", "migrations", "apply", "PLACES", "--remote", "--config", config);
   }
   inAccount("deploy", "--config", config, "--tag", commit, "--message", `Bluebox ${commit}. Database before: ${bookmark}`);
-  inAccount("deploy", "--config", writeConfig({ ...choices, isWww: true }));
 
-  const after = await look(PATIENT);
+  if (!isOnline) say("It is online. Its address is new, and the record and the certificate for it need some minutes. The first look comes in one minute, and then more of them for five minutes. There is nothing to do meanwhile.");
+  const after = isOnline ? await look(PATIENT) : await look(NEW_ADDRESS.times, NEW_ADDRESS.afterMs);
   if (after === undefined) {
-    say(`https://${TARGET.host} does not answer yet as the service. People still see what was there before. Look again in some minutes: node scripts/cloud.mjs visit`);
+    say(`https://${TARGET.host} does not answer yet. A new address needs some minutes for its certificate. Look again: node scripts/cloud.mjs visit`);
     return true;
   }
   const opened = whatIsOpen(after).filter((door) => !openBefore.includes(door));
@@ -233,21 +227,20 @@ export function run(command, args, { env = {}, show = false, mayFail = false } =
 
 const shortly = (words) => (words.length > MOST_SHOWN ? `${words.slice(0, MOST_SHOWN)}...` : words);
 
-export function wrangler(args, env = {}) {
+export function wrangler(args, env = {}, mayFail = false) {
   say(`> wrangler ${args.map((arg) => shortly(arg.startsWith(ROOT) ? path.relative(ROOT, arg) : arg)).join(" ")}`);
   return run(process.execPath, [path.join(CLOUD, "node_modules/wrangler/bin/wrangler.js"), ...args], {
     env,
     show: !args.includes("--json") && !args.includes("--pipe") && args.at(-1) !== "list",
-    mayFail: args[0] === "whoami",
+    mayFail: mayFail || args[0] === "whoami",
   });
 }
 
-export function writeConfig({ isWww = false, ...choices }) {
+export function writeConfig(choices) {
   const base = JSON.parse(fs.readFileSync(path.join(CLOUD, "wrangler.jsonc"), "utf8"));
-  const file = isWww ? WWW_CONFIG : CONFIG;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(isWww ? wwwConfig(base, choices) : deployConfig(base, choices), null, 2)}\n`);
-  return file;
+  fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
+  fs.writeFileSync(CONFIG, `${JSON.stringify(deployConfig(base, choices), null, 2)}\n`);
+  return CONFIG;
 }
 
 async function lookOnce() {
@@ -261,7 +254,8 @@ async function lookOnce() {
   }
 }
 
-export async function look(times = 1) {
+export async function look(times = 1, afterMs = 0) {
+  await pause(afterMs);
   for (let time = 1; ; time += 1) {
     const offer = await lookOnce();
     if (offer !== undefined || time >= times) return offer;
@@ -290,28 +284,22 @@ export async function publishFromHere({ owner, brain, speech, isReal }) {
   say("\nIt opens nothing: sign-ups, links, speech and the brain stay closed, and without Stripe keys nothing is for sale.");
   say("Voices come from Cartesia. Without its key it is never asked.");
   say(BRAINS[brain]);
-  say(`It never sets a secret. The pages and the service share one address. The new pages take the place of the older website at ${TARGET.host} in one moment, and "node scripts/cloud.mjs old-site" brings it back.\n`);
+  say(`It never sets a secret. The pages of the program and the service share the address ${TARGET.host}. The website at ${TARGET.zone} does not change, and "node scripts/cloud.mjs take-away" takes the service off again.\n`);
   say("Yours to do:");
   for (const step of yours(owner)) say(`  - ${step}`);
 
   say("\nChecking on this computer:");
   run("pnpm", ["--dir", ROOT, "build"]);
-  run(process.execPath, [path.join(ROOT, "site/make.mjs"), "--to", path.join(ROOT, "site/src/texts")]);
-  run("pnpm", ["--dir", path.join(ROOT, "site"), "build"]);
-  run(process.execPath, [path.join(ROOT, "site/build.mjs"), "--app", path.join(ROOT, "apps/console/dist"), "--house", path.join(ROOT, "site/dist")]);
-  run(process.execPath, [path.join(ROOT, "site/check.mjs")]);
-  const site = verifyConsoleDist(SITE);
+  const site = verifyConsoleDist(PAGES);
   if (!site.ok) {
     throw new Error(site.errors.join("\n"));
   }
   say(`  The pages are complete, and ${String(site.checkedFiles)} files hold no private data.`);
   const noId = "00000000-0000-0000-0000-000000000000";
-  for (const isWww of [false, true]) {
-    const trial = writeConfig({ owner, databaseId: noId, placesId: noId, speech, brain, isWww });
-    wrangler(["deploy", "--dry-run", "--config", trial, "--outdir", path.join(CLOUD, ".cache/deploy")]);
-  }
+  const trial = writeConfig({ owner, databaseId: noId, placesId: noId, speech, brain });
+  wrangler(["deploy", "--dry-run", "--config", trial, "--outdir", path.join(CLOUD, ".cache/deploy")]);
   if (!isReal) {
-    say("\nThis was a dry run. Nothing was sent. To publish it, add --publish.");
+    say("\nThis was a dry run. Nothing was sent.");
     return false;
   }
   const changes = run("git", ["-C", ROOT, "status", "--porcelain"]);

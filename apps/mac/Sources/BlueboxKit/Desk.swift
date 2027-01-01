@@ -414,7 +414,7 @@ public final class Desk {
     }
 
     public func showPlans() {
-        if let page = URL(string: "https://blueboxphone.com/plans") { openPage(page) }
+        if let page = URL(string: "https://app.blueboxphone.com/plans") { openPage(page) }
     }
 
     private func showVoices() {

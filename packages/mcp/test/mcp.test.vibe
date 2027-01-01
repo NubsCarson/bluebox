@@ -1300,7 +1300,7 @@ describe('A connected AI app finds a place, calls, follows and hangs up (spec/po
     }
 
     // spec/core/agents.md, "Story: Have my AI agent make calls for me / What a call costs and what is left comes from Bluebox, and every no has the way on"
-    const plans = "https://blueboxphone.com/plans"
+    const plans = "https://app.blueboxphone.com/plans"
     for (const [free, ending, says, offers] of [
       [{ wasUsed: true, triesLeft: 0 }, "GotIt", `That was your free call. Calls go on for $9.99 a month, about 140 minutes of calls: ${plans}`, false],
       [{ wasUsed: true, triesLeft: 0 }, "NobodyCouldSay", `That was your free call. Calls go on for $9.99 a month, about 140 minutes of calls: ${plans}`, false],

@@ -10,7 +10,7 @@ export const KEY = "bbx_key_test_only_0123456789abcdef";
 export const MY_VOICE = "voice_newest";
 const BYTES_A_LETTER = 1_200;
 const CLOUD_VOICES = "/api/cloud/voices";
-export const ONLY_SPEAKS = "This key can speak with your voices, but not make or change them. Do that on the website, or connect your Mac again.";
+export const ONLY_SPEAKS = "This key can speak with your voices, but not make or change them. Do that on https://app.blueboxphone.com/voice, or connect your Mac again.";
 export const SENTENCE = "My name is my own, this is my voice, and I agree that Bluebox makes a copy of it. My words are apple, river, garden.";
 export const READY_VOICES: readonly FakeVoice[] = [
   { id: "ready_skylar", name: "Skylar", created_at: 0, kind: "ready", line: "Warm and friendly, an American woman" },

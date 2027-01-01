@@ -24,7 +24,6 @@ interface Tools {
   readonly look?: () => Promise<unknown>;
   readonly writeConfig?: (choices: Row) => string;
   readonly folder?: string;
-  readonly travel?: () => string;
 }
 
 interface Online {
@@ -39,7 +38,7 @@ interface Script {
   readonly goOn: (tools: Tools, where: Where) => Promise<void>;
   readonly versionBefore: (online: readonly Online[]) => { readonly live: Online; readonly before: Online; readonly published: string } | undefined;
   readonly goBack: (tools: Tools, wishes?: { readonly to?: string }) => Promise<boolean>;
-  readonly showOldSite: (tools: Tools, choices: Row) => Promise<boolean>;
+  readonly takeAway: (tools: Tools) => Promise<boolean>;
   readonly check: (tools: Tools) => readonly { readonly door: string; readonly names: readonly string[] }[];
   readonly restoreAt: (tools: Tools, wishes: { readonly at: string; readonly exactly?: boolean }, where: Where) => Promise<boolean>;
   readonly restoreFrom: (tools: Tools, wishes: { readonly from: string }, whereNow: () => Where | undefined, store: readonly string[]) => Promise<boolean>;
@@ -79,11 +78,22 @@ describe("Bringing the database back", () => {
   let schema: readonly Row[];
   const said: string[] = [];
   const tools = (typed = "restore"): Tools => ({
-    wrangler: (args) => (args[0] === "r2" ? (pieces.get((args[3] ?? "").replace("bluebox-backup/", "")) ?? "") : realWrangler(args)),
+    wrangler: (args) => {
+      if (args[0] === "r2") return pieces.get((args[3] ?? "").replace("bluebox-backup/", "")) ?? "";
+      return args[1] === "time-travel" ? travel(args) : realWrangler(args);
+    },
     ask: () => Promise.resolve(typed),
     say: (text) => said.push(text),
     folder: home,
   });
+  const travel = (args: readonly string[]): string => {
+    const [then, today] = [path.join(home, "then"), path.join(home, "back")];
+    if (args[2] === "info") return JSON.stringify({ bookmark: args.includes("--timestamp") ? "the-bookmark-then" : "the-bookmark-before" });
+    expect(args).toContain("--bookmark=the-bookmark-then");
+    fs.rmSync(today, { recursive: true, force: true });
+    fs.cpSync(then, today, { recursive: true });
+    return "{}";
+  };
   const rows = (command: string, folder = "back") => script.askDatabase(tools(), command, placeAt(folder));
 
   async function spend(id: string, times: number): Promise<void> {
@@ -193,13 +203,8 @@ describe("Bringing the database back", () => {
       ].join(";"),
     );
     said.length = 0;
-    const travel = () => {
-      fs.rmSync(today, { recursive: true, force: true });
-      fs.cpSync(then, today, { recursive: true });
-      return "the-bookmark-before";
-    };
     const at = new Date((now - HOUR) * 1000).toISOString();
-    expect(await script.restoreAt({ ...tools(), travel }, { at }, placeAt("back"))).toBe(true);
+    expect(await script.restoreAt(tools(), { at }, placeAt("back"))).toBe(true);
     expect(rows("SELECT id, email, closed_at AS closed FROM accounts ORDER BY id")).toEqual([
       { id: "acc_ann", email: "ann@example.com", closed: null },
       { id: "acc_ben", email: null, closed: later },
@@ -216,7 +221,7 @@ describe("Bringing the database back", () => {
     expect(rows("SELECT stopped FROM desk")).toEqual([{ stopped: 1 }]);
     expect(rows("SELECT compared_day AS day FROM stripe_state")).toEqual([{ day: 0 }]);
     const words = said.join("\n");
-    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "new words of somebody who wants no calls since then: 1. They are kept.", "new mailboxes that want no mail since then: 1. They are kept.", "Customers used $1.23 since then.", "--bookmark=the-bookmark-before"]) {
+    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "new words of somebody who wants no calls since then: 1. They are kept.", "new mailboxes that want no mail since then: 1. They are kept.", "Customers used $1.23 since then.", "To undo this:\n  node scripts/cloud.mjs undo --to the-bookmark-before --at 20"]) {
       expect(words).toContain(line);
     }
     for (const wrong of ["yesterday", "2026-01-01", new Date(Date.now() + 60_000).toISOString(), "2020-01-01T00:00:00Z"]) {
@@ -239,11 +244,6 @@ describe("Bringing the database back", () => {
     );
     fs.rmSync(then, { recursive: true, force: true });
     fs.cpSync(today, then, { recursive: true });
-    const travel = () => {
-      fs.rmSync(today, { recursive: true, force: true });
-      fs.cpSync(then, today, { recursive: true });
-      return "the-bookmark-before";
-    };
     rows(
       [
         "UPDATE keep_going SET is_on = 0, added = 30000000, asked = 0, ask_id = NULL, ask_card = NULL, seq = 9 WHERE account_id = 'acc_off'",
@@ -266,7 +266,7 @@ describe("Bringing the database back", () => {
       desk: rows("SELECT stopped, signups_open AS signups, free_open AS free, day_limit AS day, free_limit AS freeDay FROM desk"),
     });
     said.length = 0;
-    expect(await script.restoreAt({ ...tools(), travel }, { at }, placeAt("back"))).toBe(true);
+    expect(await script.restoreAt(tools(), { at }, placeAt("back"))).toBe(true);
     expect(standing()).toEqual({
       keep: [
         { id: "acc_off", isOn: 0, most: 30_000_000, added: 30_000_000, asked: 0, askId: null },
@@ -286,7 +286,7 @@ describe("Bringing the database back", () => {
     expect(said.join("\n")).toContain("Accounts on hold, or stopped by their person: 3. They stay so.");
 
     said.length = 0;
-    expect(await script.restoreAt({ ...tools(), travel }, { at, exactly: true }, placeAt("back"))).toBe(true);
+    expect(await script.restoreAt(tools(), { at, exactly: true }, placeAt("back"))).toBe(true);
     expect(standing().keep).toEqual([{ id: "acc_off", isOn: 0, most: 30_000_000, added: 0, asked: 0, askId: null }]);
     expect(said.join("\n")).toContain('"Keep going when I run out" is switched off for everybody');
     expect(said.join("\n")).toContain("are free again. Look at https://");
@@ -313,7 +313,7 @@ describe("Going back to the version before", () => {
     const said: string[] = [];
     const deployments = [["v1", "a"], ["v2", "b"]].map(([id], at) => ({ created_on: `2027-01-0${String(at + 1)}T00:00:00Z`, versions: [{ version_id: id, percentage: 100 }] }));
     const bindings = [
-      ["CLOUD_PUBLIC_URL", "plain_text", "https://blueboxphone.com"], ["CLOUD_OWNER_EMAIL", "plain_text", "me@example.com"], ["CLOUD_MAIL_FROM", "plain_text", "codes@example.com"],
+      ["CLOUD_PUBLIC_URL", "plain_text", "https://app.blueboxphone.com"], ["CLOUD_OWNER_EMAIL", "plain_text", "me@example.com"], ["CLOUD_MAIL_FROM", "plain_text", "codes@example.com"],
       ["CLOUD_VOICE_KIND", "plain_text", "cartesia"], ["CLOUD_VOICE_API", "plain_text", "https://api.cartesia.ai"], ["CLOUD_BRAIN_KIND", "plain_text", "cloudflare"], ["STRIPE_SECRET_KEY", "secret_text"], ["AI", "ai"], ["BACKUP", "r2_bucket"],
     ].map(([name, type, text]) => ({ name, type, ...(text === undefined ? {} : { text }) }));
     const tools: Tools = {
@@ -326,7 +326,7 @@ describe("Going back to the version before", () => {
       ask: () => Promise.resolve(typed),
       say: (text) => said.push(text),
       look: () => Promise.resolve({ signupsOpen: true, items: [], prices: [] }),
-      writeConfig: (choices) => `config for ${String(choices.shows)}`,
+      writeConfig: () => "config",
     };
     return { did, said, tools };
   }
@@ -343,10 +343,13 @@ describe("Going back to the version before", () => {
     expect(sure.said.join("\n")).toContain("The older version is online. Open now: sign-ups.");
   });
 
-  test("shows the older website again, and keeps the door for Stripe open", async () => {
-    const { did, tools } = rehearse("old site");
-    expect(await script.showOldSite(tools, { owner: "me@example.com" })).toBe(true);
-    expect(did).toEqual(["triggers deploy --config config for /stripe/*", "delete --name bluebox-www --force"]);
+  test("takes the service off its address only after the words, and touches neither the database nor the website", async () => {
+    const unsure = rehearse("yes");
+    expect(await script.takeAway(unsure.tools)).toBe(false);
+    expect(unsure.did).toEqual([]);
+    const { did, tools } = rehearse("take away");
+    expect(await script.takeAway(tools)).toBe(true);
+    expect(did).toEqual(["delete --name bluebox-cloud --force"]);
   });
 
   test("names each secret that is missing, and never asks for its value", () => {

@@ -440,7 +440,7 @@ final class BlueboxApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func undoDelete() { desk.bin.bringBack() }
-    @objc func askUs() { if let page = URL(string: "https://blueboxphone.com/calls") { desk.openPage(page) } }
+    @objc func askUs() { if let page = URL(string: "https://app.blueboxphone.com/calls") { desk.openPage(page) } }
 
     @objc func showAllKeys() {
         window.open()

@@ -796,7 +796,7 @@ describe("Go is the yes", () => {
     open("/");
     await write("Mom", DINNER);
     await expect.element(title("You have no minutes left"), AFTER_THE_COUNT).toBeVisible();
-    await expect.element(newTab("Add minutes")).toHaveAttribute("href", "https://blueboxphone.com/plans#more");
+    await expect.element(newTab("Add minutes")).toHaveAttribute("href", "https://app.blueboxphone.com/plans#more");
     await expect.element(page.getByRole("region", { name: "Your call is waiting" })).toMatchTextContent(DINNER);
     expect(home.live()).toBeUndefined();
   });
@@ -873,7 +873,7 @@ describe("When something is in the way, the wish waits", () => {
     home.ready().isTooOld = true;
     open(path);
     await expect.element(title("This Bluebox is too old to make calls")).toBeVisible();
-    await expect.element(newTab("Get the new Bluebox")).toHaveAttribute("href", "https://blueboxphone.com/calls?to=start");
+    await expect.element(newTab("Get the new Bluebox")).toHaveAttribute("href", "https://app.blueboxphone.com/calls?to=start");
     expect(button("Go").elements()).toHaveLength(0);
     await looksRight();
   });
@@ -972,7 +972,7 @@ describe("While Bluebox calls and after it", () => {
       return;
     }
     await expect.element(words(says)).toBeVisible();
-    await expect.element(link("Add more")).toHaveAttribute("href", "https://blueboxphone.com/plans#more");
+    await expect.element(link("Add more")).toHaveAttribute("href", "https://app.blueboxphone.com/plans#more");
     await looksRight();
   });
 

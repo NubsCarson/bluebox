@@ -23,7 +23,7 @@ final class SetUpMacDoors: SetUpDoors {
     private var callAsked = 0.0
     private var asked: Task<Void, Never>?
     private var keeper = SetUpKeeper()
-    private var website = "https://blueboxphone.com"
+    private var website = "https://app.blueboxphone.com"
     private var listApp: String?
     private var followed: CGWindowID?
     private var phoneWindows: Set<CGWindowID>?
@@ -178,7 +178,7 @@ final class SetUpMacDoors: SetUpDoors {
     private func signIn() {
         Task {
             guard let start = await home()?.startSignIn(), let url = URL(string: start.address), url.scheme == "https" else { return tell(.browser(opened: false)) }
-            website = "https://\(url.host() ?? "blueboxphone.com")"
+            website = "https://\(url.host() ?? "app.blueboxphone.com")"
             tell(.word(start.word))
             follow(browser)
             tell(.browser(opened: NSWorkspace.shared.open(url)))

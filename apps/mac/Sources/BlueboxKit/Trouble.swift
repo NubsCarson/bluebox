@@ -39,7 +39,7 @@ extension Trouble {
     }
 
     private static func account(_ code: String, _ words: String, _ page: String) -> Trouble {
-        Trouble(code, words, URL(string: "https://blueboxphone.com/\(page)").map(Help.openPage) ?? .pressAgain)
+        Trouble(code, words, URL(string: "https://app.blueboxphone.com/\(page)").map(Help.openPage) ?? .pressAgain)
     }
 
     private static let known: [String: Trouble] = Dictionary(uniqueKeysWithValues: [

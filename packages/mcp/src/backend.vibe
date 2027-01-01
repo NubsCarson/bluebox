@@ -809,7 +809,7 @@ effect function errandsShownTo(ctx: McpCallContext): readonly ErrandView[]!McpTo
 const LOOK_AGAIN = "1500 millis"
 const WHILE_A_PRESS_IS_NEEDED_SECONDS = 10
 const USUAL_WAIT_SECONDS = 30
-const OWN_VOICE_OFFER = "Ask once, in one sentence, whether the next calls should sound like them: reading aloud on https://blueboxphone.com/voice takes less than a minute, and it is part of their plan. Take a no as a no."
+const OWN_VOICE_OFFER = "Ask once, in one sentence, whether the next calls should sound like them: reading aloud on https://app.blueboxphone.com/voice takes less than a minute, and it is part of their plan. Take a no as a no."
 const ASK_FOR_THE_PRESS = "Nobody is called yet. Their Mac shows a small window, and Bluebox may not press Call in it by itself, for example because two cards in the Contacts have this name. Say what stands in now to the person at once, in one line, and only once. You press nothing yourself. Then call call_status again with this errandId."
 const NOT_SURE = "There is no proved answer: say that plainly, and never that something is booked or confirmed, also when the words of the call sound like it."
 const OFFER_ANOTHER = "Do not call again by yourself: offer it, and wait for their yes."

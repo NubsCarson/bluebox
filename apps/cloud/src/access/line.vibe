@@ -180,7 +180,7 @@ function turnLetter(env: Env, to: string, token: string): { readonly to: string;
       "",
       "Use this email address there. We send you a code, and with it you are in.",
       "",
-      `You got in line on ${new URL(env.CLOUD_PUBLIC_URL).host}, or we invited you. This is the only mail about it.`,
+      "You got in line for Bluebox, or we invited you. This is the only mail about it.",
       "You changed your mind? This takes your address away:",
       linkOf(env, token),
     ].join("\n"),

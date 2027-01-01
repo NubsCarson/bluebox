@@ -1,4 +1,4 @@
-import type { AccountView, OfferView } from "@bluebox/core";
+import { CLOUD_ADDRESS, type AccountView, type OfferView } from "@bluebox/core";
 import { Alert, Button, Input } from "@repo/ui";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -390,7 +390,13 @@ export function HostedOnly({ children }: { readonly children: (offer: OfferView)
   return here.place === "OwnComputer" ? (
     <Panel>
       <PageTitle>There are no accounts here</PageTitle>
-      <p>This is the Bluebox on your own computer. Your account, your voice and your plan are on the Bluebox website.</p>
+      <p>
+        This is the Bluebox on your own computer. Your account, your voice and your plan are on{" "}
+        <a href={`${CLOUD_ADDRESS}/account`} target="_blank" rel="noopener noreferrer">
+          {new URL(CLOUD_ADDRESS).host}
+        </a>
+        .
+      </p>
       <div>
         <LinkButton href="/console">Open the Control Panel</LinkButton>
       </div>

@@ -41,7 +41,7 @@ struct SetUpBrowserPicture: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 18) {
                         SetUpDots()
-                        Text("blueboxphone.com").setUpSmall(16.5, .medium).foregroundStyle(SetUpInk.paneSoft).frame(maxWidth: .infinity).frame(height: 32).background { Capsule().fill(SetUpInk.paneFill) }
+                        Text("app.blueboxphone.com").setUpSmall(16.5, .medium).foregroundStyle(SetUpInk.paneSoft).frame(maxWidth: .infinity).frame(height: 32).background { Capsule().fill(SetUpInk.paneFill) }
                     }
                     .padding(.horizontal, 20)
                     .frame(height: 58)

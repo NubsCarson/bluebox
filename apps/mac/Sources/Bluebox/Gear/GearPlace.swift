@@ -40,7 +40,7 @@ struct GearPlace: View {
 
     private var getMore: some View {
         Button {
-            if !hasAPlan { desk.showPlans() } else if let page = URL(string: "https://blueboxphone.com/plans#more") { desk.openPage(page) }
+            if !hasAPlan { desk.showPlans() } else if let page = URL(string: "https://app.blueboxphone.com/plans#more") { desk.openPage(page) }
             hasOpened = true
             Task {
                 try? await Task.sleep(for: .seconds(2.6))
@@ -309,7 +309,7 @@ private struct Wiping: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             one("All calls", "Every answer and every word. Your numbers and your voice stay.") { desk.gear.deleteAllCalls() }
-            one("Everything", "Calls, numbers, your voice, your account on this Mac. Your plan stays until you end it on the website.") {
+            one("Everything", "Calls, numbers, your voice, your account on this Mac. Your plan stays until you end it on app.blueboxphone.com.") {
                 Task { if await desk.gear.deleteEverything().value { desk.enter(.home) } }
             }
         }

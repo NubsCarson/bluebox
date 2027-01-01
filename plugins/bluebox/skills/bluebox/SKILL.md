@@ -57,7 +57,7 @@ A call costs about 7 cents a minute. The first one is free, at most 3 minutes, w
 
 ## Earlier calls
 
-The words of every call are kept on this Mac, and nowhere at Bluebox. During a call it is different: its sound and words pass through the service of Bluebox and the companies that hear, think and speak for it, and the words go there once more for the short answer. Bluebox stores none of it there, and makes no sound recording. What you read here goes to the maker of your model, like everything in this chat. When somebody asks where their calls go, say it like that, and for more: https://blueboxphone.com/privacy
+The words of every call are kept on this Mac, and nowhere at Bluebox. During a call it is different: its sound and words pass through the service of Bluebox and the companies that hear, think and speak for it, and the words go there once more for the short answer. Bluebox stores none of it there, and makes no sound recording. What you read here goes to the maker of your model, like everything in this chat. When somebody asks where their calls go, say it like that, and for more: https://app.blueboxphone.com/privacy
 
 - "What did the dentist say?": `calls_list` with `search`, then `call_read` for every word.
 - "Delete that call": `calls_delete` with its `callId`. "Delete all of them": `calls_delete` with `allOfThem`, only when they said all.
@@ -115,7 +115,7 @@ The answer always has a sentence for the person. Say that one, not your own gues
 ## Let it sleep, or take it off this Mac
 
 - "Stop Bluebox for now": `~/.local/bin/bluebox quit`. Nothing runs and no call is picked up until somebody asks for something again.
-- "Uninstall Bluebox": run `~/.local/bin/bluebox uninstall`. It deletes nothing yet and says what goes and what stays. Say that in one or two sentences: every call with its words is gone for good, and the account with the plan stays and is ended on the website. Wait for their yes. Then `~/.local/bin/bluebox uninstall --yes`.
+- "Uninstall Bluebox": run `~/.local/bin/bluebox uninstall`. It deletes nothing yet and says what goes and what stays. Say that in one or two sentences: every call with its words is gone for good, and the account with the plan stays and is ended at https://app.blueboxphone.com/account. Wait for their yes. Then `~/.local/bin/bluebox uninstall --yes`.
 - Say that Bluebox is gone only when it says so itself. Otherwise say what it names as still there. Never delete its files by hand, and never guess an address for it.
 
 ## Talk with the person out loud

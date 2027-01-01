@@ -57,7 +57,7 @@ export const keyCommand = defineCommand({
   summary: "Enter your Bluebox key once, so that this computer can use the hosted voice, ears and brain",
   usage: "bluebox key <add|status|remove> [--cloud <address>] [--data-dir <dir>] [--json]",
   flags: {
-    cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at blueboxphone.com" },
+    cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at app.blueboxphone.com" },
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags, positionals }, ctx) => {
