@@ -14,10 +14,10 @@ export interface PlaceToCall {
   readonly name: string
   readonly number: string
   readonly street: string | null
+  readonly town: string | null
 }
 
 export interface PlaceToPick extends PlaceToCall {
-  readonly town: string | null
   readonly isGuess?: boolean
   readonly label?: string
 }
@@ -88,7 +88,7 @@ export type AppAnswer<A> =
 export interface AppCalls {
   readonly find: (asked: FindAsk) => Promise<AppAnswer<FindView>>
   readonly start: (app: string, wish: WishAsk) => Promise<AppAnswer<StartView>>
-  readonly dial: (callId: string) => Promise<AppAnswer<null>>
+  readonly dial: (callId: string, again: boolean) => Promise<AppAnswer<null>>
   readonly errands: () => Promise<AppAnswer<readonly ErrandView[]>>
   readonly stop: (errandId: string) => Promise<AppAnswer<null>>
   readonly past: (asked: { readonly search: string; readonly before: string }) => Promise<AppAnswer<EarlierCalls>>

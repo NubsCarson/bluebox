@@ -11,6 +11,7 @@ export interface FirstRing {
   readonly take: (event: LineEvent) => void;
   readonly canHear: () => boolean;
   readonly wasHeard: () => boolean;
+  readonly wasSilent: () => boolean;
   readonly onlyRang: () => boolean;
 }
 
@@ -20,6 +21,7 @@ export function listenForTheFirstRing(onHeard: () => void): FirstRing {
   let hasRung = false;
   let hasMore = false;
   let hasSound = false;
+  let hasListened = false;
   let quietAt = 0;
   let sounding = 0;
   const read = createLineReader((sound) => {
@@ -37,10 +39,12 @@ export function listenForTheFirstRing(onHeard: () => void): FirstRing {
   return {
     take: (event) => {
       canHear ||= event.type === "ready";
+      hasListened ||= event.type === "line";
       if (!hasMore) read(event);
     },
     canHear: () => canHear,
     wasHeard: () => hasSound,
+    wasSilent: () => hasListened && !hasSound,
     onlyRang: () => hasRung && !hasMore,
   };
 }

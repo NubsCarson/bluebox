@@ -256,7 +256,7 @@ onMac('the real call of December 31 again, with the same words, ears and slow vo
       mac.cloud.reply = answerOfTheBrain;
       const call = mac.startCall(person(true).ask, "--objective", "Book a table");
       await mac.greet();
-      mac.cloud.delays = { ears: 300, brain: 300, brainWord: 5, voice: 3000 };
+      mac.cloud.delays = { ears: 300, brain: 300, brainWord: 5, voice: 2400 };
       await theySay(mac, "Hello, who is this?", 900);
       await theySay(mac, "What is two plus three?", 900);
       await theySay(mac, "Thank you. Goodbye.", 0);

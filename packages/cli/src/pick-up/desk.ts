@@ -11,18 +11,18 @@ import { audioRouteHelper } from "../commands/call-live.ts";
 import { runBlueboxHelper } from "../commands/setup.ts";
 import { SOUND_BRIDGE_MISSING } from "../context.ts";
 import { readCallerName } from "../first-words.ts";
-import { onlyIfTheBrainAnswers, openHostedCall, type HostedCall } from "../hosted-call.ts";
+import { isFetchedLine, onlyIfTheBrainAnswers, openHostedCall, type HostedCall } from "../hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, notForACall, readPickedVoice, type HostedEngines } from "../hosted.ts";
 import type { CliContext } from "../runner.ts";
 import { takeTheCall, type TakenCall } from "./line.ts";
 import { callerInWords, countTheRings, followTheRings, mayBeTakenAgain, talkedWithCallers, watchTheRings, type SeenCaller } from "./rings.ts";
-import { LINES_FOR_A_CALLER, TIME_IS_OVER_FOR_A_CALLER } from "./talk.ts";
+import { everySentenceThatIsWhole, sentencesOf } from "./sentences.ts";
+import { GOODBYE_TO_A_SELLER, LINES_FOR_A_CALLER, TIME_IS_OVER_FOR_A_CALLER } from "./talk.ts";
 import { isOnNow, readWishToPickUp, type PickUpWish } from "./wish.ts";
-import { I_AM_FINE, I_AM_STILL_HERE, I_HEAR_YOU, I_WROTE_IT_DOWN, WHAT_TO_PASS_ON } from "./no-yes.ts";
-import { CALL_911, CALL_988, GOODBYE_TO_A_SELLER, I_CANNOT_TELL, I_PASS_IT_ON, NOT_INTERESTED, cannotComeToThePhone, firstWordsForACaller, inThisRole, insteadOf, type PhoneOwner } from "./words.ts";
-import { noItIsAnAi, yesItIsAnAi } from "../the-truth.ts";
+import { cannotComeToThePhone, firstWordsForACaller, type PhoneOwner } from "./words.ts";
 
 const DESK_FILE = "pick-up.pid";
+const THE_MOST_COMMON = ["SaysThePersonIsNotThere", "AsksWhoCalls", "AsksWhatItIsAbout", "CannotTell", "CannotDecide", "TakesItDown", "SaysNoToASeller"] as const;
 const READ_THE_WISH_AGAIN_MS = 1_000;
 const SILENT_DESK_MS = 30_000;
 const DESK_STARTS_WITHIN_MS = 30_000;
@@ -62,36 +62,28 @@ export async function voiceForCallers(dataDir: string, asked: string | undefined
   }
 }
 
-export async function getReadyForACaller(dataDir: string, owner: PhoneOwner, voiceId: string): Promise<HostedCall> {
+export async function getReadyForACaller(dataDir: string, owner: PhoneOwner, voiceId: string, itRingsNow = false): Promise<HostedCall> {
   const { name } = owner;
   const first = { callerName: name, words: firstWordsForACaller(name), asks: false };
-  const inThisOrder = [
-    CALL_911,
-    cannotComeToThePhone(name),
+  const needed = [
+    ...sentencesOf("Says911First", name),
+    ...sentencesOf("TellsAtOnce", name),
+    ...sentencesOf("Says988First", name),
     `No, ${cannotComeToThePhone(name)}`,
-    ...[yesItIsAnAi, noItIsAnAi].map((truth) => inThisRole(name, truth({ callerName: "" }))),
-    I_CANNOT_TELL,
-    insteadOf(owner, "AYesForThePerson"),
-    NOT_INTERESTED,
-    GOODBYE_TO_A_SELLER,
-    CALL_988,
-    I_PASS_IT_ON,
-    I_HEAR_YOU,
-    WHAT_TO_PASS_ON,
-    I_AM_STILL_HERE,
-    I_WROTE_IT_DOWN,
-    I_AM_FINE,
     TIME_IS_OVER_FOR_A_CALLER,
+    GOODBYE_TO_A_SELLER,
     ...Object.values(LINES_FOR_A_CALLER),
+    ...THE_MOST_COMMON.flatMap((line) => sentencesOf(line, name).slice(0, 1)),
   ];
   const access = notForACall(needHostedAccess(dataDir));
+  const others = everySentenceThatIsWhole(name).filter((line) => !itRingsNow || isFetchedLine(access.address, dataDir, line, voiceId));
   const service = connectHosted(access);
   try {
     await onlyWithAPlan(service);
   } finally {
     service.close();
   }
-  return openHostedCall({ dataDir, access, voiceId, callerName: name, begin: (service) => onlyIfTheBrainAnswers(service, first), goodbyes: [...new Set(inThisOrder)] });
+  return openHostedCall({ dataDir, access, voiceId, callerName: name, begin: (service) => onlyIfTheBrainAnswers(service, first), goodbyes: [...new Set([...needed, ...others])] });
 }
 
 function isAlive(pid: number): boolean {
@@ -214,16 +206,16 @@ export async function keepPickingUp({ store, ctx, onTaken, isStopped }: DeskOpti
     isBusy = (await Effect.runPromise(store.readAudioRouteLease().pipe(Effect.catch(() => Effect.succeed(undefined))))) !== undefined;
   };
 
-  const ringsToday = countTheRings();
+  const ringsNow = countTheRings(dataDir);
   const getReady = (): Promise<HostedCall> => {
-    ringsToday.gotReady();
-    return getReadyForACaller(dataDir, ownerOf(dataDir, wish), wish.voiceId);
+    ringsNow.gotReady();
+    return getReadyForACaller(dataDir, ownerOf(dataDir, wish), wish.voiceId, true);
   };
 
   const rings = watchTheRings({
     wish: () => wish,
     isBusy: () => isBusy || talking !== undefined,
-    mayBeTaken: (caller) => mayBeTakenAgain(caller, calls, Date.now()) && (ready !== undefined || ringsToday.mayGetReady()),
+    mayBeTaken: (caller) => mayBeTakenAgain(caller, calls, Date.now()) && (ready !== undefined || ringsNow.mayGetReady()),
   });
 
   const letItGo = () => {

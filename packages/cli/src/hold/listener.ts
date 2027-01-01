@@ -7,8 +7,10 @@ import { createLineWatch } from "./watch.ts";
 import { isShort, putsOnHold } from "./words.ts";
 
 const SOFTER_THAN_THE_PERSON = 7;
+const SOFTER_THAN_ANYBODY = 35;
 const STEPS_BEHIND_A_TURN = 20;
 const STEPS_UNTIL_A_DRAFT_COUNTS = 40;
+const STEPS_RIGHT_BEFORE_A_DRAFT = 6;
 const STEPS_WITHOUT_THEM = 75;
 const STEPS_UNTIL_THE_NEXT_LOOK = 5;
 const STEPS_OF_FIRST_WORDS = 500;
@@ -55,13 +57,20 @@ export function createListener(options: {
       voiceBegan = undefined;
       return began;
     },
+    theyStillTalk: (since) => {
+      const now = watch.steps();
+      const loud = theirLoudness ?? watch.loudnessOf(since, now);
+      const last = watch.loudnessOf(now - STEPS_RIGHT_BEFORE_A_DRAFT, now);
+      return loud !== undefined && last !== undefined && last > loud - SOFTER_THAN_THE_PERSON;
+    },
     onTurn: options.onTurn,
     onTrouble: options.onTrouble,
     onGone: options.onGone,
   });
 
   const isSomebodyElse = ({ fromStep, toStep }: Span): boolean => {
-    if (theirLoudness === undefined || watch.loudnessOf(fromStep, toStep) === undefined) return false;
+    const loudness = watch.loudnessOf(fromStep, toStep);
+    if (theirLoudness === undefined || loudness === undefined || loudness < theirLoudness - SOFTER_THAN_ANYBODY) return false;
     return !watch.hasWordsAsLoudAs(theirLoudness - SOFTER_THAN_THE_PERSON, fromStep, toStep);
   };
 
@@ -117,6 +126,9 @@ export function createListener(options: {
     ears,
     isSomebodyElse,
     isAnybodyTalking,
+    weHaveSpoken: () => {
+      lastVoiceStep = watch.steps() - STEPS_BEFORE_A_NEW_VOICE;
+    },
     hasANewVoiceSince: (step: number) => latestVoiceBegan > step,
     isSofterThanThem: (loudness: number, by = SOFTER_THAN_THE_PERSON) => !putUsOnHold && theirLoudness !== undefined && loudness < theirLoudness - by,
     noteLoudness,

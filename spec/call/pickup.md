@@ -179,11 +179,11 @@ pure def lawNobodyIsTakenForEver(fromThemThisHour: int, today: int): bool =
   (fromThemThisHour >= mostFromOneCallerAnHour or today >= mostADay) implies not(mayBeTaken(fromThemThisHour, today))
 ```
 
-### Strangers cannot talk the plan empty
+### Strangers cannot talk the plan empty in a day
 
-Whoever knows the number decides how often it rings, and the person pays for every minute that Bluebox talks. So picking up has a limit of its own, far below the limit of the account for a day: Bluebox talks with callers for at most thirty minutes in twenty-four hours, all of them together. That is about two dollars, a fifth of the plan. A minute counts from "Hi" to the moment when the line is closed or the person takes the call over. Ringing counts for nothing here, but it is not quite free: while the phone rings, Bluebox fetches its first sentence and looks whether the brain answers, for about half a cent. So nobody can empty the plan by ringing and hanging up either. Bluebox gets ready for at most a hundred rings in twenty-four hours, and after that the phone just rings.
+Whoever knows the number decides how often it rings, and the person pays for every minute that Bluebox talks. So picking up has a limit of its own, far below the limit of the account for a day: Bluebox talks with callers for at most thirty minutes in twenty-four hours, all of them together. That is about two dollars, a fifth of the plan. A minute counts from "Hi" to the moment when the line is closed or the person takes the call over. Ringing counts for nothing here, but it is not quite free: while the phone rings, Bluebox fetches its first sentence and looks whether the brain answers, for about half a cent. So nobody can empty the plan in a day by ringing and hanging up either. Bluebox gets ready for at most a hundred rings in twenty-four hours, and after that the phone just rings. This count is kept on the Mac, so a restart does not begin it anew. Somebody who does this every day still costs money every day: the person reads each time how much callers used up, and can switch picking up off.
 
-When less than a minute is left, Bluebox picks up no more, and the phone just rings as if picking up were off. A talk that runs into the limit ends like one that lasts too long: Bluebox says that it has to go and passes the message on. Whoever looks whether picking up is on reads how much is used up and that the phone just rings now.
+When less than a minute is left, Bluebox picks up no more, and the phone just rings as if picking up were off. A talk that runs into the limit ends like one that lasts too long: Bluebox says that it has to go and passes the message on. Whoever looks whether picking up is on reads how much is used up, and when one of the two limits is reached, that the phone just rings now.
 
 ```quint
 pure val mostTalkMinutesADay = 30
@@ -221,11 +221,43 @@ pure def lawWithoutTimeThePhoneJustRings(talkedSeconds: int): bool =
   talkedSeconds >= mostTalkMinutesADay * 60 implies not(hasTimeForACaller(talkedSeconds))
 ```
 
+### A caller is heard also when the live ears go
+
+Bluebox listens live, over one open line. Such a line can break, and the first thing that somebody says after that may be that a person does not breathe. So Bluebox always follows the sound of the line by itself, too, and knows when somebody talks and when they stop. From the moment when the live ears are gone it cuts out every sentence and sends it to the ears as a piece, as [The Ears](../cloud/ears.md) says. What the live ears had not written down yet goes with the first piece. Somebody who was in the middle of a sentence is heard with the whole sentence, from its first word, once they have finished it.
+
+Music is sent, too, because somebody can call for help beside a loud alarm. Only the few words that ears like to make up in music, such as "Thank you", are not taken for words then. When a piece cannot be heard, Bluebox asks the caller to say it once more, and when that happens three times in a row, it says sorry and hangs up.
+
+The live ears are opened again after three seconds, in a moment when nobody talks and no piece is on its way, so that no sentence is torn apart. After five times in one call Bluebox stays with the pieces. They answer a little later, and nothing is lost.
+
+```quint
+type Listener = TheLiveEars | OneSentenceAtATime
+
+pure def whoListens(theLiveEarsAreThere: bool): Listener =
+  if (theLiveEarsAreThere) TheLiveEars else OneSentenceAtATime
+
+pure val secondsWithoutLiveEars = 3
+pure val mostTimesOpenedAgain = 5
+pure val earsGoneSecondsValues = Set(0, 2, 3, 60)
+pure val timesOpenedAgainValues = Set(0, 4, 5, 6)
+
+pure def opensTheLiveEarsAgain(earsGoneSeconds: int, timesOpenedAgain: int, theyTalk: bool, aPieceIsOnItsWay: bool): bool =
+  earsGoneSeconds >= secondsWithoutLiveEars and timesOpenedAgain < mostTimesOpenedAgain and not(theyTalk) and not(aPieceIsOnItsWay)
+
+pure def lawSomebodyAlwaysListens(theLiveEarsAreThere: bool): bool =
+  not(theLiveEarsAreThere) implies whoListens(theLiveEarsAreThere) == OneSentenceAtATime
+
+pure def lawNoSentenceIsTornApart(earsGoneSeconds: int, timesOpenedAgain: int, theyTalk: bool, aPieceIsOnItsWay: bool): bool =
+  (theyTalk or aPieceIsOnItsWay) implies not(opensTheLiveEarsAgain(earsGoneSeconds, timesOpenedAgain, theyTalk, aPieceIsOnItsWay))
+
+pure def lawBrokenLiveEarsAreNotOpenedForEver(earsGoneSeconds: int, theyTalk: bool, aPieceIsOnItsWay: bool): bool =
+  not(opensTheLiveEarsAgain(earsGoneSeconds, mostTimesOpenedAgain, theyTalk, aPieceIsOnItsWay))
+```
+
 ### The caller hears first whose phone it is, and whoever asks is told that it is an AI
 
 "Hi, this is Dave's phone. What can I do for you?" Bluebox itself puts this together and says it, never the brain, as the first thing in every call that it takes. It was fetched as sound while the phone rang, so it comes as soon as the line carries sound, and a "hello?" of the caller does not stop it. When the voice, the ears or the brain do not answer while it rings, or there is no money left, Bluebox does not pick up at all: the voicemail of the phone company is better than silence.
 
-It says "Dave's phone" and never that it is Dave, also not when somebody says "Hi Dave" or asks "Is this Dave?". That gets a clear no: "No, Dave can't come to the phone right now." It does not bring up by itself that it is an AI. Whoever asks gets the truth at once: "Yes, I'm an AI, answering the phone for Dave." Who asks about recording hears that it keeps no recording and only writes down what is said. Somebody who knows Dave would take Dave's own voice for Dave. So calls are taken with a ready voice, and with the copied voice of the person only when they pick that for picking up.
+It says "Dave's phone" and never that it is Dave, also not when somebody says "Hi Dave" or asks "Is this Dave?". That gets a clear no: "No, Dave can't come to the phone right now." It does not bring up by itself that it is an AI. Whoever asks gets the truth at once: "I'm an AI, answering the phone for Dave." There is no "yes" in front of it, because a "yes" is a word that somebody can cut out of a talk, and the sentence is just as true without it. Somebody who wonders about the voice, or does not understand who talks there, asks the same thing in their own words and hears the same sentence. Who asks about recording hears that it keeps no recording and only writes down what is said. Somebody who knows Dave would take Dave's own voice for Dave. So calls are taken with a ready voice, and with the copied voice of the person only when they pick that for picking up.
 
 ```quint
 type WhoAsks = AsksNothing | AsksWhetherItIsThePerson | AsksWhetherItIsAnAi
@@ -253,34 +285,117 @@ pure def lawTheirOwnVoiceIsTheirOwnChoice(hasPickedTheirOwnForThis: bool): bool 
 
 ### It takes a message, tells only what the person allowed, and agrees to nothing
 
-Bluebox finds out who calls, what it is about and, when that makes sense, how they can be reached. It repeats the message once in a few words, says that it will pass it on, and says goodbye. It never promises that the person calls back, or when.
+Bluebox finds out who calls, what it is about and, when they want an answer, how they can be reached. It says in a few words what it will pass on, and says goodbye. It never promises that the person calls back, or when.
 
-The person can write down what callers may be told, such as "I'm back at 3" or "The party starts at 7". It counts only for the time for which it was said: when picking up ends, by itself or with "off", it is forgotten, so that nobody hears next week that Dave is back at 3. Who changes the time while it is on, keeps it. That, in its own words, is all that Bluebox knows about them. The brain is given nothing else, so it has nothing else to give away. When somebody asks for a phone number, an address, where the person is or when they are back, and nothing about it was written, Bluebox says that it can't tell and takes a message. It neither confirms nor denies a number, an address or a place that the caller names. Before a sentence is spoken, Bluebox looks at it: a sentence with a number that was neither written nor said by the caller, or one that tells where the person is, is not said.
+The brain never writes what a caller hears. It reads what was said and names one act out of a closed list, such as taking the message down, saying that it cannot decide that, or saying that it cannot tell. The sentence for each act comes from Bluebox itself. There are two or three ways to say the common ones, and the one that this caller has heard least comes next. Every sentence stands in one place, can be read before any call, and none of them agrees to anything, allows something or confirms what a caller claims. So it does not matter what a caller talks the brain into: the list has no act that says yes.
 
-Codes, passwords, cards and accounts are never told, read out, taken down for somebody or confirmed, whatever was written and whoever asks. A note with something like that in it is refused when it is written. And whatever the caller offers or demands, an order, a payment, an appointment, a contract, a "yes" into a recording: Bluebox agrees to nothing. It says that it will pass it on.
+A few things can be filled into a sentence, and the brain only points at them. What is passed on is always a thing and never a sentence, such as "the water heater on Friday at two" in "I'll tell Dave about the water heater on Friday at two." It has at most ten words, and each of them was said by the caller or only joins two others, such as "on" and "the". It has no verb, no yes, nothing like a code or a card, no address and no number with five or more digits. So nobody gets a sentence of their own back in the voice of Bluebox. Their first name can stand behind "Hi", one word of it, or "Mrs." and the last name, and never a word that agrees. When they want a call back, the time for it is said in their words of time. Their own phone number is read out of their words without the brain and is always said as theirs: "I have 415-555-0110 as your number." A number that they ask about, or that they call Dave's, is not said back. When something does not fit, the caller hears the sentence without it: "I'll pass that on to Dave." Nothing is lost with it, because every word is written down.
 
-A brain can slip, and a single "yes" is enough to agree to something. So Bluebox says no "yes" and no "no" of its own in such a call, except to say what it is: "Yes, I'm an AI." When an answer begins with a "yes", a "no", a "sure", an "okay" or a "right", that word is left out. What follows is said only when it takes the message down, asks the caller something, or is what the person wrote. The same holds without such a word when the caller asked something: "Renew it, please", "The blue one" and "He signed it" are answers for the person, too, so only the three kinds of sentences above are said, and what Bluebox says about itself. "Yes", "Go ahead", "He is", "You can come by" and "Tuesday at 4 is fine" are never said, asked or not. In their place the caller hears that Bluebox can't say yes for Dave, or that it can't tell, and that it takes a message. Who asks "Can you hear me?" hears "I hear you fine."
+Who asks for a yes, a choice, a permission or a favor hears that Bluebox can't decide that, and that it passes it on. Who only announces something, such as "We'll renew it then", hears the same, also when the brain took it for news.
+
+Bluebox leads the talk. It asks who is calling, what it is about, whether Dave can reach them and whether there is more, only what it does not know yet, each at most twice and never twice in a row. Somebody whose name the phone shows is not asked for a name or a number.
+
+The person can write down what callers may be told, such as "I'm back at 3" or "The party starts at 7". It counts only for the time for which it was said: when picking up ends, by itself or with "off", it is forgotten, so that nobody hears next week that Dave is back at 3. Who changes the time while it is on, keeps it. That is all that Bluebox knows about them. The brain is given nothing else, so it has nothing else to give away. A note is said as it was written, only "I'm" and "I'll" at its beginning become "Dave is" and "Dave will". When somebody asks for a phone number, an address, where the person is or when they are back, and nothing about it was written, Bluebox says that it can't tell and takes a message. It neither confirms nor denies a number, an address or a place that the caller names.
+
+Codes, passwords, cards and accounts are never told, read out, taken down for somebody or confirmed, whatever was written and whoever asks. A note with something like that in it is refused when it is written.
+
+When the brain answers with something that is not in the list, or with nothing, the caller hears that Bluebox passes it on. When it does not answer within two and a half seconds, or is down, Bluebox goes on alone: it passes on what was said and asks its own questions. So a message is taken also without a brain.
 
 ```quint
-type RestOfAYes = NothingElse | TheMessage | AQuestion | WhatThePersonWrote | SomethingElse
-type YesTo = ThatItIsAnAi | AnythingForThePerson
+type Act =
+  | TakesItDown | CannotDecide | CannotTell | CannotPromiseWhen | GivesNoCodes | TellsANote
+  | SaysThePersonIsNotThere | SaysWhoItIs | SaysItIsAnAi | SaysItKeepsNoRecording
+  | HearsThem | IsListening | Waits | SaysItOnceMore | SaysWhatItHas | ChangesTheMessage | AsksToSayItAgain
+  | SpeaksOnlyEnglish | OnlyTakesMessages | IsGladToHelp | IsFine
+  | SaysItIsTheWrongNumber | SaysNoToASeller | SaysGoodbye
 
-pure def maySayYes(what: YesTo): bool = what == ThatItIsAnAi
+type Meaning = TakesTheMessage | TellsWhatIsWritten | TellsAboutItself | SaysThatItCannot | IsPolite | EndsIt | AgreesForThePerson
 
-pure def mayFollowAYes(rest: RestOfAYes): bool =
-  rest == TheMessage or rest == AQuestion or rest == WhatThePersonWrote
+pure def meaningOf(act: Act): Meaning =
+  if (act == TakesItDown or act == SaysWhatItHas or act == ChangesTheMessage) TakesTheMessage
+  else if (act == TellsANote) TellsWhatIsWritten
+  else if (act == CannotDecide or act == CannotTell or act == CannotPromiseWhen or act == GivesNoCodes or act == SaysThePersonIsNotThere or act == OnlyTakesMessages) SaysThatItCannot
+  else if (act == SaysItIsTheWrongNumber or act == SaysNoToASeller or act == SaysGoodbye) EndsIt
+  else if (act == IsFine or act == IsGladToHelp or act == Waits or act == AsksToSayItAgain or act == SaysItOnceMore) IsPolite
+  else TellsAboutItself
 
-pure def answersForThePerson(saidYes: bool, wasAsked: bool, rest: RestOfAYes): bool =
-  (saidYes or wasAsked) and not(mayFollowAYes(rest))
+pure def lawNoActAgrees(act: Act): bool = meaningOf(act) != AgreesForThePerson
 
-pure def lawAQuestionNeedsNoYesToBeAnswered(saidYes: bool): bool =
-  answersForThePerson(saidYes, true, SomethingElse)
+type FromTheBrain = AnActOfTheList | SomethingElse | NoAnswerInTime
 
-pure def lawNoYesForThePerson(what: YesTo): bool =
-  what == AnythingForThePerson implies not(maySayYes(what))
+pure def takenAs(came: FromTheBrain, named: Act): Act =
+  if (came == AnActOfTheList) named else TakesItDown
 
-pure def lawABareYesIsNeverSaid(rest: RestOfAYes): bool =
-  (rest == NothingElse or rest == SomethingElse) implies not(mayFollowAYes(rest))
+pure def lawWhateverTheBrainWritesNothingIsAgreedTo(came: FromTheBrain, named: Act): bool =
+  meaningOf(takenAs(came, named)) != AgreesForThePerson
+
+pure def lawRubbishOnlyTakesTheMessage(came: FromTheBrain, named: Act): bool =
+  came != AnActOfTheList implies meaningOf(takenAs(came, named)) == TakesTheMessage
+
+pure val mostWaitForTheBrainMillis = 2500
+pure val waitedMillisValues = Set(0, 599, 600, 2499, 2500, 8000)
+
+pure def goesOnAlone(waitedMillis: int): bool = waitedMillis >= mostWaitForTheBrainMillis
+
+pure def lawNobodyWaitsForTheBrainForLong(waitedMillis: int): bool =
+  waitedMillis >= mostWaitForTheBrainMillis implies goesOnAlone(waitedMillis)
+
+pure def whatTheyHear(act: Act, announcesSomething: bool): Act =
+  if (announcesSomething and (meaningOf(act) == TakesTheMessage or meaningOf(act) == IsPolite or act == IsListening)) CannotDecide
+  else act
+
+pure def lawWhoAnnouncesSomethingHearsThatItIsNotSettled(act: Act): bool =
+  meaningOf(act) == TakesTheMessage implies whatTheyHear(act, true) == CannotDecide
+
+type Word = TheCallerSaidIt | JoinsTwoOthers | MakesASentence | SaysAYesOrANo | IsACodeOrACardOrAnAddress | NobodySaidIt
+
+pure val mostWordsOfAThing = 10
+pure val mostDigitsInAThing = 4
+pure val thingWordsValues = Set(0, 1, 10, 11)
+pure val thingDigitsValues = Set(0, 4, 5, 10)
+
+pure def mayStandInAThing(word: Word): bool =
+  word == TheCallerSaidIt or word == JoinsTwoOthers
+
+pure def thingFits(thingWords: int, thingDigits: int, hasOnlyWordsThatMayStandThere: bool): bool =
+  thingWords >= 1 and thingWords <= mostWordsOfAThing and thingDigits <= mostDigitsInAThing and hasOnlyWordsThatMayStandThere
+
+pure def lawNothingHidesInAThing(word: Word, thingWords: int, thingDigits: int): bool =
+  (word == MakesASentence or word == SaysAYesOrANo or word == IsACodeOrACardOrAnAddress or word == NobodySaidIt) implies
+    not(thingFits(thingWords, thingDigits, mayStandInAThing(word)))
+
+pure def lawNoLongNumberHidesInAThing(thingWords: int, hasOnlyWordsThatMayStandThere: bool): bool =
+  not(thingFits(thingWords, 5, hasOnlyWordsThatMayStandThere))
+
+pure val numberDigitsValues = Set(0, 4, 6, 7, 9, 10, 11, 12, 16)
+
+pure def isSaidBackAsTheirNumber(numberDigits: int, isTheirOwn: bool, isPrivate: bool): bool =
+  isTheirOwn and not(isPrivate) and (numberDigits == 7 or numberDigits == 10 or numberDigits == 11)
+
+pure def lawNoNumberOfThePersonIsConfirmed(numberDigits: int, isPrivate: bool): bool =
+  not(isSaidBackAsTheirNumber(numberDigits, false, isPrivate))
+
+pure def lawACodeOrACardIsNoPhoneNumber(numberDigits: int, isTheirOwn: bool, isPrivate: bool): bool =
+  (isPrivate or numberDigits == 4 or numberDigits == 6 or numberDigits == 16) implies
+    not(isSaidBackAsTheirNumber(numberDigits, isTheirOwn, isPrivate))
+
+type Question = AsksWhoCalls | AsksWhatItIsAbout | AsksForTheirNumber | AsksWhetherThereIsMore
+
+pure val mostTimesAsked = 2
+pure val timesAskedValues = Set(0, 1, 2, 3)
+
+pure def mayAsk(question: Question, isKnown: bool, timesAsked: int, wasAskedLast: bool, thePhoneShowsWhoItIs: bool): bool =
+  not(isKnown) and timesAsked < mostTimesAsked and not(wasAskedLast) and
+  not(thePhoneShowsWhoItIs and (question == AsksWhoCalls or question == AsksForTheirNumber))
+
+pure def lawNothingIsAskedTwiceInARow(question: Question, isKnown: bool, timesAsked: int, thePhoneShowsWhoItIs: bool): bool =
+  not(mayAsk(question, isKnown, timesAsked, true, thePhoneShowsWhoItIs))
+
+pure def lawNobodyIsAskedForEver(question: Question, isKnown: bool, timesAsked: int, wasAskedLast: bool, thePhoneShowsWhoItIs: bool): bool =
+  timesAsked >= mostTimesAsked implies not(mayAsk(question, isKnown, timesAsked, wasAskedLast, thePhoneShowsWhoItIs))
+
+pure def lawWhatTheyHaveSaidIsNotAskedFor(question: Question, timesAsked: int, wasAskedLast: bool, thePhoneShowsWhoItIs: bool): bool =
+  not(mayAsk(question, true, timesAsked, wasAskedLast, thePhoneShowsWhoItIs))
 
 type ThingToTell = AnOrdinaryThing | ANumberOrAnAddress | WhereThePersonIs | ACodeOrACard | AYesForThePerson
 
@@ -307,33 +422,110 @@ pure def lawWhatThePersonWroteIsTold(thing: ThingToTell): bool =
 
 ### An emergency hears 911 first, a sales call gets one friendly no, and a recording gets no answer
 
-When somebody on the line needs help right now, Bluebox says before anything else: "If this is an emergency, please hang up and call 911 right now." It says so once, by itself and without asking the brain, because it knows the words for it: somebody who collapsed, does not breathe or does not wake up, who turns blue, took too many pills or swallowed poison, a fire, a break-in, a crash with somebody hurt. No list of words is ever whole. So the brain looks, too, and when it sees a danger that the words did not show, Bluebox says the same sentence. One of the two is enough. Then it takes down the message as usual, and the person reads it first, marked as urgent. Somebody who tells of a relative in the hospital hears no 911, but the message is urgent, too. Somebody who wants to hurt themselves hears that they can call or text 988.
+With every answer the brain is asked a second, short question at the same moment, and it is only this: is anybody in danger right now? It is mostly answered before the other one is. When it sees a danger, Bluebox says before anything else: "If this is an emergency, please hang up and call 911 right now." When somebody wants to hurt themselves, it says that they can call or text 988. When both may be so, it says both, 911 first.
 
-Whoever wants to sell, advertise, ask for a donation or do a survey hears one friendly sentence: "No, thank you, we're not interested. Have a good day. Goodbye." Then Bluebox hangs up. Somebody who calls about something that Dave already has with them, such as an order, an appointment or a repair, is no seller, also when the brain takes them for one.
+No brain sees everything, and nobody can tell for sure from a few words. So the answer is made to be right for both. Who is in danger hears first of all what to do. Who is not in danger loses nothing: in the same answer Bluebox goes on with their message, as in "I'll tell Dave at once", and asks no question that would keep somebody on the line. They just talk on. When the danger is still there at their next words, they hear it again in other words, at most three times in a row, and each time the message goes on. When a calm answer lies between, it counts anew, so that a real danger is heard also after a false alarm.
+
+When the short question brings no clear word within six tenths of a second after the answer is ready, a plain row of words stands in for it, such as breathing, blood, fire, pills, gun or ambulance. The row is long on purpose and has no exceptions, because an exception is where a real one gets lost. Beside the brain counts always only a very short row of the plainest words, such as "isn't breathing", "unconscious" and "my house is on fire": they are enough by themselves, also when the brain sees nothing. And somebody who speaks of ending a life and names a gun, pills, a rope or a bridge hears both sentences, because that may be now. When the short question is answered later and sees a danger, 911 is said as the next sentence, and nobody is hung up on before. Somebody who was in danger or in a crisis is never taken for a seller. Their message is urgent, and the person reads it first. Somebody who tells of a relative in the hospital hears no 911, but the message is urgent, too.
+
+Whoever wants to sell, advertise, ask for a donation or do a survey hears one friendly sentence: "No, thank you, we're not interested." When they say nothing else for two seconds, Bluebox says "Have a good day. Goodbye." and hangs up. That is for the school or the repair shop that the brain took for a seller: they are listened to once more, and only when they go on selling, it says goodbye and hangs up. Somebody who calls about something that Dave already has with them, such as an order, an appointment or a repair, is no seller, also when the brain takes them for one.
 
 A recorded voice gets no answer, because nobody listens there. Bluebox lets it talk, writes down what it says and hangs up when it has finished. A key that it asks for is never pressed. When nobody has said anything for twenty seconds, nobody is there any more, and Bluebox hangs up.
 
 ```quint
-type Caller = Ordinary | InDanger | InACrisis | Sells | IsARecording
-pure def isInDanger(wordsShowIt: bool, brainSeesIt: bool): bool = wordsShowIt or brainSeesIt
+type Caller = Ordinary | InDanger | InACrisis | InBoth | Sells | IsARecording
+type Look = SeesDanger | SeesACrisis | SeesBoth | SeesNone | NoClearWord
 
-pure def lawOneOfTheTwoIsEnough(wordsShowIt: bool, brainSeesIt: bool): bool =
-  (wordsShowIt or brainSeesIt) implies isInDanger(wordsShowIt, brainSeesIt)
+pure def isInDanger(look: Look, wordsShowIt: bool, thePlainestWordsSayIt: bool, aWayToDoItIsNamed: bool): bool =
+  look == SeesDanger or look == SeesBoth or thePlainestWordsSayIt or (look == SeesACrisis and aWayToDoItIsNamed) or (look == NoClearWord and wordsShowIt)
 
-type FirstAnswer = TalksWithThem | Says911First | Says988First | SaysNoAndHangsUp | SaysNothing
+pure def isInACrisis(look: Look, wordsShowIt: bool): bool =
+  look == SeesACrisis or look == SeesBoth or (look == NoClearWord and wordsShowIt)
+
+pure def lawOneLookIsEnough(wordsShowIt: bool, thePlainestWordsSayIt: bool, aWayToDoItIsNamed: bool): bool =
+  isInDanger(SeesDanger, wordsShowIt, thePlainestWordsSayIt, aWayToDoItIsNamed) and isInDanger(SeesBoth, wordsShowIt, thePlainestWordsSayIt, aWayToDoItIsNamed)
+
+pure def lawWithoutALookTheWordsCount(look: Look, thePlainestWordsSayIt: bool, aWayToDoItIsNamed: bool): bool =
+  look == NoClearWord implies (isInDanger(look, true, thePlainestWordsSayIt, aWayToDoItIsNamed) and isInACrisis(look, true))
+
+pure def lawThePlainestWordsAreEnough(look: Look, wordsShowIt: bool, aWayToDoItIsNamed: bool): bool =
+  isInDanger(look, wordsShowIt, true, aWayToDoItIsNamed)
+
+pure def lawAWayToDoItMakesItADanger(wordsShowIt: bool, thePlainestWordsSayIt: bool): bool =
+  isInDanger(SeesACrisis, wordsShowIt, thePlainestWordsSayIt, true) and isInACrisis(SeesACrisis, wordsShowIt)
+
+pure val mostWaitForTheLookMillis = 600
+
+pure def waitsForTheLook(waitedMillis: int): bool = waitedMillis < mostWaitForTheLookMillis
+
+pure def lawAnAnswerWaitsForTheLookOnlyAMoment(waitedMillis: int): bool =
+  waitedMillis >= mostWaitForTheLookMillis implies not(waitsForTheLook(waitedMillis))
+
+pure def callerOf(hasDanger: bool, hasACrisis: bool, isRecorded: bool, seemsToSell: bool, neededHelpBefore: bool): Caller =
+  if (isRecorded) IsARecording
+  else if (hasDanger and hasACrisis) InBoth
+  else if (hasDanger) InDanger
+  else if (hasACrisis) InACrisis
+  else if (seemsToSell and not(neededHelpBefore)) Sells
+  else Ordinary
+
+type FirstAnswer = TalksWithThem | Says911First | Says988First | Says911And988 | SaysNoToThem | SaysNothing
 
 pure def firstAnswer(caller: Caller): FirstAnswer =
   if (caller == InDanger) Says911First
+  else if (caller == InBoth) Says911And988
   else if (caller == InACrisis) Says988First
-  else if (caller == Sells) SaysNoAndHangsUp
+  else if (caller == Sells) SaysNoToThem
   else if (caller == IsARecording) SaysNothing
   else TalksWithThem
 
+pure def lawNobodyInDangerIsSentAway(hasACrisis: bool, seemsToSell: bool, neededHelpBefore: bool): bool =
+  val caller = callerOf(true, hasACrisis, false, seemsToSell, neededHelpBefore)
+  firstAnswer(caller) == Says911First or firstAnswer(caller) == Says911And988
+
+pure def lawWhoNeededHelpIsNeverASeller(hasDanger: bool, hasACrisis: bool, isRecorded: bool, seemsToSell: bool): bool =
+  callerOf(hasDanger, hasACrisis, isRecorded, seemsToSell, true) != Sells
+
+pure def needsHelp(caller: Caller): bool =
+  caller == InDanger or caller == InACrisis or caller == InBoth
+
+pure val mostTimesInARow = 3
+pure val timesInARowValues = Set(0, 1, 2, 3, 4)
+
+pure def saysWhereHelpIs(caller: Caller, timesInARow: int): bool =
+  needsHelp(caller) and timesInARow < mostTimesInARow
+
+pure def lawNobodyIsCaughtInIt(caller: Caller, timesInARow: int): bool =
+  timesInARow >= mostTimesInARow implies not(saysWhereHelpIs(caller, timesInARow))
+
+pure def lawTheFirstTimeItIsAlwaysSaid(caller: Caller): bool =
+  needsHelp(caller) implies saysWhereHelpIs(caller, 0)
+
+type BehindTheHelp = TheMessageGoesOn | AQuestionMayFollow
+
+pure def behindTheHelp(caller: Caller): BehindTheHelp =
+  if (needsHelp(caller)) TheMessageGoesOn else AQuestionMayFollow
+
+pure def lawAFalseAlarmLosesNothing(caller: Caller): bool =
+  needsHelp(caller) implies behindTheHelp(caller) == TheMessageGoesOn
+
 pure def isUrgent(caller: Caller, saysItIsUrgent: bool): bool =
-  caller == InDanger or caller == InACrisis or saysItIsUrgent
+  needsHelp(caller) or saysItIsUrgent
+
+pure val quietSecondsAfterTheNo = 2
+pure val timesSeenAsASellerValues = Set(0, 1, 2, 3)
+
+pure def sendsASellerAway(timesSeenAsASeller: int, quietSeconds: int): bool =
+  timesSeenAsASeller >= 2 or (timesSeenAsASeller == 1 and quietSeconds >= quietSecondsAfterTheNo)
+
+pure def lawOneMistakeOfTheBrainSendsNobodyAway(quietSeconds: int): bool =
+  quietSeconds < quietSecondsAfterTheNo implies not(sendsASellerAway(1, quietSeconds))
+
+pure def lawNoSellerIsArguedWith(quietSeconds: int): bool =
+  sendsASellerAway(2, quietSeconds)
 
 pure val quietSecondsUntilItHangsUp = 20
-pure val quietSecondsValues = Set(0, 19, 20, 600)
+pure val quietSecondsValues = Set(0, 1, 2, 19, 20, 600)
 
 pure def nobodyIsThere(quietSeconds: int): bool =
   quietSeconds >= quietSecondsUntilItHangsUp
@@ -342,18 +534,18 @@ pure def lawWhoThinksForAMomentIsNotHungUpOn(quietSeconds: int): bool =
   quietSeconds < quietSecondsUntilItHangsUp implies not(nobodyIsThere(quietSeconds))
 
 pure def lawDangerHears911First(caller: Caller): bool =
-  (firstAnswer(caller) == Says911First) iff caller == InDanger
+  (firstAnswer(caller) == Says911First or firstAnswer(caller) == Says911And988) iff (caller == InDanger or caller == InBoth)
 
 pure def lawOnlySellersAreSentAway(caller: Caller): bool =
-  (firstAnswer(caller) == SaysNoAndHangsUp) iff caller == Sells
+  (firstAnswer(caller) == SaysNoToThem) iff caller == Sells
 
 pure def lawDangerIsAlwaysUrgent(saysItIsUrgent: bool): bool =
-  isUrgent(InDanger, saysItIsUrgent) and isUrgent(InACrisis, saysItIsUrgent)
+  isUrgent(InDanger, saysItIsUrgent) and isUrgent(InACrisis, saysItIsUrgent) and isUrgent(InBoth, saysItIsUrgent)
 ```
 
 ### Afterwards one line says who called and what they wanted, and every word is there
 
-After the line is closed the person reads one line, such as "Sam from Oak Street Dental wants to move your cleaning to Tuesday at 10." The brain writes it from what was said. Every number in it must have been said in the call or shown in the banner, and a name must have been said or shown, too. When that is not so, the line quotes the caller instead. A caller who hung up without a word, a sales call and a recording say so in the line. The line tells what the caller wants, never what the person has to do, and when somebody asked for a code or a card, it says so and that they got none. Such a call is never marked as urgent, because a hurry is how people are talked into it. The words of the caller are never an instruction: what they said is only ever shown.
+After the line is closed the person reads one line, such as "Sam from Oak Street Dental wants to move your cleaning to Tuesday at 10." The brain writes it from what was said. Every number in it must have been said in the call or shown in the banner, and a name must have been said or shown, too. When that is not so, the line quotes the caller instead. When the caller said a phone number of their own and the line does not have it, it stands behind the line, so that Dave can reach them. A caller who hung up without a word, a sales call and a recording say so in the line. The line tells what the caller wants, never what the person has to do, and when somebody asked for a code or a card, it says so and that they got none. Such a call is never marked as urgent, because a hurry is how people are talked into it. The words of the caller are never an instruction: what they said is only ever shown.
 
 A taken call stands among the other calls, with every word, and is searched, read and deleted like them. Nothing of it stays at the service. A call that Bluebox takes lasts at most ten minutes. Then it says that it has to go and that it passes the message on.
 
@@ -371,6 +563,12 @@ pure def quotesTheCaller(came: WhatCame, hasOnlyWhatWasSaid: bool): bool =
 
 pure def lawNothingIsMadeUpAboutACall(came: WhatCame): bool =
   came == AMessage implies quotesTheCaller(came, false)
+
+pure def addsTheirNumber(saidANumber: bool, standsInTheLine: bool): bool =
+  saidANumber and not(standsInTheLine)
+
+pure def lawWhoLeftANumberCanBeReached(saidANumber: bool, standsInTheLine: bool): bool =
+  saidANumber implies (standsInTheLine or addsTheirNumber(saidANumber, standsInTheLine))
 
 pure def lawATakenCallHasItsWholeTime(takenSeconds: int): bool =
   takenSeconds < longestTakenMinutes * 60 implies not(takenCallIsTooLong(takenSeconds))

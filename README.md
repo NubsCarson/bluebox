@@ -379,21 +379,21 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,669 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,740 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 36 | A copied voice needs the speaker's consent. A voice in use cannot be deleted. Without a key nothing speaks, and no engine on your computer steps in unasked |
-| [`spec/policy/index.md`](spec/policy/index.md) | 117 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
-| [`spec/call/index.md`](spec/call/index.md) | 124 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
-| [`spec/call/errand.md`](spec/call/errand.md) | 24 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
-| [`spec/call/quick.md`](spec/call/quick.md) | 216 | It answers at once, never talks over somebody who is not done, and goes on where it was cut off |
+| [`spec/policy/index.md`](spec/policy/index.md) | 118 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
+| [`spec/call/index.md`](spec/call/index.md) | 126 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
+| [`spec/call/errand.md`](spec/call/errand.md) | 26 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
+| [`spec/call/quick.md`](spec/call/quick.md) | 250 | It answers at once, never talks over somebody who is not done, and goes on where it was cut off |
 | [`spec/call/talk.md`](spec/call/talk.md) | 61 | The same on lines without live ears. It never agrees to another day than the one you asked for |
-| [`spec/call/hold.md`](spec/call/hold.md) | 37 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
-| [`spec/call/pickup.md`](spec/call/pickup.md) | 74 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking. Nobody who calls gets a yes, and all of them together get thirty minutes a day |
+| [`spec/call/hold.md`](spec/call/hold.md) | 43 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
+| [`spec/call/pickup.md`](spec/call/pickup.md) | 98 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking. Whatever the brain writes, nobody who calls gets a yes. Danger hears 911 first, and a false alarm loses nothing. All callers together get thirty minutes a day |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 42 | An agent can never connect itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 12 | The four above agree with each other |
-| [`spec/core/agents.md`](spec/core/agents.md) | 32 | One Bluebox runs on a Mac, and no agent calls the same number a second time by itself. None is told to call when nobody pays for it, and Bluebox says that it is gone only when nothing of it is left |
+| [`spec/core/agents.md`](spec/core/agents.md) | 34 | One Bluebox runs on a Mac, and no agent calls the same number a second time by itself. None is told to call when nobody pays for it, and Bluebox says that it is gone only when nothing of it is left |
 | [`spec/core/home.md`](spec/core/home.md) | 10 | Nothing is deleted while a line may be open, and the voice you picked is the one that speaks. Deleting all calls takes every name and number with them |
 | [`spec/core/plans.md`](spec/core/plans.md) | 16 | Each price is above what it costs. Nothing is sold while it is switched off |
 | [`spec/core/link.md`](spec/core/link.md) | 88 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |

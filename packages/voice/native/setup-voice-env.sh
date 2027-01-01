@@ -214,8 +214,8 @@ PLIST
       swiftc -O "$SCRIPT_DIR/bluebox-phone-ui.swift" -o "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
       chmod 700 "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
       sign_app "$HELPER_APP"
-      # macOS holds its yes for the old build, and switching that off and on does not help the new one. So it asks afresh.
-      if [[ "$REBUILD_HELPER" == "1" ]] && is_the_bluebox_of_this_account; then tccutil reset Accessibility dev.bluebox.helper >/dev/null 2>&1 || true; fi
+      # macOS holds its yes for the old build, also after an uninstall, and switching that off and on does not help the new one. So it asks afresh.
+      if is_the_bluebox_of_this_account; then tccutil reset Accessibility dev.bluebox.helper >/dev/null 2>&1 || true; fi
       rm -f "$BIN_DIR/bluebox-phone-ui"
       ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
     else

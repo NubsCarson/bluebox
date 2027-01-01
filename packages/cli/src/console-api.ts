@@ -74,6 +74,7 @@ import {
 import { createErrands, type Errands } from "./errand.ts";
 import { findPlaces } from "./find.ts";
 import { NOT_A_NAME_MESSAGE, nameInTask, readCallerName, saveCallerName } from "./first-words.ts";
+import { forgetTheRings } from "./pick-up/rings.ts";
 import { describeCallEnds, forgetNames, isTheIPhoneReady, nameNumber, readNames, rememberTheIPhone, type HomeCalls } from "./home-calls.ts";
 import { SIGNED_IN_ROUTE, createMacSignIn } from "./mac-key.ts";
 import { SAID_TO_OTHERS, thatWasAMistake } from "./never-list.ts";
@@ -1095,6 +1096,7 @@ export function createLiveConsoleApiHandler(options: {
     allForgotten: async () => {
       errands?.forgetAll();
       forgetNames(options.store.dataDir);
+      forgetTheRings(options.store.dataDir);
       await Effect.runPromise(options.store.forgetWhoWasCalled());
       session.auditEvents.length = 0;
       appendAudit(session, "call", "Deleted all calls with every word, name and number", "Human Operator", "Deleted all calls");

@@ -39,7 +39,7 @@ export function callsOfTheOpenBluebox(dataDir: string, root?: string): AppCalls 
   return {
     find: (asked) => ask("POST", "find", asked, LONGEST_LOOK_MS, (gives) => gives as FindView),
     start: (app, wish) => ask("POST", "call", { ...wish, app }, LONGEST_START_MS, (gives) => gives as StartView),
-    dial: (callId) => ask("POST", "dial", { callId }, LONGEST_START_MS, () => null),
+    dial: (callId, again) => ask("POST", "dial", { callId, again }, LONGEST_START_MS, () => null),
     errands: () => ask("GET", "errands", undefined, LONGEST_LOOK_MS, (gives) => (isRecord(gives) && Array.isArray(gives.errands) ? (gives.errands as readonly ErrandView[]) : [])),
     stop: (errandId) => ask("POST", "stop-errand", { errandId }, LONGEST_LOOK_MS, () => null),
     past: (asked) => ask("GET", `calls?${new URLSearchParams(asked).toString()}`, undefined, LONGEST_LOOK_MS, (gives) => gives as EarlierCalls),

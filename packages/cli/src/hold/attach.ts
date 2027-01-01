@@ -29,7 +29,7 @@ const LOG_OF_THE_KEYS: Readonly<Partial<Record<Hold.KeypadSays, string>>> = {
 };
 const SPEAKING_IS_OVER: ReadonlySet<string | undefined> = new Set(["spoke", "unsaid", "error"]);
 
-type Talk = Pick<HoldHost, "greet" | "introduce" | "answer" | "say" | "finish" | "trouble" | "openAfterMs"> & Partial<Pick<HoldHost, "theyStopped" | "heardNothing" | "sayGoodbye" | "log">> & { readonly keypad?: Keypad };
+type Talk = Pick<HoldHost, "greet" | "introduce" | "answer" | "say" | "finish" | "trouble" | "openAfterMs"> & Partial<Pick<HoldHost, "greetUnheard" | "theyStopped" | "theyTalkedOverUs" | "isOurEcho" | "heardNothing" | "sayGoodbye" | "log">> & { readonly keypad?: Keypad };
 
 export interface HoldLine extends Talk {
   readonly hosted: HostedCall;
@@ -38,6 +38,7 @@ export interface HoldLine extends Talk {
   readonly soundRate: number;
   readonly toneLoudness: number;
   readonly rate: HoldHost["rate"];
+  readonly isOnTheMac?: boolean;
   readonly show: (line: string) => void;
   readonly note: (text: string) => void;
   readonly isSpeaking: () => boolean;
@@ -116,7 +117,7 @@ function listenThrough(hearLive: NonNullable<HostedCall["hearLive"]>, rate: numb
       onNothing: () => tell({ kind: "nothing" }),
       onGone: (cause) => tell({ kind: "gone", cause }),
     });
-    return { play: ears.hear, rest: ears.rest, close: ears.close };
+    return { play: ears.hear, rest: ears.rest, close: ears.close, lateMs: ears.lateMs };
   };
 }
 
@@ -139,10 +140,14 @@ export function holdTheLine(line: HoldLine): HeldLine {
     holdMinutes: line.holdMinutes,
     openAfterMs: line.openAfterMs,
     rate: line.rate,
+    isOnTheMac: line.isOnTheMac === true,
     greet: line.greet,
+    greetUnheard: line.greetUnheard,
     introduce: line.introduce,
     answer: line.answer,
     theyStopped: line.theyStopped ?? nothing,
+    theyTalkedOverUs: line.theyTalkedOverUs,
+    isOurEcho: line.isOurEcho,
     heardNothing: line.heardNothing ?? nothing,
     log: line.log ?? nothing,
     say: line.say,
@@ -172,6 +177,7 @@ export interface MacHold {
   readonly pickedUp: () => void;
   readonly isKept: () => boolean;
   readonly isWaiting: () => boolean;
+  readonly earsAreLate: () => boolean;
   readonly isQuiet: () => boolean;
   readonly mayTalk: () => boolean;
   readonly isOld: (words?: string) => boolean;
@@ -180,7 +186,7 @@ export interface MacHold {
 
 export type MacTalk = Omit<Talk, "openAfterMs" | "say">;
 
-export function holdTheMacLine(line: Omit<HoldLine, "openAfterMs" | "rate" | "toneLoudness" | "isSpeaking">): MacHold {
+export function holdTheMacLine(line: Omit<HoldLine, "openAfterMs" | "rate" | "isOnTheMac" | "toneLoudness" | "isSpeaking">): MacHold {
   let isSounding = false;
   let isKept = false;
   let isPickedUp = false;
@@ -188,6 +194,7 @@ export function holdTheMacLine(line: Omit<HoldLine, "openAfterMs" | "rate" | "to
     ...line,
     openAfterMs: (Call.quietSecondsBeforeTheOpening - Call.quietSecondsAtFirst("MacContinuity")) * 1000,
     rate: KEEPER_RATE,
+    isOnTheMac: true,
     toneLoudness: MAC_TONE_LOUDNESS,
     isSpeaking: () => isSounding,
   });
@@ -203,6 +210,7 @@ export function holdTheMacLine(line: Omit<HoldLine, "openAfterMs" | "rate" | "to
     },
     isKept: () => isKept,
     isWaiting: () => isKept && !keeper.personIsThere(),
+    earsAreLate: () => isKept && keeper.earsAreLate(),
     isQuiet: () => isKept && keeper.line() === "QuietLine",
     mayTalk: () => !isKept || keeper.mayTalk(),
     isOld: (words) => isKept && keeper.isOld(words),

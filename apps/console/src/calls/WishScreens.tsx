@@ -16,8 +16,12 @@ const MOST_NAME_LETTERS = 40;
 const MOST_ANSWER_LETTERS = 200;
 const NOT_SURE = "Not sure this fits.";
 
-function WhereItIs({ place }: { readonly place: WishPlace & { readonly town?: string } }) {
-  const lines = [[place.street, place.town ?? ""].filter((each) => each !== "").join(", "), numberUnder(place)].filter((each) => each !== "");
+function streetAndTown({ street, town }: WishPlace): string {
+  return [street, town].filter((each) => each !== "").join(", ");
+}
+
+function WhereItIs({ place }: { readonly place: WishPlace }) {
+  const lines = [streetAndTown(place), numberUnder(place)].filter((each) => each !== "");
   return (
     <>
       <span className="text-xl leading-snug font-semibold tracking-tight break-words sm:text-2xl">{placeName(place)}</span>
@@ -162,7 +166,7 @@ function ThisCall({ wish: { places, task, says, mayTell }, withOne = false, chil
           {places.map((place) => (
             <li key={place.number} className="flex flex-wrap items-baseline justify-between gap-x-4 border-t border-border px-6 py-3 text-lg first:border-t-0 sm:px-8">
               <span className="font-semibold break-words">{placeName(place)}</span>
-              <span className="text-muted-foreground">{withOne ? [numberUnder(place), place.street].filter((each) => each !== "").join(" · ") : numberUnder(place)}</span>
+              <span className="text-muted-foreground">{withOne ? [numberUnder(place), streetAndTown(place)].filter((each) => each !== "").join(" · ") : numberUnder(place)}</span>
             </li>
           ))}
         </ul>
@@ -234,7 +238,7 @@ function GoingOut({ wish, now }: { readonly wish: ReadyWish; readonly now: HomeN
   if (isAboutTheName) return <WhoIsItFor callsFor={calledFor} />;
   if (first === undefined) return null;
   const isOne = places.length === 1;
-  const under = [isOne ? numberUnder(first) : howManyAreAsked(wish), isOne ? first.street : ""].filter((each) => each !== "").join(" · ");
+  const under = [isOne ? numberUnder(first) : howManyAreAsked(wish), isOne ? streetAndTown(first) : ""].filter((each) => each !== "").join(" · ");
   return (
     <>
       <div className="flex shrink-0 flex-col gap-1">

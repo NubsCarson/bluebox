@@ -876,11 +876,14 @@ function createMacSpeech(params: {
   const { store, callId, voiceId } = params;
   const goodbye = watchGoodbye(params.hangUp);
   let turnCount = 0;
+  let theySpoke = false;
   return {
     goodbye,
     turnCount: () => turnCount,
+    theySpoke: () => theySpoke,
     recordTurn: (speaker: "TurnAgent" | "TurnCaller", text: string) => {
       turnCount += 1;
+      theySpoke ||= speaker === "TurnCaller";
       void Effect.runPromise(store.recordCallTurn({ callId, speaker, text })).catch(() => undefined);
     },
     speak: (text: string, when: WhenToBegin = "now"): string => {
@@ -1246,7 +1249,7 @@ async function runLiveDuplexSession(params: {
   const stopAsked = () => shuttingDown || store.lastStop() !== stopsAtStart || isMarkedToStop(line);
   const hangUpAfterGoodbye = () => void shutdown("goodbye");
   const speech = createMacSpeech({ store, callId, voiceId, voice: () => duplex, bridge: () => bridge, hangUp: hangUpAfterGoodbye });
-  const { goodbye, turnCount } = speech;
+  const { goodbye, turnCount, theySpoke } = speech;
   const firstRing = listenForTheFirstRing(() => writeProgress(ctx, "[bluebox] The line has sound.\n"));
   const stopWatching = watchCallStop(store, () => callId, (signal) => {
     if (!shuttingDown || !isIPhoneTrouble(overOutcome)) stoppedBy = signal.reason;
@@ -1322,8 +1325,10 @@ async function runLiveDuplexSession(params: {
             void shutdown(stoppedBy);
           },
           onGone: (trouble) => {
-            const rangOut = turnCount() === 0 && firstRing.onlyRang() && trouble === undefined;
-            const whyOver = rangOut ? NOBODY_PICKED_UP_OUTCOME : somebodyIsThere() ? THEY_HUNG_UP_OUTCOME : trouble === undefined ? NOBODY_PICKED_UP_OUTCOME : IPHONE_WORDS[trouble];
+            const onlyRang = turnCount() === 0 && (firstRing.onlyRang() || !pickedUp);
+            const whyItIsOver = Call.whyItIsOver(!firstRing.wasSilent() || theySpoke(), onlyRang);
+            const inWords = { NoSoundOfTheLine: IPHONE_WORDS.NoSound, NobodyAnswered: NOBODY_PICKED_UP_OUTCOME, TheyHungUp: THEY_HUNG_UP_OUTCOME }[whyItIsOver];
+            const whyOver = trouble === undefined || somebodyIsThere() ? inWords : IPHONE_WORDS[trouble];
             if (!goodbye.isSaid()) overOutcome = whyOver;
             void shutdown(whyOver);
           },
@@ -1382,7 +1387,7 @@ async function runLiveDuplexSession(params: {
         } catch {
           return;
         }
-        if (turnCount() === 0) firstRing.take(evt);
+        if (turnCount() === 0 || !firstRing.wasHeard()) firstRing.take(evt);
         talk.take(evt);
       });
     }

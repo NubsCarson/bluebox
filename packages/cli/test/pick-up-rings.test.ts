@@ -1,8 +1,15 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It waits some rings, takes only the callers that the person gave it, and stays out when they are busy"
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { CallRecord } from "@bluebox/phone";
 import { expect, test } from "vitest";
-import { countTheRings, isForThePerson, mayBeTakenAgain, readWhatRings, talkedWithCallers, watchTheRings, type SeenCaller, type WhatRings } from "../src/pick-up/rings.ts";
+import { VOICE_LINES_FOLDER } from "../src/hosted-call.ts";
+import { getReadyForACaller } from "../src/pick-up/desk.ts";
+import { countTheRings, forgetTheRings, isForThePerson, mayBeTakenAgain, readWhatRings, ringsToday, talkedWithCallers, watchTheRings, type SeenCaller, type WhatRings } from "../src/pick-up/rings.ts";
 import { wishInWords, type PickUpWish } from "../src/pick-up/wish.ts";
+import { withDataDir } from "./call-rig.ts";
+import { READY_VOICES, withCloud } from "./cloud-rig.ts";
 
 const WISH: PickUpWish = { isOn: true, until: null, rings: 2, contacts: "AllRingThrough", names: [], takesStrangers: true, mayTell: [], voiceId: "" };
 const STRANGER: SeenCaller = { shown: "(415) 555-0142", number: "4155550142", kind: "Number", isFaceTime: false, isScreened: false };
@@ -103,8 +110,8 @@ test('the same caller is taken three times an hour, and nobody runs up the bill 
   expect(mayBeTakenAgain(STRANGER, Array.from({ length: 40 }, (_, i) => taken(70 + i, `+1415555${String(1000 + i)}`)), now)).toBe(false);
 });
 
-// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
-test('callers together get thirty minutes a day, and then the phone just rings and the person reads why (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', () => {
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day"
+test('callers together get thirty minutes a day, and then the phone just rings and the person reads why (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day")', () => {
   const now = 100 * 3_600_000;
   const talked = (minutesAgo: number, talkedSeconds: number | undefined, lastedSeconds = 600, pickedUp = 1) =>
     ({ destination: `+1415555${String(1000 + minutesAgo)}`, createdAt: now - minutesAgo * 60_000, endedAt: now - minutesAgo * 60_000 + lastedSeconds * 1000, metadataJson: JSON.stringify({ pickedUp, talkedSeconds }) }) as CallRecord;
@@ -119,17 +126,28 @@ test('callers together get thirty minutes a day, and then the phone just rings a
   expect(wishInWords(WISH, now, 1741).join(" ")).toContain("The 30 minutes a day for callers are used up, so your phone just rings for now.");
 });
 
-test('who only rings and hangs up cannot empty the plan either: Bluebox gets ready for a hundred rings a day (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', () => {
-  let now = 0;
-  const rings = countTheRings(() => now);
-  for (let ring = 0; ring < 100; ring += 1) {
-    expect(rings.mayGetReady()).toBe(true);
-    rings.gotReady();
-    now += 6_000;
+test('who only rings and hangs up cannot empty the plan either: Bluebox gets ready for a hundred rings a day (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day")', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-rings-"));
+  let now = 24 * 3_600_000;
+  const afterARestart = () => countTheRings(dir, () => now);
+  try {
+    for (let ring = 0; ring < 100; ring += 1) {
+      const rings = afterARestart();
+      expect(rings.mayGetReady()).toBe(true);
+      rings.gotReady();
+      now += 6_000;
+    }
+    expect(afterARestart().mayGetReady()).toBe(false);
+    expect(wishInWords({ ...WISH, until: null }, now, 0, ringsToday(dir, now).length).join(" ")).toContain("It rang 100 times within a day, so your phone just rings for now.");
+    now = 48 * 3_600_000;
+    expect(afterARestart().mayGetReady()).toBe(true);
+    for (let ring = 0; ring < 100; ring += 1) afterARestart().gotReady();
+    expect(afterARestart().mayGetReady()).toBe(false);
+    forgetTheRings(dir);
+    expect(afterARestart().mayGetReady()).toBe(true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
-  expect(rings.mayGetReady()).toBe(false);
-  now = 24 * 3_600_000;
-  expect(rings.mayGetReady()).toBe(true);
 });
 
 test('what the helper tells is read, and something else is nobody who calls (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', () => {
@@ -138,3 +156,26 @@ test('what the helper tells is read, and something else is nobody who calls (spe
   expect(readWhatRings({ calls: [{ kind: "Odd" }] })?.calls[0]?.kind).toBe("Unclear");
   expect(readWhatRings(undefined)).toBeUndefined();
 });
+
+test('switching on fetches the sound of every sentence once, and a ring never waits for more than the most important ones (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / The caller hears first whose phone it is, and whoever asks is told that it is an AI")', async () => {
+  await withDataDir((dir) =>
+    withCloud(async (cloud) => {
+      cloud.give(dir);
+      cloud.voices = READY_VOICES;
+      const voiceId = READY_VOICES[0]?.id ?? "";
+      const fetched = async (itRings: boolean) => {
+        const before = cloud.of("/tts/bytes").length;
+        (await getReadyForACaller(dir, { name: "Dave", mayTell: [] }, voiceId, itRings)).close();
+        return cloud.of("/tts/bytes").length - before;
+      };
+      const all = await fetched(false);
+      expect(all).toBeGreaterThan(50);
+      expect(await fetched(true)).toBe(1);
+      fs.rmSync(path.join(dir, VOICE_LINES_FOLDER), { recursive: true, force: true });
+      const inAHurry = await fetched(true);
+      expect(inAHurry).toBeGreaterThan(20);
+      expect(inAHurry).toBeLessThan(40);
+      expect(await fetched(false)).toBe(all - inAHurry + 1);
+    }),
+  );
+}, 30_000);

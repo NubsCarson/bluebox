@@ -2,6 +2,7 @@
 import { ChildProcess, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { writeProgram } from "./pretend-program.ts";
 
 interface Starting {
   readonly file: string;
@@ -13,6 +14,7 @@ if (!path.isAbsolute(folder)) throw new Error("Use it like this: node pretend-ma
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const bin = path.join(folder, "bin");
 const dataDir = path.join(folder, "bluebox");
+const BY_PATH: ReadonlySet<string> = new Set(["/usr/bin/id", "/usr/bin/stat"]);
 const NOTHING_LIKE_THAT = path.join(bin, "not-on-the-pretend-mac");
 const OWNER = "Ann Example";
 
@@ -23,7 +25,7 @@ function findPython(): string {
 
 function write(file: string, lines: readonly string[]): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, ["#!/bin/sh", `M='${folder}'`, 'log() { echo "$*" >> "$M/events"; }', ...lines, ""].join("\n"), { mode: 0o755 });
+  writeProgram(file, [`M='${folder}'`, 'log() { echo "$*" >> "$M/events"; }', ...lines]);
 }
 
 function run(program: string): string {
@@ -35,6 +37,7 @@ function furnish(helperVersion: number): void {
   const devices = [
     device("Desk Mic", "BuiltInMicrophoneDevice", true, false),
     device("BlackHole 2ch", "BlackHole2ch_UID", true, true),
+    device("BlackHole 16ch", "BlackHole16ch_UID", true, true),
     device("Speakers", "BuiltInSpeakerDevice", false, true),
   ];
   write(path.join(bin, "open"), [
@@ -43,6 +46,8 @@ function furnish(helperVersion: number): void {
     'log "dialed ${1#tel:}"; printf %s "${1#tel:}" > "$M/call-window"',
   ]);
   write(path.join(bin, "id"), [`echo '${OWNER}'`]);
+  write(path.join(bin, "pkgutil"), ["echo 'package-id: audio.existential.BlackHole2ch'"]);
+  write(path.join(bin, "stat"), ['if [ -e "$M/sound-part-came" ]; then /bin/cat "$M/sound-part-came"; else exit 1; fi']);
   write(path.join(bin, "osascript"), ['if [ -e "$M/no-contacts" ]; then echo "Not authorized to send Apple events to Contacts. (-1743)" >&2; exit 1; fi', run("pretend-contacts.ts")]);
   write(path.join(bin, "python"), [run("pretend-bridge.ts")]);
   write(path.join(dataDir, "bin", "bluebox-audio-tap"), [
@@ -63,6 +68,7 @@ function furnish(helperVersion: number): void {
   ]);
   write(path.join(dataDir, "bin", "bluebox-phone-ui"), [
     'NONE=\'{"ok":false,"trusted":true,"error":"button_not_found","visibleButtons":[]}\'',
+    'if [ "$1" = doctor ] && [ -e "$M/too-slow-once" ]; then /bin/rm "$M/too-slow-once"; exit 0; fi',
     `if [ "$1" = doctor ]; then if [ -e "$M/may-not-press" ]; then T=false; else T=true; fi; echo "{\\"ok\\":true,\\"version\\":${String(helperVersion)},\\"trusted\\":$T}"; exit 0; fi`,
     'if [ "$1" = status ]; then',
     '  if [ -e "$M/on-the-line" ]; then echo \'{"ok":true,"buttons":[{"title":"End"}]}\'',
@@ -88,8 +94,8 @@ function onlyPretendPrograms(python: string): void {
   const { spawn: start } = own;
   const nameHere = (file: string): string => {
     if (known.has(file) || file.startsWith(`${folder}${path.sep}`)) return file;
-    const here = path.join(bin, file === "/usr/bin/id" ? "id" : file);
-    if (!file.includes(path.sep) || file === "/usr/bin/id") return fs.existsSync(here) ? here : NOTHING_LIKE_THAT;
+    const here = path.join(bin, BY_PATH.has(file) ? path.basename(file) : file);
+    if (!file.includes(path.sep) || BY_PATH.has(file)) return fs.existsSync(here) ? here : NOTHING_LIKE_THAT;
     fs.appendFileSync(path.join(folder, "refused"), `${file}\n`);
     return NOTHING_LIKE_THAT;
   };

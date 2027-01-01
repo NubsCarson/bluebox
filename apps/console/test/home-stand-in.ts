@@ -6,7 +6,7 @@ import { testRecording } from "./stand-in.ts";
 type Row = Call.CallSession & { readonly task: string; readonly startedAt: number };
 type Fields = Readonly<Record<string, unknown>>;
 type Said = { readonly speaker: Call.TurnSpeaker; readonly text: string; readonly at: number };
-type Place = Pick<ErrandPlace, "name" | "number"> & { readonly street: string | null };
+type Place = Pick<ErrandPlace, "name" | "number"> & { readonly street: string | null; readonly town: string | null };
 type Outcome = Pick<ErrandView, "ending" | "answer" | "proof">;
 type Asked = { readonly who: string; readonly what: string };
 
@@ -270,7 +270,7 @@ export class HomeStandIn {
     const typed = TYPED.exec(who)?.[0] ?? "";
     const number = known?.[0] ?? normalizePhoneNumber(typed || who);
     const wish = { who, what };
-    if (number !== undefined) return this.#ready(wish, [{ name: this.names[number] ?? (who.replace(typed, "").replace(/[\s,]+$/, "") || formatPhoneDisplay(number)), number, street: null }], hasAsked);
+    if (number !== undefined) return this.#ready(wish, [{ name: this.names[number] ?? (who.replace(typed, "").replace(/[\s,]+$/, "") || formatPhoneDisplay(number)), number, street: null, town: null }], hasAsked);
     const found = lookUp(who === "" ? what : who);
     if ((found.length === 1 && found[0]?.isGuess !== true) || isAnyOfASort(who === "" ? what : who)) return this.#ready(wish, found, hasAsked);
     if (found.length > 0) return this.#show(wish, { state: "choose", wishId: "", found }, hasAsked);
@@ -295,7 +295,7 @@ export class HomeStandIn {
     }
     if (view.state === "ask" && view.kind === "number" && !hasNoNumberYet(answer)) {
       const number = normalizePhoneNumber(answer) ?? "";
-      return this.#ready(asked, [{ name: asked.who, number, street: null }], true);
+      return this.#ready(asked, [{ name: asked.who, number, street: null, town: null }], true);
     }
     return this.#read({ who: answer, what: asked.what }, true);
   }
@@ -485,17 +485,17 @@ export class HomeStandIn {
   }
 }
 
-const PIZZA: Place = { name: "Luigi's Pretty Good Pizza", number: "+16155550142", street: null };
+const PIZZA: Place = { name: "Luigi's Pretty Good Pizza", number: "+16155550142", street: null, town: null };
 const HOTELS: readonly Place[] = [
-  { name: "The Almost Grand Hotel", number: "+14155550131", street: null },
-  { name: "The Sleepy Moose", number: "+14155550133", street: null },
+  { name: "The Almost Grand Hotel", number: "+14155550131", street: null, town: null },
+  { name: "The Sleepy Moose", number: "+14155550133", street: null, town: null },
 ];
 
 export function withPast(home: HomeStandIn): void {
   home.ready();
   home.policy = { ...home.policy, addressBook: [MOM, DENTIST, PIZZA.number, ...HOTELS.map(({ number }) => number)] };
   home.names = { [MOM]: "Mom", [DENTIST]: "Dentist", ...Object.fromEntries([PIZZA, ...HOTELS].map(({ name, number }) => [number, name])) };
-  const [mom, dentist] = [{ name: "Mom", number: MOM, street: null }, { name: "Dentist", number: DENTIST, street: null }];
+  const [mom, dentist] = [{ name: "Mom", number: MOM, street: null, town: null }, { name: "Dentist", number: DENTIST, street: null, town: null }];
   home.hadCall([dentist], "Move my appointment to next week.", "TheyHungUp", { ending: "GotIt", answer: "Moved to Tuesday, January 5, at 10:30.", proof: "Tuesday at 10:30? That's right." }, 74);
   home.hadCall([mom], "Ask if she needs anything from the store.", "TheyHungUp", NO_OUTCOME, 50, [["TurnAgent", `${SAYS_FIRST} Do you need anything from the store?`], ["TurnCaller", "Tell Rose to call me herself."]]);
   home.hadCall([dentist], "Ask what a cleaning costs.", "NoAnswer", { ending: "NobodyPickedUp", answer: null, proof: null }, 26);

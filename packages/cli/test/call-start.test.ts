@@ -4,8 +4,10 @@ import path from "node:path";
 import { IPHONE_WORDS } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { describeCallNotes } from "../src/call-note.ts";
 import { NOBODY_PICKED_UP_OUTCOME } from "../src/context.ts";
 import { readCallerName } from "../src/first-words.ts";
+import { describeCallEnds } from "../src/home-calls.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { FREE_TABLE, NUMBER, OPENING, answerEverything, cli, latestCall, person, spokenOn, until, withClock, withFakeMac, withHostedDir, withPhoneCompany, type FakeMac } from "./call-rig.ts";
 import { MY_VOICE } from "./cloud-rig.ts";
@@ -202,6 +204,25 @@ onMac('an iPhone that the Mac cannot reach (spec/call/index.md, "Story: Hear at 
       });
     }
   }, 90_000);
+
+  test('a line that macOS calls picked up, but on which no sound ever came: Bluebox says what is known, and nothing about what the other side did (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up")', async () => {
+    await withFakeMac(async (mac) => {
+      mac.set("silent-line", "yes");
+      const call = mac.startCall(person(true).ask);
+      await until(() => spokenOn(mac).length > 0, 20_000);
+      await pause(1500);
+      mac.hangUpFarSide();
+      const told = await call;
+      expect(told).toMatchObject({ code: 1, out: expect.stringContaining(IPHONE_WORDS.NoSound) as string });
+      expect(told.out).not.toMatch(/hung up|nobody picked up|without a word|What came out/i);
+      const last = await lastCall(mac);
+      expect(last).toMatchObject({ outcome: IPHONE_WORDS.NoSound });
+      await withBlueboxStore(mac.dir, async (store) => {
+        expect(describeCallEnds(await Effect.runPromise(store.listCalls(5)), [])).toEqual({ [last?.callId ?? ""]: "NoPhone" });
+        expect(Object.values(describeCallNotes(await Effect.runPromise(store.listCalls(5))))).toEqual([expect.objectContaining({ ending: null, answer: null })]);
+      });
+    });
+  }, 60_000);
 
   test('45 seconds without any sign of a call after Bluebox pressed Call end the waiting, but only a person can say that the line is closed (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', async () => {
     await withClock((sinceStart) =>

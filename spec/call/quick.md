@@ -8,7 +8,9 @@ This page says how Bluebox talks while the [live ears](../cloud/ears.md) listen 
 
 ### A draft may be made early, but only a turn that is over is answered, and only once
 
-The first sentence, [for whom Bluebox calls](./index.md), is the first thing that is said in a call, whatever was heard before it. Everything else waits until it has been said to its end. What the other side said before it began is answered by the question behind it. Only when they already asked whether a robot is there, the true answer comes first, in the place of the first sentence, and the question behind it.
+The first sentence, [for whom Bluebox calls](./index.md), is the first thing that is said in a call, whatever was heard before it. Everything else waits until it has been said to its end. What the other side said before it began is answered by the question behind it, also when the ears write it down later, while the question is being said. Only when they already asked whether a robot is there, the true answer comes first, in the place of the first sentence, and the question behind it.
+
+A machine is nobody. When Bluebox has said its first sentence into an announcement or a menu, no person has heard it. So for the first person who comes after that the call begins again: they hear the whole first sentence with its question in one breath, and what was said before is forgotten. The brain is not needed for that, so a slow internet line cannot hold it up.
 
 When the ears say that the other side may be done, Bluebox makes a draft of its answer and turns the first sentence into sound. Nothing of a draft is heard. When the turn is really over and its words are the same, the draft becomes the answer and is said at once. When the words are different or the other side goes on, the draft is thrown away. Only the first sentence of a draft is ever paid for as sound.
 
@@ -72,6 +74,12 @@ pure def canFinishTheOpening(t: Turns): bool =
 
 pure def finishTheOpening(t: Turns): Turns =
   { ...t, opening: OpeningIsOver, mouth: Silent }
+
+pure def canBeginAgain(t: Turns): bool =
+  t.opening == OpeningIsOver and t.mouth == Silent and not(t.hungUp)
+
+pure def beginAgain(t: Turns): Turns =
+  { ...t, opening: OpeningWaits, saidFirst: NothingYet, isCutOff: false, draft: NoDraft }
 
 pure def canTheyBegin(t: Turns): bool = not(t.theyTalk)
 
@@ -200,6 +208,9 @@ pure def stepAnAnswerBeginsOnlyWhenTheyAreDone(before: Turns, via: str, after: T
 pure def stepNoTurnIsAnsweredTwice(before: Turns, after: Turns): bool =
   after.answered >= before.answered and (after.answered == before.answered or after.answered == after.heard)
 
+pure def stepWhoComesAfterAMachineHearsTheFirstSentence(before: Turns, via: str, after: Turns): bool =
+  via == "beginAgain" implies (after.opening == OpeningWaits and canStartTheOpening(after, true))
+
 pure def stepAHangUpIsForEver(before: Turns, after: Turns): bool =
   before.hungUp implies (after.hungUp and after.mouth == Silent)
 
@@ -215,6 +226,21 @@ pure def sometimesTwoTurnsGetOneAnswer(t: Turns): bool =
 
 pure def sometimesTheCallEndsWithAGoodbye(t: Turns): bool =
   t.mouth == SaysGoodbye and t.isSettled and t.answered == t.heard
+
+pure def sometimesTheFirstSentenceIsSaidToAPersonAfterAMachine(t: Turns): bool =
+  t.opening == OpeningIsOver and t.heard == 2 and t.answered == 2 and t.saidFirst == TheFirstSentence
+
+pure val eval_witness_sometimesTheFirstSentenceIsSaidToAPersonAfterAMachine = (
+  ("startTheOpening", true),
+  "finishTheOpening",
+  "theyBegin",
+  ("theyAreDone", false, false),
+  "beginAgain",
+  "theyBegin",
+  ("theyAreDone", false, false),
+  ("startTheOpening", true),
+  "finishTheOpening"
+)
 
 pure val eval_witness_sometimesADraftIsSaidTheMomentTheyAreDone = (
   ("startTheOpening", true),
@@ -338,20 +364,34 @@ pure def lawWhatNobodyHeardIsNotLost(theyAskForItAgain: bool): bool =
 
 ### Nobody waits in silence for long, and on hold nothing is said
 
-When the other side has finished and four seconds later nothing of the answer is to be heard, because the brain or the voice is slow, Bluebox says "One moment, please." once. That is later than the two seconds in [Call](./index.md), because here nearly every answer comes within one second. When they say nothing for eight seconds after Bluebox has finished, it asks "Are you still there?" once and then waits. Both lines were fetched before the call. When somebody asked it to wait, and on hold, it says neither of them.
+When three seconds after their last word nothing of the answer is to be heard, Bluebox says "One moment, please." once. It does not matter whether the ears, the brain or the voice are slow: Bluebox hears by itself that somebody has talked and that the line has been quiet since then. So it also says it when the ears are [late](./hold.md) and have not written down a word of it, or have begun and do not come to an end. When the words are still not there three seconds after that, it asks them to say it again. That is later than the two seconds in [Call](./index.md), because here nearly every answer comes within one second. When they say nothing for eight seconds after Bluebox has finished, it asks "Are you still there?" once and then waits. Both lines were fetched before the call. When somebody asked it to wait, and on hold, it says neither of them.
+
+On a bad internet line one question to the brain or to the voice can get stuck while the next one goes through at once. So when the first word of an answer is not there after 1.5 seconds, or the first sound of a sentence after 1.2, the same is asked a second time, and whatever comes first counts. After four seconds without a word both are given up. When a new person has heard for whom Bluebox calls, or somebody the truth about it, and the brain is still silent 2.5 seconds after they finished, Bluebox does not wait for it: it asks its question, which it knows by heart.
 
 ```quint
-type QuietMove = KeepQuiet | AskForAMoment | AskWhetherTheyAreThere
+type QuietMove = KeepQuiet | AskForAMoment | AskWhetherTheyAreThere | AskThemToSayItAgain
 
-pure val momentAfterMillis = 4000
+pure val momentAfterMillis = 3000
+pure val brainIsAskedAgainAfterMillis = 1500
+pure val questionComesAfterMillis = 2500
+pure val voiceIsAskedAgainAfterMillis = 1200
+pure val givenUpAfterMillis = 4000
 pure val stillThereAfterMillis = 8000
-pure val quietMillisValues = Set(0, 3999, 4000, 7999, 8000, 600000)
+pure val quietMillisValues = Set(0, 2999, 3000, 7999, 8000, 600000)
 
 pure def quietMove(mustWait: bool, theyTalk: bool, owesAnAnswer: bool, wasSaid: bool, quietMillis: int): QuietMove =
   if (mustWait or theyTalk or wasSaid) KeepQuiet
   else if (owesAnAnswer and quietMillis >= momentAfterMillis) AskForAMoment
   else if (not(owesAnAnswer) and quietMillis >= stillThereAfterMillis) AskWhetherTheyAreThere
   else KeepQuiet
+
+pure def unheardMove(theyWaitAlready: bool, quietMillis: int): QuietMove =
+  if (quietMillis < momentAfterMillis) KeepQuiet
+  else if (theyWaitAlready) AskThemToSayItAgain
+  else AskForAMoment
+
+pure def lawSomebodyWhoWasNotHeardIsNotLeftInSilence(theyWaitAlready: bool, quietMillis: int): bool =
+  unheardMove(theyWaitAlready, quietMillis) == KeepQuiet iff quietMillis < momentAfterMillis
 
 pure def lawOnHoldNothingIsSaid(theyTalk: bool, owesAnAnswer: bool, wasSaid: bool, quietMillis: int): bool =
   quietMove(true, theyTalk, owesAnAnswer, wasSaid, quietMillis) == KeepQuiet
@@ -361,6 +401,17 @@ pure def lawItIsAskedOnce(mustWait: bool, theyTalk: bool, owesAnAnswer: bool, qu
 
 pure def lawNobodyIsAskedWhileTheyWaitForAnAnswer(mustWait: bool, theyTalk: bool, wasSaid: bool, quietMillis: int): bool =
   quietMove(mustWait, theyTalk, true, wasSaid, quietMillis) != AskWhetherTheyAreThere
+
+pure def lawNobodyWaitsLongerThanThreeSecondsForAnAnswer(quietMillis: int): bool =
+  quietMillis >= momentAfterMillis implies quietMove(false, false, true, false, quietMillis) == AskForAMoment
+
+pure def lawWhatIsSlowIsAskedAgainBeforeTheyAreAskedToWait(spokenMillis: int): bool =
+  (spokenMillis == 0) implies (
+    brainIsAskedAgainAfterMillis < momentAfterMillis and
+    questionComesAfterMillis < momentAfterMillis and
+    voiceIsAskedAgainAfterMillis < momentAfterMillis and
+    givenUpAfterMillis - brainIsAskedAgainAfterMillis >= 2000
+  )
 
 pure def lawNobodyWaitsLongerThanEightSeconds(owesAnAnswer: bool, quietMillis: int): bool =
   quietMillis >= stillThereAfterMillis implies quietMove(false, false, owesAnAnswer, false, quietMillis) != KeepQuiet
@@ -420,14 +471,22 @@ pure def lawNothingOfWhatWasThrownAwayIsHeard(itsSoundPlays: bool): bool =
 
 A goodbye is never the answer to a greeting, a question, an offer or a request to wait, because then the other side still expects something. When they say nothing but goodbye, they get "Thank you. Goodbye." at once, without the brain, and nothing else. "I will not call again" is for people who want no more calls, and nobody else hears it. It comes after they agreed, told what was asked, said no or said goodbye themselves. It also comes when they ask for the same thing again and Bluebox has already given the same answer twice, because a third time does not help anybody. When the brain says goodbye too early, Bluebox leaves the goodbye out and stays on the line. After its goodbye Bluebox hangs up. When they still have something to say, it listens and answers first. The goodbye when the money or the time is used up needs no agreement.
 
+On a bad line words get lost, and then a sentence stops in the middle, such as "from 9 to". Half a sentence settles nothing and is never taken for a whole answer. Bluebox asks once for the part that is missing, such as "Sorry, from 9 to when?". When the rest is lost a second time it does not ask a third time, and [what came out](./index.md) says what is missing.
+
 ```quint
-type TheirTurn = TheyGreet | TheyAsk | TheyAskInVain | TheyOffer | TheyAskToWait | TheyTellSomething | TheySayGoodbye
+type TheirTurn = TheyGreet | TheyAsk | TheyAskInVain | TheyOffer | TheyAskToWait | TheyBrokeOff | TheyTellSomething | TheySayGoodbye
 
 pure def settlesIt(turn: TheirTurn): bool =
   turn == TheyTellSomething or turn == TheySayGoodbye or turn == TheyAskInVain
 
 pure def askedAgain(turn: TheirTurn, saidTheSameTwice: bool): TheirTurn =
   if (turn == TheyAsk and saidTheSameTwice) TheyAskInVain else turn
+
+pure def brokeOffAgain(turn: TheirTurn, wasAskedForTheRest: bool): TheirTurn =
+  if (turn == TheyBrokeOff and wasAskedForTheRest) TheyTellSomething else turn
+
+pure def asksForTheRest(turn: TheirTurn, asksThem: bool): bool =
+  turn == TheyBrokeOff and not(asksThem)
 
 pure def hangsUp(turn: TheirTurn, wantsToEnd: bool, asksThem: bool): bool =
   settlesIt(turn) and not(asksThem) and (wantsToEnd or turn == TheySayGoodbye)
@@ -443,4 +502,11 @@ pure def lawNobodyAsksInVainForEver(wantsToEnd: bool): bool =
 
 pure def lawTheirGoodbyeEndsTheCall(wantsToEnd: bool): bool =
   hangsUp(TheySayGoodbye, wantsToEnd, false)
+
+pure def lawHalfASentenceIsNeverTheEnd(wantsToEnd: bool, asksThem: bool): bool =
+  not(hangsUp(TheyBrokeOff, wantsToEnd, asksThem))
+
+pure def lawTheRestIsAskedForOnce(asksThem: bool): bool =
+  not(asksForTheRest(brokeOffAgain(TheyBrokeOff, true), asksThem)) and
+  asksForTheRest(brokeOffAgain(TheyBrokeOff, false), false)
 ```

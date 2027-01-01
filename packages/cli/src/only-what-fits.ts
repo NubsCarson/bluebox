@@ -55,14 +55,15 @@ export function theTruthFirst(first: FirstWords, { heard, hello }: { readonly he
   return {
     said,
     rest,
+    hasMore: () => hasMore,
     say: (sentence: string) => {
       const words = rest(sentence);
       if (words === "") return;
       hasMore = true;
       say(words);
     },
-    finish: () => {
-      if (hello !== "" && !hasMore) say(questionOf(first) || whenNothingFits(first, ""));
+    finish: (hasFailed = false) => {
+      if ((hello !== "" || (hasFailed && said !== "")) && !hasMore) say(questionOf(first) || whenNothingFits(first, ""));
     },
   };
 }

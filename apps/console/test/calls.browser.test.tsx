@@ -173,7 +173,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("It is noon there.")).toBeInViewport({ ratio: 1 });
     await expect.element(button("Stop")).toBeInViewport({ ratio: 1 });
     await expect.element(words("Nobody is called yet.")).toBeVisible();
-    for (const shown of ["12 Main Street", formatPhoneDisplay(LUIGIS.number), "A table for 4, Friday at 7. If that is full", `“${SAYS_FIRST} Do you have a table for 4 on Friday at 7?”`]) {
+    for (const shown of ["12 Main Street, Brentwood", formatPhoneDisplay(LUIGIS.number), "A table for 4, Friday at 7. If that is full", `“${SAYS_FIRST} Do you have a table for 4 on Friday at 7?”`]) {
       await expect.element(words(shown).first()).toBeInTheDocument();
     }
     expect([asked("go"), home.calls]).toEqual([0, []]);
@@ -428,7 +428,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     home.running = false;
     open("/calls");
     await expect.element(title("Calls from your own phone")).toBeVisible();
-    for (const said of ["It says first for whom it calls: ", "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.", "called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it needs an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US."]) {
+    for (const said of ["It says first for whom it calls: ", "It calls when you press Go, or when an AI agent that you connected starts a call for you.", "called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it needs an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US."]) {
       await expect.element(words(said).first()).toBeVisible();
     }
     await expect.element(link("Download Bluebox")).toHaveAttribute("href", "https://blueboxphone.com/Bluebox.dmg");
@@ -1217,7 +1217,7 @@ describe.each([
 
   test("a call to the last of five places fits, and the button to hang up stays in sight", async () => {
     home.ready();
-    home.startWish(["Luigi's Pretty Good Pizza", "Luigi's Other Restaurant", "Luigi and Sons (mostly Sons)", "The Almost Grand Hotel", "Hotel Probably Quiet"].map((name, at) => ({ name, number: `+1615555014${String(at)}`, street: null })), TABLE_FOR_4);
+    home.startWish(["Luigi's Pretty Good Pizza", "Luigi's Other Restaurant", "Luigi and Sons (mostly Sons)", "The Almost Grand Hotel", "Hotel Probably Quiet"].map((name, at) => ({ name, number: `+1615555014${String(at)}`, street: null, town: null })), TABLE_FOR_4);
     for (let place = 0; place < 4; place += 1) {
       home.callNext();
       home.end("TheyHungUp", { ending: "TheySaidNo", answer: "They are full, and they are sorry.", proof: "We are full." });
@@ -1236,7 +1236,7 @@ describe("With letters twice as big", () => {
 
   test("the last words of a call to the second of three places stand whole above the button to hang up", async () => {
     home.ready();
-    home.startWish([LUIGIS, { name: "Luigi's Other Restaurant", number: "+16155550143" }, { name: "Luigi and Sons (mostly Sons)", number: "+16155550144" }].map(({ name, number }) => ({ name, number, street: null })), TABLE_FOR_4);
+    home.startWish([LUIGIS, { name: "Luigi's Other Restaurant", number: "+16155550143" }, { name: "Luigi and Sons (mostly Sons)", number: "+16155550144" }].map(({ name, number }) => ({ name, number, street: null, town: null })), TABLE_FOR_4);
     home.callNext();
     home.end("NoAnswer", { ending: "NobodyPickedUp", answer: "Nobody picked up.", proof: null });
     home.callNext();

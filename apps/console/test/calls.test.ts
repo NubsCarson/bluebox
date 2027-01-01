@@ -114,7 +114,7 @@ describe("The words of the call page", () => {
   });
 
   test("Go starts only the wish on the screen, with one to five places and a first sentence that says for whom it calls", () => {
-    const place = { name: "Mom", number: NUMBER, street: "" };
+    const place = { name: "Mom", number: NUMBER, street: "", town: "" };
     const lines = { who: "Mom", what: TASK };
     const wish: ReadyWish = { state: "ready", wishId: "wish-1", places: [place], task: TASK, says: "Hi, I'm calling for Rose.", mayTell: [], calledFor: "Rose", asksAll: false, there: "It is noon there.", secondsToStop: 3 };
     expect(goDoes(wish, lines, lines, false, false)).toBe("CountsDownAndCalls");

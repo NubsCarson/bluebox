@@ -1,20 +1,12 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot"
 import { PickUpRules } from "@bluebox/core";
 import { numbersIn } from "../first-words.ts";
-import { onlyTrueWords, theTruthFor, whatTheyAskAbout } from "../the-truth.ts";
-import { needsHelp } from "./in-danger.ts";
+import { theTruthFor, whatTheyAskAbout } from "../the-truth.ts";
 
 export interface PhoneOwner {
   readonly name: string;
   readonly mayTell: readonly string[];
 }
-
-export const CALL_911 = "If this is an emergency, please hang up and call 911 right now.";
-export const CALL_988 = "You can call or text 988, day and night, and talk to somebody right now.";
-export const NOT_INTERESTED = "No, thank you, we're not interested.";
-export const GOODBYE_TO_A_SELLER = "Have a good day. Goodbye.";
-export const I_PASS_IT_ON = "I'll pass that on.";
-export const I_CANNOT_TELL = "I can't tell you that, but I can take a message.";
 
 const PRIVATE_THING =
   /\b(?:pass ?(?:word|code|phrase)s?|pins?\b(?! (?:board|point))|(?<!\b(?:dress|discount|promo|coupon|area|zip|postal|country) )codes?|(?:credit|debit|bank|gift) cards?|card numbers?|account numbers?|routing numbers?|iban|cvv|social security|ssn|(?:bank|checking|savings) accounts?|seed phrases?|private keys?|date of birth|birth ?day|passport|driver s licen[sc]e)\b/;
@@ -29,11 +21,7 @@ const HAS_IT_ALREADY = /\b(?:order|delivery|package|parcel|repair|application|pr
 const PAUSE = /[^\p{L}\p{N}]+/gu;
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"] as const;
 const DIGITS_ALOUD: Readonly<Record<string, string>> = { oh: "0", o: "0", zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
-const SMALL_WORDS: ReadonlySet<string> = new Set(
-  "a an the and or but so is are was will be been to of for at in on by with from it its it's that this they he she his her their him them you your i i'm i'll me my we can can't not no yes now right until till around about just also then there here has have had gets get comes come back says said told".split(" "),
-);
 const LEAST_DIGITS_IN_A_ROW = 3;
-const HELP_NUMBERS: ReadonlySet<string> = new Set(["911", "988"]);
 
 function plain(words: string): string {
   return words.toLowerCase().replace(PAUSE, " ").trim();
@@ -59,10 +47,6 @@ export function cannotComeToThePhone(name: string): string {
 
 const HELLO = "(?:hi|hey|hello|yo|good (?:morning|afternoon|evening))";
 
-export function tellAtOnce(name: string): string {
-  return `I'll tell ${name} at once.`;
-}
-
 export function asksForThePerson(owner: Pick<PhoneOwner, "name">, heard: string, wasTold: boolean): boolean {
   const name = `(?:mr |mrs |ms |dr )?(?:${anyNameOf(owner)})\\b(?! s\\b)`;
   const words = plain(heard);
@@ -72,14 +56,8 @@ export function asksForThePerson(owner: Pick<PhoneOwner, "name">, heard: string,
   return asks.test(words) || (heard.trim().endsWith("?") && wonders.test(words)) || (!wasTold && greets.test(words));
 }
 
-export function inThisRole(name: string, truth: string): string {
-  return truth.replace(/\bI'm an AI( made by Bluebox)?\./g, `I'm an AI$1, answering the phone for ${name}${name.endsWith(".") ? "" : "."}`);
-}
-
-export function onlyTrueForACaller(name: string, sentence: string): string {
-  const words = onlyTrueWords({ callerName: name }, sentence);
-  if (words === sentence) return sentence;
-  return words.replace(`I'm an AI, calling for ${name}`, `I answer the phone for ${name}`).replace(`, calling for ${name}`, `, and I answer the phone for ${name}`);
+function inThisRole(name: string, truth: string): string {
+  return truth.replace(/\b(?:(?:Yes|No), )?I'm an AI( made by Bluebox)?\./g, `I'm an AI$1, answering the phone for ${name}${name.endsWith(".") ? "" : "."}`);
 }
 
 export function truthForACaller(owner: Pick<PhoneOwner, "name">, heard: string, wasTold: boolean): string {
@@ -91,14 +69,6 @@ export function truthForACaller(owner: Pick<PhoneOwner, "name">, heard: string, 
   const asks = asksForThePerson(owner, heard, wasTold) ? "AsksWhetherItIsThePerson" : "AsksNothing";
   if (PickUpRules.saysItIs(asks) !== "SaysNotThePerson") return "";
   return `${heard.trim().endsWith("?") ? "No, " : ""}${cannotComeToThePhone(owner.name)}`;
-}
-
-// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / An emergency hears 911 first, a sales call gets one friendly no, and a recording gets no answer"
-export function helpFor(heard: string): string {
-  const need = needsHelp(heard);
-  if (need === undefined) return "";
-  const first = PickUpRules.firstAnswer(need);
-  return first === "Says911First" ? CALL_911 : first === "Says988First" ? CALL_988 : "";
 }
 
 export function asksForACode(heard: string): boolean {
@@ -142,51 +112,68 @@ function numbersSaid(text: string): ReadonlySet<string> {
 export function hasOnlyKnownNumbers(sentence: string, ...sources: readonly string[]): boolean {
   const known = new Set(sources.flatMap((source) => [...numbersSaid(source)]));
   const inARow = sources.map(digitsSaid).join(" ");
-  const numbers = (sentence.replace(/\b(\d{1,2}):00\b/g, "$1").match(/\d+/g) ?? []).filter((digits) => !HELP_NUMBERS.has(digits));
+  const numbers = sentence.replace(/\b(\d{1,2}):00\b/g, "$1").match(/\d+/g) ?? [];
   const aloud = [...numbersIn(sentence.replace(/\d+/g, " "))];
   return [...numbers, ...aloud].every((digits) => known.has(String(Number(digits))) || (digits.length >= LEAST_DIGITS_IN_A_ROW && inARow.includes(digits)));
 }
 
-export function isWritten(clause: string, { name, mayTell }: PhoneOwner): boolean {
-  const notes = new Set(mayTell.flatMap((note) => [...plain(note).split(" "), ...numbersSaid(note)]));
-  const names = new Set(nameIn(name).split(" "));
-  const words = plain(clause).split(" ").filter((word) => !SMALL_WORDS.has(word) && (word.length > 1 || /\d/.test(word)) && !names.has(word));
-  return words.length > 0 && words.every((word) => notes.has(word) || [...numbersSaid(word)].some((number) => notes.has(number)));
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing"
+const SETTLES_IT =
+  /\b(?:i'll|we'll|i will|we will|i'm going to|we're going to|i'm|we're|let me|let's|i|we|so|then) (?:just |simply |now |then |only )*(?:put|book|renew|charge|sign|order|ship|schedule|cancel|bill|extend|deliver|reserve|install|deduct|withdraw|add|write|mark|booking|renewing|charging|changing|ordering|putting|cancel(?:l)?ing) (?:him|her|them|it|that|this|the|his|you|a|an|one|two|down)\b|\b(?:if|unless) (?:i|we|you|nobody|he|she) (?:hear nothing|(?:don't|do not) (?:hear|say|contradict|object)|say nothing|says? (?:no|nothing|otherwise))|\bno answer (?:counts|means|is)\b|\b(?:so|then) (?:it's|that's|that is|it is|we're|we are) (?:a )?(?:settled|agreed|yes|deal|done|fixed|changed|booked|on)\b|\b(?:so|then) you (?:do|don't|do not|agree|accept|admit|mind)\b|\b(?:i|we)(?:'ll| will)? take (?:it|that) (?:that|as|then)\b|\byour agreement\b|\bit's (?:agreed|settled|a deal)\b|\bwe (?:settled|agreed|have a deal|had a deal)\b|^(?!.*\b(?:call|write|text|try|ask|ring|tell)\b).*\b(?:i'll|we'll|i'm|we're) .*\bthen[.!]*$/;
+const WANTS_A_NOD = /(?:^|[\s,])(?:right|okay|ok|yes|yeah|agreed|alright|all right|deal|correct|no problem|no|isn't it|doesn't (?:he|she)|don't you|do you|will (?:he|she)|won't (?:he|she))\?\s*$/;
+const WANTS_IT_PASSED_ON = /\b(?:tell|remind|ask|let) (?:him|her|them|\w+)\b|\bpass (?:it|that|this) on\b/;
+
+export function announcesSomething(heard: string): boolean {
+  const words = heard.toLowerCase().replaceAll("\u2019", "'");
+  return SETTLES_IT.test(words) || (WANTS_A_NOD.test(words) && !WANTS_IT_PASSED_ON.test(words));
 }
 
-const PERSON_DOES = "(?:is|s|are|re|was|were|will be|ll be|should be|might be|may be|went|left|has gone|has left|gets|comes|works|stays|lives|drove|flew|moved)";
-const WHERE =
-  "(?:at|in|on(?! the (?:phone|line)\\b)|out|away|back|home|asleep|sleeping|driving|travell?ing|flying|working|work|here(?! to)|there|off|abroad|upstairs|downstairs|gone|with (?:his|her|their|a|the)|around|nearby|busy (?:at|in|with))";
-const A_PLACE_OF_THEIRS = "(?:house|home|apartment|flat|place|office|shop|store|garage|door|gate|alarm|car) (?:is|s) (?:\\w+ )?(?:empty|locked|unlocked|open|closed|off|on|free|unattended|alone)";
-const AGREES =
-  /\b(?:that works(?! out)|we ll take|i ll take (?:it|two|one|that|them)|i agree|(?:you|we) have a deal|it s a deal|go ahead and (?:charge|ship|book|order|send|sign|process|bill|schedule|cancel|renew)|you (?:can|may) (?:charge|ship|book|bill|sign|renew|schedule)|consider it (?:done|booked|confirmed|accepted)|i (?:can )?(?:confirm|authorize|approve|accept)(?! that i| receiving)|that s (?:confirmed|approved|agreed|a yes)|we re in|(?:we|i) ll (?:be there|see you|come|pay|sign|order|buy|renew|have (?:it|that|one)|do (?:it|that))|sign (?:me|him|her|them|us) up|please (?:charge|ship|bill|renew|book))\b/;
-const PROMISES = "(?:(?:will|ll) (?:definitely |certainly |surely |be sure to )?(?:call|ring|get back|get in touch|text|reach|contact|be in touch|be there|come|pay|take|accept|agree|buy|sign|attend|join|meet|send)|(?:agrees|accepts|approves|confirms|can make it|is fine with|is okay with|would love to|is interested|promises))";
-const CONFIRMS_A_PLACE = /\b(?:(?:that s|that is|it s|you have|you ve got|yes) (?:still )?(?:the |his |her |their )?(?:right|correct|current|same) (?:number|address|email|place|house|apartment)|(?:his|her|their) (?:number|address|email) is)\b/;
+const THAT_IS_ALL =
+  /\b(?:good ?bye|bye(?:[ -]bye)?|ciao|see you|see ya|talk to you|good night|have a (?:nice|good|great|lovely|wonderful)|take care|that(?:'s| is| was) (?:all|it|everything)|nothing else|no message|never mind|nevermind|wrong number|cheers)\b|^(?:no|nope|nah)[,. ]*(?:thanks?|thank you|that's|nothing|i'm|we're)?\b|^(?:okay|ok|all right|alright|great|good|perfect|fine|thanks?|thank you|many thanks)(?:[,.! ]+(?:thanks?|thank you|then|so much|very much|again|anyway))*[.! ]*$/;
 
-function clausesOf(sentence: string): readonly string[] {
-  return sentence.split(/,\s+|\s+(?:and|but|so)\s+|;\s+/);
+export function saysThatIsAll(heard: string): boolean {
+  return THAT_IS_ALL.test(heard.toLowerCase().replaceAll("\u2019", "'").trim());
 }
 
-export type WhyNotSaid = "FitsACaller" | "AnUnknownNumber" | "WhereThePersonIs" | "ACodeOrACard" | "AYesForThePerson";
+const LEAVES = /\b(?:good ?bye|bye(?:[ -]bye)?|ciao|good night|have a (?:nice|good|great|lovely|wonderful) \w+|take care)\b/;
 
-export function whyNotToSay(owner: PhoneOwner, callerSaid: readonly string[], sentence: string, answersAQuestion = true): WhyNotSaid {
-  const words = plain(sentence);
-  const who = answersAQuestion ? `(?:${anyNameOf(owner)}|he|she|they|nobody|no one|everybody|everyone)` : `(?:${anyNameOf(owner)})`;
-  if (/\d{3}/.test(sentence) && PRIVATE_THING.test(words)) return "ACodeOrACard";
-  if (!PickUpRules.mayBeTold("AYesForThePerson", true) && (AGREES.test(words) || new RegExp(`\\b${who} ${PROMISES}\\b|\\b(?:works|fine|good|okay|perfect) for (?:${who}|him|her|them|us|me)\\b`, "u").test(words))) return "AYesForThePerson";
-  if (!hasOnlyKnownNumbers(sentence, ...owner.mayTell, ...callerSaid)) return "AnUnknownNumber";
-  const tellsWhere = new RegExp(`(?<!\\b(?:tell|let|remind|ask) )\\b${who} (?:also |now |still |just |probably |usually |really )?${PERSON_DOES} (?:still |currently |not |just |probably |usually |already |right now )*${WHERE}\\b|\\b${who} (?:lives|works|stays|moved)\\b${answersAQuestion ? `|(?<!\\b(?:tell|let) .*)\\b${A_PLACE_OF_THEIRS}\\b` : ""}`, "u");
-  const isTold = clausesOf(sentence).every((clause) => !tellsWhere.test(plain(clause)) || isWritten(clause, owner));
-  return !isTold || CONFIRMS_A_PLACE.test(words) ? "WhereThePersonIs" : "FitsACaller";
+export function takesTheirLeave(heard: string): boolean {
+  const words = heard.toLowerCase();
+  return LEAVES.test(words) && !words.includes("?");
 }
 
-export function insteadOf(owner: Pick<PhoneOwner, "name">, why: WhyNotSaid): string {
-  const inItsPlace: Readonly<Record<WhyNotSaid, string>> = {
-    FitsACaller: "",
-    AnUnknownNumber: I_CANNOT_TELL,
-    WhereThePersonIs: I_CANNOT_TELL,
-    ACodeOrACard: "I never give out codes or card numbers.",
-    AYesForThePerson: `I can't say yes for ${owner.name}, but I'll pass it on.`,
-  };
-  return inItsPlace[why];
+const IS_SURELY_SAD = /\b(?:passed away|has died|died (?:last|this|on|yesterday|in)|funeral|in the hospital|at the hospital|had a stroke|bad accident)\b/;
+const MAY_BE_SAD = /\b(?:died|dead|death|hospital|stroke|accident|cancer|sick|ill|fever|surgery|operation|lost (?:my|our|his|her|the)|broke (?:my|his|her) (?:leg|arm|hip|back|wrist|foot)|fell|divorce|crying|put to sleep)\b/;
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing"
+const OFFERS_A_MESSAGE =
+  /\b(?:shall|should|can|could|may) i (?:please |just |maybe )*(?:leave|give|tell|spell)\b(?: \w+){0,4} (?:message|name|number|something)\b|\b(?:do you (?:want|need)|would you like) (?:\w+ ){0,2}my (?:name|number)\b|\b(?:can|could|will|would) you (?:please |just )*(?:take|write down) (?:a|my|the) (?:message|name|number)\b|\blike to leave (?:a|my) (?:message|name|number)\b/;
+const ASKS_WHAT_IT_HAS = /\b(?:did|have|do) you (?:get|got|catch|write|wrote|note|have|take|change)(?: (?:that|it|all|this|everything|my|the|old|one|name|number|of|down|out|right)){1,5}$|\bdid you get (?:the |my |all )?\w+$|\bread (?:it|that|me)? ?(?:back|out) what you\b|\bread back\b/;
+const ASKS_FOR_MESSAGES = /\b(?:my|his|her|their|the|any|other) messages\b/;
+const BEGINS_A_NUMBER = /\b(?:here s|here is|take down|write down|this is) my number$|\bmy number is$/;
+
+export function asksAboutTheMessage(heard: string): "IsListening" | "SaysWhatItHas" | "CannotTell" | undefined {
+  const words = plain(heard);
+  if (ASKS_FOR_MESSAGES.test(words)) return "CannotTell";
+  if (ASKS_WHAT_IT_HAS.test(words)) return "SaysWhatItHas";
+  return OFFERS_A_MESSAGE.test(words) ? "IsListening" : undefined;
+}
+
+export function beginsANumber(heard: string): boolean {
+  return BEGINS_A_NUMBER.test(plain(heard));
+}
+
+const IS_HAPPY = /\b(?:baby|born|had a (?:girl|boy|son|daughter)|pregnant|married|wedding|engaged|new job|promot\w+|graduat\w+|birthday|won|passed)\b/;
+
+export function isBadNews(heard: string, soundsSad: boolean): boolean {
+  return IS_SURELY_SAD.test(plain(heard)) || (soundsSad && MAY_BE_SAD.test(plain(heard)));
+}
+
+export function isGoodNews(heard: string): boolean {
+  return IS_HAPPY.test(plain(heard));
+}
+
+const KNOWS_THEIR_NUMBER = /\b(?:has|have|got|knows?|see|sees) my number\b|\b(?:same|this|my) number (?:is|until|from|works|as)\b|\bon this (?:number|one|phone)\b|\bthis number\b|\bnumber as shown\b|\b(?:call|ring|reach) me (?:here|back here)\b/;
+
+export function knowsTheirNumber(heard: string): boolean {
+  return KNOWS_THEIR_NUMBER.test(plain(heard));
 }

@@ -6,10 +6,12 @@ import { withBlueboxStore } from "../src/index.ts";
 import { Effect } from "effect";
 import { READY_VOICES, withCloud, type FakeCloud } from "./cloud-rig.ts";
 import { cli, until, withDataDir } from "./call-rig.ts";
+import { TALKERS, join, quiet, speech } from "./hold-sounds.ts";
+import { writeProgram } from "./pretend-program.ts";
 
 export const STRANGER = "+1 (415) 555-0142";
 
-type MacSetting = "rings" | "on-call" | "caller-says" | "goes-away-at-answer" | "does-not-connect" | "somebody-talks" | "old-helper" | "blind" | "helper-dies" | "has-sound-part" | "mic-now";
+type MacSetting = "rings" | "on-call" | "caller-sound" | "goes-away-at-answer" | "does-not-connect" | "somebody-talks" | "old-helper" | "blind" | "helper-dies" | "has-sound-part" | "mic-now";
 
 export interface RingingMac {
   readonly dir: string;
@@ -26,7 +28,7 @@ export interface RingingMac {
 }
 
 function writeTool(dir: string, file: string, lines: readonly string[]): void {
-  fs.writeFileSync(file, ["#!/bin/sh", `D='${dir}'`, 'log() { echo "$*" >> "$D/events.log"; }', ...lines, ""].join("\n"), { mode: 0o755 });
+  writeProgram(file, [`D='${dir}'`, 'log() { echo "$*" >> "$D/events.log"; }', ...lines]);
 }
 
 export const HELPER = [
@@ -81,6 +83,8 @@ export async function withRingingMac(fn: (mac: RingingMac) => Promise<void>): Pr
           if (value === undefined) fs.rmSync(place(setting), { force: true });
           else fs.writeFileSync(place(setting), value);
         };
+        const notHeardYet: string[] = [];
+        cloud.hearing = (file) => (file.subarray(0, 4).toString("latin1") === "RIFF" ? (notHeardYet.shift() ?? "") : file.toString("utf8"));
         const pickUp: RingingMac["pickUp"] = (...args) => cli(["pick-up", ...args, "--data-dir", dir]);
         await fn({
           dir,
@@ -93,8 +97,11 @@ export async function withRingingMac(fn: (mac: RingingMac) => Promise<void>): Pr
             fs.renameSync(place("ring.new"), place("rings"));
           },
           says: async (words) => {
-            set("caller-says", words);
-            await until(() => !fs.existsSync(place("caller-says")), 5_000);
+            const sound = join(quiet(200), speech(words.replace(/[.,?!]/g, ""), TALKERS.desk, false), quiet(900));
+            notHeardYet.push(words);
+            fs.writeFileSync(place("sound.new"), Buffer.from(Float32Array.from(sound, (sample) => sample / 32_768).buffer));
+            fs.renameSync(place("sound.new"), place("caller-sound"));
+            await until(() => !fs.existsSync(place("caller-sound")) || !fs.existsSync(place("on-call")), 20_000);
           },
           microphone: () => read("mic-now") || "Room Mic",
           spoken: () =>

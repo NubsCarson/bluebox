@@ -122,6 +122,7 @@ export function pretendCall(
     readonly answersThem?: boolean;
     readonly brainMs?: number;
     readonly voiceMs?: number;
+    readonly earsAreLate?: () => boolean;
   } = {},
 ) {
   const clock = createClock();
@@ -139,6 +140,7 @@ export function pretendCall(
     lineRate: LINE_RATE,
     voiceRate: VOICE_RATE,
     makesDrafts: () => true,
+    earsAreLate: given.earsAreLate ?? (() => false),
     mouth: {
       announce: (words) => mouth.mouth.announce(words),
       sound: (id, pcm) => mouth.mouth.sound(id, pcm),

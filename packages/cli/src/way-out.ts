@@ -5,6 +5,7 @@ import path from "node:path";
 import { AgentRules, CLOUD_ADDRESS } from "@bluebox/core";
 import { readTextIfExists } from "@bluebox/voice";
 import { Effect } from "effect";
+import { SOUND_PART_FILE } from "./agent-set-up.ts";
 import { createAiApps, type AppEntry } from "./ai-apps.ts";
 import { withBlueboxStore } from "./context.ts";
 import type { HomeAnswer } from "./home-calls.ts";
@@ -19,7 +20,6 @@ const A_DATABASE = "bluebox.db";
 const OUR_DATA = [A_DATABASE, "BlueboxHelper.app", "bin/bluebox-phone-ui", "venv", "awake.log", "console-key"];
 const INSTALLED = /^app-\d{14}$/;
 const PARTS_OF_THE_PROGRAM = /^(?:app-\d{14}|work\.\w+|node-v[\d.]+|current|tools|packages|cache|install\.log|installing)$/;
-const SOUND_PART = "/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver";
 const SOUND_PART_STAYS = "The sound part BlackHole stays, because somebody else makes it and other programs may use it. Its page says how to take it away: https://existential.audio/blackhole/";
 const LISTS_STAY = "The names Bluebox and BlueboxHelper may still stand in the lists of System Settings, Privacy & Security. They do nothing there, and you can take them out with the minus.";
 const ACCOUNT_STAYS = `Your account stays, and a plan or a copied voice in it, too, because they are not on this computer. End or delete them here: ${CLOUD_ADDRESS}/account`;
@@ -99,7 +99,7 @@ function dataOf(dataDir: string): readonly string[] {
 }
 
 async function look(way: WayOut): Promise<Footprint> {
-  const { dataDir, home = os.homedir(), soundPart = SOUND_PART } = way;
+  const { dataDir, home = os.homedir(), soundPart = SOUND_PART_FILE } = way;
   const data = dataOf(dataDir);
   const calls = !fs.existsSync(path.join(dataDir, A_DATABASE)) ? 0 : await withBlueboxStore(dataDir, async (store) => (await Effect.runPromise(store.listAllCalls())).length);
   const isSignedIn = hasSavedKey(dataDir);

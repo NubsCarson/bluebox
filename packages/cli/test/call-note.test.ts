@@ -42,6 +42,11 @@ describe('one sentence says what came out (spec/call/index.md, "Story: Hear at o
     expect(read(paper("got it", "Friday at 8, table for 4.", "Do you have 8 instead?"))).toEqual({ ending: "NobodyCouldSay", answer: NOTHING_IS_CLEAR, proof: null });
     expect(read(paper("got it", "Friday at 8, table for 4.", "I have 7:30"))).toEqual({ ending: "GotIt", answer: "They said: “I have 7:30.”", ...HAVE });
     expect(read(paper("got it", "x ".repeat(80), "I have 7:30"))).toEqual({ ending: "GotIt", answer: "They said: “I have 7:30.”", ...HAVE });
+    const half = (sentence: string, ...theirs: readonly string[]) => readNote(paper("got it", sentence, "from 9 to"), TASK, theirs).note;
+    expect(half("They open at 9.", "Oak Street Dental.", "from 9 to")).toEqual({ ending: "NobodyCouldSay", answer: "They open at 9. I did not catch the rest.", proof: "from 9 to" });
+    expect(half("They open at 9. I did not catch until when.", "from 9 to", "You are very welcome.")).toEqual({ ending: "NobodyCouldSay", answer: "They open at 9. I did not catch until when.", proof: "from 9 to" });
+    expect(half("They are open from 9 to 4.", "from 9 to", "Until 4, sorry.")).toEqual({ ending: "GotIt", answer: "They are open from 9 to 4.", proof: "from 9 to" });
+    expect(half("They are open from 9 to 4.", "We are open from 9 to 4.")).toMatchObject({ ending: "GotIt", answer: "They are open from 9 to 4." });
     expect(read(paper("nobody picked up", "Only their voicemail answered.", ""))).toEqual({ ending: "NobodyPickedUp", answer: "Only their voicemail answered.", proof: null });
     for (const nonsense of ["", "Sure! They have a table.", "ENDING: completed\nSENTENCE: All good.\nPROOF: hello"]) {
       expect(read(nonsense), nonsense).toMatchObject({ ending: "NobodyCouldSay" });

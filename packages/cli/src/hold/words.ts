@@ -70,6 +70,8 @@ const RECORDING = [
   /\bwill be with you (?:shortly|soon|as soon)\b/,
   /\bapologi[sz]e for the (?:wait|delay|inconvenience)\b/,
   /\bto (?:speak|talk) (?:to|with) (?:a|an|our) \S+(?: \S+)? (?:please )?(?:hold|stay|wait)\b/,
+  /\b(?:please )?listen (?:closely|carefully)\b/,
+  /\b(?:menu|options)(?: options)? ha(?:s|ve) (?:recently )?changed\b/,
 ] as const;
 
 const PERSON = [

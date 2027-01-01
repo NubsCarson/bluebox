@@ -5,6 +5,7 @@ import type { TheirTurn } from "./live-words.ts";
 const GOODBYE_TAIL_MS = 700;
 const LONGEST_AFTER_GOODBYE_MS = 5000;
 const LAST_WORDS_MS = 15_000;
+const EARS_USUALLY_NEED_MS = 1000;
 
 export interface Quiet {
   readonly theyAreDone: (turn: TheirTurn) => void;
@@ -62,7 +63,9 @@ export function createQuiet(now: () => number): Quiet {
     sinceOurs: () => now() - quietSince,
     next: (isOnHold, theyTalk, owes, theirQuietMs) => {
       const oursMs = now() - quietSince;
-      const quietMs = owes ? Math.min(oursMs, now() - owesSince) : Math.min(oursMs, theirQuietMs);
+      const earsNeededMs = Number.isFinite(theirQuietMs) ? Math.max(0, theirQuietMs - (now() - owesSince)) : 0;
+      const sinceTheyFinished = now() - owesSince + Math.min(EARS_USUALLY_NEED_MS, earsNeededMs);
+      const quietMs = Math.min(oursMs, owes ? sinceTheyFinished : theirQuietMs);
       const next = QuickRules.quietMove(isOnHold || (mustWait && !owes), theyTalk, owes, wasSaid, Math.floor(quietMs));
       wasSaid ||= next !== "KeepQuiet";
       return next;

@@ -111,7 +111,7 @@ export async function listTaken(store: BlueboxStoreHandle): Promise<readonly Tak
   });
 }
 
-// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day"
 export async function talkedToday(store: BlueboxStoreHandle): Promise<number> {
   return talkedWithCallers(await Effect.runPromise(store.listAllCalls()), Date.now());
 }

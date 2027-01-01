@@ -129,6 +129,7 @@ describe("Bluebox inside an AI agent", () => {
         expect(refused).toMatchObject({ error: "NOT_AVAILABLE", details: { reason: "NO_KEY" } });
         expect(String(refused.message)).toContain("setup_next");
 
+        fs.writeFileSync(path.join(stranger.dir, "too-slow-once"), "");
         const first = await use(stranger, "setup_next");
         expect(first).toMatchObject({ isReady: false, step: "SignIn", number: 1, of: 5, stillToCome: ["Add the sound part", "Let Bluebox hear the call", "Let Bluebox press Call and End", "Let your iPhone share its calls"] });
         expect(String(first.tellThePerson)).toMatch(/Sign in there with your email, and press Yes when it shows the word [A-Z]+\./);
@@ -163,6 +164,17 @@ describe("Bluebox inside an AI agent", () => {
           expect(await use(stranger, "setup_next", { openAgain: true })).toMatchObject({ isReady: false, step });
           fs.rmSync(path.join(stranger.dir, mark));
         }
+        fs.writeFileSync(path.join(stranger.dir, "no-sound-part"), "");
+        for (const [came, says, opens] of [
+          [`${String(Math.floor(Date.now() / 1000))}`, /^The sound part is installed, and your Mac needs one restart/, 0],
+          ["1", /^A page has opened where you get it/, 1],
+        ] as const) {
+          fs.writeFileSync(path.join(stranger.dir, "sound-part-came"), came);
+          const before = stranger.events().length;
+          expect(await use(stranger, "setup_next", { openAgain: true })).toMatchObject({ step: "AddTheSoundPart", tellThePerson: expect.stringMatching(says) as string });
+          expect(stranger.events().slice(before).filter((event) => /blackhole/i.test(event))).toHaveLength(opens);
+        }
+        for (const mark of ["no-sound-part", "sound-part-came"]) fs.rmSync(path.join(stranger.dir, mark));
         stranger.person.isThere = false;
         stranger.cloud.refuse = () => "SIGN_IN";
         const signedOut = await use(stranger, "call_start", AT_LUIGIS);

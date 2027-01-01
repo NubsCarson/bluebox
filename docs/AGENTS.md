@@ -84,7 +84,7 @@ The install line takes what is on the **main** branch in that minute, and so do 
 5. Merge to main. From this moment on strangers get it.
 6. At once: `bash scripts/try-install.sh --released`. It does the same with the line from the internet. When it does not say GOOD, take the merge back.
 7. `https://blueboxphone.com/SKILL.md` gives the same words as `skills/bluebox/SKILL.md`.
-8. `"open": true` in `site/data/truth.json`, then build, check and publish the website. From then on `/get` and `/how` show the line above, and no page says "not open yet" any more.
+8. `"open": true` and `"pricesConfirmed": true` in `site/data/truth.json`, and "planned" out of every price that `grep -rn "planned" site/src site/content site/data/facts.json site/test` shows. `site/check.mjs` names what is left. Then build, check and publish the website. From then on `/get` and `/how` show the line above, and no page says "not open yet" any more.
 9. Only then tell people.
 
 To try a branch before the merge, without a stranger seeing it: `bash scripts/try-install.sh --branch <branch>`, when the branch is on GitHub. It uses an empty home and cleans up. Somebody who wants to keep that version on their own Mac runs:

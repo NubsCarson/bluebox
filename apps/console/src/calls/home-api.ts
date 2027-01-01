@@ -56,10 +56,10 @@ export interface WishPlace {
   readonly name: string;
   readonly number: string;
   readonly street: string;
+  readonly town: string;
 }
 
 export interface FoundPlace extends WishPlace {
-  readonly town: string;
   readonly isGuess: boolean;
 }
 

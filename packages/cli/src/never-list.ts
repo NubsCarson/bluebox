@@ -96,22 +96,30 @@ export function askIfMeant(store: Calls, access: HostedAccess): IsMeant {
   };
 }
 
-function wentOut(record: CallRecord): boolean {
+export function wentOut(record: CallRecord): boolean {
   return wasDialed(record) && !isIPhoneTrouble(record.outcome) && ![NOBODY_PRESSED_CALL, CALL_WAS_CANCELLED].some((words) => record.outcome.endsWith(words));
 }
 
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
-export async function saidNeverWhenTheyCalled(store: Pick<BlueboxStoreHandle, "listAllCalls" | "listCallTurns">, places: readonly { readonly name: string; readonly number: string }[]): Promise<string> {
+export async function neversFromCallers(store: Pick<BlueboxStoreHandle, "listAllCalls" | "listCallTurns">, places: readonly { readonly name: string; readonly number: string }[]): Promise<readonly { readonly callId: string; readonly words: string }[]> {
   const calls = (await Effect.runPromise(store.listAllCalls())).filter(({ mode }) => mode !== "Rehearsal").sort((one, other) => other.createdAt - one.createdAt);
+  const said: { readonly callId: string; readonly words: string }[] = [];
   for (const { name, number } of places) {
     const withThem = calls.filter(({ destination }) => destination === number);
     const ours = withThem.findIndex((call) => !wasPickedUp(call) && wentOut(call));
     for (const { callId, createdAt } of ours < 0 ? withThem : withThem.slice(0, ours)) {
       const turns = await Effect.runPromise(store.listCallTurns(callId));
-      if (turns.some(({ speaker, text }) => speaker === "TurnCaller" && saysNeverCallAgain(text))) return `Somebody who called you from the number of ${name} on ${DAY.format(createdAt)} said never to call it again. Anybody can show a number, so it may not have been them.`;
+      if (turns.some(({ speaker, text }) => speaker === "TurnCaller" && saysNeverCallAgain(text))) {
+        said.push({ callId, words: `Somebody who called you from the number of ${name} on ${DAY.format(createdAt)} said never to call it again. Anybody can show a number, so it may not have been them.` });
+        break;
+      }
     }
   }
-  return "";
+  return said;
+}
+
+export async function saidNeverWhenTheyCalled(...asked: Parameters<typeof neversFromCallers>): Promise<string> {
+  return (await neversFromCallers(...asked))[0]?.words ?? "";
 }
 
 async function takeBack(store: Store, access: HostedAccess, number: string): Promise<Policy.WhenTakenBack> {

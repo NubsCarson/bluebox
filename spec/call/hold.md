@@ -12,9 +12,9 @@ At any moment the line is one of these: a person talks, somebody talks and it is
 
 Soft music under somebody who talks, such as the radio in a shop, does not count as music while that person is there. Louder music does, because it means that the call was put on hold. In a loud bar the radio is nearly as loud as the person who picks up. So when only people have talked so far, music that is 3 decibels softer than their greeting still belongs to their room.
 
-While Bluebox talks it goes on listening for one thing: music. When music that is not from their room plays for a second, nobody listens any more. Then Bluebox stops and waits on hold.
+While Bluebox talks it goes on listening, to whoever talks and for music. When music that is not from their room plays for a second, nobody listens any more. Then Bluebox stops and waits on hold.
 
-In a restaurant or a call centre other people talk behind the person. Bluebox goes by the voice of the person who picked up: whatever is clearly softer, 7 decibels or more, is somebody else and counts as quiet. So the person gets an answer although the room is never silent, and nobody else does. This is for people only. A recording has nobody behind it, so its short and soft words, such as "press two" after a loud sentence, are always its own and are heard like the rest. A person has finished when the ears say so, or when what they said may be complete and their own voice has been quiet for 0.8 seconds. Where a song or many voices go on behind the person, the ears often find no end at all. So when the loudest voice has been gone for 1.5 seconds and only softer music or talk goes on without a pause, Bluebox asks the ears for the words they have.
+In a restaurant or a call centre other people talk behind the person. Bluebox goes by the voice of the person who picked up: whatever is clearly softer, 7 decibels or more, is somebody else and counts as quiet. Only a voice can be somebody else. When the line was as good as silent while the ears say that somebody talked, the ears were late, and the words are those of the person. So the person gets an answer although the room is never silent, and nobody else does. This is for people only. A recording has nobody behind it, so its short and soft words, such as "press two" after a loud sentence, are always its own and are heard like the rest. A person has finished when the ears say so, or when what they said may be complete and their own voice has been quiet for 0.8 seconds. When the ears give words while this voice still sounds, they are behind. Then what they give next belongs to the same sentence, however soft the line has become, and is never taken for somebody else. Where a song or many voices go on behind the person, the ears often find no end at all. So when the loudest voice has been gone for 1.5 seconds and only softer music or talk goes on without a pause, Bluebox asks the ears for the words they have.
 
 Many phone systems say "Hello!" first and go on after a pause. So a single hello right after the pick-up is answered only when nothing has followed for 1.3 seconds.
 
@@ -37,7 +37,9 @@ pure def lawNobodyAsksSoNobodyIsAnswered(line: OnTheLine): bool =
 
 ### Every new person hears first for whom Bluebox calls, and it is not repeated while they talk
 
-A new person hears the same first words as at the start of every call: for whom Bluebox calls, and then what the call is about. Whoever talks first after music, a recording, ringing or a promise to put the call through counts as a new person, and so does a voice after 20 quiet seconds. Bluebox cannot tell whether it is the same person who is back. So whoever comes later in the call hears that first sentence again, and then Bluebox goes on from what they just said: it answers them, or it says what the call is about when they do not know yet. While the same person goes on talking nothing is repeated. When somebody asks to wait, Bluebox keeps quiet and answers only when it stays quiet and no music starts. Whoever only says "one moment, please" before anybody has talked gets no answer at all: the wait goes on.
+A new person hears the same first words as at the start of every call: for whom Bluebox calls, and then what the call is about. Whoever talks first after music, a recording, ringing or a promise to put the call through counts as a new person, and so does a voice after 20 quiet seconds. Bluebox cannot tell whether it is the same person who is back. So whoever comes later in the call hears that first sentence again, and then Bluebox goes on from what they just said: it answers them, or it says what the call is about when they do not know yet. As long as only machines have talked, nobody has heard anything yet. So whatever Bluebox has said into an announcement or a menu, the first person hears the whole first sentence with its question in one breath.
+
+On a slow internet line the words of a new person can come many seconds late. Bluebox hears by itself that somebody has talked after the music, and it notices when the ears are late: a sign that it sends them every second has not been answered for 1.5 seconds, or a piece of sound is still with them. When the line has then been quiet for three seconds without a word from the ears, Bluebox does not let them wait any longer and says its first sentence. What they said before that is answered with it. Ears that are on time and write nothing down have heard music, and then nothing is said. While the same person goes on talking nothing is repeated. When somebody asks to wait, Bluebox keeps quiet and answers only when it stays quiet and no music starts. Whoever only says "one moment, please" before anybody has talked gets no answer at all: the wait goes on.
 
 A person does not say the same sentence again and again. A sentence of more than three words that comes for the third time is a recording, however friendly it is, and is not answered again. A few unclear words, such as "Billing", are a person when the line then stays quiet for three seconds, and already after one and a half when it rang right before. Ears also make words out of music and noise. So while nobody is there, a lone "uh" or "thank you", and a note such as "*music*", is nobody, and Bluebox waits for the next words.
 
@@ -77,6 +79,24 @@ pure def lawWhatIsNewIsAlwaysAnswered(newVoiceSince: bool, lateWords: int): bool
 pure def lawWhoBeginsAnewIsAlwaysAnswered(lateWords: int, saysSomethingNew: bool): bool =
   not(isALateLastWord(true, lateWords, saysSomethingNew))
 
+pure val shortestVoiceMillis = 600
+pure val mostQuietWithoutWordsMillis = 3000
+pure val unheardVoiceMillisValues = Set(0, 599, 600, 4000)
+pure val quietWithoutWordsValues = Set(0, 2999, 3000, 9000)
+
+pure val earsAreLateAfterMillis = 1500
+
+pure def somebodyIsWaiting(unheardVoiceMillis: int, quietWithoutWords: int, lineIsQuiet: bool, earsAreLate: bool): bool =
+  lineIsQuiet and earsAreLate and unheardVoiceMillis >= shortestVoiceMillis and quietWithoutWords >= mostQuietWithoutWordsMillis
+
+pure def lawNobodyWaitsForEarsThatAreStuck(unheardVoiceMillis: int): bool =
+  unheardVoiceMillis >= shortestVoiceMillis implies somebodyIsWaiting(unheardVoiceMillis, mostQuietWithoutWordsMillis, true, true)
+
+pure def lawMusicAndSilenceAreNobody(unheardVoiceMillis: int, quietWithoutWords: int, earsAreLate: bool): bool =
+  not(somebodyIsWaiting(0, quietWithoutWords, true, earsAreLate)) and
+  not(somebodyIsWaiting(unheardVoiceMillis, quietWithoutWords, false, earsAreLate)) and
+  not(somebodyIsWaiting(unheardVoiceMillis, quietWithoutWords, true, false))
+
 pure val personPauseMillis = 700
 pure val lastSentencePauseMillis = 1000
 pure val pauseMillisValues = Set(0, 699, 700, 999, 1000, 2599, 2600, 9000)
@@ -94,6 +114,41 @@ pure def lawAPersonIsHeardSoonerThanAMenuEnds(saidToStay: bool, pauseMillis: int
 
 pure def lawAMenuMayTakeABreath(soundsLikeAPerson: bool, saidToStay: bool, pauseMillis: int): bool =
   pauseMillis < personPauseMillis implies not(isBehindTheMenu(false, soundsLikeAPerson, saidToStay, pauseMillis))
+```
+
+### Whoever talks while Bluebox speaks is heard from the first word
+
+People do not wait until Bluebox has finished. They answer a little early, they begin in the same moment, or they say something in between. So the sound of the line goes to the ears all the time, also while Bluebox speaks. Live ears get it as it comes, and without them Bluebox cuts out each voice as always. A sentence that began just before Bluebox spoke, or that goes on when Bluebox has finished, stays one sentence with its first word in it. On a call through the iPhone such words can stop Bluebox, as [Answer At Once](./quick.md) says. On a phone account nothing stops it, and they get their answer when it has finished. There a mhm that is over before Bluebox has finished is only a nod and gets no answer. When at least three of Bluebox's own last words come back from a phone account while it speaks, that is an echo, and nobody has said anything.
+
+Somebody who goes on after a short pause is not talked over either. The first sounds of their next sentence are never taken for other people behind them, and neither are words of theirs that Bluebox has just begun to speak over. Other people and music count as the sound of their room only while they go on. So hold music that has stopped is no longer in the room. Otherwise Bluebox would take the soft parts of their words for silence, begin too early and lose the beginning of a sentence.
+
+On a busy Mac or a bad connection the sound of the line can come late and then all at once. That is no silence, and a gap in the middle of a word would make two sentences of one. So Bluebox takes it for silence only when nothing has come for more than a second, or for more than 0.4 seconds on a phone account.
+
+```quint
+type SaidOverUs = NotOverUs | PartlyOverUs | WhollyOverUs
+
+pure val leastWordsOfAnEcho = 3
+pure val lateOnTheMacMillis = 1000
+pure val lateOnAPhoneAccountMillis = 400
+pure val nothingCameForValues = Set(0, 200, 400, 401, 1000, 1001, 5000)
+
+pure def isOnlyANod(over: SaidOverUs, isAMhm: bool): bool =
+  over == WhollyOverUs and isAMhm
+
+pure def soundIsOnlyLate(nothingCameFor: int, isOnTheMac: bool): bool =
+  nothingCameFor <= (if (isOnTheMac) lateOnTheMacMillis else lateOnAPhoneAccountMillis)
+
+pure def lawRealWordsAreNeverOnlyANod(over: SaidOverUs): bool =
+  not(isOnlyANod(over, false))
+
+pure def lawWhatGoesOnAfterBlueboxIsAnswered(isAMhm: bool): bool =
+  not(isOnlyANod(PartlyOverUs, isAMhm)) and not(isOnlyANod(NotOverUs, isAMhm))
+
+pure def lawSoundThatIsLateIsNoSilence(nothingCameFor: int, isOnTheMac: bool): bool =
+  nothingCameFor <= lateOnAPhoneAccountMillis implies soundIsOnlyLate(nothingCameFor, isOnTheMac)
+
+pure def lawALineThatSendsNothingIsQuiet(nothingCameFor: int, isOnTheMac: bool): bool =
+  nothingCameFor > lateOnTheMacMillis implies not(soundIsOnlyLate(nothingCameFor, isOnTheMac))
 ```
 
 ### Only phone keys are pressed, at most 12 at a time, and never a number that nobody wrote
@@ -256,7 +311,7 @@ Live ears cost a little for every second, so Bluebox takes the simple way: they 
 
 Bluebox knows the sound of the line by itself. Music, ringing, noise or silence that goes on as before lets the ears rest 3 seconds after the last new sound and 2 seconds after the last words. Every sound that is new, such as a voice or music that stops, opens them again, and in loud noise without music a small change is enough, and they also get the second before it, so no first word is lost. After 30 seconds of rest at most they listen for a moment, in case somebody sounds like the music. So music costs next to nothing, an announcement is paid each time it comes, and 20 minutes on hold with an announcement every 45 seconds are about 7 and a half minutes of listening.
 
-When live ears are not open or go away in the middle of a call, Bluebox cuts out each voice itself and sends it as a piece, as [The Ears](../cloud/ears.md) says. The words of a turn that was open then are sent again and not lost, and neither are words that were said while the live ears were still opening. Live ears hear whole sentences and pieces only parts of them, so Bluebox does not stay with the pieces for the whole call. It tries the live ears again after 4 seconds, then after 15 and then every minute, always in a moment when nobody talks. When they fail again, only the time until that is known is lost. So after the third failure in a row they are only tried again while nobody is there. Live ears that refuse, such as without money, are not tried again. The live line is opened with the first sound of the call, before anybody has picked up, so that it is ready for the first word. On the Mac the sound part is there earlier and gives silence while [the Call window](./index.md) still waits for somebody to press. So there the live line stays closed until Call was pressed or the End button shows. Before that nothing is asked of the hosted service, the waiting costs nothing, and it is no try of the [free call](../cloud/free.md). Until then nothing is sent and nothing is paid.
+When live ears are not open or go away in the middle of a call, Bluebox cuts out each voice itself and sends it as a piece, as [The Ears](../cloud/ears.md) says. The words of a turn that was open then are sent again and not lost, and neither are words that were said while the live ears were still opening or while Bluebox spoke. Live ears hear whole sentences and pieces only parts of them, so Bluebox does not stay with the pieces for the whole call. It tries the live ears again after 4 seconds, then after 15 and then every minute, always in a moment when nobody talks. When they fail again, only the time until that is known is lost. So after the third failure in a row they are only tried again while nobody is there. Live ears that refuse, such as without money, are not tried again. The live line is opened with the first sound of the call, before anybody has picked up, so that it is ready for the first word. On the Mac the sound part is there earlier and gives silence while [the Call window](./index.md) still waits for somebody to press. So there the live line stays closed until Call was pressed or the End button shows. Before that nothing is asked of the hosted service, the waiting costs nothing, and it is no try of the [free call](../cloud/free.md). Until then nothing is sent and nothing is paid.
 
 Thinking costs money, too. While nobody is there the brain is asked only about a menu, at most three times about the same one, and about a voice whose words do not say who it is. Such a question is asked at most 5 times and once more for each minute of waiting. Nothing is fetched from the hosted voice while Bluebox waits.
 

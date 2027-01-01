@@ -7,10 +7,13 @@ import { hasOnlyNumbersOf, nameInTask, taskAlone } from "./first-words.ts";
 import { hasReachedSomebody, sayThatTheFreeCallIsOver } from "./free-call.ts";
 import { LINE_DEAD_OUTCOME } from "./hold/keeper.ts";
 import { readRecording } from "./hold/prompts.ts";
+import { stopsInTheMiddle } from "./live-words.ts";
 import { connectHosted, thinkWhole, type HostedAccess, type HostedEngines } from "./hosted.ts";
 import { askIfMeant, tellWhoSaidNever } from "./never-list.ts";
 
 export const NOTHING_IS_CLEAR = "It is not clear what came out. Their exact words are below.";
+export const THE_REST_IS_MISSING = "I did not catch the rest.";
+const SAYS_WHAT_IS_MISSING = /\b(?:not|[a-z]+n['’]t) (?:\w+ )?(?:catch|hear|get|say|clear|understand)\b/i;
 const LONGEST_NOTE = 120;
 const LONGEST_PROOF = 200;
 const RECORDING_WORDS = 28;
@@ -56,6 +59,7 @@ function notePrompt(who: string, task: string): string {
     `SENTENCE: one plain sentence of at most 15 words with the answer itself, such as day, time, price or name. Do not write about the call.`,
     "PROOF: the words of They that prove it, copied exactly",
     '"got it" only when They clearly gave what was wanted. "they said no" only when They clearly said no. "nobody picked up" when only a voicemail or a recording answered. Everything else is "nobody could say".',
+    `When their words stop in the middle and the rest never came, such as "from 9 to", the answer is only half. Then ENDING is "nobody could say", and SENTENCE is two short sentences: what is known, and then what is missing, such as: They open at 9. I did not catch until when.`,
   ].join("\n");
 }
 
@@ -74,23 +78,39 @@ function shortened(text: string, most: number): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), most / 2)).replace(/[\s,;:.-]+$/, "")}…`;
 }
 
-function sentenceWith(proof: string, theirWords: readonly string[]): string | null {
+interface Proof {
+  readonly sentence: string;
+  readonly cameLater: string;
+}
+
+function sentenceWith(proof: string, theirWords: readonly string[]): Proof | null {
   const wanted = wordsOf(proof);
-  const said = theirWords.find((words) => wordsOf(words).includes(wanted));
+  const at = theirWords.findIndex((words) => wordsOf(words).includes(wanted));
+  const said = theirWords[at];
   if (said === undefined || wanted.trim() === "") return null;
   const whole = said.split(/(?<=[.!?…])\s+/).find((sentence) => wordsOf(sentence).includes(wanted));
-  return shortened((whole ?? said).trim(), LONGEST_PROOF);
+  return { sentence: (whole ?? said).trim(), cameLater: theirWords.slice(at + 1).join(" ") };
+}
+
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / One plain sentence says what came out, only from what was said and only after the line is closed"
+function isOnlyHalf(answer: string, { sentence, cameLater }: Proof): boolean {
+  const known = wordsOf(sentence);
+  const addsSomething = wordsOf(cameLater).trim().split(" ").some((word) => word !== "" && wordsOf(answer).includes(` ${word} `) && !known.includes(` ${word} `) && /\d|\p{L}{4}/u.test(word));
+  return stopsInTheMiddle(sentence) && !addsSomething;
 }
 
 export function readNote(answer: string, task: string, theirWords: readonly string[]): { readonly note: CallNote; readonly isWhole: boolean } {
   const ending = ENDINGS[withoutQuotes(readLine(answer, "ENDING")).toLowerCase().replace(/\.$/, "")];
   const sentence = withoutQuotes(readLine(answer, "SENTENCE"));
-  const proof = sentenceWith(withoutQuotes(readLine(answer, "PROOF")), theirWords);
+  const proved = sentenceWith(withoutQuotes(readLine(answer, "PROOF")), theirWords);
+  const proof = proved === null ? null : shortened(proved.sentence, LONGEST_PROOF);
+  const isHalf = proved !== null && isOnlyHalf(sentence, proved);
   const isTrueToTheCall = sentence !== "" && sentence.length <= LONGEST_NOTE && hasOnlyNumbersOf(sentence, task, ...theirWords);
-  const final = Call.callEnding(true, ending ?? "NobodyCouldSay", proof !== null);
-  const isWhole = ending !== undefined && final === ending && isTrueToTheCall;
+  const final = Call.callEnding(true, ending ?? "NobodyCouldSay", proof !== null, !isHalf);
+  const isWhole = ending !== undefined && (final === ending || isHalf) && isTrueToTheCall;
+  const withTheRest = isHalf && !SAYS_WHAT_IS_MISSING.test(sentence) ? `${sentence} ${THE_REST_IS_MISSING}` : sentence;
   const inTheirWords = proof === null ? NOTHING_IS_CLEAR : `They said: “${shortened(proof, LONGEST_NOTE - 14)}”`;
-  return { note: { ending: final, answer: isWhole ? sentence : inTheirWords, proof }, isWhole };
+  return { note: { ending: final, answer: isWhole ? withTheRest : inTheirWords, proof }, isWhole };
 }
 
 function noteWithoutTheBrain(outcome: string, somebodySpoke: boolean, recording: string): CallNote | undefined {

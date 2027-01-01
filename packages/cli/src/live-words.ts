@@ -23,6 +23,8 @@ const ASKS = /^(?:(?:and|so|okay|ok|sure|um|uh|but|great|alright|well) )*(?:what
 const OFFERS =
   /\b(?:how about|what about|(?:i|we) (?:could|can|might) (?:only )?(?:do|offer|give|fit|squeeze|get|move|put|make|take)(?! (?:that|it|this)\b)|(?:i|we)(?: ve| do| only| still| just)? (?:have|got)(?: only| still| just)? (?:a |an |one |some |something |nothing until |\d)|(?:the )?(?:earliest|next (?:free|open|available)|only (?:free |open )?(?:time|table|slot|thing))\b|would (?:\S+ ){1,3}(?:work|do|be okay|be fine|be all right|suit))/;
 
+const STOPS_IN_THE_MIDDLE = /(?:^|\s)(?:and|or|but|because|if|the|a|an|for|at|until|till|to|with|of|from|between|around|about|is|are|my|your|our|(?:from|between) \S+)$/i;
+
 function plain(words: string): string {
   return words
     .toLowerCase()
@@ -76,6 +78,11 @@ export function saysBye(sentence: string): boolean {
   return BYE.test(sentence);
 }
 
+// spec/call/quick.md, "Story: Answer at once, and only when they are done / A goodbye comes only after they settled it, and then Bluebox hangs up"
+export function stopsInTheMiddle(words: string): boolean {
+  return !/[.!?…"')\]]$/.test(words.trim()) && STOPS_IN_THE_MIDDLE.test(words.trim());
+}
+
 export function isPartOf(words: string, whole: string, leastWords: number): boolean {
   const text = plain(words);
   return text !== "" && text.split(" ").length >= leastWords && ` ${plain(whole)} `.includes(` ${text} `);
@@ -91,6 +98,7 @@ export function whatTheySaid(words: string): TheirTurn {
   const open = sentencesIn(words).filter((sentence) => !IS_THAT_ALL.test(plain(sentence)) && !ASKS_TO_CALL_BACK.test(plain(sentence)));
   if (open.some(asks) && !BYE.test(open.at(-1) ?? "")) return "TheyAsk";
   if (BYE.test(words)) return "TheySayGoodbye";
+  if (stopsInTheMiddle(words)) return "TheyBrokeOff";
   if (IS_THAT_ALL.test(text) || ASKS_TO_CALL_BACK.test(text) || IS_DONE.test(text)) return "TheyTellSomething";
   if (asksToWait(words)) return "TheyAskToWait";
   if (OFFERS.test(text)) return "TheyOffer";

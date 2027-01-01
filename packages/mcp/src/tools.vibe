@@ -224,13 +224,14 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "call_dial",
     annotations: REACHES_SOMEBODY,
-    description: "Start a prepared call. A prepared MacContinuity call goes out over the person's own phone at once, so start it only when they asked for this call. A Rehearsal calls nobody. A Carrier call cannot be started here.",
+    description: "Start a prepared call. A prepared MacContinuity call goes out over the person's own phone at once, so start it only when they asked for this call. again: true only after Bluebox said that this number was called a moment ago, or that somebody there said never to call again, and the person wants the call all the same. A Rehearsal calls nobody. A Carrier call cannot be started here.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["callId"],
       properties: {
         callId: { type: "string", minLength: 1, maxLength: 128 },
+        again: { type: "boolean" },
       },
     },
   },

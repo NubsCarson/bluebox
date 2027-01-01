@@ -10,6 +10,7 @@ import { createPastCalls } from "../src/past-calls.ts";
 import { deskAtWork } from "../src/pick-up/desk.ts";
 import { until, withDataDir } from "./call-rig.ts";
 import { pause } from "./harness.ts";
+import { brainForCallers } from "./pick-up-brain.ts";
 import { withRingingMac } from "./pick-up-rig.ts";
 
 const CHILD = path.join(import.meta.dirname, "pick-up-child.ts");
@@ -21,7 +22,7 @@ test('in the background it waits on, one desk for one folder, takes a hidden cal
       return (JSON.parse(stdout) as { readonly data: Readonly<Record<string, unknown>> }).data;
     };
     mac.cloud.note = () => "WHO: unknown\nWHAT: says the boat is ready.\nWRONG NUMBER: no\nURGENT: no";
-    mac.cloud.reply = () => "I'll tell Dave that the boat is ready. Thank you, goodbye. [END_CALL]";
+    mac.cloud.reply = brainForCallers((heard) => (heard.includes("all") ? { act: "BYE" } : { thing: "the boat" }));
     expect(await program()).toMatchObject({ isOn: false, isWaitingForCalls: false, contacts: "AllRingThrough", rings: 3 });
     expect(await program("on", "--rings", "1", "--until", "5 minutes", "--tell", "I'm back at 3")).toMatchObject({ isOn: true, isWaitingForCalls: true, voiceId: "ready_skylar", mayTell: ["I'm back at 3"] });
     await until(() => deskAtWork(mac.dir) !== undefined, 20_000);
@@ -35,6 +36,9 @@ test('in the background it waits on, one desk for one folder, takes a hidden cal
     await until(() => mac.spoken().length > 0, 30_000);
     await pause(800);
     await mac.says("Tell him the boat is ready.");
+    await until(() => mac.spoken().length > 2, 10_000);
+    await pause(1_500);
+    await mac.says("No, that's all.");
     await until(() => mac.steps().includes("mic Room Mic"), 30_000);
     expect(mac.steps()).toEqual(["mic BlackHole 2ch", "answer pressed", "end pressed", "mic Room Mic"]);
     let messages: unknown;

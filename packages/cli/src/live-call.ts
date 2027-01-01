@@ -1,10 +1,14 @@
 // spec/call/quick.md, "Story: Answer at once, and only when they are done"
+import { QuickRules } from "@bluebox/core";
 import { Duration, Effect } from "effect";
 import { callPrompt, openingAfter, type FirstWords } from "./first-words.ts";
 import { onlyWords, promptAfter } from "./hold/attach.ts";
+import { isRefusal } from "./hosted.ts";
 import { ONE_MOMENT, SAY_AGAIN, SORRY_GOODBYE, SOUND_RATE, THANKS_GOODBYE, answersNothing, type HostedCall } from "./hosted-call.ts";
-import { saidTwice, type TalkTurn } from "./live-answers.ts";
+import { saidTwice, type LiveAsk, type TalkTurn } from "./live-answers.ts";
 import { afterBeingCutOff } from "./live-going-on.ts";
+import { endsWithAQuestion } from "./live-words.ts";
+import { whoeverIsFirst } from "./live-second-try.ts";
 import type { Mouth } from "./live-speaker.ts";
 import { createLiveTalk, type LiveTalk, type LiveTalkHost, type ShortLines } from "./live-talk.ts";
 import { onlyFittingText, theTruthFirst } from "./only-what-fits.ts";
@@ -28,7 +32,7 @@ export interface AgentAnswer {
   readonly endCall: boolean;
 }
 
-export interface LiveCallHost extends Pick<LiveTalkHost, "theySaid" | "weSaid" | "wordsAfterTrouble" | "answered" | "hangUp" | "tell"> {
+export interface LiveCallHost extends Pick<LiveTalkHost, "theySaid" | "weSaid" | "wordsAfterTrouble" | "answered" | "hangUp" | "tell" | "earsAreLate"> {
   readonly hosted: Pick<HostedCall, "answer" | "say">;
   readonly first: FirstWords;
   readonly task: string;
@@ -68,9 +72,20 @@ export function afterSayingItTwice(history: readonly TalkTurn[], who: string): s
   return `\nYou have said this twice now: "${words}" It does not help them, so do not say it again. Say that you will tell ${who === "" ? "the person you call for" : who}, thank them and say goodbye. [END_CALL]`;
 }
 
+// spec/call/quick.md, "Story: Answer at once, and only when they are done / A goodbye comes only after they settled it, and then Bluebox hangs up"
+export function afterHalfASentence({ turn, heard }: Pick<LiveAsk, "turn" | "heard">): string {
+  if (turn !== "TheyBrokeOff") return "";
+  return `\nTheir last sentence stops in the middle, because the line lost the rest of it. You heard only: "${heard}" Ask only for the part that is missing, in one short question with the words you heard, such as "Sorry, from 9 to when?" Do not say it back as if it was all, and do not say goodbye.`;
+}
+
+async function after(ms: number, run: () => void): Promise<void> {
+  await Effect.runPromise(Effect.sleep(Duration.millis(ms)));
+  run();
+}
+
 function answerWith({ askAgent, first, hosted, task }: LiveCallHost): LiveTalkHost["think"] {
   const prompt = callPrompt(first, task);
-  return async ({ heard, hello, history, brokenOff, isADraft, say, isDropped, signal }) => {
+  return async ({ heard, hello, history, brokenOff, turn, isADraft, say, isDropped, signal }) => {
     const truth = theTruthFirst(first, { heard, hello }, say);
     const agent = await askAgent(heard, isADraft);
     if (isDropped()) return { endCall: false };
@@ -78,11 +93,24 @@ function answerWith({ askAgent, first, hosted, task }: LiveCallHost): LiveTalkHo
       truth.say(onlyFittingText(first, heard, agent.spoken, SAY_AGAIN));
       return agent;
     }
-    const told = `${promptAfter(prompt, truth.said, hello !== "")}${afterSayingItTwice(history, first.callerName)}${afterBeingCutOff(brokenOff, heard)}`;
     const turns: readonly TalkTurn[] = history.at(-1)?.role === "user" ? history : [...history, { role: "user", content: heard }];
-    const { endCall } = await hosted.answer(told, turns.slice(-MOST_TURNS_FOR_THE_BRAIN), (sentence) => truth.say(onlyWords(sentence)), task, signal);
-    truth.finish();
-    return { endCall, mayBeQuiet: truth.said !== "" || answersNothing(turns) };
+    const told = `${promptAfter(prompt, truth.said, hello !== "")}${afterSayingItTwice(history, first.callerName)}${afterHalfASentence({ turn, heard })}${afterBeingCutOff(brokenOff, heard)}`;
+    const isTooLate = new AbortController();
+    if (truth.said !== "") void after(QuickRules.questionComesAfterMillis, () => (truth.hasMore() ? undefined : isTooLate.abort()));
+    try {
+      const { endCall } = await whoeverIsFirst(
+        (give: (sentence: string) => void, asked) => hosted.answer(told, turns.slice(-MOST_TURNS_FOR_THE_BRAIN), give, task, asked),
+        (sentence) => (turn === "TheyBrokeOff" && !endsWithAQuestion(sentence) ? undefined : truth.say(onlyWords(sentence))),
+        AbortSignal.any([signal, isTooLate.signal]),
+        QuickRules.brainIsAskedAgainAfterMillis,
+      );
+      truth.finish();
+      return { endCall, mayBeQuiet: truth.said !== "" || answersNothing(turns) };
+    } catch (cause: unknown) {
+      if (truth.said === "" || isRefusal(cause)) throw cause;
+      truth.finish(true);
+      return { endCall: false, mayBeQuiet: true };
+    }
   };
 }
 
@@ -104,7 +132,7 @@ export function startLiveCall(call: LiveCallHost): LiveTalk {
     makesDrafts: () => !call.hasAnAgent(),
     mouth: mouthOverTheBridge(call.send),
     think: answerWith(call),
-    fetchSound: (words, onSound, signal) => call.hosted.say(words, onSound, signal),
+    fetchSound: (words, onSound, signal) => whoeverIsFirst((give: (pcm: Uint8Array) => void, asked) => call.hosted.say(words, give, asked), onSound, signal, QuickRules.voiceIsAskedAgainAfterMillis),
   });
   void keepTime(talk, call.isOver);
   return talk;

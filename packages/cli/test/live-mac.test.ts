@@ -8,10 +8,14 @@ import type { LiveNews } from "../src/live-ears.ts";
 import { holdLiveConversation, type LiveConversation, type LiveLineEvent } from "../src/live-mac.ts";
 import { pause } from "./harness.ts";
 import { TALKERS, holdTune, madeSpeech } from "./hold-sounds.ts";
+import { wordsHeard, type Voice } from "./pretend-ears.ts";
+import { voiceFor } from "./slow-line.ts";
 
 const LINE_RATE = 8000;
 const PIECE = 800;
 const SOUND_RATE = 24_000;
+const EARS_RATE = 16_000;
+const WAV_HEADER = 44;
 const FIRST = openWith("Rose", "Do you have a table for four on Friday at seven?");
 const HELLO = "Hello, this is Anna. How can I help you?";
 const OFFER = "I could do seven thirty.";
@@ -30,6 +34,7 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
   const shown: string[] = [];
   const asks: { readonly heard: string; readonly at: number }[] = [];
   const pieces: string[] = [];
+  const voices: Voice[] = [];
   let news: LiveNews | undefined;
   let heardSamples = 0;
   let restCount = 0;
@@ -37,6 +42,7 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
   let hungUp = 0;
   let unspoken = 0;
   let isSaid = false;
+  let stallMs = 0;
   let onTheLine: Int16Array = new Int16Array(0);
   let playing: { readonly id: string; isWhole: boolean; ms: number }[] = [];
 
@@ -48,7 +54,7 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
       await pause(20);
       onSound(new Uint8Array(Math.round(text.length * 0.045 * SOUND_RATE) * 2).fill(30));
     },
-    hear: () => Promise.resolve(pieces.shift() ?? ""),
+    hear: (wav) => Promise.resolve(pieces.shift() ?? wordsHeard(new Int16Array(wav.slice(WAV_HEADER).buffer), EARS_RATE, voices)),
     hearLive: (_, tell) => {
       news = tell;
       return {
@@ -146,6 +152,8 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
   const feed = async () => {
     let sentUntil = performance.now();
     while (!isOver) {
+      await pause(stallMs);
+      stallMs = 0;
       while (performance.now() >= sentUntil) {
         const sound = Float32Array.from({ length: PIECE }, (_, i) => ((onTheLine[i] ?? 0) + (i % 5) - 2) / 32_768);
         onTheLine = onTheLine.slice(PIECE);
@@ -169,6 +177,7 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
 
   const talk = async (words: string, hasLiveEars = true) => {
     const sound = madeSpeech(words, TALKERS.desk.made);
+    voices.push(voiceFor(words));
     onTheLine = sound;
     await pause(300);
     if (hasLiveEars) news?.onBegan();
@@ -197,6 +206,9 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
     speaks: (text: string) => orders.find((order) => order.type === "speak" && order.text === text),
     heardSamples: () => heardSamples,
     restCount: () => restCount,
+    stall: (ms: number) => {
+      stallMs = ms;
+    },
     isPlaying: () => playing.some(({ ms }) => ms > 0),
     hungUp: () => hungUp,
     unspoken: () => unspoken,
@@ -282,6 +294,44 @@ test('when the live ears are gone the keeper hears pieces, and they are answered
     await mac.until(() => mac.spoken().includes("Seven thirty works."));
     expect(mac.asks.map(({ heard }) => heard)).toEqual([OFFER]);
     expect(mac.hungUp()).toBe(0);
+  } finally {
+    mac.end();
+  }
+}, TIME);
+
+test('without live ears whoever talks over Bluebox stops it and is heard from the first word, and a mhm is only a nod (spec/call/hold.md, "Story: Wait on hold and get through a menu / Whoever talks while Bluebox speaks is heard from the first word")', async () => {
+  const mac = await opened((heard) => (heard.endsWith(OFFER) ? [LONG] : ["Then Rose will try another day."]));
+  const gone = "No, sorry, that one is gone, too.";
+  try {
+    mac.news()?.onGone(new HostedTrouble("NO_ANSWER", "The live ears do not answer."), new Int16Array(0));
+    await mac.talk(OFFER, false);
+    await mac.until(() => mac.isPlaying());
+    await mac.talk("Mhm.", false);
+    await pause(900);
+    expect(mac.orders.some(({ type }) => type === "hush")).toBe(false);
+    expect(mac.isPlaying()).toBe(true);
+    await mac.talk(gone, false);
+    await mac.until(() => mac.asks.length === 2);
+    expect(mac.orders.some(({ type }) => type === "hush")).toBe(true);
+    expect(mac.asks.map(({ heard }) => heard)).toEqual([OFFER, gone]);
+  } finally {
+    mac.end();
+  }
+}, TIME);
+
+test('sound that a busy Mac gives 0.7 seconds late, and then all at once, makes no second sentence of one (spec/call/hold.md, "Story: Wait on hold and get through a menu / Whoever talks while Bluebox speaks is heard from the first word")', async () => {
+  const mac = await opened(() => ["Seven thirty works."]);
+  const offer = "Seven is full, but I have a table at seven thirty.";
+  try {
+    mac.news()?.onGone(new HostedTrouble("NO_ANSWER", "The live ears do not answer."), new Int16Array(0));
+    const talking = mac.talk(offer, false);
+    await pause(1000);
+    mac.stall(700);
+    await talking;
+    await mac.until(() => mac.asks.length > 0);
+    await pause(1500);
+    expect(mac.asks.map(({ heard }) => heard)).toEqual([offer]);
+    expect(mac.shown.filter((line) => line.startsWith("[CALLER]")).slice(1)).toEqual([`[CALLER] ${offer}`]);
   } finally {
     mac.end();
   }

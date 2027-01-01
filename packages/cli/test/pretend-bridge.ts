@@ -31,6 +31,7 @@ const LOOK_MS = 10;
 const args = process.argv.slice(2);
 const valueOf = (name: string) => args[args.indexOf(name) + 1] ?? "";
 const tapBin = valueOf("--tap-bin");
+const hearsWhileItSpeaks = args.includes("--no-rx-drain-while-speaking");
 const tell = (event: Readonly<Record<string, unknown>>) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const speeches: Speech[] = [];
 let isSpeaking = false;
@@ -90,7 +91,7 @@ tap.stdout.on("data", (part: Buffer) => {
   for (; waiting.length >= PIECE_BYTES; waiting = waiting.subarray(PIECE_BYTES)) {
     const piece = new Uint8Array(waiting.subarray(0, PIECE_BYTES));
     if (new Float32Array(piece.buffer).some((sample) => Math.abs(sample) > TALKS_ABOVE)) talkedAt = performance.now();
-    if (!isSpeaking) tell({ type: "line", rate: RATE, sound: Buffer.from(piece).toString("base64") });
+    if (hearsWhileItSpeaks || !isSpeaking) tell({ type: "line", rate: RATE, sound: Buffer.from(piece).toString("base64") });
   }
 });
 process.on("SIGTERM", () => {

@@ -426,6 +426,7 @@ describe("live ears that go away", () => {
       steps: () => step,
       voiceSince: () => voiceSince,
       voiceBegan: () => undefined,
+      theyStillTalk: () => false,
       onTurn: ({ words }) => turns.push(words),
       onTrouble: () => undefined,
       onGone: () => undefined,
@@ -444,7 +445,7 @@ describe("live ears that go away", () => {
     step = 320;
     ears.take({ fromStep: 80, toStep: 300, isMusic: false });
     await Promise.resolve();
-    expect(spans).toEqual([{ fromMs: 4000, toMs: 6000 }]);
+    expect(spans).toMatchObject([{ fromMs: 4000, toMs: 6000 }]);
     expect(turns[0]).toBe("We have two");
   });
 

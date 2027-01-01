@@ -566,7 +566,7 @@ pure def lawAFailedCallTakesTheWordBack(personSaysSo: bool): bool =
 
 The app puts its listener, its helper and its sound router into the data folder, where the program looks for them. macOS ties a yes to the exact helper it was given for, so a helper that is there and new enough stays. Only a missing, broken or older one is replaced.
 
-A helper that the install line builds anew cannot use the old yes, so the install takes that one back and macOS asks afresh. The yes belongs to the account of the person on this Mac and not to a folder. So only the Bluebox in the real home folder takes it back, and never one that somebody tries in another folder, whatever the computer was told about where its home is.
+A helper that the install line builds anew cannot use the old yes, so the install takes that one back and macOS asks afresh. That counts for somebody who took Bluebox off and comes back later, too: the old yes outlives the uninstall. The yes belongs to the account of the person on this Mac and not to a folder. So only the Bluebox in the real home folder takes it back, and never one that somebody tries in another folder, whatever the computer was told about where its home is.
 
 ```quint
 pure val thereValues = Set(-1, 0, 1, 2, 3)

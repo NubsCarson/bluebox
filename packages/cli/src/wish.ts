@@ -5,10 +5,10 @@ import { randomOpaqueToken, type ContactsSearchExecutor } from "@bluebox/mcp";
 import { TOO_OFTEN, type WhyNotCalled } from "@bluebox/phone";
 import { findPlaces } from "./find.ts";
 import { GENERAL_QUESTION, hasOnlyNumbersOf, openWith, readCallerName, readQuestion, type FirstWords } from "./first-words.ts";
-import { readNames, type HomeAnswer } from "./home-calls.ts";
+import { readSavedNames, type HomeAnswer, type SavedName } from "./home-calls.ts";
 import { askInOneBreath } from "./hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type HostedEngines } from "./hosted.ts";
-import { findByName, mayLookIntoContacts, plainName } from "./in-contacts.ts";
+import { findByName, mayLookIntoContacts, plainName, type InContacts } from "./in-contacts.ts";
 import { noTo, noToASecret, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
 import { mayStandInAWish } from "./the-truth.ts";
@@ -95,6 +95,10 @@ function no(reason: string, instead: string | null = null): No {
 
 const NOT_WHOLE = no("This is not a whole phone number.", "Write it with the area code.");
 
+function toCall({ name, number, street, town }: PlaceToPick): PlaceToCall {
+  return { name, number, street, town };
+}
+
 function stands(piece: string, text: string): boolean {
   return plainName(piece).trim() !== "" && plainName(text).includes(plainName(piece));
 }
@@ -156,6 +160,21 @@ function lineOf(answer: string, name: (typeof LINES)[number]): string {
 
 function piecesOf(line: string): readonly string[] {
   return line.split("|").map((piece) => piece.trim()).filter((piece) => piece !== "");
+}
+
+// spec/call/errand.md, "Story: Say who, what and go, and read one answer / A name from last time stands for a place only in its own town"
+function standsForTheWish({ kind, town }: Pick<Reading, "kind" | "town">, saved: SavedName): boolean {
+  const asked = plainName(town);
+  const isThere = [saved.town, saved.town.split(",")[0] ?? ""].some((where) => plainName(where) === asked);
+  return WishRules.theSavedNameCounts(kind === "person", town !== "", saved.town === "" ? "NoTownIsKept" : isThere ? "TheSameTown" : "AnotherTown");
+}
+
+function isInManyTowns(somebody: InContacts, saved: readonly SavedName[]): boolean {
+  return somebody.what === "AskWhichPerson" && somebody.found.length > Policy.mostPlaces && somebody.found.every(({ number }) => saved.some((one) => one.number === number));
+}
+
+function isOnlySomebody(dataDir: string, who: string): boolean {
+  return ONLY_DIGITS.test(who) || readSavedNames(dataDir).some(({ name }) => plainName(name) === plainName(who));
 }
 
 function withoutTown(name: string, town: string): string {
@@ -344,12 +363,13 @@ export function createWishDesk(options: {
     const fixed: PlaceToCall[] = [];
     const picks: PlaceToPick[] = [];
     const unknown: string[] = [];
+    const { kind, town } = { ...reading, town: draft.town ?? reading.town };
     const add = (name: string, typed: string): No | undefined => {
       const number = normalizePhoneNumber(typed) ?? "";
       const why = whyNotThisNumber(number === "" ? typed : number) ?? whyNotAgain(number);
       if (why === undefined && !fixed.some((place) => place.number === number)) {
-        const known = readNames(dataDir)[number] ?? "";
-        fixed.push({ name: (name || known || formatPhoneDisplay(number)).slice(0, MOST_NAME_LETTERS), number, street: null });
+        const known = readSavedNames(dataDir).find((one) => one.number === number);
+        fixed.push({ name: (name || known?.name || formatPhoneDisplay(number)).slice(0, MOST_NAME_LETTERS), number, street: null, town: (known?.town ?? "") || (kind === "person" ? "" : town) || null });
       }
       return why;
     };
@@ -369,9 +389,10 @@ export function createWishDesk(options: {
         if (why !== undefined) return why;
       }
       const isAllowed = (number: string) => whyNotThisNumber(number) === undefined;
-      const saved = Object.entries(readNames(dataDir)).filter(([number]) => isAllowed(number));
-      const somebody = await findByName({ saved, contacts: reading.kind === "sort" || reading.town !== "" ? undefined : options.contacts, mayLook: mayLookIntoContacts(dataDir), onlyWholeNames: reading.town !== "" }, name, isAllowed);
-      if (somebody.what === "AskWhichPerson") {
+      const saved = readSavedNames(dataDir).filter((one) => isAllowed(one.number) && standsForTheWish({ kind, town }, one));
+      const somebody = await findByName({ saved, contacts: kind === "sort" || town !== "" ? undefined : options.contacts, mayLook: mayLookIntoContacts(dataDir), onlyWholeNames: town !== "" }, name, isAllowed);
+      if (kind !== "person" && isInManyTowns(somebody, saved)) unknown.push(name);
+      else if (somebody.what === "AskWhichPerson") {
         if (somebody.found.length > Policy.mostPlaces) return askWhichPerson(draft, name, somebody.people);
         picks.push(...somebody.found);
       } else if (somebody.what === "CallThisPerson") {
@@ -391,23 +412,21 @@ export function createWishDesk(options: {
       const why = add(unknown[at] ?? "", typed);
       if (why !== undefined) return why;
     }
-    const left = draft.typed !== undefined || (reading.kind === "person" && fixed.length > 0) ? [] : unknown;
+    const left = draft.typed !== undefined || (kind === "person" && fixed.length > 0) ? [] : unknown;
     if (fixed.length + picks.length + left.length === 0) return askWho(draft);
-    if (left.length > 0 && reading.kind === "person") {
+    if (left.length > 0 && kind === "person") {
       const missing = askNumber(draft, left, true);
       return whyNotFound === "" ? missing : { ...missing, question: `${whyNotFound} ${missing.question}` };
     }
     if (left.length > 0) {
       const looked = await lookUp(draft, reading, left);
       if (!("callIt" in looked)) return looked;
-      fixed.push(...looked.callIt.map(({ name, number, street }) => ({ name, number, street })));
+      fixed.push(...looked.callIt.map(toCall));
       picks.push(...looked.pickOne);
       if (fixed.length + picks.length === 0) return askNumber(draft, left, false);
     }
     return { ...draft, fixed, found: picks.filter(({ number }) => !fixed.some((place) => place.number === number)).slice(0, Policy.mostPlaces) };
   };
-
-  const isOnlySomebody = (who: string) => ONLY_DIGITS.test(who) || Object.values(readNames(dataDir)).some((name) => plainName(name) === plainName(who));
 
   const settle = async (engines: HostedEngines, given: Draft): Promise<Settled> => {
     const step = (missing: Missing | undefined, draft: Draft, mustPick = false): Settled | undefined => {
@@ -421,7 +440,7 @@ export function createWishDesk(options: {
     if (ONLY_DIGITS.test(given.who) && kindOfNumber(given.who) === "NotANumber") return step(askWholeNumber(given), given) ?? { view: NOT_WHOLE };
     if (given.who === "" && given.what === "") return { view: askWhat(given).still };
     const start = given.what === "" ? { ...given, who: "", what: given.who } : given;
-    const reading = start.reading ?? (given.what === "" && isOnlySomebody(given.who) ? undefined : await read(engines, start));
+    const reading = start.reading ?? (given.what === "" && isOnlySomebody(dataDir, given.who) ? undefined : await read(engines, start));
     if (reading !== undefined && "state" in reading) return { view: reading };
     if (reading === undefined || (given.what === "" && !reading.hasTask)) return step(askWhat(given), given) ?? { view: askWhat(given).still };
     const { numbers } = hideNumbers(start.who, start.what);
@@ -480,7 +499,7 @@ export function createWishDesk(options: {
   const pickFrom = (draft: Draft, pick: readonly unknown[]): Draft | undefined => {
     const found = draft.found ?? [];
     const picked = [...new Set(pick)].map((at) => (typeof at === "number" ? found[at] : undefined));
-    const places = [...(draft.fixed ?? []), ...picked.flatMap((place) => (place === undefined ? [] : [{ name: place.name, number: place.number, street: place.street }]))];
+    const places = [...(draft.fixed ?? []), ...picked.flatMap((place) => (place === undefined ? [] : [toCall(place)]))];
     if (found.length === 0 || picked.length === 0 || picked.includes(undefined) || !Policy.fitsOneWish(places.length)) return undefined;
     return { ...draft, fixed: places, found: [] };
   };

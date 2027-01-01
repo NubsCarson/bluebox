@@ -24,6 +24,8 @@ import { recordCallTrouble } from "./context.ts";
 import { callPrompt, openingAfter, sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
 import { CARRIER_TONE_LOUDNESS, holdTheLine, promptAfter, talkWhileTheyListen, type HeldLine, type HoldLine } from "./hold/attach.ts";
 import type { HoldKeeper } from "./hold/keeper.ts";
+import { Hold } from "./hold/rules.ts";
+import { isPartOf } from "./live-words.ts";
 import { ONE_MOMENT, SAY_AGAIN, SORRY_GOODBYE, SOUND_RATE, createTroubleCounter, describeHostedBrain, type HostedCall } from "./hosted-call.ts";
 import { onlyFittingText, theTruthFirst } from "./only-what-fits.ts";
 import { askConnectedAgent, type CallerRelay } from "./relay.ts";
@@ -45,6 +47,7 @@ const FAILED_TURNS_BEFORE_HANGUP = 2;
 const SAMPLES_AT_ONCE = (SOUND_RATE * 20) / 1000;
 const FIRST_MOVE_LOOK_MS = 50;
 const BETWEEN_TWO_PARTS_MS = 100;
+const SENTENCES_THAT_COME_BACK = 3;
 
 export interface PhoneLine {
   readonly store: BlueboxStoreHandle;
@@ -109,7 +112,7 @@ function toLineSound(send: (ulaw: Uint8Array) => Promise<void> | void) {
 }
 
 // spec/call/hold.md, "Story: Wait on hold and get through a menu"
-type Waiting = Pick<HoldLine, "isSpeaking" | "isOver" | "greet" | "introduce" | "answer" | "say" | "sayGoodbye" | "finish" | "trouble">;
+type Waiting = Pick<HoldLine, "isSpeaking" | "isOurEcho" | "isOver" | "greet" | "introduce" | "answer" | "say" | "sayGoodbye" | "finish" | "trouble">;
 
 function waitOnTheLine({ store, call, holdMinutes = 0 }: PhoneLine, hosted: HostedCall, waiting: Waiting): HeldLine {
   return holdTheLine({
@@ -134,6 +137,18 @@ function createMouth(line: Pick<PhoneLine, "sendAudio">) {
       speakingUntil = Math.max(performance.now(), speakingUntil) + (ulaw.byteLength / LINE_RATE) * 1000;
       return line.sendAudio(ulaw);
     },
+  };
+}
+
+// spec/call/hold.md, "Story: Wait on hold and get through a menu / Whoever talks while Bluebox speaks is heard from the first word"
+function createOwnWords() {
+  let latest: readonly string[] = [];
+  return {
+    note: (words: string): string => {
+      latest = [...latest, words].slice(-SENTENCES_THAT_COME_BACK);
+      return words;
+    },
+    comeBack: (words: string): boolean => isPartOf(words, latest.join(" "), Hold.leastWordsOfAnEcho),
   };
 }
 
@@ -230,6 +245,12 @@ function createPhoneBrain(line: PhoneLine, talker: PhoneTalker): (heard: string,
   };
 }
 
+async function untilTheFirstMove(isOpen: () => boolean, theyTalk: () => boolean, theyHaveTalked: () => boolean): Promise<void> {
+  const since = performance.now();
+  const move = () => Call.firstMove(true, theyTalk(), theyHaveTalked(), Math.floor((performance.now() - since) / 1000));
+  while (isOpen() && move() === "KeepListening") await Effect.runPromise(Effect.sleep(Duration.millis(FIRST_MOVE_LOOK_MS)));
+}
+
 export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   const { store, voiceClient, call, first } = line;
   let history: readonly ChatTurnMessage[] = [];
@@ -261,18 +282,19 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   let hosted: HostedCall | undefined;
   let keeper: HoldKeeper | undefined;
   let hasSaidWhy = false;
+  let hasMetSomebody = false;
   const waitingWords: { readonly heard: string; readonly hello: string }[] = [];
   const mouth = createMouth(line);
   const mayTalk = () => line.isOpen() && !leaving && keeper?.mayTalk() !== false;
   const speechQueue = createSpeechQueue();
   const beginTurn = createTroubleCounter();
   let turn = beginTurn();
-  let silentSince = 0;
-  let hasFilled = false;
+  let [silentSince, hasFilled] = [0, false];
   let filling: Promise<unknown> = Promise.resolve();
+  const ours = createOwnWords();
 
   const sayHosted = (voice: HostedCall, text: string): Promise<void> =>
-    speechQueue((onSound) => voice.say(text, onSound), () => {
+    speechQueue((onSound) => voice.say(ours.note(text), onSound), () => {
       const place = toLineSound((ulaw) => (line.isOpen() ? mouth.send(ulaw) : undefined));
       const sound = async (pcm: Uint8Array) => {
         silentSince = performance.now();
@@ -318,12 +340,6 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     void (turnCount > 0 ? say(text) : Promise.resolve()).catch(() => undefined).then(line.onGoodbye);
   };
 
-  const untilTheFirstMove = async () => {
-    const since = performance.now();
-    const move = () => Call.firstMove(true, speech.length > 0, theyHaveTalked, Math.floor((performance.now() - since) / 1000));
-    while (line.isOpen() && move() === "KeepListening") await Effect.runPromise(Effect.sleep(Duration.millis(FIRST_MOVE_LOOK_MS)));
-  };
-
   const openCall = async () => {
     if (opened) return;
     await line.onOpen?.();
@@ -334,7 +350,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
       opened = true;
       return;
     }
-    if (first.asks) await untilTheFirstMove();
+    if (first.asks) await untilTheFirstMove(line.isOpen, () => speech.length > 0, () => theyHaveTalked);
     if (!line.isOpen()) return;
     await say(first.words);
     if (first.asks) remember("assistant", first.words);
@@ -441,17 +457,23 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   const keepTheLine = (voice: HostedCall): HoldKeeper => {
     const held = waitOnTheLine(line, voice, {
       isSpeaking: mouth.isSpeaking,
+      isOurEcho: ours.comeBack,
       isOver: () => leaving || !line.isOpen(),
       greet: (heard) => {
-        if (heard !== "" && !hasSaidWhy && first.asks) {
-          remember("user", heard);
+        const beginsAgain = !hasSaidWhy || (!hasMetSomebody && first.asks);
+        hasMetSomebody ||= heard !== "";
+        if (heard !== "" && (!beginsAgain || !first.asks)) answerThem(heard, hasSaidWhy ? sayOnlyWhoItIs(first.callerName).words : "");
+        else if (heard !== "") {
+          history = [{ role: "user", content: heard }];
           void recordTurn("TurnCaller", heard);
         }
-        if (heard !== "" && (hasSaidWhy || !first.asks)) answerThem(heard, hasSaidWhy ? sayOnlyWhoItIs(first.callerName).words : "");
-        if (!hasSaidWhy) sayWhyWeCall(heard);
+        if (beginsAgain) sayWhyWeCall(heard);
       },
       introduce: sayWhyWeCall,
-      answer: (heard) => answerThem(heard),
+      answer: (heard) => {
+        hasMetSomebody = true;
+        answerThem(heard);
+      },
       say: (words) => void sayHosted(held.voice, words).catch(() => undefined),
       sayGoodbye: (words) => void say(words).catch(() => undefined),
       finish: (outcome, words) => {
