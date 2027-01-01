@@ -51,9 +51,9 @@ export effect function viewAccount(
          WHERE account_id = ? AND removed_at IS NULL ORDER BY rowid`,
         accountId,
       ),
-      projects: many<{ readonly id: string; readonly name: string; readonly codes: number }>(
+      projects: many<{ readonly id: string; readonly name: string; readonly keyCodeEndsAt: number | null }>(
         db,
-        `SELECT id, name, (SELECT COUNT(*) FROM key_codes WHERE project_id = projects.id AND expires_at > ?) AS codes
+        `SELECT id, name, (SELECT expires_at FROM key_codes WHERE project_id = projects.id AND expires_at > ?) AS keyCodeEndsAt
          FROM projects WHERE account_id = ? ORDER BY rowid`,
         now,
         accountId,
@@ -76,9 +76,8 @@ export effect function viewAccount(
     owner: person.owner,
     mayAddKeys: isFresh(person.signedInAt, now),
     passkeys,
-    projects: projects.map(({ codes, ...project }) => ({
+    projects: projects.map((project) => ({
       ...project,
-      keyCodeWaiting: codes > 0,
       keys: keys.filter((key) => key.projectId === project.id).map(({ projectId: _, ...key }) => key),
       links: links.filter((link) => link.projectId === project.id).map(({ projectId: _, ...link }) => link),
     })),
@@ -135,6 +134,7 @@ export effect function addKey(db: D1Database, { sessionHash }: Pick<Person, "ses
   return key
 }
 
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / One code for a program waits at a time, and the page shows no other"
 export effect function newKeyCode(
   db: D1Database,
   { accountId, sessionHash }: Pick<Person, "accountId" | "sessionHash">,
@@ -171,6 +171,14 @@ export effect function newKeyCode(
       project.id,
       name,
       expiresAt,
+      sessionHash,
+    ),
+    sql(
+      db,
+      `DELETE FROM key_codes WHERE project_id <> ? AND project_id IN (SELECT id FROM projects WHERE account_id = ?)
+       AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)`,
+      project.id,
+      accountId,
       sessionHash,
     ),
   ])

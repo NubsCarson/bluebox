@@ -172,7 +172,7 @@ export class StandIn {
       owner: email === OWNER,
       mayAddKeys: true,
       passkeys: [],
-      projects: [{ id: "prj_1", name: "My first project", keys: [], keyCodeWaiting: false, links: [] }],
+      projects: [{ id: "prj_1", name: "My first project", keys: [], keyCodeEndsAt: null, links: [] }],
     };
     return this.signedIn;
   }
@@ -238,7 +238,7 @@ export class StandIn {
         project.id === waiting.projectId
           ? {
               ...project,
-              keyCodeWaiting: false,
+              keyCodeEndsAt: null,
               keys: [...project.keys, { id: this.#id("key"), name: waiting.name, lastFour: NEW_KEY.slice(-4), createdAt: NOW, usedAt: null }],
             }
           : project,
@@ -272,7 +272,7 @@ export class StandIn {
     },
     "POST /api/cloud/projects": ({ name }) => {
       const person = this.#person();
-      this.signedIn = { ...person, projects: [...person.projects, { id: this.#id("prj"), name, keys: [], keyCodeWaiting: false, links: [] }] };
+      this.signedIn = { ...person, projects: [...person.projects, { id: this.#id("prj"), name, keys: [], keyCodeEndsAt: null, links: [] }] };
       return this.signedIn;
     },
     "POST /api/cloud/projects/:id/keys": ({ name }, { id }) => ({
@@ -290,10 +290,11 @@ export class StandIn {
       this.#keyCodes += 1;
       const code = `PROGR-AM23${String(this.#keyCodes)}`;
       this.#keyCode = { code, projectId, name };
+      const expiresAt = NOW + CLOUD_LIMITS.connectCodeSeconds + this.#keyCodes;
       return {
         code,
-        expiresAt: NOW + CLOUD_LIMITS.connectCodeSeconds,
-        account: this.#change((project) => (project.id === projectId ? { ...project, keyCodeWaiting: true } : project)),
+        expiresAt,
+        account: this.#change((project) => ({ ...project, keyCodeEndsAt: project.id === projectId ? expiresAt : null })),
       };
     },
     "POST /api/cloud/projects/:id/links": ({ name }, { id }) => {

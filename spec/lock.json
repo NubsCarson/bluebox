@@ -52,6 +52,10 @@
         "60aedd6c5fcb",
         "056f54e0b9d6",
         "2d8c3ec157cb"
+      ],
+      "Story: Open an account and keep my keys to myself / One code for a program waits at a time, and the page shows no other": [
+        "4c7345521f83",
+        "348e1325ae1e"
       ]
     },
     "spec/cloud/desk.md": {
@@ -95,6 +99,11 @@
       "Story: Pay first, then use / Each charge says what it was for and counts it in its own unit": [
         "76ec41d58648",
         "255cdd9b93b8"
+      ],
+      "Story: Pay first, then use / A call that cost nothing is listed as a call, never as a job that did not finish": [
+        "f672f54bd3ae",
+        "153d62ba509b",
+        "1ba2df3036fb"
       ],
       "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once": [
         "2f96db1ad52f",

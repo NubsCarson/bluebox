@@ -20,7 +20,7 @@ export function showAccount(gives: AccountView): void {
 
 function aCodeWaits(): boolean {
   const reply = account.get();
-  return reply?.ok === true && reply.gives.projects.some(({ links, keyCodeWaiting }) => keyCodeWaiting || links.some(({ codeWaiting }) => codeWaiting));
+  return reply?.ok === true && reply.gives.projects.some(({ links, keyCodeEndsAt }) => keyCodeEndsAt !== null || links.some(({ codeWaiting }) => codeWaiting));
 }
 
 const lookForTheComputer = Effect.gen(function* () {

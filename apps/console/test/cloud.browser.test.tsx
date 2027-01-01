@@ -464,7 +464,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await make.click();
     const first = page.getByText("PROGR-AM231", { exact: true });
     await expect.element(first).toBeVisible();
-    expect(bindingOf(first)).toEqual([story, "waitingCodeWorks"]);
+    expect(bindingOf(first)).toEqual([story, "pageShowsCode"]);
     await expect.element(words("It works once, for 10 minutes, until Dec")).toBeVisible();
     await expect.element(button("Copy the sign-in code")).toBeVisible();
     await expect.element(page.getByLabelText("Name of the program")).toHaveValue("");
@@ -721,6 +721,42 @@ describe("When something goes wrong", () => {
     expect((await fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code: "PROGR-AM231" }) })).status).toBe(403);
   });
 
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / One code for a program waits at a time, and the page shows no other"
+  test("a code goes from the page when another page makes a newer one, and a used code never comes back", async () => {
+    const elsewhere = async (projectId: string) => {
+      const response = await fetch("/api/cloud/keys/code", { method: "POST", headers: { "x-bluebox": "1" }, body: JSON.stringify({ projectId, name: "Other" }) });
+      return ((await response.json()) as { readonly code: string }).code;
+    };
+    const claim = async (code: string) => (await fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code }) })).status;
+    const shown = () => page.getByText(/^PROGR-/).elements().map((found) => found.textContent);
+    const person = standIn.enter("ann@example.com");
+    standIn.signedIn = { ...person, projects: [...person.projects, { id: "prj_2", name: "Second", keys: [], keyCodeEndsAt: null, links: [] }] };
+    open("/account");
+    const make = async (name: string) => {
+      const programs = page.getByRole("region", { name: `Programs in ${name}` });
+      await programs.getByLabelText("Name of the program").fill("Mac");
+      await programs.getByRole("button", { name: "Make a sign-in code" }).click();
+    };
+    await make("My first project");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM231"]));
+    await make("Second");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM232"]));
+    expect(await claim("PROGR-AM231")).toBe(403);
+
+    const newer = await elsewhere("prj_2");
+    await vi.waitFor(() => expect(shown()).toEqual([]), { timeout: 10_000 });
+    expect(await claim("PROGR-AM232")).toBe(403);
+    expect(await claim(newer)).toBe(200);
+    await expect.element(page.getByText("Other", { exact: true }), { timeout: 10_000 }).toBeVisible();
+
+    await make("My first project");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM234"]));
+    expect(await claim("PROGR-AM234")).toBe(200);
+    await elsewhere("prj_1");
+    await expect.element(page.getByText("Mac", { exact: true }), { timeout: 10_000 }).toBeVisible();
+    expect(shown()).toEqual([]);
+  });
+
   test("an old sign-in can refuse an agent, and signs in again to allow it and comes back to the question", async () => {
     standIn.signedIn = { ...standIn.enter("ann@example.com"), mayAddKeys: false };
     open("/approve/ask_1");
@@ -793,6 +829,7 @@ describe("When something goes wrong", () => {
         { ...line, kind: "finish", meter: "HeardSeconds", units: 61, amount: 6_100 },
         { ...line, kind: "finish", meter: "CallSeconds", units: 180, amount: 270_000 },
         { ...line, kind: "finish", meter: "CallSeconds", units: 1, amount: 1_500 },
+        { ...line, kind: "release", meter: "CallSeconds" },
         { ...line, kind: "finish", meter: "Tokens", units: 1_280, amount: 720 },
         { ...line, kind: "payment", amount: -5_000_000 },
         { ...line, kind: "payment", amount: 10_000_000 },
@@ -807,6 +844,7 @@ describe("When something goes wrong", () => {
       ["Listening, 61 seconds", "-$0.0061"],
       ["Calling, 180 paid seconds", "-$0.27"],
       ["Calling, 1 paid second", "-$0.0015"],
+      ["Calling, 0 paid seconds", "$0.00"],
       ["Thinking, 1,280 tokens read and written", "-$0.00072"],
       ["Money taken back out", "-$5.00"],
       ["Money added", "$10.00"],

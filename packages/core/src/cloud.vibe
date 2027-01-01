@@ -169,7 +169,7 @@ export interface ProjectView {
   readonly id: string
   readonly name: string
   readonly keys: readonly KeyView[]
-  readonly keyCodeWaiting: boolean
+  readonly keyCodeEndsAt: number | null
   readonly links: readonly LinkView[]
 }
 

@@ -314,6 +314,23 @@ pure def lawNoTwoKindsOfWorkShareAName(what: ChargedFor, other: ChargedFor): boo
   )
 ```
 
+### A call that cost nothing is listed as a call, never as a job that did not finish
+
+A call inside the free seconds can end well and cost nothing. So a call for which money was set aside is always listed as calling, with the paid seconds it used. That is zero for a call inside the free seconds, for a call nobody answered and for a call that broke on our side. Only speaking, listening or thinking that failed is listed as a job that did not finish.
+
+```quint
+type JobEnd = EndedWithCharge | EndedFree | EndedWithoutWork
+
+pure def listedAsUnfinished(what: ChargedFor, end: JobEnd): bool =
+  end == EndedWithoutWork and what != CallSeconds
+
+pure def lawACallIsNeverListedAsUnfinished(end: JobEnd): bool =
+  not(listedAsUnfinished(CallSeconds, end))
+
+pure def lawOnlyFailedWorkIsListedAsUnfinished(what: ChargedFor, end: JobEnd): bool =
+  listedAsUnfinished(what, end) implies end == EndedWithoutWork
+```
+
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
 An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's, and it also ends a hosted call that the account has running. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
