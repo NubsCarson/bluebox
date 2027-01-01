@@ -2,8 +2,8 @@
   {
     "claim": "Who asks is told that it is an AI",
     "says": "says? it(?:'|’)s an AI",
-    "file": "packages/cli/src/first-words.ts",
-    "has": "Yes, I'm an AI"
+    "file": "packages/cli/src/the-truth.ts",
+    "has": "I'm an AI${callingFor(first)}"
   },
   {
     "claim": "After Go the page shows whom it calls, waits three seconds and calls exactly that",
@@ -51,7 +51,7 @@
     "claim": "Money that is not used stays",
     "says": "stay yours",
     "file": "spec/core/plans.md",
-    "has": "Money to spend never expires."
+    "has": "Money to spend never expires"
   },
   {
     "claim": "There are ready voices, nobody has to copy their own",

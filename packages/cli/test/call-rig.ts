@@ -324,7 +324,7 @@ export const saidToTheEnd = (mac: FakeMac): readonly string[] => {
   return begun.map((line) => JSON.parse(line) as { readonly id?: string; readonly text: string }).filter(({ id = "" }) => id === "" || !cutOff.includes(id)).map(({ text }) => text);
 };
 
-type MacSetting = "own-sound" | "mic-now" | "gone" | "fails-first" | "fails-with-alert" | "alert-shown" | "no-wifi" | "no-calls-from-iphone" | "ring-tone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number" | "unknown-words" | "iphone-in-wifi" | "vpn" | "window-shows" | "contact";
+type MacSetting = "bridge-delay" | "own-sound" | "mic-now" | "gone" | "fails-first" | "fails-with-alert" | "alert-shown" | "no-wifi" | "no-calls-from-iphone" | "ring-tone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number" | "unknown-words" | "iphone-in-wifi" | "vpn" | "window-shows" | "contact" | "no-keypad" | "unsure-keypad";
 
 export interface FakeMac {
   readonly dir: string;
@@ -430,6 +430,8 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
         '  ( nap end-delay; : > "$D/on-call" ) > /dev/null 2>&1 &',
         `  echo '{"ok":true}'; exit 0`,
         "fi",
+        `if [ "$3" = keys ]; then if [ ! -e "$D/on-call" ] || [ -e "$D/no-keypad" ]; then echo '{"ok":false,"trusted":true,"error":"keypad_not_found","pressed":""}'; exit 4; fi`,
+        `  log "keys $5"; if [ -e "$D/unsure-keypad" ]; then echo '{"ok":false,"trusted":true,"error":"keypad_went_away","pressed":""}'; exit 4; fi; echo "{\\"ok\\":true,\\"pressed\\":\\"$5\\"}"; exit 0; fi`,
         'if [ ! -e "$D/on-call" ]; then echo "$NONE"; exit 4; fi',
         `if [ -e "$D/end-fails" ]; then log "end failed"; echo '{"ok":false,"error":"ax_press_failed"}'; exit 5; fi`,
         '/bin/rm "$D/on-call"; log "end pressed"',

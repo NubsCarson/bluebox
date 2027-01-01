@@ -6,7 +6,7 @@ import CoreAudio
 import CoreWLAN
 import Foundation
 
-private let helperVersion = 6
+private let helperVersion = 7
 
 private let notificationCenter = "com.apple.notificationcenterui"
 
@@ -19,7 +19,14 @@ private let allowedBundleIds = phoneApps.union([notificationCenter])
 
 private let telephony = "/System/Library/PrivateFrameworks/TelephonyUtilities.framework"
 private let continuityWords = "/System/Library/PrivateFrameworks/CMContinuityCaptureCore.framework/Versions/A/Resources/Localizable.loctable"
+private let bannerWords = "/System/iOSSupport/System/Library/PrivateFrameworks/FaceTimeNotificationUI.framework/Versions/A/Resources/Localizable.loctable"
 private let secondsForTheFacts = 1.0
+private let phoneKeys = Array("123456789*0#")
+private let mostKeysAtOnce = 12
+private let pauseBehindAKey: useconds_t = 250_000
+private let pauseOfAComma: useconds_t = 500_000
+private let looksUntilTheKeypadIsThere = 20
+private let pauseBetweenLooks: useconds_t = 100_000
 
 private enum Trouble: String {
     case notReached = "NotReached"
@@ -201,6 +208,14 @@ private func asRead(_ text: String) -> String {
 }
 
 private enum WordsOfMacOS {
+    static let onTheKeypadButton = inEveryLanguage("KEYPAD")
+    static let onTheEndButton = inEveryLanguage("END")
+
+    private static func inEveryLanguage(_ key: String) -> Set<String> {
+        let everyLanguage = NSDictionary(contentsOfFile: bannerWords) as? [String: Any] ?? [:]
+        return Set(everyLanguage.values.compactMap { ($0 as? [String: Any])?[key] as? String }.map(asRead))
+    }
+
     static let troubles: [String: Trouble] = {
         var found: [String: Trouble] = [:]
         let everyLanguage = NSDictionary(contentsOfFile: telephony + "/Versions/A/Resources/TelephonyUtilities.loctable") as? [String: Any] ?? [:]
@@ -401,7 +416,26 @@ private func readWindow(_ root: AXUIElement, bundleId: String, appName: String, 
     )
 }
 
-private func pretendWindow(_ window: [String: Any]) -> Window {
+private final class PretendScreen: @unchecked Sendable {
+    private let all: [String: Any]
+    private let record: String?
+    private var now: [[String: Any]]
+    init(_ file: String) {
+        all = FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        record = all["record"] as? String
+        now = all["windows"] as? [[String: Any]] ?? []
+    }
+    var windows: [Window] { now.map { pretendWindow($0, press: press) } }
+    private func press(_ element: [String: Any]) {
+        if let record, let file = FileHandle(forWritingAtPath: record) {
+            file.seekToEndOfFile()
+            file.write(Data(((element["description"] as? String ?? element["title"] as? String ?? "") + "\n").utf8))
+        }
+        if let next = element["leadsTo"] as? String { now = (all["later"] as? [String: Any])?[next] as? [[String: Any]] ?? [] }
+    }
+}
+
+private func pretendWindow(_ window: [String: Any], press: @escaping ([String: Any]) -> Void) -> Window {
     var trees: [([String: Any], Int?)] = [(window["root"] as? [String: Any] ?? [:], nil)]
     var nodes: [Node] = []
     var actions: [[String]] = []
@@ -424,7 +458,10 @@ private func pretendWindow(_ window: [String: Any]) -> Window {
         appName: "Pretend",
         nodes: nodes,
         actions: { actions[$0] },
-        perform: { _, _ in .success }
+        perform: { at, _ in
+            press(trees[at].0)
+            return .success
+        }
     )
 }
 
@@ -442,6 +479,51 @@ private func seenWindows(of apps: [NSRunningApplication]) -> [Window] {
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success else { return [] }
         return ((windowsRef as? [AXUIElement]) ?? []).map { readWindow($0, bundleId: bid, appName: app.localizedName ?? bid) }
+    }
+}
+
+private func phoneKey(of node: Node) -> Character? {
+    guard node.isButton, let label = [node.title, node.description].map(plain).first(where: { !$0.isEmpty }), let first = label.first else { return nil }
+    let isAlone = label.dropFirst().first.map { !$0.isLetter && !$0.isNumber && $0 != ":" } ?? true
+    if let digit = first.wholeNumberValue, digit < 10 { return isAlone ? Character(String(digit)) : nil }
+    return label.count <= 2 && "*＊#＃".contains(first) ? ("*＊".contains(first) ? "*" : "#") : nil
+}
+
+private func keypad(under root: Int, of nodes: [Node]) -> [Character: Int] {
+    let digits = phoneKeys.filter(\.isNumber)
+    for group in everything(under: root, of: nodes) {
+        let buttons = nodes[group].children.filter { nodes[$0].isButton }
+        let named = buttons.compactMap { at in phoneKey(of: nodes[at]).map { ($0, at) } }
+        guard Set(named.map(\.0)).count == named.count, digits.allSatisfy({ digit in named.contains { $0.0 == digit } }) else { continue }
+        let stand = buttons.count == phoneKeys.count ? Array(zip(phoneKeys, buttons)) : named
+        guard named.allSatisfy({ key, at in stand.contains { $0.0 == key && $0.1 == at } }) else { continue }
+        return Dictionary(uniqueKeysWithValues: stand)
+    }
+    return [:]
+}
+
+private struct RunningCall {
+    let window: Int
+    let isTheBanner: Bool
+    let numbers: [String]
+    let keys: [Character: Int]
+    let opensTheKeypad: Int?
+    let back: Int?
+
+    init(end: Place, in windows: [Window]) {
+        let nodes = windows[end.window].nodes
+        let banner = everyParent(of: end.node, in: nodes).last { hasTheCallMark(nodes[$0]) }
+        let root = banner ?? 0
+        let all = everything(under: root, of: nodes)
+        isTheBanner = banner != nil
+        let buttons = all.filter { nodes[$0].isButton }
+        window = end.window
+        numbers = all.flatMap { nodes[$0].texts.flatMap(phoneNumbers) }
+        let open = keypad(under: root, of: nodes)
+        let others = buttons.filter { !open.values.contains($0) && !isEnding($0, in: nodes) }
+        keys = open
+        opensTheKeypad = open.isEmpty ? others.first { nodes[$0].texts.map(asRead).contains(where: WordsOfMacOS.onTheKeypadButton.contains) } : nil
+        back = !open.isEmpty && others.count == 1 ? others[0] : nil
     }
 }
 
@@ -463,7 +545,8 @@ private func describe(_ place: Place, in windows: [Window], ours: [PopUp]) -> [S
 }
 
 private func isEnding(_ at: Int, in nodes: [Node]) -> Bool {
-    nodes[at].isButton && says(nodes[at], anyOf: endLabels) && !standsWhereSomebodyCalls(at, in: nodes)
+    let isCalledEnd = says(nodes[at], anyOf: endLabels) || nodes[at].texts.map(asRead).contains(where: WordsOfMacOS.onTheEndButton.contains)
+    return nodes[at].isButton && isCalledEnd && !standsWhereSomebodyCalls(at, in: nodes)
 }
 
 private func closeAction(for popUp: PopUp, in window: Window) -> Place? {
@@ -522,6 +605,18 @@ private struct Look {
         }
     }
 
+    var runningCalls: [RunningCall] {
+        let all = buttons.filter { isEnding($0.node, in: windows[$0.window].nodes) }.map { RunningCall(end: $0, in: windows) }
+        let banners = all.filter(\.isTheBanner)
+        return banners.isEmpty ? all : banners
+    }
+
+    var ourCall: RunningCall? {
+        let running = runningCalls
+        if let number = wanted.number, let ours = running.first(where: { !$0.numbers.isEmpty && $0.numbers.allSatisfy { isSameNumber($0, number) } }) { return ours }
+        return running.count == 1 && running[0].numbers.isEmpty ? running[0] : nil
+    }
+
     func whyNotPressed() -> (error: String, hint: String) {
         if popUps.isEmpty { return ("button_not_found", "There is no Call window on the screen.") }
         if popUps.allSatisfy({ $0.whose(wanted) == .anotherNumber }) {
@@ -574,6 +669,41 @@ private func pressEnd(_ look: Look) -> Never {
         refuse("end", "button_not_found", look: look, exitCode: 4)
     }
     press(end, action: "end", look: look)
+}
+
+private func pressKeys(_ keys: String, look: Look, again: () -> Look) -> Never {
+    var pressed = ""
+    let tell = { (error: String?) -> Never in
+        let answer: [String: Any] = ["ok": error == nil, "trusted": true, "action": "keys", "pressed": pressed, "backgroundAXPress": true]
+        emitJson(answer.merging(error.map { ["error": $0] } ?? [:]) { $1 }, exitCode: error == nil ? 0 : 4)
+    }
+    let wanted = keys.filter { $0 != "," }
+    guard look.wanted.number != nil else { tell("number_needed") }
+    guard !wanted.isEmpty, wanted.count <= mostKeysAtOnce, keys.allSatisfy({ phoneKeys.contains($0) || $0 == "," }) else { tell("no_phone_keys") }
+    guard let call = look.ourCall else { tell(look.runningCalls.isEmpty ? "no_running_call" : "another_number") }
+    let press = { (at: Int, call: RunningCall, look: Look) in look.windows[call.window].perform(at, kAXPressAction) == .success }
+    let weOpenIt = call.keys.isEmpty
+    if weOpenIt {
+        guard let button = call.opensTheKeypad, press(button, call, look) else { tell("keypad_not_found") }
+        let isThere = (0..<looksUntilTheKeypadIsThere).contains { _ in
+            usleep(pauseBetweenLooks)
+            return again().ourCall?.keys.isEmpty == false
+        }
+        guard isThere else { tell("keypad_not_found") }
+    }
+    for key in keys {
+        if key == "," {
+            usleep(pauseOfAComma)
+            continue
+        }
+        let now = again()
+        guard let call = now.ourCall, let at = call.keys[key], press(at, call, now) else { tell("keypad_went_away") }
+        pressed.append(key)
+        usleep(pauseBehindAKey)
+    }
+    let last = again()
+    if weOpenIt, let call = last.ourCall, let back = call.back { _ = press(back, call, last) }
+    tell(nil)
 }
 
 private func dismiss(_ look: Look, onlyFailed: Bool, again: () -> Look) -> Never {
@@ -714,7 +844,7 @@ private func main() {
     let given = { (name: String) in args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
     if sub == "--help" || sub == "-h" {
-        print("Usage: bluebox-phone-ui <doctor [--line]|setup|open-pane <accessibility|contacts|microphone|audio>|contact --number <number>|status [--number <number>] [--name <name>]|press --action call --number <number> [--name <name>]|press --action end|press --action dismiss [--number <number>] [--only failed]>")
+        print("Usage: bluebox-phone-ui <doctor [--line]|setup|open-pane <accessibility|contacts|microphone|audio>|contact --number <number>|status [--number <number>] [--name <name>]|press --action call --number <number> [--name <name>]|press --action keys --keys <0-9*#,> --number <number>|press --action end|press --action dismiss [--number <number>] [--only failed]>")
         exit(0)
     }
 
@@ -776,10 +906,7 @@ private func main() {
         ] as [String: Any]).merging(line) { $1 })
     }
 
-    let pretend = given("--pretend").map { file -> [Window] in
-        let json = FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        return (json?["windows"] as? [[String: Any]] ?? []).map(pretendWindow)
-    }
+    let pretend = given("--pretend").map(PretendScreen.init)
 
     if !trusted && pretend == nil {
         emitJson(
@@ -795,7 +922,7 @@ private func main() {
     }
 
     let wanted = Wanted(number: given("--number"), name: plain(given("--name") ?? ""))
-    let lookNow = { Look(pretend ?? seenWindows(of: apps), wanted: wanted) }
+    let lookNow = { Look(pretend?.windows ?? seenWindows(of: apps), wanted: wanted) }
     let look = lookNow()
     if sub == "status" {
         emitJson([
@@ -820,8 +947,9 @@ private func main() {
         switch (given("--action") ?? (args.count >= 2 ? args[1] : "")).lowercased() {
         case "call", "dial": pressCall(look)
         case "end", "hangup": pressEnd(look)
+        case "keys": pressKeys(given("--keys") ?? "", look: look, again: lookNow)
         case "dismiss": dismiss(look, onlyFailed: given("--only") == "failed", again: { pretend == nil ? lookNow() : Look([], wanted: wanted) })
-        default: emitJson(["ok": false, "error": "invalid_action", "hint": "Use --action call, --action end or --action dismiss"], exitCode: 2)
+        default: emitJson(["ok": false, "error": "invalid_action", "hint": "Use --action call, --action keys, --action end or --action dismiss"], exitCode: 2)
         }
     }
 

@@ -249,7 +249,7 @@ onMac('the microphone that comes back is a real one (spec/call/index.md, "Story:
           for (const { out } of [stopped, done]) expect(out).toContain("YOUR MICROPHONE IS NOT BACK");
           mac.set("no-phone", "yes");
           const next = await mac.startCall(person(true).ask);
-          expect(next.out).toContain("Your Mac could not reach your iPhone, so nobody was called.");
+          expect(next.out).toContain("Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi.");
           expect(next.out).not.toMatch(/YOUR MICROPHONE IS NOT BACK|Choose your own microphone/);
         }
       });

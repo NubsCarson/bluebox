@@ -135,6 +135,15 @@ describe("who and what become one wish", () => {
     });
   }, 30_000);
 
+  // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The first words come after a hello or two quiet seconds, once and in one breath"
+  test("a message goes out in the words of the person, also when the brain writes a shorter first sentence", async () => {
+    await withWishes(async (service, dir) => {
+      service.brain = reads({ CALL: "Dan [number 1]", KIND: "person", TASK: "Tell Dan that I'm running ten minutes late.", FIRST: "Dave is late." });
+      const ready = await answered(deskIn(dir), { who: "Dan 415 555 0123", what: "tell him im running ten minutes late" }, "ready");
+      expect(ready.says).toBe(`${AI} Dave is running ten minutes late.`);
+    });
+  }, 30_000);
+
   test("of several places the person picks, and only what was found can be picked", async () => {
     await withWishes(async (service, dir) => {
       service.brain = reads({ CALL: "hotels", TOWN: "Union Square", TASK: "Do you have a room tonight under $150?", FIRST: "Do you have a room tonight?" });

@@ -124,7 +124,7 @@ export function questionPrompt(callerName: string, task: string): string {
     `What ${callerName} wants: ${task}`,
     datesForTheBrain(callerName, task),
     "Write only the one question, request or message that comes next, said to the other side in plain spoken words, at most 25 words. It must say what is wanted, so that they can answer at once.",
-    `The people on the phone are "they" and "them" in what ${callerName} wants: say "you" to them. "I", "me" and "my" are ${callerName}: write "${callerName}" and "${callerName}'s", never "he" or "she", and only where they need the name. So "Ask when they close" becomes "When do you close?" and "Tell them I'm late" becomes "${callerName} is late."`,
+    `The people on the phone are "they" and "them" in what ${callerName} wants: say "you" to them. "I", "me" and "my" are ${callerName}: write "${callerName}" and "${callerName}'s", never "he" or "she", and only where they need the name. So "Ask when they close" becomes "When do you close?" and "Tell Dan that I'm running late" becomes "${callerName} is running late." A message is said to them directly, without "tell", and in the words of ${callerName}: leave none out.`,
     `Never write an appointment, a visit, an order, a day or a reason that ${callerName} did not write.`,
     `The other side is not ${callerName}. Do not greet, do not begin with a name, do not say who you are, and do not ask if they have time.`,
   ].join("\n");

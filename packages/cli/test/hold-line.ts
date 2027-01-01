@@ -2,6 +2,7 @@ import { concatPcm16, decodeMulaw, encodeMulaw, resamplePcm16 } from "@bluebox/v
 import { openWith, openingAfter } from "../src/first-words.ts";
 import { keyTones } from "../src/hold/keys.ts";
 import { createHoldKeeper, type HoldKeeper } from "../src/hold/keeper.ts";
+import type { Hold } from "../src/hold/rules.ts";
 import { onlyTrueText } from "../src/the-truth.ts";
 import { createPretendEars } from "./hold-ears.ts";
 import { RATE, chance } from "./hold-sounds.ts";
@@ -57,6 +58,8 @@ export interface CallReport {
   readonly troubles: readonly unknown[];
   readonly recorded: readonly string[];
   readonly lines: readonly { readonly atMs: number; readonly line: string }[];
+  readonly logged: readonly string[];
+  readonly liveLines: number;
 }
 
 export interface OtherSide {
@@ -127,6 +130,12 @@ export interface PretendCall {
   readonly earsEndTurns?: boolean;
   readonly earsAreLateMs?: number;
   readonly wordsAreLateMs?: number;
+  readonly lateLastWord?: string;
+  readonly lastWordIsLateMs?: number;
+  readonly hearsPiece?: (words: string) => string;
+  readonly liveEarsSayNothingUntilMs?: number;
+  readonly liveEarsRefuse?: Error;
+  readonly presses?: (keys: string, after: (ms: number) => Promise<void>, now: () => number) => Promise<Hold.KeysWent>;
   readonly otherSide: (line: OtherSide) => Promise<void>;
 }
 
@@ -143,6 +152,7 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
   const recorded: string[] = [];
   const lines: { readonly atMs: number; readonly line: string }[] = [];
   const noticed: number[] = [];
+  const logged: string[] = [];
   const crackle = chance(7);
   let keysHeard = "";
   let keysAt = 0;
@@ -198,13 +208,13 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
       })
       .join(" ");
     await after(EARS_MS);
-    const heard = call.ears?.(words) ?? words;
+    const heard = (call.hearsPiece ?? call.ears)?.(words) ?? words;
     earsSent.push(heard);
     return heard;
   };
 
   let heardStepsBehind = 0;
-  const live = createPretendEars({ step: () => step, parts: () => all, change: call.ears, endTurns: call.earsEndTurns ?? true, lateSteps: (call.earsAreLateMs ?? 0) / STEP_MS, wordsLateSteps: (call.wordsAreLateMs ?? 0) / STEP_MS });
+  const live = createPretendEars({ step: () => step, parts: () => all, change: call.ears, endTurns: call.earsEndTurns ?? true, lateSteps: (call.earsAreLateMs ?? 0) / STEP_MS, wordsLateSteps: (call.wordsAreLateMs ?? 0) / STEP_MS, lateLastWord: call.lateLastWord, lastWordLateSteps: (call.lastWordIsLateMs ?? 1000) / STEP_MS });
   const keeper = createHoldKeeper({
     now,
     ...(call.hearsLive === false ? {} : { listen: live.listen }),
@@ -234,17 +244,20 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
     say: (words) => say("words", words),
     sayGoodbye: (words) => say("goodbye", words, 0),
     press: (keys) => {
+      if (call.presses !== undefined) return call.presses(keys, after, now);
       const tones = keyTones(keys, RATE, 0.35);
       utter("keys", keys, (tones.length / RATE) * 1000);
       void after(VOICE_MS).then(() => {
         const line = decodeMulaw(encodeMulaw(tones)).map((sample) => Math.round(sample * 0.5 + (crackle() - 0.5) * 200));
         reader(concatPcm16([line, new Int16Array(RATE / 10)]));
       });
+      return Promise.resolve("AsSound" as const);
     },
     show: (line) => shown.push({ atMs: now(), line }),
     recorded: (words) => recorded.push(words),
     theyStopped: () => undefined,
     heardNothing: () => undefined,
+    log: (text) => logged.push(text),
     finish: (how, goodbye) => {
       outcome = how;
       if (goodbye !== "") say("goodbye", goodbye, 0);
@@ -326,7 +339,8 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
     if (now() < speakingUntil) heardStepsBehind += 1;
     const heard = decodeMulaw(encodeMulaw(mixed));
     keeper.sound(call.isWide === true ? resamplePcm16(heard, RATE, 16_000) : heard);
-    live.hear();
+    if (now() >= (call.liveEarsSayNothingUntilMs ?? 0)) live.hear();
+    if (call.liveEarsRefuse !== undefined && now() === STEP_MS * 5) live.breakOff(call.liveEarsRefuse);
     if (now() === call.liveEarsBreakAtMs) live.breakOff();
     keeper.tick();
     if (voicedAt !== undefined && (keeper.line() === "SomebodyTalks" || keeper.line() === "PersonTalks")) {
@@ -360,5 +374,7 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
     troubles,
     recorded,
     lines,
+    logged,
+    liveLines: live.lines(),
   };
 }

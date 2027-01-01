@@ -38,7 +38,9 @@ describe('whether the other phone was heard ringing (spec/call/index.md, "Story:
 
   test('other news of the bridge is no sound (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', () => {
     const ring = listenForTheFirstRing(() => undefined);
-    for (const event of [{}, { type: "ready" }, { type: "line" }, { type: "line", rate: 1, sound: "AAAA" }]) ring.take(event);
-    expect([ring.wasHeard(), ring.onlyRang()]).toEqual([false, false]);
+    ring.take({});
+    expect(ring.canHear()).toBe(false);
+    for (const event of [{ type: "ready" }, { type: "line" }, { type: "line", rate: 1, sound: "AAAA" }]) ring.take(event);
+    expect([ring.canHear(), ring.wasHeard(), ring.onlyRang()]).toEqual([true, false, false]);
   });
 });

@@ -9,12 +9,14 @@ const nothing = () => undefined;
 
 export interface FirstRing {
   readonly take: (event: LineEvent) => void;
+  readonly canHear: () => boolean;
   readonly wasHeard: () => boolean;
   readonly onlyRang: () => boolean;
 }
 
 export function listenForTheFirstRing(onHeard: () => void): FirstRing {
   const watch = createLineWatch({ piece: nothing, step: nothing });
+  let canHear = false;
   let hasRung = false;
   let hasMore = false;
   let hasSound = false;
@@ -34,8 +36,10 @@ export function listenForTheFirstRing(onHeard: () => void): FirstRing {
   }, LINE_RATE);
   return {
     take: (event) => {
+      canHear ||= event.type === "ready";
       if (!hasMore) read(event);
     },
+    canHear: () => canHear,
     wasHeard: () => hasSound,
     onlyRang: () => hasRung && !hasMore,
   };

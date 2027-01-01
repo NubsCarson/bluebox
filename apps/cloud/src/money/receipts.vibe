@@ -148,7 +148,7 @@ export effect function putMonthIsFull(env: Env, accountId: string, month: number
 effect function send(env: Env, letter: Waiting, now: number): void!! {
   const { DB: db } = env
   const [claimed] = try together(db, [sql(db, "UPDATE customer_letters SET sent_at = ? WHERE id = ? AND sent_at IS NULL", now, letter.id)])
-  if (claimed === 1 && (try sendMail(env, { to: letter.email, subject: letter.subject, text: letter.text })) !== "Sent") {
+  if (claimed === 1 && !(try sendMail(env, { to: letter.email, subject: letter.subject, text: letter.text }))) {
     try together(db, [sql(db, "UPDATE customer_letters SET sent_at = NULL WHERE id = ?", letter.id)])
   }
 }

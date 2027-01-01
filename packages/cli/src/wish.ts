@@ -11,6 +11,7 @@ import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type Hosted
 import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
 import { mayStandInAWish } from "./the-truth.ts";
+import { inTheirOwnWords, lostFrom } from "./their-message.ts";
 
 const MOST_TASK_LETTERS = MOST_WHAT_LETTERS;
 const MOST_NAME_LETTERS = 60;
@@ -140,7 +141,7 @@ function readPrompt(...given: readonly [string, string]): string {
     'CALL: whom to phone: the name, the place or the kind of place, such as Ann, Harbor Dental or plumber, copied from the text, with " | " between them, without the town. A [number 1] that belongs to a name stands behind it. Write - only when the text names nobody and no kind of place at all.',
     "KIND: business (one certain place, also a doctor, an office or a school), sort (a kind of place without a name of its own, such as a plumber, vet, hotels near me or three pizza places) or person (a private person)",
     "TOWN: the town or the area where they are, copied from the text, or -",
-    "TASK: what is asked or said on the phone, in the language of the text, in one to four plain sentences, at most 500 letters. Keep every name, day, time, price and code. Leave out that the call is to be recorded. Add nothing.",
+    "TASK: what is asked or said on the phone, in the language of the text, in one to four plain sentences, at most 500 letters. Keep every name, day, time, price and code, and the words of a message that is passed on. Leave out that the call is to be recorded. Add nothing.",
     "FIRST: the first question of the call, at most 25 words, without a greeting",
     "TASK and FIRST are said to a stranger: clean everyday language, typing mistakes and slang mended (u = you, tmrw = tomorrow), without words like yo, bro or lol.",
     'PRIVATE: private details of the person in the task, such as a booking code, copied from the text, with " | " between them, or -',
@@ -450,8 +451,8 @@ export function createWishDesk(options: {
       if (nameless !== undefined) return nameless;
     }
     if (reading.task.length > MOST_TASK_LETTERS) return { view: no(`That is a bit long. Take out about ${String(reading.task.length - MOST_TASK_LETTERS)} letters.`) };
-    const question = readQuestion({ callerName }, reading.question, reading.task);
-    const written = question === "" ? await askInOneBreath(engines, callerName, reading.task) : openWith(callerName, question);
+    const question = inTheirOwnWords(callerName, reading.task) || readQuestion({ callerName }, reading.question, reading.task);
+    const written = question === "" || lostFrom(question, reading.task).length > 0 ? await askInOneBreath(engines, callerName, reading.task) : openWith(callerName, question);
     const first = whyRefused(written.words) === undefined ? written : openWith(callerName, GENERAL_QUESTION);
     const there = timeThere(places, now());
     return {

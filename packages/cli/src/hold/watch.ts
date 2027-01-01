@@ -16,7 +16,7 @@ export interface LineWatch {
   readonly isOnlyTheRoom: (fromStep: number, endStep: number) => boolean;
   readonly hasWordsAsLoudAs: (loudness: number, fromStep: number, toStep: number) => boolean;
   readonly withoutThemMs: (loudness: number) => number;
-  readonly theyTalkedOver: (fromStep: number, toStep: number) => void;
+  readonly theyTalkedOver: (fromStep: number, toStep: number, isAMachine: boolean) => void;
   readonly forgetTheVoice: () => void;
   readonly heard: () => Heard;
   readonly musicLoudness: () => number | undefined;
@@ -228,6 +228,7 @@ export function createLineWatch(on: {
   let voiceLoudness: { readonly loudness: number; readonly at: number } | undefined;
   let bedUnder = BED_UNDER_A_VOICE;
   let bedIsPeople = false;
+  let isAMachine = false;
   let state: Heard = "quiet";
   let quietSince = 0;
   let loudRun = 0;
@@ -281,7 +282,7 @@ export function createLineWatch(on: {
       from = Math.max(from, sinceMusic >= VOICES_BEHIND_MUSIC ? lastHeld - STEPS_BEFORE_THE_CUT : end - LAST_OF_THE_MUSIC);
     }
     if (!isMusicToo) line.voiceCame();
-    const isSomebodyBehind = voiceLoudness !== undefined && bedUnder < BED_UNDER_A_VOICE && loudness < voiceLoudness.loudness - bedUnder;
+    const isSomebodyBehind = !isAMachine && voiceLoudness !== undefined && bedUnder < BED_UNDER_A_VOICE && loudness < voiceLoudness.loudness - bedUnder;
     const behind = isCut ? endOfACutPiece(loudness) : after;
     const rest = restAround(from, said, behind, loudness);
     const isOverMusic = isMusicToo && loudness - rest.usual >= LOUD_OVER_MUSIC && heldShare < HELD_SHARE_OVER_MUSIC && voices >= WORDS_OVER_MUSIC;
@@ -348,7 +349,8 @@ export function createLineWatch(on: {
       isMusic = false;
     }
 
-    const usual = Math.max(piece?.loudness ?? SOFTEST_VOICE, voice ?? SOFTEST_VOICE);
+    const isAMachineAlone = isAMachine && bedUnder >= BED_UNDER_A_VOICE;
+    const usual = Math.max(piece?.loudness ?? SOFTEST_VOICE, isAMachineAlone ? SOFTEST_VOICE : (voice ?? SOFTEST_VOICE));
     const softPart = voice !== undefined && bedIsPeople ? bedUnder : SOFT_PART_OF_A_VOICE;
     const isVoice =
       step.voiced > VOICED &&
@@ -438,13 +440,15 @@ export function createLineWatch(on: {
       while (last >= 0 && !(isTheirs(last) && Array.from({ length: A_MOMENT }, (_, back) => last - back).filter(isTheirs).length >= WORDS_IN_A_MOMENT)) last -= 1;
       return (kept.length - 1 - last) * MS_A_STEP;
     },
-    theyTalkedOver: (fromStep, toStep) => {
+    theyTalkedOver: (fromStep, toStep, areAMachine) => {
+      isAMachine = areAMachine;
       const spoken = between(fromStep, toStep).filter(isSpoken);
       if (spoken.length < VOICE_STEPS_TO_START) return;
       const loudness = loudHalf(spoken);
       const { overTheRest, overItsPeaks, isOverMusic, isBeforePeople } = whatIsBehind(fromStep, toStep, loudness);
       const underPeaks = isOverMusic ? Math.min(overItsPeaks, overTheRest - MUSIC_RISES) : overItsPeaks;
-      bedUnder = underPeaks > FARTHEST_BED ? BED_UNDER_A_VOICE : Math.max(LEAST_BED_UNDER_A_VOICE, Math.min(MOST_BED_UNDER_A_VOICE, underPeaks));
+      const isOnlyTheirOwnVoice = isAMachine && !isOverMusic;
+      bedUnder = isOnlyTheirOwnVoice || underPeaks > FARTHEST_BED ? BED_UNDER_A_VOICE : Math.max(LEAST_BED_UNDER_A_VOICE, Math.min(MOST_BED_UNDER_A_VOICE, underPeaks));
       bedIsPeople = isBeforePeople && bedUnder < BED_UNDER_A_VOICE;
       if (bedUnder < BED_UNDER_A_VOICE && piece !== undefined && piece.loudness < loudness - bedUnder) piece = undefined;
       musicLoudness = loudness - overTheRest;
@@ -454,6 +458,7 @@ export function createLineWatch(on: {
       voiceLoudness = undefined;
       bedUnder = BED_UNDER_A_VOICE;
       bedIsPeople = false;
+      isAMachine = false;
     },
     heard: () => state,
     musicLoudness: () => (isMusic ? musicLoudness : undefined),

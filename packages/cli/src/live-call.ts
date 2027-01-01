@@ -36,7 +36,7 @@ export interface LiveCallHost extends Pick<LiveTalkHost, "theySaid" | "weSaid" |
   readonly send: (message: Readonly<Record<string, unknown>>) => void;
   readonly isOver: () => boolean;
   readonly hasAnAgent: () => boolean;
-  readonly askAgent: (heard: string) => Promise<AgentAnswer | undefined>;
+  readonly askAgent: (heard: string, isADraft: boolean) => Promise<AgentAnswer | undefined>;
 }
 
 export function isLiveSpeech(id: string | undefined): boolean {
@@ -70,9 +70,9 @@ export function afterSayingItTwice(history: readonly TalkTurn[], who: string): s
 
 function answerWith({ askAgent, first, hosted, task }: LiveCallHost): LiveTalkHost["think"] {
   const prompt = callPrompt(first, task);
-  return async ({ heard, hello, history, brokenOff, say, isDropped, signal }) => {
+  return async ({ heard, hello, history, brokenOff, isADraft, say, isDropped, signal }) => {
     const truth = theTruthFirst(first, { heard, hello }, say);
-    const agent = await askAgent(heard);
+    const agent = await askAgent(heard, isADraft);
     if (isDropped()) return { endCall: false };
     if (agent !== undefined) {
       truth.say(onlyFittingText(first, heard, agent.spoken, SAY_AGAIN));

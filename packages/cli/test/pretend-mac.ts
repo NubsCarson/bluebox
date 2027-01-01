@@ -65,6 +65,7 @@ function furnish(helperVersion: number): void {
     'case "$3" in',
     '  dismiss) if [ ! -e "$M/call-window" ]; then echo "$NONE"; exit 4; fi; /bin/rm "$M/call-window"; log "call window closed";;',
     '  call) if [ ! -e "$M/call-window" ]; then echo "$NONE"; exit 4; fi; /bin/rm "$M/call-window"; log "call pressed"; : > "$M/on-the-line";;',
+    '  keys) if [ ! -e "$M/on-the-line" ]; then echo "$NONE"; exit 4; fi; echo "{\\"keys\\":\\"$5\\",\\"to\\":$(/bin/date +%s)000}" >> "$M/heard"; echo "{\\"ok\\":true,\\"pressed\\":\\"$5\\"}"; exit 0;;',
     '  *) if [ ! -e "$M/on-the-line" ]; then echo "$NONE"; exit 4; fi; /bin/rm -f "$M/on-the-line" "$M/picked-up"; log "end pressed";;',
     "esac",
     'echo \'{"ok":true}\'',

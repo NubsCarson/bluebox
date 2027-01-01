@@ -8,6 +8,8 @@ import { afterTheTruth, onlyTrueText } from "../the-truth.ts";
 import { withKeyTones, withoutMarks } from "./keys.ts";
 import type { Listen } from "./ears.ts";
 import { createHoldKeeper, type HoldHost, type HoldKeeper } from "./keeper.ts";
+import type { Keypad } from "./keypad.ts";
+import { Hold } from "./rules.ts";
 import { KEEPER_RATE, createLineReader, type LineEvent } from "./line-sound.ts";
 import { recordingInWords } from "./prompts.ts";
 
@@ -21,9 +23,13 @@ const TICK_MS = 100;
 const MOST_TOKENS = 600;
 const CALM = 0.2;
 const ONLY_FOR_NOW: ReadonlySet<string> = new Set(["It rings", "A recording is talking", "A menu is talking"]);
+const LOG_OF_THE_KEYS: Readonly<Partial<Record<Hold.KeypadSays, string>>> = {
+  NoKeypad: "The keypad in the Call window of macOS was not found. The key goes out as a sound, and many phone networks do not pass that on.",
+  NotSure: "It is not sure whether macOS pressed the key. Bluebox does not press it a second time and waits for what the line does.",
+};
 const SPEAKING_IS_OVER: ReadonlySet<string | undefined> = new Set(["spoke", "unsaid", "error"]);
 
-type Talk = Pick<HoldHost, "greet" | "introduce" | "answer" | "say" | "finish" | "trouble" | "openAfterMs"> & Partial<Pick<HoldHost, "theyStopped" | "heardNothing" | "sayGoodbye">>;
+type Talk = Pick<HoldHost, "greet" | "introduce" | "answer" | "say" | "finish" | "trouble" | "openAfterMs"> & Partial<Pick<HoldHost, "theyStopped" | "heardNothing" | "sayGoodbye" | "log">> & { readonly keypad?: Keypad };
 
 export interface HoldLine extends Talk {
   readonly hosted: HostedCall;
@@ -113,6 +119,16 @@ function listenThrough(hearLive: NonNullable<HostedCall["hearLive"]>, rate: numb
   };
 }
 
+// spec/call/hold.md, "Story: Wait on hold and get through a menu / Only phone keys are pressed, at most 12 at a time, and never a number that nobody wrote"
+async function pressOn(line: Pick<HoldLine, "keypad" | "log" | "isOver">, keys: string, playTheSound: () => void): Promise<Hold.KeysWent> {
+  if (line.isOver()) return "NobodyKnows";
+  const says = line.keypad === undefined ? "NoKeypad" : await line.keypad(keys);
+  const went = Hold.howTheKeysWent(says);
+  if (line.keypad !== undefined && LOG_OF_THE_KEYS[says] !== undefined) line.log?.(LOG_OF_THE_KEYS[says]);
+  if (went === "AsSound" && !line.isOver()) playTheSound();
+  return went;
+}
+
 export function holdTheLine(line: HoldLine): HeldLine {
   const { hosted } = line;
   const first: Pick<FirstWords, "callerName"> = hosted.first;
@@ -127,6 +143,7 @@ export function holdTheLine(line: HoldLine): HeldLine {
     answer: line.answer,
     theyStopped: line.theyStopped ?? nothing,
     heardNothing: line.heardNothing ?? nothing,
+    log: line.log ?? nothing,
     say: line.say,
     sayGoodbye: line.sayGoodbye ?? line.say,
     finish: line.finish,
@@ -136,7 +153,7 @@ export function holdTheLine(line: HoldLine): HeldLine {
     hear: (wav) => hosted.hear(wav),
     isTrue: (words) => onlyTrueText(first, words) === words,
     think: (prompt, said) => thinkForAMenu(hosted, prompt, said),
-    press: (keys) => line.say(keysLine(keys)),
+    press: (keys) => pressOn(line, keys, () => line.say(keysLine(keys))),
     recorded: (words) => line.note(recordingInWords(words)),
     show: (shown) => {
       line.show(shown);
@@ -155,6 +172,7 @@ export interface MacHold {
   readonly isWaiting: () => boolean;
   readonly isQuiet: () => boolean;
   readonly mayTalk: () => boolean;
+  readonly isOld: (words?: string) => boolean;
   readonly take: (event: LineEvent) => boolean;
 }
 
@@ -185,6 +203,7 @@ export function holdTheMacLine(line: Omit<HoldLine, "openAfterMs" | "rate" | "to
     isWaiting: () => isKept && !keeper.personIsThere(),
     isQuiet: () => isKept && keeper.line() === "QuietLine",
     mayTalk: () => !isKept || keeper.mayTalk(),
+    isOld: (words) => isKept && keeper.isOld(words),
     take: (event) => {
       if (event.type === "line") {
         isKept = true;

@@ -40,13 +40,17 @@ const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
 
+const ANSWER_MS = 5000;
+const TWELVE_KEYS_MS = 20_000;
+
 export function readCommand(
   command: string,
   args: readonly string[],
   keepOutputOnFailure = false,
+  mostMs = ANSWER_MS,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(command, [...args], { encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024 }, (err, stdout) => {
+    execFile(command, [...args], { encoding: "utf8", timeout: mostMs, maxBuffer: 512 * 1024 }, (err, stdout) => {
       resolve(err && !keepOutputOnFailure ? undefined : stdout.trim());
     });
   });
@@ -73,6 +77,7 @@ export async function runBlueboxHelper(
   if (process.platform !== "darwin") return undefined;
   const appBundle = path.join(dataDir, "BlueboxHelper.app");
   const binPath = resolvePhoneUiBin(dataDir);
+  const mostMs = args.includes("keys") ? TWELVE_KEYS_MS : ANSWER_MS;
   if (!fs.existsSync(binPath)) return undefined;
 
   if (phoneUiOfTheApp() === undefined && fs.existsSync(appBundle)) {
@@ -88,7 +93,7 @@ export async function runBlueboxHelper(
         execFile(
           "open",
           ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args],
-          { encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 },
+          { encoding: "utf8", timeout: mostMs, maxBuffer: 64 * 1024 },
           () => resolve(),
         );
       });
@@ -110,7 +115,7 @@ export async function runBlueboxHelper(
     }
   }
 
-  const raw = await readCommand(binPath, args, true);
+  const raw = await readCommand(binPath, args, true, mostMs);
   if (!raw || !raw.startsWith("{")) return undefined;
   try {
     return JSON.parse(raw) as Record<string, unknown>;

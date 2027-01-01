@@ -497,6 +497,25 @@ describe('it goes on when a part breaks (spec/call/quick.md, "Story: Answer at o
     expect(half.wordsHeard()).toEqual([OPENING, "Seven thirty works.", "Could you book it for Rose?"]);
   });
 
+  test('words that the ears could not write down are asked for again, but not before the first sentence and not on hold (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+    const call = pretendCall();
+    call.talk.askAgain();
+    await call.run(3000);
+    expect(call.heard).toEqual([]);
+    await call.openIt();
+    call.talk.began();
+    call.talk.askAgain();
+    await call.run(4000);
+    expect(call.wordsHeard()).toEqual([OPENING, sayAgain]);
+    call.theySay("I said, what is the name?");
+    await call.run(4500);
+    expect(call.wordsHeard().slice(2)).toEqual(["Seven thirty works.", "Could you book it for Rose?"]);
+    call.talk.hold();
+    call.talk.askAgain();
+    await call.run(4000);
+    expect(call.heard).toHaveLength(4);
+  });
+
   test('when the live ears are gone the draft of the open turn goes too, and it goes on with pieces (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall();
     await call.openIt();

@@ -82,6 +82,7 @@ import { nameInTheCallWindow } from "../contact-name.ts";
 import { lookIntoTheWifi } from "../iphone-look.ts";
 import { holdTheMacLine, promptAfter, talkWhileTheyListen, type MacHold, type MacTalk } from "../hold/attach.ts";
 import { MARK_AS_FREE, sayWhatWasNotSaidYet, whyItEnded } from "../free-call.ts";
+import { keypadOfMacOS, type Keypad } from "../hold/keypad.ts";
 import { HOLD_GOODBYE, MESSAGE_GOODBYE } from "../hold/keeper.ts";
 import type { LineEvent } from "../hold/line-sound.ts";
 import {
@@ -611,6 +612,8 @@ async function beginAfterPickUp(watch: {
   readonly isOver: () => boolean;
   readonly hasBegun: () => boolean;
   readonly onPickedUp: () => void;
+  readonly canHear: () => boolean;
+  readonly onHearing: () => void;
   readonly move: () => void;
 }): Promise<void> {
   const isDone = () => watch.isOver() || watch.hasBegun();
@@ -619,6 +622,11 @@ async function beginAfterPickUp(watch: {
     await Effect.runPromise(Effect.sleep(Duration.millis(PICKUP_LOOK_MS)));
   }
   watch.onPickedUp();
+  while (!watch.canHear()) {
+    if (isDone()) return;
+    await Effect.runPromise(Effect.sleep(Duration.millis(FIRST_MOVE_LOOK_MS)));
+  }
+  watch.onHearing();
   while (!isDone()) {
     watch.move();
     await Effect.runPromise(Effect.sleep(Duration.millis(FIRST_MOVE_LOOK_MS)));
@@ -892,6 +900,7 @@ interface MacConversation {
   readonly relayHub: CallerRelay;
   readonly first: FirstWords;
   readonly speech: ReturnType<typeof createMacSpeech>;
+  readonly keypad: Keypad;
   readonly isOver: () => boolean;
   readonly send: (message: Readonly<Record<string, unknown>>) => void;
   readonly onEnding: (outcome: string) => void;
@@ -911,6 +920,8 @@ function waitOnTheMacLine(call: MacConversation, talk: MacTalk): MacHold | undef
     soundRate: SOUND_RATE,
     isOver: () => call.isOver() || call.speech.goodbye.isSaid(),
     say: call.speech.speak,
+    keypad: call.keypad,
+    log: (text) => writeProgress(ctx, `[bluebox] ${text}\n`),
     show: (shown) => {
       writeProgress(ctx, `[LINE] ${shown}\n`);
       showLine(shown);
@@ -1331,6 +1342,7 @@ async function runLiveDuplexSession(params: {
       relayHub: params.relayHub,
       first: params.first,
       speech,
+      keypad: keypadOfMacOS(phoneUi),
       isOver: () => shuttingDown,
       send: (message: Readonly<Record<string, unknown>>) => writeToVoice(duplex, message),
       onEnding: (outcome: string) => {
@@ -1350,8 +1362,9 @@ async function runLiveDuplexSession(params: {
       hasBegun: talk.hasBegun,
       onPickedUp: () => {
         pickedUp = true;
-        talk.pickedUp();
       },
+      canHear: firstRing.canHear,
+      onHearing: talk.pickedUp,
       move: talk.move,
     });
 

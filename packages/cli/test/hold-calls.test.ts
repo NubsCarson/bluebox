@@ -345,15 +345,29 @@ describe("people who are easily taken for machines, and machines that sound like
       },
     });
     expect(report.uttered.map(({ what }) => what)).toEqual(["introduction", "greeting", "errand"]);
+    expect(report.uttered[0]?.text).toBe("Hi, I'm calling for Dave. Ask Tom whether the bike is still for sale.");
     expect(linesOf(report)).toContain("A machine asks who is calling");
     expect(saidOver(report)).toEqual([]);
   }, LONG);
 
-  test(`says nothing when the ears make up a "thank you" from the noise of a quiet hold (${STORY})`, async () => {
+  test(`tells the truth to a machine that wants a proof that no robot calls (${STORY})`, async () => {
+    const report = await pretendCall({
+      errand: "Ask Tom whether the bike is still for sale.",
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, "To go on, please confirm that you are not a robot and say why you are calling.", TALKERS.menu, "recording");
+        await line.waitForWords(6000);
+        await line.wait(800);
+      },
+    });
+    expect(report.uttered[0]).toMatchObject({ what: "introduction", text: "I'm an AI, calling for Dave. Ask Tom whether the bike is still for sale." });
+  }, LONG);
+
+  test.each(["Thank you.", "uh", "*music*"])(`says nothing when the ears make up "%s" from the noise of a quiet hold (${STORY})`, async (madeUp) => {
     const report = await pretendCall({
       errand: GYM_ERRAND,
       longestMs: 40_000,
-      ears: (words) => (words.includes("important") ? words : "Thank you."),
+      ears: (words) => (words.includes("important") ? words : madeUp),
       otherSide: async (line) => {
         await line.wait(400);
         await record(line, IMPORTANT, TALKERS.menu, MADE);
@@ -894,11 +908,15 @@ describe("trouble", () => {
       answer: () => did.push("answer"),
       say: () => did.push("say"),
       sayGoodbye: () => did.push("sayGoodbye"),
-      press: () => did.push("press"),
+      press: () => {
+        did.push("press");
+        return Promise.resolve("AsSound");
+      },
       show: () => did.push("show"),
       recorded: () => did.push("recorded"),
       theyStopped: () => did.push("theyStopped"),
       heardNothing: () => did.push("heardNothing"),
+      log: () => did.push("log"),
       finish: () => did.push("finish"),
       trouble: () => did.push("trouble"),
     });

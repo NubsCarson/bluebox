@@ -102,6 +102,10 @@ test(`the log says how much of the silence the ears, the brain and the voice too
   expect(times.inWords(0)).toBe("First sound 0 ms after their last word");
   times.theyWait();
   then(10, "done");
+  then(40, "sounds");
+  expect(times.inWords(Number.POSITIVE_INFINITY)).toBe("First sound 40 ms after their last word (their turn was over after 0)");
+  times.theyWait();
+  then(10, "done");
   then(400, "first-words");
   then(200, "first-sound");
   expect(times.inWords(1200)).toBe("First sound 1200 ms after their last word (their turn was over after 600, the brain took 400, the voice 200)");

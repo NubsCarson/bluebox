@@ -119,6 +119,7 @@ function pretendMacCall(answer: (heard: string, asked: number) => readonly strin
     hosted,
     relayHub: { activeAgentCount: () => Effect.succeed(0) } as unknown as LiveConversation["relayHub"],
     first: FIRST,
+    keypad: () => Promise.resolve("NoKeypad"),
     speech: {
       goodbye: {
         isSaid: () => isSaid,
@@ -258,7 +259,7 @@ test('an answer that is ready while they still talk is not said over them, and o
     await pause(wholeMs - 1500);
     mac.news()?.onDraft("We have a table at six");
     mac.news()?.onSaid("We have a table at six");
-    await pause(900);
+    await pause(500);
     expect(mac.asks.length).toBeGreaterThan(0);
     expect(mac.spoken()).toEqual([FIRST.words]);
     mac.news()?.onBegan();
@@ -299,6 +300,25 @@ test('on hold it is silent, and whoever comes back hears the first sentence firs
     await mac.talk("Hello, this is Marco. How can I help you?");
     await mac.until(() => mac.spoken().includes("Do you have the table?"));
     expect(mac.spoken().slice(2)).toEqual([sayOnlyWhoItIs("Rose").words, "Do you have the table?"]);
+  } finally {
+    mac.end();
+  }
+}, TIME);
+
+test('the last word of their question that the ears give a second later gets no answer of its own, and stops nothing (spec/call/hold.md, "Story: Wait on hold and get through a menu")', async () => {
+  const mac = await opened(() => ["We would be two people, and we come by train."]);
+  try {
+    await mac.talk("Sure, and how can I help");
+    await pause(850);
+    mac.news()?.onBegan();
+    mac.news()?.onDraft("you?");
+    mac.news()?.onSaid("you?");
+    await mac.until(() => mac.isPlaying());
+    await mac.until(() => !mac.isPlaying());
+    await pause(1500);
+    expect(mac.asks).toHaveLength(1);
+    expect(mac.spoken()).toEqual([FIRST.words, "We would be two people, and we come by train."]);
+    expect(mac.shown.filter((line) => line.startsWith("[CALLER]")).at(-1)).toBe("[CALLER] Sure, and how can I help");
   } finally {
     mac.end();
   }
