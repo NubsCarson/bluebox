@@ -10,6 +10,7 @@ import {
   scrubSecrets,
   toErrorMessage,
   tryParseJsonRecord,
+  type AppCalls,
 } from "@bluebox/core"
 import {
   type ApprovalDesk,
@@ -116,6 +117,11 @@ function preparedByOf(record: CallRecord): string | undefined {
   return typeof by === "string" ? by : undefined
 }
 
+function lineOf(record: CallRecord): { readonly line?: string } {
+  const line = tryParseJsonRecord(record.metadataJson)?.line
+  return typeof line === "string" && record.endedAt === undefined ? { line } : {}
+}
+
 effect function placeViaStoreTransport(
   store: BlueboxStoreHandle,
   transports: Readonly<Record<Call.CallMode, CallTransport>>,
@@ -193,6 +199,7 @@ export interface StoreBlueboxBackendOptions {
   readonly oauthPersistPath?: string
   readonly searchContacts?: ContactsSearchExecutor
   readonly approvals?: ApprovalDesk
+  readonly appCalls?: AppCalls
 }
 
 effect function rehearseViaStoreTransport(
@@ -273,7 +280,15 @@ export effect function makeStoreBlueboxBackend(
         ttsEngines: health.engines.tts.filter((e) => e.ready || e.available).map((e) => e.id),
         sttEngines: health.engines.stt.filter((e) => e.ready || e.available).map((e) => e.id),
         warmupMs: health.warmupMs,
+        ...(health.notSignedIn === undefined ? {} : { notSignedIn: health.notSignedIn }),
       }
+    },
+    effect hostedVoices() {
+      if (voiceClient.mode !== "cloud") return undefined
+      const voices = voiceClient.listVoices() catch effect (err) => {
+        throw new McpToolError({ code: "BACKEND_ERROR", message: scrubSecrets(toErrorMessage(err)).text })
+      }
+      return voices.map(({ id, name, description, language, cloned }) => ({ voiceId: id, name, about: description, language, isYourOwn: cloned }))
     },
     effect synthesize(input) {
       const sampleRate = input.sampleRate as SampleRate
@@ -362,6 +377,7 @@ export effect function makeStoreBlueboxBackend(
         objective: record.objective,
         preparedBy: preparedByOf(record),
         systemPrompt: record.systemPrompt,
+        ...lineOf(record),
         turns: turns.map((t) => ({
           speaker: t.speaker,
           text: t.text,
@@ -413,6 +429,8 @@ export effect function makeStoreBlueboxBackend(
       return [...owned, ...stranded].map((record) => record.callId)
     },
     approveLiveCall: (subject) => approvals.request(subject),
+    lastStop: () => store.lastStop(),
+    appCalls: () => options.appCalls,
     effect placeCall(input) {
       return try placeViaStoreTransport(store, transports, input)
     },

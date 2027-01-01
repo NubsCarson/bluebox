@@ -20,14 +20,24 @@ export {
   type ApprovalDesk,
   type ApprovalOutcome,
   type ApprovalSubject,
+  FORBIDDEN_NUMBER_WORDS,
+  NEVER_AGAIN_MESSAGE,
   NOT_APPROVED_MESSAGE,
   type PersonAnswer,
   type PersonApproval,
   type PersonPrompt,
+  STOPPED_BEFORE_DIAL_MESSAGE,
   type StopLog,
+  TOO_OFTEN,
+  TOO_OFTEN_MESSAGE,
+  type WhyNotCalled,
+  type WishPlace,
+  type WishYes,
   createApprovalDesk,
   spendApproval,
   takeApprovalToDial,
+  takeWishYes,
+  whyNotCalled,
 } from "./approval.vibe"
 
 export { createTestApprovalDesk } from "./testing.vibe"
@@ -36,6 +46,7 @@ export {
   type CallPlan,
   type DialDecision,
   type PlacedCall,
+  type WhyNotDialed,
   approvedText,
   askToDial,
   placeCall,
@@ -50,7 +61,9 @@ export {
   giveAudioBack,
   waitForOldAudio,
   parseRoutePair,
-  whyVirtualMicrophoneIsTaken,
+  VIRTUAL_MICROPHONES,
+  audioToGiveBack,
+  virtualMicrophone,
 } from "./microphone.vibe"
 
 export {
@@ -59,15 +72,18 @@ export {
   HELPER_TOO_OLD_MESSAGE,
   HELPER_VERSION,
   MAC_STILL_ON_THE_LINE,
+  type MacCallLook,
+  type MacCallSign,
   type MacLine,
   type MacLineWatch,
   type PhoneUi,
   type StopAsk,
   askOwnerToStop,
+  closeFailedWindows,
   describeStrandedCall,
   hangUpMacLine,
   isHelperTooOld,
-  lookAtMacLine,
+  lookForMacCall,
   sessionFromRecord,
   untilCallIsTooLong,
   untilCallStop,
@@ -76,10 +92,19 @@ export {
 } from "./stop.vibe"
 
 export {
+  IPHONE_WORDS,
+  type IPhoneTrouble,
+  type WhyTheMacCannotCall,
+  isIPhoneTrouble,
+  whyTheMacCannotCall,
+} from "./iphone.vibe"
+
+export {
   type AudioRouteLeasePayload,
   BlueboxStore,
   type BlueboxStoreHandle,
   type BlueboxStoreSnapshot,
+  type CallNoteChange,
   type CallRecord,
   type CallTurnRecord,
   LATEST_SCHEMA_VERSION,

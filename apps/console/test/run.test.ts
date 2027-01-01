@@ -10,11 +10,10 @@ const root = path.resolve(import.meta.dirname, "../../..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 
 describe("Running Bluebox yourself", () => {
-  test("the container has every file the voice setup needs", () => {
-    const [, copied = ""] = /^COPY (packages\/voice\/native\/.+) \/tmp\/$/m.exec(read("Dockerfile")) ?? [];
-    const needed = [...read("packages/voice/native/setup-voice-env.sh").matchAll(/\$SCRIPT_DIR\/([\w-]+\.sh)/g)].map(([, file]) => file);
-    expect(needed).toEqual(["fetch-kokoro.sh"]);
-    for (const file of ["setup-voice-env.sh", ...needed]) expect(copied.split(" ")).toContain(`packages/voice/native/${String(file)}`);
+  test("neither the container nor the install script brings models or starts an engine of its own", () => {
+    for (const file of ["Dockerfile", "compose.yaml", "scripts/install.sh"]) {
+      expect(read(file), file).not.toMatch(/kokoro|paradee|pocket|phonon|parakeet|whisper|mlx|spawn-voice|--local|HF_HOME/i);
+    }
   });
 
   test("the container's port is open to this computer only", () => {
@@ -39,7 +38,7 @@ describe("Running Bluebox yourself", () => {
     expect(lines.at(-1)).toBe('main "$@"');
     expect(INSTALL_LINE).toBe("curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh");
     expect(read("README.md")).toContain(`${INSTALL_LINE}\n${START_LINE}\n`);
-    for (const page of ["App", "cloud/RunPage"]) expect(read(`apps/console/src/${page}.tsx`), page).toContain("INSTALL_LINE");
+    for (const page of ["cloud/DevelopersPage", "cloud/RunPage"]) expect(read(`apps/console/src/${page}.tsx`), page).toContain("INSTALL_LINE");
   });
 
   test("running the install line again updates Bluebox and keeps the settings file", () => {
@@ -49,6 +48,10 @@ describe("Running Bluebox yourself", () => {
       const tools = path.join(place, "tools/node_modules/.bin");
       fs.mkdirSync(tools, { recursive: true });
       for (const tool of ["npm", "pnpm"]) fs.writeFileSync(path.join(tools, tool), "#!/bin/sh\nsleep 1\n", { mode: 0o755 });
+      const fake = path.join(home, "fake");
+      fs.mkdirSync(fake);
+      const onA = (system: "Darwin" | "Linux") => fs.writeFileSync(path.join(fake, "uname"), `#!/bin/sh\n[ "$1" = -m ] && echo arm64 || echo ${system}\n`, { mode: 0o755 });
+      onA("Darwin");
       const install = (says: string) => {
         const source = path.join(home, "bluebox-main");
         fs.mkdirSync(path.join(source, "packages/cli/src"), { recursive: true });
@@ -58,7 +61,7 @@ describe("Running Bluebox yourself", () => {
           encoding: "utf8",
           env: {
             HOME: home,
-            PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+            PATH: `${fake}:${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
             BLUEBOX_SOURCE: `file://${path.join(home, "source.tar.gz")}`,
             BLUEBOX_VOICES: "no",
           },
@@ -66,12 +69,26 @@ describe("Running Bluebox yourself", () => {
       };
       const first = install("one");
       expect(first).toContain(`${home}/.local/bin/bluebox console\n`);
-      expect(first).not.toContain("start it again");
+      expect(first).toContain(`${home}/.local/bin/bluebox do setup_next\n`);
+      expect(first).not.toContain("This was an update");
+      onA("Linux");
+      const elsewhere = install("one");
+      expect(elsewhere).toContain("This computer is not a Mac, so nobody can be called from it.");
+      expect(elsewhere).toContain("An AI agent stops here and tells its person: Bluebox belongs on a Mac with an iPhone");
+      expect(elsewhere).not.toContain("setup_next");
+      onA("Darwin");
       fs.writeFileSync(path.join(place, "current/.env"), "BLUEBOX_SIP_HOST=sip.example.com\n", { mode: 0o600 });
-      expect(install("two")).toContain("If Bluebox is running, stop it and start it again.");
+      expect(install("two")).toContain("This was an update. The one that is awake makes room for it by itself when no call is running.");
       expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two ~/.local/bin/bluebox");
       expect(fs.readFileSync(path.join(place, "current/.env"), "utf8")).toBe("BLUEBOX_SIP_HOST=sip.example.com\n");
       expect(fs.statSync(path.join(place, "current/.env")).mode & 0o777).toBe(0o600);
+
+      fs.writeFileSync(path.join(place, "installing"), String(process.pid));
+      expect(() => install("three")).toThrow(/installed already, by process \d+\. Wait a few minutes/);
+      expect(fs.readFileSync(path.join(place, "installing"), "utf8")).toBe(String(process.pid));
+      fs.writeFileSync(path.join(place, "installing"), "999999999");
+      expect(install("four")).toContain("This was an update");
+      expect(fs.readdirSync(place).filter((name) => /^(?:work|installing)/.test(name))).toEqual([]);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

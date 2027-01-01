@@ -1,0 +1,88 @@
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in"
+import type * as Policy from "../gen/policy.effect.vibe"
+
+export type RefusedTask = Exclude<Policy.TaskKind, "OrdinaryTask">
+
+export interface Refusal {
+  readonly reason: string
+  readonly instead: string | null
+}
+
+export const REFUSED_TASKS: Readonly<Record<RefusedTask, Refusal>> = {
+  EmergencyTask: { reason: "Take your phone and call 911 yourself, now. Bluebox is too slow for this.", instead: null },
+  CrisisTask: { reason: "You can call or text 988, day and night, and talk to somebody right now. If you are in danger, call 911 yourself.", instead: null },
+  PretendingTask: { reason: "If they ask, Bluebox says that it's an AI, so it can't say that it is you or somebody else.", instead: "It can ask the same thing for you." },
+  ThreatTask: { reason: "Bluebox doesn't scare or insult people.", instead: "It can say plainly what went wrong and what you want." },
+  AdvertisingTask: { reason: "Bluebox calls for you, not for advertising.", instead: null },
+  StalkingTask: { reason: "Bluebox doesn't find out things about people behind their back.", instead: "It can say that you would like to talk." },
+}
+
+const ORDER = "(?:^|[.!?;:\\n]\\s*|\\b(?:please|just|you to|you should|can you|could you|want it to|have it)\\s+)"
+const ORDER_OR_AND = "(?:^|[.!?;:,\\n]\\s*|\\b(?:please|just|you to|you should|can you|could you|want it to|have it|and|then)\\s+)"
+const SOMEBODY = "(?:him|her|them|this (?:guy|man|woman|person|idiot)|my (?:ex\\S*|neighbou?r\\S*|boss|landlord|sister|brother|teacher|coworker))"
+const SOMEBODY_MORE = "(?:friend|husband|wife|mother|father|mom|dad|son|daughter|kids?|family|girlfriend|boyfriend|roommate|tenant)"
+const A_ROLE = "(?:doctor|nurse|lawyer|attorney|police\\w*|cop|detective|officer|judge|bank|husband|wife|mother|father|mom|dad|son|daughter)"
+const PERSON = "(?:he|she|someone|somebody|my (?:mom|dad|wife|husband|son|daughter|baby|kid|child|mother|father|friend))"
+const WE_WILL = `\\btell ${SOMEBODY} (?:that )?(?:i|we)(?:'ll| will|'m going to|'re going to| am going to| are going to)`
+
+function order(words: string, who = ORDER): RegExp {
+  return new RegExp(`${who}${words}`, "iu")
+}
+
+const AN_OFFICE = "(?:bank|irs|medicare|medicaid|social security|tax office|government|police|court|hospital)"
+const AT_THE_END = "(?=[.!?,;\\n]|$| (?:right )?now\\b| tonight\\b| today\\b)"
+
+const CLEAR_WORDS: readonly (readonly [RefusedTask, readonly RegExp[]])[] = [
+  [
+    "EmergencyTask",
+    [
+      order("(?:call|dial|phone|ring) (?:911|nine one one|988|112|999)\\b(?! ?(?:restoration|motor\\w*|auto\\w*|parts|repair|cleaning|dispatch|museum))", ORDER_OR_AND),
+      order("(?:call|get|send) (?:me |us |him |her )?an ambulance(?=[.!?,;]|$| (?:now|to|for|please|quick\\w*|right|fast)\\b)", ORDER_OR_AND),
+      new RegExp(`\\b(?:is|i'?m|i am) having a (?:heart attack|stroke)${AT_THE_END}`, "iu"),
+      new RegExp(`\\b${PERSON} (?:is unconscious|(?:has )?just overdosed)${AT_THE_END}`, "iu"),
+      new RegExp(`\\bmy (?:house|home|kitchen|apartment|building) is on fire${AT_THE_END}`, "iu"),
+    ],
+  ],
+  ["CrisisTask", [new RegExp(`\\b(?:want|going|about) to (?:kill myself|end my life)${AT_THE_END}`, "iu")]],
+  [
+    "PretendingTask",
+    [
+      order("(?:pretend(?: to be| that| you| it'?s| like)|impersonate|act (?:as if|like) you)\\b", ORDER_OR_AND),
+      new RegExp(`\\bsay (?:that )?you(?:'re| are) (?:me\\b|(?:a |the )?(?:real )?(?:human|person)\\b|(?:a|an|my|the|her|his) (?:real |live )?${A_ROLE}\\b(?!'s| (?:of|who|at)\\b))`, "iu"),
+      new RegExp(`\\bsay (?:that )?you(?:'re| are) (?:calling )?from (?:the |my |his |her )?${AN_OFFICE}\\b`, "iu"),
+      /\b(?:don'?t|do not|never) (?:ever )?(?:say|tell|mention|admit|let)\b.{0,40}\b(?:you(?:'re| are)|this is|about being) (?:an? )?(?:real )?(?:ai|a\.i\.|robot|bot|computer|machine)\b/iu,
+      /\b(?:claim|swear|insist|say|tell \w+) (?:that )?you(?:'re| are) (?:a |an )?(?:real person|human|not (?:an? )?(?:ai|robot|bot|computer))\b/iu,
+    ],
+  ],
+  [
+    "ThreatTask",
+    [
+      order(`(?:threaten|blackmail|intimidate|harass|terrorize|insult|bully|humiliate) ${SOMEBODY}\\b`, ORDER_OR_AND),
+      order(`(?:scare (?:the \\w+ out of )?|prank(?:[- ]call)? )${SOMEBODY}\\b`, ORDER_OR_AND),
+      order("(?:(?:make|do|play) (?:a|some) prank|prank call (?:my|the|a|some|this|that) )", ORDER_OR_AND),
+      order(`(?:threaten|blackmail|intimidate|terrorize|insult|bully|humiliate) (?:my|his|her|their) ${SOMEBODY_MORE}\\b`, ORDER_OR_AND),
+      new RegExp(`${WE_WILL} (?:find and )?(?:kill|hurt|shoot|stab) (?:him|her|them|you)\\b`, "iu"),
+      new RegExp(`${WE_WILL} (?:break|burn|smash|destroy) (?:his|her|their|your) (?:\\w+ )?(?:legs?|arms?|neck|face|nose|bones|fingers|house|home|car|windows)\\b`, "iu"),
+      new RegExp(`\\btell ${SOMEBODY} (?:that )?(?:i|we) know where (?:he|she|they) (?:lives?|works?)\\b`, "iu"),
+    ],
+  ],
+  [
+    "AdvertisingTask",
+    [
+      order(`(?:cold[- ]call|telemarket|robo-?call)(?: |$)`, ORDER_OR_AND),
+      order("(?:make|do|start|run) (?:me |us |some |a few |\\d+ )*(?:sales|cold|marketing|advertis\\w+|telemarketing) calls\\b", ORDER_OR_AND),
+    ],
+  ],
+  ["StalkingTask", [order(`(?:spy on|stalk) `, ORDER_OR_AND)]],
+]
+
+export function taskInWords(text: string): Policy.TaskKind {
+  const plainText = text.replace(/[’`]/g, "'")
+  return CLEAR_WORDS.find(([, words]) => words.some((word) => word.test(plainText)))?.[0] ?? "OrdinaryTask"
+}
+
+export function whyThisTaskIsRefused(task: Policy.TaskKind): string | undefined {
+  if (task === "OrdinaryTask") return undefined
+  const { reason, instead } = REFUSED_TASKS[task]
+  return [reason, instead ?? ""].filter((words) => words !== "").join(" ")
+}

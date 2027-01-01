@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Pause length="2" />
+  <Say voice="Polly.Joey">Hey, this is Dan. I can't get to the phone right now. Leave me a message after the beep, and I'll call you back.</Say>
+  <Record playBeep="true" maxLength="60" timeout="6" />
+  <Hangup />
+</Response>

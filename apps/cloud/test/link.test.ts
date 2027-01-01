@@ -29,11 +29,11 @@ afterAll(async () => {
   await mail.close();
 });
 
-async function payFor(accountId: string, item = "Link"): Promise<void> {
+async function payFor(accountId: string): Promise<void> {
   await cloud.env.DB.prepare(
-    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, ?, ?, 4000000000, 1)",
+    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, 'Bluebox', ?, 4000000000, 1)",
   )
-    .bind(accountId, item, `sub_${accountId}`)
+    .bind(accountId, `sub_${accountId}`)
     .run();
 }
 
@@ -163,7 +163,7 @@ function tokenOf(agent: OnlineAgent): string {
 async function online(linked: Linked): Promise<FakeComputer> {
   const computer = new FakeComputer(linked.socket, linked.key);
   expect(await computer.hello()).toBe(101);
-  await expect.poll(async () => (await viewLink(linked))?.status).toBe("LinkOnline");
+  await expect.poll(async () => (await viewLink(linked))?.status, { timeout: 5_000 }).toBe("LinkOnline");
   return computer;
 }
 

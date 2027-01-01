@@ -10,6 +10,10 @@ import { runCliAsTestPerson } from "../src/testing.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
+export function asIfOn(platform: "darwin" | "linux"): string {
+  return `--import=data:text/javascript,Object.defineProperty(process,%22platform%22,%7Bvalue:%22${platform}%22%7D)`;
+}
+
 export async function withTmpDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-"));
   try {
@@ -118,6 +122,16 @@ export function knock(
     req.on("error", reject);
     req.end(init.body);
   });
+}
+
+export function later<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void; readonly reject: (cause: unknown) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (cause: unknown) => void = () => undefined;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
 }
 
 export const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)));

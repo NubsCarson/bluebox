@@ -1,0 +1,4 @@
+CREATE TABLE took_away (
+  mailbox_mark TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+) WITHOUT ROWID;

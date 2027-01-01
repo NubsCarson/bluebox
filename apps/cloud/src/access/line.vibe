@@ -1,0 +1,241 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / An address stands in line once, and only the owner lets somebody in while sign-ups are closed"
+import type { D1Database } from "@cloudflare/workers-types"
+import { sha256Hex, type DeskView } from "@bluebox/core"
+import { enabled, letInAtOnce, lettersADay, lettersKeptForAccounts, lineKeptSeconds, linkLetterGoesOut } from "../../gen/cloud__access.ts"
+import { many, one, sql, together } from "../db.vibe"
+import { eachOnItsOwn } from "../each.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, afterwards, type Asked } from "../http.vibe"
+import { readDesk } from "../money/gate.vibe"
+import { tellOwner } from "../money/attention.vibe"
+import { paymentsAreTests } from "../money/stripe.vibe"
+import { DAY_SECONDS } from "../money/wallet.vibe"
+import { mailWorks, noteMail, sendMail, type MailEnd } from "./mail.vibe"
+import { newSecret } from "./secrets.ts"
+import { mailboxOf, markOf } from "./marks.vibe"
+import { accessNow, nameInRules, readEmail } from "./sign-in.vibe"
+import { countTry, giveBack, hasRoom, howMany, network } from "./tries.vibe"
+
+const EVERYBODY = "everybody"
+const MAILED_IN_ONE_GO = 50
+const FULL_TODAY = "So many people got in line today. Try again tomorrow."
+const NO_MORE_LINKS = "No more of these mails go out today. Try again tomorrow."
+const ONE_LINK_A_DAY = "We send this mail once a day. Look in the spam folder for the one from today, or try again tomorrow."
+const OLD_LINK = "This link does not work any more. Ask for a new one below."
+const HAS_AN_ACCOUNT = "This address has an account already."
+const WAS_LET_IN = "This address was let in already."
+const TOOK_IT_AWAY = "Somebody with this mailbox took the address away and wants no mail from us. Only they can come back, by opening an account when sign-ups are open."
+
+export effect function getInLine(asked: Asked, rawEmail: string): void!Refused {
+  const { env, now } = asked
+  const email = try readEmail(rawEmail)
+  try countTry(asked, "line-visitor")
+  try countTry(asked, "line-network", network(asked), FULL_TODAY)
+  try countTry(asked, "line-house", EVERYBODY, FULL_TODAY)
+  const mailbox = mailboxOf(email)
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO line (email, joined_at, mailbox) SELECT ?1, ?2, ?3
+       WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE email = ?1 AND closed_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM took_away WHERE mailbox_mark = ?4)
+         AND NOT EXISTS (SELECT 1 FROM line WHERE mailbox = ?3) ON CONFLICT (email) DO NOTHING`,
+      email,
+      now,
+      mailbox,
+      try markOf(env.DB, mailbox),
+    ),
+  ])
+}
+
+function linkOf(env: Env, token: string): string {
+  return `${env.CLOUD_PUBLIC_URL}/line#leave=${token}`
+}
+
+effect function mailTheLink(env: Env, email: string, now: number): void!! {
+  const { DB: db } = env
+  const isInLine = (try one(db, "SELECT 1 FROM line WHERE email = ?", email)) !== null
+  if (!isInLine || !(try hasRoom(db, "line-link-day", EVERYBODY, now))) {
+    return
+  }
+  const token = newSecret()
+  try together(db, [sql(db, "UPDATE line SET leave_hash = ? WHERE email = ?", sha256Hex(token), email)])
+  const end = try sendMail(env, {
+    to: email,
+    subject: "Take your address away from Bluebox",
+    text: [
+      "Open this and press the button. Then we forget your address:",
+      "",
+      linkOf(env, token),
+      "",
+      "If you did not ask for this mail, do nothing.",
+    ].join("\n"),
+  })
+  try noteMail(db, end, email, now)
+  if (end !== "Sent") {
+    try giveBack(db, "line-link-day", EVERYBODY, now)
+    try giveBack(db, "line-link", mailboxOf(email), now)
+  }
+}
+
+effect function noMoreLinks({ env, now }: Asked): void!Refused {
+  try tellOwner(
+    env.DB,
+    `links-${Math.floor(now / DAY_SECONDS)}`,
+    "So many people asked for the link that takes an address out of the line that no more are sent today. Somebody may be playing with other people's addresses. Signing in works as always.",
+    now,
+  )
+  throw new Refused({ code: "TOO_OFTEN", why: NO_MORE_LINKS })
+}
+
+export effect function askForTheLink(asked: Asked, rawEmail: string): void!Refused {
+  const { env, now } = asked
+  const email = try readEmail(rawEmail)
+  if (!mailWorks(env)) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  try countTry(asked, "code-visitor")
+  if (!linkLetterGoesOut(try howMany(env.DB, "line-link-day", EVERYBODY, now), 0)) {
+    try noMoreLinks(asked)
+  }
+  try countTry(asked, "line-link", mailboxOf(email), ONE_LINK_A_DAY)
+  afterwards(asked, mailTheLink(env, email, now))
+}
+
+export effect function leaveLine(asked: Asked, token: string): void!Refused {
+  try countTry(asked, "line-leave")
+  const { DB: db } = asked.env
+  const leaveHash = sha256Hex(token)
+  const place = try one<{ readonly email: string }>(db, "SELECT email FROM line WHERE leave_hash = ?", leaveHash)
+  if (place === null) {
+    throw new Refused({ code: "NOT_FOUND", why: OLD_LINK })
+  }
+  try together(db, [
+    sql(
+      db,
+      `INSERT INTO took_away (mailbox_mark, at) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM line WHERE leave_hash = ?3)
+       ON CONFLICT (mailbox_mark) DO NOTHING`,
+      try markOf(db, mailboxOf(place.email)),
+      asked.now,
+      leaveHash,
+    ),
+    sql(db, "DELETE FROM line WHERE leave_hash = ?", leaveHash),
+  ])
+}
+
+effect function mayLetIn(env: Env): void!Refused {
+  if ((try readDesk(env.DB)).stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (paymentsAreTests(env)) {
+    throw new Refused({ code: "TEST_PAYMENTS" })
+  }
+}
+
+export effect function letTheNextIn(asked: Asked): void!Refused {
+  const { env, now } = asked
+  try mayLetIn(env)
+  try together(env.DB, [
+    sql(
+      env.DB,
+      "UPDATE line SET let_in_at = ? WHERE email IN (SELECT email FROM line WHERE let_in_at IS NULL ORDER BY joined_at, rowid LIMIT ?)",
+      now,
+      letInAtOnce,
+    ),
+  ])
+  afterwards(asked, mailWhoWasLetIn(env, now))
+}
+
+export effect function invite(asked: Asked, rawEmail: string): void!Refused {
+  const { env, now } = asked
+  const email = try readEmail(rawEmail)
+  try mayLetIn(env)
+  const access = try accessNow(env, now, email)
+  if (!enabled(access, { type: "letIn", email: nameInRules(env, email) })) {
+    throw new Refused({ code: "NOT_ALLOWED", why: access.accounts.length > 0 ? HAS_AN_ACCOUNT : access.tookAway.length > 0 ? TOOK_IT_AWAY : WAS_LET_IN })
+  }
+  const mailbox = mailboxOf(email)
+  try together(env.DB, [
+    sql(env.DB, "DELETE FROM line WHERE mailbox = ? AND email <> ? AND let_in_at IS NULL", mailbox, email),
+    sql(
+      env.DB,
+      `INSERT INTO line (email, joined_at, let_in_at, mailbox) VALUES (?1, ?2, ?2, ?3)
+       ON CONFLICT (email) DO UPDATE SET let_in_at = excluded.let_in_at WHERE line.let_in_at IS NULL`,
+      email,
+      now,
+      mailbox,
+    ),
+  ])
+  afterwards(asked, mailWhoWasLetIn(env, now))
+}
+
+function turnLetter(env: Env, to: string, token: string): { readonly to: string; readonly subject: string; readonly text: string } {
+  return {
+    to,
+    subject: "It is your turn: Bluebox is open for you",
+    text: [
+      "You can open your Bluebox account now:",
+      "",
+      `${env.CLOUD_PUBLIC_URL}/sign-in`,
+      "",
+      "Use this email address there. We send you a code, and with it you are in.",
+      "",
+      "You got in line for Bluebox, or we invited you. This is the only mail about it.",
+      "You changed your mind? This takes your address away:",
+      linkOf(env, token),
+    ].join("\n"),
+  }
+}
+
+effect function mailOne(env: Env, email: string, now: number): void!! {
+  const { DB: db } = env
+  const token = newSecret()
+  const [taken] = try together(db, [
+    sql(db, "UPDATE line SET mailed_at = ?, leave_hash = ? WHERE email = ? AND let_in_at IS NOT NULL AND mailed_at IS NULL", now, sha256Hex(token), email),
+  ])
+  if (taken !== 1) {
+    return
+  }
+  const hasLetters = try hasRoom(db, "letters-day", EVERYBODY, now, lettersADay - lettersKeptForAccounts)
+  const end: MailEnd | undefined = hasLetters ? try sendMail(env, turnLetter(env, email, token)) : undefined
+  if (end === "Sent") {
+    return try noteMail(db, end, email, now)
+  }
+  if (end !== undefined) {
+    try noteMail(db, end, email, now)
+    try giveBack(db, "letters-day", EVERYBODY, now)
+  }
+  try together(db, [
+    end === "NotThisAddress"
+      ? sql(db, "DELETE FROM line WHERE email = ? AND mailed_at = ?", email, now)
+      : sql(db, "UPDATE line SET mailed_at = NULL WHERE email = ? AND mailed_at = ?", email, now),
+  ])
+}
+
+export effect function mailWhoWasLetIn(env: Env, now: number): void!! {
+  if (!mailWorks(env) || paymentsAreTests(env) || (try readDesk(env.DB)).stopped) {
+    return
+  }
+  const waiting = try many<{ readonly email: string }>(
+    env.DB,
+    "SELECT email FROM line WHERE let_in_at IS NOT NULL AND mailed_at IS NULL ORDER BY let_in_at, joined_at LIMIT ?",
+    MAILED_IN_ONE_GO,
+  )
+  try eachOnItsOwn(waiting, "Somebody who was let in got no mail", ({ email }) => mailOne(env, email, now))
+}
+
+export effect function tidyLine(env: Env, now: number): void!! {
+  try together(env.DB, [sql(env.DB, "DELETE FROM line WHERE COALESCE(let_in_at, joined_at) <= ?", now - lineKeptSeconds)])
+  try mailWhoWasLetIn(env, now)
+}
+
+export effect function lineView(db: D1Database): DeskView["line"]!! {
+  const counted = try one<DeskView["line"]>(
+    db,
+    `SELECT COUNT(*) FILTER (WHERE let_in_at IS NULL) AS waiting,
+            COUNT(*) FILTER (WHERE let_in_at IS NOT NULL) AS invited,
+            COUNT(*) FILTER (WHERE let_in_at IS NOT NULL AND mailed_at IS NULL) AS notMailedYet
+     FROM line`,
+  )
+  return counted ?? { waiting: 0, invited: 0, notMailedYet: 0 }
+}

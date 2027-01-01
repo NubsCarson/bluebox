@@ -8,6 +8,8 @@ const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
   voice_transcribe: "VoiceTranscribe",
   voice_clone: "VoiceClone",
   call_rehearse: "CallRehearse",
+  place_find: "CallPrepare",
+  call_start: "CallDial",
   call_prepare: "CallPrepare",
   call_status: "CallPrepare",
   call_dial: "CallDial",
@@ -15,8 +17,14 @@ const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
   call_relay_poll: "CallRelay",
   call_relay_reply: "CallRelay",
   policy_status: "PolicyRead",
-  allowlist_list: "PolicyRead",
+  numbers_list: "CallDial",
   contacts_search: "ContactsRead",
+  setup_next: "CallDial",
+  calls_list: "CallDial",
+  call_read: "CallDial",
+  calls_delete: "CallDial",
+  pick_up: "CallDial",
+  plan_status: "CallDial",
 }
 
 const PERMISSIONS = Object.keys(LINK_SCOPES) as readonly Links.Permission[]

@@ -39,6 +39,25 @@ export async function anyHmacMatches(
   return answers.includes(true);
 }
 
+const DAY = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+
+/** @throws {never} */
+export function dayWords(seconds: number): string {
+  return DAY.format(seconds * 1000);
+}
+
+/** @throws {never} */
+export function monthOf(seconds: number): number {
+  const day = new Date(seconds * 1000);
+  return day.getUTCFullYear() * 12 + day.getUTCMonth();
+}
+
+/** @throws {never} */
+export function moneyWords(amount: number, currency: string): string {
+  const words = new Intl.NumberFormat("en-US", { style: "currency", currency });
+  return words.format(amount / 10 ** (words.resolvedOptions().maximumFractionDigits ?? 2));
+}
+
 /** @throws {never} */
 export function pathPart(value: string): string {
   return encodeURIComponent(value.toWellFormed());

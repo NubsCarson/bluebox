@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>BlueboxPretends</key>
+  <@PRETENDS@/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>A number on a picture or a contact card</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>None</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.image</string>
+        <string>public.vcard</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleExecutable</key>
+  <string>Bluebox</string>
+  <key>CFBundleIconFile</key>
+  <string>Bluebox</string>
+  <key>CFBundleIconName</key>
+  <string>Bluebox</string>
+  <key>CFBundleIdentifier</key>
+  <string>@ID@.mac</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Bluebox</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@BUILD@</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.4</string>
+  <key>LSMultipleInstancesProhibited</key>
+  <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Bluebox looks up a number in your contacts when you search for a name.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Bluebox listens to your calls so it can answer. It keeps the words, not the sound.</string>
+  <key>NSContactsUsageDescription</key>
+  <string>Bluebox looks up a number in your contacts when you search for a name. It only reads them.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Bluebox looks if your iPhone is in this Wi-Fi.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Bluebox speaks into your phone calls where your microphone would be. It listens to your real microphone only when you press the microphone button or record your voice, never in a call.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Let Bluebox Call</string>
+      </dict>
+      <key>NSMessage</key>
+      <string>letBlueboxCall</string>
+      <key>NSPortName</key>
+      <string>Bluebox</string>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.utf8-plain-text</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

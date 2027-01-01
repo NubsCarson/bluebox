@@ -1,0 +1,201 @@
+// spec/cloud/never.md, "Story: Be left alone by every Bluebox / A number that said never is called by nobody, and the service keeps no number"
+import type { D1PreparedStatement } from "@cloudflare/workers-types"
+import { normalizePhoneNumber, type DeskView } from "@bluebox/core"
+import { addsADay, mayAdd, ownerIsTold } from "../../gen/cloud__never.ts"
+import { readKey } from "../access/account.vibe"
+import { hasRoom, howMany } from "../access/tries.vibe"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { settledForOwner, tellOwner } from "../money/attention.vibe"
+import { dayOf, readWallet } from "../money/wallet.vibe"
+import { keyOf } from "../speech/calls.vibe"
+import { keyedPrint } from "./keyed.ts"
+
+const LONGEST_NUMBER = 40
+const SHORTEST_SECRET = 32
+const NO_NUMBER = "This is no phone number. Write it like +1 415 555 0101."
+const NO_CALL_YET = "Only somebody whose Bluebox has called through this service can put a number on the list."
+const MANY = ":never-"
+const ASKED_ENOUGH = "This was asked too often today. Go on with your own list."
+
+function secretOf(env: Env): string | undefined {
+  const secret = env.CLOUD_NEVER_KEY?.trim() ?? ""
+  return secret.length >= SHORTEST_SECRET ? secret : undefined
+}
+
+effect function needSecret(env: Env): string!Refused {
+  const secret = secretOf(env)
+  if (secret === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  return secret
+}
+
+effect function printOf(env: Env, raw: string): string!Refused {
+  const secret = try needSecret(env)
+  const number = normalizePhoneNumber(raw)
+  if (number === undefined) {
+    throw new Refused({ code: "BAD_REQUEST", why: NO_NUMBER })
+  }
+  return try orDie(tryPromise(() => keyedPrint(secret, number)))
+}
+
+effect function accountPrint(secret: string, accountId: string): string!! {
+  return try orDie(tryPromise(() => keyedPrint(secret, `account:${accountId}`)))
+}
+
+function put(env: Env, print: string, isByOwner: boolean, now: number): D1PreparedStatement {
+  return sql(
+    env.DB,
+    "INSERT INTO never_call (number_hash, added_at, by_owner) VALUES (?1, ?2, ?3) ON CONFLICT (number_hash) DO UPDATE SET by_owner = MAX(by_owner, ?3)",
+    print,
+    now,
+    isByOwner ? 1 : 0,
+  )
+}
+
+const SAID_ONLY_BY = `by_owner = 0 AND number_hash IN (SELECT number_hash FROM never_said WHERE said_by = ?1)
+  AND NOT EXISTS (SELECT 1 FROM never_said WHERE number_hash = never_call.number_hash AND said_by <> ?1)`
+
+export effect function setNever(env: Env, raw: string, on: boolean, now: number): void!Refused {
+  const print = try printOf(env, raw)
+  if (on) {
+    try together(env.DB, [put(env, print, true, now)])
+    return
+  }
+  const [removed] = try together(env.DB, [
+    sql(env.DB, "DELETE FROM never_call WHERE number_hash = ?", print),
+    sql(env.DB, "DELETE FROM never_said WHERE number_hash = ?", print),
+  ])
+  if (removed !== 1) {
+    throw new Refused({ code: "NOT_FOUND", why: "This number is not on the list." })
+  }
+}
+
+export effect function forgetWhatOneSaid(env: Env, email: string, now: number): void!Refused {
+  const secret = try needSecret(env)
+  const account = try one<{ readonly id: string }>(env.DB, "SELECT id FROM accounts WHERE email = ?", email.trim().toLowerCase())
+  if (account === null) {
+    throw new Refused({ code: "NOT_FOUND", why: "No account has this email." })
+  }
+  const print = try accountPrint(secret, account.id)
+  try together(env.DB, [
+    sql(env.DB, `DELETE FROM never_call WHERE ${SAID_ONLY_BY}`, print),
+    sql(env.DB, "DELETE FROM never_said WHERE said_by = ?", print),
+  ])
+  const notes = try many<{ readonly id: string }>(env.DB, "SELECT id FROM attention WHERE seen_at IS NULL AND id LIKE ?", `${account.id}${MANY}%`)
+  try settledForOwner(env.DB, notes.map(({ id }) => id), now)
+}
+
+effect function whoSaidMany(env: Env, secret: string | undefined): DeskView["neverCalled"]["many"]!! {
+  if (secret === undefined) {
+    return []
+  }
+  const accounts = try many<{ readonly id: string; readonly email: string }>(
+    env.DB,
+    `SELECT id, email FROM accounts WHERE closed_at IS NULL AND id IN
+       (SELECT substr(id, 1, instr(id, ?1) - 1) FROM attention WHERE seen_at IS NULL AND instr(id, ?1) > 1) ORDER BY email`,
+    MANY,
+  )
+  return try Effect.forEach(accounts, effect ({ id, email }) => {
+    const said = try one<{ readonly numbers: number }>(env.DB, "SELECT COUNT(*) AS numbers FROM never_said WHERE said_by = ?", try accountPrint(secret, id))
+    return { email, numbers: said?.numbers ?? 0 }
+  })
+}
+
+export effect function neverView(env: Env): DeskView["neverCalled"]!! {
+  const secret = secretOf(env)
+  const counted = try one<{ readonly numbers: number }>(env.DB, "SELECT COUNT(*) AS numbers FROM never_call")
+  return { works: secret !== undefined, numbers: counted?.numbers ?? 0, many: try whoSaidMany(env, secret) }
+}
+
+effect function whoAsks(asked: Asked): string!Refused {
+  const known = try readKey(asked.env.DB, keyOf(asked.request), asked.now)
+  if (known === null) {
+    throw new Refused({ code: "SIGN_IN" })
+  }
+  return known.accountId
+}
+
+effect function numberIn(asked: Asked): string!Refused {
+  return try printOf(asked.env, try textField(try readFields(asked.request), "number", LONGEST_NUMBER))
+}
+
+effect function ask(asked: Asked): Response!Refused {
+  const accountId = try whoAsks(asked)
+  const print = try numberIn(asked)
+  if (!(try hasRoom(asked.env.DB, "never-ask", accountId, asked.now))) {
+    throw new Refused({ code: "TOO_OFTEN", why: ASKED_ENOUGH })
+  }
+  return json(200, { never: try isOnIt(asked.env, print) })
+}
+
+effect function isOnIt(env: Env, print: string): boolean!! {
+  return (try one(env.DB, "SELECT 1 FROM never_call WHERE number_hash = ?", print)) !== null
+}
+
+effect function hasCalled(env: Env, accountId: string): boolean!! {
+  const found = try one(
+    env.DB,
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM wallet_lines WHERE account_id = ?1 AND kind = 'finish' AND meter = 'HeardSeconds')
+       OR EXISTS (SELECT 1 FROM free_calls WHERE account_id = ?1 AND line_at > 0)`,
+    accountId,
+  )
+  return found !== null
+}
+
+effect function mayTell({ env, now }: Asked, accountId: string): void!Refused {
+  const { frozen } = try readWallet(env.DB, accountId)
+  const called = try hasCalled(env, accountId)
+  const counted = try howMany(env.DB, "never-add", accountId, now)
+  if (!mayAdd("SaidInACall", counted, called, frozen)) {
+    throw new Refused(counted >= addsADay ? { code: "TOO_OFTEN" } : frozen ? { code: "FROZEN" } : { code: "NOT_ALLOWED", why: NO_CALL_YET })
+  }
+}
+
+effect function tell(asked: Asked): Response!Refused {
+  const accountId = try whoAsks(asked)
+  const { env, now } = asked
+  const print = try numberIn(asked)
+  try mayTell(asked, accountId)
+  if (!(try hasRoom(env.DB, "never-add", accountId, now))) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+  const saidBy = try accountPrint(try needSecret(env), accountId)
+  try together(env.DB, [
+    put(env, print, false, now),
+    sql(env.DB, "INSERT INTO never_said (number_hash, said_by, added_at) VALUES (?, ?, ?) ON CONFLICT (number_hash, said_by) DO NOTHING", print, saidBy, now),
+  ])
+  if (ownerIsTold(try howMany(env.DB, "never-add", accountId, now))) {
+    try tellOwner(
+      env.DB,
+      `${accountId}${MANY}${dayOf(now)}`,
+      'One account put more than three numbers in one day on the list of numbers that nobody calls. Look at it under "Never call again". If it looks wrong, take its numbers off and put the account on hold.',
+      now,
+    )
+  }
+  return json(200, { never: true })
+}
+
+// spec/cloud/never.md, "Story: Be left alone by every Bluebox / A number that said never is called by nobody, and the service keeps no number"
+effect function takeBack(asked: Asked): Response!Refused {
+  const accountId = try whoAsks(asked)
+  const { env, now } = asked
+  const print = try numberIn(asked)
+  if (!(try hasRoom(env.DB, "never-mistake", accountId, now))) {
+    throw new Refused({ code: "TOO_OFTEN" })
+  }
+  const saidBy = try accountPrint(try needSecret(env), accountId)
+  try together(env.DB, [
+    sql(env.DB, `DELETE FROM never_call WHERE number_hash = ?2 AND ${SAID_ONLY_BY}`, saidBy, print),
+    sql(env.DB, "DELETE FROM never_said WHERE said_by = ? AND number_hash = ?", saidBy, print),
+  ])
+  return json(200, { never: try isOnIt(env, print) })
+}
+
+export const neverRoutes: readonly PlainRoute[] = [
+  { method: "POST", path: "/v1/numbers/ask", run: ask },
+  { method: "POST", path: "/v1/numbers/never", run: tell },
+  { method: "POST", path: "/v1/numbers/mistake", run: takeBack },
+]

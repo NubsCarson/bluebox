@@ -1,6 +1,24 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { OfferView, WalletView } from "@bluebox/core";
+import { Plans, type OfferView, type WalletView } from "@bluebox/core";
 import { Alert } from "@repo/ui";
+import { PressButton, Problem } from "./parts.tsx";
+import { showWallet, useWork } from "./state.ts";
+import { dayWords } from "./words.ts";
+
+function Paused() {
+  const work = useWork();
+  return (
+    <>
+      <Alert variant="warn" className="flex flex-wrap items-center justify-between gap-3">
+        <span>Your voice is paused. Nothing runs and nothing is charged.</span>
+        <PressButton busy={work.busy} onPress={() => work.run("POST /api/cloud/wallet/stopped", { asks: { stopped: false } }, showWallet)}>
+          Unpause
+        </PressButton>
+      </Alert>
+      <Problem message={work.problem} />
+    </>
+  );
+}
 
 export function WalletNotices({ money, offer }: { readonly money: WalletView; readonly offer: OfferView }) {
   return (
@@ -8,8 +26,11 @@ export function WalletNotices({ money, offer }: { readonly money: WalletView; re
       {offer.stopped ? (
         <Alert variant="warn">Work is stopped for everybody right now. Nothing is charged, and your money stays.</Alert>
       ) : null}
-      {money.stopped ? (
-        <Alert variant="warn">You stopped all work. Nothing runs and nothing is charged until you allow it again.</Alert>
+      {money.stopped ? <Paused /> : null}
+      {money.plan.cardSaidNo && money.plan.open ? (
+        <Alert variant="warn">
+          Your card said no for the next month. Put in another one until {dayWords(money.plan.paidUntil + Plans.graceSeconds)}, and nothing stops.
+        </Alert>
       ) : null}
       {money.disputed ? (
         <Alert variant="destructive">

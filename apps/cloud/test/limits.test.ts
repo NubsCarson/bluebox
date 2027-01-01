@@ -11,7 +11,7 @@ import { startMail, type FakeMail } from "./fake-mail.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 import { FakeComputer, StubbornComputer, startOpenCloud, type OpenCloud } from "./home.ts";
 import { Visitor } from "./people.ts";
-import { sessionOf } from "./shop.ts";
+import { NOBODY_SPEAKS, sessionOf, whileOnAPlan } from "./shop.ts";
 
 const BACK = "http://127.0.0.1:9/back";
 const USUAL = ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"] as const;
@@ -37,7 +37,7 @@ beforeAll(async () => {
   stripe = new FakeStripe();
   await stripe.start();
   mail = await startMail();
-  cloud = await startOpenCloud({ ...stripe.vars(), CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
+  cloud = await startOpenCloud({ ...stripe.vars(), ...NOBODY_SPEAKS, CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
   owner = await enter(OWNER_EMAIL);
 }, 60_000);
 
@@ -67,7 +67,9 @@ async function tell(messages: readonly StripeMessage[]): Promise<void> {
 }
 
 async function buy(who: Visitor, item: Plans.Item): Promise<string> {
-  const { payment, messages } = stripe.pay(sessionOf((await who.ask("POST /api/cloud/checkout", { item })).body.url));
+  const { id } = (await who.ask("GET /api/cloud/account")).body;
+  const { url } = await whileOnAPlan(cloud, id, item, async () => (await who.ask("POST /api/cloud/checkout", { item })).body);
+  const { payment, messages } = stripe.pay(sessionOf(url));
   await tell(messages);
   return payment.id;
 }
@@ -89,7 +91,7 @@ async function newLinked(name: string): Promise<Linked> {
   const who = await enter(`${name}@example.com`);
   const account = (await who.ask("GET /api/cloud/account")).body;
   const project = account.projects[0]?.id ?? "";
-  const payment = await buy(who, "Link");
+  const payment = await buy(who, "Bluebox");
   const { key } = (await who.ask("POST /api/cloud/projects/:id/keys", { name: "Robot" }, { id: project })).body;
   const { linkId, address, code } = await makeLink(who, project);
   const claimed = await claim(code);
@@ -123,7 +125,7 @@ describe("A connected computer", () => {
     ["Stop everything", "STOPPED", () => flip("stopped", true)],
     ["closed links", "NOT_OPEN", () => flip("linksOpen", false)],
     ["a hold", "FROZEN", ({ who: _ }: Linked, email: string) => owner.ask("POST /api/cloud/desk/freeze", { email, frozen: true })],
-    ["a refund", "NO_PLAN", ({ payment }: Linked) => tell(stripe.refund(payment, 500))],
+    ["a refund", "NO_PLAN", ({ payment }: Linked) => tell(stripe.refund(payment, 999))],
     ["a dispute", "FROZEN", ({ payment }: Linked) => tell(stripe.dispute(payment))],
   ] as const)("is hung up by %s, and nobody else is", async (what, refusal, cut) => {
     const name = what.replaceAll(" ", "-").toLowerCase();
@@ -276,6 +278,29 @@ describe("The month of an account", () => {
     expect(count(() => book.countUse(agent.id, 1_800_000_001))).toBe(0);
   });
 });
+
+// spec/cloud/desk.md, "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches"
+test("The clean-up hangs up everybody whose plan is over, also when the wallet of one of them is damaged", async () => {
+  const linked = [await newLinked("torn-1"), await newLinked("torn-2"), await newLinked("torn-3")];
+  const computers: FakeComputer[] = [];
+  for (const one of linked) computers.push(await online(one));
+  const [first, torn, last] = linked.map(({ account }) => account.id);
+  const { DB: db } = cloud.env;
+  await db.prepare("UPDATE links SET connected_at = connected_at - 600").run();
+  await db.prepare("UPDATE plans SET paid_until = 1 WHERE account_id IN (?, ?, ?)").bind(first ?? "", torn ?? "", last ?? "").run();
+  await db.prepare("INSERT OR IGNORE INTO wallets (account_id, state, seq) VALUES (?, '{}', 1)").bind(torn ?? "").run();
+  await db.prepare("UPDATE wallets SET state = '{\"payments\":[\"torn\"],\"holds\":[\"torn\"]}' WHERE account_id = ?").bind(torn ?? "").run();
+  const tidy = async () => (await cloud.server.getWorker().scheduled({ cron: "*/5 * * * *" })).outcome;
+  const notes = async () => (await owner.ask("GET /api/cloud/desk")).body.attention.map(({ id }) => id).filter((id) => id.startsWith("job:"));
+  expect(await tidy()).toBe("exception");
+  await expect.poll(() => [computers[0]?.hungUp, computers[2]?.hungUp]).toEqual([1000, 1000]);
+  expect(await notes()).toEqual([]);
+  expect([await tidy(), await notes()]).toEqual(["exception", []]);
+  expect([await tidy(), await notes()]).toEqual(["exception", ["job:links"]]);
+  await db.prepare("DELETE FROM wallets WHERE account_id = ?").bind(torn ?? "").run();
+  expect([await tidy(), await notes()]).toEqual(["ok", []]);
+  await expect.poll(() => computers[1]?.hungUp).toBe(1000);
+}, 40_000);
 
 describe("A request over a link", () => {
   test("that was opened before Stop everything or a hold does not pass after it", async () => {
@@ -442,7 +467,7 @@ describe("A person who deletes an account and comes back", () => {
     expect(await frozen(again)).toBe(true);
     expect((await again.ask("POST /api/cloud/checkout", { item: "TopUp10" })).error).toBe("FROZEN");
     expect(await notes()).toContain(`${after}:back`);
-    expect((await owner.ask("GET /api/cloud/desk")).body.held).toContainEqual({ email: "mallory@example.com" });
+    expect((await owner.ask("GET /api/cloud/desk")).body.held).toContainEqual({ email: "mallory@example.com", voices: 0 });
 
     await owner.ask("POST /api/cloud/desk/freeze", { email: "mallory@example.com", frozen: false });
     expect(await notes()).not.toContain(`${after}:back`);
@@ -467,6 +492,31 @@ describe("A person who deletes an account and comes back", () => {
     expect(await frozen(await back("never-paid@example.com"))).toBe(false);
   }, 30_000);
 
+  test("is held under another spelling of the same mailbox too, in every open account, and nobody else is", async () => {
+    const early = await enter("ma.x+early@gmail.com");
+    const neighbour = await enter("ma.x@mail.example");
+    const max = await enter("max@gmail.com");
+    const namesake = await enter("max@mail.example");
+    for (const email of ["max@gmail.com", "max@mail.example"]) await owner.ask("POST /api/cloud/desk/freeze", { email, frozen: true });
+    expect([await frozen(early), await frozen(neighbour)]).toEqual([false, false]);
+    await leave(max);
+    await leave(namesake);
+    expect([await frozen(early), await frozen(neighbour)]).toEqual([true, false]);
+    expect(await frozen(await back("maxine@gmail.com"))).toBe(false);
+  }, 30_000);
+
+  test("is no way around a hold either while the first account is still open", async () => {
+    const lee = await enter("lee@example.com");
+    const before = await enter("lee+before@example.com");
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "lee@example.com", frozen: true });
+    const second = await back("lee+2@example.com");
+    const { id } = (await second.ask("GET /api/cloud/account")).body;
+    expect([await frozen(lee), await frozen(second), await frozen(before)]).toEqual([true, true, false]);
+    expect(await notes()).toContain(`${id}:back`);
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "lee+2@example.com", frozen: false });
+    expect(await frozen(await back("lee+2@example.com"))).toBe(false);
+  }, 30_000);
+
   test("is forgotten after 180 days, unless there is still a hold", async () => {
     const [olga, pete] = [await enter("olga@example.com"), await enter("pete@example.com")];
     const ids = [(await olga.ask("GET /api/cloud/account")).body.id, (await pete.ask("GET /api/cloud/account")).body.id] as const;
@@ -482,4 +532,26 @@ describe("A person who deletes an account and comes back", () => {
     expect(await mark(ids[0])).toBeNull();
     expect(await mark(ids[1])).not.toBeNull();
   }, 30_000);
+
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches"
+  test("is forgotten also when the wallet of another old account is damaged, and that one is tried again until it is repaired", async () => {
+    const names = ["rosa", "sven", "tess"] as const;
+    const ids: string[] = [];
+    for (const name of names) {
+      const who = await enter(`${name}@example.com`);
+      ids.push((await who.ask("GET /api/cloud/account")).body.id);
+      await buy(who, "TopUp10");
+      await leave(who);
+    }
+    const setUsed = "UPDATE wallets SET state = json_set(state, '$.used', ?) WHERE account_id = ?";
+    const marked = async () => Promise.all(ids.map(async (id) => (await mark(id)) !== null));
+    await db().prepare(setUsed).bind(-5, ids[1] ?? "").run();
+    const anHourAfterMidnight = (Math.floor(Date.now() / 86_400_000) + 180) * 86_400 + 3_600;
+    await expect(run(forgetOldMarks(db(), anHourAfterMidnight))).rejects.toThrow("An old account was not forgotten: 1 of");
+    expect(await marked()).toEqual([false, true, false]);
+    await expect(run(forgetOldMarks(db(), anHourAfterMidnight + 300))).rejects.toThrow("An old account was not forgotten: 1 of");
+    await db().prepare(setUsed).bind(0, ids[1] ?? "").run();
+    await run(forgetOldMarks(db(), anHourAfterMidnight + 600));
+    expect(await marked()).toEqual([false, false, false]);
+  }, 40_000);
 });

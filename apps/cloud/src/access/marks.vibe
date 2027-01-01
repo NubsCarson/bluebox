@@ -1,63 +1,118 @@
 // spec/cloud/money.md, "Story: Pay first, then use / A hold or a debt comes back with the person"
 import type { D1Database } from "@cloudflare/workers-types"
-import { sha256Hex } from "@bluebox/core"
-import { followsThePerson, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
+import { FREE_CALL_HEADER, sha256Hex } from "@bluebox/core"
+import { dotsTellApart, followsThePerson, isHeldToo, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
 import { many, one, sql, together } from "../db.vibe"
+import { eachOnItsOwn } from "../each.vibe"
 import type { Refused } from "../http.vibe"
 import { tellOwner } from "../money/attention.vibe"
-import { DAY_SECONDS, dayOf, readWallet, setWallet } from "../money/wallet.vibe"
-
-const FIRST_RUN_OF_THE_DAY = 300
+import { DAY_SECONDS, dayOf, readWallet, setWallet, walletFrom } from "../money/wallet.vibe"
 
 export effect function markOf(db: D1Database, email: string): string!! {
   const key = try one<{ readonly value: string }>(db, "SELECT value FROM mark_key WHERE id = 1")
   return sha256Hex(`${key?.value ?? ""}:${email}`)
 }
 
-export effect function bringBackAHold(db: D1Database, openAccount: string, mark: string, now: number): void!Refused {
-  const closed = try many<{ readonly id: string }>(
+// spec/cloud/free.md, "Story: Try one real call before I pay / One free call belongs to one email address and one Mac, and only a call that reached somebody uses it up"
+export interface WhoTries {
+  readonly accountId: string
+  readonly mailMark: string
+  readonly macMark: string
+  readonly netMark: string
+}
+
+const MAC_PRINT = /^[0-9a-f]{64}$/
+
+export function macIn(request: Request): string | undefined {
+  const given = request.headers.get(FREE_CALL_HEADER)?.trim() ?? ""
+  return MAC_PRINT.test(given) ? given : undefined
+}
+
+const SAME_MAILBOX: Readonly<Record<string, string>> = {
+  "googlemail.com": "gmail.com",
+  "protonmail.com": "proton.me",
+  "pm.me": "proton.me",
+  "me.com": "icloud.com",
+  "mac.com": "icloud.com",
+}
+
+export function mailboxOf(email: string): string {
+  const at = email.lastIndexOf("@")
+  const company = SAME_MAILBOX[email.slice(at + 1)] ?? email.slice(at + 1)
+  const name = email.slice(0, at).replace(/\+.*/, "")
+  return `${dotsTellApart(company === "gmail.com" ? "Gmail" : "AnotherCompany") ? name : name.replaceAll(".", "")}@${company}`
+}
+
+export effect function marksOf(db: D1Database, accountId: string, mac: string | undefined, network?: string): WhoTries!! {
+  const row = try one<{ readonly email: string | null; readonly key: string }>(
     db,
-    "SELECT id FROM accounts WHERE email_mark = ? AND closed_at IS NOT NULL",
-    mark,
+    "SELECT email, (SELECT value FROM mark_key WHERE id = 1) AS key FROM accounts WHERE id = ?",
+    accountId,
   )
-  for (const { id } of closed) {
-    if (followsThePerson(try readWallet(db, id))) {
-      try setWallet(db, openAccount, { type: "freeze" }, now)
-      try tellOwner(
-        db,
-        `${openAccount}:back`,
-        "Somebody deleted an account that was on hold or owed money, and has a new one with the same email. The new one is on hold until you lift it.",
-        now,
-      )
+  const key = row?.key ?? ""
+  return {
+    accountId,
+    mailMark: sha256Hex(`${key}:mailbox:${mailboxOf(row?.email ?? accountId)}`),
+    macMark: mac === undefined ? "" : sha256Hex(`${key}:mac:${mac}`),
+    netMark: network === undefined ? "" : sha256Hex(`${key}:network:${network}`),
+  }
+}
+
+interface KnownAccount {
+  readonly id: string
+  readonly closedAt: number | null
+}
+
+function whyHeld(isDeleted: boolean): string {
+  return isDeleted
+    ? "Somebody deleted an account that was on hold or owed money, and has another one with the same mailbox. That one is on hold until you lift it."
+    : "Somebody has an account that is on hold or owes money, and opened another one with the same mailbox. That one is on hold until you lift it."
+}
+
+export effect function bringBackAHold(db: D1Database, mark: string, now: number, opensNow?: string): void!Refused {
+  const known = try many<KnownAccount>(db, "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark = ?", mark)
+  const open = known.filter(({ closedAt }) => closedAt === null)
+  for (const { id, closedAt } of known.length < 2 ? [] : known) {
+    const isDeleted = closedAt !== null
+    const follows = followsThePerson(try readWallet(db, id))
+    const held = open.filter((other) => other.id !== id && isHeldToo(true, follows, isDeleted, other.id === opensNow ? "OpensNow" : "OpenBefore"))
+    for (const other of held) {
+      try setWallet(db, other.id, { type: "freeze" }, now)
+      try tellOwner(db, `${other.id}:back`, whyHeld(isDeleted), now)
+    }
+    if (isDeleted && held.length > 0) {
       try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
     }
   }
 }
 
 export effect function passAHoldOn(db: D1Database, closedAccount: string, now: number): void!Refused {
-  const open = try one<{ readonly id: string; readonly mark: string }>(
+  const closed = try one<{ readonly mark: string }>(
     db,
-    `SELECT open.id AS id, open.email_mark AS mark FROM accounts AS open JOIN accounts AS closed ON closed.email_mark = open.email_mark
-     WHERE closed.id = ? AND open.closed_at IS NULL`,
+    "SELECT email_mark AS mark FROM accounts WHERE id = ? AND closed_at IS NOT NULL AND email_mark IS NOT NULL",
     closedAccount,
   )
-  if (open !== null) {
-    try bringBackAHold(db, open.id, open.mark, now)
+  if (closed !== null) {
+    try bringBackAHold(db, closed.mark, now)
   }
 }
 
 export effect function forgetOldMarks(db: D1Database, now: number): void!! {
-  if (now % DAY_SECONDS >= FIRST_RUN_OF_THE_DAY) {
-    return
-  }
-  const old = try many<{ readonly id: string; readonly closedAt: number }>(
+  const old = try many<{ readonly id: string; readonly closedAt: number; readonly state: string | null; readonly seq: number | null }>(
     db,
-    "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark IS NOT NULL AND closed_at <= ?",
+    `SELECT accounts.id, accounts.closed_at AS closedAt, wallets.state, wallets.seq
+     FROM accounts LEFT JOIN wallets ON wallets.account_id = accounts.id
+     WHERE accounts.email_mark IS NOT NULL AND accounts.closed_at <= ?`,
     now - (rememberedDays - 1) * DAY_SECONDS,
   )
-  for (const { id, closedAt } of old) {
-    if (!staysRemembered(dayOf(closedAt), dayOf(now), followsThePerson(try readWallet(db, id)))) {
-      try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
-    }
-  }
+  try eachOnItsOwn(
+    old,
+    "An old account was not forgotten",
+    effect ({ id, closedAt, state, seq }) => {
+      const { wallet } = try walletFrom(state === null || seq === null ? null : { state, seq }, id)
+      if (!staysRemembered(dayOf(closedAt), dayOf(now), followsThePerson(wallet))) {
+        try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
+      }
+    },
+  )
 }

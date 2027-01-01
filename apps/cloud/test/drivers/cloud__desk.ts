@@ -1,7 +1,7 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { DeskSwitch } from "@bluebox/core";
 import type { Driver, Options } from "../../gen/cloud__desk.conformance.ts";
-import { setDeskSwitch, setHouseLimit } from "../../src/money/desk.vibe";
+import { setDeskSwitch, setFreeLimit, setHouseLimit } from "../../src/money/desk.vibe";
 import { deskState, readDesk } from "../../src/money/gate.vibe";
 import { addAccount, run, startCloud } from "../cloud.ts";
 
@@ -9,7 +9,7 @@ const cloud = await startCloud();
 const db = cloud.env.DB;
 await addAccount(cloud.env, "acc_desk", "desk@example.com");
 
-const SERVICE_SWITCHES = { Links: "linksOpen", Speaking: "speakingOpen", Listening: "listeningOpen" } as const;
+const SERVICE_SWITCHES = { Links: "linksOpen", Speaking: "speakingOpen", Listening: "listeningOpen", FreeCalls: "freeOpen" } as const;
 const REFUSALS = ["desk:STOPPED", "desk:NOT_OPEN", "desk:HOUSE_LIMIT", "CHECK constraint failed"];
 
 let line = 0;
@@ -18,9 +18,17 @@ async function turn(name: DeskSwitch, on: boolean): Promise<"accepted" | "refuse
   return (await run(setDeskSwitch(db, name, on))) ? "accepted" : "refused";
 }
 
-async function write(kind: "hold" | "finish", service: string, amount: number, unspent: number, day: number) {
+async function write(kind: "hold" | "finish", service: string, amount: number, unspent: number, day: number, isInCall = false) {
   line += 1;
   try {
+    await db.prepare("DELETE FROM wallet_lines WHERE meter = 'HeardSeconds'").run();
+    if (isInCall) {
+      await db
+        .prepare("INSERT INTO wallet_lines (account_id, seq, kind, at, day, hold_id, meter) VALUES ('acc_desk', ?, 'finish', 1, 0, ?, 'HeardSeconds')")
+        .bind(line, line)
+        .run();
+      line += 1;
+    }
     await db
       .prepare(
         `INSERT INTO wallet_lines (account_id, seq, kind, at, day, amount, hold_id, unspent, service)
@@ -59,8 +67,10 @@ export const driver: Driver = {
         return turn(SERVICE_SWITCHES[event.service], false);
       case "setDayLimit":
         return (await run(setHouseLimit(db, event.limit))) ? "accepted" : "refused";
+      case "setFreeLimit":
+        return (await run(setFreeLimit(db, event.limit))) ? "accepted" : "refused";
       case "start":
-        return write("hold", event.service, event.amount, 0, event.day);
+        return write("hold", event.service, event.amount, 0, event.day, event.isInCall);
       case "giveBack": {
         const setAside = await db
           .prepare("SELECT COALESCE(SUM(amount - unspent), 0) AS open FROM wallet_lines WHERE day = ?")

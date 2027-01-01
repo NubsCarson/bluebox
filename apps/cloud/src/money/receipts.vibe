@@ -1,0 +1,173 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / Each payment is answered with a letter that reads Bluebox"; spec/cloud/keep.md, "Story: Let it go on before my minutes run out / The person gets one letter each time, and reads on the page what was added"
+import type { D1Database } from "@cloudflare/workers-types"
+import { PLAN_PRICE, Plans, formatMicros, type KeepGoingProblem } from "@bluebox/core"
+import { letterTriedForSeconds } from "../../gen/cloud__money.ts"
+import { mailWorks, sendMail } from "../access/mail.vibe"
+import { many, one, sql, together } from "../db.vibe"
+import { eachOnItsOwn } from "../each.vibe"
+import { supportEmail, type Env } from "../env.vibe"
+import { dayWords, moneyWords } from "./platform.ts"
+
+const KEPT_SECONDS = 3_456_000
+const SENT_IN_ONE_GO = 20
+
+interface Waiting {
+  readonly id: string
+  readonly email: string
+  readonly subject: string
+  readonly text: string
+}
+
+interface Letter {
+  readonly id: string
+  readonly accountId: string
+  readonly subject: string
+  readonly lines: readonly string[]
+}
+
+const dollars = (micros: number) => formatMicros(Math.floor(micros / Plans.microsPerCent) * Plans.microsPerCent).replace(/\.00$/, "")
+
+effect function put(env: Env, { id, accountId, subject, lines }: Letter, now: number): void!! {
+  const help = supportEmail(env)
+  const text = [
+    ...lines,
+    "",
+    `Your card, your invoices and cancelling: ${env.CLOUD_PUBLIC_URL}/billing`,
+    ...(help === null ? [] : [`Questions? Write to ${help}.`]),
+  ].join("\n")
+  try together(env.DB, [
+    sql(env.DB, "INSERT OR IGNORE INTO customer_letters (id, account_id, subject, text, at) VALUES (?, ?, ?, ?, ?)", id, accountId, subject, text, now),
+  ])
+}
+
+export interface Receipt {
+  readonly accountId: string
+  readonly paymentId: string
+  readonly item: Plans.Item
+  readonly charged: number
+  readonly currency: string
+  readonly paidUntil: number | null
+  readonly byItself: boolean
+  readonly onTheCardBill: string | null
+  readonly left: number
+}
+
+effect function addedByItself(db: D1Database, accountId: string): readonly string[]!! {
+  const row = try one<{ readonly added: number; readonly most: number }>(
+    db,
+    "SELECT added + asked AS added, month_limit AS most FROM keep_going WHERE account_id = ?",
+    accountId,
+  )
+  return row === null
+    ? []
+    : [
+        `Your money was nearly used up, and "Keep going when I run out" is on. This month it has added ${dollars(row.added)} of at most ${dollars(row.most)}.`,
+        "You can change that limit or switch it off on the billing page.",
+        "",
+      ]
+}
+
+export effect function putReceipt(env: Env, receipt: Receipt, now: number): void!! {
+  const { accountId, paymentId, item, charged, currency, paidUntil, byItself, onTheCardBill, left } = receipt
+  const paid = moneyWords(charged, currency)
+  const worth = dollars(Plans.creditMicros(item))
+  try put(
+    env,
+    {
+      id: `paid:${paymentId}`,
+      accountId,
+      subject: byItself ? `Bluebox added ${worth}` : `Your Bluebox receipt, ${paid}`,
+      lines: [
+        ...(byItself ? try addedByItself(env.DB, accountId) : ["Thank you.", ""]),
+        `You paid ${paid} to Bluebox on ${dayWords(now)}.`,
+        paidUntil === null ? `For: ${worth} to spend. It does not expire.` : `For: one month of Bluebox, until ${dayWords(paidUntil)}, with ${worth} to spend.`,
+        ...(onTheCardBill === null ? [] : [`Your card bill says: ${onTheCardBill}`]),
+        `Left to spend now: ${dollars(left)}`,
+      ],
+    },
+    now,
+  )
+}
+
+export effect function putCardSaidNo(env: Env, accountId: string, subscriptionId: string, paidUntil: number, now: number): void!! {
+  const until = dayWords(paidUntil + Plans.graceSeconds)
+  try put(
+    env,
+    {
+      id: `card:${subscriptionId}:${paidUntil}`,
+      accountId,
+      subject: "Your card said no to Bluebox",
+      lines: [
+        `We could not take ${PLAN_PRICE} for your next month. Nothing was charged.`,
+        `Bluebox works until ${until}. Put in another card before that, and nothing stops. What you have left stays yours.`,
+      ],
+    },
+    now,
+  )
+}
+
+const WHAT_HAPPENED: Readonly<Record<KeepGoingProblem, string>> = {
+  CardSaidNo: "Your card said no.",
+  NeedsYou: "Your bank wants you to confirm the payment yourself, and that works only on the payment page.",
+  NoCard: "There is no card in your account that we may use.",
+}
+
+export effect function putCouldNotAdd(env: Env, accountId: string, askId: string, problem: KeepGoingProblem, step: number, now: number): void!! {
+  const sum = dollars(step)
+  try put(
+    env,
+    {
+      id: `no:${askId}`,
+      accountId,
+      subject: `Bluebox could not add ${sum}`,
+      lines: [
+        `${WHAT_HAPPENED[problem]} Nothing was charged.`,
+        `"Keep going when I run out" is off now. Add ${sum} yourself, or put in another card and switch it on again.`,
+      ],
+    },
+    now,
+  )
+}
+
+export effect function putMonthIsFull(env: Env, accountId: string, month: number, limit: number, left: number, now: number): void!! {
+  try put(
+    env,
+    {
+      id: `full:${accountId}:${month}`,
+      accountId,
+      subject: "Your limit for this month is reached",
+      lines: [
+        `"Keep going when I run out" may add at most ${dollars(limit)} a month, and it will add no more this month.`,
+        `You have ${dollars(Math.max(0, left))} left. When that is used up, calls stop. You can raise the limit or add money yourself.`,
+      ],
+    },
+    now,
+  )
+}
+
+effect function send(env: Env, letter: Waiting, now: number): void!! {
+  const { DB: db } = env
+  const [claimed] = try together(db, [sql(db, "UPDATE customer_letters SET sent_at = ? WHERE id = ? AND sent_at IS NULL", now, letter.id)])
+  if (claimed === 1 && (try sendMail(env, { to: letter.email, subject: letter.subject, text: letter.text })) !== "Sent") {
+    try together(db, [sql(db, "UPDATE customer_letters SET sent_at = NULL WHERE id = ?", letter.id)])
+  }
+}
+
+export effect function sendReceipts(env: Env, now: number): void!! {
+  if (!mailWorks(env)) {
+    return
+  }
+  const waiting = try many<Waiting>(
+    env.DB,
+    `SELECT customer_letters.id, accounts.email, subject, text FROM customer_letters JOIN accounts ON accounts.id = account_id
+     WHERE sent_at IS NULL AND at > ? AND closed_at IS NULL AND email IS NOT NULL ORDER BY at, customer_letters.id LIMIT ?`,
+    now - letterTriedForSeconds,
+    SENT_IN_ONE_GO,
+  )
+  try eachOnItsOwn(waiting, "A letter to a customer was not sent", (letter) => send(env, letter, now))
+}
+
+export effect function tidyReceipts(env: Env, now: number): void!! {
+  try sendReceipts(env, now)
+  try together(env.DB, [sql(env.DB, "DELETE FROM customer_letters WHERE at < ?", now - KEPT_SECONDS)])
+}

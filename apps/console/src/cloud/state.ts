@@ -50,18 +50,20 @@ export function showDesk(gives: DeskView): void {
 export interface Work {
   readonly busy: boolean;
   readonly problem: string;
-  readonly run: <K extends keyof CloudCalls>(name: K, sending: Sending<K>, then: (gives: CloudCalls[K]["gives"]) => void) => void;
-  readonly attempt: (job: () => Promise<string>) => void;
+  readonly run: <K extends keyof CloudCalls>(name: K, sending: Sending<K>, then: (gives: CloudCalls[K]["gives"]) => void, form?: HTMLFormElement) => void;
+  readonly attempt: (job: () => Promise<string>, form?: HTMLFormElement) => void;
 }
 
 export function useWork(): Work {
   const [busy, start] = useTransition();
   const [problem, setProblem] = useState("");
 
-  const attempt: Work["attempt"] = (job) => {
+  const attempt: Work["attempt"] = (job, form) => {
+    setProblem("");
     start(async () => {
-      setProblem("");
-      setProblem(await job());
+      const why = await job();
+      setProblem(why);
+      if (why === "") form?.reset();
     });
   };
 
@@ -69,13 +71,16 @@ export function useWork(): Work {
     busy,
     problem,
     attempt,
-    run: (name, sending, then) => {
+    run: (name, sending, then, form) => {
       attempt(async () => {
         const reply = await callCloud(name, sending);
-        if (!reply.ok) return reply.refusal.message;
+        if (!reply.ok) {
+          if (reply.refusal.error === "SIGN_IN") account.set({ ok: false, refusal: reply.refusal });
+          return reply.refusal.message;
+        }
         then(reply.gives);
         return "";
-      });
+      }, form);
     },
   };
 }

@@ -34,6 +34,34 @@ export type CommandResult =
   | { readonly ok: true; readonly data: unknown; readonly lines?: readonly string[]; readonly silentStdout?: boolean }
   | { readonly ok: false; readonly message: string; readonly exitCode?: number; readonly data?: unknown };
 
+export const LOCAL_FLAG = {
+  kind: "boolean",
+  description: "For developers: use the engines on this computer instead of the hosted ones. A normal install does not have them",
+} as const satisfies FlagSpec;
+
+export function withoutHostedKey(): NodeJS.ProcessEnv {
+  const { BLUEBOX_KEY: _key, ...env } = process.env;
+  return env;
+}
+
+export function envForTheBridge(dataDir: string): NodeJS.ProcessEnv {
+  return { ...withoutHostedKey(), BLUEBOX_DATA_DIR: dataDir };
+}
+
+export function refuseLocalFlags(
+  flags: Readonly<Record<string, string | boolean | undefined>>,
+  names: readonly string[],
+): Extract<CommandResult, { readonly ok: false }> | undefined {
+  const given = names.filter((name) => flags[name] !== undefined && flags[name] !== false).map((name) => `--${name}`);
+  return given.length === 0
+    ? undefined
+    : {
+        ok: false,
+        exitCode: 2,
+        message: `The voice, the ears and the brain are hosted. ${given.join(" and ")} only work${given.length === 1 ? "s" : ""} together with --local, for developers.`,
+      };
+}
+
 export interface CommandSpec<F extends FlagSpecs = FlagSpecs> {
   readonly name: string;
   readonly summary: string;
@@ -181,7 +209,7 @@ function describeFlag(name: string, spec: FlagSpec): string {
 function formatGlobalHelp(commands: readonly RegisteredCommand[]): string {
   const width = Math.max(4, ...commands.map((cmd) => cmd.name.length)) + 2;
   return [
-    "Usage: bluebox <command> [options]",
+    "Usage: pnpm bluebox <command> [options]",
     "",
     "Commands:",
     `  ${"help".padEnd(width)}List commands or show help for one command`,
@@ -194,6 +222,10 @@ function formatGlobalHelp(commands: readonly RegisteredCommand[]): string {
   ].join("\n");
 }
 
+function usageOf({ name, usage = `bluebox ${name} [options]` }: RegisteredCommand): string {
+  return usage.replace(/^bluebox(?= )/, "pnpm bluebox");
+}
+
 function formatCommandHelp(command: RegisteredCommand): string {
   const flagEntries = Object.entries(command.flags);
   const flagRows: readonly [string, string][] = [
@@ -203,7 +235,7 @@ function formatCommandHelp(command: RegisteredCommand): string {
   ];
   const width = Math.max(...flagRows.map(([label]) => label.length)) + 2;
   return [
-    `Usage: ${command.usage ?? `bluebox ${command.name} [options]`}`,
+    `Usage: ${usageOf(command)}`,
     "",
     command.summary,
     "",
@@ -217,7 +249,7 @@ function commandManifest(command: RegisteredCommand) {
   return {
     name: command.name,
     summary: command.summary,
-    usage: command.usage ?? `bluebox ${command.name} [options]`,
+    usage: usageOf(command),
     flags: command.flags,
   };
 }
@@ -340,7 +372,7 @@ export async function runCliWithDesk(options: RunCliOptions, makeApprovalDesk?: 
     }
     const target = byName.get(targetName);
     if (!target) {
-      emitFailure(options.io, json, "help", `Unknown command "${targetName}". Run "bluebox --help" to list commands.`);
+      emitFailure(options.io, json, "help", `Unknown command "${targetName}". Run "pnpm bluebox --help" to list commands.`);
       return 2;
     }
     emitHelp(options.io, json, options.commands, target);
@@ -354,7 +386,7 @@ export async function runCliWithDesk(options: RunCliOptions, makeApprovalDesk?: 
       options.io,
       leading.json || tailFlags.json,
       undefined,
-      `Unknown command "${first}". Run "bluebox --help" to list commands.`,
+      `Unknown command "${first}". Run "pnpm bluebox --help" to list commands.`,
     );
     return 2;
   }

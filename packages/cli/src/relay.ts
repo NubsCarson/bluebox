@@ -15,9 +15,26 @@ function relayFile(dataDir: string): string {
   return path.join(dataDir, "relay.json");
 }
 
-export function publishRelay(dataDir: string, url: string, hub: ChatRelayHub): () => void {
-  writePrivateFile(relayFile(dataDir), JSON.stringify({ url, callerKey: hub.callerKey, chatKey: hub.chatKey }));
-  return () => fs.rmSync(relayFile(dataDir), { force: true });
+export interface RelayNote {
+  readonly url: string;
+  readonly pid?: number;
+  readonly root?: string;
+}
+
+export function readRelay(dataDir: string): RelayNote | undefined {
+  const { url, pid, root } = tryParseJsonRecord(readTextIfExists(relayFile(dataDir)) ?? "") ?? {};
+  return typeof url === "string" ? { url, ...(typeof pid === "number" ? { pid } : {}), ...(typeof root === "string" ? { root } : {}) } : undefined;
+}
+
+export function readRelayAddress(dataDir: string): string | undefined {
+  return readRelay(dataDir)?.url;
+}
+
+export function publishRelay(dataDir: string, url: string, hub: ChatRelayHub, root: string): () => void {
+  writePrivateFile(relayFile(dataDir), JSON.stringify({ url, callerKey: hub.callerKey, chatKey: hub.chatKey, pid: process.pid, root }));
+  return () => {
+    if (readRelay(dataDir)?.pid === process.pid) fs.rmSync(relayFile(dataDir), { force: true });
+  };
 }
 
 export function connectToRelay(

@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@source "../node_modules/@bilalgursen/liquid-glass/src";
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}

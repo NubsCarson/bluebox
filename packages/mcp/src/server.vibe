@@ -31,7 +31,7 @@ import {
   ownSite,
 } from "./oauth.vibe"
 import { permissionOfTool, scopesOf } from "./permissions.vibe"
-import { MCP_SDK_TOOLS } from "./tools.vibe"
+import { HOW_TO_USE_BLUEBOX, MCP_SDK_TOOLS } from "./tools.vibe"
 import { jsonResponse, type HttpResponseSpec } from "./web.ts"
 
 export type BlueboxMcpServices = BlueboxMcpCoreServices | OAuthServerStore
@@ -53,7 +53,7 @@ export effect function buildScopedSdkServer(ctx: McpCallContext, tools: readonly
       listTools: async () => tools,
       callTool: async (name: string, args: unknown): Promise<CallToolResult> =>
         runPromise(Effect.provide(executeMcpToolAsCallResult(ctx, name, args), layer)),
-    }),
+    }, HOW_TO_USE_BLUEBOX),
   )
 }
 
@@ -128,8 +128,7 @@ export effect function startHttpMcpServer(
             service: "bluebox",
             version: BLUEBOX_VERSION,
             daemonStatus: voiceState.daemonStatus,
-            posture: policyState.posture,
-            killSwitch: policyState.killSwitch,
+            asksFirst: policyState.asksFirst,
             activeVoices: voiceState.voices.filter((v) => v.active).length,
             activeCalls: runningCalls,
             audioLeaseOwner: callState.audioLeaseOwner,

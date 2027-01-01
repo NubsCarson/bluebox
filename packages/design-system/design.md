@@ -1,14 +1,15 @@
 # Bluebox Design System
 
-Original 1984 Apple Macintosh System 1–6 clarity meets Steve Wozniak's 1971 Blue Box: crisp 1-bit window chrome, high-contrast black-on-platinum paper in light mode (and CloseView CRT inverse in dark mode), hard pixel drop shadows, one iconic 1971 Woz cobalt accent (`info`), semantic status LEDs (`ok`, `warn`, `destructive`), and tabular `Monaco` / `Geneva` typography.
+A calm, modern page for people who never used such a tool: the system font, one blue, white cards with soft shadows on a pale ground, big buttons and a lot of room. It is made for a phone first.
 
-- **Surfaces.** `background` is the Macintosh desktop (overlaid with a 50% 1-bit stipple pattern), `card` a crisp window sheet, `popover` classic pull-down menu chrome. `muted` and `secondary` are recessed platinum controls; `accent` marks hover and active selection.
-- **Text.** `foreground` by default, `muted-foreground` for secondary labels and Finder info strips. Every `x-foreground` on `x` and every semantic text color on `background` and `card` meets WCAG AA (>= 4.5:1) in both Classic 1984 Light and CRT Inverse Dark themes.
-- **Edges.** `border` defines crisp 1px Macintosh window and button frames. `input` edges and focus `ring` stand at least 3:1 off `background` and `card` in both themes (WCAG 1.4.11).
-- **Meaning.** `primary` is crisp 1-bit ink (`foreground` on `background`, `background` on `primary`). `info` carries Wozniak's 1971 Blue Box royal cobalt; `destructive` (vermilion), `ok` (instrument green), and `warn` (amber phosphor) indicate states, never decoration.
-- **Shape.** Crisp `radius` (`0.25rem`); three hard offset Macintosh drop shadows.
-- **Motion.** `fast` for tactile key/button press, `base` for state transitions, `slow` for window/dialog transitions.
-- **Dark.** Token values define both Classic 1984 Light and CRT Inverse Dark (`.dark` / `prefers-color-scheme: dark`, previewed in `@repo/ui` Storybook), and `apps/console` follows what the visitor's computer is set to. `apps/console/src/main.css` gives `@sakun/system.css`, which only knows black on white, the token colors.
+- **Surfaces.** `background` is the page, `card` a sheet on it, `popover` what floats above. `muted` and `secondary` are quiet areas inside a card; `accent` marks hover and what is chosen.
+- **Text.** `foreground` by default, `muted-foreground` for what matters less. Every `x-foreground` on `x` and every semantic text color on `background` and `card` meets WCAG AA (>= 4.5:1) in light and in dark.
+- **Letters.** Every device shows its own system font: nothing to load, no jump, and people read what they are used to. The widest ones are a sixth wider than the narrowest, and many people set larger letters, so nothing may depend on the width of a word. The name in the top row leaves when there is no room, and side room never grows past what a screen of 320 pixels can spare.
+- **Edges.** `border` draws quiet lines between things. `input` edges and the focus `ring` stand at least 3:1 off `background` and `card` in both (WCAG 1.4.11).
+- **Meaning.** `primary` is the one blue. A page has one `primary` button, for the next step. `info` is the same blue for words and small marks. `destructive`, `ok` and `warn` say how something went, never decoration.
+- **Shape.** Round corners (`radius`, 0.875rem) and three soft shadows. No gradients, no pictures of machines, no emoji.
+- **Motion.** `fast` for a press, `base` for a change of state, `slow` for something that opens.
+- **Dark.** Token values define light and dark (`.dark` / `prefers-color-scheme: dark`, previewed in `@repo/ui` Storybook), and `apps/console` follows what the visitor's device is set to.
 
 Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal color. Where a literal color is unavoidable, explain why on the line above:
 `// eslint-disable-next-line design-system/no-literal-colors -- <reason>`.
@@ -23,37 +24,37 @@ Name a value by its token (`bg-primary`, `var(--primary)`), never by its literal
 <!-- tokens:start -->
 | Color | Light | Dark |
 | --- | --- | --- |
-| `background` | oklch(1 0 0) | oklch(0.08 0 0) |
-| `foreground` | oklch(0 0 0) | oklch(1 0 0) |
-| `card` | oklch(1 0 0) | oklch(0.12 0 0) |
-| `card-foreground` | oklch(0 0 0) | oklch(1 0 0) |
-| `popover` | oklch(1 0 0) | oklch(0.12 0 0) |
-| `popover-foreground` | oklch(0 0 0) | oklch(1 0 0) |
-| `primary` | oklch(0 0 0) | oklch(1 0 0) |
-| `primary-foreground` | oklch(1 0 0) | oklch(0.08 0 0) |
-| `secondary` | oklch(0.95 0 0) | oklch(0.18 0 0) |
-| `secondary-foreground` | oklch(0 0 0) | oklch(1 0 0) |
-| `muted` | oklch(0.95 0 0) | oklch(0.18 0 0) |
-| `muted-foreground` | oklch(0.36 0 0) | oklch(0.72 0 0) |
-| `accent` | oklch(0.92 0 0) | oklch(0.22 0 0) |
-| `accent-foreground` | oklch(0 0 0) | oklch(1 0 0) |
-| `destructive` | oklch(0.50 0.22 26) | oklch(0.66 0.19 24) |
-| `destructive-foreground` | oklch(1 0 0) | oklch(0.08 0 0) |
-| `border` | oklch(0 0 0) | oklch(0.84 0 0) |
-| `input` | oklch(0 0 0) | oklch(0.72 0 0) |
-| `ring` | oklch(0 0 0) | oklch(1 0 0) |
-| `ok` | oklch(0.45 0.15 148) | oklch(0.75 0.17 148) |
-| `warn` | oklch(0.50 0.15 62) | oklch(0.80 0.14 75) |
-| `info` | oklch(0.44 0.21 258) | oklch(0.73 0.17 254) |
+| `background` | oklch(0.982 0.004 255) | oklch(0.165 0.013 262) |
+| `foreground` | oklch(0.21 0.022 262) | oklch(0.95 0.006 258) |
+| `card` | oklch(1 0 0) | oklch(0.212 0.016 262) |
+| `card-foreground` | oklch(0.21 0.022 262) | oklch(0.95 0.006 258) |
+| `popover` | oklch(1 0 0) | oklch(0.235 0.017 262) |
+| `popover-foreground` | oklch(0.21 0.022 262) | oklch(0.95 0.006 258) |
+| `primary` | oklch(0.51 0.2 260) | oklch(0.74 0.13 256) |
+| `primary-foreground` | oklch(1 0 0) | oklch(0.165 0.013 262) |
+| `secondary` | oklch(0.95 0.009 257) | oklch(0.275 0.018 262) |
+| `secondary-foreground` | oklch(0.21 0.022 262) | oklch(0.95 0.006 258) |
+| `muted` | oklch(0.963 0.007 257) | oklch(0.245 0.016 262) |
+| `muted-foreground` | oklch(0.47 0.022 260) | oklch(0.745 0.016 260) |
+| `accent` | oklch(0.935 0.024 258) | oklch(0.31 0.035 260) |
+| `accent-foreground` | oklch(0.21 0.022 262) | oklch(0.95 0.006 258) |
+| `destructive` | oklch(0.51 0.19 27) | oklch(0.72 0.15 25) |
+| `destructive-foreground` | oklch(1 0 0) | oklch(0.165 0.013 262) |
+| `border` | oklch(0.905 0.01 258) | oklch(0.315 0.018 262) |
+| `input` | oklch(0.63 0.022 258) | oklch(0.56 0.022 260) |
+| `ring` | oklch(0.51 0.2 260) | oklch(0.74 0.13 256) |
+| `ok` | oklch(0.48 0.12 152) | oklch(0.78 0.14 154) |
+| `warn` | oklch(0.5 0.11 68) | oklch(0.82 0.12 78) |
+| `info` | oklch(0.49 0.2 260) | oklch(0.77 0.11 256) |
 
 | Token | Value |
 | --- | --- |
-| `radius` | 0.25rem |
-| `font.sans` | "Geneva_9", "Chicago_12", "Chicago", -apple-system, sans-serif |
-| `font.mono` | "Monaco", "SF Mono", Menlo, ui-monospace, monospace |
-| `shadow.sm` | 2px 2px 0 oklch(0 0 0) |
-| `shadow.md` | 3px 3px 0 oklch(0 0 0) |
-| `shadow.lg` | 4px 4px 0 oklch(0 0 0) |
+| `radius` | 0.875rem |
+| `font.sans` | system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif |
+| `font.mono` | ui-monospace, "SF Mono", Menlo, Consolas, monospace |
+| `shadow.sm` | 0 1px 2px oklch(0.21 0.022 262 / 0.05), 0 2px 8px oklch(0.21 0.022 262 / 0.04) |
+| `shadow.md` | 0 2px 6px oklch(0.21 0.022 262 / 0.06), 0 8px 24px oklch(0.21 0.022 262 / 0.06) |
+| `shadow.lg` | 0 4px 12px oklch(0.21 0.022 262 / 0.08), 0 20px 48px oklch(0.21 0.022 262 / 0.1) |
 | `breakpoint.sm` | 40rem |
 | `breakpoint.md` | 48rem |
 | `breakpoint.lg` | 64rem |

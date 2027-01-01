@@ -1,8 +1,8 @@
 import os from "node:os";
 import path from "node:path";
-import { defineCommand, parsePortFlag, type CliContext } from "../runner.ts";
+import { LOCAL_FLAG, defineCommand, parsePortFlag, refuseLocalFlags, type CliContext } from "../runner.ts";
 
-function clientEntry(ctx: CliContext, dataDir: string) {
+export function clientEntry(ctx: CliContext, dataDir: string) {
   const installed = process.env.BLUEBOX_COMMAND ?? "";
   if (installed.startsWith("docker ")) {
     return { type: "http", url: "http://127.0.0.1:4290/mcp" };
@@ -15,17 +15,17 @@ function clientEntry(ctx: CliContext, dataDir: string) {
 
 export const mcpCommand = defineCommand({
   name: "mcp",
-  summary: "Start the local stdio MCP server or inspect the 14-tool Bluebox MCP catalog",
-  usage: "bluebox mcp [--stdio|--describe|--settings] [--data-dir <dir>] [--voice-port <port>] [--actor <name>] [--human-confirmed] [--test-voice] [--json]",
+  summary: "The door for an AI app on this computer (MCP over stdio), or the list of its tools",
+  usage: "bluebox mcp [--stdio|--describe|--settings] [--data-dir <dir>] [--local] [--actor <name>] [--test-voice] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
-    "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
+    "voice-port": { kind: "string", description: "Port of the voices on this computer (default 4291, with --local)" },
     actor: { kind: "string", short: "a", description: "Local stdio client actor label (default stdio-agent)" },
     stdio: { kind: "boolean", description: "Run MCP over stdin/stdout (default mode when --describe is not set)" },
-    describe: { kind: "boolean", description: "Print MCP server descriptor and 14-tool catalog without starting stdio loop" },
+    describe: { kind: "boolean", description: "Print what the server is and its tools without starting it" },
     settings: { kind: "boolean", description: "Print the MCP settings for this computer, ready to paste into any MCP client" },
-    "human-confirmed": { kind: "boolean", description: "Has no effect any more: no flag can say yes for a person. The safety posture decides whether a real call asks with Touch ID or password on this Mac" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
+    local: LOCAL_FLAG,
   },
   run: async ({ flags }, ctx) => {
     if (flags.settings) {
@@ -35,12 +35,12 @@ export const mcpCommand = defineCommand({
     }
 
     const [
-      { MCP_TOOL_DEFINITIONS, describeMcpServer, makeBlueboxRuntimeMcpLayer, startStdioMcpServer },
+      { MCP_TOOL_DEFINITIONS, describeMcpServer, startStdioMcpServer },
     ] = await Promise.all([import("@bluebox/mcp")]);
 
     if (flags.describe) {
       const descriptor = describeMcpServer("stdio");
-      const tools = MCP_TOOL_DEFINITIONS.map((t) => ({ name: t.name, description: t.description }));
+      const tools = MCP_TOOL_DEFINITIONS.map((t) => ({ name: t.name, description: t.description, takes: t.inputSchema.properties }));
       return {
         ok: true,
         data: { descriptor, toolCount: tools.length, tools },
@@ -51,50 +51,18 @@ export const mcpCommand = defineCommand({
       };
     }
 
+    const refused = flags.local ? undefined : refuseLocalFlags(flags, ["voice-port"]);
+    if (refused !== undefined) return refused;
     const voicePortCheck = parsePortFlag(flags["voice-port"], 4291, { allowZero: false, flagName: "--voice-port" });
     if (!voicePortCheck.ok) {
       return { ok: false, exitCode: 2, message: voicePortCheck.message };
     }
 
-    const [
-      { createApprovalDesk },
-      { Effect },
-      { createCliTransports, createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
-      { connectToRelay },
-      { createLiveCallBrain },
-    ] = await Promise.all([
-      import("@bluebox/phone"),
-      import("effect"),
-      import("../context.ts"),
-      import("../relay.ts"),
-      import("./brain.ts"),
-    ]);
-
+    const [{ Effect }, { resolveDataDir, waitForShutdownSignal }, { withMcpTools }] = await Promise.all([import("effect"), import("../context.ts"), import("../mcp-tools.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
-    const voicePort = voicePortCheck.value;
 
-    await withBlueboxStore(dataDir, async (store) => {
-      const voiceClient = createCliVoiceClient({
-        dataDir,
-        voicePort,
-        testMode: flags["test-voice"],
-      });
-      const layer = makeBlueboxRuntimeMcpLayer({
-        store,
-        voiceClient,
-        relayHub: connectToRelay(dataDir),
-        brain: await createLiveCallBrain(),
-        approvals: (ctx.makeApprovalDesk ?? createApprovalDesk)(store),
-        transports: createCliTransports(dataDir, voiceClient),
-      });
-      const stdio = await Effect.runPromise(
-        Effect.provide(
-          startStdioMcpServer({
-            actorId: flags.actor ?? "stdio-agent",
-          }),
-          layer,
-        ),
-      );
+    await withMcpTools({ dataDir, ctx, local: flags.local, voicePort: voicePortCheck.value, testMode: flags["test-voice"] }, async (layer) => {
+      const stdio = await Effect.runPromise(Effect.provide(startStdioMcpServer({ actorId: flags.actor ?? "stdio-agent" }), layer));
       try {
         await waitForShutdownSignal(true);
       } finally {

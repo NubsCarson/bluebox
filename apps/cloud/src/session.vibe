@@ -4,18 +4,24 @@ import { Refused, type Asked, type Person } from "./http.vibe"
 
 export const SESSION_COOKIE = "__Host-bluebox"
 
-function readCookie(header: string | null): string | undefined {
-  const start = `${SESSION_COOKIE}=`
-  return header
+export function readCookie(asked: Asked, name = SESSION_COOKIE): string {
+  const start = `${name}=`
+  const found = asked.request.headers
+    .get("cookie")
     ?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(start))
     ?.slice(start.length)
+  return found ?? ""
+}
+
+export function newCookie(name: string, value: string, seconds: number): string {
+  return `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`
 }
 
 export effect function readPerson(asked: Asked): Person!Refused {
-  const token = readCookie(asked.request.headers.get("cookie"))
-  if (token === undefined || token === "") {
+  const token = readCookie(asked)
+  if (token === "") {
     throw new Refused({ code: "SIGN_IN" })
   }
   const sessionHash = sha256Hex(token)
@@ -35,6 +41,14 @@ export effect function readPerson(asked: Asked): Person!Refused {
   }
   const owner = asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
   return { ...row, owner: owner !== "" && row.email === owner, sessionHash }
+}
+
+export effect function readPersonHere(asked: Asked): Person!Refused {
+  const person = try readPerson(asked)
+  if (asked.request.method !== "GET" && !cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  return person
 }
 
 export function cameFromOurPages(asked: Asked): boolean {

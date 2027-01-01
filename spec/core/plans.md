@@ -1,60 +1,100 @@
 # Hosted Plans and Prices
 
-What hosted Bluebox sells, what each thing costs, and what a payment opens. Running Bluebox yourself needs none of this: it is free, complete and needs no account. The Mac program, the website and the hosted service all read these numbers from here, so a price is written once.
+What hosted Bluebox sells, what each thing costs, and what a payment opens. Everybody gets [one free call](#the-first-call-is-free-and-after-it-a-plan-pays) before paying, and there is no free plan. The Mac program, the website and the hosted service all read these numbers from here, so a price is written once. The code is open, and running it yourself needs none of this.
 
 Money is counted in whole millionths of a US dollar. One cent is 10,000 of them.
 
 ## Story: See what hosting costs
 
-> As a visitor, I want to see what I can run myself for free, what Bluebox can host for me and what each use costs, so that I know the price before I open an account.
+> As a visitor, I want to see what a month of Bluebox costs and about how many minutes of calls that buys, so that I know the price before I open an account.
 
-### Every plan and top-up has one price, and money bought for use is worth what was paid
+### There is one plan, and money bought for use is worth what was paid
 
-`Link` is one web address for a Bluebox on your own computer, with no money for use. `Pro` is one link and the same amount to spend as its price. `Scale` is five links and the same. A top-up is only money to spend. Money to spend never expires.
+`Bluebox` is $9.99 a month. It opens everything: calls, all ready voices, one copied voice, and one link for online agents. It gives its whole price as money to spend. Who runs out adds $10, $25 or $100, and that is only money to spend. Money to spend never expires, and what is left at the end of a month stays.
 
 ```quint
-type Item = Link | Pro | Scale | TopUp10 | TopUp25 | TopUp100
+type Item = Bluebox | TopUp10 | TopUp25 | TopUp100
 
 pure val microsPerCent = 10000
 
 pure def priceCents(thing: Item): int =
-  if (thing == Link) 500
-  else if (thing == Pro) 2000
-  else if (thing == Scale) 6000
+  if (thing == Bluebox) 999
   else if (thing == TopUp10) 1000
   else if (thing == TopUp25) 2500
   else 10000
 
-pure def isMonthly(thing: Item): bool =
-  thing == Link or thing == Pro or thing == Scale
+pure def isMonthly(thing: Item): bool = thing == Bluebox
 
-pure def creditMicros(thing: Item): int =
-  if (thing == Link) 0 else priceCents(thing) * microsPerCent
+pure def creditMicros(thing: Item): int = priceCents(thing) * microsPerCent
 
-pure def linksIncluded(thing: Item): int =
-  if (thing == Scale) 5 else if (isMonthly(thing)) 1 else 0
+pure def linksIncluded(thing: Item): int = if (isMonthly(thing)) 1 else 0
+
+pure def voicesIncluded(thing: Item): int = if (isMonthly(thing)) 1 else 0
 
 pure def lawMoneyForUseEqualsThePrice(thing: Item): bool =
-  creditMicros(thing) == 0 or creditMicros(thing) == priceCents(thing) * microsPerCent
+  creditMicros(thing) == priceCents(thing) * microsPerCent
 
-pure def lawEveryItemGivesALinkOrMoney(thing: Item): bool =
-  linksIncluded(thing) > 0 or creditMicros(thing) > 0
+pure def lawEveryItemGivesMoney(thing: Item): bool = creditMicros(thing) > 0
+
+pure def lawOnlyThePlanOpensVoicesAndLinks(thing: Item): bool =
+  (voicesIncluded(thing) > 0 iff isMonthly(thing)) and (linksIncluded(thing) > 0 iff isMonthly(thing))
+```
+
+### The first call is free, and after it a plan pays
+
+Everybody gets [one call](../cloud/free.md) before paying. It lasts at most three minutes, waiting on hold included, it speaks with a ready voice, and it needs no card. After it, and for everything else, a plan pays. Every page, the Mac app, the terms and every film say it in the same words: "Your first call is free. Then $9.99 a month." As long as nothing is for sale, "(planned)" stands behind it. Nobody has to take that word out by hand on the day it opens: the pages, the Mac app and the program ask the service, and the word goes when the plan is for sale. The app and the program can ask only when somebody is signed in. Before that they leave the word out, and the program names the page that knows.
+
+The open plan always comes first. So nobody who pays gets a call that ends after three minutes, and a plan whose money is used up does not turn into a free call.
+
+```quint
+type CallPayer = ThePlanPays | TheFreeCallPays | NobodyPays
+type FreeCallAnswer = ItIsThere | ItIsUsedUp | TheTriesAreUsed | UsedUpForToday | TooManyAtOnce | NoFreeCalls
+
+type WhatTheServiceSays = ItIsForSale | NothingIsForSale | NobodyIsSignedIn
+
+pure def saysPlanned(service: WhatTheServiceSays): bool = service == NothingIsForSale
+
+pure def lawThePlannedWordGoesOnTheDayItOpens(service: WhatTheServiceSays): bool =
+  service == ItIsForSale implies not(saysPlanned(service))
+
+pure val freeCallSeconds = 180
+
+pure val includedValues = Set(0, 1)
+pure val moneyLeftValues = Set(-1, 0, 1, 9990000)
+
+pure def whoPaysTheCall(planIsOpen: bool, included: int, moneyLeft: int, freeCallIsThere: bool): CallPayer =
+  if (planIsOpen and included > 0) (if (moneyLeft > 0) ThePlanPays else NobodyPays)
+  else if (freeCallIsThere) TheFreeCallPays
+  else NobodyPays
+
+pure def lawTheFirstCallNeedsNoCard(included: int, moneyLeft: int): bool =
+  whoPaysTheCall(false, included, moneyLeft, true) == TheFreeCallPays
+
+pure def lawWhoHasAPlanIsNotCutOffAfterThreeMinutes(included: int, moneyLeft: int, freeCallIsThere: bool): bool =
+  included > 0 implies whoPaysTheCall(true, included, moneyLeft, freeCallIsThere) != TheFreeCallPays
+
+pure def lawAfterTheFreeCallAPlanPays(planIsOpen: bool, included: int, moneyLeft: int): bool =
+  whoPaysTheCall(planIsOpen, included, moneyLeft, false) == ThePlanPays iff (planIsOpen and included > 0 and moneyLeft > 0)
 ```
 
 ### Each use is priced in whole units, above what it costs to buy
 
-Speaking costs 30 millionths of a dollar a letter, which is $30 for a million letters. Listening to a file costs 100 millionths a second, started seconds counted whole, which is $0.006 a minute. A link has no price for use. The price of a unit is at least 1.32 times the list price of the speech model behind it, which leaves room for card fees, tax handling and disputes.
+Speaking costs 100 millionths of a dollar a letter, which is $0.10 for 1,000 letters. Listening costs 180 millionths a second, live and for files, started seconds counted whole, which is $0.0108 a minute. Thinking costs 2 millionths a token, the same for what goes in and what comes out, which is $0.002 for 1,000 tokens. A token is a piece of a word, and 1,000 of them are about 750 words. A link has no price for use. The price of a unit is at least 1.32 times the most Bluebox accepts to pay for it, which leaves room for card fees, tax handling and disputes. For speaking that most is 45 millionths a letter, because Cartesia takes $45 for 1,000,000 letters once the letters in its monthly plan are used up. For listening it is 135 millionths a second, because the live ears of Cartesia use up three such letters each second.
 
 ```quint
-type Meter = SpokenLetters | HeardSeconds
+type Meter = SpokenLetters | HeardSeconds | ThoughtTokens
 
 pure val unitsValues = Set(0, 1, 60, 1000, 2000)
 
 pure def unitPriceMicros(meter: Meter): int =
-  if (meter == SpokenLetters) 30 else 100
+  if (meter == ThoughtTokens) 2
+  else if (meter == HeardSeconds) 180
+  else 100
 
 pure def unitCostMicros(meter: Meter): int =
-  if (meter == SpokenLetters) 15 else 9
+  if (meter == SpokenLetters) 45
+  else if (meter == HeardSeconds) 135
+  else 1
 
 pure def chargeMicros(meter: Meter, units: int): int =
   units * unitPriceMicros(meter)
@@ -66,32 +106,56 @@ pure def lawWorkIsNeverFree(meter: Meter, units: int): bool =
   units > 0 implies chargeMicros(meter, units) > 0
 ```
 
-### Something is for sale only when its price is set up and what it buys is switched on
+### Pages show money as minutes of speech, never more than it buys
 
-`Link` needs links switched on. `Pro` needs links and at least one kind of speech. The $10 and $25 top-ups need at least one kind of speech. `Scale` and the $100 top-up have a price but are not for sale yet.
+A minute of speech is about 1,000 letters. The pages say "about", because people and texts differ. A started minute is not counted, so $9.99 is shown as about 99 minutes and $10 as 100.
 
 ```quint
-pure def isOffered(thing: Item, priceReady: bool, linksOpen: bool, speechOpen: bool): bool =
-  priceReady and (
-    if (thing == Link) linksOpen
-    else if (thing == Pro) linksOpen and speechOpen
-    else if (thing == TopUp10 or thing == TopUp25) speechOpen
-    else false
+pure val lettersPerMinute = 1000
+pure val microsPerMinute = 100000
+pure val microsValues = Set(-1, 0, 99999, 100000, 9990000, 10000000, 100000000)
+
+pure def aboutMinutes(micros: int): int =
+  if (micros <= 0) 0 else micros / microsPerMinute
+
+pure def lawAMinuteIsPricedLikeItsLetters(meter: Meter): bool =
+  meter == SpokenLetters implies chargeMicros(meter, lettersPerMinute) == microsPerMinute
+
+pure def lawTheShownMinutesAreCovered(micros: int): bool =
+  micros >= 0 implies (
+    aboutMinutes(micros) * microsPerMinute <= micros and
+    micros < (aboutMinutes(micros) + 1) * microsPerMinute
   )
+```
 
-pure def lawNothingIsSoldWhenAllIsClosed(thing: Item, priceReady: bool): bool =
-  not(isOffered(thing, priceReady, false, false))
+### A quiet hint comes when about 15 minutes of calls are left
 
-pure def lawNothingIsSoldWithoutAPrice(thing: Item, linksOpen: bool, speechOpen: bool): bool =
-  not(isOffered(thing, false, linksOpen, speechOpen))
+Our pages and the Mac app say it beside the minutes that are left, with the way to add more. It never comes up while a call runs, and the other side never hears about it. Who switched on [Keep going](../cloud/keep.md) gets $10 more at the same point instead. At about 7 cents a minute, 15 minutes of calls are $1.05.
 
-pure def lawMoneyForUseIsSoldOnlyWithSomethingToUse(thing: Item, priceReady: bool, linksOpen: bool): bool =
-  creditMicros(thing) > 0 implies not(isOffered(thing, priceReady, linksOpen, false))
+```quint
+pure val littleLeftMicros = 1050000
+pure val moneyLeftNowValues = Set(-5, 0, 1049999, 1050000)
+
+pure def isNearlyEmpty(moneyLeftNow: int): bool = moneyLeftNow < littleLeftMicros
+
+pure def lawNothingLeftIsNearlyEmptyToo(moneyLeftNow: int): bool = moneyLeftNow <= 0 implies isNearlyEmpty(moneyLeftNow)
+```
+
+### Something is for sale only when its price is set up and speaking is switched on
+
+The plan and every top-up need a price in Stripe and speaking switched on, and nothing else.
+
+```quint
+pure def isOffered(priceReady: bool, speakingOpen: bool): bool = priceReady and speakingOpen
+
+pure def lawNothingIsSoldWithoutAPrice(speakingOpen: bool): bool = not(isOffered(false, speakingOpen))
+
+pure def lawMoneyForUseIsSoldOnlyWithSomethingToUse(priceReady: bool): bool = not(isOffered(priceReady, false))
 ```
 
 ### A plan is open for the time that was paid, plus three days
 
-Times are whole seconds. The three days let a card be fixed before links stop.
+Times are whole seconds. The three days let a card be fixed before the plan stops.
 
 ```quint
 pure val graceSeconds = 259200

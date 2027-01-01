@@ -50,6 +50,7 @@ export interface VoiceDaemonHealth {
   readonly defaultTtsEngine: string
   readonly defaultSttEngine: string
   readonly cloneCapable: boolean
+  readonly notSignedIn?: "NO_KEY" | "SIGN_IN"
 }
 
 export interface SynthesizeRequest {

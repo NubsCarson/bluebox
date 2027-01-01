@@ -1,0 +1,12 @@
+{
+  "name": "bluebox",
+  "owner": { "name": "Bluebox" },
+  "metadata": { "description": "Bluebox makes your phone calls, over your own iPhone" },
+  "plugins": [
+    {
+      "name": "bluebox",
+      "source": "./plugins/bluebox",
+      "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer."
+    }
+  ]
+}

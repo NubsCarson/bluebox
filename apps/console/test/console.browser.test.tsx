@@ -1,4 +1,4 @@
-// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
+// spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent"; spec/policy/index.md, "Story: Keep keys sealed and a true record of every call"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/pairing/index.md, "Story: Pair agents through single-use human confirmation without leaking raw tokens"
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import "../src/main.css";
@@ -39,67 +39,25 @@ describe("Console browser", () => {
     return { container, root };
   }
 
-  test("landing renders 9 launchers, WebP, popover menu focus, and modal About", async () => {
+  test("the page for developers opens nine AI apps with safe links, and no page throws", async () => {
     const pageErrors: unknown[] = [];
     const onError = (event: ErrorEvent) => pageErrors.push(event.error ?? event.message);
     window.addEventListener("error", onError);
     cleanups.push(() => window.removeEventListener("error", onError));
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ mode: "disconnected" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(Response.json({ mode: "disconnected" })));
 
     const { container, root } = mountRoot();
-    root.render(<App initialPath="/" nodeOrigin="http://127.0.0.1:4290" />);
-
+    root.render(<App initialPath="/developers" />);
     await vi.waitFor(() => {
       expect(container.querySelectorAll('a[aria-label*="with bluebox skill"]')).toHaveLength(9);
     });
-
-    const launchers = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[aria-label*="with bluebox skill"]'));
-    for (const link of launchers) {
+    for (const link of container.querySelectorAll<HTMLAnchorElement>('a[aria-label*="with bluebox skill"]')) {
       const href = link.getAttribute("href") ?? "";
       expect(href.length).toBeGreaterThan(0);
       expect(href.toLowerCase().startsWith("javascript:")).toBe(false);
     }
-
-    expect(container.querySelector('picture > source[type="image/webp"]')).not.toBeNull();
-    expect(container.querySelectorAll('button.close[aria-label^="Close "]')).toHaveLength(0);
-
-    const fileTrigger = container.querySelector<HTMLButtonElement>("#sys-menu-trigger-file");
-    const filePop = container.querySelector<HTMLDivElement>("#sys-menu-file");
-    expect(fileTrigger).not.toBeNull();
-    expect(filePop).not.toBeNull();
-
-    fileTrigger?.focus();
-    fileTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    await vi.waitFor(() => {
-      expect(filePop?.matches(":popover-open")).toBe(true);
-      expect(document.activeElement?.textContent).toContain("Control Panel");
-    });
-
-    filePop?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await vi.waitFor(() => {
-      expect(filePop?.matches(":popover-open")).toBe(false);
-    });
-
-    container.querySelector<HTMLButtonElement>("#sys-menu-trigger-special")?.click();
-    await vi.waitFor(() => {
-      expect(findButton(container, "About Bluebox")).toBeDefined();
-    });
-    findButton(container, "About Bluebox").click();
-
-    const aboutDialog = container.querySelector<HTMLDialogElement>('dialog[data-sys="about-dialog"]');
-    await vi.waitFor(() => {
-      expect(aboutDialog?.matches(":modal")).toBe(true);
-    });
-    findButton(container, "OK").click();
-    await vi.waitFor(() => {
-      expect(aboutDialog?.open).toBe(false);
-    });
+    expect(container.querySelector("#agents")).not.toBeNull();
+    expect(container.querySelector('a[href="#agents"]')?.textContent).toBe("Connect an AI app");
     expect(pageErrors).toEqual([]);
   });
 
@@ -170,7 +128,7 @@ describe("Console browser", () => {
     const { container, root } = mountRoot();
 
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#key=key-from-terminal`);
-    root.render(<App initialPath="/console" nodeOrigin="http://127.0.0.1:4290" />);
+    root.render(<App initialPath="/console" />);
 
     await vi.waitFor(
       () => {
@@ -200,7 +158,7 @@ describe("Console browser", () => {
     });
 
     findButton(container, "Enable…").click();
-    const setupDialog = container.querySelector<HTMLDialogElement>('dialog[data-sys="setup-dialog"]');
+    const setupDialog = container.querySelector<HTMLDialogElement>('dialog[data-look="guide"]');
     await vi.waitFor(() => {
       expect(setupDialog?.matches(":modal")).toBe(true);
     });

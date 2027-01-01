@@ -3,8 +3,10 @@ import {
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
   DEFAULT_VOICE_ID,
+  Policy,
   REHEARSAL_DEFAULT_DESTINATION,
   formatPhoneDisplay,
+  kindOfNumber,
   normalizePhoneNumber,
   type ConsoleSnapshot,
 } from "@bluebox/core";
@@ -71,14 +73,10 @@ function CallSessionItem({
   readonly onSelect: (callId: string) => void;
   readonly actions: ConsoleActions;
 }) {
-  const policyPermitsLive = CoreSpec.liveDialAllowedByPolicy(
-    snapshot.policy.posture,
-    snapshot.policy.killSwitch,
-    snapshot.policy.allowlist,
-    call.destination,
-    true,
-    call.mode,
-  );
+  const kind = kindOfNumber(call.destination);
+  const saidNever = snapshot.policy.neverAgain.includes(call.destination);
+  const callsInADay = Policy.callsInADayTo(snapshot.policy.auditLog, call.destination, snapshot.policy.clock);
+  const policyPermitsLive = CoreSpec.liveDialAllowedByPolicy("ThePerson", kind, saidNever, callsInADay, "OrdinaryTask", false, snapshot.policy.asksFirst, true, call.mode);
   const canDialNow =
     call.status === "CallPrepared" && policyPermitsLive && Call.canArmCall(snapshot.call, call.callId);
   const prepared = call.status === "CallPrepared" ? snapshot.metadata.preparedCalls[call.callId] : undefined;
@@ -87,11 +85,11 @@ function CallSessionItem({
 
   const blockReason =
     call.status === "CallPrepared" && !policyPermitsLive
-      ? snapshot.policy.killSwitch
-        ? "Kill switch engaged"
-        : snapshot.policy.posture === "LocalSafe"
-          ? "Switch posture off LocalSafe"
-          : "Add number to allowlist"
+      ? saidNever
+        ? "Said never to call again"
+        : Policy.calledTooOften(callsInADay)
+          ? `Called ${String(callsInADay)} times in the last day`
+          : "This number is never called"
       : call.status === "CallPrepared" && !Call.canArmCall(snapshot.call, call.callId)
         ? "CoreAudio lease busy"
         : null;
@@ -416,7 +414,7 @@ export function CallStagePanel({
                   value={effectiveVoiceId}
                   onChange={(event) => setSelectedVoiceId(event.target.value)}
                   className={cn(
-                    "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
+                    "h-11 w-full rounded-md border border-input bg-card px-3 font-mono text-xs text-foreground",
                     focusRing,
                   )}
                 >

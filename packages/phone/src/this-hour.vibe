@@ -1,0 +1,8 @@
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / The same number is called at most five times in a day"
+import { Policy } from "@bluebox/core"
+
+export effect function policyAtThisHour(policyMachine: Policy.Machine.Shape): Policy.PolicyState!! {
+  const policy = try policyMachine.get()
+  const now = Math.floor(Date.now() / 1000)
+  return Policy.canAdvanceClock(policy, now) ? policyMachine.send({ type: "advanceClock", nextClock: now }) catch () => policy : policy
+}

@@ -1,7 +1,24 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
-import { one } from "../db.vibe"
+import {
+  addressesADay,
+  addressesANetworkADay,
+  asksANetworkADay,
+  codesPerAsker,
+  codesPerAskerADay,
+  codesPerMailbox,
+  codesPerMailboxADay,
+  lettersADay,
+  lettersToNewPeopleADay,
+  linkLettersADay,
+  linkLettersAMailboxADay,
+} from "../../gen/cloud__access.ts"
+import { findsADay, houseFindsADay, wishesADay } from "../../gen/cloud__find.ts"
+import { addsADay, asksADay } from "../../gen/cloud__never.ts"
+import { timesAPressIsSpoken } from "../../gen/cloud__money.ts"
+import { checksADay, copiesADay, houseCopiesADay, previewsADay, sentencesADay } from "../../gen/cloud__voices.ts"
+import { one, sql, together } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
 
 const TEN_MINUTES = 600
@@ -9,9 +26,14 @@ const HOUR = 3_600
 const DAY = 86_400
 
 const MOST_TRIES = {
-  "code-email-hour": { seconds: HOUR, most: 5 },
-  "code-email-day": { seconds: DAY, most: 15 },
+  "code-asker-hour": { seconds: HOUR, most: codesPerAsker },
+  "code-asker-day": { seconds: DAY, most: codesPerAskerADay },
+  "code-email-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-email-day": { seconds: DAY, most: codesPerMailboxADay },
+  "code-own-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-own-day": { seconds: DAY, most: codesPerMailboxADay },
   "code-visitor": { seconds: HOUR, most: 20 },
+  "code-network": { seconds: DAY, most: asksANetworkADay },
   "try-visitor": { seconds: HOUR, most: 60 },
   "passkey-visitor": { seconds: HOUR, most: 120 },
   "claim-visitor": { seconds: HOUR, most: 30 },
@@ -24,46 +46,75 @@ const MOST_TRIES = {
   "stripe-people": { seconds: 10, most: 60 },
   "new-way-in": { seconds: HOUR, most: 60 },
   "wallet-change": { seconds: TEN_MINUTES, most: 30 },
-  "job-failed": { seconds: DAY, most: 100 },
-  "letters-new-day": { seconds: DAY, most: 200 },
-  "letters-day": { seconds: DAY, most: 1_000 },
+  "voice-sentence": { seconds: DAY, most: sentencesADay },
+  "voice-check": { seconds: DAY, most: checksADay },
+  "voice-missed": { seconds: DAY, most: 1_000 },
+  "voice-copy": { seconds: DAY, most: copiesADay },
+  "voice-copy-house": { seconds: DAY, most: houseCopiesADay },
+  "voice-preview": { seconds: DAY, most: previewsADay },
+  "voice-sample": { seconds: HOUR, most: 5 },
+  "speak-press": { seconds: DAY, most: timesAPressIsSpoken },
+  "wish-day": { seconds: DAY, most: wishesADay },
+  "find-day": { seconds: DAY, most: findsADay },
+  "find-house": { seconds: DAY, most: houseFindsADay },
+  "letters-new-day": { seconds: DAY, most: lettersToNewPeopleADay },
+  "letters-day": { seconds: DAY, most: lettersADay },
+  "line-visitor": { seconds: HOUR, most: 10 },
+  "line-network": { seconds: DAY, most: addressesANetworkADay },
+  "line-house": { seconds: DAY, most: addressesADay },
+  "line-link": { seconds: DAY, most: linkLettersAMailboxADay },
+  "line-link-day": { seconds: DAY, most: linkLettersADay },
+  "line-leave": { seconds: HOUR, most: 30 },
+  "never-ask": { seconds: DAY, most: asksADay },
+  "never-add": { seconds: DAY, most: addsADay },
+  "never-mistake": { seconds: DAY, most: addsADay },
 } as const
 
 type Kind = keyof typeof MOST_TRIES
 
-function counterOf(kind: Kind, who: string, now: number): readonly [string, number] {
+function windowOf(kind: Kind, now: number): number {
   const { seconds } = MOST_TRIES[kind]
-  return [`${kind}:${sha256Hex(who)}`, Math.floor(now / seconds) * seconds]
+  return Math.floor(now / seconds) * seconds
 }
 
-export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
+function counterOf(kind: Kind, who: string, now: number): readonly [string, number] {
+  return [`${kind}:${sha256Hex(who)}`, windowOf(kind, now)]
+}
+
+export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number, most: number = MOST_TRIES[kind].most): boolean!! {
   const counted = try one(
     db,
     `INSERT INTO tries (what, window) VALUES (?, ?)
      ON CONFLICT (what, window) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`,
     ...counterOf(kind, who, now),
-    MOST_TRIES[kind].most,
+    most,
   )
   return counted !== null
 }
 
-export effect function isUsedUp(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
-  const full = try one(
-    db,
-    "SELECT 1 FROM tries WHERE what = ? AND window = ? AND count >= ?",
-    ...counterOf(kind, who, now),
-    MOST_TRIES[kind].most,
-  )
-  return full !== null
+export effect function giveBack(db: D1Database, kind: Kind, who: string, now: number): void!! {
+  const counter = counterOf(kind, who, now)
+  try together(db, [
+    sql(db, "DELETE FROM tries WHERE what = ? AND window = ? AND count = 1", ...counter),
+    sql(db, "UPDATE tries SET count = count - 1 WHERE what = ? AND window = ? AND count > 1", ...counter),
+  ])
 }
 
-export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked)): void!Refused {
+export effect function howMany(db: D1Database, kind: Kind, who: string, now: number): number!! {
+  const counted = try one<{ readonly count: number }>(db, "SELECT count FROM tries WHERE what = ? AND window = ?", ...counterOf(kind, who, now))
+  return counted?.count ?? 0
+}
+
+export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked), why?: string): void!Refused {
   if (!(try hasRoom(asked.env.DB, kind, who, asked.now))) {
-    throw new Refused({ code: "TOO_OFTEN" })
+    throw new Refused({ code: "TOO_OFTEN", why })
   }
 }
 
-export function homeOf(address: string): string {
+const HOME_PARTS = 4
+const NETWORK_PARTS = 3
+
+function partOf(address: string, parts: number): string {
   if (!address.includes(":") || address.includes(".")) {
     return address
   }
@@ -71,9 +122,25 @@ export function homeOf(address: string): string {
   const left = before.split(":").filter((part) => part !== "")
   const right = (after ?? "").split(":").filter((part) => part !== "")
   const whole = [...left, ...Array.from({ length: Math.max(0, 8 - left.length - right.length) }, () => "0"), ...right]
-  return `${whole.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/64`
+  return `${whole.slice(0, parts).map((part) => part.replace(/^0+(?=.)/, "")).join(":")}::/${parts * 16}`
 }
 
-export function visitor(asked: Asked): string {
-  return homeOf(asked.request.headers.get("cf-connecting-ip") ?? "unknown")
+export function homeOf(address: string): string {
+  return partOf(address, HOME_PARTS)
+}
+
+export function networkOf(address: string): string {
+  return partOf(address, NETWORK_PARTS)
+}
+
+function addressOf({ request }: Pick<Asked, "request">): string {
+  return request.headers.get("cf-connecting-ip") ?? "unknown"
+}
+
+export function visitor(asked: Pick<Asked, "request">): string {
+  return homeOf(addressOf(asked))
+}
+
+export function network(asked: Pick<Asked, "request">): string {
+  return networkOf(addressOf(asked))
 }

@@ -3,15 +3,13 @@ import { defineCommand, parseNumericFlag, type RegisteredCommand } from "../runn
 
 function formatContactsLines(result: ContactsSearchResult): readonly string[] {
   if (!result.supported) {
-    const reasonLabel = result.reason ?? "unsupported";
-    const hintSuffix = result.hint ? ` ${result.hint}` : "";
-    return [`Contacts search unavailable (${reasonLabel}, platform=${result.platform}).${hintSuffix}`];
+    return [result.hint ?? "The Contacts cannot be read on this computer."];
   }
   if (result.contacts.length === 0) {
     return [`No contacts matched "${result.query}".`];
   }
   const lines: string[] = [
-    `Matched ${String(result.contacts.length)} contact(s) for "${result.query}" (read-only; confirm with the human before allowlisting or dialing):`,
+    `Matched ${String(result.contacts.length)} contact(s) for "${result.query}" (read-only, nobody is called):`,
   ];
   for (const contact of result.contacts) {
     const heading = contact.organization ? `${contact.name} (${contact.organization})` : contact.name;
@@ -21,7 +19,7 @@ function formatContactsLines(result: ContactsSearchResult): readonly string[] {
       continue;
     }
     for (const phone of contact.phones) {
-      const display = phone.e164 ? `${phone.e164} [raw: ${phone.raw}]` : `${phone.raw} [unnormalized]`;
+      const display = phone.e164 ?? `${phone.raw} (not a whole number)`;
       lines.push(`    ${phone.label}: ${display}`);
     }
   }
@@ -34,7 +32,7 @@ function formatContactsLines(result: ContactsSearchResult): readonly string[] {
 export function createContactsCommand(searchProvider?: ContactsSearchExecutor): RegisteredCommand {
   return defineCommand({
     name: "contacts",
-    summary: "Search local macOS Contacts (read-only) and normalize matched phone numbers to E.164",
+    summary: "Look up a phone number in the Contacts of this Mac. It only reads them",
     usage: "bluebox contacts search <query> [--limit <n>] [--json]",
     flags: {
       limit: {
@@ -58,7 +56,7 @@ export function createContactsCommand(searchProvider?: ContactsSearchExecutor): 
         return {
           ok: false,
           exitCode: 2,
-          message: "Contacts search query must be between 1 and 120 characters.",
+          message: "Say which name to look for, in at most 120 letters, such as: pnpm bluebox contacts search Mom",
         };
       }
 

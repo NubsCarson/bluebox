@@ -1,0 +1,109 @@
+// spec/call/errand.md, "Story: Say who, what and go, and read one answer"
+import type * as Call from "../gen/call.effect.vibe"
+import type { PickUpAsk, PickUpView } from "./pick-up.vibe"
+import type { EarlierCalls, LastTime, SetUpAsk, SetUpView, WholeEarlierCall } from "./agents.vibe"
+import type { FindAsk, FindView } from "./find.vibe"
+import type { AccountAtHome } from "./money-words.vibe"
+
+export type WishAsk =
+  | { readonly who: string; readonly what: string; readonly again?: boolean }
+  | { readonly wishId: string; readonly answer: string; readonly again?: boolean }
+  | { readonly wishId: string; readonly pick: readonly number[]; readonly again?: boolean }
+
+export interface PlaceToCall {
+  readonly name: string
+  readonly number: string
+  readonly street: string | null
+}
+
+export interface PlaceToPick extends PlaceToCall {
+  readonly town: string | null
+  readonly isGuess?: boolean
+  readonly label?: string
+}
+
+export type WishView =
+  | {
+      readonly state: "ready"
+      readonly wishId: string
+      readonly places: readonly PlaceToCall[]
+      readonly task: string
+      readonly says: string
+      readonly mayTell: readonly string[]
+      readonly calledFor: string
+      readonly asksAll: boolean
+      readonly there: string | null
+      readonly secondsToStop: number
+    }
+  | { readonly state: "choose"; readonly wishId: string; readonly found: readonly PlaceToPick[] }
+  | { readonly state: "ask"; readonly wishId: string; readonly question: string; readonly kind: "number" | "name" | "text"; readonly lookUp: string | null }
+  | { readonly state: "no"; readonly reason: string; readonly instead: string | null }
+
+export interface ErrandPlace {
+  readonly name: string
+  readonly number: string
+  readonly state: "waiting" | "calling" | "done" | "skipped"
+  readonly callId: string | null
+  readonly ending: Call.CallEnding | null
+  readonly answer: string | null
+}
+
+export interface FreeCallNote {
+  readonly wasUsed: boolean
+  readonly triesLeft: number
+}
+
+export interface ErrandView {
+  readonly errandId: string
+  readonly startedAt: number
+  readonly task: string
+  readonly places: readonly ErrandPlace[]
+  readonly ending: Call.CallEnding | null
+  readonly answer: string | null
+  readonly proof: string | null
+  readonly isWritingAnswer: boolean
+  readonly startedBy: string | null
+  readonly free: FreeCallNote | null
+}
+
+export type StartView =
+  | {
+      readonly state: "calling"
+      readonly errandId: string
+      readonly callId: string | null
+      readonly places: readonly PlaceToCall[]
+      readonly task: string
+      readonly says: string
+      readonly calledFor: string
+      readonly isFree: boolean
+      readonly there: string | null
+      readonly lastTime?: LastTime
+    }
+  | Exclude<WishView, { readonly state: "ready" }>
+
+export type AppAnswer<A> =
+  | { readonly ok: true; readonly gives: A }
+  | { readonly ok: false; readonly error: string; readonly message: string }
+
+export interface AppCalls {
+  readonly find: (asked: FindAsk) => Promise<AppAnswer<FindView>>
+  readonly start: (app: string, wish: WishAsk) => Promise<AppAnswer<StartView>>
+  readonly dial: (callId: string) => Promise<AppAnswer<null>>
+  readonly errands: () => Promise<AppAnswer<readonly ErrandView[]>>
+  readonly stop: (errandId: string) => Promise<AppAnswer<null>>
+  readonly past: (asked: { readonly search: string; readonly before: string }) => Promise<AppAnswer<EarlierCalls>>
+  readonly read: (callId: string) => Promise<AppAnswer<WholeEarlierCall>>
+  readonly forget: (callId: string) => Promise<AppAnswer<null>>
+  readonly forgetAll: () => Promise<AppAnswer<{ readonly deleted: number }>>
+  readonly setUp: (asked: SetUpAsk) => Promise<AppAnswer<SetUpView>>
+  readonly offersTheOwnVoice: (errandId: string) => Promise<AppAnswer<boolean>>
+  readonly pickUp: (asked: PickUpAsk) => Promise<AppAnswer<PickUpView>>
+  readonly account: () => Promise<AppAnswer<AccountAtHome>>
+}
+
+export interface SavedErrand {
+  readonly savedId: string
+  readonly name: string
+  readonly who: string
+  readonly what: string
+}

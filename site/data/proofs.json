@@ -1,0 +1,146 @@
+[
+  {
+    "claim": "The line for an AI agent is the one of the program",
+    "says": "Install Bluebox, so that",
+    "file": "docs/AGENTS.md",
+    "has": "Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh"
+  },
+  {
+    "claim": "Who asks is told that it is an AI",
+    "says": "says? it(?:'|’)s an AI",
+    "file": "packages/cli/src/the-truth.ts",
+    "has": "I'm an AI${callingFor(first)}"
+  },
+  {
+    "claim": "After Go the page shows whom it calls, waits three seconds and calls exactly that",
+    "says": "shows you who it will call|three seconds",
+    "file": "spec/console/calls.md",
+    "has": "counts three seconds down, or ten when it is night there, and then calls exactly that."
+  },
+  {
+    "claim": "Go is the only yes, and nothing else is asked",
+    "says": "press Go|presses? Go|Pressing Go",
+    "file": "spec/policy/index.md",
+    "has": "Pressing Go is the yes, and nothing has to be saved, allowed or unlocked before."
+  },
+  {
+    "claim": "The person can hang up at any time",
+    "says": "hang up at any",
+    "file": "spec/console/calls.md",
+    "has": "a button to hang up that never leaves the screen"
+  },
+  {
+    "claim": "A call ends after 30 minutes",
+    "says": "30 minutes",
+    "file": "spec/call/index.md",
+    "has": "longestCallMinutes = 30"
+  },
+  {
+    "claim": "When the money runs out it says goodbye and hangs up",
+    "says": "minutes run out|says goodbye and hangs up",
+    "file": "apps/console/src/calls/words.ts",
+    "has": "Bluebox said goodbye and hung up."
+  },
+  {
+    "claim": "About 7 cents a call minute",
+    "says": "7 cents",
+    "file": "spec/console/calls.md",
+    "has": "thoughtTokensInACallMinute = 7000"
+  },
+  {
+    "claim": "One plan, $9.99 a month",
+    "says": "\\$9\\.99\\b",
+    "file": "spec/core/plans.md",
+    "has": "$9.99 a month"
+  },
+  {
+    "claim": "Money that is not used stays",
+    "says": "stay yours",
+    "file": "spec/core/plans.md",
+    "has": "Money to spend never expires"
+  },
+  {
+    "claim": "There are ready voices, nobody has to copy their own",
+    "says": "ready voices?|ready ones",
+    "file": "spec/cloud/voices.md",
+    "has": "Nobody has to copy a voice before the first call."
+  },
+  {
+    "claim": "The sentence to read out loud is new each time and has random words",
+    "says": "random words|sentence is new",
+    "file": "spec/cloud/voices.md",
+    "has": "three random plain words"
+  },
+  {
+    "claim": "Only the own voice, 18 or older",
+    "says": "18 or older",
+    "file": "spec/cloud/voices.md",
+    "has": "they are 18 or older and that it is their own voice"
+  },
+  {
+    "claim": "An iPhone and a Mac with an Apple chip, macOS 14.4 or later",
+    "says": "macOS 14\\.4|Apple chip",
+    "file": "apps/mac/scripts/build.sh",
+    "has": "target=$arch-apple-macos14.4"
+  },
+  {
+    "claim": "The code is open, MIT license",
+    "says": "MIT license",
+    "file": "LICENSE",
+    "has": "MIT License"
+  },
+  {
+    "claim": "It refuses emergencies and never says card numbers, PINs and passwords",
+    "says": "refuses emergencies|never says a card number",
+    "file": "spec/call/errand.md",
+    "has": "a PIN or a password in it is not called, and nobody reads it: no brain, no service and no list."
+  },
+  {
+    "claim": "It keeps no recording",
+    "says": "keeps no recording",
+    "file": "spec/call/index.md",
+    "has": "Bluebox keeps no recording"
+  },
+  {
+    "claim": "Both sides stand on the screen as text while they are said",
+    "says": "as text while they|read along, both sides",
+    "file": "spec/console/calls.md",
+    "has": "Both sides are shown as text, while they are said"
+  },
+  {
+    "claim": "The errand and the first sentence are shown after Go and before the call",
+    "says": "the first sentence it will say",
+    "file": "spec/console/calls.md",
+    "has": "the first sentence it says"
+  },
+  {
+    "claim": "Everything that was said stays until the person deletes it",
+    "says": "until you delete it|the text stays",
+    "file": "spec/console/calls.md",
+    "has": "Earlier calls stay on the first page until the person deletes them"
+  },
+  {
+    "claim": "There is no build for Intel Macs",
+    "says": "Apple chip",
+    "file": "spec/mac/index.md",
+    "has": "and a build for Intel Macs, which needs an Intel Mac."
+  },
+  {
+    "claim": "Whoever says never to call again is not called again",
+    "says": "don't call me again",
+    "file": "spec/policy/index.md",
+    "has": "### Somebody who says never to call again is not called again"
+  },
+  {
+    "claim": "The switch \"Ask me before each call\" exists and is off",
+    "says": "Ask me before each call",
+    "file": "spec/policy/index.md",
+    "has": "### Asking before each call is one switch, off from the start"
+  },
+  {
+    "claim": "Cartesia hears and speaks, Cerebras thinks, Cloudflare is the spare",
+    "says": "Cerebras",
+    "file": "spec/cloud/ears.md",
+    "has": "The live ears are `Ink 2` at Cartesia."
+  }
+]

@@ -1,8 +1,9 @@
 // spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
 import type { Env } from "../env.vibe"
-import { Refused, json, readBytes, type Asked } from "../http.vibe"
-import { settlePayment, syncPlanOfCustomer } from "./payments.vibe"
+import { Refused, afterwards, json, readBytes, type Asked } from "../http.vibe"
+import { lookAtAFailedCharge, settlePayment, syncPlanOfCustomer } from "./payments.vibe"
+import { sendReceipts } from "./receipts.vibe"
 import { InvoicePayment, StripeEvent, listStripe, signedByStripe, type ToldAbout } from "./stripe.vibe"
 
 const MOST_EVENT_BYTES = 1_000_000
@@ -23,6 +24,10 @@ effect function paymentsBehind(env: Env, about: ToldAbout): readonly string[]!Re
 }
 
 export effect function lookAgain(env: Env, about: ToldAbout, now: number): readonly string[]!Refused {
+  if (about.object === "charge" && about.status === "failed" && about.id !== undefined) {
+    try lookAtAFailedCharge(env, about.id, now)
+    return []
+  }
   const payments = try paymentsBehind(env, about)
   for (const paymentId of payments) {
     try settlePayment(env, paymentId, now)
@@ -63,6 +68,7 @@ export effect function hearStripe(asked: Asked): Response!Refused {
     try orDie(
       tryPromise(() => env.DB.prepare("UPDATE stripe_events SET done_at = ? WHERE id = ?").bind(now, event.id).run()),
     )
+    afterwards(asked, sendReceipts(env, now))
   }
   return json(200, { received: true })
 }

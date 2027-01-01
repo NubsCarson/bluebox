@@ -24,14 +24,14 @@ export const connectCommand = defineCommand({
   flags: {
     allow: {
       kind: "string",
-      description: "Also allow: calls (prepare a call), relay (hear, answer and end a live call), safety (read safety settings and their numbers), or none",
+      description: "Also allow: calls (prepare a call), relay (hear, answer and end a live call), safety (read safety settings, without any number), or none",
     },
-    cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at blueboxphone.com" },
+    cloud: { kind: "string", description: "Address of the hosted service, when it is not the one that runs at app.blueboxphone.com" },
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
   },
   run: async ({ flags, positionals }, ctx) => {
-    const [{ CLOUD_ADDRESS, Links, PERMISSION_WORDS }, { askCloud: ask, describeSwitchOff, isSafeCloudAddress, readLink, saveLink, switchOffLink }, { resolveDataDir }] =
-      await Promise.all([import("@bluebox/core"), import("../link-client.ts"), import("../context.ts")]);
+    const [{ CLOUD_ADDRESS, Links, PERMISSION_WORDS }, { askCloud: ask, describeSwitchOff, readLink, saveLink, switchOffLink }, { isSafeCloudAddress }, { resolveDataDir }] =
+      await Promise.all([import("@bluebox/core"), import("../link-client.ts"), import("../cloud-address.ts"), import("../context.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const [what] = positionals;
     const extra = readChoices(flags.allow);

@@ -12,6 +12,7 @@ virtual-cable routing (e.g. BlackHole 2ch + Apple Continuity / FaceTime):
     runs 30 ms RMS VAD with automatic RX drain while speaking, transcribes
     utterances via Bluebox STT (`phonon-2`), writes them as JSON lines to
     stdout, and synthesizes the replies it reads from stdin onto the virtual mic.
+    With `--bridge` it asks no engine: utterances leave as sound, speech arrives as sound.
   - `devices`: List available CoreAudio devices as JSON.
 """
 
@@ -47,12 +48,15 @@ from bluebox_client import (
 
 DEFAULT_BLUEBOX_URL = os.environ.get("BLUEBOX_URL", "http://127.0.0.1:4290")
 DEFAULT_OUTPUT_DEVICE = "BlackHole 2ch"
+OWN_MICROPHONE = "Bluebox Sound"
 DEFAULT_TAP_PROCESSES = "Phone,FaceTime,avconferenced,callservicesd"
 DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_TAIL_MS = 150.0
 DEFAULT_VOICE_ID = "af_heart"
 DEFAULT_STT_MODEL = "phonon-2"
 MAX_TAP_ERR_LINES = 50
+# After this much quiet the hosted ears already get the words, while the bridge still waits whether more comes.
+EARLY_PAUSE_MS = 210.0
 
 DTMF_FREQS: dict[str, tuple[float, float]] = {
     "1": (697.0, 1209.0),
@@ -162,11 +166,18 @@ def _adapt_channels(mono: np.ndarray, channels: int) -> np.ndarray:
 
 
 def _far_end_player(device: str) -> Path | None:
-    """The tool that plays into the second end of BlackHole, which macOS does not turn down during a call."""
+    """The tool that plays into the second end of the virtual microphone, which macOS does not turn down during a call."""
     route = _default_tap_bin().with_name("bluebox-audio-route")
-    if not device.startswith("BlackHole") or not route.exists():
+    if not device.startswith((OWN_MICROPHONE, "BlackHole")) or not route.exists():
         return None
     return route if subprocess.run([str(route), "--far-end", device], capture_output=True, timeout=5).returncode == 0 else None
+
+
+def _resolve_output(device: str) -> tuple[int, dict[str, Any]]:
+    """The Bluebox sound is only a microphone. What it says goes into its second end, which no list of devices shows."""
+    if device.strip() == OWN_MICROPHONE and _far_end_player(OWN_MICROPHONE) is not None:
+        return -1, {"name": OWN_MICROPHONE, "max_output_channels": 2}
+    return resolve_device(device, need_output=True)
 
 
 def _play_far_end(route: Path, device: str, samples: np.ndarray, sample_rate: int, stop_event: threading.Event | None) -> None:
@@ -253,7 +264,7 @@ def play_audio_samples(
     tail_ms: float = DEFAULT_TAIL_MS,
     stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
-    out_idx, out_info = resolve_device(output_device, need_output=True)
+    out_idx, out_info = _resolve_output(output_device)
     normalized = normalize_telephony_audio(samples_mono)
     resampled = resample_f32(normalized, src_rate, sample_rate)
     padded = append_silence_tail(resampled, sample_rate, tail_ms=tail_ms)
@@ -387,6 +398,12 @@ class RmsVadSegmenter:
             return utterance
         return None
 
+    def has_paused_for(self, frames: int) -> bool:
+        return self._speaking and self._silent_count == frames and self._voiced_count >= self.min_voiced_frames
+
+    def words_so_far(self) -> np.ndarray:
+        return np.concatenate(self._active)
+
     def flush(self) -> np.ndarray | None:
         if self._speaking and self._active and self._voiced_count >= self.min_voiced_frames:
             utterance = np.concatenate(self._active)
@@ -508,7 +525,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
     )
 
     # Validate output device eagerly so failures happen immediately at startup
-    out_idx, out_info = resolve_device(args.output_device, need_output=True)
+    out_idx, out_info = _resolve_output(args.output_device)
     out_channels = min(2, max(1, int(out_info.get("max_output_channels", 1))))
     if args.monitor_device:
         resolve_device(args.monitor_device, need_output=True)
@@ -660,6 +677,62 @@ def cmd_duplex(args: argparse.Namespace) -> int:
             }
         )
 
+    speaker: Any = None
+    far_end: Any = None
+    line_sound: Any = None
+    early_frames = max(1, int(round(EARLY_PAUSE_MS / float(frame_ms))))
+    if args.bridge:
+        from bluebox_bridge import BridgeSpeaker, DevicePlace, FarEndPlace, FarEndPlayers, Listener, SharedPlace, StopOrHush, WithMonitor
+
+        route = None if shared_duplex_device else _far_end_player(str(out_info.get("name", "")))
+        far_end = None if route is None else FarEndPlayers(route, str(out_info["name"]), args.sample_rate)
+
+        def open_place(stop: StopOrHush) -> Any:
+            place: Any = (
+                SharedPlace(shared_tx_queue, out_channels, stop)
+                if shared_duplex_device
+                else FarEndPlace(far_end.take(), args.sample_rate, stop)
+                if far_end is not None
+                else DevicePlace(out_idx, out_info, args.sample_rate, stop)
+            )
+            if not args.monitor_device:
+                return place
+            mon_idx, mon_info = resolve_device(args.monitor_device, need_output=True)
+            return place if mon_idx == out_idx else WithMonitor(place, lambda: DevicePlace(mon_idx, mon_info, args.sample_rate, stop))
+
+        def mark_speaking(is_speaking: bool) -> None:
+            if not drain_while_speaking:
+                return
+            if is_speaking:
+                speaking_event.set()
+            else:
+                post_speak_guard_until[0] = time.monotonic() + 0.12
+                speaking_event.clear()
+
+        listener = Listener(call_id, encode_wav_pcm16)
+        if args.line:
+            from bluebox_line import LineSound
+
+            line_sound = LineSound(call_id, emit_json)
+
+        def handle_utterance(utterance_f32: np.ndarray, capture_rate: int) -> None:
+            is_cut = utterance_f32.size >= max_turn_frames * capture_rate * frame_ms // 1000
+            quiet_ms = 0.0 if is_cut else silence_hold_frames * float(frame_ms)
+            listener.end(raise_quiet(utterance_f32), capture_rate, quiet_ms, early_frames * float(frame_ms))
+
+        def handle_pause(capture_rate: int) -> None:
+            listener.pause(raise_quiet(vad.words_so_far()), capture_rate, early_frames * float(frame_ms))
+
+        speaker = BridgeSpeaker(
+            call_id=call_id,
+            sample_rate=args.sample_rate,
+            tail_ms=args.tail_ms,
+            open_place=open_place,
+            other_side_talks=lambda: vad.is_speaking,
+            speaking=mark_speaking,
+            stop=stop_event,
+        )
+
     # Stdin JSONL command reader thread
     def stdin_loop() -> None:
         if sys.stdin is None or sys.stdin.closed:
@@ -682,7 +755,9 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 if ctype == "stop":
                     stop_event.set()
                     break
-                if ctype == "speak":
+                if speaker is not None and ctype in {"speak", "sound", "said", "drop", "hush"}:
+                    speaker.take(cmd)
+                elif ctype == "speak":
                     text = str(cmd.get("text", ""))
                     v_id = cmd.get("voiceId") or cmd.get("voice_id")
                     m_id = cmd.get("modelId") or cmd.get("model_id")
@@ -891,11 +966,22 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 vad.reset()
                 continue
 
+            if line_sound is not None:
+                line_sound.push(frame, capture_rate[0])
+                vad.push_frame(frame)
+                continue
+
             utterance = vad.push_frame(frame)
             if utterance is not None:
                 handle_utterance(utterance, capture_rate[0])
+            elif speaker is not None and early_frames < silence_hold_frames and vad.has_paused_for(early_frames):
+                handle_pause(capture_rate[0])
     finally:
         stop_event.set()
+        if speaker is not None:
+            speaker.close()
+        if far_end is not None:
+            far_end.close()
         if in_stream is not None:
             try:
                 in_stream.stop()
@@ -961,6 +1047,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable RX draining during playback (useful for same-device loopback self-tests)",
     )
+    p_dup.add_argument("--bridge", action="store_true", help="Ask no engine: give out utterances as sound and play the sound that arrives on stdin")
+    p_dup.add_argument("--line", action="store_true", help="With --bridge: give out all the sound of the line, not only utterances")
     p_dup.add_argument("--call-id", default=None, help="Call ID for JSONL events")
     p_dup.add_argument("--exit-on-stdin-eof", action="store_true", help="Exit cleanly when stdin closes")
 
