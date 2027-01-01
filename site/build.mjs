@@ -465,7 +465,7 @@ function forAssistants(pages, { truth, facts: { ours } }) {
 > Bluebox makes a person's phone calls for them, over their own iPhone and from their own number. ${truth.open ? "It is open in the US." : `It is not open yet, and nothing is for sale today. Whoever wants it leaves an email address at ${ADDRESS}/get and gets one mail when it is their turn.`}
 
 - The person types who to call and what they want, for example "Move my dentist to next week, not before 10".
-- The first thing the other side hears is that it is an AI: "${ours["first-words"]}"
+- The first thing the other side hears is for whom it calls: "${ours["first-words"]}" If they ask, it says it's an AI.
 - Pressing Go is the only yes. Bluebox then shows the name, the number and the errand, waits three seconds and calls. Nothing has to be saved or allowed before. One button stops it at any time, and the person can read along.
 - An AI app that the person connected once can start a call for them. A switch "Ask me before each call" exists and is off from the start.
 - Whoever says on the phone never to be called again is not called again by that person's Bluebox.
@@ -475,7 +475,7 @@ function forAssistants(pages, { truth, facts: { ours } }) {
 - A call ends after 30 minutes at the latest.
 - ${truth.callsWithoutOwnVoice ? "It speaks in a ready voice, or in a copy of the person's own voice, if they want. Only the own voice can be copied." : "Today a call needs a copy of the person's own voice first. Only their own voice can be copied."}
 - ${ours["first-call"]} At most 3 minutes, with a ready voice, and no card. After that a plan pays. It is one call for each person and one for each Mac, as long as the free calls of that day last. When nobody picks up, it is still there, for up to 3 tries.
-- ${truth.pricesConfirmed ? "Prices" : "Planned prices"}: ${ours.minute} a call minute. Starter ${ours.starter}, Creator ${ours.creator} or Studio ${ours.studio} a month. Within 7 days after the first payment the money that was not used is given back.
+- ${truth.pricesConfirmed ? "Prices" : "Planned prices"}: ${ours.minute} a call minute. One plan: ${ours.plan} a month, which is ${ours["plan-calls"]}, with all ready voices and one copy of the own voice. Whoever used it up can add ${ours["top-ups"]}. Within 7 days after the first payment the money that was not used is given back.
 - ${truth.holdTestPassed ? "It waits on hold and presses menu keys. The call log shows how well." : "Waiting on hold, phone menus, voicemail and long goodbyes are not proven in a real call yet."}
 - Other tools can show a person's own number, too. See the comparison below.
 

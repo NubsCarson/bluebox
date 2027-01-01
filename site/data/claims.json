@@ -18,7 +18,7 @@
     },
     {
       "never": "\\b(?:indistinguishable|human.like|sounds? exactly like|nobody will notice)\\b",
-      "why": "It says that it is an AI. Never sell the opposite."
+      "why": "Who asks is told that it is an AI. Never sell the opposite."
     },
     {
       "never": "\\b(?:blazing|lightning.fast|instantly|in seconds|within seconds|in no time|real.time(?! text))\\b",
@@ -39,6 +39,10 @@
     {
       "never": "\\blorem ipsum|\\bTODO\\b|\\bTBD\\b|undefined|\\[object|\\bNaN\\b",
       "why": "Something was left behind."
+    },
+    {
+      "never": "\\b(?:says?|said) (?:so |it |this )?(?:first|at once|at the start) that it(?: is|'s) an? (?:AI|robot)\\b|\\bsays so first\\b|\\bI(?:'|’)m an AI, calling for\\b|\\balways says (?:that )?it",
+      "why": "Since December 31: it says for whom it calls, and who asks is told that it is an AI."
     }
   ],
   "claims": [
@@ -158,7 +162,12 @@
   "everywhere": [
     {
       "fact": "first-call",
-      "on": ["/", "/prices", "/get", "/llms.txt"],
+      "on": [
+        "/",
+        "/prices",
+        "/get",
+        "/llms.txt"
+      ],
       "why": "The same sentence everywhere, also in the description for search engines."
     }
   ],
@@ -166,6 +175,10 @@
     {
       "says": "\\bno free (?:one|calls?|plan|minutes?)\\b|\\bfree (?:plan|minutes)\\b|\\bfree forever\\b|\\bno strings\\b|\\bnothing else is free\\b|\\bnothing (?:at Bluebox )?is free\\b|\\bours sends a bill\\b|\\beverybody pays\\b",
       "why": "The first call is free since December 31, 2026."
+    },
+    {
+      "says": "\\bfrom \\$9\\b|\\$(?:9|19|39)\\b(?!\\.\\d)|\\bthree plans\\b|\\bplans (?:start|from)\\b",
+      "why": "One plan since December 31, 2026: $9.99 a month, and no \"from\"."
     }
   ],
   "planned": "\\b(?:planned|plan(?:s|ned)? (?:are|is)|not open|once it is open|not for sale|Nothing is for sale|when it opens)\\b",

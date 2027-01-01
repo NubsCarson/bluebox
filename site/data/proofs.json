@@ -1,9 +1,9 @@
 [
   {
-    "claim": "It says first that it is an AI, in these words",
-    "says": "says? (?:first )?that it is an AI|I'm an AI, calling for",
-    "file": "spec/call/index.md",
-    "has": "Bluebox itself puts this sentence together and says it, never the brain, on every call that can reach a real phone"
+    "claim": "Who asks is told that it is an AI",
+    "says": "says? it(?:'|’)s an AI",
+    "file": "packages/cli/src/first-words.ts",
+    "has": "Yes, I'm an AI"
   },
   {
     "claim": "After Go the page shows whom it calls, waits three seconds and calls exactly that",
@@ -42,10 +42,10 @@
     "has": "thoughtTokensInACallMinute = 7000"
   },
   {
-    "claim": "Plans for $9, $19 and $39",
-    "says": "\\$(?:9|19|39)\\b(?!\\.)",
+    "claim": "One plan, $9.99 a month",
+    "says": "\\$9\\.99\\b",
     "file": "spec/core/plans.md",
-    "has": "`Starter` is $9 a month with one copied voice, `Creator` is $19 with three and `Studio` is $39 with ten."
+    "has": "$9.99 a month"
   },
   {
     "claim": "Money that is not used stays",
@@ -78,12 +78,6 @@
     "has": "target=$arch-apple-macos14.4"
   },
   {
-    "claim": "The AI sentence can't be switched off for a real call",
-    "says": "no switch for it",
-    "file": "spec/call/index.md",
-    "has": "The setting for the AI sentence counts for practice calls only"
-  },
-  {
     "claim": "The code is open, MIT license",
     "says": "MIT license",
     "file": "LICENSE",
@@ -111,7 +105,7 @@
     "claim": "The errand and the first sentence are shown after Go and before the call",
     "says": "the first sentence it will say",
     "file": "spec/console/calls.md",
-    "has": "the first sentence it says, in which it says that it is an AI"
+    "has": "the first sentence it says"
   },
   {
     "claim": "Everything that was said stays until the person deletes it",

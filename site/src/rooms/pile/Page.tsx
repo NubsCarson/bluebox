@@ -74,7 +74,7 @@ export default function Front({ house }: { readonly house: House }) {
     <main ref={show} className="pile" data-in-house="" data-plain={plain || undefined} data-early={(!plain && !play) || undefined}>
       <canvas ref={canvasRef} aria-hidden="true" />
       <h1 className={plain ? "plain-title" : play ? "bb-only" : "early-title"}>Never make a phone call again.</h1>
-      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call, from your own number, says that it is an AI, and comes back with the answer. Only your mother you call yourself.</p>
+      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call, from your own number, says for whom it calls, and comes back with the answer. If they ask, it says it&apos;s an AI. Only your mother you call yourself.</p>
       <div ref={speechRef} className="speech" data-who={said?.who} data-on={said && !house.lifted ? "" : undefined} aria-live="polite">
         {said ? <p key={said.text}>{said.text}</p> : null}
         {said?.hang ? (

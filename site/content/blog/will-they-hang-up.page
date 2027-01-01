@@ -12,7 +12,7 @@ updated: 2026-12-31
 ---
 
 ::: short
-Often, yes. In October 2026 a startup had an AI call {{sf-test}} businesses in San Francisco. About one in three of the people who picked up went on talking after they heard that it was an AI. Vets and dentists were the most patient. Bars and dry cleaners hung up the most. It is rude when it wastes their time or hides what it is.
+Often, yes. In October 2026 a startup had an AI call {{sf-test}} businesses in San Francisco. About one in three of the people who picked up went on talking after they heard that it was an AI. Vets and dentists were the most patient. Bars and dry cleaners hung up the most. It is rude when it wastes their time or lies about what it is.
 :::
 
 ## The test
@@ -62,13 +62,13 @@ Somebody at a counter puts down a hot tray, wipes a hand, picks up the phone, an
 | Friday at 8 pm, to a small restaurant | Rude, whoever calls |
 | Wishing somebody a happy birthday | There is a word for this, and we don't print it |
 
-The rudest one is the AI that says "um" on purpose. People don't mind a machine nearly as much as they mind finding out.
+The rudest one is the AI that gets asked and says no. People don't mind a machine nearly as much as they mind a lie.
 
 ## What we take from it
 
 We are building a caller ourselves. Our reading of all this, with nothing proved yet:
 
-1. **Say it first, and say for whom.** "{{first-words}}" The shop finds out anyway. The only question is if it feels cheated when it does.
+1. **Say for whom, and never lie about the rest.** "{{first-words}}" If they ask, it says it's an AI. At once, and without a speech.
 2. **Ask in the same breath.** A real question from a real customer. Fewer people hang up in the middle of "do you have a table for four tonight".
 3. **One question, one answer, goodbye.** The shop has other customers, and they are standing there.
 4. **Let them say no.** Then it is your turn to call. With your mouth.
@@ -91,8 +91,8 @@ And if you feel like asking the AI how its day is going: it has no day. But than
 ## Questions
 
 ::: faq
-Q: Would more people stay on if the AI didn't say that it is one?
-A: Probably, for a while. Then they find out, and the next caller pays for it. That could be you, with a real problem.
+Q: Does yours say that it is an AI?
+A: If they ask, it says it's an AI. It says for whom it calls in any case. If that makes people stay or go, we have not measured.
 Q: Does it help if the call comes from my own number?
 A: At least they can call you back. If more people pick up or stay on, we have not measured. [Who calls from whose number](/blog/whose-number).
 Q: May I hang up on an AI?

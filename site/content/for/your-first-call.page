@@ -2,7 +2,7 @@
 path: /for/your-first-call
 search: free ai phone call
 title: A free AI phone call: how your first one works
-description: Your first call is free. Then from $9 a month (planned). One real call, at most 3 minutes, with a ready voice, no card. Not open yet.
+description: Your first call is free. Then $9.99 a month (planned). One real call, at most 3 minutes, with a ready voice, no card. Not open yet.
 h1: Your first call is free. Pick the one you dread.
 lead: One real call, no card. You can spend it on the opening hours of a bakery. Or on the call that has been on your list since spring.
 card: Planned: one call, three minutes, no card. And which one to pick.
@@ -22,7 +22,7 @@ On the day it opens, there are three steps.
 2. Sign in with your email.
 3. Make your first call. It is free.
 
-You write who to call and what you want, and you press Go. It says first that it is an AI. You read along, and you can hang up at any time. You can also make toast.
+You write who to call and what you want, and you press Go. If they ask, it says it's an AI. You read along, and you can hang up at any time. You can also make toast.
 
 ## Pick a short one
 
@@ -57,9 +57,9 @@ A: Your own voice needs a plan. The free call speaks with a ready voice.
 Q: How often can I do that?
 A: Once for each person and once for each Mac. Free calls also have a limit for each day, for everybody together.
 Q: And if the free calls of that day are gone?
-A: Then it tells you so before it calls. Try tomorrow, or start for {{starter}}.
+A: Then it tells you so before it calls. Try tomorrow, or start for {{plan}}.
 Q: What do the calls after it cost?
-A: A call minute is {{minute}}, and plans start at {{starter}} a month. These are planned prices. [All prices](/prices).
+A: A call minute is {{minute}}. There is one plan, {{plan}} a month, and you can add more when it is used up. These are planned prices. [All prices](/prices).
 :::
 
 ::: bluebox

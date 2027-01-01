@@ -40,7 +40,7 @@ Put this next to you before you dial:
 - for a vet: the name of the animal, and what it is. "Kevin" is not always clear.
 
 ::: script
-You: Hi, this is Ann Miller. I need to move my appointment on Tuesday at 3. Do you have something next week, after 10 in the morning?
+You: Hi, this is Rose Miller. I need to move my appointment on Tuesday at 3. Do you have something next week, after 10 in the morning?
 They: We're full. The next free one is in three weeks.
 You: I'll take it. And if somebody cancels before that, could you call me?
 They: Sure. So that's the 26th at 11.
@@ -63,10 +63,10 @@ An AI can ask for a time as well. Here is an example of how that sounds:
 0:13 Front desk: Oh. Okay. Wednesday at 9?
 0:16 Bluebox: That's too early for her. Do you have something after 10?
 0:21 Front desk: Thursday at 10:30.
-0:23 Bluebox: Thursday at 10:30, for Ann Miller. Thank you, goodbye.
+0:23 Bluebox: Thursday at 10:30, for Rose Miller. Thank you, goodbye.
 = Moved. Thursday at 10:30.
 == They offered 9. It remembered that you are not a morning person.
-% An example. Ann and the dentist are made up.
+% An example. Rose and the dentist are made up.
 :::
 
 Will a front desk talk to an AI? In one test vets and dentists were the most patient of all{{^sf-test}}. [The rest of that test was less nice](/blog/will-they-hang-up).

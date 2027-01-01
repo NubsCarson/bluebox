@@ -113,23 +113,24 @@ export const LEAVING: Readonly<Record<string, Scene>> = {
   "9": joke(blue, "FROM", "THE TOP.", ["Everything you put off is back.", "It missed you."]),
 };
 
-const PRICE: Beat = { loud: 1.25, l: "FROM $9\nA MONTH", r: "ABOUT 7¢\nA MINUTE", both: "FROM $9\nA MONTH.\nABOUT 7¢\nA MINUTE.", picture: SALE, aloud: "From $9 a month, and about 7 cents a call minute. Planned prices." };
-const FREE: Beat = { l: "YOUR\nFIRST CALL\nIS FREE.", r: "THEN\nFROM $9\nA MONTH.", both: "YOUR FIRST CALL\nIS FREE. THEN FROM\n$9 A MONTH.", aloud: FIRST_CALL.join(" ") };
+const PRICE: Beat = { loud: 1.25, l: "$9.99\nA MONTH", r: "ABOUT 7¢\nA MINUTE", both: "$9.99\nA MONTH.\nABOUT 7¢\nA MINUTE.", picture: SALE, aloud: "$9.99 a month, and about 7 cents a call minute. Planned prices." };
+const FREE: Beat = { l: "YOUR\nFIRST CALL\nIS FREE.", r: "THEN\n$9.99\nA MONTH.", both: "YOUR FIRST CALL\nIS FREE. THEN\n$9.99 A MONTH.", aloud: FIRST_CALL.join(" ") };
 const NEEDS: Note = ["Needs an iPhone, and a Mac with an Apple chip.", "Planned price. In the US first. Not open yet."];
 const LEGAL = [["Privacy", "/privacy"], ["Terms", "/terms"]] as const;
+const WRITE_TO_US = ["Tell us on GitHub. Everybody can read it", "https://github.com/NubsCarson/bluebox/issues"] as const;
 const HOW_FREE = ["First call: at most 3 minutes, no card", "/for/your-first-call"] as const;
 
 export const SHORT: Readonly<Record<string, Scene>> = {
   "/prices": {
     world: sale,
     get: "Not open yet",
-    note: ["About 7 cents a minute. What is left never expires. Dave did.", "Planned prices. Also $19 and $39, for people with more problems.", HOW_FREE],
+    note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan, planned price. More problems? Add $10, $25 or $100.", HOW_FREE],
     beats: [{ ...PRICE, moves: [TAPE], stay: 3.6 }, { l: "BUT WAIT.", r: "THE FIRST\nONE IS\nFREE.", stay: 2.4, picture: SALE, moves: [TAPE] }, { ...FREE, picture: SALE, moves: [WORN] }],
-    again: [{ ...joke(sale, "STILL", "$9.", ["We checked.", "Planned prices. They were planned last time, too."], { picture: SALE, moves: [TAPE] }), get: "Not open yet" }],
+    again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Planned prices. They were planned last time, too."], { picture: SALE, moves: [TAPE] }), get: "Not open yet" }],
   },
   "/how": {
     world: call,
-    note: ["It calls from your own number and says first that it is an AI.", "You read along, you can hang up, and you get the answer."],
+    note: ["It calls from your own number. If they ask, it says it's an AI.", "You read along, you can hang up, and you get the answer."],
     beats: [{ l: "WHO?\nWHAT?\nGO.", r: "A NUMBER.\nA MISSION.\nIT CALLS.", both: "WHO? A NUMBER.\nWHAT? A MISSION.\nGO. IT CALLS.", rows: true, aloud: "Who? A number. What? A mission. Go. It calls." }],
     again: [joke(call, "THERE IS NO", "STEP FOUR.", ["We looked.", "Who. What. Go."])],
   },
@@ -137,17 +138,17 @@ export const SHORT: Readonly<Record<string, Scene>> = {
     world: milk,
     note: ["It can't wait on hold, press menu keys or pick up yet. We know.", "It is not open yet.", ...LEGAL],
     beats: [
-      { l: "IT IS\nAN AI.", r: "IT SAYS\nSO FIRST.", both: "IT IS AN AI.\nIT SAYS SO\nFIRST.", stay: 2.8 },
+      { l: "IT IS\nAN AI.", r: "ASK, AND\nIT SAYS SO.", both: "IT IS AN AI.\nASK, AND IT\nSAYS SO.", stay: 2.8, aloud: "It is an AI. If they ask, it says it's an AI." },
       { l: "IT CAN'T\nHOLD.", r: "YET. DAVE\nCAN.", both: "IT CAN'T HOLD.\nYET. DAVE CAN." },
     ],
     again: [
-      joke(milk, "IT IS STILL", "AN AI.", ["It said so first.", "You can hang up on it, any time. It takes it well."]),
+      joke(milk, "IT IS STILL", "AN AI.", ["Ask it again. Same answer.", "You can hang up on it, any time. It takes it well."]),
       joke(milk, "ARE THEY", "OPEN?", ["If that is all you want to know, Gemini calls for free.", "We call from your own number. And we bring Dave."]),
     ],
   },
   "/help": {
     world: night,
-    note: ["Nothing is open yet, so nothing is broken yet.", "The AI is up, though. Press 1."],
+    note: ["Nothing is open yet, so nothing is broken yet.", "The AI is up, though. Press 1.", WRITE_TO_US],
     beats: [{ l: "THERE IS\nONE.", r: "THEY ARE\nASLEEP.", both: "THERE IS ONE.\nTHEY ARE\nASLEEP.", noise: "snore" }],
     again: [joke(night, "FIVE MORE", "MINUTES.", ["That was at seven.", "The AI is up, though. Press 1."], { noise: "snore" })],
   },

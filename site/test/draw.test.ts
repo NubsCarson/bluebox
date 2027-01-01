@@ -31,7 +31,7 @@ describe("The pages as files, before anything runs", () => {
 
   test("The front page says without a click what it is, what it costs, what it needs, and that it is not open", () => {
     const words = textOf(pages.get("/") ?? "");
-    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then from $9 a month (planned).", "an iPhone and a Mac with an Apple chip", "Not open yet"]) expect(words).toContain(fact);
+    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then $9.99 a month (planned).", "an iPhone and a Mac with an Apple chip", "Not open yet"]) expect(words).toContain(fact);
   });
 
   test("No page says any more that there is no free call, or that everything costs", () => {
@@ -44,6 +44,11 @@ describe("The pages as files, before anything runs", () => {
       expect([path, (html.match(/type="email"/g) ?? []).length]).toEqual([path, path === "/get" ? 1 : 0]);
       expect([path, textOf(html).includes("Get Bluebox")]).toEqual([path, false]);
     }
+  });
+
+  test("A call begins with the person it is for, and who asks is told that it is an AI", () => {
+    expect(textOf(pages.get("/truth") ?? "")).toContain("If they ask, it says it's an AI.");
+    for (const [path, html] of pages) expect([path, /says (?:so )?first|first sentence says|I'm an AI, calling/i.exec(textOf(html))?.[0]]).toEqual([path, undefined]);
   });
 
   test("No page promises to wait on hold", () => {

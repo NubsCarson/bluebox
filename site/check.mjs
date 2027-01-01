@@ -195,7 +195,7 @@ function readSources() {
     }
     if (page.kind !== "app" && page.updated > today) wrong(page.file, "was updated in the future");
     for (const address of page.next) if (!pages.some((other) => other.path === address)) wrong(page.file, `"next" names a page that does not exist: ${address}`);
-    const prices = keys.filter((key) => /^(?:minute|one-minute-call|ten-minute-call|starter|creator|studio)/.test(key));
+    const prices = keys.filter((key) => /^(?:minute|one-minute-call|ten-minute-call|plan)/.test(key));
     const built = path.join(HERE, ".cache/preview", fileOf(page.path));
     if (prices.length > 0 && !truth.pricesConfirmed && fs.existsSync(built) && !new RegExp(rules.planned, "i").test(textOf(fs.readFileSync(built, "utf8")))) wrong(page.file, "names our price and does not say that it is planned");
     if (page.kind !== "app" && lengthOf(page) < 350) wrong(page.file, `only ${lengthOf(page)} words`);

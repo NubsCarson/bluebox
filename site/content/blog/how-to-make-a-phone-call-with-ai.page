@@ -29,7 +29,7 @@ In Gemini it goes like this: open the app or the website, choose Task, say which
 ## An errand that works
 
 ::: script
-You type: Call Miller Dental. I can't come on Tuesday at 3. Ask for a time next week, after 10. Thursday is best. The name is Ann Miller.
+You type: Call Miller Dental. I can't come on Tuesday at 3. Ask for a time next week, after 10. Thursday is best. The name is Rose Miller.
 :::
 
 One that does not work: "Sort out the dentist." The AI will do something with that. You won't like it.
@@ -47,7 +47,7 @@ Leave out card numbers, passwords, your date of birth and everything about your 
 | To ask from inside ChatGPT or Claude | Telebee{{^telebee}} | A US or Canadian number that comes with the plan | {{telebee-price}}, after a free trial |
 | To pay per call, without a plan | CallForMe{{^callforme}} | Not stated | {{callforme-price}} |
 | To use what you already pay for | Grok Bot or Muse | Grok: a temporary number, or yours after you verify it{{^grok-number}}. Muse: a Meta number{{^muse-help}} | Grok from {{grok-price}}, Muse from {{muse}} |
-| Your own iPhone to dial while your Mac talks | Bluebox, ours | Your number | Not open yet. Planned: the first call is free, up to 3 minutes, no card. Then from {{starter}} a month |
+| Your own iPhone to dial while your Mac talks | Bluebox, ours | Your number | Not open yet. Planned: the first call is free, up to 3 minutes, no card. Then {{plan}} a month |
 
 "Not stated" means that we did not find it on their pages. It does not mean no. Mitra, Dropcall, OpenCall, Genspark, DialMCP and CALL-E call, too. They stand in [the table about whose number they show](/blog/whose-number).
 
@@ -63,7 +63,7 @@ Not by itself, for most people. In December 2026 OpenAI was testing it with a sm
 
 **They put it on hold.** Google's Call for Me{{^pixel}}, Vita{{^vita}}, Telebee{{^telebee}} and CallForMe{{^callforme}} say that they wait. We did not test them. If you only want somebody to listen to the music, Hold Assist does that for free on an iPhone 12 or newer{{^apple-hold}}. You do the talking. [How it works](/blog/stop-waiting-on-hold).
 
-**They find out halfway that it is an AI.** Gemini says it at the start. Telebee{{^telebee}} and CallForMe{{^callforme}} say it when somebody asks. You can tell Telebee to say it first. Do that.
+**They find out halfway that it is an AI.** Gemini says it at the start. Telebee{{^telebee}} and CallForMe{{^callforme}} say it when somebody asks. You can tell Telebee to say it first. Ours says for whom it calls. If they ask, it says it's an AI.
 
 ## When Bluebox is not the right one
 
@@ -76,7 +76,7 @@ We make it, so you should hear this from us. Take something else if:
 - **You want somebody to pick up when people call you.** Ours only makes calls. Mitra{{^mitra}} and Telebee{{^telebee}} also take them.
 - **It is one quick question.** "Are you open on Monday?" Gemini is enough.
 
-So who is it for? Somebody who has both machines and wants the dentist to see their own number, because it is their own phone that calls. It says first that it is an AI and for whom it calls. You read along, you can hang up, and it keeps no recording.
+So who is it for? Somebody who has both machines and wants the dentist to see their own number, because it is their own phone that calls. It says for whom it calls. If they ask, it says it's an AI. You read along, you can hang up, and it keeps no recording.
 
 ## Calls you should make yourself
 
@@ -94,7 +94,7 @@ A: Yes, several can. Google does it on newer Pixels. Others do it after you prov
 Q: Can it call outside the US?
 A: Gemini{{^gemini-web}}, Vita{{^vita}} and Muse{{^muse-help}} call US numbers only. Telebee{{^telebee}} and DialMCP{{^dialmcp}} also call Canada. Genspark tries other countries as well, and says that phone companies there can block it{{^genspark}}.
 Q: Am I allowed to do this?
-A: That depends on where you live and whom you call, and we are not lawyers. Google leaves out businesses in four US states because of the rules there{{^gemini-web}}. What is decent everywhere: say first that it is an AI, call once, and stop when they say no.
+A: That depends on where you live and whom you call, and we are not lawyers. Google leaves out businesses in four US states because of the rules there{{^gemini-web}}. What is decent everywhere: say for whom it calls, tell the truth when they ask if it is an AI, call once, and stop when they say no.
 Q: Did you try them all?
 A: No. We read their own pages on the day you see at the sources. If something is wrong here, it changed, or we were.
 :::

@@ -31,15 +31,14 @@ const BLUE = "Bluebox";
 const hello: Beat = {
   who: "blue",
   name: BLUE,
-  say: "Hi Kyle. I'm an AI, calling for Dave. He'd like to cancel.",
+  say: "Hi Kyle. I'm calling for Dave. He'd like to cancel.",
   show: [
     [0, "HI KYLE."],
-    [600, "I'M AN AI"],
-    [1330, "CALL|ING FOR DAVE"],
-    [2150, "HE'D LIKE TO CANCEL"],
+    [600, "I'M CALL|ING FOR DAVE"],
+    [1630, "HE'D LIKE TO CANCEL"],
   ],
   voice: { file: "blue-b1" },
-  takes: 3020,
+  takes: 2500,
   then: 550,
 };
 
@@ -88,7 +87,7 @@ export const ERRANDS: readonly Errand[] = [
     ],
     beats: [
       plumber("plumber-p1", "It's Sunday.", [[0, "IT'S SUNDAY."]], 990, 450),
-      { who: "blue", name: BLUE, say: "I'm an AI, calling for Dave.", show: [[0, "I'M AN AI"], [760, "CALL|ING FOR DAVE"]], voice: { file: "blue-b1", from: 0.6, to: 2.1 }, takes: 1500, then: 500 },
+      { who: "blue", name: BLUE, say: "I'm calling for Dave.", show: [[0, "I'M CALL|ING FOR DAVE"]], voice: { file: "blue-b1", from: 0.6, to: 1.6 }, takes: 1000, then: 500 },
       plumber("plumber-p2", "Is Dave okay?", [[0, "IS DAVE OKAY?"]], 1640, 500),
       { who: "blue", name: BLUE, say: "He's dead.", show: [[0, "HE'S DEAD."]], voice: { file: "blue-b2" }, takes: 810, then: 1500, photo: "blue" },
       plumber("plumber-p3", "So, no rush.", [[0, "SO, NO RUSH."]], 1300, 800),

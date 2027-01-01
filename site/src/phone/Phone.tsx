@@ -109,7 +109,7 @@ function Print({ note: [first, second, ...doors], ref }: { readonly note: Note; 
       {doors.length > 0 ? (
         <p>
           {doors.map(([name, to]) => (
-            <a key={to} href={href(to)}>
+            <a key={to} href={to.startsWith("/") ? href(to) : to}>
               {name}
             </a>
           ))}
