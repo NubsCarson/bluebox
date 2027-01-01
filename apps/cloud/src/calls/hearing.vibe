@@ -1,0 +1,119 @@
+// spec/cloud/ears.md, "Story: Be heard right and at once"
+export const PHONE_RATE = 8_000
+const FRAME_BYTES = 160
+const LOUD = 700
+const FRAMES_TO_START = 3
+const FRAMES_KEPT_BEFORE = 10
+const QUIET_FRAMES_TO_END = 25
+const MOST_FRAMES = 750
+const FEWEST_FRAMES = 8
+
+export interface Ear {
+  readonly talking: boolean
+  readonly loud: number
+  readonly quiet: number
+  readonly frames: readonly Uint8Array[]
+}
+
+export const LISTENING: Ear = { talking: false, loud: 0, quiet: 0, frames: [] }
+
+function sampleOf(coded: number): number {
+  const bits = ~coded & 0xff
+  const size = ((((bits & 0x0f) << 3) + 0x84) << ((bits >> 4) & 7)) - 0x84
+  return (bits & 0x80) === 0 ? size : -size
+}
+
+function mulawOf(sample: number): number {
+  const sign = sample < 0 ? 0x80 : 0x00
+  const clamped = Math.min(32_635, Math.abs(sample)) + 0x84
+  let exponent = 7
+  for (let mask = 0x4000; (clamped & mask) === 0 && exponent > 0; mask >>= 1) {
+    exponent -= 1
+  }
+  const mantissa = (clamped >> (exponent + 3)) & 0x0f
+  return ~(sign | (exponent << 4) | mantissa) & 0xff
+}
+
+function isLoud(frame: Uint8Array): boolean {
+  let sum = 0
+  for (let at = 0; at < frame.byteLength; at += 1) {
+    sum += Math.abs(sampleOf(frame[at] ?? 0xff))
+  }
+  return sum >= LOUD * frame.byteLength
+}
+
+function joined(frames: readonly Uint8Array[]): Uint8Array {
+  const whole = new Uint8Array(frames.reduce((size, frame) => size + frame.byteLength, 0))
+  let offset = 0
+  for (const frame of frames) {
+    whole.set(frame, offset)
+    offset += frame.byteLength
+  }
+  return whole
+}
+
+function hearFrame(ear: Ear, frame: Uint8Array): { readonly ear: Ear; readonly said?: Uint8Array; readonly started: boolean } {
+  const loud = isLoud(frame)
+  if (!ear.talking) {
+    const run = loud ? ear.loud + 1 : 0
+    const frames = [...ear.frames, frame].slice(-FRAMES_KEPT_BEFORE)
+    const talking = run >= FRAMES_TO_START
+    return { ear: { talking, loud: run, quiet: 0, frames }, started: talking }
+  }
+  const frames = [...ear.frames, frame]
+  const quiet = loud ? 0 : ear.quiet + 1
+  if (quiet < QUIET_FRAMES_TO_END && frames.length < MOST_FRAMES) {
+    return { ear: { ...ear, quiet, frames }, started: false }
+  }
+  return frames.length - quiet < FEWEST_FRAMES
+    ? { ear: LISTENING, started: false }
+    : { ear: LISTENING, said: joined(frames), started: false }
+}
+
+export function hear(
+  ear: Ear,
+  sound: Uint8Array,
+): { readonly ear: Ear; readonly said: readonly Uint8Array[]; readonly bargedIn: boolean } {
+  let now = ear
+  const said: Uint8Array[] = []
+  let bargedIn = false
+  for (let at = 0; at < sound.byteLength; at += FRAME_BYTES) {
+    const slice = sound.subarray(at, Math.min(at + FRAME_BYTES, sound.byteLength))
+    if (slice.byteLength === 0) {
+      continue
+    }
+    const heard = hearFrame(now, slice)
+    now = heard.ear
+    if (heard.started) {
+      bargedIn = true
+    }
+    if (heard.said !== undefined) {
+      said.push(heard.said)
+    }
+  }
+  return { ear: now, said, bargedIn }
+}
+
+export function plainSound(coded: Uint8Array): Uint8Array<ArrayBuffer> {
+  const samples = new Uint8Array(coded.byteLength * 2)
+  const view = new DataView(samples.buffer)
+  for (let at = 0; at < coded.byteLength; at += 1) {
+    view.setInt16(at * 2, sampleOf(coded[at] ?? 0xff), true)
+  }
+  return samples
+}
+
+export function pcm24kToMulaw8k(pcm24k: Uint8Array): Uint8Array {
+  const inSamples = Math.floor(pcm24k.byteLength / 2)
+  const outSamples = Math.floor(inSamples / 3)
+  const out = new Uint8Array(outSamples)
+  const view = new DataView(pcm24k.buffer, pcm24k.byteOffset, pcm24k.byteLength)
+  for (let i = 0; i < outSamples; i += 1) {
+    const base = i * 3
+    const avg = Math.round(
+      (view.getInt16(base * 2, true) + view.getInt16((base + 1) * 2, true) + view.getInt16((base + 2) * 2, true)) / 3,
+    )
+    out[i] = mulawOf(avg)
+  }
+  return out
+}

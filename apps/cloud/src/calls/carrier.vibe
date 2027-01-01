@@ -1,0 +1,446 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
+import { utf8Decode } from "@bluebox/core"
+import { serviceAddress, type Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { ask, encodeClientState, encodePathSegment, escapeXml, sameText, twilioSignature, verifyTelnyxSignature } from "./outside.ts"
+import type { CallDirection } from "./policy.ts"
+
+export type CarrierKind = "telnyx" | "twilio"
+
+export const CARRIER_CALL_ID = /^[A-Za-z0-9:._-]{2,128}$/
+export const DTMF_DIGITS = /^[0-9*#ABCDwW]{1,32}$/
+const DEFAULT_RING_SECONDS = 30
+const TELNYX_MONTHLY_NUMBER_CENTS = 100
+const TWILIO_MONTHLY_NUMBER_CENTS = 115
+const TELNYX_ALREADY_ENDED = /"code":\s*"?90018"?/
+const TWILIO_ALREADY_ENDED = /"code":\s*"?21220"?/
+const NOBODY_STATUSES: readonly string[] = ["busy", "failed", "no-answer", "canceled", "cancelled", "rejected", "timeout"]
+
+export interface PlaceCallParams {
+  readonly callId: string
+  readonly to: string
+  readonly from: string
+  readonly streamUrl: string
+  readonly statusWebhookUrl: string
+  readonly secret: string
+  readonly maxSeconds: number
+  readonly ringSeconds?: number
+}
+
+export interface StreamXmlParams {
+  readonly streamUrl: string
+  readonly callId: string
+  readonly secret: string
+  readonly direction: CallDirection
+}
+
+export interface WebhookCheck {
+  readonly pathname: string
+  readonly rawBody: string
+  readonly formFields?: URLSearchParams
+  readonly headers: Headers
+  readonly nowSeconds: number
+}
+
+export interface CarrierStatusReport {
+  readonly over: boolean
+  readonly answered: boolean
+  readonly seconds: number
+  readonly carrierCallId: string
+}
+
+export interface ProvisionedNumber {
+  readonly e164: string
+  readonly carrierNumberId: string
+  readonly monthlyCents: number
+}
+
+export interface Carrier {
+  readonly kind: CarrierKind
+  readonly isConfigured: (env: Env) => boolean
+  readonly defaultFromNumber: (env: Env) => string
+  readonly buildStreamXml: (params: StreamXmlParams) => string
+  readonly placeCall: (env: Env, params: PlaceCallParams) => { readonly carrierCallId: string }!Refused
+  readonly hangUp: (env: Env, carrierCallId: string) => void!Refused
+  readonly sendDtmf: (env: Env, carrierCallId: string, digits: string) => void!Refused
+  readonly verifyWebhook: (env: Env, check: WebhookCheck) => boolean!!
+  readonly parseStatusWebhook: (rawBody: string, contentType: string) => CarrierStatusReport | null
+  readonly provisionDedicatedNumber: (env: Env, areaCode?: string) => ProvisionedNumber!Refused
+  readonly releaseDedicatedNumber: (env: Env, carrierNumberId: string) => void!Refused
+  readonly sendVerificationCode: (env: Env, to: string, code: string, channel: "sms" | "voice") => void!Refused
+}
+
+function publicOrigin(env: Env): string {
+  return new URL(env.CLOUD_PUBLIC_URL).origin
+}
+
+function telnyxConfig(env: Env): { readonly api: string; readonly key: string; readonly connectionId: string; readonly from: string } | undefined {
+  const key = (env.TELNYX_API_KEY ?? "").trim()
+  const connectionId = (env.TELNYX_CONNECTION_ID ?? "").trim()
+  if (key === "" || connectionId === "") {
+    return undefined
+  }
+  const api = serviceAddress(env.CLOUD_TELNYX_API ?? "") ?? "https://api.telnyx.com"
+  return { api, key, connectionId, from: (env.TELNYX_FROM_NUMBER ?? "").trim() }
+}
+
+function twilioConfig(env: Env): { readonly api: string; readonly sid: string; readonly token: string; readonly from: string } | undefined {
+  const sid = (env.TWILIO_ACCOUNT_SID ?? "").trim()
+  const token = (env.TWILIO_AUTH_TOKEN ?? "").trim()
+  if (sid === "" || token === "") {
+    return undefined
+  }
+  const api = serviceAddress(env.CLOUD_TWILIO_API ?? "") ?? "https://api.twilio.com"
+  return { api, sid, token, from: (env.TWILIO_FROM_NUMBER ?? "").trim() }
+}
+
+function parseJsonObject(bytes: Uint8Array): Readonly<Record<string, unknown>> {
+  try {
+    const parsed = JSON.parse(utf8Decode(bytes)) as unknown
+    return typeof parsed === "object" && parsed !== null ? (parsed as Readonly<Record<string, unknown>>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function buildNoRecordingStreamXml(carrier: CarrierKind, params: StreamXmlParams): string {
+  const bidirectional = carrier === "telnyx" ? ' bidirectionalMode="rtp" bidirectionalCodec="PCMU"' : ""
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    "<Response>",
+    "  <Connect>",
+    `    <Stream url="${escapeXml(params.streamUrl)}"${bidirectional}>`,
+    `      <Parameter name="callId" value="${escapeXml(params.callId)}" />`,
+    `      <Parameter name="secret" value="${escapeXml(params.secret)}" />`,
+    `      <Parameter name="direction" value="${escapeXml(params.direction)}" />`,
+    "    </Stream>",
+    "  </Connect>",
+    "  <Hangup />",
+    "</Response>",
+  ].join("\n")
+}
+
+effect function askTelnyx(
+  env: Env,
+  path: string,
+  method: "GET" | "POST" | "DELETE",
+  json?: unknown,
+): { readonly status: number; readonly bytes: Uint8Array<ArrayBuffer> }!Refused {
+  const cfg = telnyxConfig(env)
+  if (cfg === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  return tryPromise(() =>
+    ask({
+      url: `${cfg.api}${path}`,
+      method,
+      headers: { authorization: `Bearer ${cfg.key}` },
+      ...(json === undefined ? {} : { json }),
+    }),
+  ) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+effect function askTwilio(
+  env: Env,
+  path: string,
+  method: "GET" | "POST" | "DELETE",
+  form?: Readonly<Record<string, string>>,
+): { readonly status: number; readonly bytes: Uint8Array<ArrayBuffer> }!Refused {
+  const cfg = twilioConfig(env)
+  if (cfg === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  return tryPromise(() =>
+    ask({
+      url: `${cfg.api}/2010-04-01/Accounts/${encodeURIComponent(cfg.sid)}/${path}`,
+      method,
+      headers: { authorization: `Basic ${btoa(`${cfg.sid}:${cfg.token}`)}` },
+      ...(form === undefined ? {} : { form: new URLSearchParams({ ...form }).toString() }),
+    }),
+  ) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+function parseTelnyxStatus(rawBody: string): CarrierStatusReport | null {
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      readonly data?: {
+        readonly event_type?: unknown
+        readonly payload?: {
+          readonly call_control_id?: unknown
+          readonly duration_secs?: unknown
+          readonly hangup_cause?: unknown
+          readonly start_time?: unknown
+          readonly end_time?: unknown
+        }
+      }
+    }
+    const eventType = String(parsed.data?.event_type ?? "")
+    const payload = parsed.data?.payload
+    const carrierCallId = typeof payload?.call_control_id === "string" ? payload.call_control_id : ""
+    if (eventType !== "call.hangup") {
+      return { over: false, answered: false, seconds: 0, carrierCallId }
+    }
+    const durationRaw = payload?.duration_secs
+    const duration = typeof durationRaw === "number" && Number.isFinite(durationRaw) ? Math.max(0, Math.floor(durationRaw)) : 0
+    const cause = String(payload?.hangup_cause ?? "").toLowerCase()
+    const unanswered = NOBODY_STATUSES.includes(cause) || cause === "originator_cancel" || cause === "user_busy"
+    const answered = !unanswered && duration > 0
+    return { over: true, answered, seconds: answered ? duration : 0, carrierCallId }
+  } catch {
+    return null
+  }
+}
+
+function parseTwilioStatus(rawBody: string): CarrierStatusReport | null {
+  const fields = new URLSearchParams(rawBody)
+  const status = (fields.get("CallStatus") ?? "").toLowerCase()
+  const durationText = fields.get("CallDuration") ?? ""
+  const carrierCallId = fields.get("CallSid") ?? ""
+  const counted = /^\d{1,9}$/.test(durationText)
+  const answered = status === "completed"
+  const over = (answered && counted) || NOBODY_STATUSES.includes(status)
+  if (status === "") {
+    return null
+  }
+  return { over, answered, seconds: answered && counted ? Number(durationText) : 0, carrierCallId }
+}
+
+export const telnyxCarrier: Carrier = {
+  kind: "telnyx",
+  isConfigured: (env) => telnyxConfig(env) !== undefined,
+  defaultFromNumber: (env) => telnyxConfig(env)?.from ?? "",
+  buildStreamXml: (params) => buildNoRecordingStreamXml("telnyx", params),
+  placeCall: effect (env, params) => {
+    const cfg = telnyxConfig(env)
+    if (cfg === undefined) {
+      throw new Refused({ code: "NOT_OPEN" })
+    }
+    const answer = try askTelnyx(env, "/v2/calls", "POST", {
+      connection_id: cfg.connectionId,
+      to: params.to,
+      from: params.from,
+      stream_url: params.streamUrl,
+      stream_track: "both_tracks",
+      stream_bidirectional_mode: "rtp",
+      stream_bidirectional_codec: "PCMU",
+      webhook_url: params.statusWebhookUrl,
+      timeout_secs: params.ringSeconds ?? DEFAULT_RING_SECONDS,
+      time_limit_secs: params.maxSeconds,
+      client_state: encodeClientState(params.callId, params.secret),
+    })
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const parsed = parseJsonObject(answer.bytes)
+    const data = (parsed.data ?? parsed) as Readonly<Record<string, unknown>>
+    const id = data.call_control_id
+    if (typeof id !== "string" || !CARRIER_CALL_ID.test(id)) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    return { carrierCallId: id }
+  },
+  hangUp: effect (env, carrierCallId) => {
+    const answer = try askTelnyx(env, `/v2/calls/${encodePathSegment(carrierCallId)}/actions/hangup`, "POST", {})
+    if (answer.status >= 300 && !TELNYX_ALREADY_ENDED.test(utf8Decode(answer.bytes))) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  sendDtmf: effect (env, carrierCallId, digits) => {
+    if (!DTMF_DIGITS.test(digits)) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    const answer = try askTelnyx(env, `/v2/calls/${encodePathSegment(carrierCallId)}/actions/send_dtmf`, "POST", {
+      digits,
+      duration_millis: 250,
+    })
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  verifyWebhook: effect (env, check) => {
+    const publicKey = (env.TELNYX_PUBLIC_KEY ?? "").trim()
+    const sig = check.headers.get("telnyx-signature-ed25519") ?? ""
+    const ts = check.headers.get("telnyx-timestamp") ?? ""
+    if (publicKey === "" || sig === "" || ts === "") {
+      return false
+    }
+    return verifyTelnyxSignature(publicKey, sig, ts, check.rawBody, check.nowSeconds)
+  },
+  parseStatusWebhook: (rawBody) => parseTelnyxStatus(rawBody),
+  provisionDedicatedNumber: effect (env, areaCode) => {
+    const query = new URLSearchParams({ "filter[country_code]": "US", "filter[limit]": "1" })
+    if (areaCode !== undefined && /^\d{3}$/.test(areaCode)) {
+      query.set("filter[national_destination_code]", areaCode)
+    }
+    const found = try askTelnyx(env, `/v2/available_phone_numbers?${query.toString()}`, "GET")
+    if (found.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const data = parseJsonObject(found.bytes).data
+    const first = Array.isArray(data) ? (data[0] as Readonly<Record<string, unknown>> | undefined) : undefined
+    const e164 = first?.phone_number
+    if (typeof e164 !== "string" || !/^\+1[2-9]\d{9}$/.test(e164)) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const order = try askTelnyx(env, "/v2/number_orders", "POST", {
+      phone_numbers: [{ phone_number: e164 }],
+      connection_id: telnyxConfig(env)?.connectionId ?? "",
+    })
+    if (order.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const orderData = (parseJsonObject(order.bytes).data ?? {}) as Readonly<Record<string, unknown>>
+    const orderId = typeof orderData.id === "string" && orderData.id !== "" ? orderData.id : e164
+    return { e164, carrierNumberId: orderId, monthlyCents: TELNYX_MONTHLY_NUMBER_CENTS }
+  },
+  releaseDedicatedNumber: effect (env, carrierNumberId) => {
+    const answer = try askTelnyx(env, `/v2/phone_numbers/${encodePathSegment(carrierNumberId)}`, "DELETE")
+    if (answer.status >= 300 && answer.status !== 404) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  sendVerificationCode: effect (env, to, code, channel) => {
+    const cfg = telnyxConfig(env)
+    if (cfg === undefined || cfg.from === "") {
+      throw new Refused({ code: "NOT_OPEN" })
+    }
+    const path = channel === "voice" ? "/v2/calls" : "/v2/messages"
+    const payload =
+      channel === "voice"
+        ? { connection_id: cfg.connectionId, to, from: cfg.from, text: `Your Bluebox verification code is ${code.split("").join(" ")}.` }
+        : { to, from: cfg.from, text: `Bluebox verification code: ${code}. Expires in 10 minutes.` }
+    const answer = try askTelnyx(env, path, "POST", payload)
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+}
+
+export const twilioCarrier: Carrier = {
+  kind: "twilio",
+  isConfigured: (env) => twilioConfig(env) !== undefined,
+  defaultFromNumber: (env) => twilioConfig(env)?.from ?? "",
+  buildStreamXml: (params) => buildNoRecordingStreamXml("twilio", params),
+  placeCall: effect (env, params) => {
+    const twiml = buildNoRecordingStreamXml("twilio", {
+      streamUrl: params.streamUrl,
+      callId: params.callId,
+      secret: params.secret,
+      direction: "outbound",
+    })
+    const answer = try askTwilio(env, "Calls.json", "POST", {
+      To: params.to,
+      From: params.from,
+      Twiml: twiml,
+      StatusCallback: params.statusWebhookUrl,
+      Timeout: String(params.ringSeconds ?? DEFAULT_RING_SECONDS),
+      TimeLimit: String(params.maxSeconds),
+    })
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const { sid } = parseJsonObject(answer.bytes)
+    if (typeof sid !== "string" || !CARRIER_CALL_ID.test(sid)) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    return { carrierCallId: sid }
+  },
+  hangUp: effect (env, carrierCallId) => {
+    const answer = try askTwilio(env, `Calls/${encodePathSegment(carrierCallId)}.json`, "POST", { Status: "completed" })
+    if (answer.status >= 300 && !TWILIO_ALREADY_ENDED.test(utf8Decode(answer.bytes))) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  sendDtmf: effect (env, carrierCallId, digits) => {
+    if (!DTMF_DIGITS.test(digits)) {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+    const answer = try askTwilio(env, `Calls/${encodePathSegment(carrierCallId)}.json`, "POST", {
+      Twiml: `<Response><Play digits="${escapeXml(digits)}" /></Response>`,
+    })
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  verifyWebhook: effect (env, check) => {
+    const token = twilioConfig(env)?.token
+    const signature = check.headers.get("x-twilio-signature") ?? ""
+    if (token === undefined || signature === "") {
+      return false
+    }
+    const fields = check.formFields ?? new URLSearchParams(check.rawBody)
+    const signed = [...new Set(fields.keys())]
+      .sort()
+      .reduce((text, name) => `${text}${name}${fields.get(name) ?? ""}`, `${publicOrigin(env)}${check.pathname}`)
+    const expected = tryPromise(() => twilioSignature(token, signed)) catch () => ""
+    return expected !== "" && sameText(expected, signature)
+  },
+  parseStatusWebhook: (rawBody) => parseTwilioStatus(rawBody),
+  provisionDedicatedNumber: effect (env, areaCode) => {
+    const query = new URLSearchParams({ PageSize: "1" })
+    if (areaCode !== undefined && /^\d{3}$/.test(areaCode)) {
+      query.set("AreaCode", areaCode)
+    }
+    const found = try askTwilio(env, `AvailablePhoneNumbers/US/Local.json?${query.toString()}`, "GET")
+    if (found.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const list = parseJsonObject(found.bytes).available_phone_numbers
+    const first = Array.isArray(list) ? (list[0] as Readonly<Record<string, unknown>> | undefined) : undefined
+    const e164 = first?.phone_number
+    if (typeof e164 !== "string" || !/^\+1[2-9]\d{9}$/.test(e164)) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const bought = try askTwilio(env, "IncomingPhoneNumbers.json", "POST", { PhoneNumber: e164 })
+    if (bought.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const sid = parseJsonObject(bought.bytes).sid
+    if (typeof sid !== "string" || sid === "") {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    return { e164, carrierNumberId: sid, monthlyCents: TWILIO_MONTHLY_NUMBER_CENTS }
+  },
+  releaseDedicatedNumber: effect (env, carrierNumberId) => {
+    const answer = try askTwilio(env, `IncomingPhoneNumbers/${encodePathSegment(carrierNumberId)}.json`, "DELETE")
+    if (answer.status >= 300 && answer.status !== 404) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+  sendVerificationCode: effect (env, to, code, channel) => {
+    const cfg = twilioConfig(env)
+    if (cfg === undefined || cfg.from === "") {
+      throw new Refused({ code: "NOT_OPEN" })
+    }
+    const path = channel === "voice" ? "Calls.json" : "Messages.json"
+    const form: Readonly<Record<string, string>> =
+      channel === "voice"
+        ? { To: to, From: cfg.from, Twiml: `<Response><Say>Your Bluebox verification code is ${escapeXml(code.split("").join(" "))}.</Say></Response>` }
+        : { To: to, From: cfg.from, Body: `Bluebox verification code: ${code}. Expires in 10 minutes.` }
+    const answer = try askTwilio(env, path, "POST", form)
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+  },
+}
+
+export function carrierByKind(kind: CarrierKind): Carrier {
+  return kind === "twilio" ? twilioCarrier : telnyxCarrier
+}
+
+export function selectCarrier(env: Env, preferred?: CarrierKind): Carrier | undefined {
+  if (preferred !== undefined) {
+    const picked = carrierByKind(preferred)
+    return picked.isConfigured(env) ? picked : undefined
+  }
+  const primary = env.CLOUD_CARRIER_PRIMARY === "twilio" ? [twilioCarrier, telnyxCarrier] : [telnyxCarrier, twilioCarrier]
+  return primary.find((carrier) => carrier.isConfigured(env))
+}
+
+export function callsCarrierReady(env: Env): boolean {
+  return selectCarrier(env) !== undefined
+}

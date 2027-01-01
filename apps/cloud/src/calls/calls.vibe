@@ -1,0 +1,262 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
+import { one } from "../db.vibe"
+import { Refused, json, readBytes, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
+import { rawResponse } from "../reply.ts"
+import { readPersonHere } from "../session.vibe"
+import {
+  acceptInboundCall,
+  getAccountCallSummary,
+  hangUpCloudCall,
+  isCloudCallsFlagOn,
+  isCloudCallsOpen,
+  listCloudCalls,
+  sendCloudCallDtmf,
+  settleCall,
+  startOutboundCall,
+} from "./book.vibe"
+import { carrierByKind, type CarrierKind } from "./carrier.vibe"
+import {
+  confirmCallerIdVerification,
+  listAccountNumbers,
+  provisionDedicatedNumber,
+  releaseAccountNumber,
+  startCallerIdVerification,
+} from "./number.vibe"
+import { askRoom } from "./outside.ts"
+
+const MAX_WEBHOOK_BYTES = 100_000
+const MAX_TASK_LETTERS = 500
+const MAX_CALLER_NAME_LETTERS = 60
+
+function parseCarrierKind(raw: string | undefined): CarrierKind | undefined {
+  return raw === "telnyx" || raw === "twilio" ? raw : undefined
+}
+
+effect function requireFeatureFlag(asked: Asked): void!Refused {
+  if (!isCloudCallsFlagOn(asked.env)) {
+    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." })
+  }
+}
+
+effect function authPerson(asked: Asked): Person!Refused {
+  try requireFeatureFlag(asked)
+  return try readPersonHere(asked)
+}
+
+effect function getCalls(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const calls = try listCloudCalls(asked.env.DB, person.accountId)
+  const summary = try getAccountCallSummary(asked.env.DB, person.accountId)
+  const open = try isCloudCallsOpen(asked.env)
+  return json(200, { open, summary, calls })
+}
+
+effect function postCall(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const fields = try readFields(asked.request)
+  const to = try textField(fields, "to", 40)
+  const task = try textField(fields, "task", MAX_TASK_LETTERS)
+  const callerName = typeof fields.callerName === "string" ? fields.callerName.trim().slice(0, MAX_CALLER_NAME_LETTERS) : ""
+  const from = typeof fields.from === "string" && fields.from.trim() !== "" ? fields.from.trim().slice(0, 40) : undefined
+  const voice = typeof fields.voice === "string" && fields.voice.trim() !== "" ? fields.voice.trim().slice(0, 128) : undefined
+  const maxSeconds = typeof fields.maxSeconds === "number" && Number.isFinite(fields.maxSeconds) ? fields.maxSeconds : undefined
+  const carrier = typeof fields.carrier === "string" ? parseCarrierKind(fields.carrier) : undefined
+  const started = try startOutboundCall(
+    asked.env,
+    person,
+    {
+      to,
+      task,
+      callerName,
+      ...(from === undefined ? {} : { from }),
+      ...(voice === undefined ? {} : { voice }),
+      ...(maxSeconds === undefined ? {} : { maxSeconds }),
+      ...(carrier === undefined ? {} : { carrier }),
+    },
+    asked.now,
+  )
+  return json(201, {
+    callId: started.callId,
+    carrier: started.carrier,
+    carrierCallId: started.carrierCallId,
+    fromNumber: started.fromNumber,
+    toNumber: started.toNumber,
+  })
+}
+
+effect function postEndCall(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  try hangUpCloudCall(asked.env, person.accountId, asked.params.id ?? "")
+  return json(200, { ok: true })
+}
+
+effect function postCallDtmf(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const fields = try readFields(asked.request)
+  const digits = try textField(fields, "digits", 32)
+  try sendCloudCallDtmf(asked.env, person.accountId, asked.params.id ?? "", digits)
+  return json(200, { ok: true, digits })
+}
+
+effect function getNumbers(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const numbers = try listAccountNumbers(asked.env.DB, person.accountId)
+  return json(200, { numbers })
+}
+
+effect function postVerifyNumberStart(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const fields = try readFields(asked.request)
+  const number = try textField(fields, "number", 40)
+  const channel = fields.channel === "voice" ? "voice" : "sms"
+  const started = try startCallerIdVerification(asked.env, person.accountId, number, channel, asked.now)
+  return json(200, started)
+}
+
+effect function postVerifyNumberConfirm(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const fields = try readFields(asked.request)
+  const verificationId = try textField(fields, "verificationId", 128)
+  const code = try textField(fields, "code", 12)
+  const number = try confirmCallerIdVerification(asked.env, person.accountId, verificationId, code, asked.now)
+  return json(200, { number })
+}
+
+effect function postProvisionDedicated(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  const fields = try readFields(asked.request)
+  const carrier = typeof fields.carrier === "string" ? parseCarrierKind(fields.carrier) : undefined
+  const areaCode = typeof fields.areaCode === "string" && /^\d{3}$/.test(fields.areaCode) ? fields.areaCode : undefined
+  const number = try provisionDedicatedNumber(
+    asked.env,
+    person.accountId,
+    { ...(carrier === undefined ? {} : { carrier }), ...(areaCode === undefined ? {} : { areaCode }) },
+    asked.now,
+  )
+  return json(201, { number })
+}
+
+effect function deleteNumber(asked: Asked): Response!Refused {
+  const person = try authPerson(asked)
+  try releaseAccountNumber(asked.env, person.accountId, asked.params.id ?? "", asked.now)
+  return json(200, { ok: true })
+}
+
+function parseInboundWebhookFields(
+  carrier: CarrierKind,
+  rawBody: string,
+  contentType: string,
+): { readonly from: string; readonly to: string; readonly carrierCallId: string } {
+  if (carrier === "telnyx" && contentType.toLowerCase().includes("application/json")) {
+    try {
+      const body = JSON.parse(rawBody) as {
+        readonly data?: { readonly payload?: { readonly from?: unknown; readonly to?: unknown; readonly call_control_id?: unknown } }
+      }
+      const payload = body.data?.payload
+      return {
+        from: typeof payload?.from === "string" ? payload.from : "",
+        to: typeof payload?.to === "string" ? payload.to : "",
+        carrierCallId: typeof payload?.call_control_id === "string" ? payload.call_control_id : "",
+      }
+    } catch {
+      return { from: "", to: "", carrierCallId: "" }
+    }
+  }
+  const params = new URLSearchParams(rawBody)
+  return {
+    from: params.get("From") ?? "",
+    to: params.get("To") ?? "",
+    carrierCallId: params.get("CallSid") ?? params.get("CallControlId") ?? "",
+  }
+}
+
+effect function handleInboundWebhook(asked: Asked): Response!Refused {
+  try requireFeatureFlag(asked)
+  const kind = parseCarrierKind(asked.params.carrier)
+  if (kind === undefined) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  const rawBody = new TextDecoder().decode(try readBytes(asked.request, MAX_WEBHOOK_BYTES))
+  const carrier = carrierByKind(kind)
+  const verified = try carrier.verifyWebhook(asked.env, {
+    pathname: asked.url.pathname,
+    rawBody,
+    headers: asked.request.headers,
+    nowSeconds: asked.now,
+  })
+  if (!verified) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const contentType = asked.request.headers.get("content-type") ?? ""
+  const fields = parseInboundWebhookFields(kind, rawBody, contentType)
+  const accepted = try acceptInboundCall(
+    asked.env,
+    { carrier: kind, fromNumber: fields.from, toNumber: fields.to, carrierCallId: fields.carrierCallId },
+    asked.now,
+  )
+  return rawResponse(200, accepted.xml, { "content-type": "application/xml; charset=utf-8" })
+}
+
+effect function handleStatusWebhook(asked: Asked): Response!Refused {
+  try requireFeatureFlag(asked)
+  const kind = parseCarrierKind(asked.params.carrier)
+  if (kind === undefined) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  const rawBody = new TextDecoder().decode(try readBytes(asked.request, MAX_WEBHOOK_BYTES))
+  const carrier = carrierByKind(kind)
+  const verified = try carrier.verifyWebhook(asked.env, {
+    pathname: asked.url.pathname,
+    rawBody,
+    headers: asked.request.headers,
+    nowSeconds: asked.now,
+  })
+  if (!verified) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const report = carrier.parseStatusWebhook(rawBody, asked.request.headers.get("content-type") ?? "")
+  if (report !== null && report.over) {
+    try settleCall(
+      asked.env,
+      asked.params.id ?? "",
+      {
+        seconds: report.seconds,
+        status: report.answered ? "done" : "failed",
+        result: report.answered ? "The call ended." : "Nobody answered. It cost nothing.",
+      },
+      asked.now,
+    )
+  }
+  return rawResponse(204, null)
+}
+
+effect function handleStreamUpgrade(asked: Asked): Response!Refused {
+  try requireFeatureFlag(asked)
+  if (asked.request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  const callId = asked.params.id ?? ""
+  const waiting = try one(asked.env.DB, "SELECT 1 FROM cloud_calls WHERE id = ? AND status IN ('starting', 'ringing')", callId)
+  const rooms = asked.env.CALLROOM
+  if (waiting === null || rooms === undefined) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  return tryPromise(() => askRoom(rooms, callId, asked.request)) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export const cloudCallRoutes: readonly PlainRoute[] = [
+  { method: "GET", path: "/api/cloud/calls", run: getCalls },
+  { method: "POST", path: "/api/cloud/calls", run: postCall },
+  { method: "POST", path: "/api/cloud/calls/:id/end", run: postEndCall },
+  { method: "POST", path: "/api/cloud/calls/:id/dtmf", run: postCallDtmf },
+  { method: "GET", path: "/api/cloud/numbers", run: getNumbers },
+  { method: "POST", path: "/api/cloud/numbers/verify/start", run: postVerifyNumberStart },
+  { method: "POST", path: "/api/cloud/numbers/verify/confirm", run: postVerifyNumberConfirm },
+  { method: "POST", path: "/api/cloud/numbers/dedicated", run: postProvisionDedicated },
+  { method: "DELETE", path: "/api/cloud/numbers/:id", run: deleteNumber },
+  { method: "POST", path: "/carrier/inbound/:carrier", run: handleInboundWebhook },
+  { method: "POST", path: "/carrier/status/:carrier/:id", run: handleStatusWebhook },
+  { method: "GET", path: "/carrier/stream/:id", run: handleStreamUpgrade },
+]

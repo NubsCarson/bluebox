@@ -1,0 +1,367 @@
+// spec/cloud/never.md, "Story: Be left alone by every Bluebox"; spec/cloud/money.md, "Story: Pay first, then use"
+import type { D1Database } from "@cloudflare/workers-types"
+import { sha256Hex } from "@bluebox/core"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { workingWallet } from "../money/gate.vibe"
+import { carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
+import { newCallId, newVerificationCode, sameText } from "./outside.ts"
+
+const ABROAD_AREAS: readonly string[] = [
+  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849",
+  "868", "869", "876",
+]
+const PREMIUM_AREAS: readonly string[] = [
+  "500", "521", "522", "523", "524", "525", "526", "527", "528", "529", "532", "533", "535", "538", "542", "543", "544",
+  "545", "546", "547", "549", "550", "552", "553", "554", "556", "558", "566", "569", "577", "578", "588", "589",
+  "600", "622", "633", "644", "655", "677", "688", "700", "710", "900",
+]
+const PREMIUM_EXCHANGES: readonly string[] = ["976"]
+
+const VERIFICATION_TTL_SECONDS = 600
+const VERIFICATION_MAX_TRIES = 5
+const MAX_VERIFICATIONS_PER_HOUR = 5
+const MAX_DEDICATED_PER_ACCOUNT = 5
+
+export type NumberKind = "OrdinaryNumber" | "EmergencyNumber" | "PremiumNumber" | "AbroadNumber" | "NotANumber"
+
+export interface DialedNumber {
+  readonly kind: NumberKind
+  readonly number: string
+}
+
+export type PhoneNumberKind = "verified_caller_id" | "dedicated_bluebox"
+
+export interface AccountPhoneNumber {
+  readonly id: string
+  readonly accountId: string
+  readonly e164: string
+  readonly kind: PhoneNumberKind
+  readonly carrier: CarrierKind
+  readonly carrierNumberId: string | null
+  readonly monthlyCents: number
+  readonly status: "pending" | "active" | "released"
+  readonly inboundEnabled: boolean
+  readonly outboundEnabled: boolean
+  readonly isDefault: boolean
+  readonly verifiedAt: number | null
+  readonly createdAt: number
+}
+
+interface PhoneNumberRow {
+  readonly id: string
+  readonly accountId: string
+  readonly e164: string
+  readonly kind: PhoneNumberKind
+  readonly carrier: CarrierKind
+  readonly carrierNumberId: string | null
+  readonly monthlyCents: number
+  readonly status: "pending" | "active" | "released"
+  readonly inboundEnabled: number
+  readonly outboundEnabled: number
+  readonly isDefault: number
+  readonly verifiedAt: number | null
+  readonly createdAt: number
+}
+
+const NUMBER_COLUMNS = `id, account_id AS accountId, e164, kind, carrier, carrier_number_id AS carrierNumberId,
+  monthly_cents AS monthlyCents, status, inbound_enabled AS inboundEnabled, outbound_enabled AS outboundEnabled,
+  is_default AS isDefault, verified_at AS verifiedAt, created_at AS createdAt`
+
+function mapNumber(row: PhoneNumberRow): AccountPhoneNumber {
+  return {
+    id: row.id,
+    accountId: row.accountId,
+    e164: row.e164,
+    kind: row.kind,
+    carrier: row.carrier,
+    carrierNumberId: row.carrierNumberId,
+    monthlyCents: row.monthlyCents,
+    status: row.status,
+    inboundEnabled: row.inboundEnabled === 1,
+    outboundEnabled: row.outboundEnabled === 1,
+    isDefault: row.isDefault === 1,
+    verifiedAt: row.verifiedAt,
+    createdAt: row.createdAt,
+  }
+}
+
+export function readNumber(raw: string): DialedNumber {
+  const typed = raw.trim()
+  const digits = typed.replace(/[\s().-]/g, "")
+  if (!/^\+?\d+$/.test(digits)) {
+    return { kind: "NotANumber", number: "" }
+  }
+  const plain = digits.replace(/^\+/, "")
+  if (/^(?:[2-9]11|988)$/.test(plain)) {
+    return { kind: "EmergencyNumber", number: plain }
+  }
+  if (digits.startsWith("+") && !plain.startsWith("1")) {
+    return { kind: plain.length >= 7 && plain.length <= 15 ? "AbroadNumber" : "NotANumber", number: `+${plain}` }
+  }
+  const [, area = "", exchange = "", line = ""] = /^1?([2-9]\d{2})([2-9]\d{2})(\d{4})$/.exec(plain) ?? []
+  if (line === "" || /^[2-9]11$/.test(area) || /^[2-9]11$/.test(exchange)) {
+    return { kind: "NotANumber", number: "" }
+  }
+  const number = `+1${area}${exchange}${line}`
+  if (PREMIUM_AREAS.includes(area) || PREMIUM_EXCHANGES.includes(exchange)) {
+    return { kind: "PremiumNumber", number }
+  }
+  return { kind: ABROAD_AREAS.includes(area) ? "AbroadNumber" : "OrdinaryNumber", number }
+}
+
+export function mayDialNumber(dialed: DialedNumber): boolean {
+  return dialed.kind === "OrdinaryNumber"
+}
+
+export effect function listAccountNumbers(db: D1Database, accountId: string): readonly AccountPhoneNumber[]!! {
+  const rows = try many<PhoneNumberRow>(
+    db,
+    `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE account_id = ? AND status = 'active' ORDER BY is_default DESC, created_at ASC`,
+    accountId,
+  )
+  return rows.map(mapNumber)
+}
+
+export effect function isOwnBlueboxNumber(db: D1Database, e164: string): boolean!! {
+  const found = try one(
+    db,
+    "SELECT 1 FROM cloud_phone_numbers WHERE e164 = ? AND kind = 'dedicated_bluebox' AND status = 'active'",
+    e164,
+  )
+  return found !== null
+}
+
+export effect function resolveInboundOwner(db: D1Database, toNumber: string): (AccountPhoneNumber | null)!! {
+  const dialed = readNumber(toNumber)
+  if (!mayDialNumber(dialed)) {
+    return null
+  }
+  const row = try one<PhoneNumberRow>(
+    db,
+    `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers
+     WHERE e164 = ? AND kind = 'dedicated_bluebox' AND status = 'active' AND inbound_enabled = 1`,
+    dialed.number,
+  )
+  return row === null ? null : mapNumber(row)
+}
+
+export effect function resolveOutboundCallerId(
+  env: Env,
+  accountId: string,
+  requestedFrom?: string,
+): { readonly e164: string; readonly carrier: CarrierKind }!Refused {
+  const active = try listAccountNumbers(env.DB, accountId)
+  const usable = active.filter((item) => item.outboundEnabled)
+  if (requestedFrom !== undefined && requestedFrom.trim() !== "") {
+    const dialed = readNumber(requestedFrom)
+    if (!mayDialNumber(dialed)) {
+      throw new Refused({ code: "BAD_REQUEST", why: "That caller ID is not a valid US or Canada number." })
+    }
+    const owned = usable.find((item) => item.e164 === dialed.number)
+    if (owned === undefined) {
+      throw new Refused({ code: "NOT_ALLOWED", why: "Verify this caller ID or provision it before using it on outbound calls." })
+    }
+    return { e164: owned.e164, carrier: owned.carrier }
+  }
+  const dedicated = usable.find((item) => item.kind === "dedicated_bluebox")
+  if (dedicated !== undefined) {
+    return { e164: dedicated.e164, carrier: dedicated.carrier }
+  }
+  const verified = usable.find((item) => item.kind === "verified_caller_id")
+  if (verified !== undefined) {
+    return { e164: verified.e164, carrier: verified.carrier }
+  }
+  const fallbackCarrier = selectCarrier(env)
+  const fallbackFrom = fallbackCarrier?.defaultFromNumber(env) ?? ""
+  if (fallbackCarrier !== undefined && fallbackFrom !== "") {
+    return { e164: fallbackFrom, carrier: fallbackCarrier.kind }
+  }
+  throw new Refused({ code: "BAD_REQUEST", why: "Verify your caller ID or add a dedicated Bluebox number first." })
+}
+
+export effect function startCallerIdVerification(
+  env: Env,
+  accountId: string,
+  rawNumber: string,
+  channel: "sms" | "voice",
+  now: number,
+): { readonly verificationId: string; readonly e164: string; readonly expiresAt: number }!Refused {
+  try workingWallet(env.DB, accountId)
+  const dialed = readNumber(rawNumber)
+  if (!mayDialNumber(dialed)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Only ordinary US and Canada numbers can be verified as a caller ID." })
+  }
+  const carrier = selectCarrier(env)
+  if (carrier === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const recent = try one<{ readonly total: number }>(
+    env.DB,
+    "SELECT COUNT(*) AS total FROM cloud_number_verifications WHERE account_id = ? AND created_at > ?",
+    accountId,
+    now - 3_600,
+  )
+  if ((recent?.total ?? 0) >= MAX_VERIFICATIONS_PER_HOUR) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many caller ID verification codes requested in the last hour." })
+  }
+  const verificationId = `ver_${newCallId()}`
+  const code = newVerificationCode()
+  const codeHash = sha256Hex(`${verificationId}:${code}`)
+  const expiresAt = now + VERIFICATION_TTL_SECONDS
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO cloud_number_verifications (id, account_id, e164, channel, code_hash, tries, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+      verificationId,
+      accountId,
+      dialed.number,
+      channel,
+      codeHash,
+      now,
+      expiresAt,
+    ),
+  ])
+  try carrier.sendVerificationCode(env, dialed.number, code, channel)
+  return { verificationId, e164: dialed.number, expiresAt }
+}
+
+export effect function confirmCallerIdVerification(
+  env: Env,
+  accountId: string,
+  verificationId: string,
+  rawCode: string,
+  now: number,
+): AccountPhoneNumber!Refused {
+  const code = rawCode.trim()
+  if (!/^\d{6}$/.test(code)) {
+    throw new Refused({ code: "BAD_REQUEST", why: "Enter the 6-digit verification code." })
+  }
+  const row = try one<{
+    readonly id: string
+    readonly e164: string
+    readonly codeHash: string
+    readonly tries: number
+    readonly expiresAt: number
+    readonly verifiedAt: number | null
+  }>(
+    env.DB,
+    `SELECT id, e164, code_hash AS codeHash, tries, expires_at AS expiresAt, verified_at AS verifiedAt
+     FROM cloud_number_verifications WHERE id = ? AND account_id = ?`,
+    verificationId,
+    accountId,
+  )
+  if (row === null || row.verifiedAt !== null) {
+    throw new Refused({ code: "NOT_FOUND", why: "Verification session was not found or already used." })
+  }
+  if (now > row.expiresAt || row.tries >= VERIFICATION_MAX_TRIES) {
+    throw new Refused({ code: "TOO_OFTEN", why: "This verification code expired or was tried too many times." })
+  }
+  const expectedHash = sha256Hex(`${row.id}:${code}`)
+  if (!sameText(row.codeHash, expectedHash)) {
+    try together(env.DB, [
+      sql(env.DB, "UPDATE cloud_number_verifications SET tries = tries + 1 WHERE id = ? AND tries < ?", row.id, VERIFICATION_MAX_TRIES),
+    ])
+    throw new Refused({ code: "BAD_REQUEST", why: "Incorrect verification code." })
+  }
+  const carrier = selectCarrier(env)?.kind ?? "telnyx"
+  const existing = try one<PhoneNumberRow>(
+    env.DB,
+    `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers
+     WHERE account_id = ? AND e164 = ? AND kind = 'verified_caller_id' AND status = 'active'`,
+    accountId,
+    row.e164,
+  )
+  const numberId = existing?.id ?? `num_${newCallId()}`
+  try together(env.DB, [
+    sql(env.DB, "UPDATE cloud_number_verifications SET verified_at = ? WHERE id = ? AND verified_at IS NULL", now, row.id),
+    ...(existing === null
+      ? [
+          sql(
+            env.DB,
+            `INSERT INTO cloud_phone_numbers
+               (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+             VALUES (?, ?, ?, 'verified_caller_id', ?, NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+            numberId,
+            accountId,
+            row.e164,
+            carrier,
+            now,
+            now,
+          ),
+        ]
+      : [sql(env.DB, "UPDATE cloud_phone_numbers SET verified_at = ? WHERE id = ?", now, numberId)]),
+  ])
+  const saved = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
+  if (saved === null) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return mapNumber(saved)
+}
+
+export effect function provisionDedicatedNumber(
+  env: Env,
+  accountId: string,
+  options: { readonly carrier?: CarrierKind; readonly areaCode?: string },
+  now: number,
+): AccountPhoneNumber!Refused {
+  try workingWallet(env.DB, accountId)
+  const carrier = selectCarrier(env, options.carrier)
+  if (carrier === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const owned = try one<{ readonly total: number }>(
+    env.DB,
+    "SELECT COUNT(*) AS total FROM cloud_phone_numbers WHERE account_id = ? AND kind = 'dedicated_bluebox' AND status = 'active'",
+    accountId,
+  )
+  if ((owned?.total ?? 0) >= MAX_DEDICATED_PER_ACCOUNT) {
+    throw new Refused({ code: "TOO_OFTEN", why: "You reached the limit of dedicated Bluebox numbers on this account." })
+  }
+  const provisioned = try carrier.provisionDedicatedNumber(env, options.areaCode)
+  const numberId = `num_${newCallId()}`
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO cloud_phone_numbers
+         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+       VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?)`,
+      numberId,
+      accountId,
+      provisioned.e164,
+      carrier.kind,
+      provisioned.carrierNumberId,
+      provisioned.monthlyCents,
+      now,
+      now,
+    ),
+  ])
+  const saved = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
+  if (saved === null) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return mapNumber(saved)
+}
+
+export effect function releaseAccountNumber(env: Env, accountId: string, numberId: string, now: number): void!Refused {
+  const row = try one<PhoneNumberRow>(
+    env.DB,
+    `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ? AND account_id = ? AND status = 'active'`,
+    numberId,
+    accountId,
+  )
+  if (row === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  if (row.kind === "dedicated_bluebox" && row.carrierNumberId !== null) {
+    const carrier = carrierByKind(row.carrier)
+    if (carrier.isConfigured(env)) {
+      try carrier.releaseDedicatedNumber(env, row.carrierNumberId)
+    }
+  }
+  try together(env.DB, [
+    sql(env.DB, "UPDATE cloud_phone_numbers SET status = 'released', released_at = ?, is_default = 0 WHERE id = ?", now, numberId),
+  ])
+}

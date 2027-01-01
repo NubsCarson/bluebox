@@ -1,0 +1,415 @@
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out"; spec/cloud/money.md, "Story: Pay first, then use"
+import { DurableObject } from "cloudflare:workers"
+import { base64Decode, base64Encode, sha256Hex } from "@bluebox/core"
+import type { Message } from "../brain/brain-service.ts"
+import { one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { settleCall } from "./book.vibe"
+import { CARRIER_CALL_ID, carrierByKind, type CarrierKind } from "./carrier.vibe"
+import { LISTENING, PHONE_RATE, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
+import {
+  closeSocket,
+  openRoom,
+  sameText,
+  synthesizePcm24k,
+  tellSocket,
+  thinkCallReply,
+  transcribePhoneSamples,
+  upgradeRequiredResponse,
+  whenTold,
+  type RoomSocket,
+} from "./outside.ts"
+import {
+  answerIfAskedDirectly,
+  buildCloudCallPrompt,
+  openingLine,
+  parseBrainAction,
+  type CallDirection,
+  type CallTurn,
+} from "./policy.ts"
+
+const SOUND_PART_BYTES = 160
+const LAST_MARK = "bye"
+const QUIET_SECONDS_ALLOWED = 120
+const GOODBYE_SECONDS = 10
+const MAX_CALL_TURNS = 40
+const PROVE_WITHIN_MS = 10_000
+const DEAF_TURNS_ALLOWED = 2
+const RUNNING = "('starting', 'ringing', 'talking')"
+const GOODBYE = "Thank you for your time. Goodbye."
+const QUIET_RESULT = "Nobody spoke for two minutes, so Bluebox hung up."
+const BROKE_RESULT = "The call ended early because something went wrong on our side. It cost nothing."
+
+interface LiveCallState {
+  readonly id: string
+  readonly accountId: string
+  readonly direction: CallDirection
+  readonly carrier: CarrierKind
+  readonly callerName: string
+  readonly task: string
+  readonly voice: string
+  readonly carrierCallId: string
+  readonly opening: string
+}
+
+interface CarrierStreamMessage {
+  readonly event?: string
+  readonly streamSid?: string
+  readonly stream_id?: string
+  readonly start?: {
+    readonly streamSid?: unknown
+    readonly stream_id?: unknown
+    readonly callSid?: unknown
+    readonly call_control_id?: unknown
+    readonly customParameters?: Readonly<Record<string, unknown>>
+    readonly custom_parameters?: Readonly<Record<string, unknown>>
+  }
+  readonly media?: { readonly payload?: unknown; readonly track?: unknown }
+  readonly mark?: { readonly name?: unknown }
+}
+
+function parseWire(raw: unknown): CarrierStreamMessage | undefined {
+  try {
+    return typeof raw === "string" ? (JSON.parse(raw) as CarrierStreamMessage) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000)
+}
+
+function buildMessages(live: LiveCallState, turns: readonly CallTurn[]): readonly Message[] {
+  const systemPrompt = buildCloudCallPrompt({
+    direction: live.direction,
+    callerName: live.callerName,
+    task: live.task,
+    opening: live.opening,
+  })
+  return [
+    { role: "system", content: systemPrompt },
+    ...turns
+      .filter((turn) => turn.who !== "dtmf")
+      .map((turn): Message => ({ role: turn.who === "bluebox" ? "assistant" : "user", content: turn.words })),
+  ]
+}
+
+export class CallRoom extends DurableObject<Env> {
+  #line: RoomSocket | undefined
+  #ear: Ear = LISTENING
+  #live: LiveCallState | undefined
+  #streamId = ""
+  #speaking = false
+  #ending = false
+  #quietBytes = 0
+  #deafTurns = 0
+  #broke = false
+  readonly #unproven = new Map<RoomSocket, number>()
+  readonly #turns: CallTurn[] = []
+  #work: Promise<void> = Promise.resolve()
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    const id = url.pathname.split("/").at(-1) ?? ""
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return upgradeRequiredResponse()
+    }
+    const { answer, socket } = openRoom()
+    this.#unproven.set(socket, Date.now())
+    whenTold(
+      socket,
+      (data) => this.#onMessage(socket, id, parseWire(data)),
+      () => this.#onClose(socket),
+    )
+    await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    return answer
+  }
+
+  async alarm(): Promise<void> {
+    for (const [socket, since] of this.#unproven) {
+      if (Date.now() - since >= PROVE_WITHIN_MS) {
+        this.#unproven.delete(socket)
+        closeSocket(socket, 1008, "unverified")
+      }
+    }
+    if (this.#broke && this.#live !== undefined) {
+      await this.#markBroken()
+    }
+    if (this.#broke || this.#unproven.size > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    }
+  }
+
+  #enqueue(work: void!Refused): void {
+    this.#work = this.#work.then(() => runPromise(work)).catch(() => this.#fail())
+  }
+
+  #leave(): void {
+    closeSocket(this.#line)
+    this.#line = undefined
+    this.#speaking = false
+  }
+
+  #onClose(socket: RoomSocket): void {
+    this.#unproven.delete(socket)
+    if (socket === this.#line) {
+      this.#leave()
+      this.#enqueue(this.#markEnding())
+    }
+  }
+
+  #onMessage(socket: RoomSocket, id: string, message: CarrierStreamMessage | undefined): void {
+    if (message?.event === "start" && this.#unproven.delete(socket)) {
+      const begun = runPromise(this.#begin(socket, id, message)).catch(() => closeSocket(socket, 1011, "failed"))
+      this.#work = this.#work.then(() => begun)
+      return
+    }
+    if (socket !== this.#line || message === undefined) {
+      return
+    }
+    if (message.event === "media" && typeof message.media?.payload === "string") {
+      this.#hearAudio(base64Decode(message.media.payload))
+    } else if (message.event === "mark" && message.mark?.name === LAST_MARK) {
+      this.#enqueue(this.#hangUp())
+    } else if (message.event === "stop") {
+      this.#onClose(socket)
+    }
+  }
+
+  #hearAudio(sound: Uint8Array): void {
+    if (this.#ending) {
+      this.#quietBytes += sound.byteLength
+      if (this.#quietBytes >= GOODBYE_SECONDS * PHONE_RATE) {
+        this.#quietBytes = -Infinity
+        this.#enqueue(this.#hangUp())
+      }
+      return
+    }
+    const heard = hear(this.#ear, sound)
+    this.#ear = heard.ear
+    if (heard.bargedIn && this.#speaking) {
+      this.#speaking = false
+      this.#tell({ event: "clear", streamSid: this.#streamId, stream_id: this.#streamId })
+    }
+    this.#quietBytes = heard.ear.talking || heard.said.length > 0 ? 0 : this.#quietBytes + sound.byteLength
+    for (const utterance of heard.said) {
+      this.#enqueue(this.#listenAndReply(utterance))
+    }
+    if (this.#quietBytes >= QUIET_SECONDS_ALLOWED * PHONE_RATE && this.#live !== undefined) {
+      this.#ending = true
+      this.#quietBytes = -Infinity
+      this.#enqueue(this.#saveResult(this.#live, QUIET_RESULT))
+      this.#enqueue(this.#hangUp())
+    }
+  }
+
+  effect #begin(socket: RoomSocket, id: string, message: CarrierStreamMessage): void!! {
+    const start = message.start
+    const params = start?.customParameters ?? start?.custom_parameters ?? {}
+    const secret = params.secret
+    const row = try one<{
+      readonly id: string
+      readonly accountId: string
+      readonly direction: CallDirection
+      readonly carrier: CarrierKind
+      readonly callerName: string
+      readonly task: string
+      readonly voice: string
+      readonly secretHash: string
+      readonly carrierCallId: string | null
+      readonly ending: number
+    }>(
+      this.env.DB,
+      `SELECT id, account_id AS accountId, direction, carrier, caller_name AS callerName, task, voice,
+         secret_hash AS secretHash, carrier_call_id AS carrierCallId, ending
+       FROM cloud_calls WHERE id = ? AND status IN ('starting', 'ringing')`,
+      id,
+    )
+    if (row === null || typeof secret !== "string" || !sameText(row.secretHash, sha256Hex(secret))) {
+      closeSocket(socket, 1008, "unauthorized")
+      return
+    }
+    const rawCarrierId = start?.call_control_id ?? start?.callSid
+    const carrierIdFromWire = typeof rawCarrierId === "string" && CARRIER_CALL_ID.test(rawCarrierId) ? rawCarrierId : null
+    const updated = try one<{ readonly carrierCallId: string | null; readonly ending: number }>(
+      this.env.DB,
+      `UPDATE cloud_calls SET status = 'talking', carrier_call_id = COALESCE(carrier_call_id, ?)
+       WHERE id = ? AND status IN ('starting', 'ringing') RETURNING carrier_call_id AS carrierCallId, ending`,
+      carrierIdFromWire,
+      id,
+    )
+    if (updated === null || updated.ending === 1) {
+      closeSocket(socket, 1000, "ended")
+      return
+    }
+    const rawStreamId = start?.stream_id ?? start?.streamSid ?? message.stream_id ?? message.streamSid
+    this.#streamId = typeof rawStreamId === "string" ? rawStreamId : id
+    this.#line = socket
+    const opening = openingLine(row.direction, row.callerName)
+    this.#live = {
+      id: row.id,
+      accountId: row.accountId,
+      direction: row.direction,
+      carrier: row.carrier,
+      callerName: row.callerName,
+      task: row.task,
+      voice: row.voice,
+      carrierCallId: updated.carrierCallId ?? "",
+      opening,
+    }
+    this.#enqueue(this.#say(this.#live, opening, false))
+  }
+
+  effect #listenAndReply(utterance: Uint8Array): void!Refused {
+    const live = this.#live
+    if (live === undefined || this.#ending) {
+      return
+    }
+    const words =
+      tryPromise(() => transcribePhoneSamples(this.env, PHONE_RATE, plainSound(utterance))) catch effect () => {
+        this.#deafTurns += 1
+        if (this.#deafTurns > DEAF_TURNS_ALLOWED) {
+          throw new Refused({ code: "PROVIDER_FAILED" })
+        }
+        return null
+      }
+    if (words === null) {
+      return
+    }
+    this.#deafTurns = 0
+    const cleaned = words.trim()
+    if (cleaned === "") {
+      return
+    }
+    try this.#respondToSpeech(live, cleaned)
+  }
+
+  effect #respondToSpeech(live: LiveCallState, heard: string): void!Refused {
+    try this.#writeTurn(live, "them", heard)
+    if (this.#turns.length >= MAX_CALL_TURNS) {
+      try this.#saveResult(live, "The call reached the turn limit and ended politely.")
+      try this.#say(live, GOODBYE, true)
+      return
+    }
+    const directAnswer = answerIfAskedDirectly(live.direction, live.callerName, heard)
+    if (directAnswer !== "") {
+      try this.#say(live, directAnswer, false)
+    }
+    const rawReply =
+      tryPromise(() => thinkCallReply(this.env, buildMessages(live, this.#turns))) catch effect () => {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+    const action = parseBrainAction(live.direction, live.callerName, rawReply)
+    if (action.dtmfDigits !== "" && live.carrierCallId !== "") {
+      try carrierByKind(live.carrier).sendDtmf(this.env, live.carrierCallId, action.dtmfDigits)
+      try this.#writeTurn(live, "dtmf", action.dtmfDigits)
+    }
+    if (action.endCall) {
+      try this.#saveResult(live, action.say !== "" ? action.say : "The call ended.")
+    }
+    if (action.say !== "") {
+      try this.#say(live, action.say, action.endCall)
+    } else if (action.endCall) {
+      try this.#hangUp()
+    }
+  }
+
+  effect #writeTurn(live: LiveCallState, who: CallTurn["who"], words: string): void!! {
+    const turnIndex = this.#turns.push({ who, words }) - 1
+    try together(this.env.DB, [
+      sql(
+        this.env.DB,
+        "INSERT OR IGNORE INTO cloud_call_turns (call_id, turn, who, words, at) VALUES (?, ?, ?, ?, ?)",
+        live.id,
+        turnIndex,
+        who,
+        words,
+        nowSeconds(),
+      ),
+    ])
+  }
+
+  effect #say(live: LiveCallState, words: string, last: boolean): void!Refused {
+    const pcm24k =
+      tryPromise(() => synthesizePcm24k(this.env, live.voice, words)) catch effect () => {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+    const sound = pcm24kToMulaw8k(pcm24k)
+    if (this.#line === undefined) {
+      return
+    }
+    this.#speaking = true
+    for (let at = 0; at < sound.byteLength; at += SOUND_PART_BYTES) {
+      const payload = base64Encode(sound.subarray(at, Math.min(at + SOUND_PART_BYTES, sound.byteLength)))
+      this.#tell({
+        event: "media",
+        streamSid: this.#streamId,
+        stream_id: this.#streamId,
+        media: { payload },
+      })
+    }
+    this.#quietBytes = -sound.byteLength
+    try this.#writeTurn(live, "bluebox", words)
+    if (last) {
+      this.#ending = true
+      this.#tell({ event: "mark", streamSid: this.#streamId, stream_id: this.#streamId, mark: { name: LAST_MARK } })
+    }
+  }
+
+  #tell(message: Readonly<Record<string, unknown>>): void {
+    if (this.#line !== undefined) {
+      tellSocket(this.#line, message)
+    }
+  }
+
+  effect #saveResult(live: LiveCallState, result: string): void!! {
+    try together(this.env.DB, [
+      sql(this.env.DB, "UPDATE cloud_calls SET result = ? WHERE id = ? AND result = ''", result, live.id),
+    ])
+  }
+
+  async #fail(): Promise<void> {
+    if (this.#live === undefined) {
+      return
+    }
+    this.#ending = true
+    this.#broke = true
+    await this.#markBroken()
+    await runPromise(this.#hangUp()).catch(() => this.#leave())
+    if (this.#broke) {
+      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    }
+  }
+
+  async #markBroken(): Promise<void> {
+    const live = this.#live
+    if (live === undefined) {
+      this.#broke = false
+      return
+    }
+    const done = settleCall(this.env, live.id, { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true }, nowSeconds())
+    this.#broke = await runPromise(done).then(() => false, () => true)
+  }
+
+  effect #markEnding(): void!! {
+    const id = this.#live?.id ?? ""
+    if (id === "") {
+      return
+    }
+    try together(this.env.DB, [sql(this.env.DB, `UPDATE cloud_calls SET ending = 1 WHERE id = ? AND status IN ${RUNNING}`, id)])
+  }
+
+  effect #hangUp(): void!! {
+    this.#ending = true
+    const live = this.#live
+    if (live !== undefined && live.carrierCallId !== "") {
+      carrierByKind(live.carrier).hangUp(this.env, live.carrierCallId) catch () => undefined
+    }
+    this.#leave()
+    if (!this.#broke) {
+      try this.#markEnding()
+    }
+  }
+}
