@@ -49,12 +49,14 @@ export function nameInRules(env: Env, email: string): string {
 }
 
 export effect function accessNow(env: Env, now: number, email: string): Access!! {
-  const found = try one<{ readonly known: number; readonly inLine: number; readonly invited: number }>(
+  const found = try one<{ readonly known: number; readonly inLine: number; readonly invited: number; readonly tookAway: number }>(
     env.DB,
     `SELECT EXISTS (SELECT 1 FROM accounts WHERE email = ?1 AND closed_at IS NULL) AS known,
             EXISTS (SELECT 1 FROM line WHERE email = ?1 AND let_in_at IS NULL) AS inLine,
-            EXISTS (SELECT 1 FROM line WHERE email = ?1 AND let_in_at IS NOT NULL) AS invited`,
+            EXISTS (SELECT 1 FROM line WHERE email = ?1 AND let_in_at IS NOT NULL) AS invited,
+            EXISTS (SELECT 1 FROM took_away WHERE mailbox_mark = ?2) AS tookAway`,
     email,
+    try markOf(env.DB, mailboxOf(email)),
   )
   const desk = deskState(try readDesk(env.DB))
   const name = [nameInRules(env, email)]
@@ -65,6 +67,7 @@ export effect function accessNow(env: Env, now: number, email: string): Access!!
     accounts: found?.known === 1 ? name : [],
     inLine: found?.inLine === 1 ? name : [],
     invited: found?.invited === 1 && !desk.stopped && !paymentsAreTests(env) ? name : [],
+    tookAway: found?.tookAway === 1 ? name : [],
   }
 }
 
@@ -247,6 +250,7 @@ export effect function tryCode(asked: Asked, codeId: string, code: string, shown
       CLOUD_WORDS_VERSION,
     ),
     sql(env.DB, "DELETE FROM line WHERE email = ?", taken.email),
+    sql(env.DB, "DELETE FROM took_away WHERE mailbox_mark = ?", mark),
     sql(
       env.DB,
       `INSERT INTO projects (id, account_id, name, created_at)

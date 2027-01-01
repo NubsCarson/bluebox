@@ -36,6 +36,7 @@ interface Part {
   readonly sound?: Int16Array;
   readonly words?: string;
   readonly untilSaid?: number;
+  readonly untilKeys?: boolean;
   readonly mark?: string;
 }
 
@@ -80,6 +81,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (r
       taken += part.untilSaid;
       for (let i = 0; i < 150 && said < taken; i += 1) { if (speaking === 0) line(new Float32Array(800)); await wait(100); }
     }
+    for (let i = 0; i < 150 && part.untilKeys && !fs.readFileSync(path.join(dir, "events.log"), "utf8").includes("keys "); i += 1) { line(new Float32Array(800)); await wait(100); }
     if (!part.file) continue;
     const pcm = fs.readFileSync(path.join(dir, part.file));
     const sound = Float32Array.from(new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2), (sample) => sample / 32768);
@@ -95,10 +97,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (r
 `;
 
 function prepare(mac: FakeMac, parts: readonly Part[]): void {
-  const plan = parts.map(({ sound, words, untilSaid, mark }, at) => {
+  const plan = parts.map(({ sound, words, untilSaid, untilKeys, mark }, at) => {
     const file = `part-${String(at)}`;
     if (sound !== undefined) fs.writeFileSync(path.join(mac.dir, file), Buffer.from(sound.buffer, sound.byteOffset, sound.byteLength));
-    return { ...(sound === undefined ? {} : { file }), words, untilSaid, mark };
+    return { ...(sound === undefined ? {} : { file }), words, untilSaid, untilKeys, mark };
   });
   fs.writeFileSync(path.join(mac.dir, "plan.json"), JSON.stringify(plan));
   fs.writeFileSync(path.join(mac.dir, "far-side.cjs"), FAR_SIDE);
@@ -163,7 +165,7 @@ describe.skipIf(process.platform !== "darwin")("a call over the Mac that waits",
         [
           { sound: quiet(400) },
           says(MENU, TALKERS.menu),
-          { untilSaid: 1 },
+          { untilKeys: true },
           { sound: holdTune(9), mark: "music" },
           { sound: quiet(300), mark: "over" },
           says(ANNA),
@@ -179,8 +181,8 @@ describe.skipIf(process.platform !== "darwin")("a call over the Mac that waits",
       const { said, turns, lines, code } = report;
       expect(code).toBe(0);
       expect(fs.readFileSync(path.join(mac.dir, "bridge-args"), "utf8")).toContain("--bridge --line");
-      expect(keysIn(mac)).toBe("2");
-      expect(said.slice(1).map(({ text }) => text)).toEqual([OPENING, "Thank you, goodbye."]);
+      expect(mac.events().filter((event) => event.startsWith("keys"))).toEqual(["keys 2"]);
+      expect(said.map(({ text }) => text)).toEqual([OPENING, "Thank you, goodbye."]);
       expect(lines).toEqual(["A menu is talking", "A menu: pressed 2", "On hold", "Somebody is there"]);
       expect(turns).toEqual([
         `System: ${recordingInWords(MENU)}`,
@@ -195,6 +197,22 @@ describe.skipIf(process.platform !== "darwin")("a call over the Mac that waits",
       const [from, to] = ["music", "over"].map((mark) => Number(fs.readFileSync(path.join(mac.dir, `mark-${mark}`), "utf8")) - performance.timeOrigin);
       const duringTheMusic = mac.cloud.asks.filter(({ at }) => at > (from ?? 0) && at < (to ?? 0));
       expect(duringTheMusic.map(({ route }) => route)).toEqual([]);
+    });
+  }, LONG);
+
+  test.each([
+    ["no-keypad", "2", ["A menu is talking", "A menu: pressed 2"], "The key goes out as a sound"],
+    ["unsure-keypad", "", ["A menu is talking"], "Bluebox does not press it a second time"],
+  ] as const)(`presses the key as a sound only when macOS has no keypad for it, and never twice: %s (${STORY})`, async (setting, tones, shown, told) => {
+    await withFakeMac(async (mac) => {
+      mac.set(setting, "");
+      mac.cloud.reply = () => "[KEYS 2]";
+      const { said, lines, out } = await callOver(mac, [{ sound: quiet(400) }, says(MENU, TALKERS.menu), { sound: quiet(7000) }]);
+      expect(said.map(({ text }) => text)).toEqual(tones === "" ? [] : ["(A menu: pressed 2)"]);
+      if (tones !== "") expect(keysIn(mac)).toBe(tones);
+      expect(mac.events().filter((event) => event.startsWith("keys")).length).toBeLessThan(2);
+      expect(lines.slice(0, 2)).toEqual(shown);
+      expect(out).toContain(told);
     });
   }, LONG);
 

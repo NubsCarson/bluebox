@@ -10,6 +10,20 @@ The Mac app carries everything Bluebox needs to call from a person's own iPhone,
 
 The window has Home, Calls, Voice and the gear, and one small switch leads to them. Home shows what is going on and today's answers, Calls every call there ever was, Voice who speaks, and the gear everything about the person and this Mac. A call goes on while somebody looks at another place, and then the switch shows it in place of the word Home, with a small red button beside it. So no place is without a way to hang up.
 
+```quint
+type MacPlace = AtHome | AtCalls | AtVoice | AtTheGear
+type HomeSwitch = TheWordHome | TheCallWithARedButton
+
+pure def homeSwitch(place: MacPlace, aCallRuns: bool): HomeSwitch =
+  if (aCallRuns and place != AtHome) TheCallWithARedButton else TheWordHome
+
+pure def lawNoPlaceIsWithoutAWayToHangUp(place: MacPlace): bool =
+  place == AtHome or homeSwitch(place, true) == TheCallWithARedButton
+
+pure def lawNothingIsRedWithoutACall(place: MacPlace): bool =
+  homeSwitch(place, false) == TheWordHome
+```
+
 ### One sentence stands on top, and it is always true
 
 Every place begins with one sentence that is its title, its status and its empty text in one: "Two answers for you.", "Calling Luigi's in 3.", "Nora does the talking.", "87 minutes left." Nothing else on the page repeats it. Every past call has a small mark before its answer: a tick for a yes, a cross for a no, a question mark when nobody could say, a silent bell when nobody picked up. "Nobody was called" stands there only when that is certain. When somebody may have been called, it sends the person to the iPhone.
@@ -30,21 +44,102 @@ pure def lawNobodyWasCalledIsOnlySaidWhenItIsCertain(callIsKnown: bool, someMayB
 
 A thin line goes from one edge of the window to the other. It shivers while it rings and hums while somebody talks: Bluebox's words run to the right, theirs come back to the left. When a call is over it swings out like a string, and then it lies flat and costs nothing. With "Reduce motion" it always lies flat.
 
+```quint
+type OnTheWire = NoCallIsThere | ItIsRinging | BlueboxSpeaks | TheySpeak | TheCallWasLetGo
+type WireMoves = LiesFlat | Shivers | RunsToTheRight | RunsToTheLeft | SwingsOut
+
+pure val swingLastsMillis = 2200
+pure val sinceLetGoMillisValues = Set(0, 2199, 2200, 9000)
+
+pure def wireMoves(onTheWire: OnTheWire, sinceLetGoMillis: int, reduceMotion: bool): WireMoves =
+  if (reduceMotion or onTheWire == NoCallIsThere) LiesFlat
+  else if (onTheWire == ItIsRinging) Shivers
+  else if (onTheWire == BlueboxSpeaks) RunsToTheRight
+  else if (onTheWire == TheySpeak) RunsToTheLeft
+  else if (sinceLetGoMillis < swingLastsMillis) SwingsOut
+  else LiesFlat
+
+pure def lawWithReducedMotionNothingMoves(onTheWire: OnTheWire, sinceLetGoMillis: int): bool =
+  wireMoves(onTheWire, sinceLetGoMillis, true) == LiesFlat
+
+pure def lawAFinishedCallCostsNothingForEver(sinceLetGoMillis: int, reduceMotion: bool): bool =
+  sinceLetGoMillis >= swingLastsMillis implies wireMoves(TheCallWasLetGo, sinceLetGoMillis, reduceMotion) == LiesFlat
+```
+
 ### Before a person is there, the page says what the line does
 
 A menu, music and a mailbox are large on the page: what the line does now, and above it what came before, each with its time. The wish stays below the headline all the while. As long as a person may still come, the page says: "I'll stay on. Go on with your day."
+
+```quint
+type BeforeAPerson = AMenuSpeaks | MusicPlays | AMailboxSpeaks
+type PagePromises = ItStaysOn | ItTellsWhatComesOut
+
+pure def aPersonMayStillCome(line: BeforeAPerson): bool =
+  line != AMailboxSpeaks
+
+pure def pagePromises(line: BeforeAPerson): PagePromises =
+  if (line == AMenuSpeaks or line == MusicPlays) ItStaysOn else ItTellsWhatComesOut
+
+pure def lawItPromisesToStayOnlyWhileAPersonMayCome(line: BeforeAPerson): bool =
+  pagePromises(line) == ItStaysOn iff aPersonMayStillCome(line)
+```
 
 ### The red button never moves
 
 The time and the red button stand at the right end of the bar from Go to the goodbye. The bar lies over everything that scrolls, so nothing can cover them and nothing can push them out of the window, also in the smallest window with the largest text.
 
+```quint
+type PartOfTheCall = NothingWasStarted | TheSecondsRun | TheyAreCalled | SomebodyIsThere | TheGoodbyeIsSaid | TheLineIsClosed
+
+pure def redButtonIsThere(part: PartOfTheCall): bool =
+  part != NothingWasStarted and part != TheLineIsClosed
+
+pure def lawFromGoToTheGoodbyeTheRedButtonIsThere(part: PartOfTheCall): bool =
+  (part == TheSecondsRun or part == TheyAreCalled or part == SomebodyIsThere or part == TheGoodbyeIsSaid) implies redButtonIsThere(part)
+```
+
 ### The words of a call come one by one
 
 The program gives whole sentences. The app shows them at the pace of speaking, each when the one before is out, and old ones leave at the top. What was said before somebody looked stands there at once. A screen reader hears the headline and the name, never the call itself, because it would talk over it.
 
+```quint
+pure val saidAtValues = Set(0, 5, 20)
+pure val lastIsOutAtValues = Set(0, 4, 5, 30)
+
+pure def beginsAt(saidAt: int, lastIsOutAt: int, wasThereBefore: bool): int =
+  if (wasThereBefore) 0
+  else if (saidAt > lastIsOutAt) saidAt
+  else lastIsOutAt
+
+pure def lawTwoSentencesNeverComeTogether(saidAt: int, lastIsOutAt: int): bool =
+  beginsAt(saidAt, lastIsOutAt, false) >= lastIsOutAt
+
+pure def lawNothingIsShownBeforeItWasSaid(saidAt: int, lastIsOutAt: int): bool =
+  beginsAt(saidAt, lastIsOutAt, false) >= saidAt
+
+pure def lawWhatWasThereBeforeStandsThereAtOnce(saidAt: int, lastIsOutAt: int): bool =
+  beginsAt(saidAt, lastIsOutAt, true) == 0
+```
+
 ### Everything can be done with the keyboard
 
 Return does the main thing. Escape takes back the last thing, then goes home, and it never hangs up: Command and full stop does that. Command 1 to 4 are the four places. The arrow keys walk through calls, voices and saved ones. Any letter goes into the bar, and in Calls into the search. Each of these keys stands in a menu.
+
+```quint
+type MacKey = TheReturnKey | TheEscapeKey | CommandAndFullStop | CommandAndANumber | AnArrowKey | AnyLetter
+type KeyDoes = DoesTheMainThing | TakesTheLastThingBack | HangsUp | GoesToAPlace | WalksThroughTheList | WritesInTheField
+
+pure def keyDoes(key: MacKey): KeyDoes =
+  if (key == TheReturnKey) DoesTheMainThing
+  else if (key == TheEscapeKey) TakesTheLastThingBack
+  else if (key == CommandAndFullStop) HangsUp
+  else if (key == CommandAndANumber) GoesToAPlace
+  else if (key == AnArrowKey) WalksThroughTheList
+  else WritesInTheField
+
+pure def lawOnlyOneKeyHangsUp(key: MacKey): bool =
+  keyDoes(key) == HangsUp iff key == CommandAndFullStop
+```
 
 ### Bluebox never quits while a call may still be on the line
 
@@ -140,6 +235,26 @@ pure def lawWhatIsNoWebAndNoMailGoesNowhere(isWebOrMail: bool): bool =
 ### One bar takes the wish
 
 One line takes who and what together. It stands at the bottom of Home, and Option Space brings it over every other app. Whatever belongs to the wish grows inside it: saved ones, and the places with the same name when there are several. After Return the cursor stands at the end of the words and nothing is marked, so the next letter adds to them. It can be spoken to as well: macOS writes the words down on this Mac, and they wait in the bar. Return ends the listening, waits for the last words and then sends them. Escape ends it, too, and brings the old words back. It also ends when the panel or the window goes, when the person goes to another place, and when a call begins. During a call the microphone is not offered, because it would write down the call. Every letter is kept, so it is there again after quitting or a crash.
+
+```quint
+type WhileItListens = NothingHappens | ReturnIsPressed | EscapeIsPressed | TheBarGoesAway | ACallBegins
+type ListeningThen = ItListensOn | ItSendsTheLastWords | TheOldWordsComeBack | ItStopsAndKeepsTheWords
+
+pure def listeningThen(what: WhileItListens): ListeningThen =
+  if (what == NothingHappens) ItListensOn
+  else if (what == ReturnIsPressed) ItSendsTheLastWords
+  else if (what == EscapeIsPressed) TheOldWordsComeBack
+  else ItStopsAndKeepsTheWords
+
+pure def microphoneIsOffered(aCallRuns: bool): bool =
+  not(aCallRuns)
+
+pure def lawNoCallIsEverWrittenDownByTheBar(what: WhileItListens): bool =
+  not(microphoneIsOffered(true)) and (what == ACallBegins implies listeningThen(what) != ItListensOn)
+
+pure def lawOnlyReturnSendsAnything(what: WhileItListens): bool =
+  listeningThen(what) == ItSendsTheLastWords iff what == ReturnIsPressed
+```
 
 ### Go is the only yes, and Stop is there before the first ring
 
@@ -289,13 +404,60 @@ pure def lawAllStaysDuringACall(tenthsHeld: int, tenthsSince: int): bool =
 
 A call hears every sound of this Mac and has its microphone. So from Go on no voice is played and none is recorded, and a recording that runs is stopped. It also stops when the person leaves the page or can't see it any more. Signing out and the set-up wait for the end of the call.
 
+```quint
+type BesideTheCall = PlaysAVoice | RecordsAVoice | SignsOut | GoesOnWithTheSetUp
+
+pure def mayBegin(what: BesideTheCall, aCallRuns: bool): bool =
+  not(aCallRuns)
+
+pure def recordingGoesOn(aCallRuns: bool, pageIsSeen: bool): bool =
+  not(aCallRuns) and pageIsSeen
+
+pure def lawACallHearsNothingElseOfThisMac(what: BesideTheCall, pageIsSeen: bool): bool =
+  not(mayBegin(what, true)) and not(recordingGoesOn(true, pageIsSeen))
+
+pure def lawNobodyIsRecordedOnAPageThatNobodySees(aCallRuns: bool): bool =
+  not(recordingGoesOn(aCallRuns, false))
+```
+
 ### A wish that still runs is no past call
 
 Calls shows only what is over. A wish with several places is not in the list before the last one, so nobody reads "Nobody picked up." after the first, and nobody can delete a wish whose answer is still to come. Every answer has the same four things, at Home and in Calls: call again, copy the answer, copy every word, delete.
 
+```quint
+pure val placesToComeValues = Set(0, 1, 4)
+
+pure def standsInCalls(placesToCome: int, aCallRuns: bool): bool =
+  placesToCome <= 0 and not(aCallRuns)
+
+pure def lawNobodyReadsAnEndingBeforeTheLastPlace(placesToCome: int, aCallRuns: bool): bool =
+  placesToCome > 0 implies not(standsInCalls(placesToCome, aCallRuns))
+
+pure def lawNoRunningCallCanBeDeletedInCalls(placesToCome: int): bool =
+  not(standsInCalls(placesToCome, true))
+```
+
 ### What belongs to this Mac stays on this Mac
 
 The shortcut, the sound and whether Bluebox starts with the Mac are kept beside the wish in the data folder, readable only for the person. When another app holds the keys of the shortcut for itself, Bluebox says so and offers others that are free. An app that shares them without holding them can't be seen. Saved numbers, saved ones, the name and "Ask me before each call" belong to the program, so the pages and the commands see the same. A number that can't be known, such as the minutes left without internet, is left out and never shown as zero.
+
+```quint
+type MacSetting = TheShortcut | TheSounds | StartsWithTheMac | SavedNumbers | SavedWishes | TheName | AskMeBeforeEachCall
+type KeptBy = KeptOnThisMacOnly | KeptByTheProgram
+type ShownNumber = ShownAsItIs | LeftOut
+
+pure def keptBy(setting: MacSetting): KeptBy =
+  if (setting == TheShortcut or setting == TheSounds or setting == StartsWithTheMac) KeptOnThisMacOnly else KeptByTheProgram
+
+pure def shownNumber(isKnown: bool): ShownNumber =
+  if (isKnown) ShownAsItIs else LeftOut
+
+pure def lawPagesAndCommandsSeeTheSameNames(setting: MacSetting): bool =
+  (setting == SavedNumbers or setting == SavedWishes or setting == TheName or setting == AskMeBeforeEachCall) implies keptBy(setting) == KeptByTheProgram
+
+pure def lawANumberThatIsNotKnownIsNeverShown(isKnown: bool): bool =
+  shownNumber(isKnown) == ShownAsItIs iff isKnown
+```
 
 ## Story: Get this Mac ready without Terminal
 
@@ -337,6 +499,26 @@ pure def lawNobodyIsSentToThePlansBeforeTheFreeCall(account: AccountNow): bool =
 ### Wherever a person has to do something, there is a way on
 
 No page of the set-up only waits for a person. A question that was not seen can be asked again after ten seconds, a list that was closed can be opened again, and "Later" is on every page. What failed twice offers help. Bluebox draws nothing that looks like a button of macOS and does nothing. It says before a password or a list comes what macOS will ask and what Bluebox does with it.
+
+```quint
+type WayOn = OnlyLater | LaterAndAskAgain | LaterAndHelp
+
+pure val askAgainAfterSeconds = 10
+pure val failsBeforeHelp = 2
+pure val secondsSinceAskedValues = Set(0, 9, 10, 60)
+pure val timesFailedValues = Set(0, 1, 2, 5)
+
+pure def wayOn(secondsSinceAsked: int, timesFailed: int): WayOn =
+  if (timesFailed >= failsBeforeHelp) LaterAndHelp
+  else if (secondsSinceAsked >= askAgainAfterSeconds) LaterAndAskAgain
+  else OnlyLater
+
+pure def lawNobodyWaitsForAQuestionThatWasNotSeen(secondsSinceAsked: int, timesFailed: int): bool =
+  secondsSinceAsked >= askAgainAfterSeconds implies wayOn(secondsSinceAsked, timesFailed) != OnlyLater
+
+pure def lawWhatFailedTwiceOffersHelp(secondsSinceAsked: int, timesFailed: int): bool =
+  timesFailed >= failsBeforeHelp implies wayOn(secondsSinceAsked, timesFailed) == LaterAndHelp
+```
 
 ### A word of the person is believed until the first call
 

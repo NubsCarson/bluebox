@@ -51,7 +51,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Press Go, 
         readonly toolCount: number;
         readonly tools: readonly { readonly name: string }[];
       };
-      expect(mcpDescribeData.toolCount).toBe(16);
+      expect(mcpDescribeData.toolCount).toBe(22);
       expect(["place_find", "call_start", "contacts_search"].every((name) => mcpDescribeData.tools.some((t) => t.name === name))).toBe(true);
 
       const voiceList = await invokeCli(["voice", "list", "--data-dir", tmpDir, "--test-voice", "--json"]);
@@ -470,7 +470,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Press Go, 
 
       const listResp = await sendRpc(2, "tools/list", {});
       const listResult = (listResp.result ?? {}) as { readonly tools?: readonly { readonly name?: string }[] };
-      expect(listResult.tools?.length).toBe(16);
+      expect(listResult.tools?.length).toBe(22);
       expect(listResult.tools?.some((t) => t.name === "contacts_search")).toBe(true);
 
       const parseTool = (resp: Record<string, unknown>): { readonly isError: boolean; readonly data: Record<string, unknown> } => {
@@ -1300,9 +1300,10 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
     await withTmpDir(async (dir) => {
       vi.stubEnv("HOME", dir);
       const none = await invokeCli(["setup", "--install-skill"]);
-      expect(none).toMatchObject({ code: 1, stderr: expect.stringContaining("No agent was found (looked for ~/.agents, ~/.claude,") as string });
-      fs.mkdirSync(path.join(dir, ".claude"));
-      expect((await invokeCli(["setup", "--install-skill"])).stdout).toContain(path.join(dir, ".claude/skills/bluebox/SKILL.md"));
+      expect(none).toMatchObject({ code: 1, stderr: expect.stringContaining("No agent was found (looked for Claude Code, Codex,") as string });
+      for (const agent of [".agents", ".claude", ".gemini/config", ".gemini/antigravity"]) fs.mkdirSync(path.join(dir, agent), { recursive: true });
+      const { stdout: installed } = await invokeCli(["setup", "--install-skill"]);
+      expect(installed.split("\n").filter((row) => row.startsWith("  - "))).toEqual([".agents", ".claude", ".gemini/config"].map((agent) => `  - ${path.join(dir, agent, "skills/bluebox/SKILL.md")}`));
       vi.unstubAllEnvs();
 
       fs.writeFileSync(path.join(dir, "sounddevice.py"), 'raise OSError("PortAudio library not found")\n');

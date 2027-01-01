@@ -21,6 +21,10 @@ export function dollars(micros: number): string {
   return formatMicros(micros).replace(/\.00$/, "");
 }
 
+export function wholeCents(micros: number): string {
+  return dollars(Math.round(micros / CENT) * CENT);
+}
+
 export function priceOf(item: Plans.Item): string {
   return `${dollars(Plans.priceCents(item) * CENT)}${Plans.isMonthly(item) ? " a month" : ""}`;
 }

@@ -18,23 +18,31 @@ test(`the helper says who has the number, and only one name of one contact is gi
     const says = (answer: object) => fs.writeFileSync(helper, `#!/bin/sh\n[ "$*" = "contact --number ${NUMBER}" ] && echo '${JSON.stringify(answer)}'\n`, { mode: 0o755 });
     for (const [withTheNumber, withTheName, name] of [[1, 1, "Ann Miller"], [1, 2, ""], [2, 1, ""], [0, 0, ""]] as const) {
       says({ ok: true, mayLook: true, withTheNumber, withTheName, name: "Ann Miller" });
-      expect(await nameInTheCallWindow(helper, { destination: NUMBER, matchedContact: "Somebody" }, notAsked)).toBe(name);
+      expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: true }, notAsked)).toBe(name);
     }
     says({ ok: true, mayLook: false });
-    expect(await nameInTheCallWindow(helper, { destination: NUMBER }, notAsked)).toBe("");
+    expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: false }, notAsked)).toBe("");
     fs.writeFileSync(helper, "#!/bin/sh\nexit 3\n");
-    expect(await nameInTheCallWindow(helper, { destination: NUMBER }, notAsked)).toBe("");
-    expect(await nameInTheCallWindow(path.join(dir, "no-helper"), { destination: NUMBER }, notAsked)).toBe("");
+    expect(await nameInTheCallWindow(helper, { destination: NUMBER, mayLook: false }, notAsked)).toBe("");
+    expect(await nameInTheCallWindow(path.join(dir, "no-helper"), { destination: NUMBER, mayLook: false }, notAsked)).toBe("");
   });
 });
 
-test(`whoever called by a name from the contacts is known by it, when nobody else has the same one (${STORY})`, async () => {
+test(`whoever called by a name from the contacts once is known by it, when nobody else has the same name or the same number (${STORY})`, async () => {
   const other = { name: "ann miller", phones: [] };
-  const look = (search: ContactsSearchExecutor) => nameInTheCallWindow("/no/helper", { destination: NUMBER, matchedContact: "Ann Miller" }, search);
-  expect(await look(found(ANN))).toBe("Ann Miller");
+  const look = (search: ContactsSearchExecutor) => nameInTheCallWindow("/no/helper", { destination: NUMBER, mayLook: true }, search);
+  const asked: string[] = [];
+  expect(
+    await look((query, limit) => {
+      asked.push(query);
+      return found(ANN)(query, limit);
+    }),
+  ).toBe("Ann Miller");
+  expect(asked).toEqual([NUMBER, "Ann Miller"]);
   expect(await look(found(ANN, { ...ANN, name: "Ann Miller-Jones", phones: [] }))).toBe("Ann Miller");
   expect(await look(found(ANN, other))).toBe("");
   expect(await look(found(ANN, { ...ANN, name: "Tom" }))).toBe("");
+  expect(await look(found())).toBe("");
   expect(await look(async (query, limit) => ({ ...(await found(ANN)(query, limit)), truncated: true }))).toBe("");
   expect(await look((query) => Promise.resolve({ supported: false, platform: "darwin", query, contacts: [], reason: "permission_denied" }))).toBe("");
 });

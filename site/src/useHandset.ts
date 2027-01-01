@@ -1,4 +1,5 @@
-import { useEffect, type RefObject } from "react";
+import { useCallback, type RefObject } from "react";
+import { onFrame, type CallOff } from "./clock.ts";
 import { lay } from "./Handset.tsx";
 import type { Stand } from "./room.ts";
 import type { Walk } from "./walk.ts";
@@ -6,22 +7,22 @@ import type { Walk } from "./walk.ts";
 const HOP_MS = 420;
 const FAR = 160;
 
-export function useHandset(handsetRef: RefObject<HTMLElement | null>, walk: Walk, lifted: boolean, room: string | null) {
-  useEffect(() => {
-    const el = handsetRef.current;
+export function useHandset<T extends HTMLElement>(handsetRef: RefObject<T | null>, walk: Walk, isLifted: boolean) {
+  return useCallback((el: T | null) => {
+    handsetRef.current = el;
     if (!el) return;
-    if (lifted) {
+    if (isLifted) {
       el.dataset.away = "";
       return;
     }
-    let raf = 0;
     let before = "";
     let calm = 0;
     let was: Stand | null = null;
     let hop: { readonly from: Stand; readonly since: number } | null = null;
     const still = matchMedia("(prefers-reduced-motion: reduce)");
+    let callOff: CallOff | undefined;
     const tick = () => {
-      raf = requestAnimationFrame(tick);
+      callOff = onFrame(tick);
       if (calm > 60 && calm++ % 6) return;
       let at = walk.place;
       if (at && was && !at.drawn && !still.matches && Math.hypot(at.x - was.x, at.y - was.y) > FAR) hop = { from: was, since: performance.now() };
@@ -52,7 +53,7 @@ export function useHandset(handsetRef: RefObject<HTMLElement | null>, walk: Walk
     tick();
     return () => {
       removeEventListener("scroll", moves);
-      cancelAnimationFrame(raf);
+      callOff?.();
     };
-  }, [handsetRef, lifted, room, walk]);
+  }, [handsetRef, isLifted, walk]);
 }

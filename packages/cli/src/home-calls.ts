@@ -22,10 +22,12 @@ import { writeCallNote } from "./call-note.ts";
 import { isSafeCloudAddress } from "./cloud-address.ts";
 import { DEFAULT_BLUEBOX_URL, runLiveCallCommand, takePreparedCall } from "./commands/call-live.ts";
 import {
+  CALL_WAS_CANCELLED,
   FREE_CALL_OVER_OUTCOME,
   MONEY_RAN_OUT_OUTCOME,
   NOBODY_CAME,
   NOBODY_PICKED_UP_OUTCOME,
+  NOBODY_PRESSED_CALL,
   THEY_HUNG_UP_OUTCOME,
   TOO_LONG_OUTCOME,
   TROUBLE_OUTCOME,
@@ -49,6 +51,7 @@ import {
   type HostedAccess,
 } from "./hosted.ts";
 import type { CliContext, CommandResult } from "./runner.ts";
+import { fingerprintOfThisMac } from "./this-mac.ts";
 
 const NAMES_FILE = "names.json";
 const IPHONE_FILE = "iphone-ready";
@@ -121,6 +124,7 @@ export function describeCallEnds(calls: readonly CallRecord[], stranded: readonl
     if (outcome.endsWith(NOBODY_PICKED_UP_OUTCOME)) return "NoAnswer";
     if (isIPhoneTrouble(outcome)) return "NoPhone";
     if (outcome.endsWith(NOBODY_CAME)) return "NobodyCame";
+    if (outcome.endsWith(NOBODY_PRESSED_CALL) || outcome.endsWith(CALL_WAS_CANCELLED)) return "NotPressed";
     if (outcome === TOO_LONG_OUTCOME) return "TooLong";
     if (outcome.startsWith(MONEY_RAN_OUT_OUTCOME)) return "NoMoney";
     if (outcome.startsWith(FREE_CALL_OVER_OUTCOME)) return "FreeCallOver";
@@ -137,6 +141,10 @@ export function describeCallEnds(calls: readonly CallRecord[], stranded: readonl
 function whyNoFreeCall(freeCall: FreeCallView | null): string | null {
   if (freeCall === null) return "NO_PLAN";
   return { ItIsThere: null, ItIsUsedUp: "NO_PLAN", NoFreeCalls: "NO_PLAN", UsedUpForToday: "FREE_LIMIT", TooManyAtOnce: "FREE_BUSY" }[freeCall.answer];
+}
+
+export function whyNobodyPays({ lastFour, problem, left }: HomeAccount): string | null {
+  return lastFour === null && problem === null ? "NO_KEY" : (problem ?? (left !== null && left <= 0 ? "NO_MONEY" : null));
 }
 
 function refusalOf(cause: unknown): { readonly ok: false; readonly error: string; readonly message: string } {
@@ -207,7 +215,7 @@ export function createHomeCalls(options: {
     saveKey: async (given) => {
       const key = given.trim();
       if (!isBlueboxKey(key)) return { ok: false, error: "SIGN_IN", message: "This is not a Bluebox key." };
-      const access = { address: hostedAddress(), key };
+      const access = { address: hostedAddress(), key, mac: fingerprintOfThisMac(dataDir) };
       if (!isSafeCloudAddress(access.address)) return { ok: false, error: "failed", message: NOT_SAFE_MESSAGE };
       const seen = await lookAt(access);
       if (seen.problem === "SIGN_IN" || seen.problem === "NO_ANSWER") return { ok: false, error: seen.problem, message: "The key was not saved." };
@@ -230,9 +238,9 @@ export function createHomeCalls(options: {
     },
     mayCallNow: async () => {
       if (running !== undefined) return LINE_IS_BUSY;
-      const { lastFour, left, problem, freeCall } = await account();
-      const trouble = lastFour === null && problem === null ? "NO_KEY" : (problem ?? (left !== null && left <= 0 ? "NO_MONEY" : null));
-      if (trouble === "NO_PLAN" && freeCall?.answer === "ItIsUsedUp") return { ok: false, error: trouble, message: `Nobody was called. ${FREE_CALL_IS_USED}` };
+      const seen = await account();
+      const trouble = whyNobodyPays(seen);
+      if (trouble === "NO_PLAN" && seen.freeCall?.answer === "ItIsUsedUp") return { ok: false, error: trouble, message: `Nobody was called. ${FREE_CALL_IS_USED}` };
       if (trouble !== null) return { ok: false, error: trouble, message: `Nobody was called. ${NOT_READY_WORDS[trouble] ?? (trouble in CLOUD_REFUSALS ? CLOUD_REFUSALS[trouble as RefusalCode].message : "Try again.")}` };
       const why = await Effect.runPromise(whyTheMacCannotCall((args) => runBlueboxHelper(dataDir, args)));
       return why === undefined ? { ok: true, gives: null } : whyNotDialed({ ok: false, exitCode: 1, message: why.message, data: { reason: why.reason } });

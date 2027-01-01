@@ -1,0 +1,13 @@
+{
+  "name": "bluebox",
+  "description": "Bluebox makes your phone calls, over your own iPhone",
+  "owner": { "name": "Bluebox", "url": "https://blueboxphone.com" },
+  "plugins": [
+    {
+      "name": "bluebox",
+      "source": "./plugins/bluebox",
+      "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+      "category": "productivity"
+    }
+  ]
+}

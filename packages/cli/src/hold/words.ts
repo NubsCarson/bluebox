@@ -25,6 +25,7 @@ const MENU = [
   /\b(?:you can say|say yes or no|please say)\b/,
   /\bdigital (?:assistant|agent|attendant|system)\b/,
   /\b(?:main menu|following options|menu options)\b/,
+  /\b(?:for|to) .*\bpress$/,
 ] as const;
 
 const ASKS_WHO = [
@@ -112,6 +113,8 @@ const WILL_COME_BACK =
   /\b(?:we will|we ll|someone will|somebody will|an? \S+ will|i will|i ll) be (?:right )?(?:with|back)\b|\bwhile (?:we|i) (?:connect|transfer|look|check|put|try|find|get)\b|\bbe right (?:with you|back|there)\b/;
 
 const OFTEN_INVENTED = /^(?:thank you|thank you (?:very|so) much|thanks for watching|thank you for watching|you|bye|bye bye|so|the end|please subscribe|(?:subtitles|captions|transcription|transcribed) by .*)$/;
+const ONLY_A_BREATH = /^(?:(?:um|uh|oh|ah|er|erm|hm+|mm+)(?: |$))+$/;
+const TELLS_OF_A_SOUND = /^(?:\*[^*]+\*|\[[^\]]+\]|\([^)]+\)|[♪♫ ]+)[.,]?$/;
 
 function plain(words: string): string {
   return words
@@ -175,19 +178,52 @@ export function tellsToStay(words: string): boolean {
   return whoSaid(words.trim().split(/(?<=[.?!])\s+/).at(-1) ?? "") === "recording";
 }
 
+const SAYS_NOTHING_NEW: ReadonlySet<string> = new Set(
+  "you ya please sir ma am madam miss then now ok okay right with it for me us so dear thanks help".split(" "),
+);
+const WHEN_THEY_HELP: ReadonlySet<string> = new Set("today tonight this morning afternoon evening".split(" "));
+const OFFERS_HELP = /\b(?:help|assist|serve|do for)(?: you)?$/;
+const NOT_FINISHED = /\b(?:help|assist|serve|direct|the|a|an|to|for|of|and|or|but|with|my|your|our|is|are|can|could|would|will|may|i|we|at|from|until|about|if)$/;
+
+export function offersHelp(words: string): boolean {
+  return OFFERS_HELP.test(plain(words));
+}
+
+export function saysSomethingNew(words: string, before: string): boolean {
+  return plain(words).split(" ").some((word) => !SAYS_NOTHING_NEW.has(word) && !(offersHelp(before) && WHEN_THEY_HELP.has(word)));
+}
+
+export function countWords(words: string): number {
+  return plain(words).split(" ").filter(Boolean).length;
+}
+
+export function isPlainlyNotFinished(words: string): boolean {
+  return !/[.?!]$/.test(words.trim()) && NOT_FINISHED.test(plain(words));
+}
+
 export function isOnlyAHello(words: string): boolean {
   return HELLO.test(plain(words));
 }
 
 const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"] as const;
 
+function withDigits(words: string): string {
+  return plain(words).replace(/\p{L}+/gu, (word) => (NUMBERS.some((number) => number === word) ? String(NUMBERS.findIndex((number) => number === word)) : word));
+}
+
 export function isSameLine(some: string, others: string): boolean {
-  const [one, two] = [some, others].map((words) => plain(words).replace(/\p{L}+/gu, (word) => (NUMBERS.some((number) => number === word) ? String(NUMBERS.findIndex((number) => number === word)) : word)));
-  return one !== "" && one === two;
+  const one = withDigits(some);
+  return one !== "" && one === withDigits(others);
+}
+
+export function placeIn(whole: string, words: string): { readonly from: number; readonly to: number } | undefined {
+  const part = withDigits(words);
+  const from = part === "" ? -1 : ` ${withDigits(whole)} `.indexOf(` ${part} `);
+  return from < 0 ? undefined : { from, to: from + part.length };
 }
 
 export function isOftenInvented(words: string): boolean {
-  return OFTEN_INVENTED.test(plain(words));
+  return OFTEN_INVENTED.test(plain(words)) || ONLY_A_BREATH.test(plain(words)) || TELLS_OF_A_SOUND.test(words.trim());
 }
 
 export function isShort(words: string, most = MOST_WORDS_OF_A_SHORT_ANSWER): boolean {

@@ -3,12 +3,13 @@ import { Plans, isLoopbackUrl } from "@bluebox/core";
 import { lazy, Suspense } from "react";
 import { linksToHosted } from "../gen/console.ts";
 import { CallsNeed, CallsSection } from "./calls/CallsSection.tsx";
+import { InYourAgent } from "./calls/InYourAgent.tsx";
 import { GetInLine } from "./cloud/GetInLine.tsx";
 import { HostedLink, Lead, LinkButton, Page, PageTitle } from "./cloud/parts.tsx";
 import { PlayButton } from "./cloud/PlayButton.tsx";
 import { account } from "./cloud/state.ts";
 import { aboutMinutes, firstCallWords, priceOf } from "./cloud/words.ts";
-import { Panel } from "./components/shared.tsx";
+import { HomeHeader, Panel } from "./components/shared.tsx";
 import { hostedAddress, surroundings, takesNewPeople } from "./place.ts";
 import { useResource } from "./resource.ts";
 import { playSound } from "./voice/speaker.ts";
@@ -86,16 +87,24 @@ function MakeMyVoice() {
   );
 }
 
+function OnlyTheWayHome() {
+  return (
+    <div className="min-h-dvh text-foreground">
+      <HomeHeader />
+    </div>
+  );
+}
+
 export function HomePage() {
   const here = useResource(surroundings);
   if (here.live) {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<OnlyTheWayHome />}>
         <CallHome />
       </Suspense>
     );
   }
-  if (!here.settled && isLoopbackUrl(window.location.href)) return null;
+  if (!here.settled && isLoopbackUrl(window.location.href)) return <OnlyTheWayHome />;
   if (here.settled && here.place === "OwnComputer") return <OwnHome />;
   const closed = here.place === "PublicSite";
   return (
@@ -141,6 +150,7 @@ export function HomePage() {
       </section>
 
       <CallsSection />
+      <InYourAgent here={here} />
 
       <section aria-label="Your voice stays yours" className="grid gap-8 border-t border-border pt-10 sm:grid-cols-2 sm:gap-14 sm:pt-14">
         <div className="flex flex-col gap-3">

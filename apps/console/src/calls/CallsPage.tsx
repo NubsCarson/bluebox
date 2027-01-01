@@ -2,6 +2,7 @@
 import { CLOUD_ADDRESS, Call, Plans, type AccountView } from "@bluebox/core";
 import { useState, type ReactNode } from "react";
 import { firstVoice, linksToHosted } from "../../gen/console.ts";
+import { wayToStart } from "../../gen/console__calls.ts";
 import { HostedLink, Lead, LinkButton, Page, PageTitle, PressButton, Problem, ShownOnce, SignInAgain } from "../cloud/parts.tsx";
 import { account, showAccount, useWork, wallet } from "../cloud/state.ts";
 import { dollars, firstCallWords, priceOf } from "../cloud/words.ts";
@@ -12,24 +13,25 @@ import { hostedAddress, surroundings, type Surroundings } from "../place.ts";
 import { useResource } from "../resource.ts";
 import { voices } from "../voice/calls.ts";
 import { ExampleCall } from "./CallsSection.tsx";
+import { PasteIt } from "./InYourAgent.tsx";
 import { macAppAddress } from "./mac-app.ts";
 import { CALL_MINUTE_PRICE, aboutCallMinutes } from "./minutes.ts";
-import { ForDevelopers, Promises, SAID_FIRST, StepMark } from "./parts.tsx";
+import { CALLS_ONLY_FOR_YOU, Fold, ForDevelopers, Promises, SAID_FIRST, SAY_THIS, StepMark } from "./parts.tsx";
 import { SITE, START_PAGE } from "./words.ts";
 
-const STORY = 'spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"';
 const KEY_NAME = "My Mac";
 const KEY_ADDRESS = "/calls?to=key";
 
 const NEEDS = [
   "An iPhone, and a Mac with an Apple chip and macOS 14.4 or newer. Both use the same Apple account and the same Wi-Fi.",
   "An account here. The first call is free and needs no card. After it a plan pays. A ready voice speaks, or with a plan a copy of your own.",
-  "Some quiet time, once. You change a setting on your iPhone and a few on your Mac, and put two programs on it: Bluebox, and one for the sound, which costs $10 the easy way.",
+  "Some quiet time, once. You change a setting on your iPhone and a few on your Mac, and put Bluebox on it. It also needs a small program for the sound, called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.",
 ] as const;
 
 const RULES = [
   `It says first for whom it calls: ${SAID_FIRST} If they ask, it says it's an AI.`,
-  "It calls when you press Go, and only then. You see who it calls and what it asks, and one button stops it at any moment.",
+  CALLS_ONLY_FOR_YOU,
+  "You see who it calls and what it asks, and one button, or the word stop, ends it at any moment.",
   "You see every word on your screen, and you can hang up at any time.",
   `After ${String(Call.longestCallMinutes)} minutes it says goodbye and hangs up.`,
   "When your minutes run out, it says goodbye and hangs up. You never get a surprise bill.",
@@ -188,25 +190,68 @@ function StartStep({ number, title, done = false, children }: { readonly number:
   );
 }
 
-function Download({ strong }: { readonly strong: boolean }) {
+function WithoutAnAgent() {
   const address = macAppAddress();
-  return address === undefined ? (
-    <p className="font-medium">The download is not ready yet. We are working on it.</p>
-  ) : (
-    <LinkButton href={address} strong={strong} size="lg">
-      Download Bluebox
-    </LinkButton>
+  if (address === undefined) return <p className="text-muted-foreground">No AI agent? An app for the Mac with a window of its own comes later. Until then Bluebox also runs from Terminal, see below.</p>;
+  return (
+    <div className="flex flex-col items-start gap-3 border-t border-border pt-6">
+      <h3 className="text-xl font-semibold tracking-tight">No AI agent? Take the app</h3>
+      <p>Open the file you get, pull Bluebox into your Applications folder, and open it there. It shows you the few settings that are missing, one thing at a time, while your call waits.</p>
+      <div className="pointer-coarse:hidden">
+        <LinkButton href={address} size="lg">
+          Download Bluebox
+        </LinkButton>
+      </div>
+    </div>
   );
 }
 
-function HowToStart({ here, progress: { person, hasPlan, hasFreeCall } }: { readonly here: Surroundings; readonly progress: Progress }) {
+function YourMacIsConnected({ progress }: { readonly progress: Progress }) {
+  return (
+    <>
+      <Panel title="Your Mac is connected" className="border-ok">
+        <p className="text-lg">You can call now, in two ways:</p>
+        <ul className="flex flex-col gap-3">
+          <li>
+            <span className="font-semibold">In your AI agent.</span> Say: “{SAY_THIS}” It tells you the answer in the same chat.
+          </li>
+          <li>
+            <span className="font-semibold">In Bluebox on your Mac.</span> Write who to call and what for, then press Go.
+          </li>
+        </ul>
+      </Panel>
+      <StillMissing progress={progress} />
+    </>
+  );
+}
+
+function HowToStart({ here, progress }: { readonly here: Surroundings; readonly progress: Progress }) {
+  if (wayToStart(true, progress.person?.hasOwnMac === true) === "CallNow") {
+    return (
+      <div id="start" className="mx-auto flex w-full max-w-2xl scroll-mt-20 flex-col gap-6">
+        <h2 className="text-3xl font-semibold tracking-tight">Make a call</h2>
+        <YourMacIsConnected progress={progress} />
+        <Fold title="Set up another Mac">
+          <Steps here={here} progress={progress} />
+        </Fold>
+      </div>
+    );
+  }
+  return (
+    <div id="start" className="mx-auto flex w-full max-w-2xl scroll-mt-20 flex-col gap-6">
+      <h2 className="text-3xl font-semibold tracking-tight">How to start</h2>
+      <Steps here={here} progress={progress} />
+    </div>
+  );
+}
+
+function Steps({ here, progress: { person, hasPlan, hasFreeCall } }: { readonly here: Surroundings; readonly progress: Progress }) {
   const mayPress = here.place === "HostedService";
   const isIn = person !== null;
   const needsAPlan = isIn && !hasPlan && !hasFreeCall;
   const onTheMac = needsAPlan || hasPlan ? 3 : 2;
   return (
-    <div id="start" className="mx-auto flex w-full max-w-2xl scroll-mt-20 flex-col gap-6">
-      <h2 className="text-3xl font-semibold tracking-tight">How to start</h2>
+    <>
       <Panel title="First, on this website" ariaLabel="On this website" className="gap-6">
         <ol className="flex flex-col gap-6">
           <StartStep number={1} title="Open your account" done={isIn}>
@@ -234,16 +279,14 @@ function HowToStart({ here, progress: { person, hasPlan, hasFreeCall } }: { read
       <Panel title="Then, on your Mac" ariaLabel="On your Mac" className="gap-6">
         <OnlyOnTheMac />
         <ol className="flex flex-col gap-6">
-          <StartStep number={onTheMac} title="Get Bluebox">
-            <p>Open the file you get, pull Bluebox into your Applications folder, and open it there.</p>
-            <div className="pointer-coarse:hidden">
-              <Download strong={isIn && !needsAPlan} />
-            </div>
+          <StartStep number={onTheMac} title="Give Bluebox to your AI agent">
+            <PasteIt here={here} isMember={isIn} />
           </StartStep>
-          <StartStep number={onTheMac + 1} title="Follow Bluebox">
-            <p>You write who to call and what for. Then it shows you the few settings that are missing, one thing at a time, while your call waits. Have your iPhone next to you.</p>
+          <StartStep number={onTheMac + 1} title="Do what it shows you, then say whom to call">
+            <p>Your agent leads you through five small steps, one at a time. Have your iPhone next to you. Then say: “{SAY_THIS}”</p>
           </StartStep>
         </ol>
+        <WithoutAnAgent />
       </Panel>
       <ForDevelopers
         lines={[
@@ -253,9 +296,9 @@ function HowToStart({ here, progress: { person, hasPlan, hasFreeCall } }: { read
           ["Open its page, in a second window:", CONSOLE_LINE],
         ]}
       >
-        <p>Bluebox also runs from Terminal, without the app. The code is open.</p>
+        <p>Bluebox also runs from Terminal, without an agent and without the app. The code is open.</p>
       </ForDevelopers>
-    </div>
+    </>
   );
 }
 
@@ -347,7 +390,7 @@ export default function CallsPage({ address }: PageProps) {
   const isKey = to === "key" && !here.live;
   return (
     <Page at="/calls" wide={!isKey}>
-      <div data-story={STORY} className="contents">
+      <div data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="contents">
         {isKey ? <YourKey here={here} /> : <AllAboutCalls here={here} toStart={to === "start"} />}
       </div>
     </Page>

@@ -13,6 +13,7 @@ export interface Scene {
 }
 
 const DENTIST = "(937) 555-0131";
+const DENTIST_AFTER_FIVE_CALLS = "(937) 555-0147";
 const NOTHING = { ending: "nobody could say", sentence: "Nobody said it.", proof: /^$/ } as const;
 const ASKS_FOR_FRIDAY = {
   who: DENTIST,
@@ -138,6 +139,7 @@ export const SCENES = {
   },
   noMoney: {
     ...ASKS_FOR_FRIDAY,
+    who: DENTIST_AFTER_FIVE_CALLS,
     name: "no-money",
     answers: [[/./, "Ten o'clock is good. Please write down Ann."]],
     note: NOTHING,

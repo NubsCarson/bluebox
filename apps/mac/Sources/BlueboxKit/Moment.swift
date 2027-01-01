@@ -116,7 +116,7 @@ public struct LiveCall: Equatable, Sendable {
     public var staysOn: Bool { nowOnTheLine.map { $0.hasPrefix("On hold") || $0.hasPrefix("A menu") } ?? false }
 }
 
-// spec/console/calls.md, "Story: Call somebody from my own phone / The answer is the headline, and "Got it" needs a sentence of the other side"
+// spec/console/calls.md, "Story: Call somebody from my own phone / The answer is the headline, and a good one needs a sentence of the other side"
 public enum Outcome: Equatable, Sendable {
     case gotIt
     case theySaidNo
@@ -124,6 +124,7 @@ public enum Outcome: Equatable, Sendable {
     case nobodyPickedUp
     case youHungUp
     case noPhone
+    case notPressed
     case noMoney
     case freeCallOver
     case tooLong
@@ -137,6 +138,7 @@ public enum Outcome: Equatable, Sendable {
         case (.theySaidNo, _): .theySaidNo
         case (_, .youHungUp): .youHungUp
         case (_, .noPhone): .noPhone
+        case (_, .notPressed): .notPressed
         case (_, .noMoney): .noMoney
         case (_, .freeCallOver): .freeCallOver
         case (.nobodyCouldSay, _): .nobodyCouldSay
@@ -155,6 +157,7 @@ public enum Outcome: Equatable, Sendable {
         case .nobodyPickedUp: "Nobody picked up"
         case .youHungUp: "You ended the call"
         case .noPhone: "Your Mac can't reach your iPhone"
+        case .notPressed: "Nobody was called"
         case .noMoney: "Your minutes ran out"
         case .freeCallOver: "The 3 free minutes were over"
         case .tooLong: "The call took too long"
@@ -170,6 +173,7 @@ public enum Outcome: Equatable, Sendable {
         case .nobodyPickedUp: "This is not a no. Try again a little later."
         case .youHungUp: "Nobody else is called."
         case .noPhone: "Bring it close, and put both on the same Wi-Fi."
+        case .notPressed: "Nobody pressed Call in the small window at the top right of your Mac. Try again, and press it there."
         case .noMoney: "Bluebox said goodbye and hung up."
         case .freeCallOver: "What they said until then is still there."
         case .tooLong: "It reached 30 minutes, the longest a call can last. Bluebox said goodbye."
@@ -178,7 +182,7 @@ public enum Outcome: Equatable, Sendable {
     }
 
     /// Nothing came out of it, so the main thing is another try. Somebody who hung up is done with it.
-    public var triesAgainFirst: Bool { [.nobodyPickedUp, .noPhone, .brokeOff, .tooLong].contains(self) }
+    public var triesAgainFirst: Bool { [.nobodyPickedUp, .noPhone, .notPressed, .brokeOff, .tooLong].contains(self) }
     public var isWorthAnotherTry: Bool { ![.gotIt, .noMoney, .freeCallOver].contains(self) }
 }
 
@@ -186,7 +190,7 @@ extension Errand {
     /// The biggest words on the screen.
     public func headline(_ outcome: Outcome) -> String {
         switch outcome {
-        case .youHungUp, .noPhone, .noMoney: outcome.words
+        case .youHungUp, .noPhone, .notPressed, .noMoney: outcome.words
         case .nobodyCouldSay where ending == .gotIt: "It is not clear what came out"
         default: answer ?? outcome.words
         }

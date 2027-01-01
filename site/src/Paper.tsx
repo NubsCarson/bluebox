@@ -1,7 +1,7 @@
 import "./paper.css";
-import { use, useEffect, useRef } from "react";
+import { use, useCallback, useRef } from "react";
 import { FEET } from "./Handset.tsx";
-import { BASE, usePlace } from "./place.ts";
+import { BASE, placeNow, usePlace, watchPlace } from "./place.ts";
 import type { House, Stand } from "./room.ts";
 
 interface Post {
@@ -49,26 +49,35 @@ export default function Paper({ house }: { readonly house: House }) {
   if (/^\/(blog|for)(\/|$)/.test(place.path)) last.path = place.path;
   const { path } = last;
   const post = use(load(path));
-  const topRef = useRef<HTMLElement>(null);
   const firstRef = useRef(true);
-  const isRead = place.path === path;
-  useEffect(() => {
-    if (!isRead) return;
-    document.title = post?.title ?? "Nobody wrote that. Bluebox";
-    if (post?.about) document.querySelector('meta[name="description"]')?.setAttribute("content", post.about);
-  }, [isRead, post]);
-  useEffect(() => {
-    if (firstRef.current) firstRef.current = false;
-    else topRef.current?.focus({ preventScroll: true });
-    scrollTo(0, 0);
-    if (topRef.current?.querySelector("#tool")) void import("./texts/tool.js").then(({ start }) => topRef.current && start(topRef.current));
-  }, [path, post]);
-  useEffect(() => (post === CUT ? () => void posts.delete(path) : undefined), [path, post]);
-  useEffect(() => house.stand(() => topRef.current && stand(topRef.current)), [house]);
+  const lay = useCallback(
+    (page: HTMLElement | null) => {
+      if (!page) return;
+      let isHere = true;
+      const nameIt = () => {
+        if (placeNow().path !== path) return;
+        document.title = post?.title ?? "Nobody wrote that. Bluebox";
+        if (post?.about) document.querySelector('meta[name="description"]')?.setAttribute("content", post.about);
+      };
+      nameIt();
+      const leave = watchPlace(nameIt);
+      if (firstRef.current) firstRef.current = false;
+      else page.focus({ preventScroll: true });
+      scrollTo(0, 0);
+      if (page.querySelector("#tool")) void import("./texts/tool.js").then(({ start }) => isHere && start(page));
+      house.stand(() => (isHere ? stand(page) : null));
+      return () => {
+        isHere = false;
+        leave();
+        if (post === CUT) posts.delete(path);
+      };
+    },
+    [house, path, post],
+  );
 
   if (post === CUT)
     return (
-      <main ref={topRef} tabIndex={-1} className="bb-paper" data-list="">
+      <main ref={lay} tabIndex={-1} className="bb-paper" data-list="">
         <article>
           <h1>The line went dead.</h1>
           <p className="lead">
@@ -79,7 +88,7 @@ export default function Paper({ house }: { readonly house: House }) {
     );
   if (!post)
     return (
-      <main ref={topRef} tabIndex={-1} className="bb-paper" data-list="">
+      <main ref={lay} tabIndex={-1} className="bb-paper" data-list="">
         <article>
           <h1>Nobody wrote that.</h1>
           <p className="lead">
@@ -88,6 +97,6 @@ export default function Paper({ house }: { readonly house: House }) {
         </article>
       </main>
     );
-  // eslint-disable-next-line @eslint-react/dom-no-dangerously-set-innerhtml
-  return <main key={path} ref={topRef} tabIndex={-1} className="bb-paper" data-list={path === "/blog" ? "" : undefined} dangerouslySetInnerHTML={{ __html: post.html }} />;
+  // eslint-disable-next-line @eslint-react/dom-no-dangerously-set-innerhtml -- the articles are our own files, drawn by our own builder
+  return <main key={path} ref={lay} tabIndex={-1} className="bb-paper" data-list={path === "/blog" ? "" : undefined} dangerouslySetInnerHTML={{ __html: post.html }} />;
 }

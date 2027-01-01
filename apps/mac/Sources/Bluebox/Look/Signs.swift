@@ -112,7 +112,7 @@ extension EndingMark.Kind {
         case .nobodyCouldSay: .nobodyCouldSay
         case .nobodyPickedUp: .nobodyPickedUp
         case .youHungUp: .stopped
-        case .noPhone, .noMoney, .freeCallOver, .tooLong, .brokeOff: .trouble
+        case .noPhone, .notPressed, .noMoney, .freeCallOver, .tooLong, .brokeOff: .trouble
         }
     }
 

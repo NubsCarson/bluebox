@@ -8,7 +8,6 @@ SOURCE=${BLUEBOX_SOURCE:-https://codeload.github.com/NubsCarson/bluebox/tar.gz/r
 HOME_DIR=${BLUEBOX_HOME:-$HOME/.local/share/bluebox}
 BIN_DIR=$HOME/.local/bin
 bridge=${BLUEBOX_BRIDGE:-${BLUEBOX_VOICES:-yes}}
-given_path=$PATH
 
 say() { printf '%s\n' "$*"; }
 stop() {
@@ -65,11 +64,26 @@ get_node() {
 }
 
 check_bridge() {
+  if [ "$(uname -s)" != Darwin ]; then
+    say "Phone calls need a Mac and an iPhone. On this computer Bluebox can only practise them."
+  fi
   if [ "$bridge" = no ]; then return; fi
+  if [ "$(uname -s)" = Darwin ] && ! sw_vers -productVersion | awk -F. '{ exit !($1 > 14 || ($1 == 14 && $2 >= 4)) }'; then
+    stop "calls need macOS 14.4 or newer. This Mac has $(sw_vers -productVersion). Update it under System Settings, General, Software Update, then run this same line again"
+  fi
   if [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
-    stop "calls from this Mac need Apple's command line tools. Run: xcode-select --install, then try again"
+    xcode-select --install >/dev/null 2>&1 || true
+    stop "this Mac needs Apple's command line tools first. A window has opened for them: press Install there. It takes about ten minutes. Then run this same line again"
   fi
   command -v bash >/dev/null 2>&1 || stop "the sound bridge needs bash. Install it, or set BLUEBOX_BRIDGE=no"
+}
+
+build_bridge() {
+  if ! BLUEBOX_COMMAND=$BIN_DIR/bluebox bash "$app/packages/voice/native/setup-voice-env.sh" "$@" >"$work/bridge.txt" 2>&1; then
+    tail -n 12 "$work/bridge.txt" >&2
+    cat "$work/bridge.txt" >>"$HOME_DIR/install.log"
+    stop "the part for the phone line could not be built. Apple's command line tools may be too old: update them under System Settings, General, Software Update, then run this same line again"
+  fi
 }
 
 get_bridge() {
@@ -83,19 +97,41 @@ get_bridge() {
     UV_UNMANAGED_INSTALL=$HOME_DIR/tools/bin sh "$work/uv.sh" >/dev/null
   fi
   say "Setting up the sound bridge to your phone line in ${BLUEBOX_DATA_DIR:-$HOME/.bluebox}"
-  BLUEBOX_COMMAND=$BIN_DIR/bluebox bash "$app/packages/voice/native/setup-voice-env.sh"
+  build_bridge
+  if grep -q "from an older Bluebox" "$work/bridge.txt"; then
+    say "The part that presses Call and End is from an older Bluebox, so it is built again. macOS will ask once more for its switch."
+    build_bridge --rebuild-helper
+  fi
+}
+
+only_once() {
+  lock=$HOME_DIR/installing
+  other=$(cat "$lock" 2>/dev/null || true)
+  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+    lock=
+    stop "it is being installed already, by process $other. Wait a few minutes until $BIN_DIR/bluebox is there. Nothing has to be started again"
+  fi
+  echo $$ >"$lock"
+}
+
+connect_the_agent() {
+  "$BIN_DIR/bluebox" apps connect 2>/dev/null ||
+    say "To give it to your AI agent, run $BIN_DIR/bluebox apps, and then $BIN_DIR/bluebox apps connect with its name."
 }
 
 main() {
   command -v curl >/dev/null 2>&1 || stop "it needs curl"
   check_bridge
   mkdir -p "$HOME_DIR" "$BIN_DIR"
-  work=$(mktemp -d "$HOME_DIR/work.XXXXXX")
+  work=
   app=
-  trap 'rm -rf "$work" ${app:+"$app"}' EXIT
+  trap 'rm -rf ${work:+"$work"} ${app:+"$app"} ${lock:+"$lock"}' EXIT
   trap 'exit 1' INT TERM
+  only_once
+  work=$(mktemp -d "$HOME_DIR/work.XXXXXX")
 
-  say "Bluebox goes into $HOME_DIR and the command into $BIN_DIR/bluebox."
+  say "Bluebox goes into $HOME_DIR and the command into $BIN_DIR/bluebox. This takes about five minutes."
+  say "An AI agent that runs this: give it ten minutes, or let it run in the background."
   get_node
   PATH=$HOME_DIR/tools/node_modules/.bin:$HOME_DIR/tools/bin:$NODE_DIR:$PATH
   export PATH
@@ -108,7 +144,7 @@ main() {
   if [ -f "$HOME_DIR/current/.env" ]; then cp -p "$HOME_DIR/current/.env" "$app/.env"; fi
   npm install --silent --no-fund --no-audit --prefix "$HOME_DIR/tools" "pnpm@$PNPM_VERSION"
 
-  say "Building it. This takes a few minutes."
+  say "Building it."
   (
     cd "$app"
     if ! { pnpm install --frozen-lockfile --store-dir "$HOME_DIR/packages" && pnpm build; } >"$HOME_DIR/install.log" 2>&1; then
@@ -132,17 +168,15 @@ END
   app=
 
   say ""
-  say "Bluebox is installed. Enter your Bluebox key once, so that it can speak, listen and think:"
-  say "  $BIN_DIR/bluebox key add"
-  say "Start it with:"
-  say "  $BIN_DIR/bluebox serve"
-  say "Then open the Control Panel with:"
-  say "  $BIN_DIR/bluebox console"
-  if [ -n "$before" ]; then say "This was an update. If Bluebox is running, stop it and start it again."; fi
-  case ":$given_path:" in
-    *":$BIN_DIR:"*) ;;
-    *) say "To write only bluebox, add this line to your ~/.zshrc or ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  esac
+  say "Bluebox is installed."
+  if [ -n "$before" ]; then say "This was an update. The one that is awake makes room for it by itself when no call is running."; fi
+  connect_the_agent
+  say ""
+  say "An AI agent goes on now, in this same chat:"
+  say "  1. Read $HOME_DIR/current/skills/bluebox/SKILL.md, it is short."
+  say "  2. Run: $BIN_DIR/bluebox do setup_next"
+  say "     It opens one window after the other and says what to tell the person. Nobody types anything here."
+  say "A person without an agent starts with: $BIN_DIR/bluebox serve, and then in a second window: $BIN_DIR/bluebox console"
 }
 
 main "$@"

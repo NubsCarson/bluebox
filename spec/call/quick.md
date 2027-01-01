@@ -395,6 +395,27 @@ pure def lawAPersonAlwaysHearsAGoodbye(theyAreTalking: bool, waitedMillis: int):
 
 A slow answer has three causes: the ears, the brain and the voice. So the log says for each answer how long after their last word its first sound came, and how much of that each of the three took. An answer counts as sounding only when its sound really plays. So the player that plays into the phone line is started before it is needed: its start alone takes half a second and more on a busy Mac. There is always one ready, silent and already running, from the beginning of the call, and when one begins to play, the next one is started. A stop ends the one that plays, so nothing of an old answer is heard after it. Nothing of what was thrown away goes on being made: when a draft or a sentence is dropped, the brain and the voice are told to stop at once.
 
+```quint
+pure val earsMillisValues = Set(0, 180, 900)
+pure val brainMillisValues = Set(0, 250, 2000)
+pure val voiceMillisValues = Set(0, 90, 700)
+
+pure def firstSoundAfter(earsMillis: int, brainMillis: int, voiceMillis: int): int =
+  earsMillis + brainMillis + voiceMillis
+
+pure def countsAsSounding(itsSoundPlays: bool, wasThrownAway: bool): bool =
+  itsSoundPlays and not(wasThrownAway)
+
+pure def lawNoPartTookLongerThanTheWholeWait(earsMillis: int, brainMillis: int, voiceMillis: int): bool =
+  (earsMillis >= 0 and brainMillis >= 0 and voiceMillis >= 0) implies
+    (firstSoundAfter(earsMillis, brainMillis, voiceMillis) >= earsMillis and
+      firstSoundAfter(earsMillis, brainMillis, voiceMillis) >= brainMillis and
+      firstSoundAfter(earsMillis, brainMillis, voiceMillis) >= voiceMillis)
+
+pure def lawNothingOfWhatWasThrownAwayIsHeard(itsSoundPlays: bool): bool =
+  not(countsAsSounding(itsSoundPlays, true))
+```
+
 ### A goodbye comes only after they settled it, and then Bluebox hangs up
 
 A goodbye is never the answer to a greeting, a question, an offer or a request to wait, because then the other side still expects something. When they say nothing but goodbye, they get "Thank you. Goodbye." at once, without the brain, and nothing else. "I will not call again" is for people who want no more calls, and nobody else hears it. It comes after they agreed, told what was asked, said no or said goodbye themselves. It also comes when they ask for the same thing again and Bluebox has already given the same answer twice, because a third time does not help anybody. When the brain says goodbye too early, Bluebox leaves the goodbye out and stays on the line. After its goodbye Bluebox hangs up. When they still have something to say, it listens and answers first. The goodbye when the money or the time is used up needs no agreement.

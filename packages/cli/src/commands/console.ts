@@ -8,19 +8,22 @@ export const consoleCommand = defineCommand({
   usage: "bluebox console [--port 4290] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
-    port: { kind: "string", short: "p", description: "Port of the running server (default 4290)" },
+    port: { kind: "string", short: "p", description: "Port of the running server (found by itself)" },
   },
   run: async ({ flags }, ctx) => {
-    const portCheck = parsePortFlag(flags.port, 4290, { allowZero: false, flagName: "--port" });
+    const [{ resolveDataDir }, { loadConsoleKey }, { readRelayAddress }] = await Promise.all([
+      import("../context.ts"),
+      import("../console-api.ts"),
+      import("../relay.ts"),
+    ]);
+    const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+    const awakeAt = Number(new URL(readRelayAddress(dataDir) ?? "http://127.0.0.1:4290").port);
+    const portCheck = parsePortFlag(flags.port, awakeAt, { allowZero: false, flagName: "--port" });
     if (!portCheck.ok) {
       return { ok: false, exitCode: 2, message: portCheck.message };
     }
-    const [{ resolveDataDir }, { loadConsoleKey }] = await Promise.all([
-      import("../context.ts"),
-      import("../console-api.ts"),
-    ]);
     const url = `http://127.0.0.1:${String(portCheck.value)}/console`;
-    const key = loadConsoleKey(resolveDataDir(flags["data-dir"], ctx.cwd));
+    const key = loadConsoleKey(dataDir);
     const answer = await fetch(new URL("/api/console/snapshot", url), { headers: { "X-Bluebox-Console": key } }).catch(
       () => undefined,
     );

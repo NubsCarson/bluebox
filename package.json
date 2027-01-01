@@ -28,7 +28,7 @@
     "test:browser": "spec tasks test:browser",
     "typecheck": "vibelang --noEmit -p tsconfig.json",
     "lint": "spec tasks //#lint:js //#lint:css",
-    "lint:js": "eslint . --max-warnings 0",
+    "lint:js": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --max-warnings 0",
     "lint:css": "stylelint \"**/*.css\" --allow-empty-input",
     "quick": "spec tasks typecheck test //#lint:js //#lint:css",
     "verify": "spec tasks build typecheck test test:browser check //#lint:js //#lint:css",

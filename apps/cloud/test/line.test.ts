@@ -25,7 +25,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   mail.refuse(false);
-  await cloud.env.DB.batch(["DELETE FROM tries", "DELETE FROM line", "UPDATE desk SET signups_open = 0, stopped = 0"].map((text) => cloud.env.DB.prepare(text)));
+  await cloud.env.DB.batch(["DELETE FROM tries", "DELETE FROM line", "DELETE FROM took_away", "UPDATE desk SET signups_open = 0, stopped = 0"].map((text) => cloud.env.DB.prepare(text)));
 });
 
 afterAll(async () => {
@@ -177,6 +177,26 @@ describe("The line", () => {
     expect(await line()).toHaveLength(1);
     await run(tidyAccess(cloud.env, now() + YEAR + 60));
     expect(await line()).toEqual([]);
+  });
+
+  test("writes nobody down again who took the address away, says so to the owner only, and an account brings the mailbox back", async () => {
+    await owner.enter(mail, OWNER_EMAIL);
+    await getInLine("quiet@gmail.com");
+    await stranger().ask("POST /api/cloud/line/link", { email: "quiet@gmail.com" });
+    await expect.poll(() => lettersTo("quiet@gmail.com").length).toBe(1);
+    expect((await stranger().ask("POST /api/cloud/line/leave", { token: linkIn("quiet@gmail.com") })).status).toBe(200);
+    const sent = mail.letters.length;
+    for (const email of ["quiet@gmail.com", "Qui.et+2@googlemail.com"]) expect(await stranger().ask("POST /api/cloud/line", { email })).toMatchObject({ status: 200, body: null });
+    expect(await line()).toEqual([]);
+    expect((await owner.ask("POST /api/cloud/desk/invite", { email: "q.uiet@gmail.com" })).body).toMatchObject({ error: "NOT_ALLOWED", message: expect.stringContaining("took the address away") as string });
+    await stranger().ask("POST /api/cloud/line/link", { email: "quiet@gmail.com" });
+    await quiet();
+    expect(mail.letters.length).toBe(sent);
+    expect(JSON.stringify((await cloud.env.DB.prepare("SELECT * FROM took_away").all()).results)).not.toContain("quiet");
+
+    await cloud.env.DB.batch(["UPDATE desk SET signups_open = 1", "DELETE FROM tries"].map((text) => cloud.env.DB.prepare(text)));
+    await stranger().enter(mail, "quiet@gmail.com");
+    expect(await cloud.env.DB.prepare("SELECT 1 FROM took_away").first()).toBeNull();
   });
 
   test("keeps the link out of its database, as a fingerprint only", async () => {

@@ -311,7 +311,7 @@ onMac('Bluebox presses Call only while nobody has stopped it, and an agent canno
         await until(mac.onCall, 15_000);
         await pause(4500);
         expect(spokenOn(mac)).toEqual([OPENING]);
-        expect(fs.readFileSync(path.join(mac.dir, "said"), "utf8")).toContain('"onlyIfQuiet":true');
+        expect(fs.readFileSync(path.join(mac.dir, "said"), "utf8").trim().split("\n")).toHaveLength(1);
         mac.hangUpFarSide();
         await call;
       });

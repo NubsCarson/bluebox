@@ -310,8 +310,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ben.sees("A payment is disputed at your bank.", "Its payment was given back or is disputed.");
   await ben.shoot("billing-disputed");
   await owner.open("/desk");
-  await owner.sees("is disputed. The account cannot start new work.");
-  await owner.sees("ben@example.com");
+  await owner.sees("is disputed. The account cannot start new work.", "No account is on hold.");
   await owner.press("Stop everything");
   await owner.sees("Everything is stopped.");
   await owner.shoot("desk-stopped");

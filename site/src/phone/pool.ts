@@ -1,3 +1,4 @@
+import { after, onFrame, type CallOff } from "../clock.ts";
 import { blank, bounce, build, calmDown, makePictures, texture, type Entry } from "./canvas.ts";
 
 export type Rgb = readonly [number, number, number];
@@ -301,7 +302,7 @@ export function makePool(canvas: HTMLCanvasElement, still: boolean, best: number
   let ring = { x: 0, y: 0, at: 1, seconds: 1, bend: 0, reach: 1 };
   const drops: [number, number, number, number][] = [];
   const hums = new Map<number, { x: number; y: number; amount: number; rate: number }>();
-  let frame = 0;
+  let callOff: CallOff | null = null;
   let last = 0;
   let slow = 0;
   let gone = false;
@@ -394,7 +395,7 @@ export function makePool(canvas: HTMLCanvasElement, still: boolean, best: number
   };
   const tick = (time: number) => {
     if (gone) return;
-    frame = requestAnimationFrame(tick);
+    callOff = onFrame(tick);
     if (!width || !height || gate.radius <= 0) {
       last = 0;
       return;
@@ -435,22 +436,22 @@ export function makePool(canvas: HTMLCanvasElement, still: boolean, best: number
       stale = true;
       if (radius <= 0) {
         if (was > 0) {
-          cancelAnimationFrame(frame);
-          frame = 0;
+          callOff?.();
+          callOff = null;
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
         }
-      } else if (!frame) {
+      } else if (!callOff) {
         last = 0;
-        frame = requestAnimationFrame(tick);
+        callOff = onFrame(tick);
       }
     },
     warm(sources) {
       const [first, ...rest] = sources;
       if (!first || gone) return;
       const entry = picture(first);
-      const next = () => setTimeout(() => this.warm(rest), 90);
+      const next = () => void after(90, () => this.warm(rest));
       if (entry.ready) next();
       else entry.then.push(next);
     },
@@ -507,7 +508,7 @@ export function makePool(canvas: HTMLCanvasElement, still: boolean, best: number
     },
     destroy() {
       gone = true;
-      cancelAnimationFrame(frame);
+      callOff?.();
       canvas.removeEventListener("webglcontextlost", lost);
     },
   };

@@ -1,16 +1,7 @@
 // spec/core/home.md, "Story: Pick who speaks for me and see what I have left / The minutes left are the ones the website counts, and paying stays on the website"
-import { HomeRules, Plans, type FreeCallView } from "@bluebox/core";
+import { HomeRules, Plans, type AccountAtHome } from "@bluebox/core";
 import { kindRefusal, type HomeAnswer } from "./home-calls.ts";
 import { HostedTrouble, connectHosted, readFreeCall, readHostedAccess } from "./hosted.ts";
-
-export interface AccountAtHome {
-  readonly plan: string | null;
-  readonly minutesLeft: number | null;
-  readonly renewsAt: number | null;
-  readonly endsAt: number | null;
-  readonly email: string | null;
-  readonly freeCall: FreeCallView | null;
-}
 
 const NOTHING_KNOWN: AccountAtHome = { plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: null };
 

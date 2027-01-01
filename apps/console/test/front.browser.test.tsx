@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
 import { cdp, page } from "vitest/browser";
 import "../src/main.css";
+import { AGENT_LINE } from "../src/commands.ts";
 import { FrontPage } from "../src/FrontPage.tsx";
 import { hardToRead, SIZES } from "./looks.ts";
 import { StandIn } from "./stand-in.ts";
@@ -50,7 +51,9 @@ describe.each([...SIZES, { width: 320, height: 568, scheme: "light" }])("The fir
       "Bluebox makes your phone calls, from your own number.",
       "An example.",
       "It says for whom it calls before anything else. If they ask, it says it's an AI.",
-      "It calls when you press Go, and only then.",
+      "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.",
+      "Or just tell your AI agent",
+      AGENT_LINE,
       "Your first call is free. Then $9.99 a month.",
       "about 140 minutes of calls, at about 7 cents a minute",
       "It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now.",
@@ -75,6 +78,8 @@ test.each<[string, () => void]>([
   open();
   await expect.element(main().getByText("We are not open for new people right now.")).toBeVisible();
   expect(begin().elements()).toHaveLength(0);
+  await expect.element(main().getByText("You find it here from the day on which Bluebox opens.", { exact: false })).toBeVisible();
+  expect(main().element().textContent).not.toContain("curl -fsSL");
   root.unmount();
   container.remove();
   cloud.enter("ann@example.com");

@@ -7,7 +7,7 @@ import { hostedAddress } from "./hosted.ts";
 
 export const SIGNED_IN_ROUTE = "/api/console/signed-in";
 const CLAIM_MS = 10_000;
-const TRY_AGAIN = "Go back to Bluebox and press the button once more.";
+const TRY_AGAIN = "Nothing was connected. If you opened this page in Bluebox, press the button there again. If an AI agent opened it for you, tell the agent to open the sign-in page again.";
 
 interface Waiting {
   readonly address: string;
@@ -82,7 +82,7 @@ export function createMacSignIn(home: Pick<HomeCalls, "saveKey">, now: () => num
       if (saved?.ok === true && saved.gives.problem === "NO_PLAN") return goOnTo(new URL("/plans?from=mac", mine.address).href);
       return given === undefined || saved?.ok !== true
         ? page(409, "That did not work", TRY_AGAIN)
-        : page(200, "This is your Mac now", `Bluebox on this Mac uses the account ${given.email}. You can close this page and go back to Bluebox.`);
+        : page(200, "This is your Mac now", `Bluebox on this Mac uses the account ${given.email}. You can close this page and go back to Bluebox, or to the chat with your AI agent.`);
     },
   };
 }

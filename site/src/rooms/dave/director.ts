@@ -1,3 +1,4 @@
+import { onFrame, type CallOff } from "../../clock.ts";
 import { BEATS, LONG, SENT, SHOTS, type Line, type Note, type ShotName } from "./film.ts";
 import { sound } from "./sound.ts";
 import { NEAREST, Stage } from "./stage.ts";
@@ -30,7 +31,7 @@ export class Director {
   private dark = 0;
   private titled = 1;
   private px = 0; private py = 0; private mx = 0; private my = 0;
-  private raf = 0;
+  private callOff: CallOff | null = null;
   private waited = 0;
   private over = 0;
   private rest = 0;
@@ -50,10 +51,10 @@ export class Director {
     const o = { passive: true } as const;
     addEventListener("resize", this.size); addEventListener("pointermove", this.move, o);
     addEventListener("wheel", this.touch, o); addEventListener("touchstart", this.touch, o); addEventListener("touchmove", this.touch, o); addEventListener("keydown", this.keys);
-    this.raf = requestAnimationFrame(this.frame);
+    this.callOff = onFrame(this.frame);
   }
   stop() {
-    cancelAnimationFrame(this.raf); removeEventListener("resize", this.size); removeEventListener("pointermove", this.move); removeEventListener("wheel", this.touch); removeEventListener("touchstart", this.touch); removeEventListener("touchmove", this.touch); removeEventListener("keydown", this.keys);
+    this.callOff?.(); removeEventListener("resize", this.size); removeEventListener("pointermove", this.move); removeEventListener("wheel", this.touch); removeEventListener("touchstart", this.touch); removeEventListener("touchmove", this.touch); removeEventListener("keydown", this.keys);
     sound.music(null); sound.hush();
   }
   sleep(on: boolean) {
@@ -84,6 +85,7 @@ export class Director {
     scrollTo({ top: b * this.step, behavior: now ? "instant" : "smooth" });
   }
   play(playing: boolean) {
+    sound.ask(playing);
     if (playing && this.scene.beat === BEATS.length - 1) { this.visited = false; this.go(0, true); }
     if (playing) this.auto = true; else sound.hush();
     this.set({ playing }); sound.music(playing ? this.music : null);
@@ -129,7 +131,7 @@ export class Director {
   }
 
   private readonly frame = (stamp: number) => {
-    this.raf = requestAnimationFrame(this.frame);
+    this.callOff = onFrame(this.frame);
     const dt = Math.min(0.05, (stamp - (this.last || stamp)) / 1000), real = (stamp - (this.last || stamp)) / 1000; this.last = stamp;
     if (this.stage && real > 0 && real < 0.2) this.pace(real);
     const p = scrollY / this.step, b = Math.min(BEATS.length - 1, Math.max(0, Math.round(p)));

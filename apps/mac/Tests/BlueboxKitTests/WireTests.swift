@@ -91,7 +91,7 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
     }
 }
 
-// spec/console/calls.md, "Story: Call somebody from my own phone / The answer is the headline, and "Got it" needs a sentence of the other side"
+// spec/console/calls.md, "Story: Call somebody from my own phone / The answer is the headline, and a good one needs a sentence of the other side"
 @Suite struct HowItWent {
     private func errand(_ ending: Ending?, answer: String? = "One left.", proof: String? = "One left.") -> Errand {
         Errand(id: "e", startedAt: .now, task: "t", places: [CalledPlace(name: "A", number: "+1", state: .done, callId: "c")], ending: ending, answer: answer, proof: proof)
@@ -111,6 +111,7 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
 
     @Test(arguments: [
         (Ending.nobodyCouldSay, CallEnd.youHungUp, Outcome.youHungUp), (.nobodyCouldSay, .noPhone, .noPhone), (.nobodyCouldSay, .noMoney, .noMoney),
+        (.nobodyCouldSay, .notPressed, .notPressed),
         (.nobodyCouldSay, .theyHungUp, .nobodyCouldSay), (.nobodyPickedUp, .noAnswer, .nobodyPickedUp), (.theySaidNo, .youHungUp, .theySaidNo),
         (nil, .tooLong, .tooLong), (nil, .noAnswer, .nobodyPickedUp), (nil, .failed, .brokeOff), (nil, nil, .brokeOff), (nil, .theyHungUp, .nobodyCouldSay),
     ] as [(Ending?, CallEnd?, Outcome)])
@@ -124,5 +125,6 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
         #expect(outcome(stopped, nil, wasStopped: true) == .youHungUp)
         #expect(stopped.headline(.youHungUp) == "You ended the call")
         #expect(errand(nil, answer: nil).headline(.brokeOff) == "The call broke off")
+        #expect(errand(.nobodyCouldSay, answer: "Nobody was called, because nobody pressed Call.").headline(.notPressed) == "Nobody was called")
     }
 }

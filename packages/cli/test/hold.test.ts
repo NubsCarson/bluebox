@@ -120,8 +120,8 @@ describe("who is talking", () => {
   });
 
   test(`does not believe words that ears often make up from noise (${STORY})`, () => {
-    expect(["Thank you.", "Thanks for watching!", "you", "Bye."].every(isOftenInvented)).toBe(true);
-    expect(["Thank you for waiting.", "Hello?", "Yes?"].some(isOftenInvented)).toBe(false);
+    expect(["Thank you.", "Thanks for watching!", "you", "Bye.", "uh", "Um, uh.", "Mmm.", "*music*", "[Music]", "(soft music playing)", "♪"].filter((words) => !isOftenInvented(words))).toEqual([]);
+    expect(["Thank you for waiting.", "Hello?", "Yes?", "Uh, hello?", "Oh, hi.", "Oh yes?", "[Music] Hello?"].filter(isOftenInvented)).toEqual([]);
   });
 
   test(`knows whether more may come before it is Bluebox's turn (${STORY})`, () => {
@@ -389,11 +389,14 @@ describe("keys", () => {
     );
     const line = keysLine("2");
     const onSound = (pcm: Uint8Array) => sounds.push(pcm.byteLength);
-    await voice.say("(A menu: pressed 2, 9)", onSound);
+    await voice.say("(A menu: pressed 9)", onSound);
     await voice.say(line, onSound);
     await voice.say(line, onSound);
     expect(sounds).toHaveLength(1);
-    expect(spoken).toEqual(["(A menu: pressed 2, 9)", line]);
+    expect(spoken).toEqual(["(A menu: pressed 9)", line]);
+    expect(line).toBe("(A menu: pressed 2)");
+    await voice.say(keysLine("2"), onSound);
+    expect(sounds).toHaveLength(2);
   });
 
   test(`shows a choice, and of a longer number only how many keys it had (${STORY})`, () => {
@@ -418,14 +421,16 @@ describe("time", () => {
   });
 
   test(`asks the brain for a strict answer and tells it what went wrong (${STORY})`, () => {
-    const prompt = menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [{ keys: "2", said: "For billing, press two." }, { keys: "0", said: "For Anna, press 0." }], why: "Only 0 to 9", mayBeAMenu: true, isOver: true, named: ["2"] });
+    const prompt = menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [{ keys: "2", said: "For billing, press two." }, { keys: "0", said: "For Anna, press 0." }], why: "Only 0 to 9", mayBeAMenu: true, isOver: true, named: ["2"], missed: [] });
     expect(prompt).toContain(GYM);
     expect(prompt).toContain("Today is Thursday, December 31, 2026.");
     expect(prompt).toContain('Pressed earlier in this call: 2 after "For billing, press two.", then 0 after "For Anna, press 0."');
     expect(prompt).toContain("Your last answer was not used: Only 0 to 9");
     expect(prompt).toContain("[KEYS n]");
     expect(prompt).toContain("type the whole number, before any single key");
-    expect(menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [], why: "", mayBeAMenu: false, isOver: false, named: [] })).not.toContain("KEYS");
+    expect(menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [], why: "", mayBeAMenu: false, isOver: false, named: [], missed: [] })).not.toContain("KEYS");
+    expect(prompt).not.toContain("missed");
+    expect(menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [], why: "", mayBeAMenu: true, isOver: true, named: ["1", "2"], missed: ["2"] })).toContain("The ears missed what these keys are for: 2. Never guess it.");
   });
 
   test(`keeps what a recording said, and never mixes it up with other lines (${STORY})`, () => {

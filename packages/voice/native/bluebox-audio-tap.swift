@@ -6,6 +6,7 @@ private struct TapConfig {
     var processNames: Set<String> = ["Phone", "FaceTime", "avconferenced", "callservicesd"]
     var muteWhenTapped: Bool = true
     var listProcesses: Bool = false
+    var onlyAsksMacOS: Bool = false
 }
 
 private struct TapError: Error {
@@ -30,6 +31,26 @@ private func property(_ selector: AudioObjectPropertySelector) -> AudioObjectPro
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
+}
+
+/// What macOS has written down for this program: yes, no, or notAsked. Looking never makes macOS ask.
+private func mayHear() -> String {
+    typealias Look = @convention(c) (CFString, CFDictionary?) -> Int
+    guard let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW), let look = dlsym(tcc, "TCCAccessPreflight") else { return "notAsked" }
+    return switch unsafeBitCast(look, to: Look.self)("kTCCServiceAudioCapture" as CFString, nil) {
+    case 0: "yes"
+    case 1: "no"
+    default: "notAsked"
+    }
+}
+
+/// macOS asks when this program begins to listen. So it listens for a moment, keeps nothing, and goes when the answer is there.
+private func leaveWhenAnswered() {
+    let until = Date.now.addingTimeInterval(120)
+    Thread.detachNewThread {
+        while mayHear() == "notAsked", Date.now < until { Thread.sleep(forTimeInterval: 0.5) }
+        exit(0)
+    }
 }
 
 private func parseArgs() -> TapConfig {
@@ -61,9 +82,15 @@ private func parseArgs() -> TapConfig {
         case "--list-processes":
             config.listProcesses = true
             i += 1
+        case "--may-hear":
+            print("{\"mayHear\":\"\(mayHear())\"}")
+            exit(0)
+        case "--ask-to-hear":
+            config.onlyAsksMacOS = true
+            i += 1
         case "--help", "-h":
             let usage = """
-            Usage: bluebox-audio-tap [--processes Name1,Name2,...] [--no-mute] [--list-processes]
+            Usage: bluebox-audio-tap [--processes Name1,Name2,...] [--no-mute] [--list-processes] [--may-hear] [--ask-to-hear]
             """
             FileHandle.standardError.write(Data((usage + "\n").utf8))
             exit(0)
@@ -147,14 +174,15 @@ private func run() throws {
         .filter { config.processNames.contains($0.name) }
         .map { $0.objectId }
 
-    guard !selected.isEmpty else {
+    if config.onlyAsksMacOS { leaveWhenAnswered() }
+    guard config.onlyAsksMacOS || !selected.isEmpty else {
         let targetList = config.processNames.sorted().joined(separator: ",")
         throw TapError(message: "No eligible CoreAudio processes found matching: \(targetList)", code: 3)
     }
 
-    let description = CATapDescription(monoMixdownOfProcesses: selected)
+    let description = config.onlyAsksMacOS ? CATapDescription(monoGlobalTapButExcludeProcesses: []) : CATapDescription(monoMixdownOfProcesses: selected)
     description.isPrivate = true
-    description.muteBehavior = config.muteWhenTapped ? .mutedWhenTapped : .unmuted
+    description.muteBehavior = config.muteWhenTapped && !config.onlyAsksMacOS ? .mutedWhenTapped : .unmuted
 
     var tap = AudioObjectID(kAudioObjectUnknown)
     try check(AudioHardwareCreateProcessTap(description, &tap), "create audio tap")
@@ -219,6 +247,7 @@ private func run() throws {
     try check(
         AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, input, _, _, _ in
             let buffer = input.pointee.mBuffers
+            if config.onlyAsksMacOS { return }
             guard let bytes = buffer.mData, buffer.mDataByteSize > 0 else { return }
             let alignedCount = Int(buffer.mDataByteSize) - (Int(buffer.mDataByteSize) % 4)
             guard alignedCount > 0 else { return }

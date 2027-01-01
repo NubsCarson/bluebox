@@ -189,6 +189,7 @@ describe("Bringing the database back", () => {
         `INSERT INTO line (email, joined_at) VALUES ('it''s.new@example.com', ${String(later)})`,
         `INSERT INTO never_call (number_hash, added_at) VALUES ('new', ${String(later)})`,
         `INSERT INTO never_said (number_hash, said_by, added_at) VALUES ('new', 'an account', ${String(later)})`,
+        `INSERT INTO took_away (mailbox_mark, at) VALUES ('who leaves', ${String(later)})`,
       ].join(";"),
     );
     said.length = 0;
@@ -211,15 +212,84 @@ describe("Bringing the database back", () => {
     expect(rows("SELECT email FROM line ORDER BY email")).toEqual([{ email: "it's.new@example.com" }, { email: "stays@example.com" }]);
     expect(rows("SELECT number_hash AS number FROM never_call ORDER BY 1")).toEqual([{ number: "new" }, { number: "old" }]);
     expect(rows("SELECT number_hash AS number, said_by AS who FROM never_said")).toEqual([{ number: "new", who: "an account" }]);
+    expect(rows("SELECT mailbox_mark AS mark FROM took_away")).toEqual([{ mark: "who leaves" }]);
     expect(rows("SELECT stopped FROM desk")).toEqual([{ stopped: 1 }]);
     expect(rows("SELECT compared_day AS day FROM stripe_state")).toEqual([{ day: 0 }]);
     const words = said.join("\n");
-    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "new words of somebody who wants no calls since then: 1. They are kept.", "Customers used $1.23 since then.", "--bookmark=the-bookmark-before"]) {
+    for (const line of ["accounts closed since then: 1. They stay closed.", "voices removed since then: 1.", "keys removed since then: 1.", "new accounts since then: 1. They are kept.", "new numbers that are never called again since then: 1. They are kept.", "new words of somebody who wants no calls since then: 1. They are kept.", "new mailboxes that want no mail since then: 1. They are kept.", "Customers used $1.23 since then.", "--bookmark=the-bookmark-before"]) {
       expect(words).toContain(line);
     }
     for (const wrong of ["yesterday", "2026-01-01", new Date(Date.now() + 60_000).toISOString(), "2020-01-01T00:00:00Z"]) {
       await expect(script.restoreAt(tools(), { at: wrong }, placeAt("back"))).rejects.toThrow("--at needs a moment");
     }
+  }, 180_000);
+
+  test("brings back no switch that somebody turned since then: keep going, the count of the month, holds, stops and the owner's own page", async () => {
+    const [then, today] = [path.join(home, "then"), path.join(home, "back")];
+    const before = String(now - 2 * HOUR);
+    const wallet = (more: object) => JSON.stringify({ payments: [], holds: [], nextHold: 1, used: 0, firstDay: 0, day: 0, dayTotal: 0, dayLimit: 25_000_000, stopped: false, frozen: false, ...more });
+    const people = ["off", "on", "held", "own", "free"] as const;
+    rows(
+      [
+        ...people.map((name) => `INSERT INTO accounts (id, email, created_at) VALUES ('acc_${name}', '${name}@example.com', ${before})`),
+        ...people.map((name) => `INSERT INTO wallets (account_id, state, seq) VALUES ('acc_${name}', '${wallet(name === "free" ? { frozen: true } : {})}', 1)`),
+        "INSERT INTO keep_going (account_id, is_on, month_limit, month, added, asked, ask_id, ask_card, asked_at, seq) VALUES ('acc_off', 1, 30000000, 24324, 0, 10000000, 'more_1', 'pm_1', 5, 1)",
+        "UPDATE desk SET signups_open = 1, free_open = 1, day_limit = 200000000",
+      ].join(";"),
+    );
+    fs.rmSync(then, { recursive: true, force: true });
+    fs.cpSync(today, then, { recursive: true });
+    const travel = () => {
+      fs.rmSync(today, { recursive: true, force: true });
+      fs.cpSync(then, today, { recursive: true });
+      return "the-bookmark-before";
+    };
+    rows(
+      [
+        "UPDATE keep_going SET is_on = 0, added = 30000000, asked = 0, ask_id = NULL, ask_card = NULL, seq = 9 WHERE account_id = 'acc_off'",
+        "INSERT INTO keep_going (account_id, is_on, month_limit, month, added, seq) VALUES ('acc_on', 1, 50000000, 24324, 20000000, 3)",
+        "UPDATE wallets SET state = json_set(state, '$.frozen', json('true')) WHERE account_id = 'acc_held'",
+        "UPDATE wallets SET state = json_set(state, '$.stopped', json('true'), '$.dayLimit', 1000000) WHERE account_id = 'acc_own'",
+        "UPDATE wallets SET state = json_set(state, '$.frozen', json('false')) WHERE account_id = 'acc_free'",
+        `INSERT INTO accounts (id, email, created_at) VALUES ('acc_bad', 'bad@example.com', ${String(now - 60)})`,
+        `INSERT INTO wallets (account_id, state, seq) VALUES ('acc_bad', '${wallet({ frozen: true, used: 5, nextHold: 4 })}', 7)`,
+        "UPDATE desk SET signups_open = 0, free_open = 0, day_limit = 5000000, free_limit = 3000000",
+      ].join(";"),
+    );
+    const at = new Date((now - HOUR) * 1000).toISOString();
+    const standing = () => ({
+      keep: rows("SELECT account_id AS id, is_on AS isOn, month_limit AS most, added, asked, ask_id AS askId FROM keep_going ORDER BY 1"),
+      wallets: rows(
+        `SELECT account_id AS id, json_extract(state, '$.frozen') AS frozen, json_extract(state, '$.stopped') AS stopped, json_extract(state, '$.dayLimit') AS day, json_extract(state, '$.used') AS used
+         FROM wallets WHERE account_id IN ('acc_bad', 'acc_free', 'acc_held', 'acc_off', 'acc_own') ORDER BY 1`,
+      ),
+      desk: rows("SELECT stopped, signups_open AS signups, free_open AS free, day_limit AS day, free_limit AS freeDay FROM desk"),
+    });
+    said.length = 0;
+    expect(await script.restoreAt({ ...tools(), travel }, { at }, placeAt("back"))).toBe(true);
+    expect(standing()).toEqual({
+      keep: [
+        { id: "acc_off", isOn: 0, most: 30_000_000, added: 30_000_000, asked: 0, askId: null },
+        { id: "acc_on", isOn: 1, most: 50_000_000, added: 20_000_000, asked: 0, askId: null },
+      ],
+      wallets: [
+        { id: "acc_bad", frozen: 1, stopped: 0, day: 25_000_000, used: 0 },
+        { id: "acc_free", frozen: 0, stopped: 0, day: 25_000_000, used: 0 },
+        { id: "acc_held", frozen: 1, stopped: 0, day: 25_000_000, used: 0 },
+        { id: "acc_off", frozen: 0, stopped: 0, day: 25_000_000, used: 0 },
+        { id: "acc_own", frozen: 0, stopped: 1, day: 1_000_000, used: 0 },
+      ],
+      desk: [{ stopped: 1, signups: 0, free: 0, day: 5_000_000, freeDay: 3_000_000 }],
+    });
+    expect(rows("SELECT MAX(seq) AS last FROM wallet_lines WHERE account_id = 'acc_bad'")).toEqual([{ last: 1 }]);
+    expect(said.join("\n")).toContain('"Keep going when I run out" stays as people have it now, on for 1, and what it added this month still counts.');
+    expect(said.join("\n")).toContain("Accounts on hold, or stopped by their person: 3. They stay so.");
+
+    said.length = 0;
+    expect(await script.restoreAt({ ...tools(), travel }, { at, exactly: true }, placeAt("back"))).toBe(true);
+    expect(standing().keep).toEqual([{ id: "acc_off", isOn: 0, most: 30_000_000, added: 0, asked: 0, askId: null }]);
+    expect(said.join("\n")).toContain('"Keep going when I run out" is switched off for everybody');
+    expect(said.join("\n")).toContain("are free again. Look at https://");
   }, 180_000);
 });
 

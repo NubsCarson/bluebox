@@ -5,7 +5,7 @@ import type { ErrandView } from "@bluebox/core";
 import { describe, expect, test, vi } from "vitest";
 import { onOwnPage as openOwnPage, type OwnPage } from "./page-rig.ts";
 import type { PersonPrompt } from "@bluebox/phone";
-import { person, spokenOn, until, withFakeMac, type FakeMac } from "./call-rig.ts";
+import { NUMBER, person, spokenOn, until, withFakeMac, type FakeMac } from "./call-rig.ts";
 import { READY_VOICES } from "./cloud-rig.ts";
 import { later, pause } from "./harness.ts";
 import type { PastCallPage } from "../src/past-calls.ts";
@@ -304,6 +304,39 @@ onMac("one Go for a whole wish on this Mac", () => {
       });
     });
   }, 60_000);
+
+  // spec/core/agents.md, "Story: Have my AI agent make calls for me / One wish is one call, and no agent calls a second time by itself"
+  test("an app that calls the same number again within the hour needs the word of the person, the person does not, and a call that the iPhone never made does not count", async () => {
+    await withFakeMac(async (mac) => {
+      thinks(mac, NOTES);
+      await onOwnPage(mac, person(false).ask, async (page) => {
+        const asked = { who: `Hotel Vera ${NUMBER.slice(2)}`, what: "a room tonight, under $150" };
+        const start = async (more: object = {}) => (await page.ask("POST", "call", { app: "Claude", ...asked, ...more })).body;
+        const hangUp = async ({ errandId }: Readonly<Record<string, unknown>>) => {
+          await until(() => mac.onCall(), 20_000);
+          expect((await page.ask("POST", "stop-errand", { errandId })).status).toBe(200);
+          await over(page);
+        };
+        mac.set("banner", "yes");
+        mac.set("fails-first", "9");
+        expect(await start()).toMatchObject({ state: "calling" });
+        await over(page);
+        mac.set("fails-first", undefined);
+        mac.set("banner", undefined);
+        expect((await page.look()).metadata.callEnds?.[(await newest(page))?.places[0]?.callId ?? ""]).toBe("NoPhone");
+
+        await hangUp(await start());
+        const before = dialed(mac).length;
+        const heldUp = await start();
+        expect(heldUp).toMatchObject({ error: "just_called" });
+        expect(heldUp.message).toMatch(/^Bluebox called Hotel Vera .+ ago\. What came out: You hung up\./);
+        expect(dialed(mac)).toHaveLength(before);
+        await hangUp(await start({ again: true }));
+        const { body } = await page.ask("POST", "wish", asked);
+        expect((await page.ask("POST", "go", { wishId: body.wishId })).status).toBe(200);
+      });
+    });
+  }, 180_000);
 
   test("when Bluebox closes in the middle, the call ends, nobody else is called, and the list says so afterwards", async () => {
     await withFakeMac(async (mac) => {

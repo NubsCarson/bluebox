@@ -1,3 +1,5 @@
+import type { Told } from "./told.ts";
+
 export interface Stand {
   readonly x: number;
   readonly y: number;
@@ -7,9 +9,9 @@ export interface Stand {
 }
 
 export interface House {
-  readonly sound: boolean;
-  readonly resting: boolean;
-  readonly lifted: boolean;
+  readonly sound: Told;
+  readonly resting: Told;
+  readonly lifted: Told;
   readonly natural: () => void;
   readonly stand: (where: () => Stand | null) => void;
   readonly ring: (on: boolean) => void;

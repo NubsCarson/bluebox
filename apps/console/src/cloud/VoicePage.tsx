@@ -18,7 +18,6 @@ import { SignInForm } from "./SignInForm.tsx";
 import { account, showAccount, useWork } from "./state.ts";
 import { dayWords } from "./words.ts";
 
-const STORY = 'spec/console/index.md, "Story: Make my own voice in the browser"';
 const TRIED_KEPT_DAYS = 7;
 const MISSES_UNTIL_ANOTHER_WAY = 2;
 const SENTENCE_FRESH_MS = (CLOUD_LIMITS.voiceSentenceSeconds - 240) * 1000;
@@ -320,7 +319,7 @@ function CheckStep({
           </div>
         ) : (
           <>
-            <div data-story={STORY} className="flex flex-col">
+            <div data-story='spec/console/index.md, "Story: Make my own voice in the browser"' className="flex flex-col">
               <PressButton strong={listened} size="lg" off={!mayAsk} onPress={make}>
                 Make my voice
               </PressButton>
@@ -589,7 +588,7 @@ function Steps({ offer }: { readonly offer: OfferView }) {
 export default function VoicePage() {
   return (
     <Page at="/voice">
-      <section aria-label="Make my voice" data-story={STORY} className="flex flex-col gap-6">
+      <section aria-label="Make my voice" data-story='spec/console/index.md, "Story: Make my own voice in the browser"' className="flex flex-col gap-6">
         <HostedOnly>{(offer) => <Steps offer={offer} />}</HostedOnly>
       </section>
     </Page>

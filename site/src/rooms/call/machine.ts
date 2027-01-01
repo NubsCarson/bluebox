@@ -1,5 +1,7 @@
-import { getGlassEngine, stepSpring, clamp, type GlassEngine, type GlassView, type Spring } from "../../glass/engine.ts";
+import { getGlassEngine, stepSpring, clamp, type GlassEngine, type GlassView, type Spring } from "@bilalgursen/liquid-glass";
 
+import { after, onFrame, type CallOff } from "../../clock.ts";
+import { penOf } from "../../pen.ts";
 import { quietly } from "../../quietly.ts";
 import { COWARD, ERRANDS, type Beat, type Errand, type Photo } from "./script.ts";
 import type { Sound } from "./sound.ts";
@@ -142,14 +144,14 @@ export class Machine {
   private ringing = false;
   private picked = false;
   private seen = true;
-  private idle = 0;
+  private idle: CallOff | null = null;
   private asks = 0;
   private clock = 0;
 
   private drag: { id: number; x: number; long: number; from: number; begin: number; low: number; trail: { x: number; t: number }[]; moved: boolean } | undefined;
   private run = 0;
-  private timers = new Set<number>();
-  private raf = 0;
+  private timers = new Set<CallOff>();
+  private raf: CallOff | null = null;
   private last = 0;
   private gone = false;
   private moved = true;
@@ -160,7 +162,7 @@ export class Machine {
     private readonly tell: (scene: Scene) => void,
     private readonly how = "",
   ) {
-    this.pen = parts.stage.getContext("2d", { alpha: false })!;
+    this.pen = penOf(parts.stage, { alpha: false });
     this.load(ERRANDS[0]);
 
     this.engine = getGlassEngine();
@@ -205,11 +207,11 @@ export class Machine {
   destroy() {
     this.gone = true;
     this.stop();
-    clearTimeout(this.idle);
+    this.idle?.();
     this.watch.disconnect();
     this.eye.disconnect();
     if (this.view) this.engine?.remove(this.view);
-    cancelAnimationFrame(this.raf);
+    this.raf?.();
     const { pill, track } = this.parts;
     track.removeEventListener("pointerdown", this.onDown);
     track.removeEventListener("pointermove", this.onMove);
@@ -275,7 +277,7 @@ export class Machine {
       if (this.frozen || !this.opened) return;
       this.release();
       this.stop();
-      clearTimeout(this.idle);
+      this.idle?.();
       this.frozen = this.mode;
     } else if (!this.opened) this.open();
     else if (this.frozen) {
@@ -325,7 +327,7 @@ export class Machine {
 
   private stop() {
     this.run++;
-    for (const timer of this.timers) clearTimeout(timer);
+    for (const callOff of this.timers) callOff();
     this.timers.clear();
     this.talking = this.ringing = false;
     this.sound.hush();
@@ -333,11 +335,11 @@ export class Machine {
 
   private later(ms: number, then: () => void) {
     const run = this.run;
-    const timer = window.setTimeout(() => {
-      this.timers.delete(timer);
+    const callOff = after(ms, () => {
+      this.timers.delete(callOff);
       if (run === this.run && !this.gone) then();
-    }, ms);
-    this.timers.add(timer);
+    });
+    this.timers.add(callOff);
   }
 
   private wait(ms: number) {
@@ -554,7 +556,7 @@ export class Machine {
       return;
     }
     e.preventDefault();
-    clearTimeout(this.idle);
+    this.idle?.();
     this.parts.pill.focus({ preventScroll: true, focusVisible: false });
     const from = this.mode === "answer" || this.mode === "end" ? 1 : 0;
     if (this.mode === "note") this.rest("");
@@ -642,7 +644,7 @@ export class Machine {
     const step = key === "ArrowRight" || key === "ArrowUp" ? 0.125 : key === "ArrowLeft" || key === "ArrowDown" ? -0.125 : 0;
     if (!full && !step) return;
     e.preventDefault();
-    clearTimeout(this.idle);
+    this.idle?.();
     if (full) {
       if (!e.repeat) this.go();
       return;
@@ -654,11 +656,11 @@ export class Machine {
     this.goal = clamp(this.goal + step);
     if (this.goal >= 0.98) this.go();
     else {
-      this.idle = window.setTimeout(() => {
+      this.idle = after(1500, () => {
         if (this.gone || this.drag || this.mode !== "rest") return;
         if (this.goal > 0.01) this.coward();
         else this.hint();
-      }, 1500);
+      });
     }
     this.wake();
   };
@@ -732,14 +734,14 @@ export class Machine {
   wake = () => {
     if (this.gone) return;
     if (this.engine && this.view) this.engine.drive(this.step);
-    else if (!this.raf) this.raf = requestAnimationFrame(this.loop);
+    else this.raf ??= onFrame(this.loop);
   };
 
   private loop = (now: number) => {
-    this.raf = 0;
+    this.raf = null;
     const dt = this.last ? Math.min((now - this.last) / 1000, 1 / 30) : 1 / 60;
     this.last = now;
-    if (this.step(dt)) this.raf = requestAnimationFrame(this.loop);
+    if (this.step(dt)) this.raf = onFrame(this.loop);
     else this.last = 0;
   };
 

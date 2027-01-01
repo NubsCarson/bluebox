@@ -57,6 +57,7 @@ const NEW_WALLET: WalletView = {
   stopped: false,
   frozen: false,
   disputed: false,
+  moneyBackUntil: null,
   plan: { item: null, paidUntil: 0, ending: false, open: false, cardSaidNo: false },
   keepGoing: { isOn: false, limit: 30_000_000, addedThisMonth: 0, problem: null },
   freeCall: { answer: "ItIsThere", triesLeft: 3 },
@@ -158,7 +159,7 @@ export class StandIn {
   voices: readonly VoiceView[] = [];
   ready: readonly ReadyVoiceView[] = READY;
   copies: { readonly name: string; readonly sentenceId: string; readonly agree: string; readonly replaces: string; readonly file: ArrayBuffer }[] = [];
-  spoken: { readonly text: string; readonly voiceId: string }[] = [];
+  spoken: { readonly text: string; readonly voiceId: string; readonly press: string }[] = [];
   nextCopy: Refused | null = null;
   previewRefused: Refused | null = null;
   nextSound: Refused | "breaks" | "breaks for the listener" | "breaks and stays open" | null = null;
@@ -260,7 +261,8 @@ export class StandIn {
   }
 
   async #speak(request: Request): Promise<Refused | Response> {
-    const asks = (await request.json()) as { readonly text: string; readonly voiceId: string };
+    const asks = (await request.json()) as { readonly text: string; readonly voiceId: string; readonly press: string };
+    if (this.spoken.some(({ press }) => press === asks.press)) return refuse("SAME_PRESS");
     const { nextSound } = this;
     this.nextSound = null;
     if (typeof nextSound === "object" && nextSound !== null) return nextSound;
@@ -314,6 +316,7 @@ export class StandIn {
       email,
       owner: email === OWNER,
       mayAddKeys: true,
+      hasOwnMac: false,
       agreed: { version: CLOUD_WORDS_VERSION, at: NOW },
       passkeys: [],
       projects: [{ id: "prj_1", name: "My first project", keys: [], links: [] }],

@@ -35,12 +35,12 @@ export const mcpCommand = defineCommand({
     }
 
     const [
-      { MCP_TOOL_DEFINITIONS, describeMcpServer, makeBlueboxRuntimeMcpLayer, startStdioMcpServer },
+      { MCP_TOOL_DEFINITIONS, describeMcpServer, startStdioMcpServer },
     ] = await Promise.all([import("@bluebox/mcp")]);
 
     if (flags.describe) {
       const descriptor = describeMcpServer("stdio");
-      const tools = MCP_TOOL_DEFINITIONS.map((t) => ({ name: t.name, description: t.description }));
+      const tools = MCP_TOOL_DEFINITIONS.map((t) => ({ name: t.name, description: t.description, takes: t.inputSchema.properties }));
       return {
         ok: true,
         data: { descriptor, toolCount: tools.length, tools },
@@ -58,47 +58,11 @@ export const mcpCommand = defineCommand({
       return { ok: false, exitCode: 2, message: voicePortCheck.message };
     }
 
-    const [
-      { Effect },
-      { approvalDeskOf, createCliTransports, createCliVoiceClient, resolveDataDir, waitForShutdownSignal, withBlueboxStore },
-      { connectToRelay },
-      { createLiveCallBrain },
-      { callsOfTheOpenBluebox },
-    ] = await Promise.all([
-      import("effect"),
-      import("../context.ts"),
-      import("../relay.ts"),
-      import("./brain.ts"),
-      import("../app-calls.ts"),
-    ]);
-
+    const [{ Effect }, { resolveDataDir, waitForShutdownSignal }, { withMcpTools }] = await Promise.all([import("effect"), import("../context.ts"), import("../mcp-tools.ts")]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
-    const voicePort = voicePortCheck.value;
 
-    await withBlueboxStore(dataDir, async (store) => {
-      const voiceClient = createCliVoiceClient({
-        dataDir,
-        voicePort,
-        testMode: flags["test-voice"],
-        local: flags.local,
-      });
-      const layer = makeBlueboxRuntimeMcpLayer({
-        store,
-        voiceClient,
-        relayHub: connectToRelay(dataDir),
-        appCalls: callsOfTheOpenBluebox(dataDir),
-        brain: await createLiveCallBrain({ dataDir, local: flags.local }),
-        approvals: approvalDeskOf(ctx, store),
-        transports: createCliTransports(dataDir, voiceClient),
-      });
-      const stdio = await Effect.runPromise(
-        Effect.provide(
-          startStdioMcpServer({
-            actorId: flags.actor ?? "stdio-agent",
-          }),
-          layer,
-        ),
-      );
+    await withMcpTools({ dataDir, ctx, local: flags.local, voicePort: voicePortCheck.value, testMode: flags["test-voice"] }, async (layer) => {
+      const stdio = await Effect.runPromise(Effect.provide(startStdioMcpServer({ actorId: flags.actor ?? "stdio-agent" }), layer));
       try {
         await waitForShutdownSignal(true);
       } finally {

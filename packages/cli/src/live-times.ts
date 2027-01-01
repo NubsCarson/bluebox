@@ -9,7 +9,7 @@ interface Times {
 export interface TurnTimes {
   readonly theyWait: () => void;
   readonly take: (what: string) => void;
-  readonly inWords: (theirQuietMs: number) => string;
+  readonly inWords: (lineIsQuietMs: number) => string;
 }
 
 export function createTurnTimes(now: () => number): TurnTimes {
@@ -30,10 +30,11 @@ export function createTurnTimes(now: () => number): TurnTimes {
     take: (what) => {
       times = marks[what]?.() ?? times;
     },
-    inWords: (theirQuietMs) => {
+    inWords: (lineIsQuietMs) => {
       if (!isWaitedFor) return "";
       isWaitedFor = false;
       const { doneAt, askedAt, wordsAt, soundAt } = times;
+      const theirQuietMs = Number.isFinite(lineIsQuietMs) ? lineIsQuietMs : now() - (doneAt ?? now());
       const lastWordAt = now() - theirQuietMs;
       times = {};
       const parts = [

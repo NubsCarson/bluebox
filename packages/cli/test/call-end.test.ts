@@ -249,7 +249,7 @@ onMac('the microphone that comes back is a real one (spec/call/index.md, "Story:
           for (const { out } of [stopped, done]) expect(out).toContain("YOUR MICROPHONE IS NOT BACK");
           mac.set("no-phone", "yes");
           const next = await mac.startCall(person(true).ask);
-          expect(next.out).toContain("Your Mac could not reach your iPhone, so nobody was called.");
+          expect(next.out).toContain("Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi.");
           expect(next.out).not.toMatch(/YOUR MICROPHONE IS NOT BACK|Choose your own microphone/);
         }
       });
@@ -508,7 +508,7 @@ describe('an agent cannot pair itself with a command (spec/pairing/index.md, "St
       const page = await knock(`${url}/oauth/authorize?${question.toString()}`);
       const userCode = /BLUE-[A-Z0-9]+/.exec(page.body)?.[0] ?? "";
       const csrf = /name="csrf_token"\s+value="([^"]+)"/.exec(page.body)?.[1] ?? "";
-      const rights = ["see your list of voices", "copy a voice", "read your contacts", "call people for you, without asking you again", "read all your calls and what was said in them"];
+      const rights = ["see your list of voices", "copy a voice", "read your contacts", "call people for you, without asking you again", "read all your calls and what was said in them", "delete earlier calls"];
 
       const seen = await knock(`${url}/api/console/snapshot`, { headers: { "x-bluebox-console": loadConsoleKey(dir) } });
       const { metadata } = JSON.parse(seen.body) as { readonly metadata: { readonly pairingRights: Readonly<Record<string, readonly string[]>> } };

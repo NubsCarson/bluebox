@@ -8,7 +8,7 @@ A number on this list is called by nobody's Bluebox. It gets there when somebody
 
 ### A number that said never is called by nobody, and the service keeps no number
 
-When the other side says in a call that it does not want to be called again, the Bluebox at home writes that down for itself. Then it asks [the brain](./brain.md) once if this was really meant, and only then it tells the service. The owner can add a number when somebody writes in, and can take one off when it was heard wrong.
+When the other side says in a call that it does not want to be called again, the Bluebox at home writes that down for itself. Then it asks [the brain](./brain.md) once if this was really meant, and only then it tells the service. It tells only about numbers that it called itself. What somebody says who called the person never comes here, because a caller can show the number of somebody else. The owner can add a number when somebody writes in, and can take one off when it was heard wrong.
 
 Whoever told the service about a number can take that back, when their Bluebox heard it wrong: the program at home does it as soon as the person says that it was a mistake. That takes back only what this one account had said. When another Bluebox heard the same, or the owner put the number there, it stays on the list. Nobody else can take one off, and a connected AI app cannot either.
 

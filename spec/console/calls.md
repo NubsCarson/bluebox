@@ -298,6 +298,45 @@ pure def lawAPhoneThatCannotHangUpIsNotReady(mayHearAndSpeak: bool, iPhoneIsSet:
 
 The pages say first that [the first call is free](../core/plans.md#the-first-call-is-free-and-after-it-a-plan-pays), and then what the plan costs. Calls need an iPhone and a Mac with an Apple chip. The first page and the price page say it before the first button that takes money, and say as well what works without them: typed words speak in any browser. The page about calls adds the version of macOS.
 
+```quint
+type SaidSoFar = NothingIsSaidYet | TheFreeCallIsSaid | ThePriceIsSaid | TheNeedsAreSaid
+
+pure def saidNext(toldSoFar: SaidSoFar): SaidSoFar =
+  if (toldSoFar == NothingIsSaidYet) TheFreeCallIsSaid
+  else if (toldSoFar == TheFreeCallIsSaid) ThePriceIsSaid
+  else TheNeedsAreSaid
+
+pure def mayTakeMoney(toldSoFar: SaidSoFar): bool =
+  toldSoFar == TheNeedsAreSaid
+
+pure def lawNobodyPaysBeforeTheNeedsAreSaid(toldSoFar: SaidSoFar): bool =
+  mayTakeMoney(toldSoFar) implies (toldSoFar != NothingIsSaidYet and toldSoFar != TheFreeCallIsSaid and toldSoFar != ThePriceIsSaid)
+
+pure def lawTheFreeCallIsSaidBeforeThePrice(toldSoFar: SaidSoFar): bool =
+  saidNext(toldSoFar) == ThePriceIsSaid implies toldSoFar == TheFreeCallIsSaid
+```
+
+### Whoever wants to call finds the way, and never a closed door
+
+Bluebox comes first as a part of the AI agent that somebody already uses. So the first page and the page about calls show the one line to paste into it, the same as in the README, as soon as Bluebox takes new people. Before that they say that there is such a line, and not the line, because nobody could finish with it. The app for the Mac is offered only when there is one to download, and no step ends with a download that is not there.
+
+The service knows whether a Mac is connected with this account. Then "Make a call", also right after paying, does not say how to get Bluebox. It says that the Mac is connected and names the two ways to call: say it to the agent, or write it in Bluebox on the Mac. What is still missing, such as the plan after the free call, stands right below. The pages say that a call goes out when the person presses Go or asks their agent, because both are true.
+
+```quint
+type WayToStart = CallNow | PasteTheLine | SayThatItOpensLater
+
+pure def wayToStart(takesNewPeople: bool, hasOwnMac: bool): WayToStart =
+  if (hasOwnMac) CallNow
+  else if (takesNewPeople) PasteTheLine
+  else SayThatItOpensLater
+
+pure def lawAConnectedMacIsNotSentToGetBluebox(takesNewPeople: bool): bool =
+  wayToStart(takesNewPeople, true) == CallNow
+
+pure def lawNobodyPastesALineThatLeadsNowhere(hasOwnMac: bool): bool =
+  wayToStart(false, hasOwnMac) != PasteTheLine
+```
+
 ### A call minute is hearing, thinking and speaking for one minute, and is never shown for less than it can cost
 
 In a usual minute Bluebox listens for all 60 seconds and gives six short answers. That is about 400 letters to speak, and about 7,000 pieces of words to think through. Both were counted in test talks with the real brain. The prices of these come from [Plans and prices](../core/plans.md). The phone line itself is the person's own, and Bluebox charges nothing for it. The page rounds the price of a minute up to a whole cent, and the minutes a sum buys down, from 20 minutes on to full tens. It says "about", because a call in which Bluebox talks all the time costs more. Every page uses this one number for calls and says "of calls" with it, because the same money buys a different number of minutes of typed speech. The pages say nothing about waiting on hold until a real call has shown it.

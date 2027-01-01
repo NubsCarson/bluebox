@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { after } from "../src/clock.ts";
 import type { PhoneHandle } from "../src/phone/Phone.tsx";
 
 interface Seen {
@@ -7,6 +8,8 @@ interface Seen {
   covered: boolean;
   room: string;
 }
+
+const soon = (job: () => void) => void Promise.resolve().then(job);
 
 async function houseWith(comes: () => boolean) {
   vi.resetModules();
@@ -25,7 +28,7 @@ async function houseWith(comes: () => boolean) {
   } satisfies PhoneHandle;
   const fetchIt = () => {
     seen.asked += 1;
-    queueMicrotask(() => {
+    soon(() => {
       if (!comes()) return walk.phoneFell();
       walk.holdPhone(phone);
       walk.phoneIsUp();
@@ -33,10 +36,12 @@ async function houseWith(comes: () => boolean) {
   };
   let isWanted = false;
   const nothing = () => undefined;
+  const names: string[] = [];
   const walk = new Walk(pageOf("/"), {
+    named: ({ path }) => void names.push(path),
     room: (id) => {
       seen.room = id;
-      queueMicrotask(walk.roomIsUp);
+      soon(walk.roomIsUp);
     },
     over: nothing,
     covered: (on) => void (seen.covered = on),
@@ -55,13 +60,15 @@ async function houseWith(comes: () => boolean) {
     go(path);
     await walk.settle();
   };
-  return { seen, phone, press };
+  return { seen, phone, press, names, follow: walk.follow, go };
 }
 
 beforeEach(() => {
   vi.stubGlobal("history", { pushState: () => undefined, replaceState: () => undefined, state: null });
-  vi.stubGlobal("requestAnimationFrame", (job: () => void) => setTimeout(job, 0));
+  vi.stubGlobal("requestAnimationFrame", (job: () => void) => after(0, job));
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("addEventListener", () => undefined);
+  vi.stubGlobal("removeEventListener", () => undefined);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -89,5 +96,20 @@ describe("The keypad is a file, and a file can fail to come", () => {
     expect([seen.plain, seen.covered, seen.room]).toEqual([false, false, "/dave"]);
     await press("/truth");
     expect([seen.plain, seen.covered, seen.room]).toEqual([true, true, "/dave"]);
+  });
+});
+
+describe("The house follows the walk", () => {
+  test("Each new address names the page and is told at once, the phone comes after that, and whoever has left hears nothing more", async () => {
+    const { seen, phone, names, follow, go } = await houseWith(() => true);
+    const tell = vi.fn(() => expect(phone.open).not.toHaveBeenCalled());
+    const leave = follow(tell);
+    go("/prices");
+    expect([names, tell.mock.calls.length, seen.covered]).toEqual([["/", "/prices"], 1, false]);
+    await vi.waitFor(() => expect(seen.covered).toBe(true));
+    expect(phone.open).toHaveBeenCalledTimes(1);
+    leave();
+    go("/");
+    expect([names.length, tell.mock.calls.length]).toEqual([2, 1]);
   });
 });

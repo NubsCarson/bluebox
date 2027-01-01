@@ -75,6 +75,7 @@ extension Errand {
         case .noMoney: "Your minutes ran out."
         case .freeCallOver: "The 3 free minutes were over, so Bluebox said goodbye."
         case .noPhone: aboutTheIPhone?.0 ?? outcome.words.closed
+        case .notPressed: "Nobody was called."
         case .tooLong: "The call took too long."
         case .brokeOff: "The call broke off."
         case .nobodyCouldSay where answer == nil || ending == .gotIt: "Nobody could say."

@@ -64,6 +64,8 @@ describe("Is this your Mac?", () => {
     await open(ADDRESS);
     expect(container.querySelector("h1")?.textContent).toBe("Is this your Mac?");
     expect(container.textContent).toContain("RIVER");
+    expect(container.textContent).toContain("Bluebox or your AI agent told you a word. Is it this one?");
+    expect(container.textContent).toContain("Say yes only if it is the same word. Nobody told you one? Then say no.");
     expect(container.textContent).toContain("rose@example.com");
     expect(standIn.seen).not.toContain("POST /api/cloud/keys/code");
     act(() => yes()?.click());

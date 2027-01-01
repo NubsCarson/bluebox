@@ -1,15 +1,17 @@
 import "./house.css";
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Component, lazy, Suspense, useCallback, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { whenQuiet } from "./clock.ts";
 import { fetched } from "./fetched.ts";
 import { Go } from "./Go.tsx";
 import { Blue } from "./Handset.tsx";
-import { isOfTheApp, KEYS, pageOf, pageOfKey, roomOf } from "./pages.ts";
+import { isOfTheApp, KEYS, pageOf, pageOfKey, roomOf, type PageInfo } from "./pages.ts";
 import type { World } from "./phone/scenes.ts";
 import { Plain } from "./Plain.tsx";
-import { go, goBack, href, pathOf, placeNow, usePlace } from "./place.ts";
+import { go, goBack, href, pathOf, placeNow } from "./place.ts";
 import type { House as ForRoom } from "./room.ts";
 import { loadRoom, ROOM_IDS } from "./rooms.ts";
-import { sound, useSound } from "./sound.ts";
+import { live, sound, useSound } from "./sound.ts";
+import { Flag, useTold } from "./told.ts";
 import { useHandset } from "./useHandset.ts";
 import { Walk } from "./walk.ts";
 
@@ -25,8 +27,13 @@ if (typeof window !== "undefined") {
 }
 
 function Settled({ tell }: { readonly tell: () => void }) {
-  useEffect(tell, [tell]);
-  return null;
+  const stands = useCallback(
+    (mark: HTMLElement | null) => {
+      if (mark) tell();
+    },
+    [tell],
+  );
+  return <i ref={stands} hidden />;
 }
 class Walls extends Component<{ readonly children: ReactNode; readonly say?: string; readonly fell: () => void }, { readonly fell: boolean }> {
   override state = { fell: false };
@@ -34,7 +41,7 @@ class Walls extends Component<{ readonly children: ReactNode; readonly say?: str
     return { fell: true };
   }
   override componentDidCatch(error: unknown) {
-    console.error(error);
+    reportError(error);
     this.props.fell();
   }
   override render() {
@@ -44,35 +51,23 @@ class Walls extends Component<{ readonly children: ReactNode; readonly say?: str
   }
 }
 
-function useHead({ about, kind, title }: { readonly about: string; readonly kind: string; readonly title: string }) {
-  useEffect(() => {
-    if (kind === "paper") return;
-    document.title = title;
-    const known = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    const meta = known ?? Object.assign(document.createElement("meta"), { name: "description" });
-    if (!known) document.head.append(meta);
-    meta.content = about;
-  }, [about, kind, title]);
-}
-
-function useWarm(wanted: boolean, want: () => void) {
-  useEffect(() => {
-    if (wanted) return;
-    const timer = setTimeout(() => ("requestIdleCallback" in window ? requestIdleCallback(want, { timeout: 3000 }) : want()), 2600);
-    return () => clearTimeout(timer);
-  }, [wanted, want]);
+function nameIt({ about, kind, title }: PageInfo) {
+  if (kind === "paper") return;
+  document.title = title;
+  const known = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+  const meta = known ?? Object.assign(document.createElement("meta"), { name: "description" });
+  if (!known) document.head.append(meta);
+  meta.content = about;
 }
 
 export default function House() {
-  const place = usePlace();
-  const page = pageOf(place.path);
-  const wish = useSound();
-  const [first] = useState(page);
+  const isOn = useSound() !== "off";
+  const [first] = useState(() => pageOf(placeNow().path));
   const isPhone = first.kind === "phone";
   const [room, setRoom] = useState(() => (isPhone ? null : roomOf(first)));
-  const [over, setOver] = useState(isPhone);
+  const [resting] = useState(() => new Flag(isPhone));
   const [covered, setCovered] = useState(isPhone);
-  const [lifted, setLifted] = useState(isPhone);
+  const [lifted] = useState(() => new Flag(isPhone));
   const [wanted, setWanted] = useState(isPhone);
   const [up, setUp] = useState(false);
   const [plain, setPlain] = useState(false);
@@ -84,23 +79,31 @@ export default function House() {
     OPEN.phone = lazy(loadPhone);
     setTries((last) => last + 1);
   });
-  const [walk] = useState(() => new Walk(first, { room: setRoom, over: setOver, covered: setCovered, lifted: setLifted, wanted: want, again: askAgain, plain: setPlain, world: setWorld, ring: setRing, up: () => setUp(true) }));
   const handsetRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => void walk.settle(), [place, walk]);
-  useEffect(() => {
-    addEventListener("keydown", walk.onKey, { capture: true });
-    return () => removeEventListener("keydown", walk.onKey, { capture: true });
-  }, [walk]);
-  useHead(page);
-  useWarm(wanted, want);
-  useHandset(handsetRef, walk, lifted, room);
+  const [lamp] = useState(() => (level: number) => handsetRef.current?.style.setProperty("--lamp", String(level)));
+  const [enter] = useState(() => (id: string) => {
+    lamp(0);
+    setRoom(id);
+  });
+  const [walk] = useState(() => new Walk(first, { named: nameIt, room: enter, over: resting.set, covered: setCovered, lifted: lifted.set, wanted: want, again: askAgain, plain: setPlain, world: setWorld, ring: setRing, up: () => setUp(true) }));
+  const place = useSyncExternalStore(walk.follow, placeNow, placeNow);
+  const page = pageOf(place.path);
+  const isOver = useTold(resting);
+  const isLifted = useTold(lifted);
+  const holdHandset = useHandset(handsetRef, walk, isLifted);
+  const [warm] = useState(() => (house: HTMLElement | null) => {
+    if (!house) return;
+    return whenQuiet(2600, 3000, () => {
+      want();
+      sound.ready();
+    });
+  });
 
   const onClick = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = target.closest<HTMLAnchorElement>("a[href]");
-    if (!link || link.target || link.getAttribute("href")!.startsWith("#") || link.dataset.key) return;
+    if (!link || link.target || link.getAttribute("href")?.startsWith("#") || link.dataset.key) return;
     const to = pathOf(link.href);
     if (to === null || isOfTheApp(to) || /\.\w+$/.test(to) || (to === place.path && new URL(link.href).hash)) return;
     event.preventDefault();
@@ -109,28 +112,15 @@ export default function House() {
     go(to, how);
   };
 
-  const [bridge] = useState(() => ({
-    natural: () => sound.natural(),
-    stand: walk.standsAt,
-    ring: setRing,
-    lamp: (level: number) => handsetRef.current?.style.setProperty("--lamp", String(level)),
-  }));
-  const forRoom = useMemo<ForRoom>(() => ({ ...bridge, sound: wish === true, resting: over, lifted }), [bridge, over, wish, lifted]);
-  useEffect(
-    () => () => {
-      bridge.ring(false);
-      bridge.lamp(0);
-    },
-    [bridge, room],
-  );
+  const [forRoom] = useState<ForRoom>(() => ({ natural: () => sound.natural(), stand: walk.standsAt, ring: setRing, lamp, sound: live, resting, lifted }));
 
   const open = place.menu || page.kind === "phone";
   const Room = room ? ROOMS[room] : null;
   const Phone = OPEN.phone;
-  const look = world && (over || open) ? ({ "--ink": world.ink, "--under": world.under } as CSSProperties) : room === "/blog" ? ({ "--ink": "var(--bb-black)", "--under": "var(--bb-yellow)" } as CSSProperties) : undefined;
+  const look = world && (isOver || open) ? ({ "--ink": world.ink, "--under": world.under } as CSSProperties) : room === "/blog" ? ({ "--ink": "var(--bb-black)", "--under": "var(--bb-yellow)" } as CSSProperties) : undefined;
 
   return (
-    <div className="bb" style={look} data-room={room ?? undefined} data-open={open || undefined} onClickCapture={onClick}>
+    <div ref={warm} className="bb" style={look} data-room={room ?? undefined} data-open={open || undefined} onClickCapture={onClick}>
       <header className="bb-bar">
         <div className="bb-ways">
           {open || page.path === "/" ? null : (
@@ -148,9 +138,9 @@ export default function House() {
         </p>
         <div className="bb-switches">
           {open ? null : <Go small />}
-          <button type="button" className="bb-sound" aria-pressed={wish === true} aria-label="Sound" onClick={() => sound.set(wish !== true)}>
-            <Speaker on={wish === true} />
-            <span aria-hidden>{wish === true ? "Sound on" : "Sound off"}</span>
+          <button type="button" className="bb-sound" aria-pressed={isOn} aria-label="Sound" onClick={() => sound.set(!isOn)}>
+            <Speaker on={isOn} />
+            <span aria-hidden>{isOn ? "Sound on" : "Sound off"}</span>
           </button>
           <button ref={walk.holdMenu} type="button" aria-expanded={open} onClick={(event) => walk.toggleMenu(event.currentTarget)}>
             {open ? "Hang up" : "Menu"}
@@ -181,7 +171,7 @@ export default function House() {
         </main>
       ) : null}
 
-      <div ref={walk.holdWalls} className="bb-room" tabIndex={-1} inert={over} data-covered={covered || undefined} data-lifted={lifted || undefined}>
+      <div ref={walk.holdWalls} className="bb-room" tabIndex={-1} inert={isOver} data-covered={covered || undefined} data-lifted={isLifted || undefined}>
         {Room ? (
           <Walls key={room} say="This room fell down. The phone still works." fell={() => {
               if (room) ROOMS[room] = door(room);
@@ -195,7 +185,7 @@ export default function House() {
         ) : null}
       </div>
 
-      <button ref={handsetRef} type="button" className="bb-handset" data-away="" data-ring={ring || undefined} aria-label="The blue phone: opens the menu" onClick={(event) => walk.toggleMenu(event.currentTarget)} inert={lifted}>
+      <button ref={holdHandset} type="button" className="bb-handset" data-away="" data-ring={ring || undefined} aria-label="The blue phone: opens the menu" onClick={(event) => walk.toggleMenu(event.currentTarget)} inert={isLifted}>
         <span className="bb-shade" aria-hidden />
         <Blue />
       </button>

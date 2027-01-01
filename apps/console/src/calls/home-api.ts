@@ -4,7 +4,7 @@ import { consoleHeaders } from "../consoleKey.ts";
 import { withTimeout } from "../timeout.ts";
 import type { AnswerWord } from "../../gen/console__calls.ts";
 
-export type CallEnd = "NobodyCame" | "TheyHungUp" | "YouHungUp" | "SaidGoodbye" | "TooLong" | "NoMoney" | "FreeCallOver" | "NoAnswer" | "NoPhone" | "Failed";
+export type CallEnd = "NobodyCame" | "TheyHungUp" | "YouHungUp" | "SaidGoodbye" | "TooLong" | "NoMoney" | "FreeCallOver" | "NoAnswer" | "NoPhone" | "NotPressed" | "Failed";
 
 export interface Person {
   readonly number: string;
@@ -146,7 +146,7 @@ const PERSON_TIMEOUT_MS = 90_000;
 const WORK_TIMEOUT_MS = 30_000;
 const WISH_TIMEOUT_MS = 60_000;
 const MOST_PLACES = 5;
-const CALL_ENDS: ReadonlySet<string> = new Set(["NobodyCame", "TheyHungUp", "YouHungUp", "SaidGoodbye", "TooLong", "NoMoney", "FreeCallOver", "NoAnswer", "NoPhone", "Failed"]);
+const CALL_ENDS: ReadonlySet<string> = new Set(["NobodyCame", "TheyHungUp", "YouHungUp", "SaidGoodbye", "TooLong", "NoMoney", "FreeCallOver", "NoAnswer", "NoPhone", "NotPressed", "Failed"]);
 const ENDED: ReadonlySet<string> = new Set(["CallCompleted", "CallEnded", "CallFailed", "CallKilled"]);
 const ANSWER_WORDS: ReadonlySet<unknown> = new Set<AnswerWord>(["GotIt", "TheySaidNo", "NobodyCouldSay", "NobodyPickedUp"]);
 const PLACE_STATES: ReadonlySet<unknown> = new Set<CalledPlace["state"]>(["waiting", "calling", "done", "skipped"]);

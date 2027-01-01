@@ -13,11 +13,12 @@ export interface PageInfo {
   readonly words?: readonly [string, ...string[]];
 }
 
+const PAPERS: PageInfo = { path: "/blog", kind: "paper", key: "5", title: "Things to read on hold. Bluebox", about: "Honest advice about phone calls nobody wants to make." };
 export const PAGES: readonly PageInfo[] = [
   { path: "/", kind: "room", key: "9", title: "Bluebox: AI that makes your phone calls for you", about: `Say who to call. An AI calls, from your own number. ${FIRST} Not open yet.` },
   { path: "/call", kind: "room", key: "1", title: "Hear a call: an AI phones the gym, the plumber and Kyle", about: "Slide to call and listen. Three example calls by our AI: the gym, the plumber, and Kyle. All made up, nobody was called." },
   { path: "/dave", kind: "room", key: "3", title: "Dave made his own phone calls. A short, sad film", about: "Dave wanted to cancel the gym. He has been on hold since 1997. The story of a man, a phone and a lot of pan flute. Don't be Dave." },
-  { path: "/blog", kind: "paper", key: "5", title: "Things to read on hold. Bluebox", about: "Honest advice about phone calls nobody wants to make." },
+  PAPERS,
   {
     path: "/prices", kind: "phone", key: "2", title: "Bluebox prices: what one phone call costs",
     about: `${FIRST} A call minute is about 7 cents, ten minutes are about 70. Bluebox is not open yet.`,
@@ -52,7 +53,7 @@ const LOST: PageInfo = { path: "", kind: "phone", key: "", title: "Wrong number.
 export const pageOf = (path: string): PageInfo => {
   const known = PAGES.find((page) => page.path === path);
   if (known) return known;
-  return /^\/(blog|for)\//.test(path) ? { ...PAGES.find((page) => page.path === "/blog")!, path } : { ...LOST, path };
+  return /^\/(blog|for)\//.test(path) ? { ...PAPERS, path } : { ...LOST, path };
 };
 export const pageOfKey = (key: string) => PAGES.find((page) => page.key === key);
 

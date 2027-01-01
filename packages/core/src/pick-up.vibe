@@ -1,0 +1,26 @@
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / An AI agent switches it on when the person says so, and only then"
+export interface PickUpAsk {
+  readonly change: "look" | "on" | "off" | "take_over"
+  readonly until?: string
+  readonly rings?: number
+  readonly contacts?: "ring" | "take"
+  readonly ringThrough?: readonly string[]
+  readonly strangers?: "ring" | "take"
+  readonly mayTell?: readonly string[]
+  readonly name?: string
+}
+
+export interface PickUpMessage {
+  readonly callId: string
+  readonly from: string
+  readonly at: number
+  readonly isRunning: boolean
+  readonly isUrgent: boolean
+  readonly line: string
+}
+
+export interface PickUpView {
+  readonly isOn: boolean
+  readonly inWords: readonly string[]
+  readonly messages: readonly PickUpMessage[]
+}

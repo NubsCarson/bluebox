@@ -1,0 +1,55 @@
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / What a call costs and what is left comes from Bluebox, and every no has the way on"
+import { afterTheFreeCall } from "../gen/core__agents.ts"
+import { callMinuteMicros, callMinutes, microsInACent } from "../gen/console__calls.ts"
+import { creditMicros, unitPriceMicros } from "../gen/core__plans.ts"
+import { CLOUD_ADDRESS, CLOUD_REFUSALS, FREE_CALL_IS_USED, PLAN_PRICE, type FreeCallView } from "./cloud.vibe"
+import type { FreeCallNote } from "./wish.vibe"
+
+export interface AccountAtHome {
+  readonly plan: string | null
+  readonly minutesLeft: number | null
+  readonly renewsAt: number | null
+  readonly endsAt: number | null
+  readonly email: string | null
+  readonly freeCall: FreeCallView | null
+}
+
+const MINUTE_MICROS = callMinuteMicros(unitPriceMicros("SpokenLetters"), unitPriceMicros("HeardSeconds"), unitPriceMicros("ThoughtTokens"))
+const FEW_MINUTES = 15
+const DAY = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric" })
+
+export const PLANS_PAGE = `${CLOUD_ADDRESS}/plans`
+export const MORE_MINUTES_PAGE = `${PLANS_PAGE}#more`
+export const CALL_PRICE = `about ${String(MINUTE_MICROS / microsInACent)} cents a minute`
+export const PLAN_IN_WORDS = `${PLAN_PRICE} a month, about ${String(aboutCallMinutes(creditMicros("Bluebox")))} minutes of calls`
+
+export function aboutCallMinutes(micros: number): number {
+  return callMinutes(micros, MINUTE_MICROS)
+}
+
+export function freeCallInWords({ wasUsed, triesLeft }: FreeCallNote): string {
+  const after = afterTheFreeCall(wasUsed, triesLeft)
+  if (after === "ThatWasIt") return `That was your free call. Calls go on for ${PLAN_IN_WORDS}: ${PLANS_PAGE}`
+  if (after === "AllTriesAreGone") return `Your three free tries are used. Calls go on for ${PLAN_IN_WORDS}: ${PLANS_PAGE}`
+  return `That did not use up your free call. You have ${String(triesLeft)} ${triesLeft === 1 ? "try" : "tries"} left.`
+}
+
+function withoutAPlan(freeCall: FreeCallView | null): string {
+  const answer = freeCall?.answer ?? "NoFreeCalls"
+  if (answer === "ItIsThere") {
+    const tries = freeCall?.triesLeft ?? 0
+    return `Your first call is free, at most 3 minutes. You have ${String(tries)} ${tries === 1 ? "try" : "tries"} for it. After it, calls cost ${PLAN_IN_WORDS}.`
+  }
+  if (answer === "ItIsUsedUp") return `${FREE_CALL_IS_USED} ${PLANS_PAGE}`
+  if (answer === "UsedUpForToday") return `${CLOUD_REFUSALS.FREE_LIMIT.message} ${PLANS_PAGE}`
+  if (answer === "TooManyAtOnce") return `${CLOUD_REFUSALS.FREE_BUSY.message} ${PLANS_PAGE}`
+  return `You have no plan yet. Calls cost ${PLAN_IN_WORDS}: ${PLANS_PAGE}`
+}
+
+export function whatIsLeftInWords({ plan, minutesLeft, renewsAt, endsAt, freeCall }: AccountAtHome): string {
+  if (plan === null) return withoutAPlan(freeCall)
+  const minutes = minutesLeft ?? 0
+  const left = minutes === 0 ? "Less than a minute of calls is left." : `About ${String(minutes)} ${minutes === 1 ? "minute" : "minutes"} of calls ${minutes === 1 ? "is" : "are"} left.`
+  const until = endsAt !== null ? ` Your plan ends on ${DAY.format(endsAt)}.` : renewsAt !== null ? ` Your plan renews on ${DAY.format(renewsAt)}, with about ${String(aboutCallMinutes(creditMicros("Bluebox")))} more.` : ""
+  return `${left}${until}${minutes < FEW_MINUTES ? ` More minutes: ${MORE_MINUTES_PAGE}` : ""}`
+}

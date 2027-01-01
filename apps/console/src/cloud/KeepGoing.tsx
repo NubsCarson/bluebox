@@ -9,7 +9,6 @@ import { AmountForm, PressButton, Problem, showFromTheTop } from "./parts.tsx";
 import { showWallet, useWork } from "./state.ts";
 import { asSentence, dayWords, dollars, newDayWords } from "./words.ts";
 
-const STORY = 'spec/cloud/keep.md, "Story: Let it go on before my minutes run out"';
 const STEP = dollars(Plans.creditMicros("TopUp10"));
 
 const WHAT_HAPPENED: Readonly<Record<KeepGoingProblem, string>> = {
@@ -24,7 +23,7 @@ export function KeepGoing({ money, isWanted }: { readonly money: WalletView; rea
   if (!money.plan.open || money.plan.ending) return null;
   const set = (on: boolean, next: number) => callCloud("POST /api/cloud/wallet/keep-going", { asks: { on, limit: next } });
   return (
-    <section aria-label="Keep going" data-story={STORY}>
+    <section aria-label="Keep going" data-story='spec/cloud/keep.md, "Story: Let it go on before my minutes run out"'>
       <Panel id="keep-going" title="Keep going when I run out" onShown={isWanted ? showFromTheTop : undefined}>
         {problem === null ? null : <Alert variant="warn">{WHAT_HAPPENED[problem]}</Alert>}
         {isOn ? (

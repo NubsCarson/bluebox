@@ -7,22 +7,28 @@ import type { DiscoveredBrain } from "./commands/brain.ts";
 import { FREE_CALL_OVER_OUTCOME, recordCallTrouble } from "./context.ts";
 import { openingAfter, sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
 import { holdTheMacLine, isPassing, type MacHold } from "./hold/attach.ts";
+import type { Keypad } from "./hold/keypad.ts";
 import { KEEPER_RATE, createLineReader, type LineEvent } from "./hold/line-sound.ts";
 import { hasWords, isSurelyRecorded, passesTheCallOn, whoSaid } from "./hold/words.ts";
-import { SORRY_GOODBYE, SOUND_RATE, createTroubleCounter, type HostedCall } from "./hosted-call.ts";
+import { SORRY_GOODBYE, SOUND_RATE, createTroubleCounter, type HostedCall, type Turn } from "./hosted-call.ts";
 import { createBridgeVoice, type BridgeEvent } from "./hosted-mac.ts";
 import { FREE_CALL_GOODBYE, whyItEnded } from "./free-call.ts";
+import { isRefusal } from "./hosted.ts";
 import { isLiveSpeech, startLiveCall } from "./live-call.ts";
 import type { LiveEars, LiveNews } from "./live-ears.ts";
 import { createTurnTimes } from "./live-times.ts";
+import type { LiveTalk } from "./live-talk.ts";
 import { askConnectedAgent, type CallerRelay } from "./relay.ts";
 import type { CliContext } from "./runner.ts";
+import { theTruthFor } from "./the-truth.ts";
 
 const SHORTEST_HELLO_MS = 220;
 const PASSED_ON_AFTER_QUIET_MS = 4000;
 const LOOK_FOR_AN_AGENT_MS = 1000;
 const SPEAKING_IS_OVER: ReadonlySet<string | undefined> = new Set(["spoke", "unsaid", "error"]);
 const OPENING_FAILED = "the first sentence could not be spoken";
+
+type WhileOpening = "before-the-opening" | "during-the-opening";
 
 export interface LiveConversation {
   readonly store: BlueboxStoreHandle;
@@ -38,6 +44,7 @@ export interface LiveConversation {
     readonly recordTurn: (speaker: "TurnAgent" | "TurnCaller", text: string) => void;
     readonly speak: (text: string) => string;
   };
+  readonly keypad: Keypad;
   readonly isOver: () => boolean;
   readonly send: (message: Readonly<Record<string, unknown>>) => void;
   readonly onEnding: (outcome: string) => void;
@@ -69,8 +76,41 @@ function mayBeginAfter(event: LiveLineEvent, isPickedUp: boolean): boolean {
   return isAHello && Call.firstMove(isPickedUp, false, true, 0) === "SayTheOpening";
 }
 
+function isAnsweredByTheOpening(first: FirstWords, talk: LiveTalk, words: string, mark: WhileOpening | undefined): boolean {
+  const wasSaidByThen = mark === "before-the-opening" ? talk.isOpen() || talk.isOpening() : mark === "during-the-opening" && talk.isOpen();
+  return wasSaidByThen && hasWords(words) && theTruthFor(first, words) === "";
+}
+
+function takeAPiece(talk: LiveTalk, words: string): void {
+  if (!hasWords(words)) talk.nothing();
+  else if (talk.isOpen()) talk.said(words);
+  else talk.open(words);
+}
+
+type WordsAfterTrouble = ReturnType<Turn["wordsAfter"]>;
+
+function whatToSayAfter({ store, ctx, callId, isOver, speech, onEnding }: LiveConversation, cause: unknown, next: WordsAfterTrouble, onFailure: (why: string) => void): WordsAfterTrouble {
+  if (isOver() || speech.goodbye.isSaid()) return "nothing";
+  const why = toErrorMessage(cause);
+  ctx.io.writeErr(`[bluebox] ${why}\n`);
+  if (next === "nothing") return next;
+  void recordCallTrouble(store, callId, cause);
+  if (next === "goodbye") {
+    onFailure(`The call ended early. ${why}`);
+    onEnding(`${whyItEnded(cause)}: ${why}`);
+  }
+  return next;
+}
+
+function logOf({ store, ctx, callId }: LiveConversation) {
+  return {
+    progress: (text: string) => (ctx.json ? ctx.io.writeErr : ctx.io.writeOut)(`${text}\n`),
+    note: (text: string) => void Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnSystem", text })).catch(() => undefined),
+  };
+}
+
 export function holdLiveConversation(call: LiveConversation) {
-  const { store, options, ctx, callId, first, hosted } = call;
+  const { store, options, callId, first, hosted } = call;
   const { goodbye, recordTurn, speak } = call.speech;
   const showLine = createLineNote(store, callId);
   const beginTurn = createTroubleCounter();
@@ -88,22 +128,12 @@ export function holdLiveConversation(call: LiveConversation) {
   let pickedUpAt: number | undefined;
   let lastWords: string | undefined;
 
-  const progress = (text: string) => (ctx.json ? ctx.io.writeErr : ctx.io.writeOut)(`${text}\n`);
-  const note = (text: string) => void Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnSystem", text })).catch(() => undefined);
+  const { progress, note } = logOf(call);
 
-  const wordsAfterTrouble = (cause: unknown): "nothing" | "ask-again" | "goodbye" => {
-    if (call.isOver() || goodbye.isSaid()) return "nothing";
-    const why = toErrorMessage(cause);
-    ctx.io.writeErr(`[bluebox] ${why}\n`);
-    const next = isHeld ? "goodbye" : turn.wordsAfter(cause);
-    if (next === "nothing") return next;
-    void recordCallTrouble(store, callId, cause);
-    if (next === "goodbye") {
-      failure = `The call ended early. ${why}`;
-      call.onEnding(`${whyItEnded(cause)}: ${why}`);
-    }
-    return next;
-  };
+  const wordsAfterTrouble = (cause: unknown) =>
+    whatToSayAfter(call, cause, isHeld ? "goodbye" : turn.wordsAfter(cause), (why) => {
+      failure = why;
+    });
 
   const writeDown = (speaker: "TurnAgent" | "TurnCaller", words: string) => {
     progress(`[${speaker === "TurnCaller" ? "CALLER" : "AI"}] ${words}`);
@@ -118,8 +148,8 @@ export function holdLiveConversation(call: LiveConversation) {
     send: call.send,
     isOver: call.isOver,
     hasAnAgent: () => hasAnAgent,
-    askAgent: async (heard) =>
-      hasAnAgent ? askConnectedAgent({ relayHub: call.relayHub, brain: call.brain, callId, heard, objective: taskForAnAgent(first, options.objective) }) : undefined,
+    askAgent: async (heard, isADraft) =>
+      isADraft && !hasAnAgent ? undefined : askConnectedAgent({ relayHub: call.relayHub, brain: call.brain, callId, heard, objective: taskForAnAgent(first, options.objective) }),
     theySaid: (words) => {
       writeDown("TurnCaller", words);
       turn = beginTurn();
@@ -153,6 +183,17 @@ export function holdLiveConversation(call: LiveConversation) {
     goodbye.say();
   };
 
+  const theyWereNotHeard = (cause: unknown, mark?: WhileOpening) => {
+    if (mark !== undefined && !isRefusal(cause)) {
+      talk.open("");
+      return;
+    }
+    turn = beginTurn();
+    const next = wordsAfterTrouble(cause);
+    if (next === "goodbye") sayTheLastWords(SORRY_GOODBYE);
+    else if (next === "ask-again" && !line.isWaiting()) talk.askAgain();
+  };
+
   const hold = () => {
     if (isHeld || !talk.isOpen()) return;
     isHeld = true;
@@ -181,25 +222,25 @@ export function holdLiveConversation(call: LiveConversation) {
 
   // spec/call/hold.md, "Story: Wait on hold and get through a menu"
   const hearLive = (open: NonNullable<HostedCall["hearLive"]>) => (rate: number, keeper: LiveNews): LiveEars => {
-    const forTheTalk = (tell: () => void) => {
-      if (!isHeld) tell();
+    const forTheTalk = (tell: () => void, words?: string) => {
+      if (!isHeld && !line.isOld(words)) tell();
     };
     ears = open(rate, {
       onBegan: () => {
         keeper.onBegan();
         forTheTalk(talk.began);
       },
-      onWords: (words) => forTheTalk(() => talk.words(words)),
+      onWords: (words) => forTheTalk(() => talk.words(words), words),
       onDraft: (words) => {
         keeper.onDraft(words);
-        forTheTalk(() => talk.draft(words));
+        forTheTalk(() => talk.draft(words), words);
       },
       onDraftOff: () => {
         keeper.onDraftOff();
         talk.draftOff();
       },
       onSaid: (words) => {
-        isAccepted = taken.length > 0;
+        isAccepted = taken.length > 0 && !line.isOld(words);
         keeper.onSaid(words);
         if (isTheirAnswer(words)) takeLive(words);
         else talk.nothing();
@@ -229,6 +270,8 @@ export function holdLiveConversation(call: LiveConversation) {
     soundRate: SOUND_RATE,
     isOver: () => call.isOver() || goodbye.isSaid(),
     say: speak,
+    keypad: call.keypad,
+    log: (text) => progress(`[bluebox] ${text}`),
     show: (shown) => {
       progress(`[LINE] ${shown}`);
       showLine(shown);
@@ -260,9 +303,7 @@ export function holdLiveConversation(call: LiveConversation) {
       call.onEnding(outcome);
       sayTheLastWords(words);
     },
-    trouble: (cause) => {
-      if (wordsAfterTrouble(cause) === "goodbye") sayTheLastWords(SORRY_GOODBYE);
-    },
+    trouble: theyWereNotHeard,
   });
 
   const watchTheHold = () => {
@@ -270,18 +311,14 @@ export function holdLiveConversation(call: LiveConversation) {
     else if (wasThere) hold();
   };
 
-  const bridge = createBridgeVoice<"before-the-opening-was-over">({
+  const bridge = createBridgeVoice<WhileOpening>({
     hosted: line.voice,
     send: call.send,
     onHeard: ({ text, mark }) => {
-      if (!hasWords(text)) talk.nothing();
-      else if (mark !== undefined && talk.isOpen()) writeDown("TurnCaller", text);
-      else if (talk.isOpen()) talk.said(text);
-      else talk.open(text);
+      if (isAnsweredByTheOpening(first, talk, text, mark)) writeDown("TurnCaller", text);
+      else takeAPiece(talk, text);
     },
-    onTrouble: (cause) => {
-      if (wordsAfterTrouble(cause) === "goodbye") sayTheLastWords(SORRY_GOODBYE);
-    },
+    onTrouble: theyWereNotHeard,
     onFirstSound: () => undefined,
   });
 
@@ -318,7 +355,7 @@ export function holdLiveConversation(call: LiveConversation) {
       if (event.type === "pause" || event.type === "utterance") {
         if (line.isKept()) return;
         if (!talk.isOpen() && mayBeginAfter(event, pickedUpAt !== undefined)) talk.open("");
-        bridge.take(event, first.asks && !talk.isOpen() ? "before-the-opening-was-over" : undefined);
+        bridge.take(event, !first.asks || talk.isOpen() ? undefined : talk.isOpening() ? "during-the-opening" : "before-the-opening");
         return;
       }
       if (!isLiveSpeech(event.id)) {

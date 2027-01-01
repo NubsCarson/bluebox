@@ -214,10 +214,11 @@ effect function serve(asked: Asked, purse: Purse, door: Door, service: LiveServi
       }
     }
   }
-  const leave = Effect.sync(() => {
+  const leave = effect {
     line.cut()
     door.close(EARS_FAILED)
-  })
+    try orDie(tryPromise(() => line.untilNothingOpens()))
+  }
   const all = effect {
     const how = try Effect.raceFirst(listening |> Effect.as(%, "listened" as const), untilTheFreeTimeIsOver(asked, free, door) |> Effect.as(%, "time" as const))
     if (how === "time") {

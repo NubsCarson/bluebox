@@ -1,19 +1,17 @@
 // spec/console/calls.md, "Story: See at once what Bluebox does for me"
-import { AI_DISCLOSURE_LINE, Call, Plans } from "@bluebox/core";
+import { Call, Plans, firstSentence } from "@bluebox/core";
 import { cn } from "@repo/ui";
 import type { CSSProperties, ReactNode } from "react";
-import { mayBegin } from "../gen/console__calls.ts";
 import { linksToHosted } from "../gen/console.ts";
 import "./calls/example.css";
+import { InYourAgent, takesNewCallers } from "./calls/InYourAgent.tsx";
 import { CALL_MINUTE_PRICE, aboutCallMinutes } from "./calls/minutes.ts";
-import { Tick } from "./calls/parts.tsx";
+import { CALLS_ONLY_FOR_YOU, Tick } from "./calls/parts.tsx";
 import { LinkButton, Page } from "./cloud/parts.tsx";
 import { account } from "./cloud/state.ts";
 import { dollars, firstCallWords } from "./cloud/words.ts";
 import { hostedAddress, surroundings, type Surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
-
-const STORY = 'spec/console/calls.md, "Story: See at once what Bluebox does for me"';
 
 export const HOLD_MINUTES = 19;
 
@@ -37,7 +35,7 @@ const GYM_HOLD: readonly Line[] = [
 
 const GYM_AFTER: readonly Line[] = [
   { at: "19:20", who: "Kyle", words: "Hi, this is Kyle." },
-  { at: "19:22", who: "Bluebox", words: `${AI_DISCLOSURE_LINE} I'm calling for Ann. She wants to cancel her membership.` },
+  { at: "19:22", who: "Bluebox", words: `${firstSentence("Ann")} She wants to cancel her membership.` },
   { at: "19:36", who: "Kyle", words: "Can I ask why?" },
   { at: "19:39", who: "Bluebox", words: "She would like to stop paying for it." },
   { at: "19:51", who: "Kyle", words: "Okay, it's cancelled. It ends on January\u00A031." },
@@ -60,7 +58,7 @@ const STEPS: readonly (readonly [title: string, words: string])[] = [
 
 const RULES = [
   "It says for whom it calls before anything else. If they ask, it says it's an AI.",
-  "It calls when you press Go, and only then.",
+  CALLS_ONLY_FOR_YOU,
   "You can read along and hang up at any moment.",
   `After ${String(Call.longestCallMinutes)} minutes it says goodbye. When your minutes run out, too. No surprise bill.`,
 ] as const;
@@ -92,12 +90,10 @@ function ForMembers() {
 }
 
 function Begin({ here }: { readonly here: Surroundings }) {
-  const { place, offer } = here;
   const hosted = hostedAddress();
-  if (linksToHosted(place, hosted !== undefined) && hosted !== undefined) return <GetIt href={`${hosted}/calls?to=start`} />;
-  if (place !== "HostedService" || offer === null) return here.settled ? <NotYet>We are getting ready. This is not open yet.</NotYet> : null;
-  const isOpen = (wanted: string) => offer.prices.some(({ meter, open }) => meter === wanted && open);
-  return mayBegin(offer.signupsOpen, offer.stopped, isOpen("SpokenLetters"), isOpen("HeardSeconds"), isOpen("ThoughtTokens")) ? <GetIt href="/calls?to=start" /> : <ForMembers />;
+  if (linksToHosted(here.place, hosted !== undefined) && hosted !== undefined) return <GetIt href={`${hosted}/calls?to=start`} />;
+  if (here.place !== "HostedService" || here.offer === null) return here.settled ? <NotYet>We are getting ready. This is not open yet.</NotYet> : null;
+  return takesNewCallers(here) ? <GetIt href="/calls?to=start" /> : <ForMembers />;
 }
 
 function Lines({ lines, turn, waiting = false }: { readonly lines: readonly Line[]; readonly turn: number; readonly waiting?: boolean }) {
@@ -238,7 +234,8 @@ function NotToday() {
     <section aria-label="What it can't do yet" className="grid gap-4 border-t border-border pt-10 md:grid-cols-2 md:gap-14 md:pt-14">
       <h2 className="text-3xl font-semibold tracking-tight">What it can&apos;t do yet</h2>
       <div className="flex flex-col gap-3 text-lg">
-        <p className="text-pretty">It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now. It does not pick up when somebody calls you.</p>
+        <p className="text-pretty">It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now.</p>
+        <p className="text-pretty">Picking up when somebody calls you is so new that no real caller has tried it. Don&apos;t count on it yet.</p>
         <p className="text-pretty text-muted-foreground">And some places, like your bank, will still want to hear from you.</p>
         <p>
           <a href="/calls">How it works, in detail</a>
@@ -252,7 +249,7 @@ export function FrontPage() {
   const here = useResource(surroundings);
   return (
     <Page at="/" wide>
-      <div data-story={STORY} className="flex flex-col gap-16 sm:gap-24">
+      <div data-story='spec/console/calls.md, "Story: See at once what Bluebox does for me"' className="flex flex-col gap-16 sm:gap-24">
         <div className="grid gap-10 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
           <div className="flex flex-col gap-6 lg:pt-20">
             <h1 className="text-5xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl">
@@ -269,6 +266,7 @@ export function FrontPage() {
           </div>
           <GymCall />
         </div>
+        <InYourAgent here={here} />
         <Errands />
         <HowItWorks />
         <OwnVoice here={here} />

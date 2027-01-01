@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"
-import { CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, formatMicros } from "@bluebox/core";
+import { CALL_PRICE, CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, aboutCallMinutes, formatMicros } from "@bluebox/core";
 import { defineCommand } from "../runner.ts";
 
 function describeItem(item: Plans.Item): string {
@@ -7,7 +7,7 @@ function describeItem(item: Plans.Item): string {
   const voices = Plans.voicesIncluded(item);
   const credit = Plans.creditMicros(item);
   const gives = [
-    `${formatMicros(credit)} to spend, about ${String(Plans.aboutMinutes(credit))} minutes of speech`,
+    `${formatMicros(credit)} to spend, about ${String(aboutCallMinutes(credit))} minutes of calls, or about ${String(Plans.aboutMinutes(credit))} minutes of typed speech`,
     ...(voices > 0 ? [`${String(voices)} copied ${voices === 1 ? "voice" : "voices"}`] : []),
     ...(links > 0 ? [`${String(links)} ${links === 1 ? "link" : "links"}`] : []),
   ].join(", ");
@@ -34,7 +34,8 @@ export const billingCommand = defineCommand({
           creditMicros: Plans.creditMicros(item),
           links: Plans.linksIncluded(item),
           voices: Plans.voicesIncluded(item),
-          aboutMinutes: Plans.aboutMinutes(Plans.creditMicros(item)),
+          aboutMinutesOfCalls: aboutCallMinutes(Plans.creditMicros(item)),
+          aboutMinutesOfTypedSpeech: Plans.aboutMinutes(Plans.creditMicros(item)),
           monthly: Plans.isMonthly(item),
         })),
         prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter) })),
@@ -44,6 +45,7 @@ export const billingCommand = defineCommand({
         "What hosted Bluebox costs, once it is open:",
         ...CLOUD_ITEMS.map(describeItem),
         "What use costs there:",
+        `  A call: ${CALL_PRICE}`,
         `  Speaking: ${formatMicros(Plans.chargeMicros("SpokenLetters", 1_000))} for 1,000 letters`,
         `  Listening, live or to a file: ${formatMicros(Plans.chargeMicros("HeardSeconds", 60))} a minute`,
         `  Thinking: ${formatMicros(Plans.chargeMicros("ThoughtTokens", 1_000))} for 1,000 tokens in or out, about 750 words`,

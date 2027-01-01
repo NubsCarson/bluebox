@@ -171,6 +171,12 @@ describe("The words of the call page", () => {
       const places = [{ name: "Ann", number: NUMBER, state: "done", callId: "call-1", ending: "NobodyCouldSay", answer: said }, { name: "Dave", number: NUMBER, state: "skipped", callId: "", ending: null, answer: "" }] as const;
       expect(answerWords({ ...errand, places, ending: "NobodyCouldSay", answer: "1 could not say, 1 was not called.", proof: "" }, ended("NoPhone"))).toMatchObject({ title, more });
     }
+    expect(answerWords({ ...errand, ending: "NobodyCouldSay", answer: "Nobody was called, because nobody pressed Call.", proof: "" }, ended("NotPressed"))).toMatchObject({
+      word: null,
+      title: "Nobody was called",
+      more: "Nobody pressed Call in the small window at the top right of your Mac. Try again, and press it there.",
+      again: "big",
+    });
     expect(["no_phone", "wifi_off", "calls_from_iphone_off", "audio_lease_busy"].map((error) => isAboutTheIPhone(whyNotStarted(error)))).toEqual([true, true, true, false]);
     expect(answerWords({ ...errand, ending: null, answer: "", proof: "" }, undefined).title).toBe("Nobody was called");
     expect(placeWords({ name: "Mom", number: NUMBER, state: "skipped", callId: "", ending: null, answer: "" })).toBe("Not called");

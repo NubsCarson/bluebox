@@ -2,14 +2,16 @@
 import { concatPcm16 } from "@bluebox/voice";
 import { isRefusal } from "../hosted.ts";
 import type { Hear, Listen, Turn } from "./ears.ts";
-import { keysInWords } from "./keys.ts";
+import { createLastWords } from "./last-words.ts";
 import { createListener } from "./listener.ts";
 import { createMenuDesk, type MenuStep } from "./menu.ts";
+import { createKeypad } from "./pressing.ts";
 import { minutesInWords, waitedInVain } from "./prompts.ts";
 import { Hold } from "./rules.ts";
+import { createSecondListen, type HeardMenu } from "./second-listen.ts";
 import { LINE_RATE, MS_A_STEP } from "./sound.ts";
 import { createLineWatch, type Heard } from "./watch.ts";
-import { asksToWait, hasWords, isOftenInvented, isOnlyAHello, isSameLine, isShort, isSurelyRecorded, namesABeep, onlyAsksToWait, passesTheCallOn, tellsToStay, waitsForAnAnswer, whoSaid, type Speaker } from "./words.ts";
+import { asksToWait, hasWords, isOftenInvented, isOnlyAHello, isPlainlyNotFinished, isSameLine, isShort, isSurelyRecorded, namesABeep, offersHelp, onlyAsksToWait, passesTheCallOn, tellsToStay, waitsForAnAnswer, whoSaid, type Speaker } from "./words.ts";
 
 export const HOLD_GOODBYE = "I have waited for a while now, so I have to hang up. I will try again another time. Thank you, and goodbye.";
 export const MESSAGE_GOODBYE = "That was all. Thank you, and goodbye.";
@@ -19,11 +21,13 @@ export const MENU_ENDED_OUTCOME = "The phone menu ended the call, nobody came";
 export const BOX_IS_FULL_OUTCOME = "The mailbox takes no message, nobody picked up";
 
 export const SOMEBODY_IS_THERE = "Somebody is there";
+const EARS_ARE_AWAY = "The live ears went away. Bluebox cuts out each voice itself now and tries them again in a moment.";
 const OPEN_AFTER_A_SOUND_MS = 4000;
 const OPEN_AT_LAST_MS = 10_000;
 const SURELY_MUSIC_MS = 4000;
 const FIRST_WORDS_ARE_OVER_MS = 650;
 const MORE_MAY_COME_MS = 1100;
+const THE_LAST_WORD_MAY_COME_MS = 1600;
 const UNCLEAR_WAITS_MS = 900;
 const HELLO_AT_THE_START_MS = 1300;
 const ASK_ABOUT_A_MENU_MS = 1200;
@@ -32,7 +36,6 @@ const RINGS_SURELY_MS = 2500;
 const TIMES_NOBODY_SAYS_IT = 3;
 const MOST_WORDS_PEOPLE_REPEAT = 3;
 const MOST_LINES_COMPARED = 60;
-const SOON_AFTER_A_KEY_MS = 15_000;
 const STILL_THERE_MS = 1600;
 const NO_BEEP_COMES_MS = 4000;
 const STEPS_BEFORE_THE_WORDS_CAME = 40;
@@ -81,11 +84,12 @@ export interface HoldHost {
   readonly heardNothing: () => void;
   readonly say: (words: string) => void;
   readonly sayGoodbye: (words: string) => void;
-  readonly press: (keys: string) => void;
+  readonly press: (keys: string) => Promise<Hold.KeysWent>;
   readonly show: (line: string) => void;
   readonly recorded: (words: string) => void;
   readonly finish: (outcome: string, goodbye: string) => void;
   readonly trouble: (cause: unknown) => void;
+  readonly log: (text: string) => void;
 }
 
 export interface HoldTally {
@@ -101,15 +105,14 @@ export interface HoldKeeper {
   readonly tick: () => void;
   readonly personIsThere: () => boolean;
   readonly mayTalk: () => boolean;
+  readonly isOld: (words: string | undefined) => boolean;
   readonly line: () => Hold.OnTheLine;
   readonly tally: () => HoldTally;
   readonly close: () => void;
 }
 
-interface Heeded {
-  readonly words: string;
+interface Heeded extends HeardMenu {
   readonly by: "nobody" | Exclude<Speaker, "recording">;
-  readonly turns: readonly Turn[];
   readonly before: string;
 }
 
@@ -274,6 +277,7 @@ function createLastRecording() {
 
 function quietUntilTheAnswer(words: string, isTheStart: boolean): number {
   if (asksToWait(words)) return THEY_MAY_HOLD_NOW_MS;
+  if (isPlainlyNotFinished(words)) return offersHelp(words) ? FIRST_WORDS_ARE_OVER_MS : THE_LAST_WORD_MAY_COME_MS;
   if (isTheStart && isOnlyAHello(words)) return HELLO_AT_THE_START_MS;
   return waitsForAnAnswer(words) ? FIRST_WORDS_ARE_OVER_MS : MORE_MAY_COME_MS;
 }
@@ -359,19 +363,43 @@ function createAnswers(host: HoldHost, stay: ReturnType<typeof createStay>, room
   };
 }
 
-function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct: () => boolean) {
+function isTheirTurnOver({ words, by }: Heeded, beepedAfterSteps: number, quiet: number, atLastMs: number): boolean {
+  const hasBeeped = (namesABeep(words) || by === "message-box") && beepedAfterSteps > -STEPS_BEFORE_THE_WORDS_CAME;
+  return quiet >= (hasBeeped ? AFTER_THE_BEEP_MS : atLastMs);
+}
+
+function createQuestions(host: HoldHost, waitedSeconds: () => number) {
   const desk = createMenuDesk(host);
+  let isAsking = false;
+  let unclearAsks = 0;
+  return {
+    asks: desk.asks,
+    neverAgain: desk.neverAgain,
+    wasPressed: desk.wasPressed,
+    isAsking: () => isAsking,
+    areUsedUp: ({ words, by }: Heeded): boolean => desk.isWornOut(words) || (by === "unclear" && !Hold.mayAskTheBrain(unclearAsks, waitedSeconds())),
+    ask: async ({ words, by, before }: Heeded, isOver: boolean): Promise<MenuStep> => {
+      if (by === "unclear") unclearAsks += 1;
+      isAsking = true;
+      try {
+        return await desk.ask({ said: words, before: by === "menu" ? before : "", isOver, mayBeAMenu: by === "menu" || !isShort(words, MOST_WORDS_OF_NO_MENU) });
+      } finally {
+        isAsking = false;
+      }
+    },
+  };
+}
+
+function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct: () => boolean) {
+  const questions = createQuestions(host, stay.waitedSeconds);
   const { noteTheRecording, comesAgainAndAgain } = createNotes(host.recorded);
   let heeded = NOTHING;
   let decided: Decided | undefined;
   let hasBegunAgain = false;
-  let pressedAtMs = Number.NEGATIVE_INFINITY;
-  let isAsking = false;
   let missed = 0;
   let hasHeardAnybody = false;
   let leavesAMessage = false;
   let boxIsFull = false;
-  let unclearAsks = 0;
   let heededAtStep = 0;
   let heededSince = 0;
   let recordedUntilStep = -STEPS_OF_ONE_RECORDING;
@@ -384,14 +412,16 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
   };
 
   const listener = createListener({
-    rate: host.rate,
-    listen: host.listen,
-    hear: host.hear,
+    ...host,
     personIsThere: stay.personIsThere,
     onTurn: (turn) => takeTurn(turn),
     onTrouble: noteTrouble,
+    onGone: () => host.log(EARS_ARE_AWAY),
   });
-  const { watch, isAnybodyTalking, quietMs } = listener;
+  const { watch, ears, isAnybodyTalking, quietMs } = listener;
+  const keypad = createKeypad({ press: host.press, trouble: host.trouble, show: stay.show, now: stay.now, steps: watch.steps });
+  const lastWords = createLastWords(listener);
+  const secondListen = createSecondListen(ears, host.log);
   const room = createRoom(listener);
   const box = createBoxWatch(listener);
   const lastRecording = createLastRecording();
@@ -400,6 +430,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
     heeded = NOTHING;
     decided = undefined;
     box.mayBe(undefined);
+    lastWords.note(words);
     stay.personCame(words, line);
   };
 
@@ -435,6 +466,8 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
   const takeTurn = (turn: Turn) => {
     const { words, fromStep, toStep } = turn;
     missed = 0;
+    const isNoNewTurn = stay.personIsThere() ? lastWords.isALateOne(words) : hasWords(words) && keypad.isOfTheOldMenu(turn);
+    if (isNoNewTurn) return;
     const isAPerson = stay.personIsThere() || heeded.by === "person";
     if (!hasWords(words) || (isAPerson && listener.isSomebodyElse(turn)) || HOLD_GOODBYE.includes(words)) return;
     const wasSaidBefore = comesAgainAndAgain(words);
@@ -442,6 +475,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
     if (stay.personIsThere()) {
       if (!wasSaidBefore && !isSurelyRecorded(words)) {
         listener.noteTheirVoice(turn);
+        lastWords.note(words);
         answers.theySaid(words);
         return;
       }
@@ -474,7 +508,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
       return;
     }
     if (by === "unclear") listener.noteLoudness(turn);
-    else listener.noteTheirVoice(turn);
+    else listener.noteTheirVoice(turn, by !== "person");
     if (by === "person" && !stay.talkedBefore()) room.theySaid(words, true);
     if (by === "menu") {
       room.machineCame();
@@ -490,7 +524,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
       return;
     }
     if (step.kind === "wait") {
-      desk.neverAgain(asked.words);
+      questions.neverAgain(asked.words);
       wasRecording(asked.by === "menu");
       return;
     }
@@ -499,10 +533,8 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
     listener.forgetTheirLoudness();
     stay.pressed();
     if (step.kind === "press") {
-      desk.wasPressed(step.keys, asked.words);
-      pressedAtMs = stay.now();
-      stay.show(keysInWords(step.keys));
-      host.press(step.keys);
+      questions.wasPressed(step.keys, asked.words);
+      keypad.press(step.keys, asked.words);
       return;
     }
     if (asked.by === "menu") stay.show(`A menu: said "${step.words}"`);
@@ -511,28 +543,27 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
 
   const ask = (isOver: boolean) => {
     const asked = heeded;
-    if (desk.isWornOut(asked.words) || (asked.by === "unclear" && !Hold.mayAskTheBrain(unclearAsks, stay.waitedSeconds()))) {
+    if (questions.areUsedUp(asked)) {
       wasRecording();
       return;
     }
-    if (asked.by === "unclear") unclearAsks += 1;
-    isAsking = true;
-    void desk
-      .ask({ said: asked.words, before: asked.by === "menu" ? asked.before : "", isOver, mayBeAMenu: asked.by === "menu" || !isShort(asked.words, MOST_WORDS_OF_NO_MENU) })
+    void questions
+      .ask(asked, isOver)
       .then((step) => {
         missed = 0;
         if (asked === heeded) decided = { asked, isOver, step };
       })
-      .catch(noteTrouble)
-      .finally(() => {
-        isAsking = false;
-      });
+      .catch(noteTrouble);
   };
 
   const getThroughTheMenu = (quiet: number, maySpeakNow: boolean) => {
     const heardQuiet = hasBegunAgain ? quiet : listener.quietToTheEarsMs(quiet);
     const nothingMoreComes = Hold.nothingMoreComes(heardQuiet, hasBegunAgain);
-    if (isAsking) return;
+    if (questions.isAsking() || secondListen.isOn() || !keypad.mayPress()) return;
+    if (decided === undefined && quiet >= ASK_ABOUT_A_MENU_MS && secondListen.isNeeded(heeded)) {
+      void secondListen.to(heeded).then((better) => (heeded = better?.asked === heeded ? better.heard : heeded));
+      return;
+    }
     if (decided === undefined) {
       if (hasBegunAgain || quiet >= ASK_ABOUT_A_MENU_MS) ask(nothingMoreComes);
       return;
@@ -548,7 +579,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
 
   const findOutWho = (quiet: number) => {
     const { words, by } = heeded;
-    if (isAsking || quiet < UNCLEAR_WAITS_MS) return;
+    if (questions.isAsking() || quiet < UNCLEAR_WAITS_MS) return;
     if (decided === undefined) {
       ask(false);
       return;
@@ -556,11 +587,6 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
     const mayBeSomebody = by === "unclear" && isShort(words) && !goesOnFromARecording;
     if (decided.step.kind !== "wait" || !mayBeSomebody) doWhatWasDecided(decided);
     else if (quiet >= (heededSince - stay.lastRangAt() < PICKED_UP_WITHIN_MS ? SOMEBODY_JUST_PICKED_UP_MS : SHORT_WORDS_WAIT_MS)) personCame(words);
-  };
-
-  const isTheirTurnOver = (quiet: number, atLastMs: number): boolean => {
-    const hasBeeped = namesABeep(heeded.words) || heeded.by === "message-box" ? watch.beepedAtStep() > heededAtStep - STEPS_BEFORE_THE_WORDS_CAME : false;
-    return quiet >= (hasBeeped ? AFTER_THE_BEEP_MS : atLastMs);
   };
 
   const lookForABeep = () => {
@@ -574,22 +600,21 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
 
   return {
     listener,
-    heardNow: room.heardNow,
-    asks: desk.asks,
-    quietMs,
+    room,
+    questions,
     heededBy: () => heeded.by,
     hasHeardAnybody: () => hasHeardAnybody,
-    isAsking: () => isAsking,
     leavesAMessage: () => leavesAMessage,
     boxIsFull: () => boxIsFull,
     startHold,
-    isTheirRadio: room.isTheirMusic,
-    hasJustPressed: () => stay.now() - pressedAtMs < SOON_AFTER_A_KEY_MS,
+    hasJustPressed: keypad.hasJustPressed,
+    talkedBehindUs: lastWords.talkedBehindUs,
+    isOld: (words: string | undefined) => stay.personIsThere() && lastWords.isOld(words),
     musicTookOver: () => {
       hasHadMusic = true;
       if (heeded.by === "menu" && watch.heard() !== "ringing" && decided?.step.kind !== "wait") return;
       if (stay.personIsThere() || heeded.by !== "nobody") listener.forgetTheirVoice();
-      if (heeded.by !== "nobody" && !isAsking) wasRecording(watch.heard() === "ringing");
+      if (heeded.by !== "nobody" && !questions.isAsking()) wasRecording(watch.heard() === "ringing");
       startHold();
     },
     answerWhoWaits: (isFree: boolean) => {
@@ -613,11 +638,11 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
         noteTheRecording(words);
         boxIsFull = true;
       } else if (by === "message-box") {
-        if (!isTheirTurnOver(quiet, NO_BEEP_COMES_MS)) return;
+        if (!isTheirTurnOver(heeded, watch.beepedAtStep() - heededAtStep, quiet, NO_BEEP_COMES_MS)) return;
         personCame(words, "A mailbox answers");
         leavesAMessage = true;
       } else if (by === "asks-who") {
-        if (isTheirTurnOver(quiet, namesABeep(words) ? NO_BEEP_COMES_MS : MACHINE_IS_READY_MS)) tellTheMachineWhoCalls();
+        if (isTheirTurnOver(heeded, watch.beepedAtStep() - heededAtStep, quiet, namesABeep(words) ? NO_BEEP_COMES_MS : MACHINE_IS_READY_MS)) tellTheMachineWhoCalls();
       } else if (by === "unclear") {
         findOutWho(quiet);
       }
@@ -644,11 +669,11 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
   let beforePickUp: Int16Array = new Int16Array(0);
 
   const lineNow = (): Hold.OnTheLine => {
-    const heard = talk.heardNow();
+    const heard = talk.room.heardNow();
     if (heard === "music") return "HoldMusic";
     if (heard === "ringing") return "LineRings";
     if (heard === "gone") return "LineDead";
-    if (heard === "quiet" || talk.quietMs() > 0) return "QuietLine";
+    if (heard === "quiet" || talk.listener.quietMs() > 0) return "QuietLine";
     if (stay.personIsThere()) return "PersonTalks";
     const by = talk.heededBy();
     return by === "menu" || by === "message-box" ? "RecordingTalks" : "SomebodyTalks";
@@ -668,8 +693,9 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
 
   const hearBehindUs = (pcm: Int16Array) => {
     behindUs.push(behindUsToLineRate(pcm));
+    if (behindUs.voiceSince() !== undefined) talk.talkedBehindUs();
     const music = behindUs.musicLoudness();
-    musicBehindUsMs = music === undefined || talk.isTheirRadio(music) ? 0 : musicBehindUsMs + (pcm.length * 1000) / host.rate;
+    musicBehindUsMs = music === undefined || talk.room.isTheirMusic(music) ? 0 : musicBehindUsMs + (pcm.length * 1000) / host.rate;
     if (musicBehindUsMs < MUSIC_BEHIND_US_MS || !stay.personIsThere()) return;
     talk.startHold();
     stay.show(minutesInWords(0));
@@ -677,7 +703,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
 
   const followTheLine = (passedMs: number) => {
     const now = stay.now();
-    const heard = talk.heardNow();
+    const heard = talk.room.heardNow();
     musicSince = heard === "music" || heard === "ringing" ? (musicSince ?? now) : undefined;
     deadSince = heard === "gone" ? (deadSince ?? now) : undefined;
     const machineIsReady = talk.heededBy() === "message-box" || talk.heededBy() === "asks-who";
@@ -686,14 +712,14 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
       talk.musicTookOver();
     }
     if (!stay.personIsThere()) return;
-    const quiet = talk.quietMs();
+    const quiet = talk.listener.quietMs();
     stay.noteQuiet(quiet);
     if (quiet >= Hold.quietSecondsOfANewPerson * 1000) talk.startHold();
   };
 
   const openIfNobodyTalks = () => {
     if (hasOpened || talk.hasHeardAnybody() || stay.talkedBefore() || musicMs >= SURELY_MUSIC_MS || ears.isBusy()) return;
-    if (isSpeaking || talk.heardNow() !== "quiet") return;
+    if (isSpeaking || talk.room.heardNow() !== "quiet") return;
     const silent = Math.min(watch.silentMs(), stay.now() - pickedUpAt);
     const wasAlwaysSilent = silent >= stay.now() - pickedUpAt - NO_SOUND_MS;
     const nobodyBegins = watch.quietMs() >= OPEN_AT_LAST_MS && !watch.hasBeat();
@@ -730,7 +756,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
     const by = talk.heededBy();
     const withoutMusicMs = watch.withoutMusicMs();
     const musicHasJustStopped = musicMs > 0 && withoutMusicMs >= NO_SOUND_MS && withoutMusicMs < SOMEBODY_MAY_COME_NOW_MS;
-    const somebodyMayBeThere = musicHasJustStopped || talk.heardNow() === "voice" || ears.isBusy() || talk.isAsking() || by === "person" || by === "unclear";
+    const somebodyMayBeThere = musicHasJustStopped || talk.room.heardNow() === "voice" || ears.isBusy() || talk.questions.isAsking() || by === "person" || by === "unclear";
     if (somebodyMayBeThere) lookedForAt = stay.now();
     const isLookingForThem = stay.now() - lookedForAt < FIND_OUT_WHO_MS && stay.waitedMs() - minutes * 60_000 < GRACE_MS;
     if (isLookingForThem && !isLeaving) return;
@@ -762,7 +788,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
     followTheLine(passedMs);
     talk.answerWhoWaits(!isSpeaking);
     openIfNobodyTalks();
-    if (talk.heededBy() === "nobody") stay.showTheWait(talk.heardNow());
+    if (talk.heededBy() === "nobody") stay.showTheWait(talk.room.heardNow());
     lookAtTheClock();
   };
 
@@ -783,6 +809,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
         return;
       }
       if (!isPickedUp) {
+        ears.getReady();
         beforePickUp = concatPcm16([beforePickUp, pcm]).slice(-(host.rate * BEFORE_THE_PICK_UP_MS) / 1000);
         return;
       }
@@ -800,9 +827,10 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
     },
     tick,
     personIsThere: stay.personIsThere,
-    mayTalk: () => stay.personIsThere() && ["quiet", "voice"].includes(talk.heardNow()),
+    mayTalk: () => stay.personIsThere() && ["quiet", "voice"].includes(talk.room.heardNow()),
+    isOld: talk.isOld,
     line: lineNow,
-    tally: () => ({ heardSeconds: ears.heardSeconds(), asks: talk.asks(), waitedSeconds: stay.waitedSeconds() }),
+    tally: () => ({ heardSeconds: ears.heardSeconds(), asks: talk.questions.asks(), waitedSeconds: stay.waitedSeconds() }),
     close: () => {
       isOver = true;
       ears.close();

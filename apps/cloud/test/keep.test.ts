@@ -1,9 +1,10 @@
 // spec/cloud/keep.md, "Story: Let it go on before my minutes run out"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / Each payment is answered with a letter that reads Bluebox"
 import { sha256Hex } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { whatOwnerWasTold } from "../src/money/attention.vibe";
 import { addMore } from "../src/money/keep.vibe";
 import { settlePayment } from "../src/money/payments.vibe";
-import { finish, hold, type Job } from "../src/money/wallet.vibe";
+import { finish, hold, setWallet, type Job } from "../src/money/wallet.vibe";
 import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { moneyLeft, openShop, sessionOf, tell, tellAll, visitor, wallet, type Shop, type Visitor } from "./shop.ts";
@@ -12,6 +13,7 @@ const STEP = 10_000_000;
 const ONE_DOLLAR = 1_000_000;
 const PLAN_MONEY = 9_990_000;
 const HOUR = 3_600;
+const DAY = 24 * HOUR;
 
 let shop: Shop;
 let mail: FakeMail;
@@ -57,6 +59,23 @@ async function customer(name: string, left = ONE_DOLLAR): Promise<Visitor> {
 async function theClock(): Promise<void> {
   expect((await shop.cloud.server.getWorker().scheduled({ cron: "*/5 * * * *" })).outcome).toBe("ok");
 }
+
+// spec/cloud/money.md, "Story: Pay first, then use / Who leaves in the first week reads that unused money comes back"
+test("the page for leaving knows until when unused money comes back: seven days after the first payment, and only when some is left", async () => {
+  const nobody = await visitor(shop.cloud, "nia");
+  expect((await wallet(nobody)).moneyBackUntil).toBeNull();
+  const ann = await customer("anja", 2 * ONE_DOLLAR);
+  const today = Math.floor(now() / DAY);
+  expect((await wallet(ann)).moneyBackUntil).toBe((today + 7) * DAY);
+  const setFirstDay = (day: number) => shop.cloud.env.DB.prepare("UPDATE wallets SET state = json_set(state, '$.firstDay', ?) WHERE account_id = ?").bind(day, ann.id).run();
+  await setFirstDay(today - 6);
+  expect((await wallet(ann)).moneyBackUntil).toBe((today + 1) * DAY);
+  await setFirstDay(today - 7);
+  expect((await wallet(ann)).moneyBackUntil).toBeNull();
+  await setFirstDay(today);
+  await spend(ann, 2 * ONE_DOLLAR);
+  expect((await wallet(ann)).moneyBackUntil).toBeNull();
+});
 
 describe("Keep going when I run out", () => {
   test("is off at the start, needs the open plan, and takes a limit from $10 to $200", async () => {
@@ -153,6 +172,8 @@ describe("Keep going when I run out", () => {
     const price = stripe.get("price_topup10");
     stripe.change("price_topup10", { unit_amount: 2_000 });
     await nothing("another price at Stripe");
+    const told = () => run(whatOwnerWasTold(db, "TopUp10:price"));
+    expect(await told()).toBe("waiting");
     stripe.change("price_topup10", price);
     const paid = stripe.all("payment_intent").find(({ customer: of }) => of === stripe.all("subscription")[0]?.customer);
     await tellAll(shop, stripe.dispute(paid?.id ?? ""));
@@ -160,6 +181,7 @@ describe("Keep going when I run out", () => {
     await tell(shop, stripe.decide(paid?.id ?? "", "won"));
     await more(dan);
     expect(bills().length).toBe(before + 1);
+    expect(await told()).toBe("settled");
   });
 
   test.each([
@@ -243,6 +265,28 @@ describe("Keep going when I run out", () => {
       expect(await going(person)).toMatchObject({ isOn: true, addedThisMonth: STEP });
     }
   }, 60_000);
+
+  test.each([
+    ["the account is on hold", (person: Visitor) => run(setWallet(shop.cloud.env.DB, person.id, { type: "freeze" }, now()))],
+    ["the person stopped the work", (person: Visitor) => person.ask("POST /api/cloud/wallet/stopped", { stopped: true })],
+    ["the owner stopped everything", () => shop.cloud.env.DB.prepare("UPDATE desk SET stopped = 1").run()],
+    ["the plan was cancelled", (person: Visitor) => shop.cloud.env.DB.prepare("UPDATE plans SET ending = 1 WHERE account_id = ?").bind(person.id).run()],
+    ["the plan is over after a refund", (person: Visitor) => shop.cloud.env.DB.prepare("UPDATE plans SET paid_until = 1, ending = 1 WHERE account_id = ?").bind(person.id).run()],
+    ["the limit of the month is lower", (person: Visitor) => shop.cloud.env.DB.prepare("UPDATE keep_going SET added = month_limit WHERE account_id = ?").bind(person.id).run()],
+  ] as const)("what broke off is not charged hours later when %s: the bill is taken back", async (what, change) => {
+    const { cloud, stripe } = shop;
+    const person = await customer(`late${what.replaceAll(" ", "")}`);
+    await ask(person, true);
+    stripe.cutAfter = "POST /v1/invoices";
+    expect(await more(person)).toBe("STRIPE_SILENT");
+    await change(person);
+    await cloud.env.DB.prepare("UPDATE keep_going SET asked_at = asked_at - ? WHERE asked > 0").bind(5 * HOUR).run();
+    await theClock();
+    await theClock();
+    expect([await moneyLeft(cloud, person.id), bills()[0]?.status]).toEqual([ONE_DOLLAR, "void"]);
+    const row = await cloud.env.DB.prepare("SELECT is_on AS isOn, asked FROM keep_going WHERE account_id = ?").bind(person.id).first();
+    expect(row).toEqual({ isOn: 1, asked: 0 });
+  });
 
   test("gives up after 20 hours without an answer, takes the bill back and tells the owner", async () => {
     const { cloud, stripe } = shop;

@@ -69,6 +69,7 @@ export function rightsInWords(permissions: readonly Permission[]): readonly stri
   return [
     ...permissions.map((permission) => PERMISSION_WORDS[permission]),
     ...(readsCalls ? ["Read all your calls and what was said in them"] : []),
+    ...(permissions.includes("CallDial") ? ["Delete earlier calls"] : []),
   ]
 }
 
@@ -92,6 +93,7 @@ export const CLOUD_REFUSALS = {
   HOUSE_LIMIT: { status: 503, message: "The service has reached its limit for today. Nothing was charged." },
   LINK_LIMIT: { status: 429, message: "This link has reached its limit for the month. Nothing extra is charged." },
   BUSY: { status: 429, message: "Four jobs are already running. Wait for one to finish." },
+  SAME_PRESS: { status: 409, message: "This press was spoken already. Look at your account to see what it cost." },
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
@@ -151,6 +153,7 @@ export interface VoicesView {
 export interface SpeakAsk {
   readonly text: string
   readonly voiceId: string
+  readonly press: string
 }
 
 export type MailGoesTo = "Everybody" | "PeopleWithAnAccount" | "Nobody"
@@ -211,6 +214,7 @@ export interface AccountView {
   readonly email: string
   readonly owner: boolean
   readonly mayAddKeys: boolean
+  readonly hasOwnMac: boolean
   readonly agreed: { readonly version: number; readonly at: number } | null
   readonly passkeys: readonly { readonly id: string; readonly name: string; readonly createdAt: number }[]
   readonly projects: readonly ProjectView[]
@@ -241,6 +245,7 @@ export interface WalletView {
   readonly stopped: boolean
   readonly frozen: boolean
   readonly disputed: boolean
+  readonly moneyBackUntil: number | null
   readonly plan: {
     readonly item: Item | null
     readonly paidUntil: number

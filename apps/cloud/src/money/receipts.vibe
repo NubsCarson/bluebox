@@ -1,13 +1,13 @@
 // spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / Each payment is answered with a letter that reads Bluebox"; spec/cloud/keep.md, "Story: Let it go on before my minutes run out / The person gets one letter each time, and reads on the page what was added"
 import type { D1Database } from "@cloudflare/workers-types"
 import { PLAN_PRICE, Plans, formatMicros, type KeepGoingProblem } from "@bluebox/core"
+import { letterTriedForSeconds } from "../../gen/cloud__money.ts"
 import { mailWorks, sendMail } from "../access/mail.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import { eachOnItsOwn } from "../each.vibe"
 import { supportEmail, type Env } from "../env.vibe"
 import { dayWords, moneyWords } from "./platform.ts"
 
-const TRIED_FOR_SECONDS = 86_400
 const KEPT_SECONDS = 3_456_000
 const SENT_IN_ONE_GO = 20
 
@@ -161,7 +161,7 @@ export effect function sendReceipts(env: Env, now: number): void!! {
     env.DB,
     `SELECT customer_letters.id, accounts.email, subject, text FROM customer_letters JOIN accounts ON accounts.id = account_id
      WHERE sent_at IS NULL AND at > ? AND closed_at IS NULL AND email IS NOT NULL ORDER BY at, customer_letters.id LIMIT ?`,
-    now - TRIED_FOR_SECONDS,
+    now - letterTriedForSeconds,
     SENT_IN_ONE_GO,
   )
   try eachOnItsOwn(waiting, "A letter to a customer was not sent", (letter) => send(env, letter, now))

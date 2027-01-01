@@ -172,11 +172,11 @@ async function connectTheMac(screen: Screen, context: BrowserContext, home: Pret
 async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Used, home: PretendHome, browser: Browser): Promise<void> {
   let scene: Scene = SCENES.table;
   let isReading = true;
-  town.speech.hear(({ audio = "" }) => {
+  town.speech.hear(({ audio = "", vad_filter: isAskedOnceMore = false }) => {
     if (isReading) return town.reading();
     const wav = Buffer.from(String(audio), "base64");
     const { samples, rate } = readRecording(wav);
-    used.seconds += Math.ceil(samples.length / rate);
+    if (isAskedOnceMore !== true) used.seconds += Math.ceil(samples.length / rate);
     return home.wordsIn(samples, rate);
   });
   let thoughts: string[] = [];
@@ -302,7 +302,7 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
       await screen.sees("A mailbox answers");
       await screen.shoot("30-voicemail");
       await over("31-left-a-message");
-      assert.match(await said(), /Nobody picked up[\s\S]*Left a message/);
+      assert.match(await said(), /Left a message, nobody picked up\s+This is not a no\./);
       assert.ok(home.events().includes("heard Bluebox talk"), "No message was left");
     },
     no: async () => {
@@ -328,7 +328,7 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
     },
     voiceBreaks: async () => {
       await goAndTalk(SCENES.voiceBreaks);
-      await screen.sees(/Do you have an appointment on Friday at 10\?/);
+      await until("the first words", () => home.events().includes("heard Bluebox talk"));
       cartesia.feel("refuses");
       await screen.sees("Which name should I write down for you?");
       await screen.shoot("60-the-voice-breaks");
@@ -353,12 +353,14 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
   };
 
   let isFirst = true;
+  let hasAnAnswer = false;
   for (const [name, play] of Object.entries(plays)) {
     if (only !== undefined && !isFirst && !only.includes(name)) continue;
     const from = performance.now();
     thoughts = [];
     try {
-      if (!isFirst) await screen.press("Done");
+      if (hasAnAnswer) await screen.press("Done");
+      hasAnAnswer = true;
       await play();
       await billIsRight(name);
       say(`${name}: right, ${String(Math.round((performance.now() - from) / 1000))} s, ${String(Math.round(used.micros() / 100) / 100)} cents used so far`);
@@ -373,14 +375,14 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
       await pause(8_000);
       await screen.page.goto(`${home.address}/call`);
       if (isFirst) throw cause;
-      await screen.page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 3_000 }).catch(() => undefined);
+      hasAnAnswer = false;
     }
     isFirst = false;
   }
 
   const money = await left();
   await screen.page.goto(`${SERVICE}/account`);
-  await screen.sees(money > 0 ? /^About [\d,]+ minutes? of calls$/ : "Nothing");
+  await screen.sees(money > 0 ? /^(?:About [\d,]+ minutes?|Less than a minute) of calls$/ : "Nothing");
   await screen.shootBoth("80-the-bill");
   await screen.page.goto(`${home.address}/call/more`);
   await screen.sees("More");

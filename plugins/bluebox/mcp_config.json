@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bluebox": {
+      "command": "/bin/sh",
+      "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor Antigravity"]
+    }
+  }
+}

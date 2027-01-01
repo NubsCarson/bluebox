@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { macWord, sha256Hex } from "@bluebox/core";
+import { FREE_CALL_HEADER, macWord, sha256Hex } from "@bluebox/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { person, withDataDir, withServer } from "./call-rig.ts";
 import { KEY } from "./cloud-rig.ts";
@@ -19,6 +19,7 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
   const claims: { readonly code: string; readonly secret: string }[] = [];
   let proof = "";
   let plan: string | null = "Bluebox";
+  let triesLeft = 0;
   const cloud = http.createServer((request, response) => {
     let sent = "";
     request.on("data", (part: Buffer) => {
@@ -36,7 +37,10 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         answer(isRight ? 200 : 403, isRight ? { key: KEY, email: "<rose>@example.com" } : { error: "NOT_ALLOWED", message: "no" });
       } else if (request.headers.authorization !== `Bearer ${KEY}`) answer(401, { error: "SIGN_IN" });
       else if (request.url === "/v1/voices") answer(200, { data: [{ id: "voice_1", name: "Me", created_at: 1 }] });
-      else answer(200, { left_micros: 9_990_000, plan });
+      else {
+        const freeCall = { answer: triesLeft > 0 ? "ItIsThere" : "ItIsUsedUp", tries_left: triesLeft };
+        answer(200, { left_micros: plan === null ? 0 : 9_990_000, plan, free_call: plan === null && request.headers[FREE_CALL_HEADER] !== undefined ? freeCall : null });
+      }
     });
   });
   await withServer(cloud, (port) =>
@@ -65,6 +69,7 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         expect(done.status).toBe(200);
         expect(done.text).toContain("&#60;rose&#62;@example.com");
         expect(done.text).not.toContain(KEY);
+        expect(done.text).toContain("go back to Bluebox, or to the chat with your AI agent");
         expect(claims).toHaveLength(1);
         expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
         expect((await page.ask("GET", "key")).body).toMatchObject({ lastFour: KEY.slice(-4), voice: "Me", problem: null });
@@ -72,6 +77,15 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         await page.ask("DELETE", "key");
 
         plan = null;
+        triesLeft = 3;
+        const isNew = await start();
+        const withTheFreeCall = await page.visit("signed-in", { code: CODE, state: isNew.state }, crossSite);
+        expect([withTheFreeCall.status, withTheFreeCall.goesTo]).toEqual([200, undefined]);
+        expect(withTheFreeCall.text).toContain("This is your Mac now");
+        expect((await page.ask("GET", "key")).body).toMatchObject({ problem: null, freeCall: { answer: "ItIsThere", triesLeft: 3 } });
+        await page.ask("DELETE", "key");
+
+        triesLeft = 0;
         const poor = await start();
         const onward = await page.visit("signed-in", { code: CODE, state: poor.state }, crossSite);
         expect([onward.status, onward.goesTo]).toEqual([303, `http://127.0.0.1:${String(port)}/plans?from=mac`]);
@@ -79,12 +93,14 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         await page.ask("DELETE", "key");
 
         const wrong = await start();
-        expect((await page.visit("signed-in", { code: "AAAAA-AAAAA", state: wrong.state }, crossSite)).status).toBe(409);
+        const failed = await page.visit("signed-in", { code: "AAAAA-AAAAA", state: wrong.state }, crossSite);
+        expect(failed.status).toBe(409);
+        expect(failed.text).toContain("If an AI agent opened it for you, tell the agent to open the sign-in page again.");
         expect(fs.existsSync(keyFile)).toBe(false);
         const late = await start();
         vi.useFakeTimers({ now: Date.now() + 601_000, toFake: ["Date"] });
         expect((await page.visit("signed-in", { code: CODE, state: late.state }, crossSite)).status).toBe(403);
-        expect(claims).toHaveLength(3);
+        expect(claims).toHaveLength(4);
       });
     }),
   );

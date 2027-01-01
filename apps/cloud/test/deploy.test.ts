@@ -20,6 +20,7 @@ interface Choices {
   readonly accountId?: string;
   readonly databaseId: string;
   readonly placesId?: string | undefined;
+  readonly placesName?: string | undefined;
   readonly speech?: boolean;
   readonly brain?: string;
   readonly shows?: string;
@@ -57,14 +58,15 @@ const CLOSED: Offer = {
   prices: [{ meter: "SpokenLetters", open: false }],
 };
 const OWNER = "owner@example.com";
+const HALF_LOADED = "bluebox-places-2027-01-20-0";
 const ME = { loggedIn: true, email: "Owner@example.com", accounts: [{ id: "acc_1", name: "Mine" }] };
 
-function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | undefined)[]; readonly typed?: string; readonly accountId?: string; readonly places?: boolean; readonly noStore?: boolean } = {}) {
+function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | undefined)[]; readonly typed?: string; readonly accountId?: string; readonly places?: readonly string[]; readonly noStore?: boolean } = {}) {
   const did: string[] = [];
   const said: string[] = [];
   const configs: Choices[] = [];
   const offers = [...(options.offers ?? [undefined, CLOSED])];
-  const places = options.places === true ? [{ name: "bluebox-places", uuid: "db_2" }] : [];
+  const places = (options.places ?? []).map((name) => ({ name, uuid: `id of ${name}` }));
   let databases: { readonly name: string; readonly uuid: string }[] = [];
   let store = "";
   const publish = () =>
@@ -79,6 +81,7 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
           if (options.noStore === true) throw new Error("R2 is not switched on");
           store = "name:           bluebox-backup";
         }
+        if (args.includes("SELECT release FROM list WHERE id = 1")) return JSON.stringify([{ success: true, results: args[2] === HALF_LOADED ? [] : [{ release: "one" }] }]);
         return args[1] === "list" ? JSON.stringify([{ name: "another", uuid: "db_0" }, ...databases, ...places]) : "";
       },
       writeConfig: (choices) => {
@@ -134,7 +137,7 @@ describe("Publishing the service", () => {
       "deploy --config www.json in acc_1",
     ];
     expect(trial.did).toEqual(["whoami --json", list, "d1 create bluebox-cloud in acc_1", list, store, "r2 bucket create bluebox-backup in acc_1", ...rest("none")]);
-    const choices = { owner: OWNER, accountId: "acc_1", databaseId: "db_1", placesId: undefined, speech: false, brain: "cloudflare" };
+    const choices = { owner: OWNER, accountId: "acc_1", databaseId: "db_1", placesId: undefined, placesName: undefined, speech: false, brain: "cloudflare" };
     expect(trial.configs).toEqual([choices, { ...choices, isWww: true }]);
     expect(trial.said.join("\n")).toContain("So finding a number stays closed, and the service says so.");
     expect(trial.said.at(-1)).toBe("Published. Open there now: nothing.");
@@ -143,11 +146,15 @@ describe("Publishing the service", () => {
     expect(trial.did).toEqual(["whoami --json", list, store, "d1 time-travel info bluebox-cloud --json --config deploy.json in acc_1", ...rest("bookmark-1")]);
   });
 
-  test("connects the list of places when it is there, and publishes nothing without a store for the backup", async () => {
-    const trial = rehearse(ME, { places: true });
+  test("connects the newest open list of places, and publishes nothing without a store for the backup", async () => {
+    const trial = rehearse(ME, { places: ["bluebox-places", "bluebox-places-2026-11-18-0", "bluebox-places-2026-12-16-0", HALF_LOADED] });
     expect(await trial.publish()).toBe(true);
     expect(trial.did).toContain("d1 migrations apply PLACES --remote --config deploy.json in acc_1");
-    expect(trial.configs[0]).toMatchObject({ databaseId: "db_1", placesId: "db_2" });
+    expect(trial.configs[0]).toMatchObject({ databaseId: "db_1", placesId: "id of bluebox-places-2026-12-16-0", placesName: "bluebox-places-2026-12-16-0" });
+    const early = rehearse(ME, { places: [HALF_LOADED] });
+    expect(await early.publish()).toBe(true);
+    expect(early.configs[0]?.placesId).toBeUndefined();
+    expect(early.said.join("\n")).toContain("There is no open list of places");
     const poor = rehearse(ME, { noStore: true });
     await expect(poor.publish()).rejects.toThrow("Switch on R2 once at Cloudflare");
     expect(poor.did.some((line) => line.startsWith("deploy") || line.includes("migrations"))).toBe(false);

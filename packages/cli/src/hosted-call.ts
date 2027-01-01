@@ -25,6 +25,7 @@ import { isOnlyAGoodbye } from "./live-words.ts";
 import { isOftenInvented } from "./hold/words.ts";
 import { onlyWhatFits, whenNothingFits } from "./only-what-fits.ts";
 import { createSentenceCutter } from "./sentences.ts";
+import { inTheirOwnWords, lostFrom } from "./their-message.ts";
 import { FREE_CALL_GOODBYE } from "./free-call.ts";
 import { KEEPS_NO_RECORDING, noItIsAnAi, yesItIsAnAi } from "./the-truth.ts";
 import { keepToTheWish, whatDoesNotFit } from "./wish-fit.ts";
@@ -153,16 +154,23 @@ export async function fetchLine(engines: HostedEngines, dataDir: string, text: s
   return pcm;
 }
 
+function inQuotes(words: readonly string[], between: "or" | "and"): string {
+  return words.map((word) => `"${word}"`).join(` ${between} `);
+}
+
 export async function askInOneBreath(engines: HostedEngines, callerName: string, task: string): Promise<FirstWords> {
+  const theirs = inTheirOwnWords(callerName, task);
   let prompt = questionPrompt(callerName, task);
-  for (let tries = 0; tries < QUESTION_TRIES; tries += 1) {
+  for (let triesLeft = QUESTION_TRIES - 1; ; triesLeft -= 1) {
     const answer = await thinkWhole(engines, prompt, WRITE_IT_NOW, MOST_REPLY_TOKENS, 0.2);
     const question = readQuestion({ callerName }, answer, task);
-    if (question !== "") return openWith(callerName, question);
+    const lost = question === "" ? [] : lostFrom(question, task);
+    const next = Call.firstRequest(theirs !== "", question !== "", lost.length === 0, triesLeft);
+    if (next !== "WriteItOnceMore") return openWith(callerName, { TheirOwnWords: theirs, WhatTheBrainWrote: question, AskForHelp: GENERAL_QUESTION }[next]);
     const wrong = madeUpIn(answer, task);
-    if (wrong.length > 0) prompt = `${prompt}\nDo not write ${wrong.map((word) => `"${word}"`).join(" or ")}: ${callerName} did not write that.`;
+    if (wrong.length > 0) prompt = `${prompt}\nDo not write ${inQuotes(wrong, "or")}: ${callerName} did not write that.`;
+    if (lost.length > 0) prompt = `${prompt}\nWrite ${inQuotes(lost, "and")}, too: ${callerName} wrote that.`;
   }
-  return openWith(callerName, GENERAL_QUESTION);
 }
 
 export async function onlyIfTheBrainAnswers(engines: HostedEngines, first: FirstWords): Promise<FirstWords> {
@@ -263,13 +271,14 @@ export async function fetchOpening(dataDir: string, access: HostedAccess, text: 
 
 export async function openHostedCall(options: {
   readonly dataDir: string;
+  readonly access?: HostedAccess;
   readonly voiceId: string;
   readonly begin: (engines: HostedEngines) => Promise<FirstWords>;
   readonly callerName: string;
   readonly goodbyes: readonly string[];
 }): Promise<HostedCall> {
   let mostWaitMs = ANSWER_MS;
-  const access = needHostedAccess(options.dataDir);
+  const { access = needHostedAccess(options.dataDir) } = options;
   const engines = connectHosted(access, () => mostWaitMs);
   const lines = new Map<string, Uint8Array>();
   try {

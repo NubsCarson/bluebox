@@ -54,6 +54,8 @@ export const TOO_LONG_GOODBYE = `I have to hang up now, because this call has re
 export const TOO_LONG_MESSAGE = `This call has lasted ${LONGEST_CALL}, the longest a call can last. Bluebox says goodbye and hangs up.`;
 export const TOO_LONG_OUTCOME = `ended by Bluebox after ${LONGEST_CALL}, the longest a call can last`;
 
+export const NOBODY_PRESSED_CALL = "nobody pressed Call on this Mac within a minute";
+export const CALL_WAS_CANCELLED = "the Call window on this Mac was closed and no call began";
 export const THEY_HUNG_UP_OUTCOME = "the other side hung up";
 export const NOBODY_PICKED_UP_OUTCOME = "nobody picked up";
 export const NOBODY_CAME = "nobody came";

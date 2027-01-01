@@ -53,6 +53,7 @@ function Leave({ token }: { readonly token: string }) {
       <Panel ariaLabel="Your address is gone">
         <PageTitle>Your address is gone</PageTitle>
         <p role="status">We forgot it. You get no mail from us.</p>
+        <p>Nobody can put it in line again. When everybody can sign up, you can still open an account with it.</p>
         <div>
           <LinkButton href="/">Back to the start</LinkButton>
         </div>

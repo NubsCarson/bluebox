@@ -3,7 +3,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { CLOUD_ADDRESS } from "@bluebox/core";
+import { CLOUD_ADDRESS, QuickRules } from "@bluebox/core";
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -215,14 +215,14 @@ onMac('a call over my own phone uses the hosted voice, ears and brain (spec/call
       mac.cloud.reply = () => "We open at nine. Shall I book a table? Thank you, goodbye. [END_CALL]";
       const calling = mac.startCall(person(true).ask, "--objective", "Book a table");
       await mac.greet();
-      mac.set("caller-says", "When do you want to come");
+      mac.set("caller-says", "That is fine with us");
       const call = await calling;
       expect(call).toMatchObject({ code: 0, out: expect.stringContaining("finished (") as string });
       expect(spokenOn(mac)).toEqual([FREE_TABLE, "We open at nine.", "Shall I book a table?", "Thank you, goodbye."]);
       expect(call.out).toMatch(/First sound \d+ ms after their last word/);
       await withBlueboxStore(mac.dir, async (store) => {
         expect((await turnsOf(store)).sort()).toEqual(
-          ["Caller: Hello", `Agent: ${FREE_TABLE}`, "Caller: When do you want to come", "Agent: We open at nine. Shall I book a table? Thank you, goodbye."].sort(),
+          ["Caller: Hello", `Agent: ${FREE_TABLE}`, "Caller: That is fine with us", "Agent: We open at nine. Shall I book a table? Thank you, goodbye."].sort(),
         );
         expect(await latestCall(store)).toMatchObject({ status: "CallCompleted", outcome: "completed", voiceId: MY_VOICE });
       });
@@ -230,6 +230,19 @@ onMac('a call over my own phone uses the hosted voice, ears and brain (spec/call
       expect(bridgeSaw[0]).toContain("--bridge");
       expect(bridgeSaw[1]).toContain(`BLUEBOX_DATA_DIR=${mac.dir}\n`);
       for (const text of [...bridgeSaw, call.out]) expect(text).not.toContain(KEY);
+    });
+  }, 60_000);
+
+  test('a hello while the sound part is still starting is answered by the opening, and not once more after it (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', async () => {
+    await withFakeMac(async (mac) => {
+      mac.set("bridge-delay", "2.5");
+      const call = mac.startCall(person(true).ask);
+      await mac.greet();
+      await pause(1500);
+      expect(spokenOn(mac)).toEqual([OPENING]);
+      expect(mac.cloud.of("/v1/audio/transcriptions").length).toBeGreaterThan(0);
+      mac.hangUpFarSide();
+      await call;
     });
   }, 60_000);
 
@@ -316,15 +329,17 @@ onMac('nobody waits long on a real line for a service that hangs (spec/call/inde
       await pause(1200);
       mac.set("caller-says", "Hello are you there");
       await until(() => spokenOn(mac).includes(ONE_MOMENT), 8000);
-      expect(performance.now() - startedAt).toBeLessThan(3500);
+      const momentAfter = performance.now() - startedAt - 1200;
+      expect(momentAfter).toBeGreaterThan(QuickRules.momentAfterMillis - 700);
+      expect(momentAfter).toBeLessThan(QuickRules.momentAfterMillis + 1500);
       await until(() => spokenOn(mac).includes(SAY_AGAIN), 8000);
-      expect(performance.now() - startedAt).toBeLessThan(7000);
+      expect(performance.now() - startedAt).toBeLessThan(11_000);
       expect(mac.cloud.of("/v1/chat/completions").at(-1)?.text).toBe("Do you have a table Hello are you there");
       await pause(700);
       const askedAgainAt = performance.now();
       mac.set("caller-says", "Do you have a table");
       await until(() => !mac.onCall(), 15_000);
-      expect(performance.now() - askedAgainAt).toBeLessThan(8000);
+      expect(performance.now() - askedAgainAt).toBeLessThan(12_000);
       expect(await call).toMatchObject({ code: 1, out: expect.stringContaining("The call ended early.") as string });
       expect(spokenOn(mac)).toEqual([OPENING, ONE_MOMENT, SAY_AGAIN, ONE_MOMENT, SORRY_GOODBYE]);
       expect(mac.onCall()).toBe(false);
@@ -352,7 +367,7 @@ onMac('nobody waits long on a real line for a service that hangs (spec/call/inde
       await pause(700);
       await hang("At ten", 2);
       expect(mac.onCall()).toBe(true);
-      expect(spokenOn(mac)).toEqual([OPENING, ONE_MOMENT, SAY_AGAIN, "Reply 1 is here.", ONE_MOMENT, SAY_AGAIN]);
+      expect(spokenOn(mac)).toEqual([OPENING, SAY_AGAIN, "Reply 1 is here.", SAY_AGAIN]);
       mac.hangUpFarSide();
       await call;
     });

@@ -1,3 +1,6 @@
+import { after } from "../../clock.ts";
+import { penOf } from "../../pen.ts";
+
 const VERTEX = `#version 300 es
 in vec2 a; out vec2 v; void main(){ v = vec2(a.x, 1. - a.y); gl_Position = vec4(a * 2. - 1., 0., 1.); }`;
 
@@ -128,7 +131,7 @@ export class Stage {
   private constructor(private readonly canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.gl = gl;
     const make = (kind: number, text: string) => {
-      const s = gl.createShader(kind)!; gl.shaderSource(s, text); gl.compileShader(s);
+      const s = gl.createShader(kind); if (!s) throw new Error("The graphics card takes no more programs."); gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader");
       return s;
     };
@@ -167,7 +170,7 @@ export class Stage {
       if (url.includes("-depth")) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, image); }
       else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
       mine.w = image.width; mine.h = image.height; mine.ready = true; image.close();
-    }); }).catch(() => setTimeout(() => { if (this.pictures.get(url) === mine) this.pictures.delete(url); }, 3000));
+    }); }).catch(() => after(3000, () => { if (this.pictures.get(url) === mine) this.pictures.delete(url); }));
     return false;
   }
 
@@ -189,7 +192,7 @@ export class Stage {
     if (key === this.titleKey) return;
     this.titleKey = key;
     const c = document.createElement("canvas"); c.width = this.canvas.width; c.height = this.canvas.height;
-    const g = c.getContext("2d")!; g.scale(this.scale, this.scale); g.fillStyle = "#fff"; title.draw(g, this.width, this.height, this.side);
+    const g = penOf(c); g.scale(this.scale, this.scale); g.fillStyle = "#fff"; title.draw(g, this.width, this.height, this.side);
     gl.bindTexture(gl.TEXTURE_2D, this.title); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
     gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   }

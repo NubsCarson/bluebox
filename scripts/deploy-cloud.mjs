@@ -31,7 +31,6 @@ export const TARGET = {
   zone: "blueboxphone.com",
   host: "blueboxphone.com",
   mailFrom: "codes@blueboxphone.com",
-  places: "bluebox-places",
   backup: "bluebox-backup",
   www: "bluebox-www",
 };
@@ -78,7 +77,7 @@ const yours = (owner) => [
 
 const routeOf = (pattern) => ({ pattern, zone_name: TARGET.zone });
 
-export function deployConfig(base, { owner, accountId, databaseId, placesId, speech = false, brain = "cloudflare", shows = "/*" }) {
+export function deployConfig(base, { owner, accountId, databaseId, placesId, placesName = "bluebox-places", speech = false, brain = "cloudflare", shows = "/*" }) {
   const { vars, assets, d1_databases: databases, ...rest } = base;
   return {
     ...rest,
@@ -91,7 +90,7 @@ export function deployConfig(base, { owner, accountId, databaseId, placesId, spe
         ...database,
         ...(database.binding === "DB"
           ? { database_name: TARGET.database, database_id: databaseId }
-          : { database_name: TARGET.places, database_id: placesId }),
+          : { database_name: placesName, database_id: placesId }),
         migrations_dir: path.join(CLOUD, database.migrations_dir),
       }))
       .filter(({ database_id: id }) => id !== undefined),
@@ -173,27 +172,29 @@ export async function publish({ wrangler, writeConfig, look, ask, say, owner, ac
     return false;
   }
   const inAccount = (...args) => wrangler(args, { CLOUDFLARE_ACCOUNT_ID: account.id });
-  const findDatabases = () => new Map(JSON.parse(inAccount("d1", "list", "--json")).map(({ name, uuid }) => [name, uuid]));
+  const findDatabases = () => JSON.parse(inAccount("d1", "list", "--json"));
   let databases = findDatabases();
-  const isNew = !databases.has(TARGET.database);
+  const { newestOpenList } = await import("../apps/cloud/places/load/pick.mjs");
+  const places = newestOpenList(databases, (args) => inAccount(...args));
+  const isOurs = ({ name }) => name === TARGET.database;
+  const isNew = !databases.some(isOurs);
   if (isNew) {
     inAccount("d1", "create", TARGET.database);
     databases = findDatabases();
   }
-  const databaseId = databases.get(TARGET.database);
-  const placesId = databases.get(TARGET.places);
+  const databaseId = databases.find(isOurs)?.uuid;
   if (databaseId === undefined) {
     throw new Error("The new database cannot be found, so nothing was published. Run this again.");
   }
   makeStore(inAccount);
-  if (placesId === undefined) {
-    say(`There is no database ${TARGET.places} with the list of places. So finding a number stays closed, and the service says so.`);
+  if (places === undefined) {
+    say("There is no open list of places (a database bluebox-places-YYYY-MM-DD-N, made by apps/cloud/places/load/load.mjs). So finding a number stays closed, and the service says so.");
   }
-  const choices = { owner, accountId: account.id, databaseId, placesId, speech, brain };
+  const choices = { owner, accountId: account.id, databaseId, placesId: places?.uuid, placesName: places?.name, speech, brain };
   const config = writeConfig(choices);
   const { bookmark = "none" } = isNew ? {} : JSON.parse(inAccount("d1", "time-travel", "info", TARGET.database, "--json", "--config", config));
   inAccount("d1", "migrations", "apply", "DB", "--remote", "--config", config);
-  if (placesId !== undefined) {
+  if (places !== undefined) {
     inAccount("d1", "migrations", "apply", "PLACES", "--remote", "--config", config);
   }
   inAccount("deploy", "--config", config, "--tag", commit, "--message", `Bluebox ${commit}. Database before: ${bookmark}`);

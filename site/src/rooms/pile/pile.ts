@@ -1,3 +1,6 @@
+import { onFrame, type CallOff } from "../../clock.ts";
+import { penOf } from "../../pen.ts";
+import { sound as house } from "../../sound.ts";
 import { answer, JOKES, SAY, type Joke, type Line } from "./jokes.ts";
 import { Pen, setLine, type SetLine } from "./letters.ts";
 import { World, makePill, type Pill } from "./physics.ts";
@@ -40,10 +43,10 @@ export class Pile {
   private tall = 80; private ink = INK; private lid = -1e9; private wall = 1000; private jawSize = 100;
   private view: Record<"night" | "close" | "day", Rect> = { night: [0, 0, 1, 1], close: [0, 0, 1, 1], day: [0, 0, 1, 1] };
   private dave = { x: 0, y: 0, near: 100 }; private hits = 0; private jawless = false; private cut = 0;
-  private ruler = document.createElement("canvas").getContext("2d")!;
+  private ruler = penOf(document.createElement("canvas"));
   private phone = { hx: 100, hy: 50, x: 0, y: 0, a: 0, ox: 0, oy: 0, vx: 0, vy: 0, turn: 0, vturn: 0, fat: 0, vfat: 0, lamp: 0, hop: 0, tilt: 0 };
   private flies: Fly[] = []; private balloons: Balloon[] = []; private queue: Item[] = []; private call: Call | null = null;
-  private time = 0; private rest = 0; private clock = 0; private raf = 0; private spare = 0;
+  private time = 0; private rest = 0; private clock = 0; private callOff: CallOff | null = null; private spare = 0;
   private shake = 0; private dawn = 0;
   private idle = 0; private touched = false; private hinted = false; private over = false; private misses = 0; private moms = 0; private wrote = 0;
   private played = 0; private keys = false; private scrolled = false;
@@ -66,7 +69,7 @@ export class Pile {
     void bring("night", "body", "hand", "lamp").then(() => { if (!this.gone) void bring("jaw", "gone", "close", "day"); });
     const watch = new ResizeObserver(() => this.layout());
     watch.observe(parts.stage);
-    const eye = new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; if (!this.seen) this.sound.rest(); else if (this.sound.on && !this.resting) this.sound.toggle(true); });
+    const eye = new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; this.hear(); });
     eye.observe(parts.stage);
     this.off.push(() => watch.disconnect(), () => eye.disconnect());
     const lost = (e: Event) => { e.preventDefault(); this.hooks.broken(); };
@@ -80,23 +83,26 @@ export class Pile {
     doc("scroll", () => { if (window.scrollY > 40) this.scrolled = true; });
     this.start();
     this.clock = performance.now();
-    this.raf = requestAnimationFrame(this.frame);
+    this.callOff = onFrame(this.frame);
   }
 
   destroy() {
     this.gone = true;
-    cancelAnimationFrame(this.raf);
+    this.callOff?.();
     for (const f of this.off) f();
-    this.sound.destroy();
+    this.sound.rest();
     this.draw.destroy();
   }
 
 
   sleep(on: boolean) {
     this.resting = on;
-    if (on) this.sound.rest();
-    else if (this.sound.on) this.sound.toggle(true);
+    this.hear();
     this.dirty = 3;
+  }
+  hear() {
+    if (this.seen && !this.resting && house.live) this.sound.play();
+    else this.sound.rest();
   }
   lift(up: boolean) {
     if (this.lifted && !up && !this.calm) this.phone.vfat += 7;
@@ -167,7 +173,7 @@ export class Pile {
     this.view = { night, close: small ? put(465, 282, x, 1.22, y) : put(440, 104, x, 2, y), day: put(600, 134, small ? W * 0.34 : W * 0.6, small ? 0.9 : 1.2, small ? y - 32 : y) };
     this.dave = { x: night[0] + (465 / 960) * night[2], y, near: small ? W * 0.17 : Math.min(W * 0.11, night[2] * 0.12) };
     this.jawSize = night[2] * (small ? 0.125 : 0.108);
-    const jaw = this.items.find((i) => i.joke.kind === "jaw")!;
+    const jaw = this.kind("jaw");
     const p = makePill(this.jawSize * 1.02, this.jawSize * 0.94, jaw.joke.mass);
     Object.assign(jaw.pill, { hx: p.hx, r: p.r, ii: p.ii, im: p.im }); jaw.length = this.jawSize * 1.02;
   }
@@ -186,7 +192,7 @@ export class Pile {
     const size = this.tall * ink;
     const sheet = document.createElement("canvas");
     sheet.width = 2048; sheet.height = 2048;
-    const c = sheet.getContext("2d")!;
+    const c = penOf(sheet);
     c.textBaseline = "alphabetic"; c.fillStyle = "#fff";
     let x = 0, y = 0, row = 0;
     const put = (w: number, h: number, paint: (x: number, y: number) => void): Word => {
@@ -354,7 +360,11 @@ export class Pile {
     if (next) this.focus(next);
   }
 
-  private kind(kind: Joke["kind"]) { return this.items.find((i) => i.joke.kind === kind)!; }
+  private kind(kind: Joke["kind"]) {
+    const item = this.items.find((i) => i.joke.kind === kind);
+    if (!item) throw new Error(`Nothing of this kind is among the calls: ${kind}.`);
+    return item;
+  }
 
   private release(item: Item, vx: number, vy: number) {
     const p = item.pill, f = this.phone, d = this.dave;
@@ -504,7 +514,8 @@ export class Pile {
   }
 
   private breakOff() {
-    const { item } = this.call!, p = item.pill, f = this.phone;
+    if (!this.call) return;
+    const { item } = this.call, p = item.pill, f = this.phone;
     this.call = null;
     this.sound.hush();
     item.where = "pile";
@@ -526,8 +537,9 @@ export class Pile {
     const f = this.phone;
     f.hop += (0 - f.hop) * Math.min(1, dt * 26); f.tilt += (0 - f.tilt) * Math.min(1, dt * 26);
     const hasRead = this.touched && this.time > this.reading - 1.2;
-    if (!this.call && this.queue.length && (hasRead || this.time > this.reading) && this.balloons.every((b) => b.go || b.t > 1.9)) {
-      const item = this.queue.shift()!;
+    const [item] = this.queue;
+    if (!this.call && item && (hasRead || this.time > this.reading) && this.balloons.every((b) => b.go || b.t > 1.9)) {
+      this.queue.shift();
       this.reading = 0;
       const first = !this.touched && this.played < 2;
       this.call = { item, t: 0, at: -1, rang: 0, next: item.joke.kind !== "call" || first || this.queue.length ? 0.6 : 1.12, alone: !this.touched };
@@ -615,7 +627,7 @@ export class Pile {
 
   private frame = (now: number) => {
     if (this.gone) return;
-    this.raf = requestAnimationFrame(this.frame);
+    this.callOff = onFrame(this.frame);
     const raw = (now - this.clock) / 1000;
     this.clock = now;
     if (!this.seen) return;

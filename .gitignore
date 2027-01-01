@@ -4,6 +4,7 @@ dist/
 .spec-cache/
 .studio/
 *.tgz
+!/site/vendor/*.tgz
 .lemmascript/
 _apalache-out/
 /.claude/
@@ -24,7 +25,7 @@ storybook-static/
 .vibe/
 build/
 **/test/__traces__/bombadil/
-test/__traces__/
+**/test/__traces__/
 .DS_Store
 *.db
 *.db-wal

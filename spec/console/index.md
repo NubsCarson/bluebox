@@ -145,3 +145,29 @@ pure def lawNothingIsSpokenWithoutAPlanAndMoney(letters: int, speaking: bool): b
 ### A sound that broke off says what it cost, and nobody pays twice without knowing
 
 The service charges nothing when it could not finish a sound, and only the part that was made when the connection to the listener broke. The page cannot know by itself which of the two happened. So it looks up in the wallet what this one text cost, and says exactly that: nothing, an amount, or that it cannot be seen yet. It never calls a cost free that it could not look up. A part that was paid or may have been paid is kept, so the person can hear and save it. Whenever the same text would be paid a second time, the page says so before the person presses the button again.
+
+```quint
+type SoundCost = ItCostNothing | ItCostThisMuch | NobodyCanSeeItYet
+
+pure val costMicrosValues = Set(0, 1, 90000)
+
+pure def soundCost(wasFound: bool, costMicros: int): SoundCost =
+  if (not(wasFound)) NobodyCanSeeItYet
+  else if (costMicros == 0) ItCostNothing
+  else ItCostThisMuch
+
+pure def isPaidAgain(cost: SoundCost): bool =
+  cost != ItCostNothing
+
+pure def isKept(cost: SoundCost, somethingArrived: bool): bool =
+  somethingArrived and isPaidAgain(cost)
+
+pure def lawNothingIsCalledFreeThatWasNotFound(costMicros: int): bool =
+  soundCost(false, costMicros) != ItCostNothing
+
+pure def lawWhatMayHaveBeenPaidIsKept(wasFound: bool, costMicros: int): bool =
+  (not(wasFound) or costMicros > 0) implies isKept(soundCost(wasFound, costMicros), true)
+
+pure def lawNobodyPaysTwiceWithoutKnowing(wasFound: bool, costMicros: int): bool =
+  (not(wasFound) or costMicros > 0) implies isPaidAgain(soundCost(wasFound, costMicros))
+```

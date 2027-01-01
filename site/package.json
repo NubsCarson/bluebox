@@ -12,8 +12,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@bilalgursen/liquid-glass": "file:vendor/bilalgursen-liquid-glass-0.0.0-20261227.tgz",
+    "effect": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "vibelang-runtime": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

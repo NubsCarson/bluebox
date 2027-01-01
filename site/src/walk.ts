@@ -1,18 +1,18 @@
 import { atOnce } from "./atonce.ts";
+import { after, frame, wait } from "./clock.ts";
 import { pageOf, pageOfKey, roomOf, type PageInfo } from "./pages.ts";
 import type { PhoneHandle } from "./phone/Phone.tsx";
 import type { World } from "./phone/scenes.ts";
-import { closeMenu, go, openMenu, placeNow } from "./place.ts";
+import { closeMenu, go, openMenu, placeNow, watchPlace } from "./place.ts";
 import type { Stand } from "./room.ts";
 import { sound } from "./sound.ts";
 
 const loadScenes = () => import("./phone/scenes.ts");
-const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
 const PATIENCE_MS = 10_000;
 
 export interface Screen {
+  readonly named: (page: PageInfo) => void;
   readonly room: (id: string) => void;
   readonly over: (on: boolean) => void;
   readonly covered: (on: boolean) => void;
@@ -102,9 +102,9 @@ export class Walk {
 
   private mount(id: string) {
     return new Promise<void>((done) => {
-      const late = setTimeout(() => this.roomUp?.(), PATIENCE_MS);
+      const callOff = after(PATIENCE_MS, () => this.roomUp?.());
       this.roomUp = () => {
-        clearTimeout(late);
+        callOff();
         this.roomUp = null;
         done();
       };
@@ -117,6 +117,22 @@ export class Walk {
   readonly roomFell = () => {
     this.ownStand = () => ({ x: innerWidth / 2, y: innerHeight * 0.68, w: 240, a: 0 });
     this.roomIsUp();
+  };
+
+  readonly follow = (tell: () => void) => {
+    const turn = () => {
+      this.screen.named(pageOf(placeNow().path));
+      tell();
+      void this.settle();
+    };
+    const leave = watchPlace(turn);
+    addEventListener("keydown", this.onKey, { capture: true });
+    this.screen.named(pageOf(placeNow().path));
+    void this.settle();
+    return () => {
+      leave();
+      removeEventListener("keydown", this.onKey, { capture: true });
+    };
   };
 
   readonly settle = async () => {
@@ -232,7 +248,7 @@ export class Walk {
     if (path === "/call" && here.path !== path) {
       screen.ring(true);
       sound.ring(0.4);
-      setTimeout(() => screen.ring(false), 420);
+      after(420, () => screen.ring(false));
     }
   }
 

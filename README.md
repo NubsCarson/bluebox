@@ -20,14 +20,30 @@ Say who to call and what for, or let your AI app say it. Bluebox phones over you
 
 ## Start
 
-On a Mac or Linux, in a terminal:
+**In the AI agent you already use.** You need a Mac and an iPhone. Paste this into Claude Code, Codex, OpenCode or another agent that can use a terminal:
+
+```text
+Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
+```
+
+Your agent does the rest with you, one small step after the other: sign in, add the sound part, allow Bluebox to hear the call, allow it to press Call and End, and let your iPhone share its calls. Then say what you want:
+
+```text
+Call Luigi's in Dayton and get me a table for 4 on Friday at 7.
+```
+
+Your agent comes back with the answer. "What exactly did they say?", "call Mom and ask about Sunday", "delete that call" and "pick up for me until 5" work as well. Which agents were tried, and how, stands in [docs/AGENTS.md](docs/AGENTS.md).
+
+To get rid of it, say "take Bluebox off this Mac", or run `~/.local/bin/bluebox uninstall`. It first says what goes and what stays. `~/.local/bin/bluebox quit` only lets it sleep.
+
+**Without an agent**, on a Mac or Linux, in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
 ~/.local/bin/bluebox serve
 ```
 
-The first line takes a few minutes and downloads no models. It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, stop Bluebox and start it again.
+The first line takes a few minutes and downloads no models. It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, the one that is awake makes room for the new one by itself when your agent needs it and no call is running.
 
 Leave the second line running. In another terminal, enter your Bluebox key once and open the Control Panel:
 
@@ -38,13 +54,7 @@ Leave the second line running. In another terminal, enter your Bluebox key once 
 
 You make the key on your account page at [blueboxphone.com](https://blueboxphone.com/account), where you also copy your voice. **The hosted service is not open yet**, so today nobody can get a key. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
 
-Then tell your agent, on the same computer:
-
-```text
-Read http://127.0.0.1:4290/SKILL.md and follow it.
-```
-
-Bluebox starts in the safe setting: practice calls only, no real phone rings. A practice call:
+A practice call, where no phone rings:
 
 ```sh
 ~/.local/bin/bluebox call rehearse --objective "Ask when the shop opens" --caller-turn "Hello?"
@@ -58,7 +68,15 @@ A real call from your own iPhone:
 ~/.local/bin/bluebox call live --to +14155550101 --objective "Ask when the shop opens" --for "Dave" --auto-ui
 ```
 
-The other side hears at once: "Hi, I'm calling for Dave. When do you open?" You give the name once. When the call is over, Bluebox tells you in one sentence what came out.
+The other side hears at once: "Hi, I'm calling for Dave. When do you open?" Whoever asks whether that is a robot hears the truth: "Yes, I'm an AI, calling for Dave." You give the name once. When the call is over, Bluebox tells you in one sentence what came out.
+
+Let Bluebox pick up calls to your iPhone while you cannot. It is off until you switch it on, people in your Contacts ring through, and it takes a message from the others:
+
+```sh
+~/.local/bin/bluebox pick-up on --until 5pm
+```
+
+This part is new and was tried only with a pretend phone so far, never with a real caller.
 
 ## What Runs Where
 
@@ -76,13 +94,13 @@ The other side hears at once: "Hi, I'm calling for Dave. When do you open?" You 
 
 1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Your own voice:** `127.0.0.1:4290` answers Cartesia- and OpenAI-compatible requests for speaking and listening and passes them to the hosted service with your key, so your programs need no key of their own.
-3. **A phone that your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and **`Rehearsal`** calls that dial nobody. A connected AI app can find a place (`place_find`), start a call with who and what (`call_start`), follow it (`call_status`) and hang up (`call_hangup`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox does not record calls; it keeps the written turns.
+3. **A phone that your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and **`Rehearsal`** calls that dial nobody. A connected AI app can find a place (`place_find`), start a call with who and what (`call_start`), follow it (`call_status`), hang up (`call_hangup`), and have your own phone picked up (`pick_up`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox does not record calls; it keeps the written turns.
 
 ---
 
 ## Connect an Agent
 
-While `bluebox serve` is running, this button opens Cursor on your computer with the line from [Start](#start) already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
+The install line connects the agent that ran it. For another one on the same computer: `~/.local/bin/bluebox apps` shows them, and `~/.local/bin/bluebox apps connect codex` gives Bluebox to one of them. The packages for the plugin shelves of the agents are in [`plugins/bluebox`](plugins/bluebox), and [docs/AGENTS.md](docs/AGENTS.md) says how to get each of them. While `bluebox serve` is running, this button opens Cursor on your computer with a line for it already typed. [`skills/bluebox/SKILL.md`](skills/bluebox/SKILL.md) is what it reads:
 
 <p>
   <a href="https://cursor.com/link/prompt?text=Read%20http%3A%2F%2F127.0.0.1%3A4290%2FSKILL.md%20and%20follow%20it."><img src="https://img.shields.io/badge/Launch-Cursor-1D4ED8?style=for-the-badge" alt="Launch in Cursor" /></a>
@@ -96,7 +114,7 @@ An agent on a website, such as ChatGPT or Claude in the browser, runs on another
 
 ## Run It Yourself
 
-Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the sound bridge to your phone line. Run it again to update, then stop Bluebox and start it again. `BLUEBOX_BRIDGE=no` leaves the bridge out, for a computer that makes no calls.
+Three ways. The one line from [Start](#start) runs [`scripts/install.sh`](scripts/install.sh). It puts Bluebox into `~/.local/share/bluebox`, brings its own Node 26 when yours is older, and sets up the sound bridge to your phone line. Run it again to update. `BLUEBOX_BRIDGE=no` leaves the bridge out, for a computer that makes no calls.
 
 ### In a container
 
@@ -206,7 +224,7 @@ flowchart LR
 
   subgraph Daemon["Bluebox Unified Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
     CORE["@bluebox/core\nRules proved in Dafny\nVoice · Policy · Call · Pairing"]
-    MCP["@bluebox/mcp\n14 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
+    MCP["@bluebox/mcp\n21 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
     PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nCarrier SIP/Streams · Mac Continuity"]
     UI["apps/console\nYour calls, Control Panel & Setup"]
   end
@@ -311,7 +329,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 
 For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
 
-1. Install **BlackHole 2ch** separately (`brew install blackhole-2ch` — optional external GPL-3.0 virtual audio driver, never bundled or vendored by Bluebox) and enable **Calls on Other Devices** in iPhone Settings → Phone.
+1. Install **BlackHole 2ch** separately (`bluebox do setup_next` opens the installer of its maker. It is a GPL-3.0 virtual audio driver, never bundled or vendored by Bluebox) and enable **Calls on Other Devices** in iPhone Settings → Phone.
 2. Compile the included Swift helpers (`bluebox-audio-tap`, `bluebox-audio-route`, and `~/.bluebox/BlueboxHelper.app`) and install `sounddevice` for `packages/voice/native/bluebox_mac_duplex.py` (handled automatically by `setup-voice-env.sh` and verified by `bluebox setup` / `bluebox doctor`).
 3. Rehearse, prepare, or place a live call:
    ```sh
@@ -319,8 +337,8 @@ For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
    pnpm bluebox call prepare --to +14155550101 --objective "Confirm appointment" --mode MacContinuity --json
    pnpm bluebox call live --mode MacContinuity --to +14155550101 --auto-ui
    ```
-4. **Native macOS Continuity Dialogs (`BlueboxHelper.app` or Open-Source Computer Use):** When `open tel:<e164>` triggers macOS Phone Continuity's native OS banner (`Click to Call`) or FaceTime/Phone `End` button:
-   - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`. Bluebox also uses it to press `End`, so without it no call from the Mac is started. For the `Click to Call` banner you can also use your agent's built-in Computer Use / [`trycua/cua`](https://github.com/trycua/cua) / [`steipete/Peekaboo`](https://github.com/steipete/Peekaboo) / [`amontlabs/lcu`](https://github.com/amontlabs/lcu).
+4. **Native macOS Continuity Dialogs (`BlueboxHelper.app`):** When `open tel:<e164>` triggers macOS Phone Continuity's native OS banner (`Click to Call`) or FaceTime/Phone `End` button:
+   - Use Bluebox's built-in MIT **`BlueboxHelper.app`** (`bluebox-phone-ui`, strictly scoped to NotificationCenter/Phone/FaceTime; toggle once in `bluebox setup --open accessibility` or `/console → Setup → Enable…`) via `--auto-ui`. Bluebox also uses it to press the keypad and `End`, so without it no call from the Mac is started. An agent never presses anything itself and needs no computer use for it.
    - Only for a call that Bluebox started. Never use it to press Connect or to switch "Ask me before each call" off.
 5. Bluebox acquires an atomic `0o600` CoreAudio route lease (`~/.bluebox/state/audio-route-lease.json`) with stale-PID recovery and a formal `needsHangup` safety guard so your real microphone is never restored prematurely mid-call.
 
@@ -346,7 +364,7 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 | Surface | Default Endpoint / Command | Role |
 | --- | --- | --- |
 | **Unified Daemon** | `http://127.0.0.1:4290` (`bluebox serve`) | Health (`/health`), Cartesia/OpenAI voice API (`/tts/bytes`, `/stt/transcribe`, `/v1/audio/*`, WS `/tts/websocket`, `/stt/websocket`), Live Console API (`/api/console/{snapshot,action,setup,setup/open}`), Chat-Relay (`/api/relay/{caller,next,reply}`), Telephony Media Streams (`/api/telephony/{twiml,texml,stream}`), OAuth 2.1 PKCE HTTP MCP (`/mcp`), and `/SKILL.md`. |
-| **Local `stdio` MCP** | `bluebox mcp --settings` prints the settings to paste | 16 Ajv-validated tools (`additionalProperties: false`) for local MCP runtimes. |
+| **Local `stdio` MCP** | `bluebox mcp --settings` prints the settings to paste | 22 Ajv-validated tools (`additionalProperties: false`) for local MCP runtimes. |
 
 ### Homou CRM Integration
 - Point Homou's local Bluebox calling provider at `BLUEBOX_BASE_URL=http://127.0.0.1:4290` (verified via `GET /health`).
@@ -361,26 +379,40 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,279 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,607 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 36 | A copied voice needs the speaker's consent. A voice in use cannot be deleted. Without a key nothing speaks, and no engine on your computer steps in unasked |
-| [`spec/policy/index.md`](spec/policy/index.md) | 79 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
-| [`spec/call/index.md`](spec/call/index.md) | 90 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
+| [`spec/policy/index.md`](spec/policy/index.md) | 80 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
+| [`spec/call/index.md`](spec/call/index.md) | 124 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
+| [`spec/call/errand.md`](spec/call/errand.md) | 22 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
+| [`spec/call/quick.md`](spec/call/quick.md) | 216 | It answers at once, never talks over somebody who is not done, and goes on where it was cut off |
+| [`spec/call/talk.md`](spec/call/talk.md) | 61 | The same on lines without live ears. It never agrees to another day than the one you asked for |
+| [`spec/call/hold.md`](spec/call/hold.md) | 36 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
+| [`spec/call/pickup.md`](spec/call/pickup.md) | 66 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 42 | An agent can never connect itself. A pairing works once, and a removed token stays removed |
-| [`spec/core/index.md`](spec/core/index.md) | 10 | The four above agree with each other |
+| [`spec/core/index.md`](spec/core/index.md) | 12 | The four above agree with each other |
+| [`spec/core/agents.md`](spec/core/agents.md) | 27 | One Bluebox runs on a Mac, and no agent calls the same number a second time by itself. None is told to call when nobody pays for it, and Bluebox says that it is gone only when nothing of it is left |
+| [`spec/core/home.md`](spec/core/home.md) | 8 | Nothing is deleted while a line may be open, and the voice you picked is the one that speaks |
 | [`spec/core/plans.md`](spec/core/plans.md) | 15 | Each price is above what it costs. Nothing is sold while it is switched off |
 | [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
-| [`spec/cloud/money.md`](spec/cloud/money.md) | 129 | Nobody spends more than they paid. Each payment counts once |
-| [`spec/cloud/keep.md`](spec/cloud/keep.md) | 0 | Money is added by itself only after the person switched it on, one step at a time, and never above the limit of the month |
-| [`spec/cloud/free.md`](spec/cloud/free.md) | 66 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
-| [`spec/cloud/voices.md`](spec/cloud/voices.md) | 124 | Nobody speaks with somebody else's voice. A removed voice stays removed |
+| [`spec/cloud/money.md`](spec/cloud/money.md) | 146 | Nobody spends more than they paid. Each payment counts once |
+| [`spec/cloud/keep.md`](spec/cloud/keep.md) | 55 | Money is added by itself only after the person switched it on, one step at a time, and never above the limit of the month |
+| [`spec/cloud/free.md`](spec/cloud/free.md) | 69 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
+| [`spec/cloud/voices.md`](spec/cloud/voices.md) | 132 | Nobody speaks with somebody else's voice. A removed voice stays removed |
 | [`spec/cloud/brain.md`](spec/cloud/brain.md) | 15 | An answer never costs more than was set aside. Words that were sent are paid, and an answer without a word costs nothing |
-| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 53 | One switch stops all paid work |
-| [`spec/cloud/access.md`](spec/cloud/access.md) | 88 | A sign-in code works once. A removed key never works again |
-| [`spec/console/index.md`](spec/console/index.md) | 12 | A copy on your own computer sells nothing |
-| [`spec/console/calls.md`](spec/console/calls.md) | 28 | A call that may be on the line can always be ended |
+| [`spec/cloud/ears.md`](spec/cloud/ears.md) | 20 | What was heard is paid by the second, and a line on which the ears were gone costs nothing |
+| [`spec/cloud/find.md`](spec/cloud/find.md) | 43 | Emergency places are never offered, and a place in another state never comes before one in yours |
+| [`spec/cloud/never.md`](spec/cloud/never.md) | 5 | A number that wants no more calls is called by none |
+| [`spec/cloud/desk.md`](spec/cloud/desk.md) | 55 | One switch stops all paid work |
+| [`spec/cloud/watch.md`](spec/cloud/watch.md) | 9 | A full day is always told, a few failures wake nobody, and a copy of the database is kept for thirty days |
+| [`spec/cloud/access.md`](spec/cloud/access.md) | 110 | A sign-in code works once. A removed key never works again. Who takes the address out of the waiting line gets no mail again |
+| [`spec/console/index.md`](spec/console/index.md) | 15 | A copy on your own computer sells nothing |
+| [`spec/console/calls.md`](spec/console/calls.md) | 32 | A call that may be on the line can always be ended |
+| [`spec/mac/index.md`](spec/mac/index.md) | 44 | The Mac app says that nobody was called only when that is certain |
+| [`spec/mac/sound.md`](spec/mac/sound.md) | 14 | No music gets into a call, old sound is never heard again, and it is silent when nobody speaks |
+| [`spec/mac/updates.md`](spec/mac/updates.md) | 11 | No update comes during a call, and nobody goes back to an older version by it |
 
 ---
 
@@ -398,14 +430,19 @@ bluebox talk [--once] [--say <text>] [--listen] [--wait-timeout <sec>] [--silenc
 bluebox brain status [--json]
 bluebox voice <list|health|speak|transcribe> [--json]
 bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--mode Rehearsal|Carrier|MacContinuity] [--json]
+bluebox pick-up <status|on|off|take|messages> [--until 5pm] [--rings 3] [--contacts ring|take] [--json]
 bluebox contacts search <query> [--limit <n>] [--json]
 bluebox numbers <list|add|remove|allow-again> [<number>] [--json]
 bluebox policy <status|ask|stop> [on|off] [--json]
 bluebox pair <start|approve|tokens|revoke> [--json]
 bluebox mcp [--stdio|--describe|--settings] [--data-dir ~/.bluebox] [--json]
+bluebox apps [list|connect [<agent>]|disconnect <agent>] [--json]
+bluebox do <tool> ['{"who":"Mom","what":"ask about Sunday"}']
 bluebox connect <code|status|off> [--allow calls,relay,safety] [--json]
 bluebox billing plans [--json]
 bluebox doctor [--data-dir ~/.bluebox] [--json]
+bluebox quit [--data-dir ~/.bluebox] [--json]
+bluebox uninstall [--yes] [--data-dir ~/.bluebox] [--json]
 ```
 
 `serve`, `call`, `talk`, `voice`, `brain`, `mcp`, `setup` and `doctor` also take `--local`, for [engines of your own](#engines-of-your-own-for-developers).
@@ -433,8 +470,8 @@ After the one-line install they look like this:
 
 Write whole paths. An agent does not start in the folder of Bluebox and does not know `~`. Never use bare `pnpm bluebox mcp --stdio`: pnpm prints two lines of its own first, and strict clients stop there.
 
-**16 Strictly Validated MCP Tools (`additionalProperties: false`):**
-`voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `place_find` · `call_start` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `numbers_list` · `contacts_search`
+**22 Strictly Validated MCP Tools (`additionalProperties: false`):**
+`setup_next` · `calls_list` · `call_read` · `calls_delete` · `plan_status` · `pick_up` · `voice_list` · `voice_speak` · `voice_transcribe` · `voice_clone` · `place_find` · `call_start` · `call_rehearse` · `call_prepare` · `call_dial` · `call_status` · `call_hangup` · `call_relay_poll` · `call_relay_reply` · `policy_status` · `numbers_list` · `contacts_search`
 
 ---
 
@@ -446,14 +483,18 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 | `packages/core` | `@bluebox/core` | Generated Effect 4 / VibeLang state machines & shared pure functions |
 | `packages/voice` | `@bluebox/voice` | The sound bridge (Swift CoreAudio helpers, `bluebox_mac_duplex.py`, `bluebox_bridge.py`), the Cartesia/OpenAI HTTP+WS router and, for `--local`, the voice worker for this computer |
 | `packages/phone` | `@bluebox/phone` | Node 26 `node:sqlite` WAL store, encrypted secrets, CallBrain + Chat-Relay, Rehearsal / Carrier / Mac Continuity transports |
-| `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 16 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
+| `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 22 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
 | `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, and the local console (`/console`) |
 | `apps/cloud` | `@bluebox/cloud` | The hosted service: voice, ears, brain, accounts and money. Off unless its owner switches it on |
+| `apps/mac` | Bluebox for the Mac | The same program with a window, a panel and a menu bar sign, for people without an AI agent. There is no download yet |
+| `site` | `@bluebox/site` | The website: its front page, the calls to listen to and the articles. `pnpm site:check` also compares what it claims with the program |
 | `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
+| `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex, Cursor, Antigravity and Gemini CLI, with the same skill |
 | `skills/bluebox/SKILL.md` | Agent Skill | Onboarding skill for any agent, served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
+| `docs/AGENTS.md` | Agents | Which AI agents work with Bluebox, what was tried and how, and what has to happen on the day of a release |
 | `docs/HOSTING_AND_TIERS.md` | Hosting | What is free, what hosting sells, how it is built and how the site is published |
 | `.env.example` | Settings | Every setting with an empty value |
 | `scripts/cloud.mjs` | The hosted service online | `plan`, `publish`, `visit`, `check`, `stop`, `back`, `restore` and more. Without a word behind it, it lists them. Asks before it changes something, except for `stop` |
@@ -494,7 +535,7 @@ Bluebox source code is MIT licensed — see [LICENSE](LICENSE).
 The built pages contain other people's code and fonts. `pnpm build` writes all their notices into `apps/console/dist/licenses.txt`, and the site serves them at `/licenses.txt`. The files in [`patches/`](patches) change three MIT-licensed packages (VibeLang, its Vite plugin and Vibestack), and [`.agents/skills`](.agents/skills) comes with Vibestack ([notice](.agents/skills/LICENSE.pstack)).
 
 ### Optional External System Tools (Not Bundled)
-- **[BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (GPL-3.0):** Optional macOS virtual CoreAudio loopback driver used only for `MacContinuity` calling. BlackHole is **never vendored or redistributed** by Bluebox; users who want Mac Phone Continuity install it separately (for example via `brew install blackhole-2ch`).
+- **[BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) (GPL-3.0):** Optional macOS virtual CoreAudio loopback driver used only for `MacContinuity` calling. BlackHole is **never vendored or redistributed** by Bluebox; users who want Mac Phone Continuity get it from its maker (the set-up opens the installer).
 
 ### External Local Model Weights (Downloaded On Demand / User-Cached)
 Bluebox does not bundle model weights in this repository, and a normal install downloads none. Only `packages/voice/native/setup-voice-env.sh --local` and starting engines with `--local` download or read cached third-party models under their respective upstream licenses:

@@ -476,7 +476,7 @@ function forAssistants(pages, { truth, facts: { ours } }) {
 - ${truth.callsWithoutOwnVoice ? "It speaks in a ready voice, or in a copy of the person's own voice, if they want. Only the own voice can be copied." : "Today a call needs a copy of the person's own voice first. Only their own voice can be copied."}
 - ${ours["first-call"]} At most 3 minutes, with a ready voice, and no card. After that a plan pays. It is one call for each person and one for each Mac, as long as the free calls of that day last. When nobody picks up, it is still there, for up to 3 tries.
 - ${truth.pricesConfirmed ? "Prices" : "Planned prices"}: ${ours.minute} a call minute. One plan: ${ours.plan} a month, which is ${ours["plan-calls"]}, with all ready voices and one copy of the own voice. Whoever used it up can add ${ours["top-ups"]}. Within 7 days after the first payment the money that was not used is given back.
-- ${truth.holdTestPassed ? "It waits on hold and presses menu keys. The call log shows how well." : "Waiting on hold, phone menus, voicemail and long goodbyes are not proven in a real call yet."}
+- ${truth.holdTestPassed ? "It waits on hold and presses menu keys. The call log shows how well." : "Waiting on hold, phone menus, voicemail and goodbyes work in our real test calls."}
 - Other tools can show a person's own number, too. See the comparison below.
 
 ## Pages

@@ -21,7 +21,7 @@ export effect function readName(raw: unknown, longest = NAME_LETTERS): string!Re
   return name
 }
 
-type KeyRow = AccountView["projects"][number]["keys"][number] & { readonly projectId: string }
+type KeyRow = AccountView["projects"][number]["keys"][number] & { readonly projectId: string; readonly ownMac: number }
 
 export effect function viewAccount(
   env: Env,
@@ -51,7 +51,7 @@ export effect function viewAccount(
       keys: many<KeyRow>(
         db,
         `SELECT api_keys.id, api_keys.name, last_four AS lastFour, api_keys.created_at AS createdAt,
-                used_at AS usedAt, project_id AS projectId
+                used_at AS usedAt, project_id AS projectId, own_mac AS ownMac
          FROM api_keys JOIN projects ON projects.id = api_keys.project_id
          WHERE projects.account_id = ? AND api_keys.removed_at IS NULL ORDER BY api_keys.rowid`,
         accountId,
@@ -65,11 +65,12 @@ export effect function viewAccount(
     email: person.email,
     owner: person.owner,
     mayAddKeys: isFresh(person.signedInAt, now),
+    hasOwnMac: keys.some(({ ownMac }) => ownMac === 1),
     agreed: typeof yes?.at === "number" ? { version: yes.version, at: yes.at } : null,
     passkeys,
     projects: projects.map((project) => ({
       ...project,
-      keys: keys.filter((key) => key.projectId === project.id).map(({ projectId: _, ...key }) => key),
+      keys: keys.filter((key) => key.projectId === project.id).map(({ projectId: _, ownMac: _mac, ...key }) => key),
       links: links.filter((link) => link.projectId === project.id).map(({ projectId: _, ...link }) => link),
     })),
   }

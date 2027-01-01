@@ -132,6 +132,8 @@ export type Scene = {
   heavy: Glass[]; light: Glass[];
 };
 
+export class NoWebGL extends Error {}
+
 export class Renderer {
   private gl: WebGL2RenderingContext;
   private p: Record<string, Program> = {};
@@ -147,13 +149,14 @@ export class Renderer {
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
-    if (!gl) throw new Error("no WebGL2");
+    if (!gl) throw new NoWebGL("The pile needs WebGL2.");
     this.gl = gl;
     this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
     const make = (name: string, vs: string, fs: string) => {
       const of = gl.createProgram();
       for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-        const s = gl.createShader(type)!;
+        const s = gl.createShader(type);
+        if (!s) throw new Error(`${name}: the graphics card takes no more programs.`);
         gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(of, s);
         if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`${name}: ${gl.getShaderInfoLog(s) ?? ""}`);
       }
@@ -161,7 +164,7 @@ export class Renderer {
       if (!gl.getProgramParameter(of, gl.LINK_STATUS)) throw new Error(`${name}: ${gl.getProgramInfoLog(of) ?? ""}`);
       const at: Program["at"] = {};
       const n = gl.getProgramParameter(of, gl.ACTIVE_UNIFORMS) as number;
-      for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(of, i)!; at[u.name] = gl.getUniformLocation(of, u.name); }
+      for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(of, i); if (u) at[u.name] = gl.getUniformLocation(of, u.name); }
       this.p[name] = { of, at };
     };
     make("room", FULL, ROOM); make("flat", FLAT_V, FLAT); make("shade", BOX, SHADE); make("solid", BOX, SOLID);

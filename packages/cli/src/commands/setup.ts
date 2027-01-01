@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { VoiceClient } from "@bluebox/voice";
+import { skillFolders } from "../ai-apps.ts";
 import { LOCAL_FLAG, defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
@@ -40,13 +41,17 @@ const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
 
+const ANSWER_MS = 5000;
+const TWELVE_KEYS_MS = 20_000;
+
 export function readCommand(
   command: string,
   args: readonly string[],
   keepOutputOnFailure = false,
+  mostMs = ANSWER_MS,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(command, [...args], { encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024 }, (err, stdout) => {
+    execFile(command, [...args], { encoding: "utf8", timeout: mostMs, maxBuffer: 512 * 1024 }, (err, stdout) => {
       resolve(err && !keepOutputOnFailure ? undefined : stdout.trim());
     });
   });
@@ -73,6 +78,7 @@ export async function runBlueboxHelper(
   if (process.platform !== "darwin") return undefined;
   const appBundle = path.join(dataDir, "BlueboxHelper.app");
   const binPath = resolvePhoneUiBin(dataDir);
+  const mostMs = args.includes("keys") ? TWELVE_KEYS_MS : ANSWER_MS;
   if (!fs.existsSync(binPath)) return undefined;
 
   if (phoneUiOfTheApp() === undefined && fs.existsSync(appBundle)) {
@@ -88,7 +94,7 @@ export async function runBlueboxHelper(
         execFile(
           "open",
           ["-W", "-n", "--stdout", outFile, "-a", appBundle, "--args", ...args],
-          { encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 },
+          { encoding: "utf8", timeout: mostMs, maxBuffer: 64 * 1024 },
           () => resolve(),
         );
       });
@@ -110,7 +116,7 @@ export async function runBlueboxHelper(
     }
   }
 
-  const raw = await readCommand(binPath, args, true);
+  const raw = await readCommand(binPath, args, true, mostMs);
   if (!raw || !raw.startsWith("{")) return undefined;
   try {
     return JSON.parse(raw) as Record<string, unknown>;
@@ -205,7 +211,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
             id: "sound-bridge",
             layer: "phone-mac" as const,
             label: "Sound Bridge to Your Phone Line",
-            status: soundReady ? ("ready" as const) : ("optional" as const),
+            status: soundReady ? ("ready" as const) : ("action_needed" as const),
             detail: soundReady
               ? "Installed. It carries the sound of a call and holds no models."
               : "Needed for calls from this Mac. Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh",
@@ -237,6 +243,8 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     },
   ];
 
+  const needsTheMac = isHosted && process.platform === "darwin" && !carrierSipReady && !carrierStreamsReady;
+  const whenMissing = needsTheMac ? ("action_needed" as const) : ("optional" as const);
   const items: SetupCheckItem[] = [
     ...(isHosted ? hostedItems : localItems),
     {
@@ -259,21 +267,21 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     {
       id: "mac-blackhole",
       layer: "phone-mac",
-      label: "Mac Continuity Audio (Bluebox Sound or BlackHole 2ch)",
-      status: process.platform !== "darwin" ? "optional" : blackHoleReady ? "ready" : "optional",
+      label: "Sound Part (Bluebox Sound or BlackHole 2ch)",
+      status: blackHoleReady ? "ready" : whenMissing,
       detail:
         process.platform !== "darwin"
           ? "macOS only"
           : soundPart === undefined
-            ? "Optional (for free iPhone Continuity): brew install blackhole-2ch."
-            : `${soundPart} detected.`,
+            ? 'Needed for calls from this Mac: with it the other side hears Bluebox. "pnpm bluebox do setup_next" opens its installer.'
+            : `${soundPart} is there, so the other side can hear Bluebox.`,
       ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
     },
     {
       id: "mac-accessibility",
       layer: "phone-mac",
       label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : "optional",
+      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : whenMissing,
       detail:
         process.platform !== "darwin"
           ? "macOS only"
@@ -289,7 +297,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       layer: "phone-mac",
       label: "macOS Contacts Lookup (Read-Only)",
       status: "optional",
-      detail: "Optional: allows calling by contact name without typing E.164 numbers.",
+      detail: "Your Mac asks once, when you call somebody by name.",
       ...(process.platform === "darwin" ? { settingsPane: "contacts" as const } : {}),
     },
   ];
@@ -337,17 +345,11 @@ export async function inspectSetupStatus(
 function installSkillToAgentRoots(skillSourcePath: string): readonly string[] {
   if (!fs.existsSync(skillSourcePath)) return [];
   const home = os.homedir();
-  const roots = [
-    path.join(home, ".agents", "skills"),
-    path.join(home, ".claude", "skills"),
-    path.join(home, ".gemini", "antigravity", "skills"),
-    path.join(home, ".codex", "skills"),
-  ];
+  const shared = { folder: path.join(home, ".agents", "skills"), isThere: fs.existsSync(path.join(home, ".agents")) };
   const installed: string[] = [];
-  for (const root of roots) {
-    const parent = path.dirname(root);
-    if (!fs.existsSync(parent)) continue;
-    const targetDir = path.join(root, "bluebox");
+  for (const { folder, isThere } of [shared, ...skillFolders(home)]) {
+    if (!isThere) continue;
+    const targetDir = path.join(folder, "bluebox");
     fs.mkdirSync(targetDir, { recursive: true });
     const targetFile = path.join(targetDir, "SKILL.md");
     fs.copyFileSync(skillSourcePath, targetFile);
@@ -364,7 +366,7 @@ export const setupCommand = defineCommand({
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     open: { kind: "string", description: "Open macOS System Settings pane: accessibility | contacts | microphone | audio | reveal-helper" },
     local: LOCAL_FLAG,
-    "install-skill": { kind: "boolean", description: "Install Bluebox SKILL.md into detected local agent skill roots (~/.agents, ~/.claude, ~/.gemini/antigravity, ~/.codex)" },
+    "install-skill": { kind: "boolean", description: "Install the Bluebox SKILL.md for every agent on this computer" },
   },
   run: async ({ flags }, ctx) => {
     const { createCliVoiceClient, resolveDataDir } = await import("../context.ts");
@@ -380,7 +382,7 @@ export const setupCommand = defineCommand({
           ok: false,
           exitCode: 1,
           message: fs.existsSync(skillSrc)
-            ? "No agent was found (looked for ~/.agents, ~/.claude, ~/.codex and ~/.gemini/antigravity). Install an agent first, then run this again."
+            ? `No agent was found (looked for ${skillFolders("").map(({ name }) => name).join(", ")}). Install an agent first, then run this again.`
             : `The skill file is missing: ${skillSrc}`,
         };
       }
@@ -431,6 +433,7 @@ export const setupCommand = defineCommand({
       data: report,
       lines: [
         `Bluebox Setup (${report.platform}, dataDir=${dataDir})`,
+        "  The easy way, one step after the other: pnpm bluebox do setup_next",
         ...report.items.map(
           (item) => `  [${item.status === "ready" ? "OK" : item.status === "optional" ? "OPT" : "TODO"}] ${item.label}: ${item.detail}`,
         ),

@@ -3,9 +3,12 @@ import { firstSentence } from "@bluebox/core";
 import { Button, cn, focusRing, type ButtonProps } from "@repo/ui";
 import type { PointerEvent, ReactNode, SyntheticEvent } from "react";
 import { pressOnANewScreen } from "../../gen/console__calls.ts";
+import { AGENT_LINE } from "../commands.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import type { Turn } from "./home-api.ts";
 
+export const SAY_THIS = "Call Luigi's in Dayton and get me a table for 4 on Friday at 7.";
+export const CALLS_ONLY_FOR_YOU = "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.";
 export const SAID_FIRST = `“${firstSentence("Ann")}”`;
 
 function beginAtTheTop(screen: HTMLElement | null): void {
@@ -17,6 +20,10 @@ function beginAtTheTop(screen: HTMLElement | null): void {
 }
 
 const ENDS_A_CALL = { "data-ends-a-call": "" } as const;
+
+export interface OfAStory {
+  readonly "data-story": string;
+}
 
 // spec/console/calls.md, "Story: Call somebody from my own phone / Go is the yes: the page shows whom it calls, waits a few seconds with a button to stop, and calls"
 function letNoSecondTapThrough(event: SyntheticEvent<HTMLElement>): void {
@@ -149,9 +156,9 @@ export function NewTab({ href, strong = false, children }: { readonly href: stri
 }
 
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / The time at the other end stands beside stop, and at night there is more time to stop"
-export function StopBar({ story, endsACall = false, beside = "", busy, problem, onPress, children }: { readonly story: string; readonly endsACall?: boolean; readonly beside?: string; readonly busy: boolean; readonly problem: ReactNode; readonly onPress: () => void; readonly children: ReactNode }) {
+export function StopBar({ endsACall = false, beside = "", busy, problem, onPress, children, ...story }: OfAStory & { readonly endsACall?: boolean; readonly beside?: string; readonly busy: boolean; readonly problem: ReactNode; readonly onPress: () => void; readonly children: ReactNode }) {
   return (
-    <div data-story={story} {...(endsACall ? ENDS_A_CALL : {})} className="sticky bottom-0 z-10 -mb-5 flex shrink-0 flex-col gap-3 bg-background pt-1 pb-5 [@media(height<34rem)]:pb-3">
+    <div {...story} {...(endsACall ? ENDS_A_CALL : {})} className="sticky bottom-0 z-10 -mb-5 flex shrink-0 flex-col gap-3 bg-background pt-1 pb-5 [@media(height<34rem)]:pb-3">
       {problem}
       {beside === "" ? null : <p className="text-center text-lg text-pretty">{beside}</p>}
       <RedPress busy={busy} onPress={onPress}>
@@ -177,7 +184,7 @@ function CopyLine({ name, text }: { readonly name: string; readonly text: string
     <div className="flex flex-col gap-1.5">
       <p>{name}</p>
       <div className="flex items-start gap-3 rounded-md border border-border bg-muted p-2 pl-3.5">
-        <code className="min-w-0 flex-1 py-1.5 font-mono text-sm break-all">{text}</code>
+        <code className="min-w-0 flex-1 py-1.5 font-mono text-sm wrap-anywhere">{text}</code>
         <CopyButton text={text} variant="subtle" ariaLabel={`Copy: ${name}`} />
       </div>
     </div>
@@ -203,6 +210,15 @@ export function Fold({ title, open = false, children }: { readonly title: string
       </summary>
       <div className="flex flex-col gap-4 pb-5">{children}</div>
     </details>
+  );
+}
+
+// spec/console/calls.md, "Story: Learn what a call from my own phone is and costs / Whoever wants to call finds the way, and never a closed door"
+export function TheAgentLine() {
+  return (
+    <div data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="w-full">
+      <CopyLine name="Paste this into Claude Code, Codex, OpenCode or another AI agent that can use a terminal:" text={AGENT_LINE} />
+    </div>
   );
 }
 

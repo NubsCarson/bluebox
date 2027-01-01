@@ -279,7 +279,7 @@ pure def lawACallAbroadIsNoSurprise(kind: NumberKind): bool =
 
 When the other side says on a real call that it does not want to be called again, Bluebox writes the number down, and no wish, no saved name and no AI app calls it any more. It says so instead of calling. This stays when the call and its words are deleted. When Bluebox heard it wrong, the person can take the number off that list. An AI app cannot. A sentence that only says that another call is not needed, because something is settled or there is another number or a website for it, is no such wish.
 
-It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it asks the brain once if the other side really meant that, tells the hosted service about the number only after a yes, and tries again later when that did not work. After a no the number stays on the list here alone. When the person says that it was a mistake, Bluebox takes back at the service what it had told, and tries that again before the next call when the service did not answer. When another Bluebox heard the same from them, the number stays on the list, and Bluebox says so at once. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
+It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it asks the brain once if the other side really meant that, tells the hosted service about the number only after a yes, and tries again later when that did not work. Only a call that Bluebox made itself counts for everybody, because only then is it sure whose number that is. Who [calls the person](../call/pickup.md) can show any number they like, so what such a caller says stays on the list at home, where the person can take it off. A caller without a number goes on no list. After a no the number stays on the list here alone. When the person says that it was a mistake, Bluebox takes back at the service what it had told, and tries that again before the next call when the service did not answer. When another Bluebox heard the same from them, the number stays on the list, and Bluebox says so at once. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
 
 ```quint
 type EverybodysList = SaidNever | NothingKnown | NoAnswerCame
@@ -295,6 +295,12 @@ pure def lawOneOfTheTwoListsIsEnough(onOwnList: bool, everybodys: EverybodysList
 
 pure def lawWithoutAnAnswerTheListAtHomeDecides(onOwnList: bool): bool =
   mayNotBeCalled(onOwnList, NoAnswerCame) == onOwnList
+
+pure def everybodyIsTold(blueboxCalledThem: bool, isANumber: bool, wasMeant: bool): bool =
+  blueboxCalledThem and isANumber and wasMeant
+
+pure def lawAShownNumberBlocksNobodyForEverybody(isANumber: bool, wasMeant: bool): bool =
+  not(everybodyIsTold(false, isANumber, wasMeant))
 
 type WhenTakenBack = OnlyWeHadSaidIt | SomebodyElseSaidItToo | NobodyAnswered
 

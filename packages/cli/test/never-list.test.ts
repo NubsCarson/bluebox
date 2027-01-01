@@ -228,3 +228,35 @@ test("the brain reads the sentence itself before a number is told to everybody, 
       await Effect.runPromise(store.close());
     }
   }), 30_000);
+
+test("who calls the person can show any number, so nobody else hears of it, and a caller without a number stands in nobody's way", () =>
+  withHostedDir(async (dir, cloud) => {
+    const store = await Effect.runPromise(openBlueboxStore({ dataDir: dir }));
+    const aCall = async (callId: string, destination: string, metadata: Readonly<Record<string, number>>) => {
+      const now = Date.now();
+      const record = { callId, idempotencyKey: callId, destination, voiceId: "ready_skylar", mode: "MacContinuity", status: "CallCompleted", objective: "Ask for the price.", systemPrompt: "", transport: "mac-continuity", remoteCallId: "" } as const;
+      await Effect.runPromise(store.upsertCallRecord({ ...record, recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 1, outcome: "completed", metadataJson: JSON.stringify(metadata), createdAt: now, updatedAt: now, endedAt: now }));
+      await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnCaller", text: "Never call me again." }));
+    };
+    try {
+      await aCall("call-in-1", "No Caller ID", { pickedUp: 1 });
+      await aCall("call-in-2", SHOP, { pickedUp: 1 });
+      await aCall("call-out-3", FRIEND, {});
+      expect(await own(store)).toEqual([SHOP, FRIEND]);
+      saveHostedKey(dir, { address: cloud.url, key: KEY });
+      const access = readHostedAccess(dir);
+      if (access === undefined) throw new Error("no key");
+      cloud.reply = () => "yes";
+      const asks = askIfMeant(store, access);
+      expect([await asks(SHOP), await asks(FRIEND), await asks("No Caller ID")]).toEqual([false, true, false]);
+
+      saveHostedKey(dir, { address: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, key: KEY });
+      await heardNever(store, "Unknown");
+      await tellWhoSaidNever(store, readHostedAccess(dir), asks);
+      expect([...list]).toEqual([FRIEND]);
+      await aCall("call-out-4", SHOP, {});
+      expect(await asks(SHOP)).toBe(true);
+    } finally {
+      await Effect.runPromise(store.close());
+    }
+  }), 30_000);

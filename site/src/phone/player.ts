@@ -1,15 +1,17 @@
 import { atOnce } from "../atonce.ts";
+import { after, frame, onFrame, wait, type CallOff } from "../clock.ts";
 import { myPlace } from "../line.ts";
 import { KEYS } from "../pages.ts";
+import { penOf } from "../pen.ts";
 import type { Stand } from "../room.ts";
 import { sound as house } from "../sound.ts";
 import type { Box, Place, Pool } from "./pool.ts";
 import { setPoster, sizeOf } from "./poster.ts";
 import { pour } from "./pour.ts";
-import { IN_LINE, type Beat, type Scene, type World } from "./scenes.ts";
-import { makeSound, notesOf, type Sound } from "./sound.ts";
+import { IN_LINE, SHORT, type Beat, type Scene, type World } from "./scenes.ts";
+import { makeSound, notesOf, warm, type Sound } from "./sound.ts";
 
-const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
+const stop = (event: Event) => event.cancelable && event.preventDefault();
 const isCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export interface Shown {
@@ -32,6 +34,7 @@ export interface Tell {
   readonly shown: (shown: Shown) => void;
   readonly pulse: (key: string) => void;
   readonly awake: (on: boolean) => void;
+  readonly warms: (on: boolean) => void;
   readonly keyless: (on: boolean) => void;
   readonly ink: (world: World) => void;
 }
@@ -49,6 +52,8 @@ export class Player {
   private talking: Side | null = null;
   private loudness = 0;
   private hums = false;
+  private warming: CallOff | null = null;
+  private rest: CallOff | null = null;
 
   constructor(
     private current: Shown,
@@ -76,7 +81,7 @@ export class Player {
   readonly plain = () => this.isPlain;
 
   private heard() {
-    if (!house.on) return null;
+    if (!house.audio()) return null;
     this.voice ??= makeSound();
     return this.voice;
   }
@@ -84,19 +89,61 @@ export class Player {
     this.voice?.hush();
   }
   leave() {
+    this.warming?.();
+    this.rest?.();
     this.voice?.close();
     this.voice = null;
   }
 
+  warmUp() {
+    this.warming = after(2400, () => {
+      this.tell.warms(true);
+      this.pool?.gate(-999, -999, 0.01);
+      this.warming = after(500, () => {
+        this.tell.warms(false);
+        this.pool?.gate(0, 0, 0);
+      });
+    });
+  }
+  private wake(keys: boolean) {
+    atOnce(() => {
+      this.tell.keyless(!keys);
+      this.tell.warms(false);
+      this.tell.awake(true);
+    });
+    this.warming?.();
+    if (this.rest) return;
+    const { stage } = this.held;
+    let callOff: CallOff;
+    const tick = (now: number) => {
+      callOff = onFrame(tick);
+      this.waves(now);
+    };
+    callOff = onFrame(tick);
+    const late = after(1200, () => this.pool?.warm([...new Set(Object.values(SHORT).flatMap(({ beats }) => beats.flatMap(({ picture }) => picture?.src ?? [])))]));
+    for (const name of ["wheel", "touchmove"]) stage.addEventListener(name, stop, { passive: false });
+    this.rest = () => {
+      callOff();
+      late();
+      for (const name of ["wheel", "touchmove"]) stage.removeEventListener(name, stop);
+      this.rest = null;
+    };
+  }
+
+
+  private get held(): Parts {
+    if (!this.parts) throw new Error("The phone stands on no page yet.");
+    return this.parts;
+  }
 
   private print(beat: Beat, scene: Scene) {
-    const { parts, sheet } = this;
-    if (!parts || !sheet) throw new Error("Nothing can be printed without a page.");
+    const { held: parts, sheet } = this;
+    if (!sheet) throw new Error("Nothing can be printed without a page.");
     const box = parts.stage.getBoundingClientRect();
     const scale = Math.min(2, Math.max(1.5, devicePixelRatio));
     sheet.width = Math.round(box.width * scale);
     sheet.height = Math.round(box.height * scale);
-    const ctx = sheet.getContext("2d")!;
+    const ctx = penOf(sheet);
     ctx.scale(scale, scale);
     const room = (el: HTMLElement) => {
       const r = el.getBoundingClientRect();
@@ -138,7 +185,7 @@ export class Player {
   }
 
   private layOut({ picture }: Beat): Place {
-    const { stage, pad, note } = this.parts!;
+    const { stage, pad, note } = this.held;
     const box = stage.getBoundingClientRect();
     const keys = pad.getBoundingClientRect();
     const text = note.getBoundingClientRect();
@@ -174,7 +221,7 @@ export class Player {
     this.hush();
     this.talking = null;
     this.running = true;
-    this.heard()?.warm(scene.beats.flatMap((beat) => beat.say ?? []));
+    warm(scene.beats.flatMap((beat) => beat.say ?? []));
     const beats = isCalm() ? scene.beats.slice(-1) : scene.beats;
     for (const [at, beat] of beats.entries()) {
       const speaker = this.turnTo({ scene, beat, key }, at === 0, quickly && at === 0, live);
@@ -209,9 +256,9 @@ export class Player {
     else if (noise === "shred") this.heard()?.shred(1.45);
     else if (noise === "tip") {
       this.heard()?.clack(1.86, [0.36, 0.55]);
-      setTimeout(() => {
+      after(1860, () => {
         if (live()) this.pool?.drop(...this.placeOf("r"), 60, 0.7);
-      }, 1860);
+      });
     } else this.heard()?.[noise]();
   }
 
@@ -222,12 +269,12 @@ export class Player {
       const seconds = (await this.heard()?.say(file).catch(() => 0)) ?? 0;
       if (!live()) return false;
       spoke ||= seconds > 0;
-      await wait(seconds);
+      await wait(seconds * 1000);
       if (!live()) return false;
     }
     if (beat.stay === undefined) return true;
     if (spoke) this.talking = null;
-    await wait(spoke ? (beat.rest ?? 0.5) : Math.max(0, beat.stay - (performance.now() - began) / 1000));
+    await wait(spoke ? (beat.rest ?? 0.5) * 1000 : Math.max(0, beat.stay * 1000 - (performance.now() - began)));
     return live();
   }
 
@@ -256,35 +303,32 @@ export class Player {
     pool?.drop(x, y, 44, 1.1);
     pool?.hum(1, x - 40, y, 0.24, low / 60);
     pool?.hum(2, x + 40, y, 0.24, high / 60);
-    setTimeout(() => {
+    after(420, () => {
       pool?.hum(1, 0, 0, 0, 0);
       pool?.hum(2, 0, 0, 0, 0);
-    }, 420);
+    });
   };
 
 
   readonly look = () => this.parts?.pad.querySelectorAll("[data-glass-host]").forEach((key) => key.dispatchEvent(new Event("glass-measure")));
-  private get rests() {
+  private get isStill() {
     return isCalm() || !this.pool;
   }
   private unfold() {
-    const { stage, pad } = this.parts!;
+    const { stage, pad } = this.held;
     stage.style.setProperty("--come", "1");
     for (const key of pad.children) (key as HTMLElement).style.opacity = "";
   }
 
   async open(stand: (() => Stand) | null, keys: boolean) {
-    atOnce(() => {
-      this.tell.keyless(!keys);
-      this.tell.awake(true);
-    });
+    this.wake(keys);
     this.look();
-    if (stand && !this.rests) await pour({ ...this.parts!, pool: this.pool }, 1, stand, keys, keys ? 0.78 : 0.5);
+    if (stand && !this.isStill) await pour({ ...this.held, pool: this.pool }, 1, stand, keys, keys ? 0.78 : 0.5);
     else {
       this.pool?.gate(0, 0, Infinity);
       this.unfold();
-      await wait(this.rests ? 0.2 : 0);
-      if (!stand) KEYS.forEach(({ key }, i) => setTimeout(() => this.pool?.drop(...this.placeOf(key), 34, 0.55), 60 + i * 45));
+      await wait(this.isStill ? 200 : 0);
+      if (!stand) KEYS.forEach(({ key }, i) => void after(60 + i * 45, () => this.pool?.drop(...this.placeOf(key), 34, 0.55)));
     }
     this.look();
   }
@@ -292,19 +336,21 @@ export class Player {
     this.turn++;
     this.hush();
     this.talking = null;
-    if (this.rests) {
+    if (this.isStill) {
       atOnce(() => this.tell.awake(false));
-      await wait(0.2);
+      this.rest?.();
+      await wait(200);
       this.pool?.gate(0, 0, 0);
       landed();
       return;
     }
     this.tell.keyless(!keys);
-    await pour({ ...this.parts!, pool: this.pool }, 0, stand, keys, keys ? 0.7 : 0.5);
+    await pour({ ...this.held, pool: this.pool }, 0, stand, keys, keys ? 0.7 : 0.5);
     landed();
-    for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
-    this.parts!.side.style.opacity = "0";
+    for (let i = 0; i < 2; i++) await frame();
+    this.held.side.style.opacity = "0";
     this.tell.awake(false);
+    this.rest?.();
   }
   keys() {
     atOnce(() => this.tell.keyless(false));
@@ -314,7 +360,7 @@ export class Player {
 
   readonly waves = (now: number) => {
     const { pool, talking } = this;
-    const level = house.on ? (this.voice?.level() ?? 0) : 0;
+    const level = house.live ? (this.voice?.level() ?? 0) : 0;
     if (!talking && level < 0.02) {
       if (this.hums) pool?.hum(0, 0, 0, 0, 0);
       this.hums = false;

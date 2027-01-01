@@ -1,3 +1,5 @@
+import { frame } from "../clock.ts";
+
 type GL = WebGL2RenderingContext;
 
 export interface Program {
@@ -25,7 +27,7 @@ export function build(gl: GL, vertex: string, fragment: string): Program | null 
     if (!shader) return null;
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(shader));
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) reportError(new Error(gl.getShaderInfoLog(shader) ?? "The water was not understood."));
     gl.attachShader(program, shader);
   }
   gl.bindAttribLocation(program, 0, "a");
@@ -85,7 +87,7 @@ async function bring(gl: GL, src: string, entry: Entry, isGone: () => boolean) {
   const made = texture(gl, isSheet ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
   gl.texStorage2D(gl.TEXTURE_2D, isSheet ? 1 : Math.floor(Math.log2(Math.max(width, height))) + 1, gl.RGBA8, width, height);
   for (const [y, slice] of slices) {
-    if (y) await new Promise((done) => requestAnimationFrame(done));
+    if (y) await frame();
     if (isGone()) return;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, made);

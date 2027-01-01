@@ -91,7 +91,7 @@ These rules are written in [`spec/`](../spec) and proved by `pnpm check`.
 **The owner**
 
 - **Everything starts closed:** sign-ups, speaking, listening, links and free calls. Thinking opens and closes with speaking.
-- **People can get in line.** While sign-ups are closed a person leaves an address, once. On `/desk` you let the next ten in with one press, or invite one address. Each gets one mail, and a link in it takes the address away.
+- **People can get in line.** While sign-ups are closed a person leaves an address, once. On `/desk` you let the next ten in with one press, or invite one address. Each gets one mail, and a link in it takes the address away. It stays away: nobody can put that mailbox in line again or invite it, and the service keeps only a keyed fingerprint of it.
 - **One yes.** Nobody opens an account without ticking that they are 18 or older and agree to the terms and the privacy page. The day and the version are kept.
 - **Never call again.** A number that said so to one Bluebox is called by none. You can add one on `/desk` when somebody writes to you. The service keeps only keyed fingerprints of it and of the account that heard it. Who said "That was a mistake" takes only their own word back. When one account adds more than three a day, `/desk` shows it, and one press takes all its numbers off.
 - **A voice that should not exist.** Put the account on hold on `/desk`, then delete its voices there.
@@ -206,7 +206,7 @@ node scripts/first-real-test.mjs
 
 The script sets the other addresses. All names are in [`.env.example`](../.env.example). To run the service at your own address, change the names in `TARGET` at the top of [`scripts/deploy-cloud.mjs`](../scripts/deploy-cloud.mjs).
 
-Finding a number needs a second database, `bluebox-places`, with a list of American places. While it is not there, or empty, finding is closed and says so. Everything else works. When it is loaded, publish again and set the variable `CLOUD_FIND_KIND` to `overture`.
+Finding a number needs a second database with a list of American places. `node apps/cloud/places/load/load.mjs` makes one for each month, named like `bluebox-places-2026-12-16-0`, fills it and opens it. Every publish connects the newest one that is open. While there is none, finding is closed and says so. Everything else works. After the first list is open, publish again and set the variable `CLOUD_FIND_KIND` to `overture`.
 
 ### How the older website is replaced
 

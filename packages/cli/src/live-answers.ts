@@ -14,6 +14,7 @@ export interface LiveAsk {
   readonly hello: string;
   readonly history: readonly TalkTurn[];
   readonly brokenOff: BrokenOff | undefined;
+  readonly isADraft: boolean;
   readonly say: (sentence: string) => void;
   readonly isDropped: () => boolean;
   readonly signal: AbortSignal;
@@ -123,6 +124,7 @@ export function createAnswerMaker(host: AnswerHost): AnswerMaker {
         hello,
         history,
         brokenOff,
+        isADraft: guess !== undefined,
         say: (sentence) => addSentence(mine, sentence),
         isDropped: () => mine.isDropped,
         signal: mine.brain.signal,

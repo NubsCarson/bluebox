@@ -135,6 +135,7 @@ function passOnWhatTheySaid(): void {
 process.on("SIGTERM", () => undefined);
 fs.writeFileSync(place("bridge-args"), `${args.join(" ")}\n`);
 fs.writeFileSync(place("bridge-env"), Object.entries(process.env).map(([name, value = ""]) => `${name}=${value}\n`).join(""));
+if (has("bridge-delay")) await pause(Number(fs.readFileSync(place("bridge-delay"), "utf8")) * 1000);
 createInterface({ input: process.stdin }).on("line", (line) => takeOrder(JSON.parse(line) as Order));
 void speakInOrder();
 tell({ type: "ready" });

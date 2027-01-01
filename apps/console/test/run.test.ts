@@ -65,12 +65,20 @@ describe("Running Bluebox yourself", () => {
       };
       const first = install("one");
       expect(first).toContain(`${home}/.local/bin/bluebox console\n`);
-      expect(first).not.toContain("start it again");
+      expect(first).toContain(`${home}/.local/bin/bluebox do setup_next\n`);
+      expect(first).not.toContain("This was an update");
       fs.writeFileSync(path.join(place, "current/.env"), "BLUEBOX_SIP_HOST=sip.example.com\n", { mode: 0o600 });
-      expect(install("two")).toContain("If Bluebox is running, stop it and start it again.");
+      expect(install("two")).toContain("This was an update. The one that is awake makes room for it by itself when no call is running.");
       expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two ~/.local/bin/bluebox");
       expect(fs.readFileSync(path.join(place, "current/.env"), "utf8")).toBe("BLUEBOX_SIP_HOST=sip.example.com\n");
       expect(fs.statSync(path.join(place, "current/.env")).mode & 0o777).toBe(0o600);
+
+      fs.writeFileSync(path.join(place, "installing"), String(process.pid));
+      expect(() => install("three")).toThrow(/installed already, by process \d+\. Wait a few minutes/);
+      expect(fs.readFileSync(path.join(place, "installing"), "utf8")).toBe(String(process.pid));
+      fs.writeFileSync(path.join(place, "installing"), "999999999");
+      expect(install("four")).toContain("This was an update");
+      expect(fs.readdirSync(place).filter((name) => /^(?:work|installing)/.test(name))).toEqual([]);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

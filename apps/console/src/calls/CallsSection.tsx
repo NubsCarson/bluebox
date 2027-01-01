@@ -7,8 +7,6 @@ import type { Turn } from "./home-api.ts";
 import { CALL_MINUTE_PRICE, aboutCallMinutes } from "./minutes.ts";
 import { Talk } from "./parts.tsx";
 
-const STORY = 'spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"';
-
 const EXAMPLE: readonly Turn[] = [
   { id: "1", who: "them", text: "Hello?", at: 0 },
   { id: "2", who: "bluebox", text: `${firstSentence("Ann")} Do you have a table for 4 on Friday at 7?`, at: 0 },
@@ -31,7 +29,7 @@ export function ExampleCall({ short = false }: { readonly short?: boolean }) {
 
 export function CallsSection() {
   return (
-    <section aria-label="Calls from your own phone" data-story={STORY} className="grid items-center gap-8 border-t border-border pt-10 md:grid-cols-2 md:gap-14 md:pt-14">
+    <section aria-label="Calls from your own phone" data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="grid items-center gap-8 border-t border-border pt-10 md:grid-cols-2 md:gap-14 md:pt-14">
       <div className="flex flex-col items-start gap-4">
         <h2 className="text-3xl font-semibold tracking-tight text-balance">It can call for you, too</h2>
         <p className="text-lg text-pretty text-muted-foreground">
@@ -47,7 +45,7 @@ export function CallsSection() {
 // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs / What a call needs is said before anybody pays"
 export function CallsNeed() {
   return (
-    <p data-story={STORY} className="text-lg font-medium text-pretty">
+    <p data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="text-lg font-medium text-pretty">
       For calls you need an iPhone and a Mac with an Apple chip. Typed words speak in any browser.
     </p>
   );
@@ -56,7 +54,7 @@ export function CallsNeed() {
 export function CallsPlanLine() {
   const money = Plans.creditMicros("Bluebox");
   return (
-    <p data-story={STORY} className="text-lg text-pretty text-muted-foreground">
+    <p data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="text-lg text-pretty text-muted-foreground">
       The same minutes pay for calls from your own phone and for typed speech. {dollars(money)} is {aboutCallMinutes(money)}, or {aboutMinutes(money)} of typed speech. A call costs about{" "}
       {CALL_MINUTE_PRICE} a minute. <a href="/calls">How calls work</a>
     </p>

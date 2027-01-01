@@ -138,7 +138,7 @@ export async function withCloud<A>(run: (cloud: FakeCloud) => Promise<A>): Promi
     }
     if (route === "/v1/left") {
       const paid = cloud.plan === null ? { paid_until: null, ending: false } : { paid_until: cloud.paidUntil, ending: cloud.isEnding };
-      give({ left_micros: cloud.left, plan: cloud.plan, ...paid, email: cloud.isOwnMac ? cloud.email : null, free_call: cloud.plan === null ? cloud.freeCall : null });
+      give({ left_micros: cloud.left, plan: cloud.plan, ...paid, email: cloud.isOwnMac ? cloud.email : null, free_call: cloud.plan === null && req.headers[FREE_CALL_HEADER] !== undefined ? cloud.freeCall : null });
       return;
     }
     if (route === "/v1/free-call/over") {

@@ -23,19 +23,21 @@ type Span = Omit<Turn, "words">;
 
 export function createListener(options: {
   readonly rate: number;
-  readonly listen: Listen | undefined;
+  readonly listen?: Listen | undefined;
   readonly hear: Hear;
   readonly personIsThere: () => boolean;
   readonly onTurn: (turn: Turn) => void;
   readonly onTrouble: (cause: unknown) => void;
+  readonly onGone: () => void;
 }) {
   const usual = createUsualSound();
   let theirLoudness: number | undefined;
   let hasWordsInTheNoise = false;
-  let lookAgainAt: Span | undefined;
+  let lookAgainAt: (Span & { readonly isAMachine: boolean }) | undefined;
   let putUsOnHold = false;
   let voiceBegan: number | undefined;
   let lastVoiceStep = -STEPS_BEFORE_A_NEW_VOICE;
+  let latestVoiceBegan = 0;
 
   const watch = createLineWatch({
     piece: (piece) => ears.take(piece),
@@ -55,6 +57,7 @@ export function createListener(options: {
     },
     onTurn: options.onTurn,
     onTrouble: options.onTrouble,
+    onGone: options.onGone,
   });
 
   const isSomebodyElse = ({ fromStep, toStep }: Span): boolean => {
@@ -100,11 +103,12 @@ export function createListener(options: {
     if (since === undefined) return;
     if (since - lastVoiceStep >= STEPS_BEFORE_A_NEW_VOICE) voiceBegan = since;
     lastVoiceStep = watch.steps();
+    latestVoiceBegan = since;
   };
 
   const lookBehindThem = () => {
     if (lookAgainAt === undefined || watch.steps() - lookAgainAt.toStep < STEPS_BEHIND_A_TURN) return;
-    watch.theyTalkedOver(lookAgainAt.fromStep, lookAgainAt.toStep);
+    watch.theyTalkedOver(lookAgainAt.fromStep, lookAgainAt.toStep, lookAgainAt.isAMachine);
     lookAgainAt = undefined;
   };
 
@@ -113,14 +117,15 @@ export function createListener(options: {
     ears,
     isSomebodyElse,
     isAnybodyTalking,
+    hasANewVoiceSince: (step: number) => latestVoiceBegan > step,
     isSofterThanThem: (loudness: number, by = SOFTER_THAN_THE_PERSON) => !putUsOnHold && theirLoudness !== undefined && loudness < theirLoudness - by,
     noteLoudness,
-    noteTheirVoice: ({ words, fromStep, toStep }: Turn) => {
+    noteTheirVoice: ({ words, fromStep, toStep }: Turn, isAMachine = false) => {
       putUsOnHold = putsOnHold(words) || (putUsOnHold && isShort(words, MOST_WORDS_OF_A_THANK_YOU));
-      watch.theyTalkedOver(fromStep, toStep);
+      watch.theyTalkedOver(fromStep, toStep, isAMachine);
       noteLoudness({ fromStep, toStep });
       if (putUsOnHold) watch.forgetTheVoice();
-      lookAgainAt = putUsOnHold ? undefined : { fromStep, toStep };
+      lookAgainAt = putUsOnHold ? undefined : { fromStep, toStep, isAMachine };
     },
     forgetTheirLoudness: forgetLoudness,
     forgetTheirVoice: () => {

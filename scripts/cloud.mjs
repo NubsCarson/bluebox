@@ -35,7 +35,7 @@ const USAGE = `node scripts/cloud.mjs COMMAND --owner you@example.com     (say -
   backups    List the copies.
   restore    Bring the database back.  --at 2026-12-31T08:00:00Z  as it was at that moment, up to 30 days ago.
                                        --from 2026-12-31T0900     from a copy, when the database itself is gone.
-             What people deleted since then stays deleted. --exactly leaves that out.`;
+             What people deleted, switched off or stopped since then stays so. --exactly leaves that out.`;
 
 function rowsOf(answer) {
   const said = JSON.parse(answer);
@@ -127,7 +127,7 @@ export async function showOldSite(tools, choices) {
 }
 
 const IS_SECRET = /_KEY$|^STRIPE_WEBHOOK_SECRET$/;
-const IS_CONNECTION = { AI: "publish again, it is connected then", PLACES: `load the list of places into the database ${TARGET.places}, then publish again`, BACKUP: "publish again, it is made then" };
+const IS_CONNECTION = { AI: "publish again, it is connected then", PLACES: "load the list of places (node apps/cloud/places/load/load.mjs), then publish again", BACKUP: "publish again, it is made then" };
 
 function howToSet(name) {
   if (IS_SECRET.test(name)) return `in apps/cloud: npx wrangler secret put ${name} --name ${TARGET.worker}`;
@@ -166,7 +166,7 @@ export function backups(tools, store = STORE) {
 
 const SINCE = {
   accounts: "created_at", projects: "created_at", customers: undefined, orders: "created_at", passkeys: "created_at",
-  api_keys: "created_at", links: "created_at", voices: "created_at", line: undefined, never_call: "added_at", never_said: "added_at",
+  api_keys: "created_at", links: "created_at", voices: "created_at", line: undefined, never_call: "added_at", never_said: "added_at", took_away: "at",
 };
 
 const THE_LINE = "the line";
@@ -180,7 +180,25 @@ const removals = (since) => ({
   "voices removed": `SELECT 'UPDATE voices SET name = ' || quote(name) || ', removed_at = ' || removed_at || ', provider_gone_at = ' || quote(provider_gone_at) || ' WHERE id = ' || quote(id) || ';' AS command FROM voices WHERE removed_at >= ${since} OR provider_gone_at >= ${since}`,
 });
 
-const NEW_ONES = { never_call: "numbers that are never called again", never_said: "words of somebody who wants no calls" };
+const NEW_ONES = {
+  never_call: "numbers that are never called again", never_said: "words of somebody who wants no calls", took_away: "mailboxes that want no mail",
+};
+
+const NOT_A_SETTING = new Set(["id", "stopped", "day", "day_total"]);
+const MAY_NOT_WORK = "(json_extract(state, '$.frozen') = 1 OR json_extract(state, '$.stopped') = 1)";
+const KEEP_IS_OFF = "UPDATE keep_going SET is_on = 0, asked = 0, ask_id = NULL, ask_card = NULL, ask_bill = NULL, asked_at = 0;";
+const WHAT_NOBODY_KNOWS = [
+  '"Keep going when I run out" is switched off for everybody, because nobody knows who switched it off since then. Tell your customers that they can switch it on again.',
+  `Accounts that were put on hold since then, or stopped by their person, are free again. Look at ${ADDRESS}/desk before you say go-on.`,
+];
+
+const yesOrNo = (name) => `json(' || quote(iif(json_extract(state, '$.${name}'), 'true', 'false')) || ')`;
+const ABOUT_WALLETS = [
+  `SELECT 'INSERT OR IGNORE INTO wallets (account_id, state, seq) VALUES (' || quote(account_id) || ', ' || quote(json_set(state, '$.payments', json('[]'), '$.holds', json('[]'), '$.used', 0, '$.dayTotal', 0)) || ', 1);' AS command FROM wallets WHERE ${MAY_NOT_WORK}`,
+  `SELECT 'INSERT OR IGNORE INTO wallet_lines (account_id, seq, kind, at, day) VALUES (' || quote(account_id) || ', 1, ''setting'', unixepoch(), unixepoch() / 86400);' AS command FROM wallets WHERE ${MAY_NOT_WORK}`,
+  `SELECT 'UPDATE wallets SET state = json_set(state, ''$.frozen'', ${yesOrNo("frozen")}, ''$.stopped'', ${yesOrNo("stopped")}, ''$.dayLimit'', ' || json_extract(state, '$.dayLimit') || ') WHERE account_id = ' || quote(account_id) || ';' AS command
+    FROM wallets WHERE json_type(state, '$.frozen') IS NOT NULL AND json_type(state, '$.stopped') IS NOT NULL AND json_type(state, '$.dayLimit') = 'integer'`,
+];
 
 const AFTERWARDS = `${SIGN_EVERYBODY_OUT}
 UPDATE desk SET stopped = 1 WHERE id = 1;
@@ -197,7 +215,16 @@ function whatChangedSince(tools, since, where) {
     return { table, commands: commandsOf(`SELECT ${rowsAsCommands(table, own, "INSERT OR IGNORE")} AS command FROM ${table} WHERE ${at === undefined ? "1" : `${at} >= ${since}`}`) };
   });
   const [{ used }] = askDatabase(tools, `SELECT COALESCE(SUM(amount), 0) AS used FROM wallet_lines WHERE kind = 'finish' AND at >= ${since}`, where);
-  return { gone, came, used };
+  return { gone, came, used, chosen: whatPeopleChose(tools, columns, commandsOf, where) };
+}
+
+function whatPeopleChose(tools, columns, commandsOf, where) {
+  const of = (table) => columns.filter(({ tableName }) => tableName === table);
+  const keep = commandsOf(`SELECT ${rowsAsCommands("keep_going", of("keep_going"))} AS command FROM keep_going`);
+  const settings = of("desk").map(({ name }) => name).filter((name) => !NOT_A_SETTING.has(name));
+  const desk = commandsOf(`SELECT 'UPDATE desk SET ' || ${settings.map((name) => `'${name} = ' || quote(${name})`).join(" || ', ' || ")} || ' WHERE id = 1;' AS command FROM desk`);
+  const [{ goesOn, mayNotWork }] = askDatabase(tools, `SELECT (SELECT COUNT(*) FROM keep_going WHERE is_on = 1) AS goesOn, (SELECT COUNT(*) FROM wallets WHERE ${MAY_NOT_WORK}) AS mayNotWork`, where);
+  return { goesOn, mayNotWork, commands: ["DELETE FROM keep_going;", ...keep, ...ABOUT_WALLETS.flatMap(commandsOf), ...desk] };
 }
 
 function travel({ wrangler: run_ }, at, where) {
@@ -211,12 +238,16 @@ export async function restoreAt(tools, { at, exactly = false }, where) {
     throw new Error("--at needs a moment in the last 30 days with its time zone, for example 2026-12-31T08:00:00Z");
   }
   const since = Math.floor(moment / 1000);
-  const changed = exactly ? { gone: [], came: [], used: 0 } : whatChangedSince(tools, since, where);
+  const changed = exactly ? { gone: [], came: [], used: 0, chosen: { commands: [KEEP_IS_OFF] } } : whatChangedSince(tools, since, where);
   tools.say(`This brings the whole database back to ${new Date(moment).toISOString()}.`);
   for (const { what, commands } of changed.gone) if (commands.length > 0 && what !== THE_LINE) tools.say(`  ${what} since then: ${commands.length}. They stay ${what.split(" ")[1]}.`);
   for (const { table, commands } of changed.came) if (commands.length > 0 && SINCE[table] !== undefined) tools.say(`  new ${NEW_ONES[table] ?? table.replace("_", " ")} since then: ${commands.length}. They are kept.`);
-  if (exactly) tools.say("  With --exactly. What people deleted since then comes back. Do that only if the deleting itself was the damage.");
-  else tools.say(`  Customers used $${(changed.used / 1_000_000).toFixed(2)} since then. They get it back.`);
+  if (exactly) for (const words of ["With --exactly. What people deleted since then comes back. Do that only if the deleting itself was the damage.", ...WHAT_NOBODY_KNOWS]) tools.say(`  ${words}`);
+  else {
+    tools.say(`  Customers used $${(changed.used / 1_000_000).toFixed(2)} since then. They get it back.`);
+    tools.say(`  "Keep going when I run out" stays as people have it now, on for ${changed.chosen.goesOn}, and what it added this month still counts.`);
+    tools.say(`  Accounts on hold, or stopped by their person: ${changed.chosen.mayNotWork}. They stay so. The switches and limits on ${ADDRESS}/desk stay as they are now, too.`);
+  }
   tools.say("  Payments since then are read again from Stripe by themselves, within ten minutes.");
   if (moment < Date.now() - STRIPE_LOOKS_BACK_MS) tools.say("  WARNING: only the payments of the last seven days are read again by themselves. Look up older ones in Stripe.");
   tools.say("  Everybody signs in again. Everything stays stopped until you say go-on.");
@@ -225,7 +256,7 @@ export async function restoreAt(tools, { at, exactly = false }, where) {
   const undo = (tools.travel ?? travel)(tools, at, where);
   tools.say(`To undo this: npx wrangler d1 time-travel restore ${TARGET.database} --bookmark=${undo}`);
   tools.wrangler(["d1", "migrations", "apply", "DB", ...flagsOf(where)]);
-  const kept = [...changed.gone, ...changed.came].flatMap(({ commands }) => commands);
+  const kept = [...changed.gone, ...changed.came, changed.chosen].flatMap(({ commands }) => commands);
   runFile(tools, ["PRAGMA defer_foreign_keys = true;", ...kept, AFTERWARDS].join("\n"), where);
   tools.say(`The database is back, and everything is stopped. Wait ten minutes for the payments, look at ${ADDRESS}/desk, then: node scripts/cloud.mjs go-on`);
   return true;
@@ -241,6 +272,7 @@ export async function restoreFrom(tools, { from }, whereNow, store = STORE) {
   const { pieces, rows, at } = JSON.parse(readStore(tools, `${from}/list.json`, store));
   tools.say(`This fills an empty database with the copy of ${new Date(at * 1000).toISOString()}: ${rows.accounts} accounts, ${rows.payments} payments, ${rows.voices} voices.`);
   tools.say("What happened after that copy is lost. A key, a voice or an account that was removed after it is back, so tell your customers.");
+  for (const words of WHAT_NOBODY_KNOWS) tools.say(words);
   if (!(await sure(tools, "restore", "It takes some minutes."))) return false;
   if (old === undefined) tools.wrangler(["d1", "create", TARGET.database]);
   const where = old ?? whereNow();
@@ -248,7 +280,7 @@ export async function restoreFrom(tools, { from }, whereNow, store = STORE) {
   const [found] = askDatabase(tools, `SELECT ${Object.keys(rows).map((table) => `(SELECT COUNT(*) FROM "${table}") AS "${table}"`).join(", ")}`, where);
   const short = Object.entries(rows).filter(([table, count]) => (table === "wallet_lines" ? found[table] > count : found[table] !== count));
   if (short.length > 0) throw new Error(`The copy did not arrive whole: ${short.map(([table, count]) => `${table} has ${found[table]} of ${count}`).join(", ")}. Nothing uses it yet.`);
-  runFile(tools, AFTERWARDS, where);
+  runFile(tools, `${KEEP_IS_OFF}\n${AFTERWARDS}`, where);
   tools.say("The database is filled, and everything is stopped. Now connect the service to it: node scripts/cloud.mjs publish. Then: node scripts/cloud.mjs go-on");
   return true;
 }
@@ -294,7 +326,7 @@ async function main(args) {
   const tools = { wrangler: inAccount, writeConfig, look, ask, say };
   const choicesNow = () => {
     const databases = databasesOf(inAccount);
-    return { ...choices, accountId: account.id, databaseId: databases.get(TARGET.database), placesId: databases.get(TARGET.places) };
+    return { ...choices, accountId: account.id, databaseId: databases.get(TARGET.database) };
   };
   const whereNow = () => {
     const now = choicesNow();

@@ -1,11 +1,12 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
 import path from "node:path";
-import { Policy, saysNeverCallAgain, tryParseJsonRecord } from "@bluebox/core";
+import { Policy, kindOfNumber, saysNeverCallAgain, tryParseJsonRecord } from "@bluebox/core";
 import type { ApprovalDesk, ApprovalSubject, BlueboxStoreHandle } from "@bluebox/phone";
 import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import { connectHosted, readHostedAccess, type HostedAccess } from "./hosted.ts";
 import { askForOneWord } from "./ordinary.ts";
+import { wasPickedUp } from "./pick-up/rings.ts";
 
 const TOLD_FILE = "never-told.json";
 const BRAIN_MS = 10_000;
@@ -69,9 +70,14 @@ export function meantPrompt(heard: string): string {
   ].join("\n");
 }
 
+function isANumber(destination: string): boolean {
+  return kindOfNumber(destination) !== "NotANumber";
+}
+
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
 export function askIfMeant(store: Calls, access: HostedAccess): IsMeant {
   return async (number) => {
-    const calls = (await Effect.runPromise(store.listCalls(CALLS_LOOKED_AT))).filter(({ destination }) => destination === number);
+    const calls = (await Effect.runPromise(store.listCalls(CALLS_LOOKED_AT))).filter((call) => call.destination === number && Policy.everybodyIsTold(!wasPickedUp(call), isANumber(number), true));
     const turns = await Promise.all(calls.map(({ callId }) => Effect.runPromise(store.listCallTurns(callId))));
     const heard = turns.flat().findLast(({ speaker, text }) => speaker === "TurnCaller" && saysNeverCallAgain(text));
     if (heard === undefined) return false;
@@ -106,7 +112,7 @@ export async function tellWhoSaidNever(store: Store, access: HostedAccess | unde
   if (access === undefined) return;
   for (const number of readTold(store.dataDir).mistakes) await takeBack(store, access, number);
   const { numbers, onlyHere } = readTold(store.dataDir);
-  for (const number of (await ownList(store)).filter((each) => !numbers.includes(each) && !onlyHere.includes(each))) {
+  for (const number of (await ownList(store)).filter((each) => isANumber(each) && !numbers.includes(each) && !onlyHere.includes(each))) {
     const meant = await isMeant(number);
     if (meant === undefined || (meant && (await send(access, "/v1/numbers/never", number)) === undefined)) return;
     note(store.dataDir, number, meant ? "numbers" : "onlyHere");

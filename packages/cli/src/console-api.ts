@@ -26,6 +26,7 @@ import {
   type ConsoleTranscriptTurn,
   type IssuedToken,
   type OwnLinkView,
+  type SetUpAsk,
 } from "@bluebox/core";
 import {
   jsonResponse,
@@ -59,6 +60,7 @@ import {
 } from "@bluebox/voice";
 import { Effect } from "effect";
 import { lookAtAccount } from "./account-at-home.ts";
+import { createAgentSetUp } from "./agent-set-up.ts";
 import type { AiApps } from "./ai-apps.ts";
 import { describeCallLines, describeCallNotes } from "./call-note.ts";
 import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
@@ -75,7 +77,9 @@ import { NOT_A_NAME_MESSAGE, nameInTask, readCallerName, saveCallerName } from "
 import { describeCallEnds, isTheIPhoneReady, nameNumber, readNames, rememberTheIPhone, type HomeCalls } from "./home-calls.ts";
 import { SIGNED_IN_ROUTE, createMacSignIn } from "./mac-key.ts";
 import { SAID_TO_OTHERS, thatWasAMistake } from "./never-list.ts";
+import { offersTheOwnVoice } from "./own-voice-offer.ts";
 import { createPastCalls } from "./past-calls.ts";
+import { pickUpForAnAgent } from "./pick-up/for-agents.ts";
 import { nameCommand } from "./runner.ts";
 import { MOST_SOUND_LETTERS, VOICES_ROUTE, createVoicesAtHome } from "./voices-at-home.ts";
 
@@ -1041,6 +1045,10 @@ async function handleAction(
   return handleVoiceAndPairingAction(store, voiceClient, session, action, payload);
 }
 
+function readSetUpAsk(asked: Readonly<Record<string, unknown>> | undefined): SetUpAsk {
+  return { waitSeconds: typeof asked?.waitSeconds === "number" ? asked.waitSeconds : 0, openAgain: asked?.openAgain === true, iPhoneIsOn: asked?.iPhoneIsOn === true };
+}
+
 export function createLiveConsoleApiHandler(options: {
   readonly store: BlueboxStoreHandle;
   readonly voiceClient: VoiceClient;
@@ -1089,6 +1097,16 @@ export function createLiveConsoleApiHandler(options: {
     },
   });
   const voices = createVoicesAtHome({ dataDir: options.store.dataDir, approvals });
+  const setUp =
+    home === undefined || macSignIn === undefined
+      ? undefined
+      : createAgentSetUp({
+          dataDir: options.store.dataDir,
+          account: home.account,
+          signIn: () => macSignIn.start(new URL(options.getBaseUrl()).host),
+          iPhoneIsReady: async () => isTheIPhoneReady(options.store.dataDir, await Effect.runPromise(options.store.listCalls(200))),
+          rememberTheIPhone: () => rememberTheIPhone(options.store.dataDir),
+        });
 
   return async (request) => {
     if (!request.pathname.startsWith("/api/console/")) return undefined;
@@ -1116,6 +1134,18 @@ export function createLiveConsoleApiHandler(options: {
     if (answered !== undefined) return answered.ok ? consoleJson(200, answered.gives) : consoleJson(409, answered);
 
     const route = request.pathname.slice("/api/console/".length);
+    if (setUp !== undefined && route === "set-up" && request.method === "POST") {
+      const next = await setUp(readSetUpAsk(tryParseJsonRecord(request.rawBody)));
+      return next.ok ? consoleJson(200, next.gives) : consoleJson(409, next);
+    }
+    if (route === "pick-up" && request.method === "POST") {
+      const stands = await pickUpForAnAgent(options.store, tryParseJsonRecord(request.rawBody));
+      return stands.ok ? consoleJson(200, stands.gives) : consoleJson(409, stands);
+    }
+    if (route === "own-voice-offer" && request.method === "POST") {
+      const errand = errands?.view().find(({ errandId }) => errandId === readString(tryParseJsonRecord(request.rawBody), "errandId"));
+      return consoleJson(200, { offers: await offersTheOwnVoice(options.store.dataDir, errand?.ending === "GotIt") });
+    }
     const kept = await (past.answer(request.method, route, request.searchParams) ??
       voices.answer(request.method, route, tryParseJsonRecord(request.rawBody)) ??
       (route === "apps" && ["GET", "POST", "DELETE"].includes(request.method) ? options.apps?.answer(request.method, tryParseJsonRecord(request.rawBody)) : undefined) ??

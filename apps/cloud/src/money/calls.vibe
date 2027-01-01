@@ -2,7 +2,7 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import type { WalletView } from "@bluebox/core"
 import { maySwitch } from "../../gen/cloud__desk.ts"
-import { dayLimitOn, left, heldNow } from "../../gen/cloud__money.ts"
+import { dayLimitOn, heldNow, left, moneyBackUntilDay, moneyComesBack } from "../../gen/cloud__money.ts"
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { invite, letTheNextIn } from "../access/line.vibe"
 import { countTry } from "../access/tries.vibe"
@@ -19,7 +19,7 @@ import { setKeep, viewKeep } from "./keep.vibe"
 import { sendReceipts } from "./receipts.vibe"
 import { arrived, buy, customerPage, hasArrived, offer } from "./sale.vibe"
 import { paymentsAreTests } from "./stripe.vibe"
-import { dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
+import { DAY_SECONDS, dayOf, readWallet, setWallet, usedOn } from "./wallet.vibe"
 import { hearStripe } from "./webhook.vibe"
 
 export { closeMoney } from "./sale.vibe"
@@ -76,6 +76,7 @@ effect function walletView(db: D1Database, accountId: string, now: number): Wall
     stopped: wallet.stopped,
     frozen: wallet.frozen,
     disputed: disputed !== null && disputed.count > 0,
+    moneyBackUntil: moneyComesBack(wallet, dayOf(now)) ? moneyBackUntilDay(wallet) * DAY_SECONDS : null,
     plan: { item, paidUntil, ending, open, cardSaidNo },
     keepGoing: try viewKeep(db, accountId, now),
     freeCall: try viewFree(db, { accountId, hasEverPaid: wallet.payments.length > 0 }, now),

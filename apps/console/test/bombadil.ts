@@ -12,6 +12,8 @@ const launcherCount = extract(
   (state) => state.document.querySelectorAll('a[aria-label*="with bluebox skill"]').length,
 );
 
+const loadingMillis = extract((state) => (state.document.querySelector("h1")?.textContent === "Loading…" ? state.window.performance.now() : 0));
+
 const homeHref = extract(
   (state) => state.document.querySelector('a[aria-label="bluebox Home"]')?.getAttribute("href") ?? "",
 );
@@ -26,8 +28,10 @@ export const nothingIsSoldAwayFromTheHostedService = always(() => buyingButtons.
 
 export const homeBrandAlwaysLinksToRoot = always(() => homeHref.current === "/");
 
+export const noPageStaysAtLoading = always(() => loadingMillis.current < 20_000);
+
 export const allNineAgentLaunchersStayVisible = always(
-  () => pathname.current !== "/developers" || launcherCount.current === 9,
+  () => pathname.current !== "/developers" || loadingMillis.current > 0 || launcherCount.current === 9,
 );
 
 export const zeroPersonalDataLeaks = always(

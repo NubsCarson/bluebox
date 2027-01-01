@@ -16,6 +16,7 @@ import {
 } from "../../gen/cloud__access.ts"
 import { findsADay, houseFindsADay, wishesADay } from "../../gen/cloud__find.ts"
 import { addsADay, asksADay } from "../../gen/cloud__never.ts"
+import { timesAPressIsSpoken } from "../../gen/cloud__money.ts"
 import { checksADay, copiesADay, houseCopiesADay, previewsADay, sentencesADay } from "../../gen/cloud__voices.ts"
 import { one, sql, together } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
@@ -52,6 +53,7 @@ const MOST_TRIES = {
   "voice-copy-house": { seconds: DAY, most: houseCopiesADay },
   "voice-preview": { seconds: DAY, most: previewsADay },
   "voice-sample": { seconds: HOUR, most: 5 },
+  "speak-press": { seconds: DAY, most: timesAPressIsSpoken },
   "wish-day": { seconds: DAY, most: wishesADay },
   "find-day": { seconds: DAY, most: findsADay },
   "find-house": { seconds: DAY, most: houseFindsADay },

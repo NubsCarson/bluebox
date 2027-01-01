@@ -49,10 +49,12 @@ lemma OnePlaceWhenNobodyMoved(s: Access, after: Access)
 lemma askCode_ensures(s: Access, codeId: string, email: string)
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> alwaysACodeIsTriedAtMostFiveTimes(askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> alwaysAnAddressStandsInOnePlace(askCode(s, codeId, email)))
+  ensures (inv(s) ==> canAskCode(s, codeId, email) ==> alwaysWhoTookTheAddressAwayGetsNoMail(askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> alwaysEveryKeyBelongsToAnAccount(askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAUsedOrDeadCodeStaysThatWay(s, askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "askCode", askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "askCode", askCode(s, codeId, email)))
+  ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepOnlyAnAccountBringsAnAddressBack(s, askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAKeyNeverChangesHandsOrComesBack(s, askCode(s, codeId, email)))
 {
@@ -69,10 +71,12 @@ lemma askCode_ensures(s: Access, codeId: string, email: string)
 lemma tryCode_ensures(s: Access, codeId: string, right: bool, agreed: bool)
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> alwaysACodeIsTriedAtMostFiveTimes(tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> alwaysAnAddressStandsInOnePlace(tryCode(s, codeId, right, agreed)))
+  ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> alwaysWhoTookTheAddressAwayGetsNoMail(tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> alwaysEveryKeyBelongsToAnAccount(tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepAUsedOrDeadCodeStaysThatWay(s, tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "tryCode", tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "tryCode", tryCode(s, codeId, right, agreed)))
+  ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepOnlyAnAccountBringsAnAddressBack(s, tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, tryCode(s, codeId, right, agreed)))
   ensures (inv(s) ==> canTryCode(s, codeId, right, agreed) ==> stepAKeyNeverChangesHandsOrComesBack(s, tryCode(s, codeId, right, agreed)))
 {
@@ -86,6 +90,8 @@ lemma tryCode_ensures(s: Access, codeId: string, right: bool, agreed: bool)
       WithoutOneStr(s.inLine, email);
       assert after.invited == ProofLib.Filter((set_x: string) => !((set_x in [email])), s.invited);
       WithoutOneStr(s.invited, email);
+      assert after.tookAway == ProofLib.Filter((set_x: string) => !((set_x in [email])), s.tookAway);
+      WithoutOneStr(s.tookAway, email);
       OnePlaceAfterLeaving(s, after, email);
     } else {
       OnePlaceWhenNobodyMoved(s, after);
@@ -96,10 +102,12 @@ lemma tryCode_ensures(s: Access, codeId: string, right: bool, agreed: bool)
 lemma getInLine_ensures(s: Access, email: string)
   ensures (inv(s) ==> canGetInLine(s, email) ==> alwaysACodeIsTriedAtMostFiveTimes(getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> alwaysAnAddressStandsInOnePlace(getInLine(s, email)))
+  ensures (inv(s) ==> canGetInLine(s, email) ==> alwaysWhoTookTheAddressAwayGetsNoMail(getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> alwaysEveryKeyBelongsToAnAccount(getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> stepAUsedOrDeadCodeStaysThatWay(s, getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "getInLine", getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "getInLine", getInLine(s, email)))
+  ensures (inv(s) ==> canGetInLine(s, email) ==> stepOnlyAnAccountBringsAnAddressBack(s, getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, getInLine(s, email)))
   ensures (inv(s) ==> canGetInLine(s, email) ==> stepAKeyNeverChangesHandsOrComesBack(s, getInLine(s, email)))
 {
@@ -113,10 +121,12 @@ lemma getInLine_ensures(s: Access, email: string)
 lemma letIn_ensures(s: Access, email: string)
   ensures (inv(s) ==> canLetIn(s, email) ==> alwaysACodeIsTriedAtMostFiveTimes(letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> alwaysAnAddressStandsInOnePlace(letIn(s, email)))
+  ensures (inv(s) ==> canLetIn(s, email) ==> alwaysWhoTookTheAddressAwayGetsNoMail(letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> alwaysEveryKeyBelongsToAnAccount(letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> stepAUsedOrDeadCodeStaysThatWay(s, letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "letIn", letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "letIn", letIn(s, email)))
+  ensures (inv(s) ==> canLetIn(s, email) ==> stepOnlyAnAccountBringsAnAddressBack(s, letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, letIn(s, email)))
   ensures (inv(s) ==> canLetIn(s, email) ==> stepAKeyNeverChangesHandsOrComesBack(s, letIn(s, email)))
 {
@@ -132,10 +142,12 @@ lemma letIn_ensures(s: Access, email: string)
 lemma leaveLine_ensures(s: Access, email: string)
   ensures (inv(s) ==> canLeaveLine(s, email) ==> alwaysACodeIsTriedAtMostFiveTimes(leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> alwaysAnAddressStandsInOnePlace(leaveLine(s, email)))
+  ensures (inv(s) ==> canLeaveLine(s, email) ==> alwaysWhoTookTheAddressAwayGetsNoMail(leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> alwaysEveryKeyBelongsToAnAccount(leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> stepAUsedOrDeadCodeStaysThatWay(s, leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "leaveLine", leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "leaveLine", leaveLine(s, email)))
+  ensures (inv(s) ==> canLeaveLine(s, email) ==> stepOnlyAnAccountBringsAnAddressBack(s, leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, leaveLine(s, email)))
   ensures (inv(s) ==> canLeaveLine(s, email) ==> stepAKeyNeverChangesHandsOrComesBack(s, leaveLine(s, email)))
 {
@@ -145,6 +157,8 @@ lemma leaveLine_ensures(s: Access, email: string)
     WithoutOneStr(s.inLine, email);
     assert after.invited == ProofLib.Filter((set_x: string) => !((set_x in [email])), s.invited);
     WithoutOneStr(s.invited, email);
+    assert after.tookAway == s.tookAway + ProofLib.Filter((set_x: string) => !((set_x in s.tookAway)), [email]);
+    AddOneStr(s.tookAway, email);
     OnePlaceAfterLeaving(s, after, email);
   }
 }
@@ -152,10 +166,12 @@ lemma leaveLine_ensures(s: Access, email: string)
 lemma makeKey_ensures(s: Access, keyId: string, kind: KeyKind, account: string)
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> alwaysACodeIsTriedAtMostFiveTimes(makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> alwaysAnAddressStandsInOnePlace(makeKey(s, keyId, kind, account)))
+  ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> alwaysWhoTookTheAddressAwayGetsNoMail(makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> alwaysEveryKeyBelongsToAnAccount(makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAUsedOrDeadCodeStaysThatWay(s, makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "makeKey", makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepOnlyTheOwnerLetsSomebodyIn(s, "makeKey", makeKey(s, keyId, kind, account)))
+  ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepOnlyAnAccountBringsAnAddressBack(s, makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAKeyNeverChangesHandsOrComesBack(s, makeKey(s, keyId, kind, account)))
 {

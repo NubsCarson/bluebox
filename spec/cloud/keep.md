@@ -122,10 +122,61 @@ pure def lawNothingIsAddedWhileWorkIsStopped(unspent: int, roomToday: int, paidU
 
 ### What broke off in the middle is finished later, and nobody pays twice
 
-Each $10 is a bill of its own at Stripe, for the price of our list, and the card of the plan pays it. Bluebox gives each one a number before it asks Stripe, and sends this number with every question about it. So Stripe answers a repeated question with the same bill and the same payment. When Stripe does not answer, or the service itself stops halfway, the service asks again every five minutes with the same number until it knows what happened. After 20 hours it gives up, takes the bill back, and tells the owner. A bill that was not paid is taken back, so nobody can pay it later by mistake.
+Each $10 is a bill of its own at Stripe, for the price of our list, and the card of the plan pays it. Bluebox gives each one a number before it asks Stripe, and sends this number with every question about it. So Stripe answers a repeated question with the same bill and the same payment. When Stripe does not answer, or the service itself stops halfway, the service asks again every five minutes with the same number until it knows what happened. After 20 hours it gives up, takes the bill back, and tells the owner. When the price at Stripe is not the price of our list, nothing is added, and the owner finds a note under "Needs you". A bill that was not paid is taken back, so nobody can pay it later by mistake.
 
-Between the bill and the payment the service looks at the switch once more. When it is off by then, the bill is taken back and nothing is charged.
+Between the bill and the payment the service asks everything once more that it asked before the first try, because hours may lie between the two: is the switch still on, does this $10 still fit under the limit, is the money still nearly gone, does the plan still go on and is it paid, and has nobody stopped the work, neither the person nor the owner, by a hold, a dispute or for everybody. When one of these has changed, the bill is taken back and nothing is charged. The switch stays as the person left it, so a new $10 is asked for when it is needed again. Only a bill that was paid already counts, because the money is there.
+
+```quint
+type OnItsWay = WhoAskedIsStillAtIt | AskAgainWithTheSameNumber | GiveUpAndTellTheOwner
+
+pure val finishedElsewhereAfterSeconds = 120
+pure val givesUpAfterSeconds = 72000
+pure val askedSecondsAgoValues = Set(0, 119, 120, 300, 71999, 72000, 90000)
+
+pure def onItsWay(askedSecondsAgo: int): OnItsWay =
+  if (askedSecondsAgo < finishedElsewhereAfterSeconds) WhoAskedIsStillAtIt
+  else if (askedSecondsAgo < givesUpAfterSeconds) AskAgainWithTheSameNumber
+  else GiveUpAndTellTheOwner
+
+pure def isStillWanted(k: KeepGoing, month: int, isStillDue: bool, mayBeSold: bool): bool =
+  k.isOn and isStillDue and mayBeSold and addedIn(k, month) + k.asked <= k.limit
+
+pure def takesTheBillBack(isWanted: bool, wasPaid: bool): bool =
+  not(isWanted) and not(wasPaid)
+
+pure def lawWhatWouldNotBeginIsNotFinished(mayBeSold: bool, wasPaid: bool): bool =
+  (wasPaid or takesTheBillBack(isStillWanted(initial, 0, true, mayBeSold), wasPaid)) and
+  (wasPaid or takesTheBillBack(isStillWanted({ ...initial, isOn: true, asked: oneStep }, 0, false, mayBeSold), wasPaid))
+
+pure def lawNobodyAsksForEver(askedSecondsAgo: int): bool =
+  askedSecondsAgo >= givesUpAfterSeconds implies onItsWay(askedSecondsAgo) == GiveUpAndTellTheOwner
+
+pure def lawTwoNeverAskAtOnce(askedSecondsAgo: int): bool =
+  onItsWay(askedSecondsAgo) == AskAgainWithTheSameNumber implies askedSecondsAgo >= finishedElsewhereAfterSeconds
+
+pure def lawSwitchedOffInTimeMeansNothingIsCharged(wasPaid: bool): bool =
+  wasPaid or takesTheBillBack(false, wasPaid)
+
+pure def lawAPaidBillIsNeverTakenBack(isWanted: bool): bool =
+  not(takesTheBillBack(isWanted, true))
+```
 
 ### The person gets one letter each time, and reads on the page what was added
 
 After each $10 a letter says what was added, how much that is this month, and where to switch it off. When the card says no, or the bank wants the person to confirm a payment, a letter says that nothing was charged and what to do. When the limit of the month is reached, one letter says so, and work goes on until the money is used up.
+
+```quint
+type HowItEnded = MoneyWasAdded | TheCardSaidNo | TheBankWantsThePerson | TheMonthIsFull
+type KeepLetter = SaysWhatWasAdded | SaysThatNothingWasCharged | SaysThatTheLimitIsReached
+
+pure def keepLetter(howItEnded: HowItEnded): KeepLetter =
+  if (howItEnded == MoneyWasAdded) SaysWhatWasAdded
+  else if (howItEnded == TheMonthIsFull) SaysThatTheLimitIsReached
+  else SaysThatNothingWasCharged
+
+pure def lawOnlyAddedMoneyIsCalledAdded(howItEnded: HowItEnded): bool =
+  keepLetter(howItEnded) == SaysWhatWasAdded iff howItEnded == MoneyWasAdded
+
+pure def lawANoOfTheCardOrTheBankIsSaid(howItEnded: HowItEnded): bool =
+  (howItEnded == TheCardSaidNo or howItEnded == TheBankWantsThePerson) implies keepLetter(howItEnded) == SaysThatNothingWasCharged
+```

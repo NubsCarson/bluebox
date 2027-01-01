@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { Listen } from "../src/hold/ears.ts";
 import { createHoldKeeper } from "../src/hold/keeper.ts";
 import { TALKERS, madeSpeech, quiet } from "./hold-sounds.ts";
 
@@ -6,7 +7,7 @@ const RATE = 8_000;
 const PIECE_MS = 100;
 const OPEN_AFTER_MS = 1_000;
 
-function lineThatRangInSilence() {
+function lineThatRangInSilence(listen?: Listen) {
   let clock = 0;
   const greeted: { readonly heard: string; readonly afterMs: number }[] = [];
   const nothing = () => undefined;
@@ -16,6 +17,7 @@ function lineThatRangInSilence() {
     holdMinutes: 0,
     openAfterMs: OPEN_AFTER_MS,
     rate: RATE,
+    ...(listen === undefined ? {} : { listen }),
     isTrue: () => true,
     hear: () => Promise.resolve("Hello?"),
     think: () => Promise.resolve("[WAIT]"),
@@ -24,9 +26,10 @@ function lineThatRangInSilence() {
     answer: nothing,
     theyStopped: nothing,
     heardNothing: nothing,
+    log: nothing,
     say: nothing,
     sayGoodbye: nothing,
-    press: nothing,
+    press: () => Promise.resolve("AsSound"),
     show: nothing,
     recorded: nothing,
     finish: nothing,
@@ -65,4 +68,25 @@ test('the silence before somebody picks up does not count, so their first hello 
   nobodyBegins.pickUp();
   await nobodyBegins.play(quiet(2_000));
   expect(nobodyBegins.greeted).toEqual([{ heard: "", afterMs: OPEN_AFTER_MS }]);
+});
+
+test('the live line is open before anybody picks up, and gets no sound until then (spec/call/hold.md, "Story: Wait on hold and get through a menu")', async () => {
+  let lines = 0;
+  let samples = 0;
+  const line = lineThatRangInSilence(() => {
+    lines += 1;
+    return {
+      play: (sound) => {
+        samples += sound.length;
+      },
+      rest: () => undefined,
+      close: () => undefined,
+    };
+  });
+  await line.play(quiet(3_000));
+  expect([lines, samples]).toEqual([1, 0]);
+  line.pickUp();
+  await line.play(madeSpeech("Hello?", TALKERS.desk.made));
+  expect(lines).toBe(1);
+  expect(samples).toBeGreaterThan(0);
 });

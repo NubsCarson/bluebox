@@ -47,6 +47,7 @@ export interface LiveTalk {
   readonly said: (words: string) => void;
   readonly nothing: () => void;
   readonly earsAreGone: () => void;
+  readonly askAgain: () => void;
   readonly lineSound: (sound: Int16Array) => void;
   readonly hold: () => void;
   readonly somebodyNew: (heard: string, sayFirst: string) => void;
@@ -55,6 +56,7 @@ export interface LiveTalk {
   readonly take: (event: MouthEvent) => void;
   readonly tick: () => void;
   readonly theirQuietMs: () => number;
+  readonly isOpening: () => boolean;
   readonly isOpen: () => boolean;
   readonly isOver: () => boolean;
   readonly close: () => void;
@@ -543,6 +545,12 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
       tell("ears-gone", "");
       nothing();
     },
+    // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely / Nobody on a real line is left in silence when the hosted service stops answering"
+    askAgain: () => {
+      if (is.turns.opening !== "OpeningIsOver" || isOver() || quiet.isLeaving() || is.isOnHold) return;
+      nothing();
+      speaker.addFirst(makeSpeech<Answer>("line", lines.sayAgain));
+    },
     lineSound: (sound) => {
       voice.push(sound, speaker.sounding() === undefined);
       lookWhetherTheyBeginAgain();
@@ -585,6 +593,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
       speaker.goOn();
     },
     theirQuietMs: voice.quietMs,
+    isOpening: () => is.turns.opening === "OpeningPlays",
     isOpen: () => is.turns.opening === "OpeningIsOver",
     isOver,
     close: () => {

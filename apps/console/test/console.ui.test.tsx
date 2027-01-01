@@ -368,7 +368,7 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     await type(container, "Agent client name", "claude-code-mcp");
     await press(container, "Request Code");
     await sees(container, "If you connect it, it may: see your list of voices;");
-    await sees(container, "read all your calls and what was said in them.");
+    await sees(container, "read all your calls and what was said in them; delete earlier calls.");
     await press(container, "Connect");
     await press(container, "Issue Token");
     await sees(container, "shown once.");

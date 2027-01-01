@@ -170,6 +170,16 @@ export effect function customerPage(env: Env, person: Person): string!Refused {
   return try openPortal(env, customer)
 }
 
+export effect function costsWhatWeSay(env: Env, item: Plans.Item, now: number): boolean!Refused {
+  const note = `${item}:price`
+  if ((try listPriceInStripe(env, item, priceOnSale(env, item))) !== Plans.priceCents(item)) {
+    try tellOwner(env.DB, note, `The Stripe price of ${item} is not the price in our list, so nobody can buy it.`, now)
+    return false
+  }
+  try settledForOwner(env.DB, [note], now)
+  return true
+}
+
 export effect function buy(env: Env, person: Person, wanted: unknown, now: number): string!Refused {
   const item = CLOUD_ITEMS.find((candidate) => candidate === wanted)
   if (item === undefined) {
@@ -196,12 +206,9 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
   if (recent === null || recent.orders >= MOST_ORDERS) {
     throw new Refused({ code: "TOO_OFTEN" })
   }
-  const priceNote = `${item}:price`
-  if ((try listPriceInStripe(env, item, priceOnSale(env, item))) !== Plans.priceCents(item)) {
-    try tellOwner(env.DB, priceNote, `The Stripe price of ${item} is not the price in our list, so nobody can buy it.`, now)
+  if (!(try costsWhatWeSay(env, item, now))) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  try settledForOwner(env.DB, [priceNote], now)
   const customer = try customerOf(env, person)
   const monthly = Plans.isMonthly(item)
   if (monthly) {

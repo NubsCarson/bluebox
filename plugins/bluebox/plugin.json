@@ -1,0 +1,7 @@
+{
+  "name": "bluebox",
+  "displayName": "Bluebox",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer."
+}

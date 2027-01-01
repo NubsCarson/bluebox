@@ -59,6 +59,22 @@ export function NavLink({ href, here = false, children }: { readonly href: strin
   );
 }
 
+export function HomeHeader({ low = false, children }: { readonly low?: boolean; readonly children?: ReactNode }) {
+  return (
+    <header className={cn("mx-auto flex h-16 w-full max-w-5xl shrink-0 items-center justify-between px-5 sm:px-6", low ? "[@media(height<34rem)]:h-12" : null)}>
+      <a
+        href="/"
+        aria-label="bluebox Home"
+        className={cn("flex min-h-11 items-center gap-2 rounded-md text-lg font-semibold tracking-tight text-foreground no-underline", focusRing)}
+      >
+        <BlueboxMark className="size-7 shrink-0" />
+        <span>bluebox</span>
+      </a>
+      {children}
+    </header>
+  );
+}
+
 const FOOTER: readonly (readonly [string, string])[] = [
   ["/plans", "Pricing"],
   ["/terms", "Terms"],

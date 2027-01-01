@@ -561,7 +561,9 @@ pure def lawAnEmptyNameNeverFits(nameLetters: int): bool =
 
 ### The first words come after a hello or two quiet seconds, once and in one breath
 
-Bluebox says nothing while the phone rings and nothing while the other side talks. When they have said something and stop, even if it was only a short "hello?", it begins at once. When nobody says anything for two seconds after the call was picked up, it begins by itself. Over the Mac the sound of a call comes about two seconds after somebody picked up, and their first hello is lost. So there one more quiet second is enough. Then it says the first sentence and the question in one piece: "Hi, I'm calling for Dave. Do you have a table for four on Friday at seven?" The brain wrote the question from the task before anybody was called, and the sound of the whole opening was fetched before the call went out, so there is no "Hi," and then silence. A "hello?" while it speaks does not stop it, and nothing of it is said twice. The question is only about what the task names: an appointment, an order or a reason that is not in the task is thrown out, and the brain writes the question once more. What they said before the opening is answered by the opening. A recording, a menu and music are not somebody who said hello, see [On hold](./hold.md). In which order everything else is said stands in [Who talks when](./talk.md).
+Bluebox says nothing while the phone rings and nothing while the other side talks. When they have said something and stop, even if it was only a short "hello?", it begins at once. When nobody says anything for two seconds after the call was picked up, it begins by itself. Over the Mac the sound of a call comes about two seconds after somebody picked up, and their first hello is lost. So there one more quiet second is enough. Seconds in which Bluebox cannot hear the line yet, because its sound part is still starting, are not quiet seconds: somebody may say hello in them. Then it says the first sentence and the question in one piece: "Hi, I'm calling for Dave. Do you have a table for four on Friday at seven?" The brain wrote the question from the task before anybody was called, and the sound of the whole opening was fetched before the call went out, so there is no "Hi," and then silence. A "hello?" while it speaks does not stop it, and nothing of it is said twice. The question is only about what the task names: an appointment, an order or a reason that is not in the task is thrown out, and the brain writes the question once more. What they said before the opening is answered by the opening. A recording, a menu and music are not somebody who said hello, see [On hold](./hold.md). In which order everything else is said stands in [Who talks when](./talk.md).
+
+A message is passed on in the words of the person. "Tell Dan that I'm running ten minutes late" becomes "Dave is running ten minutes late.", not "Dave is late." and not "Dave is ten minutes late." Bluebox takes these words itself and changes only who says them. The brain is asked all the same, because nobody is called when it does not answer. When Bluebox cannot turn the words round by itself, because they speak of "him" or "us" or there is a question, too, the brain writes the sentence. When it leaves out a word that means something, a number or a "not", it writes once more and is told which words were missing. Only when it leaves them out again is its sentence said as it is, because it is true, and to ask for help says nothing at all about what the person wants.
 
 ```quint
 type FirstMove = KeepListening | SayTheOpening
@@ -572,10 +574,36 @@ pure val quietSecondsValues = Set(0, 1, 2, 3, 24)
 pure def quietSecondsAtFirst(mode: CallMode): int =
   if (mode == MacContinuity) 1 else 0
 
+type FirstRequest = TheirOwnWords | WhatTheBrainWrote | WriteItOnceMore | AskForHelp
+
+pure val triesLeftValues = Set(0, 1, 2)
+
+pure def firstRequest(hasTheirOwnWords: bool, isTrue: bool, keepsTheirWords: bool, triesLeft: int): FirstRequest =
+  if (hasTheirOwnWords) TheirOwnWords
+  else if (isTrue and keepsTheirWords) WhatTheBrainWrote
+  else if (triesLeft > 0) WriteItOnceMore
+  else if (isTrue) WhatTheBrainWrote
+  else AskForHelp
+
 pure def firstMove(isPickedUp: bool, theyTalk: bool, theyHaveTalked: bool, quietSeconds: int): FirstMove =
   if (not(isPickedUp) or theyTalk) KeepListening
   else if (theyHaveTalked or quietSeconds >= quietSecondsBeforeTheOpening) SayTheOpening
   else KeepListening
+
+pure def lawAMessageIsSaidInTheWordsOfThePerson(isTrue: bool, keepsTheirWords: bool, triesLeft: int): bool =
+  firstRequest(true, isTrue, keepsTheirWords, triesLeft) == TheirOwnWords
+
+pure def lawAWordThatIsMissingIsAskedForOnceMore(isTrue: bool, triesLeft: int): bool =
+  triesLeft > 0 implies firstRequest(false, isTrue, false, triesLeft) == WriteItOnceMore
+
+pure def lawOnlyATrueSentenceOfTheBrainIsSaid(hasTheirOwnWords: bool, keepsTheirWords: bool, triesLeft: int): bool =
+  firstRequest(hasTheirOwnWords, false, keepsTheirWords, triesLeft) != WhatTheBrainWrote
+
+pure def lawTheFirstRequestIsNotWrittenForEver(hasTheirOwnWords: bool, isTrue: bool, keepsTheirWords: bool): bool =
+  firstRequest(hasTheirOwnWords, isTrue, keepsTheirWords, 0) != WriteItOnceMore
+
+pure def lawNobodyAsksForHelpWhenThereAreWords(keepsTheirWords: bool, triesLeft: int): bool =
+  firstRequest(false, true, keepsTheirWords, triesLeft) != AskForHelp
 
 pure def lawEveryCallLeavesTimeForAHello(mode: CallMode): bool =
   quietSecondsAtFirst(mode) >= 0 and quietSecondsAtFirst(mode) < quietSecondsBeforeTheOpening
@@ -622,9 +650,11 @@ pure def lawTheNoteComesAfterTheHangUp(status: CallStatus, maybeOnTheLine: bool)
 
 macOS asks in a small window of its own before the iPhone calls. Bluebox reads the number in that window and presses Call only when it is the number of this call. Only the digits count. The window is known by the mark that macOS puts on it or by the words "Click to Call", and its buttons by their words, in the languages that macOS is used in most. When Bluebox knows neither of the two buttons, it presses nothing and asks the person. A window in which somebody calls, a message or a mail is not a Call window, whatever number stands in it. A window for another number, or one that shows nobody Bluebox knows, is never pressed, and Bluebox says so. When the window does not come, or cannot be pressed, Bluebox tells the person in one sentence what to do. When nobody has pressed Call a minute after the call was handed over, Bluebox takes its window away, ends the call like every other one and gives the microphone back. A window for another number stays where it is. While the window waits, nothing is asked of the hosted service, so the waiting costs nothing.
 
-For somebody in the contacts of the Mac, macOS shows the name in that window and no number. So before the call Bluebox looks up in the contacts who has the number it is about to call. It never asks for a permission to do this: it looks only when macOS already lets it read the contacts, or when the person themselves called by a name from there. When it cannot look, all stays as it is, and the person presses Call. With the name known, a window without a number is pressed only when it shows exactly this name, not one that only contains it. When two contacts have this name or this number, the name proves nothing, and the window is not pressed. A name never counts against a number: a window with another number stays unpressed whatever name stands beside it. The name is only compared. It is not kept and not sent anywhere.
+For somebody in the contacts of the Mac, macOS shows the name in that window and no number. So before the call Bluebox looks up in the contacts who has the number it is about to call. It never asks for a permission to do this: it looks only when macOS already lets it read the contacts, or when the person has called somebody by a name from there, because then the Mac has said yes to this look. When it cannot look, all stays as it is, and the person presses Call. With the name known, a window without a number is pressed only when it shows exactly this name, not one that only contains it. When two contacts have this name or this number, the name proves nothing, and the window is not pressed. A name never counts against a number: a window with another number stays unpressed whatever name stands beside it. The name is only compared. It is not kept and not sent anywhere.
 
 When the window is closed and for ten seconds there is no End button and no sound of a call, somebody pressed Cancel. When no window for this number came within the minute, and no End button and no sound of a call either, nobody could press Call. In both cases nobody was called: Bluebox says so, gives the microphone back and asks nothing. This is not so when Bluebox itself pressed Call, or when it cannot look at the screen.
+
+While the person has to press, the sentence "Press Call in the small window at the top right of your Mac within a minute, or nobody is called." stands wherever the call is shown: on the page, in the Mac app and for the [AI agent](../core/agents.md). It goes away as soon as somebody has pressed. When nobody did, the answer is "Nobody was called", and never that the person hung up. Such a try is no call: it uses up none of the three tries of the [free call](../cloud/free.md), it does not count among the five of a day, and nobody hears an hour later that Bluebox has just called there.
 
 ```quint
 type CallWindow = NoCallWindow | WindowOfThisCall | WindowOfAnotherNumber | WindowWithoutANumber

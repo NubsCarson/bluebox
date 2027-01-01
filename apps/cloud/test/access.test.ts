@@ -302,7 +302,9 @@ describe("A sign-in on another device", () => {
     await expect.poll(() => mail.letters.length).toBe(sent + 1);
     again.keep((await again.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor("sam@example.com") })).cookie);
     expect((await again.ask("POST /api/cloud/projects/:id/keys", { name: "Fresh" }, project)).status).toBe(200);
+    expect(again.known).not.toBe("");
     expect((await again.ask("DELETE /api/cloud/sessions/all")).cookie).toContain("Max-Age=0");
+    expect(again.known).toBe("");
     for (const each of [mine, thief, again]) expect((await each.ask("GET /api/cloud/account")).error).toBe("SIGN_IN");
     expect((await new Visitor(cloud, "203.0.113.113").enter(mail, "sam@example.com")).id).toBe(account.id);
   });
@@ -370,13 +372,16 @@ describe("A person's keys", () => {
     expect(key).toMatch(/^bbx_key_[A-Za-z0-9_-]{43}$/);
     expect((await claim(asked.body.code)).error).toBe("NOT_ALLOWED");
 
-    const listed = (await gus.ask("GET /api/cloud/account")).body.projects[0]?.keys ?? [];
+    const { projects: [own], hasOwnMac } = (await gus.ask("GET /api/cloud/account")).body;
+    expect([account.hasOwnMac, hasOwnMac]).toEqual([false, true]);
+    const listed = own?.keys ?? [];
+    expect(Object.keys(listed[0] ?? {}).sort()).toEqual(["createdAt", "id", "lastFour", "name", "usedAt"]);
     expect(listed).toMatchObject([{ name: "My Mac", lastFour: key.slice(-4), usedAt: null }]);
     const stored = JSON.stringify((await db.prepare("SELECT * FROM api_keys").all()).results);
     expect(stored).toContain(sha256Hex(key));
     expect(stored).not.toContain(key);
     expect(JSON.stringify((await hal.ask("GET /api/cloud/account")).body)).not.toContain(key.slice(-4));
-    expect((await gus.ask("DELETE /api/cloud/keys/:id", undefined, { id: listed[0]?.id ?? "" })).body.projects[0]?.keys).toEqual([]);
+    expect((await gus.ask("DELETE /api/cloud/keys/:id", undefined, { id: listed[0]?.id ?? "" })).body).toMatchObject({ hasOwnMac: false, projects: [{ keys: [] }] });
 
     const late = (await gus.ask("POST /api/cloud/keys/code", { proof, name: "My Mac" })).body.code;
     await db.prepare("UPDATE key_codes SET expires_at = 1").run();

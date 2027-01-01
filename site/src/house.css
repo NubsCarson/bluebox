@@ -304,6 +304,12 @@
   }
 }
 
+@media (scripting: none) {
+  .bb-switches .bb-sound {
+    display: none;
+  }
+}
+
 @media (height <= 520px) and (aspect-ratio >= 11 / 10) {
   .bb {
     --bb-bar: 44px;

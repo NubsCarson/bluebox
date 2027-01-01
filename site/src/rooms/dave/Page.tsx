@@ -1,10 +1,12 @@
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { GlassCard, type GlassOptics } from "../../glass/index.ts";
+import { Fragment, useCallback, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { GlassCard, type GlassOptics } from "@bilalgursen/liquid-glass";
 
+import { every } from "../../clock.ts";
 import { Go } from "../../Go.tsx";
 import { FEET } from "../../Handset.tsx";
 import { href } from "../../place.ts";
 import type { House } from "../../room.ts";
+import { follow } from "../../told.ts";
 import { Director } from "./director.ts";
 import { BEATS, DIAL, NOTES, SAID, held, type Line, type Note } from "./film.ts";
 import { sound } from "./sound.ts";
@@ -24,10 +26,7 @@ function Icon({ d }: { readonly d: string }) {
 }
 
 const QUARTER_MS = 250;
-const everyQuarter = (tell: () => void) => {
-  const clock = setInterval(tell, QUARTER_MS);
-  return () => clearInterval(clock);
-};
+const everyQuarter = (tell: () => void) => every(QUARTER_MS, tell);
 const quarter = () => Math.floor(Date.now() / QUARTER_MS) * QUARTER_MS;
 const nobodyKnows = () => 0;
 
@@ -83,17 +82,22 @@ const MISSION = "Cancel Dave.";
 const STROKE_MS = 95;
 function Typed({ calm, sent }: { readonly calm: boolean; readonly sent: boolean }) {
   const [typed, setTyped] = useState(calm ? MISSION.length : 0);
-  const isDone = typed >= MISSION.length;
-  useEffect(() => {
-    if (isDone) return;
-    const next = setTimeout(() => {
-      sound.fx("click", 0.25);
-      setTyped((so) => so + 1);
-    }, STROKE_MS);
-    return () => clearTimeout(next);
-  }, [isDone, typed]);
+  const type = useCallback(
+    (sheet: HTMLElement | null) => {
+      if (!sheet || calm) return;
+      let strokes = 0;
+      const clock = every(STROKE_MS, () => {
+        sound.fx("click", 0.25);
+        strokes += 1;
+        setTyped(strokes);
+        if (strokes === MISSION.length) clock();
+      });
+      return clock;
+    },
+    [calm],
+  );
   return (
-    <span aria-hidden="true">
+    <span ref={type} aria-hidden="true">
       {MISSION.slice(0, typed)}
       <i className={sent ? "dv-caret dv-off" : "dv-caret"} />
     </span>
@@ -138,23 +142,35 @@ export default function Dave({ house }: { readonly house: House }) {
       const director = new Director(canvas, () => listeners.forEach((listener) => listener()));
       setBoss(director);
       document.fonts.load('900 100px "Bluebox Poster"', "Dave").then(() => director.retitle(), () => undefined);
+      house.stand(() => {
+        const card = roomRef.current?.querySelector(".dv-slab:not(.dv-wait) .dv-offer")?.getBoundingClientRect();
+        if (!card?.width) return null;
+        const small = innerWidth < 720 || innerHeight < 520, w = small ? 112 : 196;
+        return { x: card.right - w / 2 - (small ? 10 : 18), y: card.top - w * FEET + 1, w, a: 0 };
+      });
+      let isHeard: boolean | null = null;
+      const hear = () => {
+        const is = house.sound.get() && !house.resting.get();
+        if (is === isHeard) return;
+        isHeard = is;
+        sound.turn(is);
+      };
+      const leave = [
+        follow(house.resting, (on) => {
+          director.sleep(on);
+          hear();
+        }),
+        follow(house.sound, hear),
+      ];
       return () => {
+        for (const each of leave) each();
         director.stop();
+        sound.ask(false);
         sound.turn(false);
       };
     },
-    [listeners],
+    [house, listeners],
   );
-  useEffect(() => boss?.sleep(house.resting), [boss, house.resting]);
-  useEffect(() => sound.turn(house.sound), [house.sound]);
-  useEffect(() => {
-    house.stand(() => {
-      const card = roomRef.current?.querySelector(".dv-slab:not(.dv-wait) .dv-offer")?.getBoundingClientRect();
-      if (!card?.width) return null;
-      const small = innerWidth < 720 || innerHeight < 520, w = small ? 112 : 196;
-      return { x: card.right - w / 2 - (small ? 10 : 18), y: card.top - w * FEET + 1, w, a: 0 };
-    });
-  }, [house]);
 
   const calm = boss?.calm ?? false, seen = boss !== null && (!boss.works || (scene?.drawn ?? false)), beat = scene?.beat ?? 0, has = (f: string) => scene?.flags.includes(f) ?? false, end = beat === BEATS.length - 1;
   const said = seen && scene?.line ? <Said key={scene.line.part?.[0] ? scene.lineNo - 1 : scene.lineNo} line={scene.line} calm={calm} /> : null;

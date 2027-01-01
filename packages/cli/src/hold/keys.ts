@@ -13,6 +13,8 @@ export const UNKNOWN_NUMBER = "This number is not in the errand, so it is not gi
 export const NOT_NAMED = "The words you heard do not name this key, so it was not pressed. Take another key only when its own choice is right for what the caller wants, never because it is the one that is left. Otherwise say in words what is wanted, or answer [WAIT].";
 export const AN_OFFER_IS_TAKEN = "This key takes a call back or a survey, and that is never wanted. Press the key for waiting on this line or for no when one is named, otherwise answer [WAIT].";
 export const UNKNOWN_NAME = "This name of a person is not in the errand, so it is not given. Say the department or the reason for the call, or answer [WAIT].";
+export const NOT_HEARD_WHAT_FOR = "The ears missed what this key is for, so it was not pressed. Never guess it. Take another key only when its own choice was heard and is right, otherwise answer [WAIT].";
+export const ONLY_PLAYS_IT_AGAIN = "This key only plays the same announcement again, and you have heard all of it. Take the key whose choice fits best, such as the one for all other questions or for a person. If there is none, answer [WAIT].";
 export const NO_MENU = "No menu asked for keys or for a few words. Only [WAIT] or [PERSON] is right here.";
 export const TOO_LONG_FOR_A_MACHINE = "Too long. At most 8 words.";
 export const NOT_THE_TRUTH = "You are an AI. Never say that you are a person, and never ask to record.";
@@ -104,7 +106,7 @@ const A_LIST_OF_KEYS = new RegExp(`\\b${PRESSES}${BETWEEN} ${KEY}(?:(?:,| or| an
 const A_NAME_AND_ITS_KEY = new RegExp(`(?:^|[.;?!] )[\\p{L} ]{2,60}, ${KEY}(?= *(?:[.;,?!]|$))`, "gu");
 const SAYS_PRESS = new RegExp(`\\b${PRESSES}\\b`);
 
-function inPhoneKeys(said: string): string {
+export function inPhoneKeys(said: string): string {
   return said
     .toLowerCase()
     .replace(/['’]/g, " ")
@@ -142,7 +144,7 @@ const SAYS_YES = /\b(?:yes|accept|agree)\b/;
 const TOLD_BEHIND_THE_KEY = /^(?: (?:key|button|now))* (?:for|to|if|when|and)\b/;
 const TOLD_BEFORE_THE_KEY = /\b(?:for|to|if)\b/;
 
-function choiceOf(key: string, sentence: string): string {
+export function choiceOf(key: string, sentence: string): string {
   const named = keysNamed(sentence);
   const places = [...sentence.matchAll(/(?<![0-9*#])[0-9*#](?![0-9])/g)].filter(([one]) => named.has(one)).map(({ index }) => index);
   const at = places.findIndex((place) => sentence[place] === key);
@@ -206,7 +208,6 @@ interface Voice {
 
 export function withKeyTones<V extends Voice>(voice: V, rate: number, loudness: number): { readonly voice: V; readonly keysLine: (keys: string) => string } {
   const waiting = new Map<string, Uint8Array>();
-  let count = 0;
   return {
     voice: {
       ...voice,
@@ -221,8 +222,7 @@ export function withKeyTones<V extends Voice>(voice: V, rate: number, loudness: 
       },
     },
     keysLine: (keys) => {
-      count += 1;
-      const line = `(${keysInWords(keys)}, ${String(count)})`;
+      const line = `(${keysInWords(keys)})`;
       waiting.set(line, pcm16ToBytes(keyTones(keys, rate, loudness)));
       return line;
     },

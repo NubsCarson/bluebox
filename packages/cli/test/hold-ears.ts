@@ -36,6 +36,8 @@ export function createPretendEars(line: {
   readonly endTurns: boolean;
   readonly lateSteps: number;
   readonly wordsLateSteps: number;
+  readonly lateLastWord: string | undefined;
+  readonly lastWordLateSteps: number;
 }) {
   const known = new Map<Part, readonly Sentence[]>();
   const played = new Set<number>();
@@ -46,6 +48,15 @@ export function createPretendEars(line: {
   let words: readonly string[] = [];
   let since = 0;
   let restsAt = Number.POSITIVE_INFINITY;
+  let lastWord: { readonly atStep: number; readonly words: string } | undefined;
+  let lines = 0;
+
+  const withoutTheLastWord = (text: string): string => {
+    const { lateLastWord: late } = line;
+    if (late === undefined || !text.endsWith(` ${late}`)) return text;
+    lastWord = { atStep: line.step() + line.lastWordLateSteps, words: late };
+    return text.slice(0, -late.length).trim();
+  };
 
   const endTheTurn = () => {
     if (!isOpen) return;
@@ -53,7 +64,7 @@ export function createPretendEars(line: {
     const said = words.join(" ");
     words = [];
     try {
-      const text = line.change?.(said) ?? said;
+      const text = withoutTheLastWord(line.change?.(said) ?? said);
       heard.push(text);
       tell?.(text === "" ? { kind: "nothing" } : { kind: "said", words: text });
     } catch (cause: unknown) {
@@ -86,6 +97,7 @@ export function createPretendEars(line: {
 
   const listen: Listen = (onHeard) => {
     tell = onHeard;
+    lines += 1;
     return {
       play: (sound) => {
         const now = line.step();
@@ -105,16 +117,23 @@ export function createPretendEars(line: {
   return {
     listen,
     heard,
-    breakOff: () => {
+    lines: () => lines,
+    breakOff: (cause: Error = new Error("The line broke off.")) => {
       isOpen = false;
       words = [];
-      tell?.({ kind: "gone", cause: new Error("The line broke off.") });
+      tell?.({ kind: "gone", cause });
       tell = undefined;
     },
     hear: () => {
       if (line.step() >= restsAt) {
         restsAt = Number.POSITIVE_INFINITY;
         cutTheTurn();
+      }
+      if (lastWord !== undefined && line.step() >= lastWord.atStep) {
+        const { words: text } = lastWord;
+        lastWord = undefined;
+        tell?.({ kind: "began" });
+        tell?.({ kind: "said", words: text });
       }
       const now = line.step() - line.lateSteps;
       if (!played.has(now)) return;

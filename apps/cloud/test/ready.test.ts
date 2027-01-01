@@ -92,6 +92,22 @@ describe("Ready voices", () => {
     expect((await type(who, SKYLAR)).status).toBe(404);
   });
 
+  // spec/cloud/money.md, "Story: Pay first, then use / One press is spoken and paid once"
+  test("speak one press once, however often the browser sends it, and the next press again", async () => {
+    const { who, id } = await enter("fay");
+    await givePlan(cloud, id);
+    await giveMoney(cloud, id);
+    const press = (number: string, voiceId = "ready_skylar") => who.send("/api/cloud/speak", JSON.stringify({ text: "Happy birthday, Grandma!", voiceId, press: number }));
+    const both = await Promise.all([press("one"), press("one")]);
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409]);
+    await Promise.all(both.map((answer) => answer.arrayBuffer()));
+    expect(10_000_000 - (await moneyLeft(id))).toBe(2_400);
+    expect((await press("two", "ready_nobody")).status).toBe(404);
+    expect((await (await press("two")).arrayBuffer()).byteLength).toBe(CARTESIA_BYTES);
+    expect(10_000_000 - (await moneyLeft(id))).toBe(4_800);
+    expect((await press("")).status).toBe(400);
+  });
+
   test("speak with a key too, so the first call needs no copied voice", async () => {
     const { who, id, projectId } = await enter("eva");
     await givePlan(cloud, id);

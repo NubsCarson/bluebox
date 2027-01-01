@@ -260,7 +260,7 @@ describe("Listening live with Ink 2", () => {
     caller.send(Buffer.concat([spoken("goodbye"), quiet(7)]));
     await expect.poll(() => ink.linesOpen(), PATIENT).toBe(1);
     await expect.poll(() => [ink.linesOpen(), ink.closedPolitely() - polite], PATIENT).toEqual([0, 1]);
-    expect(await openHolds()).toBe(0);
+    await expect.poll(openHolds, PATIENT).toBe(0);
     await leaves(caller);
   }, 20_000);
 
@@ -295,17 +295,19 @@ describe("Listening live with Ink 2", () => {
     expect(before - (await moneyLeft())).toBe(2 * SECOND);
   });
 
-  test("ends with a plain reason when it is sent something else, or sound much faster than it is spoken", async () => {
+  test("ends with a plain reason when it is sent something else, or sound much faster than it is spoken, and leaves no line to the ears open", async () => {
     for (const wrong of ["hello", { type: "names", names: Array.from({ length: 101 }, (_, at) => `Name ${String(at)}`) }, { type: "names", names: ["a".repeat(1_201)] }]) {
       const caller = await calls();
       caller.tell(wrong as object);
       expect(await caller.closed).toBe(1008);
       expect(caller.told).toMatchObject([{ type: "refused", error: "BAD_REQUEST" }]);
     }
+    const opened = ink.opened.length;
     const hasty = await calls();
     hasty.send(quiet(500));
     expect(await hasty.closed).toBe(1008);
     expect(hasty.told.at(-1)).toMatchObject({ error: "TOO_LARGE", message: "Send the sound as it is spoken, not faster." });
+    await expect.poll(() => [ink.opened.length - opened, ink.linesOpen()], PATIENT).toEqual([1, 0]);
   });
 
   test("ends within the minute when listening is closed or the key is removed", async () => {

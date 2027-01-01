@@ -1,3 +1,4 @@
+import { onFrame } from "../clock.ts";
 import { SIDE } from "../Handset.tsx";
 import type { Stand } from "../room.ts";
 import type { Pool } from "./pool.ts";
@@ -95,11 +96,11 @@ export function pour({ stage, side, top, pad, pool }: Parts, to: 0 | 1, stand: (
     const step = (now: number) => {
       if (still-- > 0) {
         began = now;
-        return void requestAnimationFrame(step);
+        return void onFrame(step);
       }
       const t = clamp((now - began) / 1000 / seconds);
       pose(to ? t : 1 - t);
-      if (t < 1) return void requestAnimationFrame(step);
+      if (t < 1) return void onFrame(step);
       delete stage.dataset.pours;
       for (const { el } of homes) {
         el.style.transform = el.style.clipPath = "";
@@ -113,6 +114,6 @@ export function pour({ stage, side, top, pad, pool }: Parts, to: 0 | 1, stand: (
     };
     stage.dataset.pours = "";
     pose(to ? 0 : 1);
-    requestAnimationFrame(step);
+    onFrame(step);
   });
 }

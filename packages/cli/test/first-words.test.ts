@@ -19,6 +19,7 @@ import { createSentenceCutter } from "../src/sentences.ts";
 import { ONE_MOMENT, SAY_AGAIN, SORRY_GOODBYE, THANKS_GOODBYE, askInOneBreath, openHostedCall } from "../src/hosted-call.ts";
 import { connectHosted } from "../src/hosted.ts";
 import { KEEPS_NO_RECORDING } from "../src/the-truth.ts";
+import { inTheirOwnWords, lostFrom } from "../src/their-message.ts";
 import { withHostedDir } from "./call-rig.ts";
 import { KEY } from "./cloud-rig.ts";
 import { withTmpDir } from "./harness.ts";
@@ -67,6 +68,67 @@ describe('what the other side hears first (spec/call/index.md, "Story: Hear at o
       expect(read(wrong), wrong).toBe("");
     }
   });
+
+  test('a message is turned round in the words of the person, and only when nobody else is meant by "him" or "us" (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', () => {
+    for (const [task, said] of [
+      ["Tell Dan that I'm running ten minutes late", "Dave is running ten minutes late."],
+      ["please call Dan and let him know I\u2019ll be there at 5.", "Dave will be there at 5."],
+      ["Tell Dr. Lee that I can't come on Friday!", "Dave can't come on Friday."],
+      ["Tell Dan I have to work and I haven't eaten", "Dave has to work and Dave hasn't eaten."],
+      ["Let Ann know that my train is late and don't wait for me", "Dave's train is late and don't wait for Dave."],
+      ["Say that dinner is at six on Sunday.", "Dinner is at six on Sunday."],
+      ["Tell Dan that I love this place", ""],
+      ["Tell Dan that I'm bringing his coat", ""],
+      ["Tell Ann that we're late", ""],
+      ["Tell Dad that dinner is at six on Sunday and ask what he wants to drink.", ""],
+      ["Ask when they open. Tell them that I'm late.", ""],
+      ["Call Luigi's and tell Dan that I'm late", ""],
+      ["Tell them I'm calling about my order", ""],
+      ["Tell me when they close", ""],
+      ["Ask for a table for 4", ""],
+    ] as const) {
+      expect(inTheirOwnWords("Dave", task), task).toBe(said);
+    }
+  });
+
+  test('a word, a number and a "not" of a message are missed when they are gone, and nothing else is (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', () => {
+    for (const [task, sentence, lost] of [
+      ["Tell Dan that I'm running ten minutes late", "Dave is ten minutes late.", ["running"]],
+      ["Tell Dan that I'm running ten minutes late", "Dave is running 10 minutes late.", []],
+      ["Tell Dan that I'm running ten minutes late", "Dave is running late by a few minutes.", ["10"]],
+      ["Tell Ann that I can't come on Friday", "Dave can come on Friday.", ["not"]],
+      ["Tell Ann that I can't come on Friday", "Dave cannot come on Friday.", []],
+      ["Tell Ann that I love the blue coat", "Dave loves the blue coat.", []],
+      ["Tell Dad that dinner is at six on Sunday and ask what he wants to drink.", "Dinner is at 6 on Sunday, what would you like to drink?", []],
+      ["Tell them I want a table for 4 at 7", "Do you have a table for four at seven?", []],
+      ["Tell them I'm calling about my order", "Is there any news about Dave's order?", []],
+      ["Ask for a table for 4 on Friday", "Do you have a table for four?", []],
+      ["Tell me when they close", "When do you close?", []],
+    ] as const) {
+      expect(lostFrom(sentence, task), `${task} | ${sentence}`).toEqual(lost);
+    }
+  });
+
+  test('a message that the brain shortens is said in the words of the person, or written once more with the missing words (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', async () => {
+    await withHostedDir(async (_, cloud) => {
+      const engines = connectHosted({ address: cloud.url, key: KEY });
+      const asks = () => cloud.of("/v1/chat/completions").map(({ text }) => text);
+      const opening = async (task: string) => (await askInOneBreath(engines, "Dave", task)).words;
+      cloud.question = "Dave is ten minutes late.";
+      expect(await opening("Tell Dan that I'm running ten minutes late")).toBe("Hi, I'm calling for Dave. Dave is running ten minutes late.");
+      expect(asks()).toHaveLength(1);
+      cloud.question = "Dave is bringing your blue coat.";
+      expect(await opening("Tell Dan that I'm bringing his blue coat")).toBe("Hi, I'm calling for Dave. Dave is bringing your blue coat.");
+      expect(asks()).toHaveLength(2);
+      cloud.question = "Dave is bringing your coat.";
+      expect(await opening("Tell Dan that I'm bringing his blue coat")).toBe("Hi, I'm calling for Dave. Dave is bringing your coat.");
+      expect(asks()).toHaveLength(4);
+      expect(cloud.prompts.slice(-2).map((prompt) => prompt.endsWith('\nWrite "blue", too: Dave wrote that.'))).toEqual([false, true]);
+      cloud.refuse = (route) => (route === "/v1/chat/completions" ? "NO_MONEY" : undefined);
+      await expect(opening("Tell Dan that I'm running ten minutes late")).rejects.toMatchObject({ code: "NO_MONEY" });
+      engines.close();
+    });
+  }, 30_000);
 
   test('the opening is one piece of sound that is ready before anybody is called, and nothing of what the person wants is kept as sound (spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out")', async () => {
     await withHostedDir(async (dir, cloud) => {

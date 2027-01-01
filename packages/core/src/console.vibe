@@ -35,6 +35,15 @@ export interface PreparedCall {
   readonly command: string
 }
 
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The Call window of the Mac is pressed only for the number of this call, and waits no longer than a minute"
+export const PRESS_CALL = "Press Call in the small window at the top right of your Mac within a minute, or nobody is called."
+export const PRESS_THE_OTHER_CALL =
+  "The small window at the top right of your Mac is for another number, so Bluebox did not press it: close it, and press Call in the one for this call."
+
+export function asksForAPress(line: string): boolean {
+  return line === PRESS_CALL || line === PRESS_THE_OTHER_CALL
+}
+
 export type ConsoleCallEnd =
   | "TheyHungUp"
   | "YouHungUp"
@@ -44,6 +53,7 @@ export type ConsoleCallEnd =
   | "FreeCallOver"
   | "NoAnswer"
   | "NoPhone"
+  | "NotPressed"
   | "NobodyCame"
   | "Failed"
   | "MaybeOnTheLine"

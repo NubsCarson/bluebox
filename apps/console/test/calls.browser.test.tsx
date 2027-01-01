@@ -7,6 +7,7 @@ import type {} from "@vitest/browser-playwright";
 import { cdp, page, userEvent, type Locator } from "vitest/browser";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
+import { AGENT_LINE, START_LINE } from "../src/commands.ts";
 import { DENTIST, GOOD_KEY, HomeStandIn, MOM, ROSE, SAVED, SAYS_FIRST, TABLE, withPast } from "./home-stand-in.ts";
 import { looksRight } from "./looks.ts";
 import { LUIGIS } from "./pretend-town.ts";
@@ -393,18 +394,53 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await looksRight();
   });
 
+  // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs / Whoever wants to call finds the way, and never a closed door"
+  test("after paying, Make a call leads to the line for the AI agent, or says that the Mac is connected, and never to a download that is not there", async () => {
+    home.running = false;
+    cloud.enter("ann@example.com");
+    cloud.wallet = { ...cloud.wallet, left: 9_990_000, plan: { item: "Bluebox", paidUntil: 1_900_000_000, ending: false, open: true, cardSaidNo: false } };
+    open("/calls?to=start");
+    const start = () => document.querySelector("#start")?.textContent ?? "";
+    await expect.element(words("Give Bluebox to your AI agent")).toBeVisible();
+    await expect.element(page.getByText(AGENT_LINE, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Copy: Paste this into Claude Code/ })).toBeVisible();
+    await expect.element(words("No AI agent? An app for the Mac with a window of its own comes later.")).toBeVisible();
+    expect(start()).not.toMatch(/Get Bluebox|download is not ready|costs \$10/);
+    await looksRight();
+
+    cloud.signedIn = { ...cloud.enter("ann@example.com"), hasOwnMac: true };
+    open("/calls?to=start");
+    await expect.element(words("Your Mac is connected")).toBeVisible();
+    await expect.element(words("You can call now, in two ways:")).toBeVisible();
+    await expect.element(words("In Bluebox on your Mac.")).toBeVisible();
+    await expect.element(page.getByText(AGENT_LINE, { exact: true })).not.toBeVisible();
+    expect(words("Before you can call, you still need").elements()).toHaveLength(0);
+    await looksRight();
+
+    cloud.signedIn = { ...cloud.enter("ann@example.com"), hasOwnMac: true };
+    cloud.wallet = { ...cloud.wallet, left: 0, plan: { ...cloud.wallet.plan, item: null, open: false }, freeCall: { answer: "ItIsUsedUp", triesLeft: 0 } };
+    open("/calls?to=start");
+    await expect.element(words("A plan, so that you have minutes")).toBeVisible();
+  });
+
   test("the website says what calls are, what they cost and what they never do, and makes a key once", async () => {
     vi.stubEnv("VITE_BLUEBOX_MAC_APP_URL", "https://blueboxphone.com/Bluebox.dmg");
     home.running = false;
     open("/calls");
     await expect.element(title("Calls from your own phone")).toBeVisible();
-    for (const said of ["It says first for whom it calls: ", "It calls when you press Go, and only then.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it works only with an iPhone and a Mac with an Apple chip."]) {
+    for (const said of ["It says first for whom it calls: ", "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.", "called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it works only with an iPhone and a Mac with an Apple chip."]) {
       await expect.element(words(said).first()).toBeVisible();
     }
     await expect.element(link("Download Bluebox")).toHaveAttribute("href", "https://blueboxphone.com/Bluebox.dmg");
-    await expect.element(words("curl -fsSL")).not.toBeVisible();
+    await expect.element(page.getByText(AGENT_LINE, { exact: true })).toBeVisible();
+    await expect.element(page.getByText(START_LINE, { exact: true })).not.toBeVisible();
     expect(document.querySelector("main")?.textContent).not.toMatch(/hold music|a free one/i);
     await looksRight();
+    cloud.signupsOpen = false;
+    open("/calls");
+    await expect.element(words("You find it here from the day on which Bluebox opens.")).toBeVisible();
+    expect(page.getByText(AGENT_LINE, { exact: true }).elements()).toHaveLength(0);
+    cloud.signupsOpen = true;
     expect(button("Make my key").elements()).toHaveLength(0);
     open("/calls?to=key");
     await press(page.getByRole("main").getByRole("link", { name: "Sign in" }));
@@ -426,7 +462,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(button("Make my key")).toBeVisible();
     expect(page.getByText(NEW_KEY, { exact: true }).elements()).toHaveLength(0);
 
-    for (const [path, says] of [["/", "It can call for you, too"], ["/plans", "$9.99 is about 140 minutes of calls, or about 99 minutes of typed speech."], ["/call", "This website can't call for you."], ["/set-up", "This website can't call for you."]] as const) {
+    for (const [path, says] of [["/", "It can call for you, too"], ["/", "Or just tell your AI agent"], ["/plans", "$9.99 is about 140 minutes of calls, or about 99 minutes of typed speech."], ["/call", "This website can't call for you."], ["/set-up", "This website can't call for you."]] as const) {
       open(path);
       await expect.element(words(says)).toBeVisible();
       await looksRight();
@@ -702,7 +738,7 @@ describe("Go is the yes", () => {
     await write("Mom", "Ask about the refund. The booking code is K7Q2MX.");
     await expect.element(title("Is this right?")).toBeVisible();
     await expect.element(page.getByRole("region", { name: "This call" })).toMatchTextContent("What it may tell themK7Q2MX");
-    await expect.element(words("You have about 8 minutes left.")).toBeVisible();
+    await expect.element(words("You have about 8 minutes of calls left.")).toBeVisible();
     await looksRight();
     const call = button("Yes, call Mom");
     await press(call);

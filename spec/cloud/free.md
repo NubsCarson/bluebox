@@ -10,7 +10,7 @@ Everybody gets one real call before paying. It needs no card, it speaks with a r
 
 An account counts by its email address, however the address is written, also after it was deleted and opened again. A Mac counts by a number that the program on it made by chance and keeps. The number itself never leaves the Mac. The program sends only a keyed fingerprint of it, together with its key, and the service keeps only a second keyed fingerprint of that. Both fingerprints, of the address and of the Mac, are kept as long as the account is there, and 180 days after it was deleted. Either one is enough for a no: a new account on a Mac that had its free call has none, and neither has an old account on a new Mac. Without the fingerprint of a Mac there is no free call, so a key alone, in a program of somebody else, does not get one.
 
-One free call runs at a time. Every call that went out is a try, and a wish that was written and not dialed is none. When a try reached nobody, the free call is still there: nobody picked up, only a machine did, the iPhone was not there, or something failed on our side. Three tries are the most. The program on the Mac says how the call ended, because only it knows. When it says nothing, for example because the Mac was switched off, the service decides by itself: a line on which it heard words counts as a call that reached somebody.
+One free call runs at a time. Every call that went out is a try, and a wish that was written and not dialed is none. It is none either when the Mac asked in its small window whether to call and nobody [pressed Call](../call/index.md) there. When a try reached nobody, the free call is still there: nobody picked up, only a machine did, the iPhone was not there, or something failed on our side. Three tries are the most. The program on the Mac says how the call ended, because only it knows. When it says nothing, for example because the Mac was switched off, the service decides by itself: a line on which it heard words counts as a call that reached somebody.
 
 That is only a guess, and the word of the Mac counts more. When the internet breaks in the middle of a call, the Mac cannot say at once that nobody was reached. So it keeps that and says it again before it asks for the next call, and then the free call is there again. What the Mac has said once stays.
 
@@ -287,3 +287,27 @@ pure def lawACallNeverCostsMoreThanWasSetAside(spent: int, held: int, amount: in
 A copied voice needs a plan. When somebody without a plan has copied one already, the free call still speaks with a [ready voice](./voices.md). When a wish names several places, the free call goes to the first one that answers. The others are not called, and the page says so.
 
 What the person reads before the call and after the answer stands on [the page for calls](../console/calls.md).
+
+```quint
+type SpeaksInTheCall = AReadyVoice | TheirOwnCopy
+
+pure val placesLeftValues = Set(0, 1, 4)
+
+pure def speaksInTheCall(isFree: bool, pickedTheirCopy: bool): SpeaksInTheCall =
+  if (isFree or not(pickedTheirCopy)) AReadyVoice else TheirOwnCopy
+
+pure def callsTheNextPlace(isFree: bool, somebodyWasReached: bool, placesLeft: int): bool =
+  placesLeft > 0 and not(isFree and somebodyWasReached)
+
+pure def showsThePrice(isFree: bool, answerIsThere: bool): bool =
+  isFree and answerIsThere
+
+pure def lawAFreeCallNeverSpeaksWithACopy(pickedTheirCopy: bool): bool =
+  speaksInTheCall(true, pickedTheirCopy) == AReadyVoice
+
+pure def lawAFreeCallReachesOnePlace(placesLeft: int): bool =
+  not(callsTheNextPlace(true, true, placesLeft))
+
+pure def lawNoPriceStandsBeforeTheAnswer(isFree: bool): bool =
+  not(showsThePrice(isFree, false))
+```

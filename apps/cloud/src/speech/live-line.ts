@@ -31,6 +31,8 @@ export interface LiveLine {
   readonly isGone: () => boolean;
   /** @throws {never} */
   readonly cut: () => void;
+  /** @throws {never} */
+  readonly untilNothingOpens: () => Promise<void>;
 }
 
 /** @throws {never} */
@@ -303,5 +305,6 @@ export function openLiveLine(
       if (ears !== undefined) hangUp(ears.socket);
       ears = undefined;
     },
+    untilNothingOpens: untilAllIsSent,
   };
 }

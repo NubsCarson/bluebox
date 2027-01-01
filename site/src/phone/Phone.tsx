@@ -1,14 +1,14 @@
 import "./phone.css";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
-import { GlassLayer, GlassStyles, type GlassOptics } from "../glass/index.ts";
-import { COHESION } from "../glass/engine.ts";
+import { useCallback, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
+import { COHESION, GlassLayer, GlassStyles, type GlassOptics } from "@bilalgursen/liquid-glass";
 import { Blue } from "../Handset.tsx";
 import { InLine } from "../InLine.tsx";
 import { useMyPlace } from "../line.ts";
 import { FIRST_CALL, KEYS, pageOf, pageOfKey } from "../pages.ts";
 import { href, placeNow } from "../place.ts";
 import type { Stand } from "../room.ts";
-import { useSound } from "../sound.ts";
+import { live } from "../sound.ts";
+import { follow } from "../told.ts";
 import { Player, type Shown } from "./player.ts";
 import { makePool } from "./pool.ts";
 import { POSTER } from "./poster.ts";
@@ -59,46 +59,6 @@ function firstShown(): Shown {
   const { kind, key } = pageOf(path);
   const scene = kind === "phone" ? (SHORT[path] ?? LOST) : MENU;
   return { scene, beat: scene.beats.at(-1) ?? scene.beats[0], key: kind === "phone" ? key : "" };
-}
-
-function useWarmUp(player: Player, awake: boolean) {
-  const [warms, setWarms] = useState(false);
-  const [isWarm, setIsWarm] = useState(false);
-  if (awake && !isWarm) setIsWarm(true);
-  useEffect(() => {
-    if (isWarm) return;
-    let ends = 0;
-    const begins = setTimeout(() => {
-      setWarms(true);
-      player.pool?.gate(-999, -999, 0.01);
-      ends = window.setTimeout(() => {
-        setIsWarm(true);
-        player.pool?.gate(0, 0, 0);
-      }, 500);
-    }, 2400);
-    return () => {
-      clearTimeout(begins);
-      clearTimeout(ends);
-    };
-  }, [isWarm, player]);
-  return warms && !isWarm;
-}
-
-function useWaves(player: Player, awake: boolean) {
-  useEffect(() => {
-    if (!awake) return;
-    let frame = 0;
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      player.waves(now);
-    };
-    frame = requestAnimationFrame(tick);
-    const timer = setTimeout(() => player.pool?.warm([...new Set(Object.values(SHORT).flatMap(({ beats }) => beats.flatMap(({ picture }) => picture?.src ?? [])))]), 1200);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [awake, player]);
 }
 
 function Print({ note: [first, second, ...doors], ref }: { readonly note: Note; readonly ref: Ref<HTMLDivElement> }) {
@@ -166,13 +126,11 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
   const [shown, setShown] = useState(firstShown);
   const [pulses, setPulses] = useState<Readonly<Record<string, number>>>({});
   const [awake, setAwake] = useState(false);
+  const [warms, setWarms] = useState(false);
   const [keyless, setKeyless] = useState(false);
-  const [player] = useState(() => new Player(shown, { shown: setShown, pulse: (key) => setPulses((all) => ({ ...all, [key]: (all[key] ?? 0) + 1 })), awake: setAwake, keyless: setKeyless, ink: onInk }));
+  const [player] = useState(() => new Player(shown, { shown: setShown, pulse: (key) => setPulses((all) => ({ ...all, [key]: (all[key] ?? 0) + 1 })), awake: setAwake, warms: setWarms, keyless: setKeyless, ink: onInk }));
   const plain = useSyncExternalStore(player.subscribe, player.plain, () => false);
-  const warms = useWarmUp(player, awake);
-  useWaves(player, awake);
 
-  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLImageElement>(null);
@@ -182,13 +140,21 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
   const noteRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useLayoutEffect(() => {
-    const [stage, surface, side, top, left, right, pad, note] = [stageRef.current, canvasRef.current, sideRef.current, topRef.current, leftRef.current, rightRef.current, padRef.current, noteRef.current];
+  const show = useCallback((stage: HTMLDivElement | null) => {
+    const [surface, side, top, left, right, pad, note] = [canvasRef.current, sideRef.current, topRef.current, leftRef.current, rightRef.current, padRef.current, noteRef.current];
     if (!stage || !surface || !side || !top || !left || !right || !pad || !note) return;
     player.hold({ stage, side, top, left, right, pad, note });
     const pool = makePool(surface, matchMedia("(prefers-reduced-motion: reduce)").matches, Math.min(2, devicePixelRatio), player.look);
     player.fill(pool);
-    if (!pool) return;
+    const unheard = follow(live, (isLive) => {
+      if (!isLive) player.hush();
+    });
+    const leave = () => {
+      unheard();
+      player.leave();
+    };
+    player.warmUp();
+    if (!pool) return leave;
     pool.resize(stage.clientWidth, stage.clientHeight);
     const lost = () => {
       pool.destroy();
@@ -203,6 +169,7 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
       watch.disconnect();
       pool.destroy();
       player.empty();
+      leave();
     };
   }, [player]);
 
@@ -235,24 +202,6 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
     padRef.current?.querySelector<HTMLElement>('[data-key="1"]')?.focus({ preventScroll: true });
   }, [player]);
 
-  const wish = useSound();
-  useEffect(() => {
-    if (wish === false) player.hush();
-  }, [player, wish]);
-  useEffect(() => () => player.leave(), [player]);
-
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!awake || !stage) return;
-    const stop = (event: Event) => event.cancelable && event.preventDefault();
-    stage.addEventListener("wheel", stop, { passive: false });
-    stage.addEventListener("touchmove", stop, { passive: false });
-    return () => {
-      stage.removeEventListener("wheel", stop);
-      stage.removeEventListener("touchmove", stop);
-    };
-  }, [awake]);
-
   const trailRef = useRef<readonly [number, number]>([0, 0]);
   const onMove = (event: ReactPointerEvent) => {
     const [x, y] = [event.clientX, event.clientY];
@@ -266,7 +215,7 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
   const { scene, beat } = shown;
   const world = beat.world ?? scene.world;
   return (
-    <div ref={stageRef} role={menu ? "dialog" : "group"} aria-modal={menu || undefined} aria-label={menu ? "Menu" : "The phone"} className="bb-stage" style={{ "--ink": world.ink, "--under": world.under } as CSSProperties} data-awake={awake || undefined} data-warms={warms || undefined} data-keyless={keyless || undefined} data-dark={world.dark} data-bare={beat.bare || undefined} data-picture={!!beat.picture || undefined} data-plain={plain || undefined} data-form={scene.form || undefined} inert={!awake} onPointerMove={onMove}>
+    <div ref={show} role={menu ? "dialog" : "group"} aria-modal={menu || undefined} aria-label={menu ? "Menu" : "The phone"} className="bb-stage" style={{ "--ink": world.ink, "--under": world.under } as CSSProperties} data-awake={awake || undefined} data-warms={warms || undefined} data-keyless={keyless || undefined} data-dark={world.dark} data-bare={beat.bare || undefined} data-picture={!!beat.picture || undefined} data-plain={plain || undefined} data-form={scene.form || undefined} inert={!awake} onPointerMove={onMove}>
       <GlassStyles />
       <canvas ref={canvasRef} className="bb-pool" aria-hidden />
       <div ref={sideRef} className="bb-flies" aria-hidden>

@@ -17,6 +17,7 @@ export function menuPrompt(menu: {
   readonly mayBeAMenu: boolean;
   readonly isOver: boolean;
   readonly named: readonly string[];
+  readonly missed: readonly string[];
 }): string {
   return [
     "You are on a phone call for somebody. Until now nobody was there, only recordings, menus or music.",
@@ -28,6 +29,7 @@ export function menuPrompt(menu: {
     menu.mayBeAMenu
       ? `[KEYS n], with the right key in place of n, presses phone keys for a recorded menu. ${menu.named.length === 0 ? "The words name no single key." : `The words name only these single keys, no other single key works: ${menu.named.join(" ")}.`} Read every choice and take the one that is for what the caller wants. If there is none, take the one for all other questions, a person or an operator.${menu.isOver ? "" : " If no choice is really right yet, answer [WAIT]."}`
       : "",
+    menu.missed.length === 0 ? "" : `The ears missed what these keys are for: ${menu.missed.join(" ")}. Never guess it. When the right choice may be one of them, press the key for hearing it again if there is one, otherwise answer [WAIT].`,
     menu.mayBeAMenu
       ? "If the recording asks for a number, such as an extension or a member number, and that number stands in what the caller wants, type the whole number, before any single key, with # at the end if it asks for pound. If the caller did not give it, never make one up: take the way for people who do not know it."
       : "",

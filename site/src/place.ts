@@ -72,9 +72,9 @@ export const standAt = (path: string) => {
   here = { path, menu: false };
 };
 
-const subscribe = (tell: () => void) => {
+export const watchPlace = (tell: () => void) => {
   listeners.add(tell);
   return () => void listeners.delete(tell);
 };
 export const placeNow = () => here;
-export const usePlace = () => useSyncExternalStore(subscribe, placeNow, placeNow);
+export const usePlace = () => useSyncExternalStore(watchPlace, placeNow, placeNow);

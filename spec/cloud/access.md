@@ -37,7 +37,8 @@ type Access = {
   keyIds: Set[str],
   keys: str -> KeyRecord,
   inLine: Set[str],
-  invited: Set[str]
+  invited: Set[str],
+  tookAway: Set[str]
 }
 
 pure val ownerEmail = "owner@example.com"
@@ -53,7 +54,8 @@ pure val initial: Access = {
   keyIds: Set(),
   keys: Map(),
   inLine: Set(),
-  invited: Set()
+  invited: Set(),
+  tookAway: Set()
 }
 
 pure val noCode: SignInCode = { email: "", tries: 0, status: CodeDead, expiresAt: 0 }
@@ -106,7 +108,8 @@ pure def tryCode(s: Access, codeId: str, right: bool, agreed: bool): Access = {
       codes: s.codes.put(codeId, { ...code, status: CodeUsed }),
       accounts: s.accounts.union(Set(code.email)),
       inLine: s.inLine.exclude(Set(code.email)),
-      invited: s.invited.exclude(Set(code.email))
+      invited: s.invited.exclude(Set(code.email)),
+      tookAway: s.tookAway.exclude(Set(code.email))
     }
   else
     {
@@ -168,7 +171,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A stranger cannot use up a person's sign-in codes
 
-Codes are counted for each mailbox and network together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. All such browsers of one mailbox together may ask as often as all strangers together. So one person who signs in with ever new browsers cannot use up the letters for everybody. That browser is known by a second cookie. It holds no address, signs nobody in, stays for a year, and goes when the account is deleted.
+Codes are counted for each mailbox and network together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. All such browsers of one mailbox together may ask as often as all strangers together. So one person who signs in with ever new browsers cannot use up the letters for everybody. That browser is known by a second cookie. It holds no address, signs nobody in, stays for a year, and goes when the account is deleted or when the person signs out everywhere.
 
 One mailbox can be written in several ways. What stands behind a plus sign does not count, and neither does the second name of a mail company, like googlemail.com for gmail.com. Dots do not count at Gmail. At every other company ann.b and annb can be two people, so there they are two mailboxes.
 
@@ -205,7 +208,7 @@ Who wants to come later leaves an email address, and nothing else. The answer is
 
 The owner page shows how many people are in line. One press lets the ten in who have waited longest. The owner can also type an address and invite somebody who never stood in line. Both open an account while sign-ups are closed, for this address only. While everything is stopped, or payments are still tests, nobody can be let in, and an invitation waits.
 
-Who is let in gets one mail and never a second one. It is tried again every five minutes until it went out. It says that it is their turn, and it has a link that takes the address away. An address that the company which sends our mails refuses by name is taken off the list, because no code could reach it either. Until then nobody in line gets a mail, except when they ask for that link on the page. One mailbox gets that mail at most once a day. A link takes the address away at once, for somebody who waits and for somebody who was let in. It works only from the mailbox itself, and only the newest one works. When the account opens, the address leaves the line by itself. Who neither comes nor leaves is taken off the list a year after getting in line, or a year after being let in.
+Who is let in gets one mail and never a second one. It is tried again every five minutes until it went out. It says that it is their turn, and it has a link that takes the address away. An address that the company which sends our mails refuses by name is taken off the list, because no code could reach it either. Until then nobody in line gets a mail, except when they ask for that link on the page. One mailbox gets that mail at most once a day. A link takes the address away at once, for somebody who waits and for somebody who was let in. It works only from the mailbox itself, and only the newest one works. An address that was taken away stays away. Whoever types it in again, the person or somebody else, gets the same answer as everybody, and it is not written down and gets no mail. The owner cannot invite it either, and is told why. For this the service keeps a keyed fingerprint of the mailbox and no address. Only an account that the person opens with a code from that mailbox ends it. When the account opens, the address leaves the line by itself. Who neither comes nor leaves is taken off the list a year after getting in line, or a year after being let in.
 
 ```quint
 pure val letInAtOnce = 10
@@ -241,24 +244,36 @@ pure def lawOneNetworkDoesNotFillTheLine(placesOfTheMailbox: int, addressesOfThe
 pure def isKnown(s: Access, email: str): bool =
   s.accounts.contains(email) or s.inLine.contains(email) or s.invited.contains(email)
 
-pure def canGetInLine(s: Access, email: str): bool = email != "" and not(isKnown(s, email))
+pure def canGetInLine(s: Access, email: str): bool =
+  email != "" and not(isKnown(s, email)) and not(s.tookAway.contains(email))
 pure def getInLine(s: Access, email: str): Access = { ...s, inLine: s.inLine.union(Set(email)) }
 
 pure def canLetIn(s: Access, email: str): bool =
-  email != "" and not(s.accounts.contains(email)) and not(s.invited.contains(email))
+  email != "" and not(s.accounts.contains(email)) and not(s.invited.contains(email)) and not(s.tookAway.contains(email))
 pure def letIn(s: Access, email: str): Access =
   { ...s, inLine: s.inLine.exclude(Set(email)), invited: s.invited.union(Set(email)) }
 
 pure def canLeaveLine(s: Access, email: str): bool = s.inLine.contains(email) or s.invited.contains(email)
 pure def leaveLine(s: Access, email: str): Access =
-  { ...s, inLine: s.inLine.exclude(Set(email)), invited: s.invited.exclude(Set(email)) }
+  {
+    ...s,
+    inLine: s.inLine.exclude(Set(email)),
+    invited: s.invited.exclude(Set(email)),
+    tookAway: s.tookAway.union(Set(email))
+  }
 
 pure def alwaysAnAddressStandsInOnePlace(s: Access): bool =
   s.inLine.forall(e => e != "" and not(s.invited.contains(e)) and not(s.accounts.contains(e))) and
   s.invited.forall(e => e != "" and not(s.accounts.contains(e)))
 
+pure def alwaysWhoTookTheAddressAwayGetsNoMail(s: Access): bool =
+  s.tookAway.forall(e => not(s.inLine.contains(e)) and not(s.invited.contains(e)))
+
 pure def stepOnlyTheOwnerLetsSomebodyIn(before: Access, via: str, after: Access): bool =
   after.invited.forall(e => before.invited.contains(e) or via == "letIn")
+
+pure def stepOnlyAnAccountBringsAnAddressBack(before: Access, after: Access): bool =
+  before.tookAway.forall(e => after.tookAway.contains(e) or after.accounts.contains(e))
 
 pure def sometimesSomebodyComesInWhileSignupsAreClosed(s: Access): bool =
   not(s.signupsOpen) and s.accounts.contains("ann@example.com")
@@ -368,7 +383,7 @@ pure def lawAnErrorOfTheCompanyCountsAtOnce(companyErrors: int, unclearAddresses
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A person's own Mac gets its key without anybody copying one. The program on the Mac keeps a secret and shows our page only the hash of it. The signed-in person says on the page that this is their Mac, and the page hands a short code of ten letters and digits, which belongs to this hash, back to the program on the same Mac. The page never shows the code. The program trades the code and its secret for a new key and says whose account it is. When this account has neither a plan nor the free call, the same page goes on to the plans. Without the secret the code is worth nothing. It works once, for ten minutes, and a new code, signing out everywhere or closing the account ends it. That key stands in the list like the others and can be removed at once. It is the only kind of key that counts as the person's own Mac, which may also [look after their voices](./voices.md). A key that was shown on a page to be copied never becomes one. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. With a key a program can also read how much money is left, which plan with calls is open and until when it is paid, and whether the [free call](./free.md) is still there. Only the person's own Mac also reads the email address of the account. Reading that changes nothing and costs nothing.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A person's own Mac gets its key without anybody copying one. The program on the Mac keeps a secret and shows our page only the hash of it. The page shows a word, and the person has read the same one in Bluebox or in the chat with their AI agent. Only when it is the same word do they say that this is their Mac, and who was told no word is asked to say no. Then the page hands a short code of ten letters and digits, which belongs to this hash, back to the program on the same Mac. The page never shows the code. The program trades the code and its secret for a new key and says whose account it is. It asks at once what this account may do, with the [fingerprint of the Mac](./free.md) like every other question, because without it the service knows of no free call. Only when this account has neither a plan nor the free call does the same page go on to the plans. Everybody else reads that this is their Mac now and goes back to Bluebox or to their agent. Without the secret the code is worth nothing. It works once, for ten minutes, and a new code, signing out everywhere or closing the account ends it. That key stands in the list like the others and can be removed at once. It is the only kind of key that counts as the person's own Mac, which may also [look after their voices](./voices.md). A key that was shown on a page to be copied never becomes one. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. With a key a program can also read how much money is left, which plan with calls is open and until when it is paid, and whether the [free call](./free.md) is still there. Only the person's own Mac also reads the email address of the account. Reading that changes nothing and costs nothing.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =

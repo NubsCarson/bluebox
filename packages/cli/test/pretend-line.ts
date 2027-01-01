@@ -18,9 +18,14 @@ interface Plan {
   readonly parts: readonly Part[];
 }
 
-interface Turn {
+interface Spoken {
   readonly sound: string;
   readonly rate: number;
+  readonly to: number;
+}
+
+interface Pressed {
+  readonly keys: string;
   readonly to: number;
 }
 
@@ -41,9 +46,9 @@ async function until(ready: () => boolean, mostMs = Number.POSITIVE_INFINITY): P
   return true;
 }
 
-function turns(): readonly Turn[] {
+function turns(): readonly (Spoken | Pressed)[] {
   if (!has("heard")) return [];
-  return fs.readFileSync(place("heard"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as Turn);
+  return fs.readFileSync(place("heard"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as Spoken | Pressed);
 }
 
 function soundOf(part: Part, number: number): Int16Array {
@@ -65,7 +70,9 @@ function nameOf(part: Part): string {
   return part.what === "hears" ? "listens" : part.what;
 }
 
-async function keysIn({ sound, rate }: Turn): Promise<string> {
+async function keysIn(turn: Spoken | Pressed): Promise<string> {
+  if ("keys" in turn) return turn.keys;
+  const { sound, rate } = turn;
   const { createOldKeyReader } = await import("./hold-line.ts");
   let keys = "";
   const pcm = new Int16Array(new Uint8Array(fs.readFileSync(sound)).buffer);

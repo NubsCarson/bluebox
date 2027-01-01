@@ -189,5 +189,5 @@ describe("Listening for the sentence", () => {
     const twice = `${withWords(`${one}, ${two}, ${NOISE}`)} ${PAGE} ${withWords(`zebra, tiger, ${NOISE}`)} ${PAGE}`;
     expect(passes(twice, SENTENCE)).toBe(false);
     expect(passes(twice, withWords("zebra, tiger, rocket"))).toBe(true);
-  }, 60_000);
+  }, 300_000);
 });

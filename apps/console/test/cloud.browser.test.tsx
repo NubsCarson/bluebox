@@ -240,7 +240,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await button("Speak it").click();
     const save = link("Save the sound file");
     await expect.element(save).toHaveAttribute("download", "bluebox-happy-birthday-grandma.wav");
-    expect(standIn.spoken).toEqual([{ text: "Happy birthday, Grandma!", voiceId: standIn.voices[0]?.id }]);
+    expect(standIn.spoken).toEqual([{ text: "Happy birthday, Grandma!", voiceId: standIn.voices[0]?.id, press: expect.stringMatching(/^[\w-]{36}$/) as string }]);
     await looksRight();
     const file = await (await saved(save.element() as HTMLAnchorElement)).arrayBuffer();
     expect(new TextDecoder("latin1").decode(file.slice(0, 200))).toMatch(/^RIFF.{4}WAVEfmt .*LIST.*AI-made speech.*data/s);
@@ -511,6 +511,27 @@ describe("When something goes wrong", () => {
     open("/billing");
     await expect.element(words("Cancelled. It works until")).toBeVisible();
     expect(page.getByRole("region", { name: "Keep going" }).elements()).toHaveLength(0);
+  });
+
+  // spec/cloud/money.md, "Story: Pay first, then use / Who leaves in the first week reads that unused money comes back"
+  test("who deletes the account in the first week reads that the unused money comes back and how to get it, and later that it goes", async () => {
+    customer();
+    standIn.wallet = { ...standIn.wallet, left: 9_736_222, moneyBackUntil: 1_798_500_000 };
+    open("/account");
+    await expect.element(page.getByText("You have not used $9.74 yet, and you get that back until", { exact: false })).toBeVisible();
+    const letter = new URL(page.getByRole("link", { name: "Ask for my $9.74 back" }).element().getAttribute("href") ?? "");
+    expect([letter.protocol, letter.pathname, letter.searchParams.get("subject")]).toEqual(["mailto:", "help@example.com", "Money back"]);
+    expect(letter.searchParams.get("body")).toContain("give me back the $9.74 that I did not use. My account is ann@example.com.");
+    await looksRight();
+    await button("Delete account and everything in it").click();
+    await expect.element(page.getByText("You still have $9.74 to spend, and you get it back. Write to us for it before you do this.", { exact: false })).toBeVisible();
+
+    standIn.wallet = { ...standIn.wallet, moneyBackUntil: null };
+    open("/account");
+    await button("Delete account and everything in it").click();
+    await expect.element(page.getByText("You still have $9.74 to spend. It goes with the account.", { exact: false })).toBeVisible();
+    expect(page.getByRole("link", { name: /^Ask for my/ }).elements()).toHaveLength(0);
+    expect(container?.textContent).not.toContain("9.736222 to spend");
   });
 
   test("an unknown payment is not called paid, and can be checked again", async () => {
@@ -907,6 +928,22 @@ describe("Making and using a voice", () => {
     expect(standIn.spoken).toHaveLength(2);
   });
 
+  // spec/cloud/money.md, "Story: Pay first, then use / One press is spoken and paid once"
+  test("a press that the browser sends twice is paid once, and the page says what it cost", async () => {
+    customer();
+    standIn.addVoice();
+    open("/create");
+    await page.getByLabelText("Your words").fill("Hello there, hello there, hello there");
+    lose = async (request) => {
+      if (request.url.endsWith("/api/cloud/speak")) await standIn.answer(request.clone());
+      return false;
+    };
+    await button("Speak it").click();
+    await expect.element(words("was charged for the part that was made. If you speak this text again, you pay again.")).toBeVisible();
+    lose = () => false;
+    expect(standIn.spoken).toHaveLength(1);
+  });
+
   test("a cost that nobody can see yet is not called free, and a text that never left is", async () => {
     customer();
     standIn.addVoice();
@@ -1028,7 +1065,7 @@ describe("Making and using a voice", () => {
     await page.getByLabelText("Your words").fill("Happy birthday, Grandma!");
     await button("Speak it").click();
     await expect.element(link("Save the sound file")).toBeVisible();
-    expect(standIn.spoken).toEqual([{ text: "Happy birthday, Grandma!", voiceId: "ready_archie" }]);
+    expect(standIn.spoken).toMatchObject([{ text: "Happy birthday, Grandma!", voiceId: "ready_archie" }]);
   });
 
   test("copying that is closed says so, and offers no recording", async () => {

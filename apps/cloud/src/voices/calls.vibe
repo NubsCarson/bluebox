@@ -127,6 +127,19 @@ effect function preview(asked: Asked): Response!Refused {
 }
 
 // spec/cloud/voices.md, "Story: Speak with my own copied voice / Before paying a person has one voice and one fixed sentence, and a plan with money opens the rest"
+// spec/cloud/money.md, "Story: Pay first, then use / One press is spoken and paid once"
+effect function onlyOnce({ env, now }: Asked, accountId: string, press: unknown): void!Refused {
+  if (press === undefined) {
+    return
+  }
+  if (typeof press !== "string" || press === "" || press.length > LONGEST_ID) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+  if (!(try hasRoom(env.DB, "speak-press", `${accountId}:${press}`, now))) {
+    throw new Refused({ code: "SAME_PRESS" })
+  }
+}
+
 effect function speak(asked: Asked): Response!Refused {
   const { person, body } = try personWith(asked, MAX_JSON_BYTES, readPersonHere)
   const fields = try readFields(requestWith(asked.request, body))
@@ -141,6 +154,7 @@ effect function speak(asked: Asked): Response!Refused {
   if (copies === undefined) {
     throw new Refused({ code: "NOT_FOUND" })
   }
+  try onlyOnce(asked, person.accountId, fields.press)
   return try say(asked, payer, copies, text, "pcm")
 }
 

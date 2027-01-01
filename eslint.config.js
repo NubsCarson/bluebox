@@ -7,16 +7,6 @@ import tseslint from "typescript-eslint";
 import vibelang from "vibelang/eslint";
 import { vibestackConfig } from "vibestack/eslint";
 
-const WEBSITE = [
-  "site/*.{mjs,ts}",
-  "site/test/!(walk).test.ts",
-  "site/src/!(House|Paper|Plain|fetched|pages|useHandset|walk).{ts,tsx}",
-  "site/src/phone/!(Phone|canvas|player|pool|pour).{ts,tsx}",
-  "site/src/rooms/call/!(Page|machine).{ts,tsx}",
-  "site/src/rooms/dave/!(Page|director|sound|stage).{ts,tsx}",
-  "site/src/rooms/pile/!(Page|pile|render).{ts,tsx}",
-];
-
 export default [
   ...vibestackConfig({
     root: import.meta.dirname,
@@ -24,7 +14,6 @@ export default [
     plugins: { js, tseslint, vibelang, react, reactHooks, boundaries, tailwind },
     commented: {},
     scheduled: {},
-    ignores: ["site/src/glass/"],
-    own: ["apps/**", "packages/**", ...WEBSITE],
+    own: ["apps/**", "packages/**", "site/**"],
   }),
 ];

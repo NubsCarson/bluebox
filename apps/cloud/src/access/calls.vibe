@@ -148,7 +148,7 @@ export const accessPersonCalls: PersonHandlers<
       sql(asked.env.DB, "DELETE FROM sessions WHERE account_id = ?", person.accountId),
       sql(asked.env.DB, "DELETE FROM key_codes WHERE project_id IN (SELECT id FROM projects WHERE account_id = ?)", person.accountId),
     ])
-    return { gives: null, cookies: [NO_COOKIE] }
+    return { gives: null, cookies: [NO_COOKIE, FORGET_BROWSER] }
   },
   "POST /api/cloud/passkeys": effect (asked, person) => {
     try mayAddAWayIn(asked, person)

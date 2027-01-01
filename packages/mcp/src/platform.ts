@@ -102,8 +102,9 @@ export function createMcpSdkServer(
     readonly listTools: () => Promise<readonly Tool[]>;
     readonly callTool: (name: string, args: unknown) => Promise<CallToolResult>;
   },
+  instructions: string,
 ): Server {
-  const server = new Server({ name, version }, { capabilities: { tools: {} } });
+  const server = new Server({ name, version }, { capabilities: { tools: {} }, instructions });
 
   server.setRequestHandler(ListToolsRequestSchema, async () =>
     trackServerCall(server, async () => {

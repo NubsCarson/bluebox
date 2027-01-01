@@ -13,6 +13,7 @@ const CALLS_LOOKED_AT = 20;
 const IS_FREE = "this call is free";
 
 export const MARK_AS_FREE = { free: IS_FREE } as const;
+export const NOT_FREE_AFTER_ALL = { free: null } as const;
 
 export function whyItEnded(cause: unknown): string {
   if (cause instanceof HostedTrouble && cause.code === "FREE_OVER") return FREE_CALL_OVER_OUTCOME;

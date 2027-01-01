@@ -20,6 +20,10 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     why: "To write you one mail when it is your turn. We keep it until you open your account, until you take it away with the link in the mail, or for one year.",
   },
   {
+    what: "A keyed fingerprint of your mailbox, if you took your address out of the line, and the day",
+    why: "So that nobody can put you in line again and no mail comes to you. We keep it until you open an account with that address. Nobody can read the address from it.",
+  },
+  {
     what: "A keyed fingerprint of a phone number that must never be called again, the day, and a keyed fingerprint of the account whose Bluebox heard it",
     why: "So that nobody's Bluebox calls it, and so that a mistake can be taken back. We keep no number, and nobody can read from it who called whom.",
   },
@@ -57,9 +61,14 @@ export default function PrivacyPage() {
     <Draft title="What we keep about you">
       <h2>The Bluebox program on your own computer</h2>
       <p>
-        It keeps your settings, your saved numbers, your key and the written words of your calls on your computer. It calls us only when you gave it your key or
-        linked it. In a call with your key, the sound of both sides and the words pass through us and the companies named below, so that Bluebox can hear, answer
+        It keeps your settings, your saved numbers, your key and the written words of your calls on your computer, also of the calls that it picked up for you. It
+        calls us only when you gave it your key or linked it. When you name somebody, it looks that name up in the Contacts of your Mac. Your Contacts stay there,
+        and it keeps only the name and the number of the person you call. In a call with your key, the sound of both sides and the words pass through us and the companies named below, so that Bluebox can hear, answer
         and speak. Bluebox makes no sound recording of a call.
+      </p>
+      <p>
+        An AI agent that you connected, such as Claude Code or Codex, can start calls, get their answers, and read, search and delete earlier calls when you ask
+        it to. What it reads goes to the company that makes this agent, by the terms that you have with that company.
       </p>
 
       <h2>What the hosted service keeps</h2>
@@ -88,8 +97,8 @@ export default function PrivacyPage() {
         Bluebox asks us if this number must never be called. We answer and do not write the number down. [What the companies below keep, and for how long: to be filled in from the contracts.]
       </p>
       <p>
-        We do not use your voice to train a model. We do not sell data. The pages have no ads and no trackers. [That the companies below do not train on your voice
-        or your words: to be confirmed in the contracts.]
+        We do not use your voice to train a model. We do not sell data. The pages have no ads and no trackers. Cartesia could use what it gets
+        from us to train its models. We switched that off on January 1, 2027. [The same for the other companies below: to be confirmed in the contracts.]
       </p>
 
       <h2>Marks in the sound</h2>
@@ -122,7 +131,8 @@ export default function PrivacyPage() {
       <h2>Cookies, and what your browser keeps</h2>
       <p>
         Two cookies. One keeps you signed in. The other one stays for a year and only tells us that this browser has signed in before, so that a stranger who asks
-        for codes again and again cannot keep you out. It does not hold your address, and deleting your account deletes it.
+        for codes again and again cannot keep you out. It does not hold your address. Deleting your account, or signing out
+        everywhere, deletes it.
       </p>
       <p>
         Your browser also keeps three small things for itself: which voices you listened to, the text you are typing, and your email address while you wait for a

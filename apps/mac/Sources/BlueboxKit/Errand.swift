@@ -116,6 +116,7 @@ public enum CallEnd: String, Sendable {
     case freeCallOver = "FreeCallOver"
     case noAnswer = "NoAnswer"
     case noPhone = "NoPhone"
+    case notPressed = "NotPressed"
     case nobodyCame = "NobodyCame"
     case failed = "Failed"
 }

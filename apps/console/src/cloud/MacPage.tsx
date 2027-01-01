@@ -39,10 +39,10 @@ function Question({ mac, person, next }: { readonly mac: OwnMac; readonly person
     >
       <Panel ariaLabel={undefined}>
         <PageTitle>Is this your Mac?</PageTitle>
-        <p>Bluebox on your Mac shows the same word:</p>
+        <p>Bluebox or your AI agent told you a word. Is it this one?</p>
         <p className="text-4xl font-semibold tracking-widest">{macWord(mac.proof)}</p>
         <p>
-          Say yes only if you just pressed the button in Bluebox. This Mac then calls for you and can make and delete your voices. It is paid from{" "}
+          Say yes only if it is the same word. Nobody told you one? Then say no. This Mac then calls for you and can make and delete your voices. It is paid from{" "}
           <strong className="break-words">{person.email}</strong>.
         </p>
         {person.mayAddKeys ? (
@@ -69,7 +69,7 @@ export default function MacPage({ address }: PageProps) {
       {mac === undefined ? (
         <Panel>
           <PageTitle>Open this page from Bluebox</PageTitle>
-          <p>Go to your Mac, open Bluebox and press the button there. It brings you back here.</p>
+          <p>On your Mac, open Bluebox and press the button there, or tell your AI agent to open the sign-in page again. Both bring you back here.</p>
         </Panel>
       ) : (
         <SignedIn next={next}>{(person) => <Question mac={mac} person={person} next={next} />}</SignedIn>

@@ -1,16 +1,18 @@
 // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A wish is read by the brain and checked by code, and at most one question comes back"
 import { execFile } from "node:child_process";
 import { Policy, WishRules, cleanCallerName, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, timeThere, type PlaceToCall, type PlaceToPick, type WishView } from "@bluebox/core";
-import { randomOpaqueToken } from "@bluebox/mcp";
+import { randomOpaqueToken, type ContactsSearchExecutor } from "@bluebox/mcp";
 import { TOO_OFTEN, type WhyNotCalled } from "@bluebox/phone";
 import { findPlaces } from "./find.ts";
 import { GENERAL_QUESTION, hasOnlyNumbersOf, openWith, readCallerName, readQuestion, type FirstWords } from "./first-words.ts";
 import { readNames, type HomeAnswer } from "./home-calls.ts";
 import { askInOneBreath } from "./hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type HostedEngines } from "./hosted.ts";
+import { findByName, mayLookIntoContacts, plainName } from "./in-contacts.ts";
 import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
 import { mayStandInAWish } from "./the-truth.ts";
+import { inTheirOwnWords, lostFrom } from "./their-message.ts";
 
 const MOST_TASK_LETTERS = MOST_WHAT_LETTERS;
 const MOST_NAME_LETTERS = 60;
@@ -93,12 +95,8 @@ function no(reason: string, instead: string | null = null): No {
 
 const NOT_WHOLE = no("This is not a whole phone number.", "Write it with the area code.");
 
-function plain(text: string): string {
-  return ` ${text.toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-}
-
 function stands(piece: string, text: string): boolean {
-  return plain(piece).trim() !== "" && plain(text).includes(plain(piece));
+  return plainName(piece).trim() !== "" && plainName(text).includes(plainName(piece));
 }
 
 function namesInWords(names: readonly string[]): string {
@@ -140,7 +138,7 @@ function readPrompt(...given: readonly [string, string]): string {
     'CALL: whom to phone: the name, the place or the kind of place, such as Ann, Harbor Dental or plumber, copied from the text, with " | " between them, without the town. A [number 1] that belongs to a name stands behind it. Write - only when the text names nobody and no kind of place at all.',
     "KIND: business (one certain place, also a doctor, an office or a school), sort (a kind of place without a name of its own, such as a plumber, vet, hotels near me or three pizza places) or person (a private person)",
     "TOWN: the town or the area where they are, copied from the text, or -",
-    "TASK: what is asked or said on the phone, in the language of the text, in one to four plain sentences, at most 500 letters. Keep every name, day, time, price and code. Leave out that the call is to be recorded. Add nothing.",
+    "TASK: what is asked or said on the phone, in the language of the text, in one to four plain sentences, at most 500 letters. Keep every name, day, time, price and code, and the words of a message that is passed on. Leave out that the call is to be recorded. Add nothing.",
     "FIRST: the first question of the call, at most 25 words, without a greeting",
     "TASK and FIRST are said to a stranger: clean everyday language, typing mistakes and slang mended (u = you, tmrw = tomorrow), without words like yo, bro or lol.",
     'PRIVATE: private details of the person in the task, such as a booking code, copied from the text, with " | " between them, or -',
@@ -178,8 +176,8 @@ function readAnswer(answer: string, hidden: ReturnType<typeof hideNumbers>): { r
     .map((piece) => withoutTown(piece, town));
   const own = showNumbers(what, numbers);
   const written = showNumbers(lineOf(answer, "TASK"), numbers);
-  const whoAlone = plain([...names, town].join(" "));
-  const hasTask = plain(text.replace(EVERY_TOKEN, " "))
+  const whoAlone = plainName([...names, town].join(" "));
+  const hasTask = plainName(text.replace(EVERY_TOKEN, " "))
     .split(" ")
     .some((word) => word !== "" && !SAYS_NO_TASK.has(word) && !whoAlone.includes(` ${word} `));
   const isTrue =
@@ -266,6 +264,13 @@ const askNumber = (draft: Draft, names: readonly string[], isPerson: boolean, lo
   },
 });
 
+const askWhichPerson = (draft: Draft, name: string, people: number): Missing => ({
+  question: `${String(people)} people in your Contacts are called ${name}. Which one? Write the whole name.`,
+  kind: "name",
+  still: no(`Bluebox does not know which ${name} you mean.`, "Write the phone number, then it can call."),
+  takes: (answer) => ({ who: answer.slice(0, MOST_WHO_LETTERS), what: draft.what === "" ? draft.who : draft.what, hasAsked: true }),
+});
+
 const askWholeNumber = (draft: Draft): Missing => ({
   question: "Some digits are missing. What is the whole phone number, with the area code?",
   kind: "number",
@@ -278,6 +283,7 @@ export function createWishDesk(options: {
   readonly now?: () => number;
   readonly macName?: () => Promise<string>;
   readonly whyNotCalled?: (number: string) => WhyNotCalled | undefined;
+  readonly contacts?: ContactsSearchExecutor;
 }) {
   const { dataDir, now = () => Date.now(), macName = macOwner, whyNotCalled = () => undefined } = options;
   const steps = new Map<string, Draft>();
@@ -317,7 +323,7 @@ export function createWishDesk(options: {
       const isNew = places
         .filter(({ phone }) => whyNotThisNumber(phone) === undefined && whyNotCalled(phone) === undefined && !known.some(({ number }) => number === phone))
         .map((one) => ({ name: one.name.slice(0, MOST_NAME_LETTERS), number: one.phone, street: one.street || null, town: one.town || null, ...(one.isGuess === true ? { isGuess: true } : {}) }));
-      const withThisName = isNew.filter((one) => plain(one.name) === plain(name));
+      const withThisName = isNew.filter((one) => plainName(one.name) === plainName(name));
       const isAGuess = places.some(({ isGuess = false }) => isGuess);
       const next = WishRules.afterFinding(isNew.length, withThisName.length, reading.kind === "sort", isAGuess);
       if (next === "AskWhichOne") pickOne.push(...isNew.slice(0, each));
@@ -346,6 +352,7 @@ export function createWishDesk(options: {
       return why;
     };
     const mentioned = new Set<string>();
+    let whyNotFound = "";
     for (const piece of reading.names) {
       const [, at = ""] = TOKEN.exec(piece) ?? [];
       const name = cleanText(piece.replace(EVERY_TOKEN, " ")).replace(/^[\s:,-]+|[\s:,-]+$/g, "");
@@ -359,14 +366,17 @@ export function createWishDesk(options: {
         const why = whyNotThisNumber(name);
         if (why !== undefined) return why;
       }
-      const saved = Object.entries(readNames(dataDir)).filter(([number]) => whyNotThisNumber(number) === undefined);
-      const same = saved.filter(([, known]) => plain(known) === plain(name) || plain(known) === plain(name.replace(/^(?:my|the) /i, "")));
-      const near = same.length > 0 || reading.town !== "" ? same : saved.filter(([, known]) => plain(known).includes(plain(name)));
-      if (near.length === 1) {
-        for (const [number, known] of near) add(known, number);
-      } else if (near.length > 1) {
-        picks.push(...near.map(([number, known]) => ({ name: known, number, street: null, town: null })));
+      const isAllowed = (number: string) => whyNotThisNumber(number) === undefined;
+      const saved = Object.entries(readNames(dataDir)).filter(([number]) => isAllowed(number));
+      const somebody = await findByName({ saved, contacts: reading.kind === "sort" || reading.town !== "" ? undefined : options.contacts, mayLook: mayLookIntoContacts(dataDir), onlyWholeNames: reading.town !== "" }, name, isAllowed);
+      if (somebody.what === "AskWhichPerson") {
+        if (somebody.found.length > Policy.mostPlaces) return askWhichPerson(draft, name, somebody.people);
+        picks.push(...somebody.found);
+      } else if (somebody.what === "CallThisPerson") {
+        const why = add(somebody.name, somebody.number);
+        if (why !== undefined) return why;
       } else {
+        whyNotFound ||= somebody.why;
         unknown.push(name);
       }
     }
@@ -381,7 +391,10 @@ export function createWishDesk(options: {
     }
     const left = draft.typed !== undefined || (reading.kind === "person" && fixed.length > 0) ? [] : unknown;
     if (fixed.length + picks.length + left.length === 0) return askWho(draft);
-    if (left.length > 0 && reading.kind === "person") return askNumber(draft, left, true);
+    if (left.length > 0 && reading.kind === "person") {
+      const missing = askNumber(draft, left, true);
+      return whyNotFound === "" ? missing : { ...missing, question: `${whyNotFound} ${missing.question}` };
+    }
     if (left.length > 0) {
       const looked = await lookUp(draft, reading, left);
       if (!("callIt" in looked)) return looked;
@@ -392,7 +405,7 @@ export function createWishDesk(options: {
     return { ...draft, fixed, found: picks.filter(({ number }) => !fixed.some((place) => place.number === number)).slice(0, Policy.mostPlaces) };
   };
 
-  const isOnlySomebody = (who: string) => ONLY_DIGITS.test(who) || Object.values(readNames(dataDir)).some((name) => plain(name) === plain(who));
+  const isOnlySomebody = (who: string) => ONLY_DIGITS.test(who) || Object.values(readNames(dataDir)).some((name) => plainName(name) === plainName(who));
 
   const settle = async (engines: HostedEngines, given: Draft): Promise<Settled> => {
     const step = (missing: Missing | undefined, draft: Draft, mustPick = false): Settled | undefined => {
@@ -450,8 +463,8 @@ export function createWishDesk(options: {
       if (nameless !== undefined) return nameless;
     }
     if (reading.task.length > MOST_TASK_LETTERS) return { view: no(`That is a bit long. Take out about ${String(reading.task.length - MOST_TASK_LETTERS)} letters.`) };
-    const question = readQuestion({ callerName }, reading.question, reading.task);
-    const written = question === "" ? await askInOneBreath(engines, callerName, reading.task) : openWith(callerName, question);
+    const question = inTheirOwnWords(callerName, reading.task) || readQuestion({ callerName }, reading.question, reading.task);
+    const written = question === "" || lostFrom(question, reading.task).length > 0 ? await askInOneBreath(engines, callerName, reading.task) : openWith(callerName, question);
     const first = whyRefused(written.words) === undefined ? written : openWith(callerName, GENERAL_QUESTION);
     const there = timeThere(places, now());
     return {

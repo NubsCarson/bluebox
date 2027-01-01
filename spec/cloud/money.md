@@ -351,9 +351,41 @@ pure val eval_witness_sometimesFourJobsRunAtOnce = (
 )
 ```
 
+### One press is spoken and paid once
+
+The page gives every press of "Speak it" a number of its own, made by chance. When the line breaks before the answer is there, a browser may send the same press again by itself. The service speaks each number of an account once. It refuses the second one before any money is set aside, and the page looks up what the first one cost.
+
+```quint
+pure val timesAPressIsSpoken = 1
+
+pure val timesSeenBeforeValues = Set(0, 1, 2)
+
+pure def pressIsSpoken(timesSeenBefore: int): bool = timesSeenBefore < timesAPressIsSpoken
+
+pure def lawOnePressIsPaidOnce(timesSeenBefore: int): bool =
+  pressIsSpoken(timesSeenBefore) iff timesSeenBefore <= 0
+```
+
 ### Text that cannot be spoken is found before anything is set aside
 
 The service cleans a text before it counts it, with the same rule as our own voice service. Marks like `<|pause|>`, control signs and broken signs become spaces, again and again until none is left, so the text keeps its length. A text without any letter or number after that is refused, and nothing is set aside. The money for the whole text is set aside. A piece without any letter or number, like a long row of dots, is never sent to the voice service, and its letters are given back.
+
+```quint
+pure def lettersSetAside(letters: int, hasWords: bool): int =
+  if (hasWords) letters else 0
+
+pure def lettersGivenBack(letters: int, hasWords: bool): int =
+  if (hasWords) 0 else letters
+
+pure def lawNothingIsSetAsideForATextWithoutWords(letters: int): bool =
+  lettersSetAside(letters, false) == 0
+
+pure def lawAPieceWithoutWordsCostsNothing(letters: int): bool =
+  letters - lettersGivenBack(letters, false) == 0
+
+pure def lawSpokenLettersAreNotGivenBack(letters: int): bool =
+  lettersGivenBack(letters, true) == 0
+```
 
 ### A full voice service is asked again for a few seconds, and then it costs nobody anything
 
@@ -494,6 +526,22 @@ pure def lawPaidListeningNeverAddsWaste(waste: Waste, paidSeconds: int): bool =
     afterListening(waste, paidSeconds).sincePause <= waste.sincePause and
     afterListening(waste, paidSeconds).pausedUntil == waste.pausedUntil
   )
+```
+
+### Who leaves in the first week reads that unused money comes back
+
+What was not used comes back within seven days after the first payment, as the price page says. The person writes to us for it, and a person gives it back. So the page on which somebody deletes their account says it there, with the sum in whole cents and a letter that is addressed already, and says to write first. After these seven days it says that the rest goes with the account.
+
+```quint
+pure val moneyBackDays = 7
+
+pure def moneyBackUntilDay(w: Wallet): int = w.firstDay + moneyBackDays
+
+pure def moneyComesBack(w: Wallet, day: int): bool =
+  w.payments.length() > 0 and day < moneyBackUntilDay(w) and left(w) > 0
+
+pure def lawNobodyIsPromisedMoneyThatWasNeverPaid(day: int): bool =
+  not(moneyComesBack(initial, day))
 ```
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
@@ -657,9 +705,48 @@ pure def lawThePlanNeedsNoPlan(hasOpenPlan: bool): bool = mayBuyNow(true, hasOpe
 
 Two presses in the same moment, or the button in two windows, lead to the same order. The service makes the order first and then looks which ones are open at Stripe. Only the newest stays open, everybody is sent to that one, and the others are closed. Somebody who has the plan already is sent to Stripe's page for it and cannot order a second one. That is looked at again after the others are closed, because one of them may have been paid in the same moment.
 
+```quint
+pure val ordersMadeValues = Set(0, 1, 2, 5)
+
+pure def ordersLeftOpen(ordersMade: int, hasThePlan: bool): int =
+  if (hasThePlan or ordersMade <= 0) 0 else 1
+
+pure def lawThereIsNeverASecondOrder(ordersMade: int, hasThePlan: bool): bool =
+  ordersLeftOpen(ordersMade, hasThePlan) <= 1
+
+pure def lawWhoHasThePlanOrdersNoOther(ordersMade: int): bool =
+  ordersLeftOpen(ordersMade, true) == 0
+
+pure def lawAPressAlwaysLeadsToAnOrder(ordersMade: int): bool =
+  ordersMade > 0 implies ordersLeftOpen(ordersMade, false) == 1
+```
+
 ### Each payment is answered with a letter that reads Bluebox
 
 The payment page, the card bill and the letter name Bluebox, also when the account at Stripe is shared with something else. The payment page gets the name with each order. Stripe writes the name of its account at the top of a bill and of the page for the card, so Bluebox stands below it there. The card bill reads BLUEBOX for the plan and for what was added by itself. For a top-up that was paid on Stripe's page, Stripe puts the name of its account in front. After each payment the person gets one letter from Bluebox with what was bought, what it cost, what the card bill says and what is left. It goes out once, also when Stripe tells us twice. When the mail does not work, it is tried again for a day.
+
+```quint
+type PaidFor = ThePlan | AddedByItself | ATopUpOnThePageOfStripe
+type CardBillReads = OnlyBluebox | TheAccountAndThenBluebox
+
+pure val letterTriedForSeconds = 86400
+pure val secondsSinceThePaymentValues = Set(0, 300, 86399, 86400, 200000)
+
+pure def cardBillReads(paidFor: PaidFor): CardBillReads =
+  if (paidFor == ATopUpOnThePageOfStripe) TheAccountAndThenBluebox else OnlyBluebox
+
+pure def letterGoesOut(wasSent: bool, secondsSinceThePayment: int): bool =
+  not(wasSent) and secondsSinceThePayment < letterTriedForSeconds
+
+pure def lawOnePaymentNeverGetsTwoLetters(secondsSinceThePayment: int): bool =
+  not(letterGoesOut(true, secondsSinceThePayment))
+
+pure def lawALetterIsTriedForADayAndNotForEver(wasSent: bool, secondsSinceThePayment: int): bool =
+  secondsSinceThePayment >= letterTriedForSeconds implies not(letterGoesOut(wasSent, secondsSinceThePayment))
+
+pure def lawThePlanReadsOnlyBluebox(paidFor: PaidFor): bool =
+  (paidFor == ThePlan or paidFor == AddedByItself) implies cardBillReads(paidFor) == OnlyBluebox
+```
 
 ### A card that says no at the renewal is told to the person at once
 

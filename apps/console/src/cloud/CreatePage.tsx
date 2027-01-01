@@ -2,7 +2,7 @@
 import { Plans, type OfferView, type VoicesView, type WalletView } from "@bluebox/core";
 import { Button, Textarea, cn, focusRing } from "@repo/ui";
 import { useId, useState } from "react";
-import { firstVoice, maySendText, mostLetters } from "../../gen/console.ts";
+import { firstVoice, isKept, isPaidAgain, maySendText, mostLetters, soundCost } from "../../gen/console.ts";
 import { Panel } from "../components/shared.tsx";
 import { keepHere, keptHere } from "../keep.ts";
 import { askToSpeak, readSound, voices } from "../voice/calls.ts";
@@ -61,9 +61,11 @@ function speakersOf({ voices: own, ready }: VoicesView): readonly Speaker[] {
 
 type Help = "sign in" | "look at the account" | null;
 
+const costOf = (cost: number | null) => soundCost(cost !== null, cost ?? 0);
+
 function brokenWords(cost: number | null, some: boolean): string {
   const what = some ? "The sound broke off before its end." : "No sound arrived.";
-  if (cost === 0) return `${what} Nothing was charged for it. Try again.`;
+  if (!isPaidAgain(costOf(cost))) return `${what} Nothing was charged for it. Try again.`;
   const charged = cost === null ? "We can't see yet if it was charged." : `${dollars(cost)} was charged for the part that was made.`;
   return `${what} ${charged}${some ? " What arrived is below." : ""} If you speak this text again, you pay again.`;
 }
@@ -114,8 +116,8 @@ function Writer({ view, money }: { readonly view: VoicesView; readonly money: Wa
     askBeforeLeaving("sounds", true);
     setHelp(null);
     work.attempt(async () => {
-      const reply = await askToSpeak({ text: words, voiceId: voice.id });
-      if (!reply.ok && reply.refusal.error !== "NO_ANSWER") {
+      const reply = await askToSpeak({ text: words, voiceId: voice.id, press: crypto.randomUUID() });
+      if (!reply.ok && !["NO_ANSWER", "SAME_PRESS"].includes(reply.refusal.error)) {
         stopSound();
         showSounds(sounds.get());
         const { error, message } = reply.refusal;
@@ -142,7 +144,7 @@ function Writer({ view, money }: { readonly view: VoicesView; readonly money: Wa
       setLookingUp(true);
       const cost = await lookUpCost(letters, money.lines);
       setLookingUp(false);
-      if (cost !== 0 && parts.length > 0) keep(words, voice.id, parts, false);
+      if (isKept(costOf(cost), parts.length > 0)) keep(words, voice.id, parts, false);
       else showSounds(sounds.get());
       if (cost === null) setHelp("look at the account");
       return brokenWords(cost, parts.length > 0);

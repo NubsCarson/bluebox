@@ -5,6 +5,7 @@ import {
   Pairing,
   Policy,
   Voice,
+  kindOfNumber,
   saysNeverCallAgain,
   sha256Hex,
   toErrorMessage,
@@ -213,6 +214,10 @@ module node {
     }
   }
 
+  function pauseBriefly(): void {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, PAUSE_MS)
+  }
+
   function ensureMasterKey(keyFilePath: string): string {
     const generated = crypto.randomBytes(32).toString("hex")
     try {
@@ -229,8 +234,12 @@ module node {
         throw cause
       }
     }
-    const existing = fs.readFileSync(keyFilePath, "utf8").trim()
-    if (!/^[0-9a-fA-F]{64}$/.test(existing)) {
+    const isWhole = (key: string) => /^[0-9a-fA-F]{64}$/.test(key)
+    let existing = fs.readFileSync(keyFilePath, "utf8").trim()
+    for (const end = Date.now() + KEY_MS; !isWhole(existing) && Date.now() < end; existing = fs.readFileSync(keyFilePath, "utf8").trim()) {
+      pauseBriefly()
+    }
+    if (!isWhole(existing)) {
       throw new Error(`Invalid master key file at ${keyFilePath}`)
     }
     fs.chmodSync(keyFilePath, 0o600)
@@ -244,14 +253,18 @@ module node {
     return new Uint8Array(crypto.hkdfSync("sha256", ikm, salt, info, 32))
   }
 
-  function runMigrations(db: DatabaseSync): void {
+  function schemaVersion(db: DatabaseSync): number {
     const row = db.prepare("PRAGMA user_version").get() as Record<string, unknown> | undefined
-    const version = Number(row?.["user_version"] ?? 0)
-    if (version >= LATEST_SCHEMA_VERSION) {
+    return Number(row?.["user_version"] ?? 0)
+  }
+
+  function runMigrations(db: DatabaseSync): void {
+    if (schemaVersion(db) >= LATEST_SCHEMA_VERSION) {
       return
     }
     db.exec("BEGIN IMMEDIATE")
     try {
+      const version = schemaVersion(db)
       if (version < 1) {
         db.exec(`
           CREATE TABLE IF NOT EXISTS machine_states (
@@ -360,6 +373,19 @@ module node {
     }
   }
 
+  function useWriteAheadLog(db: DatabaseSync): void {
+    for (const end = Date.now() + BUSY_MS; ; pauseBriefly()) {
+      try {
+        db.exec("PRAGMA journal_mode = WAL;")
+        return
+      } catch (cause) {
+        if (!String(cause).includes("database is locked") || Date.now() > end) {
+          throw cause
+        }
+      }
+    }
+  }
+
   /** @throws {Error} */
   export function openSqlite(dataDirInput?: string): SqliteHandle {
     const dataDir = resolveDataDir(dataDirInput)
@@ -384,13 +410,12 @@ module node {
 
     const masterKeyHex = ensureMasterKey(keyFilePath)
     const secretAesKey = deriveSecretAesKey(masterKeyHex)
-    const db = new DatabaseSync(dbPath)
+    const db = new DatabaseSync(dbPath, { timeout: BUSY_MS })
     try {
-      db.exec("PRAGMA journal_mode = WAL;")
+      useWriteAheadLog(db)
       db.exec("PRAGMA synchronous = NORMAL;")
       db.exec("PRAGMA foreign_keys = ON;")
       db.exec("PRAGMA secure_delete = ON;")
-      db.exec("PRAGMA busy_timeout = 10000;")
       db.exec("PRAGMA temp_store = MEMORY;")
       runMigrations(db)
       fs.chmodSync(dbPath, 0o600)
@@ -518,6 +543,9 @@ module node {
     }
   }
 
+  const BUSY_MS = 10_000
+  const KEY_MS = 1_000
+  const PAUSE_MS = 20
   const RUNNING_ROW = "ended_at IS NULL AND status IN ('CallArming', 'CallArmed', 'CallLive')"
   const STOP_MARKS = "('stop-requested', 'hung-up-by-hand')"
 
@@ -1461,7 +1489,7 @@ effect function rememberWhoSaidNever(
   callId: string,
 ): void!(StorageError | Policy.Rejected) {
   const call = try Effect.try({ try: () => getCallRow(handle, callId), catch: toStorageError("rememberWhoSaidNever") })
-  if (call === undefined || call.mode === "Rehearsal" || !Policy.canNeverCallAgain(try policyMachine.get(), call.destination)) {
+  if (call === undefined || call.mode === "Rehearsal" || kindOfNumber(call.destination) === "NotANumber" || !Policy.canNeverCallAgain(try policyMachine.get(), call.destination)) {
     return
   }
   try policyMachine.send({ type: "neverCallAgain", destination: call.destination })
@@ -1543,7 +1571,13 @@ export effect function openBlueboxStore(
           engine: preset.engine,
           language: preset.language,
           access: preset.access,
-        })
+        }) catch effect (refused) => {
+          const now = try machines.voiceMachine.get()
+          if (!now.voiceIds.includes(preset.voiceId)) {
+            throw refused
+          }
+          return now
+        }
       }
     }
     return state

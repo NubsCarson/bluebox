@@ -323,7 +323,7 @@ private struct House {
         #expect(desk.bin.note?.words == "Copied.")
     }
 
-    // spec/mac/index.md, "Story: See and manage everything without the website / During a call the voices are silent"
+    // spec/mac/index.md, "Story: See and manage everything without the website / During a call the voices are silent, and the account stays"
     @Test func duringACallNothingIsPlayedAndNothingIsRecorded() async throws {
         let house = await House()
         let (desk, room) = (house.desk, house.desk.voices)

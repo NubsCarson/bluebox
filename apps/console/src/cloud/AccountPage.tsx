@@ -11,7 +11,7 @@ import { AskTwice, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, P
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { showAccount, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { ITEM_NAMES, asSentence, chargeWords, dayWords, dollars, momentWords, priceOf } from "./words.ts";
+import { ITEM_NAMES, asSentence, chargeWords, dayWords, dollars, momentWords, priceOf, wholeCents } from "./words.ts";
 
 function leaveForGood(): void {
   forgetWhatIsKeptHere();
@@ -169,16 +169,38 @@ function SignInWindow({ person }: { readonly person: AccountView }) {
   );
 }
 
-function LeaveWindow() {
+// spec/cloud/money.md, "Story: Pay first, then use / Who leaves in the first week reads that unused money comes back"
+function MoneyBack({ left, until, help, email }: { readonly left: string; readonly until: number; readonly help: string | null; readonly email: string }) {
+  const letter = new URLSearchParams({ subject: "Money back", body: `I want to leave Bluebox. Please give me back the ${left} that I did not use. My account is ${email}.` }).toString().replaceAll("+", "%20");
+  return (
+    <div className="flex flex-col items-start gap-3 rounded-lg bg-muted p-4">
+      <p>
+        You have not used {left} yet, and you get that back until {dayWords(until)}, because your first payment is less than 7 days old. Write to us for it first, and delete the account when it is there.
+      </p>
+      {help === null ? null : (
+        <LinkButton href={`mailto:${help}?${letter}`} strong>
+          Ask for my {left} back
+        </LinkButton>
+      )}
+    </div>
+  );
+}
+
+function LeaveWindow({ email, help }: { readonly email: string; readonly help: string | null }) {
   const work = useWork();
-  const money = useResource(wallet);
+  const reply = useResource(wallet);
+  const money = reply?.ok === true ? reply.gives : null;
+  const left = wholeCents(money?.left ?? 0);
+  const hasMoney = left !== wholeCents(0) && !left.startsWith("-");
+  const back = hasMoney && money !== null ? money.moneyBackUntil : null;
   const lost = [
-    ...(money?.ok === true && money.gives.plan.open ? [" Your plan ends at once."] : []),
-    ...(money?.ok === true && money.gives.left > 0 ? [` You still have ${dollars(money.gives.left)} to spend. It goes with the account.`] : []),
+    ...(money?.plan.open === true ? [" Your plan ends at once."] : []),
+    ...(hasMoney ? [back === null ? ` You still have ${left} to spend. It goes with the account.` : ` You still have ${left} to spend, and you get it back. Write to us for it before you do this.`] : []),
   ].join("");
   return (
     <Panel title="Leave Bluebox">
       <p className="text-muted-foreground">This deletes your voices, your keys and your account.</p>
+      {back === null ? null : <MoneyBack left={left} until={back} help={help} email={email} />}
       <div>
         <AskTwice
           action="Delete account"
@@ -212,7 +234,7 @@ export default function AccountPage() {
                 {person.owner ? <LinkButton href="/desk">Owner page</LinkButton> : null}
               </div>
             </Panel>
-            <LeaveWindow />
+            <LeaveWindow email={person.email} help={offer.supportEmail} />
           </>
         )}
       </SignedIn>

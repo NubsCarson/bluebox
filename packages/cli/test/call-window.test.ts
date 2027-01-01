@@ -1,15 +1,17 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The Call window of the Mac is pressed only for the number of this call, and waits no longer than a minute"
 import fs from "node:fs";
 import path from "node:path";
+import { PRESS_CALL } from "@bluebox/core";
 import { IPHONE_WORDS } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { describeCallLines } from "../src/call-note.ts";
+import { whatCameOut } from "../src/errand.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { NUMBER, OPENING, cli, latestCall, person, spokenOn, until, withClock, withFakeMac, type FakeMac } from "./call-rig.ts";
 import { pause } from "./harness.ts";
 
 const onMac = describe.skipIf(process.platform !== "darwin");
-const PRESS_CALL = "Press Call in the small window at the top right of your Mac within a minute, or nobody is called.";
 
 async function shownOn(mac: FakeMac): Promise<readonly string[]> {
   return withBlueboxStore(mac.dir, async (store) =>
@@ -29,6 +31,8 @@ onMac('the small window in which macOS asks before the iPhone calls (spec/call/i
         const read = async () => (await shownOn(mac)).includes(`TurnSystem: ${PRESS_CALL}`);
         for (let look = 0; look < 60 && !(await read()); look += 1) await pause(500);
         expect(await shownOn(mac)).toEqual([`TurnSystem: ${PRESS_CALL}`]);
+        const waiting = await withBlueboxStore(mac.dir, latestCall);
+        expect(Object.values(describeCallLines(waiting === undefined ? [] : [waiting]))).toEqual([PRESS_CALL]);
         sinceStart(50);
         await pause(1500);
         expect(mac.bannerShown()).toBe(true);
@@ -38,7 +42,9 @@ onMac('the small window in which macOS asks before the iPhone calls (spec/call/i
         expect(mac.microphone()).toBe("Room Mic");
         expect(spokenOn(mac)).toEqual([]);
         expect(mac.cloud.asks).toHaveLength(askedBefore);
-        expect(await withBlueboxStore(mac.dir, latestCall)).toMatchObject({ status: "CallKilled", outcome: "stopped: nobody pressed Call on this Mac within a minute" });
+        const record = await withBlueboxStore(mac.dir, latestCall);
+        expect(record).toMatchObject({ status: "CallKilled", outcome: "stopped: nobody pressed Call on this Mac within a minute" });
+        expect(record === undefined ? undefined : whatCameOut(record)).toMatchObject({ end: "NotPressed", answer: "Nobody was called, because nobody pressed Call in the small window at the top right of your Mac." });
       }),
     );
   }, 90_000);

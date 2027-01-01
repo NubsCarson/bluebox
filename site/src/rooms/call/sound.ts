@@ -1,71 +1,84 @@
 import { quietly } from "../../quietly.ts";
+import { sound as house, type Bus } from "../../sound.ts";
 import { VOICES } from "./script.ts";
 
+const fileOf = (name: string) => `/${name.startsWith("plumber") ? "slide" : "sound"}/${name}.m4a`;
+const SCRAP = 0.2;
+
+interface Line {
+  readonly name: string;
+  readonly from: number;
+  readonly to: number | undefined;
+  readonly began: number;
+}
+interface Way {
+  readonly bus: Bus;
+  readonly voice: GainNode;
+  readonly ear: AnalyserNode;
+}
+
 export class Sound {
-  private ctx: AudioContext | undefined;
-  private out: GainNode | undefined;
-  private voice: GainNode | undefined;
-  private ear: AnalyserNode | undefined;
+  private way: Way | undefined;
   private readonly heard = new Uint8Array(1024);
-  private readonly files = new Map<string, Promise<ArrayBuffer | undefined>>();
-  private readonly clips = new Map<string, AudioBuffer>();
-  private playing = new Set<AudioScheduledSourceNode>();
-  private silent = true;
+  private readonly playing = new Set<AudioScheduledSourceNode>();
+  private line: Line | undefined;
+  private speaks = false;
+  private ringsUntil = 0;
   asked = false;
 
-  constructor(private readonly heardOf: () => void = () => undefined) {}
+  constructor(private readonly natural: () => void = () => undefined) {}
 
   load() {
-    for (const name of VOICES) {
-      if (this.files.has(name)) continue;
-      this.files.set(name, fetch(`/${name.startsWith("plumber") ? "slide" : "sound"}/${name}.m4a`).then((r) => (r.ok ? r.arrayBuffer() : undefined)).catch(() => undefined));
-    }
+    if (house.hearing === "off") return;
+    for (const name of VOICES) house.load(fileOf(name)).catch(() => undefined);
   }
 
   wake() {
-    if (!this.asked) {
-      this.asked = true;
-      this.heardOf();
-    }
-    this.ready();
-    if (this.ctx?.state === "suspended") void this.ctx.resume();
+    this.asked = true;
+    this.natural();
   }
 
-  ready() {
-    if (this.ctx || typeof AudioContext === "undefined") return;
-    const ctx = (this.ctx = new AudioContext());
-    const squeeze = ctx.createDynamicsCompressor();
-    this.out = ctx.createGain();
-    this.out.gain.value = this.silent ? 0 : 0.9;
-    this.out.connect(squeeze).connect(ctx.destination);
-    this.voice = ctx.createGain();
-    this.ear = ctx.createAnalyser();
-    this.ear.fftSize = 1024;
-    this.voice.connect(this.ear);
-    this.voice.connect(this.out);
+  turn(on: boolean) {
+    if (!on) {
+      this.stop();
+      this.way?.bus.leave();
+      this.way = undefined;
+      return;
+    }
+    if (this.way) return;
     this.load();
-    for (const [name, file] of this.files) {
-      void file.then((data) => data && ctx.decodeAudioData(data).then((clip) => this.clips.set(name, clip))).catch(() => undefined);
-    }
+    const rings = (this.ringsUntil - performance.now()) / 1000;
+    if (rings > SCRAP) this.bell(rings);
+    this.speak();
   }
 
-  mute(silent: boolean) {
-    this.silent = silent;
-    if (this.ctx && this.out) this.out.gain.setTargetAtTime(silent ? 0 : 0.9, this.ctx.currentTime, 0.02);
+  private out() {
+    if (!house.audio()) return undefined;
+    if (this.way) return this.way;
+    const bus = house.bus();
+    if (!bus) return undefined;
+    bus.out.gain.value = 0.9;
+    const voice = bus.context.createGain();
+    const ear = bus.context.createAnalyser();
+    ear.fftSize = 1024;
+    voice.connect(ear);
+    voice.connect(bus.out);
+    this.way = { bus, voice, ear };
+    return this.way;
   }
 
   level() {
-    if (!this.ear || this.ctx?.state !== "running" || this.playing.size === 0) return -1;
-    this.ear.getByteTimeDomainData(this.heard);
+    if (!this.way || !house.live || this.playing.size === 0) return -1;
+    this.way.ear.getByteTimeDomainData(this.heard);
     let sum = 0;
     for (const v of this.heard) sum += (v - 128) * (v - 128);
     return Math.min(1, Math.sqrt(sum / this.heard.length) / 34);
   }
 
   wave(into: Float32Array) {
-    const { ear, heard } = this;
-    if (!ear || this.ctx?.state !== "running" || this.playing.size === 0) return false;
-    ear.getByteTimeDomainData(heard);
+    const { heard, way } = this;
+    if (!way || !house.live || this.playing.size === 0) return false;
+    way.ear.getByteTimeDomainData(heard);
     let top = 6;
     for (const v of heard) top = Math.max(top, Math.abs(v - 128));
     const spare = heard.length >> 2;
@@ -84,10 +97,16 @@ export class Sound {
   }
 
   hush() {
+    this.line = undefined;
+    this.ringsUntil = 0;
+    this.stop();
+  }
+  private stop() {
     for (const one of this.playing) {
       quietly(() => one.stop());
     }
     this.playing.clear();
+    this.speaks = false;
   }
 
   private keep(node: AudioScheduledSourceNode) {
@@ -95,27 +114,43 @@ export class Sound {
     node.onended = () => this.playing.delete(node);
   }
 
-  play(name: string, from = 0, to?: number, loud = 1) {
-    const { ctx, voice } = this;
-    const clip = this.clips.get(name);
-    if (!this.asked || !ctx || !voice || !clip) return;
-    const node = ctx.createBufferSource();
+  play(name: string, from = 0, to?: number) {
+    this.line = { name, from, to, began: performance.now() };
+    this.speaks = false;
+    this.speak();
+  }
+  private speak() {
+    const { line } = this;
+    const way = line && !this.speaks && this.out();
+    if (!line || !way) return;
+    const clip = house.clip(fileOf(line.name));
+    if (!clip) {
+      house.load(fileOf(line.name)).then(() => line === this.line && this.speak()).catch(() => undefined);
+      return;
+    }
+    const { context } = way.bus;
+    const late = (performance.now() - line.began) / 1000;
+    const from = line.from + (late > 0.05 ? late : 0);
+    const length = (line.to ?? clip.duration) - from;
+    this.speaks = true;
+    if (length < SCRAP) return;
+    const node = context.createBufferSource();
     node.buffer = clip;
-    const gain = ctx.createGain();
-    const now = ctx.currentTime;
-    const length = (to ?? clip.duration) - from;
-    gain.gain.setValueAtTime(from > 0 ? 0 : loud, now);
-    gain.gain.linearRampToValueAtTime(loud, now + 0.012);
-    gain.gain.setValueAtTime(loud, now + Math.max(0.02, length - 0.06));
+    const gain = context.createGain();
+    const now = context.currentTime;
+    gain.gain.setValueAtTime(from > 0 ? 0 : 1, now);
+    gain.gain.linearRampToValueAtTime(1, now + 0.012);
+    gain.gain.setValueAtTime(1, now + Math.max(0.02, length - 0.06));
     gain.gain.linearRampToValueAtTime(0, now + length);
-    node.connect(gain).connect(voice);
+    node.connect(gain).connect(way.voice);
     node.start(now, from, length);
     this.keep(node);
   }
 
   private tone(freq: number, to: number, at: number, length: number, loud: number, type: OscillatorType = "sine") {
-    const { ctx, out } = this;
-    if (!this.asked || !ctx || !out) return;
+    const way = this.out();
+    if (!way) return;
+    const { context: ctx, out } = way.bus;
     const t = ctx.currentTime + at;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -133,8 +168,9 @@ export class Sound {
   }
 
   private noise(length: number, loud: number, freq: number, q: number) {
-    const { ctx, out } = this;
-    if (!this.asked || !ctx || !out) return;
+    const way = this.out();
+    if (!way) return;
+    const { context: ctx, out } = way.bus;
     const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * length), ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 2;
@@ -152,6 +188,10 @@ export class Sound {
   }
 
   ring(length: number) {
+    this.ringsUntil = performance.now() + length * 1000;
+    this.bell(length);
+  }
+  private bell(length: number) {
     this.tone(440, 440, 0, length, 0.09);
     this.tone(480, 480, 0, length, 0.09);
   }
@@ -180,7 +220,6 @@ export class Sound {
 
   close() {
     this.hush();
-    void this.ctx?.close();
-    this.ctx = undefined;
+    this.turn(false);
   }
 }

@@ -1,3 +1,4 @@
+import { after } from "../clock.ts";
 import { sound as house } from "../sound.ts";
 
 const ROWS = [697, 770, 852, 941];
@@ -11,9 +12,7 @@ export const notesOf = (key: string): readonly [number, number] => {
 
 export interface Sound {
   tone(key: string, seconds?: number): void;
-  press(key: string): () => void;
   say(file: string): Promise<number>;
-  warm(files: readonly string[]): void;
   shred(after: number): void;
   clack(after: number, bounces: readonly number[]): void;
   creak(after: number): void;
@@ -25,23 +24,20 @@ export interface Sound {
   close(): void;
 }
 
+const fileOf = (name: string) => `/sound/${name}.m4a`;
+export function warm(names: readonly string[]) {
+  if (house.hearing === "off") return;
+  for (const name of names) house.load(fileOf(name)).catch(() => undefined);
+}
+
 export function makeSound(): Sound | null {
-  const heardBy = house.audio();
-  if (!heardBy) return null;
-  const { context, out } = heardBy;
+  const bus = house.audio() && house.bus();
+  if (!bus) return null;
+  const { context, out } = bus;
   const ear = context.createAnalyser();
   ear.fftSize = 512;
   ear.connect(out);
   const heard = new Float32Array(ear.fftSize);
-  const files = new Map<string, Promise<AudioBuffer>>();
-  const load = (file: string) => {
-    let known = files.get(file);
-    if (!known) {
-      known = fetch(`/sound/${file}.m4a`).then((answer) => answer.arrayBuffer()).then((bytes) => context.decodeAudioData(bytes));
-      files.set(file, known);
-    }
-    return known;
-  };
   const playing = new Set<AudioScheduledSourceNode>();
   const keep = (node: AudioScheduledSourceNode) => {
     playing.add(node);
@@ -73,51 +69,18 @@ export function makeSound(): Sound | null {
 
   return {
     tone(key, seconds = 0.17) {
-      void context.resume();
       for (const hertz of notesOf(key)) beep(hertz, context.currentTime, seconds, 0.11);
-    },
-    press(key) {
-      const running = context.state === "running";
-      void context.resume();
-      const from = context.currentTime;
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0, from);
-      gain.gain.linearRampToValueAtTime(0.11, from + 0.005);
-      gain.connect(out);
-      const voices = notesOf(key).map((hertz) => {
-        const voice = context.createOscillator();
-        voice.frequency.value = hertz;
-        voice.connect(gain);
-        voice.start(from);
-        return voice;
-      });
-      let over = false;
-      return () => {
-        if (over) return;
-        over = true;
-        const stop = () => {
-          const at = Math.max(context.currentTime, from + (running ? 0.12 : 0.17));
-          gain.gain.setValueAtTime(0.11, at);
-          gain.gain.linearRampToValueAtTime(0, at + 0.02);
-          for (const voice of voices) voice.stop(at + 0.03);
-        };
-        if (context.state === "running") stop();
-        else void context.resume().then(stop, stop);
-      };
     },
     async say(file) {
       const mine = round;
-      const buffer = await load(file);
-      if (mine !== round) return 0;
+      const buffer = await house.load(fileOf(file));
+      if (mine !== round || !house.audio()) return 0;
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(ear);
       source.start();
       keep(source);
       return buffer.duration;
-    },
-    warm(names) {
-      for (const name of names) load(name).catch(() => files.delete(name));
     },
     shred(after) {
       const at = context.currentTime + after;
@@ -246,7 +209,8 @@ export function makeSound(): Sound | null {
     },
     close() {
       this.hush();
-      ear.disconnect();
+      bus.leave();
+      after(150, () => ear.disconnect());
     },
   };
 }

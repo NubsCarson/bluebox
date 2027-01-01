@@ -208,9 +208,10 @@ const NO_ANSWER_BECAUSE: Readonly<Record<Exclude<CallEnd, "YouHungUp">, Because>
   NoAnswer: { title: "Nobody picked up", more: "This is not a no. Try again a little later.", again: "big" },
   NobodyCame: { title: "Nobody came to the phone", more: "Bluebox waited as long as it may, then it hung up.", again: "big" },
   NoPhone: { title: "Your Mac can't reach your iPhone", more: "Bring it close, and put both on the same Wi-Fi.", again: "big" },
+  NotPressed: { title: "Nobody was called", more: "Nobody pressed Call in the small window at the top right of your Mac. Try again, and press it there.", again: "big" },
   Failed: { title: "The call broke off", more: "The line is closed. You can try again.", again: "big" },
 };
-const BROKE_OFF: ReadonlySet<CallEnd> = new Set(["NoMoney", "FreeCallOver", "NoPhone", "Failed"]);
+const BROKE_OFF: ReadonlySet<CallEnd> = new Set(["NoMoney", "FreeCallOver", "NoPhone", "NotPressed", "Failed"]);
 const NOBODY_WAS_CALLED: Because = { title: "Nobody was called", more: "Everything you wrote is still here.", again: "big" };
 
 function wordsAfterHangingUp(errand: Errand, last: HomeCall): AnswerWords {

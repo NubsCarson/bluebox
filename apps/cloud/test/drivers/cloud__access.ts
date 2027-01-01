@@ -4,6 +4,7 @@ import type { Driver, Options } from "../../gen/cloud__access.conformance.ts";
 import type { KeyKind } from "../../gen/cloud__access.ts";
 import { addKey, claimKey, newKeyCode, removeOwn } from "../../src/access/account.vibe";
 import { getInLine, invite, leaveLine } from "../../src/access/line.vibe";
+import { mailboxOf, markOf } from "../../src/access/marks.vibe";
 import { addPasskey, newChallenge } from "../../src/access/passkeys.vibe";
 import { askCode, tryCode } from "../../src/access/sign-in.vibe";
 import type { Asked } from "../../src/http.vibe";
@@ -27,6 +28,7 @@ let clock = 1;
 let session = 0;
 const codes = new Map<string, { readonly id: string; readonly code: string }>();
 const keys = new Map<string, Made>();
+const leavers = new Set<string>();
 
 function asking(body: unknown = {}, headers: Readonly<Record<string, string>> = {}): Asked & { readonly settled: () => Promise<void> } {
   const work: Promise<unknown>[] = [];
@@ -107,8 +109,9 @@ export const driver: Driver = {
     clock = 1;
     codes.clear();
     keys.clear();
+    leavers.clear();
     await db.batch(
-      ["sessions", "key_codes", "api_keys", "links", "passkeys", "passkey_challenges", "projects", "plans", "accounts", "sign_in_codes", "tries", "line", "desk"]
+      ["sessions", "key_codes", "api_keys", "links", "passkeys", "passkey_challenges", "projects", "plans", "accounts", "sign_in_codes", "tries", "line", "took_away", "desk"]
         .map((table) => db.prepare(`DELETE FROM ${table}`))
         .concat(db.prepare("INSERT INTO desk (id, links_open) VALUES (1, 1)")),
     );
@@ -160,6 +163,7 @@ export const driver: Driver = {
       }
       case "leaveLine": {
         await db.prepare("UPDATE line SET leave_hash = ? WHERE email = ?").bind(sha256Hex("the link"), event.email).run();
+        leavers.add(event.email);
         return (await codeOf(leaveLine(asking(), "the link"))) === "done" ? "accepted" : "refused";
       }
       case "makeKey": {
@@ -194,6 +198,8 @@ export const driver: Driver = {
     const { results: line } = await db
       .prepare("SELECT email, let_in_at AS letInAt FROM line")
       .all<{ readonly email: string; readonly letInAt: number | null }>();
+    const { results: marks } = await db.prepare("SELECT mailbox_mark AS mark FROM took_away").all<{ readonly mark: string }>();
+    const marked = await Promise.all([...leavers].map(async (email) => ({ email, mark: await run(markOf(db, mailboxOf(email))) })));
     const seenCodes = [...codes].flatMap(([name, { id }]) => {
       const row = rows.find((each) => each.id === id);
       if (row === undefined) return [];
@@ -216,6 +222,7 @@ export const driver: Driver = {
       keys: Object.fromEntries(seenKeys),
       inLine: line.filter(({ letInAt }) => letInAt === null).map(({ email }) => email),
       invited: line.filter(({ letInAt }) => letInAt !== null).map(({ email }) => email),
+      tookAway: marked.filter(({ mark }) => marks.some((each) => each.mark === mark)).map(({ email }) => email),
     };
   },
 };
