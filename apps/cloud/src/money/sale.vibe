@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import { CLOUD_ITEMS, CLOUD_METERS, CLOUD_TOKEN_KINDS, Plans, type OfferView } from "@bluebox/core"
 import { supportEmail, type Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
@@ -19,6 +19,10 @@ import { lookAgain } from "./webhook.vibe"
 const MOST_ORDERS = 10
 const ORDER_SECONDS = 600
 
+function thinkingWorks(env: Env, desk: DeskRow): boolean {
+  return Plans.worksNow(desk.thinkingOpen && !desk.stopped, partsMissing(env, "thinkingOpen").length)
+}
+
 function openMeters(env: Env, desk: DeskRow): Readonly<Record<Plans.Meter, boolean>> {
   const works = (name: "speakingOpen" | "listeningOpen") => Plans.worksNow(desk[name] && !desk.stopped, partsMissing(env, name).length)
   return {
@@ -33,7 +37,7 @@ function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    Object.values(openMeters(env, desk)).includes(true),
+    Object.values(openMeters(env, desk)).includes(true) || thinkingWorks(env, desk),
   )
 }
 
@@ -55,6 +59,11 @@ export effect function offer(env: Env): OfferView!! {
       offered: onSale(env, desk, item),
     })),
     prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter), open: open[meter] })),
+    tokenPrices: CLOUD_TOKEN_KINDS.map((kind) => ({
+      kind,
+      thousandPriceMicros: Plans.thousandPriceMicros(kind),
+      open: thinkingWorks(env, desk),
+    })),
   }
 }
 

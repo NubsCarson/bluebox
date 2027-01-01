@@ -1,0 +1,250 @@
+// spec/core/plans.md, "Story: See what hosting costs / Thinking sets aside the most a request can cost, and charges the tokens it used"; spec/cloud/money.md, "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds"
+import { Plans, utf8Decode, type ChatAnswer, type ChatMessage, type ChatRequest, type ChatTool, type ChatToolCall } from "@bluebox/core"
+import { newId } from "../access/secrets.ts"
+import { Refused, json, readBytes, type Asked, type PlainRoute } from "../http.vibe"
+import { chargeFor, setAside } from "../money/wallet.vibe"
+import { model, paid, whoPays } from "../speech/calls.vibe"
+import { THINKING_MODEL, asJson, askModel } from "../speech/model.ts"
+
+const ROLES: readonly ChatMessage["role"][] = ["system", "user", "assistant", "tool"]
+const HOTTEST = 2
+const SILENT = "The language model did not answer. Nothing was charged."
+const TOO_LONG = `This request is too long. The most is ${Plans.thinkingRequestBytes} bytes.`
+
+type Fields = Readonly<Record<string, unknown>>
+
+interface Ask extends Required<Pick<ChatRequest, "messages" | "tools">> {
+  readonly mostWritten: number
+  readonly temperature: number | undefined
+}
+
+interface Thought {
+  readonly text: string
+  readonly calls: readonly ChatToolCall[]
+  readonly read: number
+  readonly written: number
+}
+
+function isRecord(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function wrong(why: string): Refused {
+  return new Refused({ code: "BAD_REQUEST", why })
+}
+
+function textOf(content: unknown): string | null | undefined {
+  if (content === null || content === undefined) {
+    return null
+  }
+  if (typeof content === "string") {
+    return content
+  }
+  if (!Array.isArray(content)) {
+    return undefined
+  }
+  const parts = content.map((part: unknown) => (isRecord(part) && part.type === "text" && typeof part.text === "string" ? part.text : undefined))
+  return parts.every((part) => part !== undefined) ? parts.join("") : undefined
+}
+
+function readCall(raw: unknown): readonly ChatToolCall[] {
+  const named = isRecord(raw) && isRecord(raw.function) ? raw.function : raw
+  if (!isRecord(named) || typeof named.name !== "string" || named.name === "") {
+    return []
+  }
+  const id = isRecord(raw) && typeof raw.id === "string" && raw.id !== "" ? raw.id : newId("call")
+  const written = typeof named.arguments === "string" ? named.arguments : asJson(named.arguments ?? {})
+  return [{ id, type: "function", function: { name: named.name, arguments: written } }]
+}
+
+function readMessage(raw: unknown): ChatMessage | undefined {
+  if (!isRecord(raw)) {
+    return undefined
+  }
+  const role = ROLES.find((known) => known === raw.role)
+  const content = textOf(raw.content)
+  const asked = raw.tool_calls === undefined ? [] : Array.isArray(raw.tool_calls) ? raw.tool_calls : undefined
+  const calls = asked?.flatMap(readCall)
+  if (role === undefined || content === undefined || asked === undefined || calls?.length !== asked.length) {
+    return undefined
+  }
+  if (content === null && !(role === "assistant" && calls.length > 0)) {
+    return undefined
+  }
+  return {
+    role,
+    content,
+    ...(calls.length > 0 ? { tool_calls: calls } : {}),
+    ...(typeof raw.tool_call_id === "string" ? { tool_call_id: raw.tool_call_id } : {}),
+  }
+}
+
+function readTool(raw: unknown): ChatTool | undefined {
+  if (!isRecord(raw) || raw.type !== "function" || !isRecord(raw.function)) {
+    return undefined
+  }
+  const { name, description, parameters } = raw.function
+  if (typeof name !== "string" || name === "" || (description !== undefined && typeof description !== "string")) {
+    return undefined
+  }
+  if (parameters !== undefined && !isRecord(parameters)) {
+    return undefined
+  }
+  return {
+    type: "function",
+    function: { name, ...(description === undefined ? {} : { description }), ...(parameters === undefined ? {} : { parameters }) },
+  }
+}
+
+function readList<A>(raw: unknown, read: (each: unknown) => A | undefined): readonly A[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined
+  }
+  const all = raw.flatMap((each: unknown) => read(each) ?? [])
+  return all.length === raw.length ? all : undefined
+}
+
+effect function readAsk(body: Uint8Array): Ask!Refused {
+  const fields =
+    Effect.try(() => JSON.parse(utf8Decode(body)) as unknown) catch effect () => {
+      throw wrong("Send the request as JSON, the way the OpenAI chat completions API takes it.")
+    }
+  if (!isRecord(fields)) {
+    throw wrong("Send the request as JSON, the way the OpenAI chat completions API takes it.")
+  }
+  if (fields.stream !== undefined && fields.stream !== false) {
+    throw wrong('Streaming does not work here. Leave out "stream".')
+  }
+  if (fields.n !== undefined && fields.n !== 1) {
+    throw wrong('Only one answer comes back. Leave out "n".')
+  }
+  const messages = readList(fields.messages, readMessage)
+  if (messages === undefined || messages.length === 0) {
+    throw wrong('Put the conversation in "messages". Each one needs a "role" (system, user, assistant or tool) and a "content" of text.')
+  }
+  const mostWritten = fields.max_tokens ?? fields.max_completion_tokens ?? Plans.thinkingAnswerTokensUnasked
+  if (typeof mostWritten !== "number" || !Number.isSafeInteger(mostWritten) || mostWritten < 1) {
+    throw wrong('"max_tokens" is a whole number, 1 or more.')
+  }
+  if (mostWritten > Plans.thinkingAnswerTokens) {
+    throw new Refused({
+      code: "TOO_LARGE",
+      why: `"max_tokens" is ${mostWritten}. The most in one request is ${Plans.thinkingAnswerTokens}.`,
+    })
+  }
+  const { temperature } = fields
+  if (temperature !== undefined && (typeof temperature !== "number" || !(temperature >= 0 && temperature <= HOTTEST))) {
+    throw wrong(`"temperature" is a number from 0 to ${HOTTEST}.`)
+  }
+  const tools = fields.tools === undefined ? [] : readList(fields.tools, readTool)
+  if (tools === undefined) {
+    throw wrong('Each of "tools" needs "type": "function" and a "function" with a "name".')
+  }
+  const choice = fields.tool_choice ?? "auto"
+  if (choice !== "auto" && choice !== "none") {
+    throw wrong('"tool_choice" can be "auto" or "none".')
+  }
+  return { messages, mostWritten, temperature, tools: choice === "none" ? [] : tools }
+}
+
+function forModel(ask: Ask): Fields {
+  return {
+    messages: ask.messages.map(({ role, content, tool_calls: calls = [] }) => ({
+      role,
+      content: content ?? asJson(calls.map((call) => call.function)),
+    })),
+    max_tokens: ask.mostWritten,
+    ...(ask.temperature === undefined ? {} : { temperature: ask.temperature }),
+    ...(ask.tools.length === 0 ? {} : { tools: ask.tools }),
+  }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+}
+
+function readThought(raw: unknown): Thought | undefined {
+  if (!isRecord(raw) || !isRecord(raw.usage)) {
+    return undefined
+  }
+  const { prompt_tokens: read, completion_tokens: written } = raw.usage
+  const text = typeof raw.response === "string" ? raw.response : ""
+  const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls.flatMap(readCall) : []
+  if (!isCount(read) || !isCount(written) || (text.trim() === "" && calls.length === 0)) {
+    return undefined
+  }
+  return { text, calls, read, written }
+}
+
+function answerOf(thought: Thought, mostWritten: number, now: number): ChatAnswer {
+  const { text, calls, read, written } = thought
+  return {
+    id: newId("chatcmpl"),
+    object: "chat.completion",
+    created: now,
+    model: THINKING_MODEL,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: text.trim() === "" ? null : text,
+          ...(calls.length > 0 ? { tool_calls: calls } : {}),
+        },
+        finish_reason: calls.length > 0 ? "tool_calls" : written >= mostWritten ? "length" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: read, completion_tokens: written, total_tokens: read + written },
+  }
+}
+
+effect function think(asked: Asked): Response!Refused {
+  try whoPays(asked, "thinkingOpen")
+  const { env } = asked
+  const body = readBytes(asked.request, Plans.thinkingRequestBytes) catch effect (refused) => {
+    throw refused.code === "TOO_LARGE" ? new Refused({ code: "TOO_LARGE", why: TOO_LONG }) : refused
+  }
+  const ask = try readAsk(body)
+  const bytes = body.byteLength
+  if (!Plans.thinkingFits(bytes, ask.mostWritten)) {
+    throw new Refused({ code: "TOO_LARGE", why: TOO_LONG })
+  }
+  const thought = try paid(
+    asked,
+    "thinkingOpen",
+    (payer) =>
+      setAside(
+        env.DB,
+        { ...payer, service: "Thinking", meter: "Tokens" as const, mostUnits: bytes + ask.mostWritten },
+        Plans.thinkingHoldMicros(bytes, ask.mostWritten),
+        asked.now,
+      ),
+    effect {
+      const heard = readThought(try model(() => askModel(env, THINKING_MODEL, forModel(ask)), SILENT))
+      if (heard === undefined) {
+        throw new Refused({ code: "PROVIDER_FAILED", why: SILENT })
+      }
+      return heard
+    },
+    (held, done) =>
+      chargeFor(
+        env.DB,
+        held,
+        done.read + done.written,
+        Plans.thinkingChargeMicros(bytes, ask.mostWritten, done.read, done.written),
+        asked.now,
+      ),
+    SILENT,
+  )
+  return json(200, answerOf(thought, ask.mostWritten, asked.now))
+}
+
+effect function listModels(asked: Asked): Response!Refused {
+  try whoPays(asked, "thinkingOpen")
+  return json(200, { object: "list", data: [{ id: THINKING_MODEL, object: "model", created: 0, owned_by: "bluebox" }] })
+}
+
+export const thinkingRoutes: readonly PlainRoute[] = [
+  { method: "GET", path: "/v1/models", run: listModels },
+  { method: "POST", path: "/v1/chat/completions", run: think },
+]

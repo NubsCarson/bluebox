@@ -468,6 +468,72 @@ describe("A person's keys", () => {
     expect((await cat.ask("DELETE /api/cloud/keys/:id", undefined, { id: keyId })).error).toBe("NOT_FOUND");
   });
 
+  test("reach a program on the person's computer through a code that works once, for ten minutes", async () => {
+    const db = cloud.env.DB;
+    await db.prepare("DELETE FROM tries").run();
+    const gus = new Visitor(cloud, "203.0.113.67");
+    const hal = new Visitor(cloud, "203.0.113.68");
+    const account = await gus.enter(mail, "gus@example.com");
+    const project = account.projects[0]?.id ?? "";
+    const other = (await hal.enter(mail, "hal@example.com")).projects[0]?.id ?? "";
+    const claim = async (code: string, from = "203.0.113.69") => {
+      const response = await cloud.fetch("/api/cloud/keys/claim", {
+        method: "POST",
+        headers: { "cf-connecting-ip": from },
+        body: JSON.stringify({ code }),
+      });
+      return (await response.json()) as { readonly key?: string; readonly error?: string };
+    };
+
+    const asked = await gus.ask("POST /api/cloud/keys/code", {});
+    expect(asked.body.code).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+    expect(asked.body.expiresAt - Math.floor(Date.now() / 1000)).toBeGreaterThan(590);
+    expect(asked.body.expiresAt - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(600);
+    expect(JSON.stringify((await db.prepare("SELECT * FROM key_codes").all()).results)).not.toContain(asked.body.code);
+    expect((await claim("AAAAA-AAAAA")).error).toBe("NOT_ALLOWED");
+    expect((await claim("")).error).toBe("BAD_REQUEST");
+    const both = await Promise.all([claim(asked.body.code), claim(asked.body.code.toLowerCase().replace("-", ""))]);
+    const [key = ""] = both.flatMap((answer) => answer.key ?? []);
+    expect(both.map((answer) => answer.error ?? "").sort()).toEqual(["", "NOT_ALLOWED"]);
+    expect(key).toMatch(/^bbx_key_[A-Za-z0-9_-]{43}$/);
+    expect((await claim(asked.body.code)).error).toBe("NOT_ALLOWED");
+
+    const listed = (await gus.ask("GET /api/cloud/account")).body.projects[0]?.keys ?? [];
+    expect(listed).toMatchObject([{ name: "Bluebox app", lastFour: key.slice(-4), usedAt: null }]);
+    const stored = JSON.stringify((await db.prepare("SELECT * FROM api_keys").all()).results);
+    expect(stored).toContain(sha256Hex(key));
+    expect(stored).not.toContain(key);
+    expect(JSON.stringify((await hal.ask("GET /api/cloud/account")).body)).not.toContain(key.slice(-4));
+    expect((await gus.ask("DELETE /api/cloud/keys/:id", undefined, { id: listed[0]?.id ?? "" })).body.projects[0]?.keys).toEqual([]);
+
+    const late = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac" })).body.code;
+    await db.prepare("UPDATE key_codes SET expires_at = 1").run();
+    expect((await claim(late)).error).toBe("NOT_ALLOWED");
+    const first = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac", projectId: project })).body.code;
+    const second = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac" })).body.code;
+    expect((await claim(first)).error).toBe("NOT_ALLOWED");
+    expect((await claim(second)).key).toMatch(/^bbx_key_/);
+    expect((await gus.ask("GET /api/cloud/account")).body.projects[0]?.keys).toMatchObject([{ name: "My Mac" }]);
+
+    expect((await gus.ask("POST /api/cloud/keys/code", { projectId: other })).error).toBe("NOT_FOUND");
+    expect((await gus.ask("POST /api/cloud/keys/code", { name: "\u202e " })).error).toBe("BAD_REQUEST");
+    expect((await new Visitor(cloud, "203.0.113.67", "https://evil.example").ask("POST /api/cloud/keys/code", {})).error).toBe("SIGN_IN");
+    const elsewhere = new Visitor(cloud, "203.0.113.67", "https://evil.example");
+    elsewhere.keep(gus.cookie);
+    expect((await elsewhere.ask("POST /api/cloud/keys/code", {})).error).toBe("NOT_ALLOWED");
+
+    const waiting = (await hal.ask("POST /api/cloud/keys/code", {})).body.code;
+    await run(closeAccess(cloud.env, (await hal.ask("GET /api/cloud/account")).body.id, 1));
+    expect((await claim(waiting)).error).toBe("NOT_ALLOWED");
+
+    await db.prepare("UPDATE sessions SET created_at = created_at - 3600 WHERE account_id = ?").bind(account.id).run();
+    expect((await gus.ask("POST /api/cloud/keys/code", {})).error).toBe("SIGN_IN_AGAIN");
+
+    const guesses = [];
+    for (let turn = 0; turn < 31; turn += 1) guesses.push((await claim("AAAAA-AAAAA", "203.0.113.70")).error);
+    expect(guesses).toEqual([...Array.from({ length: 30 }, () => "NOT_ALLOWED"), "TOO_OFTEN"]);
+  });
+
   test("and projects have a fixed number, also when many are made at once", async () => {
     const eve = new Visitor(cloud, "203.0.113.62");
     const project = (await eve.enter(mail, "eve@example.com")).projects[0]?.id ?? "";
@@ -611,7 +677,11 @@ test("Old codes, sessions, challenges and counts are cleared away, and nothing e
   const db = cloud.env.DB;
   const count = async (table: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0;
   const accounts = await count("accounts");
+  await db
+    .prepare("INSERT INTO key_codes (code_hash, project_id, name, expires_at) SELECT 'old', id, 'App', 1 FROM projects LIMIT 1")
+    .run();
   await run(tidyAccess(cloud.env, Math.floor(Date.now() / 1000)));
+  expect(await count("key_codes")).toBe(0);
   expect(await count("sessions")).toBeGreaterThan(0);
   await run(tidyAccess(cloud.env, 9_999_999_999));
   for (const table of ["sign_in_codes", "sessions", "passkey_challenges", "tries"]) {

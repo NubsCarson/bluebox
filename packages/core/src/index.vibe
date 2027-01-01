@@ -1,6 +1,7 @@
 export * as Call from "../gen/call.effect.vibe"
 export * as CoreSpec from "../gen/core.effect.vibe"
 export * as Pairing from "../gen/pairing.effect.vibe"
+export * as Sessions from "../gen/core__session.effect.vibe"
 export * as Policy from "../gen/policy.effect.vibe"
 export * as Voice from "../gen/voice.effect.vibe"
 
@@ -56,13 +57,20 @@ export {
   type DemoView,
   CLOUD_METERS,
   CLOUD_REFUSALS,
+  CLOUD_TOKEN_KINDS,
   CLOUD_VOICES,
   LINK_SCOPES,
   PERMISSION_WORDS,
   Links,
   Plans,
   type AccountView,
+  type AppKeyCalls,
   type AskView,
+  type ChatAnswer,
+  type ChatMessage,
+  type ChatRequest,
+  type ChatTool,
+  type ChatToolCall,
   type CloudCalls,
   type DeskSwitch,
   type DeskView,
@@ -78,6 +86,7 @@ export {
   type RefusalBody,
   type RefusalCode,
   type WalletLineKind,
+  type WalletLineMeter,
   type WalletView,
   formatMicros,
   isPermission,
@@ -91,6 +100,9 @@ export type {
   ConsoleEngineStatus,
   ConsoleSnapshot,
   ConsoleTranscriptTurn,
+  ConsoleModelView,
+  ConsoleSessionMessage,
+  ConsoleSessionView,
   IssuedToken,
   PreparedCall,
 } from "./console.vibe"

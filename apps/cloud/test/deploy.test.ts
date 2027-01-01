@@ -10,6 +10,7 @@ interface Offer {
   readonly signupsOpen: boolean;
   readonly items: readonly { readonly item: string; readonly offered: boolean }[];
   readonly prices: readonly { readonly meter: string; readonly open: boolean }[];
+  readonly tokenPrices?: readonly { readonly kind: string; readonly open: boolean }[];
 }
 
 interface Choices {
@@ -140,6 +141,8 @@ describe("Publishing the service", () => {
     const open = { ...CLOSED, signupsOpen: true };
     await expect(rehearse(ME, { offers: [undefined, open] }).publish()).rejects.toThrow("These opened by themselves: sign-ups.");
     expect(await rehearse(ME, { offers: [open, open], online: [] }).publish()).toBe(true);
+    const thinking = { ...CLOSED, tokenPrices: [{ kind: "TokensRead", open: true }] };
+    await expect(rehearse(ME, { offers: [CLOSED, thinking], online: [] }).publish()).rejects.toThrow("These opened by themselves: hosted thinking, TokensRead.");
     const silent = rehearse(ME, { offers: [undefined, undefined] });
     expect(await silent.publish()).toBe(true);
     expect(silent.said.at(-1)).toContain("does not answer yet");
@@ -149,7 +152,7 @@ describe("Publishing the service", () => {
   test("never takes the speech models away: without --speech it changes nothing while they are online or cannot be read", async () => {
     const calls = { ...CLOSED, prices: [{ meter: "CallSeconds", open: true }] };
     for (const [online, why] of [
-      [["ai"], "would take them away: calls, voice trials and hosted speech would stop. Add --speech."],
+      [["ai"], "would take them away: calls, voice trials, hosted speech and hosted thinking would stop. Add --speech."],
       [["kv", "ai"], "would take them away"],
       ["unreadable", "Cloudflare did not say whether"],
     ] as const) {

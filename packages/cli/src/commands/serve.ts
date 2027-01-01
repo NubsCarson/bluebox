@@ -337,6 +337,7 @@ export const serveCommand = defineCommand({
       });
 
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+    (await import("../account.ts")).useSavedModel(dataDir);
     const host = flags.host ?? "127.0.0.1";
     const port = portCheck.value;
     const voicePort = voicePortCheck.value;

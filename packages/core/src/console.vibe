@@ -1,4 +1,5 @@
 import type * as Call from "../gen/call.effect.vibe"
+import type * as Sessions from "../gen/core__session.effect.vibe"
 import type * as Pairing from "../gen/pairing.effect.vibe"
 import type * as Policy from "../gen/policy.effect.vibe"
 import type * as Voice from "../gen/voice.effect.vibe"
@@ -38,6 +39,26 @@ export interface IssuedToken {
   readonly bearerToken: string
 }
 
+export interface ConsoleSessionMessage {
+  readonly from: "person" | "agent"
+  readonly text: string
+}
+
+export interface ConsoleSessionView {
+  readonly sessionId: string
+  readonly title: string
+  readonly session: Sessions.Session
+  readonly name: string
+  readonly messages: readonly ConsoleSessionMessage[]
+  readonly working: string
+  readonly notice: string
+}
+
+export interface ConsoleModelView {
+  readonly address: string
+  readonly signedIn: boolean
+}
+
 export interface ConsoleSnapshot {
   readonly mode: "live"
   readonly version: string
@@ -48,6 +69,8 @@ export interface ConsoleSnapshot {
   readonly policy: Policy.PolicyState
   readonly call: Call.CallState
   readonly pairing: Pairing.PairingState
+  readonly sessions: readonly ConsoleSessionView[]
+  readonly model: ConsoleModelView | null
   readonly metadata: {
     readonly engines: readonly ConsoleEngineStatus[]
     readonly transcripts: Readonly<Record<string, readonly ConsoleTranscriptTurn[]>>
@@ -94,3 +117,13 @@ export type ConsoleActionRequest =
   | { readonly action: "revokePairing"; readonly payload: { readonly sessionId: string } }
   | { readonly action: "revokeToken"; readonly payload: { readonly tokenId: string } }
   | { readonly action: "switchOffLink" }
+  | { readonly action: "openSession" }
+  | { readonly action: "saySession"; readonly payload: { readonly sessionId: string; readonly text: string } }
+  | {
+      readonly action: "confirmSession"
+      readonly payload: { readonly sessionId: string; readonly destination: string; readonly task: string }
+    }
+  | { readonly action: "withdrawSession"; readonly payload: { readonly sessionId: string } }
+  | { readonly action: "signIn"; readonly payload: { readonly code: string } }
+  | { readonly action: "useOwnModel"; readonly payload: { readonly url: string; readonly key: string; readonly model: string } }
+  | { readonly action: "signOut" }

@@ -56,7 +56,7 @@ uv pip install --python "$PYTHON_BIN" \
 
 printf '[bluebox] Installing Paradee-8M-v1.3 (ONNX int8 TTS + word timestamps + misaki en_core_web_sm)...\n'
 uv pip install --python "$PYTHON_BIN" \
-  "git+https://github.com/sahilmahendrakar/paradee.git@2de547e45da92840a636c499eb0782e988be1e47" \
+  "paradee @ https://github.com/sahilmahendrakar/paradee/archive/2de547e45da92840a636c499eb0782e988be1e47.tar.gz" \
   "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
 KOKORO_DIR="${BLUEBOX_KOKORO_DIR:-$DATA_DIR/models/kokoro}"
@@ -80,7 +80,10 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     "zstandard>=0.23.0" \
     "huggingface-hub>=0.25.0"
 
-  if command -v swiftc >/dev/null 2>&1; then
+  # Bluebox.app brings its helpers built and signed (BLUEBOX_HELPERS_DIR) and puts them in place itself.
+  if [[ -n "${BLUEBOX_HELPERS_DIR:-}" ]]; then
+    printf '[bluebox] Using the helpers of Bluebox.app in %s.\n' "$BLUEBOX_HELPERS_DIR"
+  elif command -v swiftc >/dev/null 2>&1; then
     printf '[bluebox] Compiling native CoreAudio & BlueboxHelper.app AX helpers into %s...\n' "$BIN_DIR"
     # The listener is a small app of its own: macOS asks once, in its name, whether it may hear the call.
     LISTENER_APP="$DATA_DIR/BlueboxListener.app"

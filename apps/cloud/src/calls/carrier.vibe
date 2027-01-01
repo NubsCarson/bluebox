@@ -40,7 +40,7 @@ export function partsMissing(env: Env, name: DeskSwitch): readonly string[] {
       ...models,
     ]
   }
-  return name === "speakingOpen" || name === "listeningOpen" ? models : []
+  return name === "speakingOpen" || name === "listeningOpen" || name === "thinkingOpen" ? models : []
 }
 
 export function callsReady(env: Env): boolean {

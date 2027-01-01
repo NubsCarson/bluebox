@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Sessions } from "@bluebox/core";
 import type { VoiceClient } from "@bluebox/voice";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
@@ -19,23 +20,33 @@ export interface SetupCheckItem {
   readonly id: string;
   readonly layer: "phone-carrier" | "phone-mac" | "voice" | "brain";
   readonly label: string;
-  readonly status: "ready" | "optional" | "action_needed";
+  readonly status: "ready" | "optional" | "check" | "action_needed";
   readonly detail: string;
   readonly settingsPane?: SetupSettingsPane;
 }
 
+interface SetupMissing {
+  readonly id: string;
+  readonly why: string;
+}
+
 export interface SetupStatusReport {
   readonly platform: string;
+  readonly command: string;
   readonly helperAppPath: string;
   readonly helperAppExists: boolean;
   readonly accessibilityTrusted: boolean;
   readonly blackHoleReady: boolean;
   readonly carrierSipReady: boolean;
   readonly carrierStreamsReady: boolean;
+  readonly canCall: boolean;
+  readonly missing: readonly SetupMissing[];
   readonly items: readonly SetupCheckItem[];
 }
 
+const STATUS_MARKS: Readonly<Record<SetupCheckItem["status"], string>> = { ready: "OK", optional: "OPT", check: "CHECK", action_needed: "TODO" };
 const STREAM_SECRETS = ["TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"];
+const REOPEN_FOR_HELPER = "Quit Bluebox and open it again, and it puts the right one in place.";
 const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
@@ -178,27 +189,104 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const modelRunning =
     brain.selected.kind !== "chat-relay" && brain.probes.some((probe) => probe.kind === brain.selected.kind && probe.reachable);
 
+  const onMac = process.platform === "darwin";
+  const inApp = (process.env.BLUEBOX_HELPERS_DIR ?? "").trim() !== "";
+  const macCallsWanted = onMac && !carrierSipReady && !carrierStreamsReady;
+  const voicesRunning = readyEngines.length > 0;
+  const appModelSilent = inApp && brain.selected.kind === "custom";
   const items: SetupCheckItem[] = [
     {
       id: "voice-local",
       layer: "voice",
-      label: "Local Voice Engine ($0)",
-      status: readyEngines.length > 0 ? "ready" : venvReady ? "optional" : "action_needed",
-      detail:
-        readyEngines.length > 0
-          ? `Loaded and answering: ${readyEngines.join(", ")}.`
-          : venvReady
-            ? 'Installed, but no engine is running. Start it with "pnpm bluebox serve --spawn-voice".'
+      label: "Voices",
+      status: voicesRunning ? "ready" : !venvReady || macCallsWanted ? "action_needed" : "optional",
+      detail: voicesRunning
+        ? `Loaded and answering: ${readyEngines.join(", ")}.`
+        : venvReady
+          ? inApp
+            ? "Installed, but not running yet. They load for about a minute after Bluebox opens. If this stays, quit Bluebox and open it again."
+            : 'Installed, but no engine is running. Start it with "pnpm bluebox serve --spawn-voice".'
+          : inApp
+            ? "Not set up yet. Bluebox downloads them, about 4 GB, when it opens. Quit Bluebox and open it again to try once more."
             : "Run packages/voice/native/setup-voice-env.sh to install local voice models.",
+    },
+    {
+      id: "mac-blackhole",
+      layer: "phone-mac",
+      label: "BlackHole 2ch",
+      status: blackHoleReady ? "ready" : macCallsWanted ? "action_needed" : "optional",
+      detail: !onMac
+        ? "Only for a Mac."
+        : blackHoleReady
+          ? "Installed. Bluebox speaks into a call through it."
+          : `Bluebox speaks into a call through this free sound driver, which other people make. Download its installer and open it, and restart the Mac when it asks.${inApp ? "" : ' With Homebrew: "brew install blackhole-2ch".'}`,
+    },
+    {
+      id: "mac-accessibility",
+      layer: "phone-mac",
+      label: "BlueboxHelper",
+      status: accessibilityTrusted ? "ready" : helperTooOld || macCallsWanted ? "action_needed" : "optional",
+      detail: !onMac
+        ? "Only for a Mac."
+        : !helperAppExists
+          ? `Not in place yet. ${inApp ? REOPEN_FOR_HELPER : "Run packages/voice/native/setup-voice-env.sh to build it."}`
+          : helperTooOld
+            ? inApp
+              ? `It is from an older Bluebox. ${REOPEN_FOR_HELPER}`
+              : HELPER_TOO_OLD_MESSAGE
+            : accessibilityTrusted
+              ? "Allowed to press Call and End for you."
+              : "It presses Call and End for you. Without it Bluebox cannot hang up, so it starts no call. Switch BlueboxHelper on under Accessibility.",
+      ...(onMac && helperAppExists ? { settingsPane: "accessibility" as const } : {}),
+    },
+    {
+      id: "mac-iphone",
+      layer: "phone-mac",
+      label: "Calls from Your iPhone",
+      status: onMac ? "check" : "optional",
+      detail: !onMac
+        ? "Only for a Mac."
+        : "Bluebox cannot see this from here. On the iPhone, open Settings, Apps, Phone, Calls on Other Devices, and turn this Mac on. Both must use the same Apple Account, and FaceTime must be signed in on the Mac.",
+    },
+    {
+      id: "mac-listening",
+      layer: "phone-mac",
+      label: "Hearing the Call",
+      status: onMac ? "check" : "optional",
+      detail: !onMac
+        ? "Only for a Mac."
+        : "Bluebox cannot see this from here. At the first call macOS asks whether Bluebox may record the sound of other apps. That is how it hears the other side, so allow it.",
+      ...(onMac ? { settingsPane: "audio" as const } : {}),
+    },
+    {
+      id: "call-brain",
+      layer: "brain",
+      label: "Language Model",
+      status: modelRunning ? "ready" : appModelSilent ? "check" : inApp ? "action_needed" : "optional",
+      detail: modelRunning
+        ? `${brain.selected.label} (${brain.selected.model}) answers. An agent waiting in call_relay_poll goes first.`
+        : appModelSilent
+          ? `The model at ${brain.selected.baseUrl} did not answer. Check that it is running and that its address and key are right.`
+          : inApp
+            ? "It plans the call and talks on it. Open Calls for You and enter the address of your own model, or sign in once the hosted service is open."
+            : "No language model is running. Start one (pnpm bluebox brain start, Ollama, LM Studio), or let an agent wait in call_relay_poll.",
+    },
+    {
+      id: "mac-contacts",
+      layer: "phone-mac",
+      label: "Contacts",
+      status: "optional",
+      detail: onMac ? "Lets Bluebox look up a number by name. It only reads them." : "Only for a Mac.",
+      ...(onMac ? { settingsPane: "contacts" as const } : {}),
     },
     {
       id: "carrier-sip",
       layer: "phone-carrier",
-      label: "Carrier Direct SIP / Streams",
+      label: "Phone Company Account",
       status: streamsCannotHangUp ? "action_needed" : carrierSipReady || carrierStreamsReady ? "ready" : "optional",
       detail:
         [
-          ...(carrierSipReady ? [`Direct SIP configured (${sipHost}) — zero popups, zero tunnels.`] : []),
+          ...(carrierSipReady ? [`Calls can go through ${sipHost}.`] : []),
           ...(carrierStreamsReady
             ? [
                 "Twilio / Telnyx webhooks are checked and accepted at /api/telephony/{twiml,texml,stream}. They need a public address (serve --issuer).",
@@ -206,65 +294,52 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
               ]
             : []),
         ].join(" ") ||
-        "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for phone calls. For Media Streams set TWILIO_AUTH_TOKEN for Twilio, or TELNYX_PUBLIC_KEY and TELNYX_API_KEY for Telnyx. Bluebox needs the token or the API key to hang up.",
-    },
-    {
-      id: "mac-blackhole",
-      layer: "phone-mac",
-      label: "Mac Continuity Audio (BlackHole 2ch)",
-      status: process.platform !== "darwin" ? "optional" : blackHoleReady ? "ready" : "optional",
-      detail:
-        process.platform !== "darwin"
-          ? "macOS only"
-          : blackHoleReady
-            ? "BlackHole 2ch virtual audio detected."
-            : "Optional (for free iPhone Continuity): brew install blackhole-2ch.",
-      ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
-    },
-    {
-      id: "mac-accessibility",
-      layer: "phone-mac",
-      label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : "optional",
-      detail:
-        process.platform !== "darwin"
-          ? "macOS only"
-          : helperTooOld
-            ? HELPER_TOO_OLD_MESSAGE
-            : accessibilityTrusted
-              ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
-              : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
-      ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
-    },
-    {
-      id: "mac-contacts",
-      layer: "phone-mac",
-      label: "macOS Contacts Lookup (Read-Only)",
-      status: "optional",
-      detail: "Optional: allows calling by contact name without typing E.164 numbers.",
-      ...(process.platform === "darwin" ? { settingsPane: "contacts" as const } : {}),
-    },
-    {
-      id: "call-brain",
-      layer: "brain",
-      label: "Call Brain (Agent MCP First)",
-      status: modelRunning ? "ready" : "optional",
-      detail: modelRunning
-        ? `${brain.selected.label} (${brain.selected.model}) answers. An agent waiting in call_relay_poll goes first.`
-        : "No language model is running. Start one (pnpm bluebox brain start, Ollama, LM Studio), or let an agent wait in call_relay_poll.",
+        (inApp
+          ? "For calls without an iPhone. This is set up and used in the terminal, not in this window."
+          : "For calls without an iPhone: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire). For Media Streams set TWILIO_AUTH_TOKEN for Twilio, or TELNYX_PUBLIC_KEY and TELNYX_API_KEY for Telnyx. Bluebox needs the token or the API key to hang up."),
     },
   ];
 
+  const canCall = onMac && Sessions.macCanCall(blackHoleReady, voicesRunning, helperAppExists, accessibilityTrusted);
+  const missing: SetupMissing[] =
+    canCall || !onMac
+      ? []
+      : [
+          ...(helperAppExists && accessibilityTrusted
+            ? []
+            : [
+                {
+                  id: "mac-accessibility",
+                  why: !helperAppExists
+                    ? "BlueboxHelper, which presses Call and End, is not in place."
+                    : helperTooOld
+                      ? "BlueboxHelper is from an older Bluebox and cannot hang up."
+                      : "BlueboxHelper may not press Call and End yet.",
+                },
+              ]),
+          ...(blackHoleReady ? [] : [{ id: "mac-blackhole", why: "BlackHole 2ch is not installed, and Bluebox speaks into the call through it." }]),
+          ...(voicesRunning ? [] : [{ id: "voice-local", why: "The voices are not running yet." }]),
+        ];
+
   return {
     platform: process.platform,
+    command: "pnpm bluebox",
     helperAppPath,
     helperAppExists,
     accessibilityTrusted,
     blackHoleReady,
     carrierSipReady,
     carrierStreamsReady,
+    canCall,
+    missing,
     items,
   };
+}
+
+export async function missingForMacCall(dataDir: string, voiceClient: VoiceClient): Promise<readonly string[]> {
+  if (process.platform !== "darwin") return ["A call through an iPhone needs a Mac."];
+  const { missing } = await inspectSetupStatus(dataDir, voiceClient, { bypassCache: true });
+  return missing.length === 0 ? [] : [...missing.map(({ why }) => why), "The Setup tab shows how to fix this."];
 }
 
 export async function inspectSetupStatus(
@@ -392,7 +467,7 @@ export const setupCommand = defineCommand({
       lines: [
         `Bluebox 3-Layer Setup (${report.platform}, dataDir=${dataDir})`,
         ...report.items.map(
-          (item) => `  [${item.status === "ready" ? "OK" : item.status === "optional" ? "OPT" : "TODO"}] ${item.label}: ${item.detail}`,
+          (item) => `  [${STATUS_MARKS[item.status]}] ${item.label}: ${item.detail}`,
         ),
       ],
     };

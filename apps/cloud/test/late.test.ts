@@ -264,15 +264,24 @@ describe("A sign-in older than an hour", () => {
     computer.leave();
   }, 30_000);
 
-  test("leaves no code that connects a computer once the person signed out on every device", async () => {
+  test("leaves no code that connects a computer or gives a program its key once the person signed out on every device", async () => {
     const { who, account, project } = await enter("everywhere@example.com");
     await pay(account.id);
     const { linkId, computer } = await newLink(who, project);
     const { code } = (await who.ask("POST /api/cloud/links/:id/code", undefined, { id: linkId })).body;
+    const forAProgram = (await who.ask("POST /api/cloud/keys/code", {})).body.code;
+    const { who: other } = await enter("untouched@example.com");
+    const othersCode = (await other.ask("POST /api/cloud/keys/code", {})).body.code;
     expect((await who.ask("DELETE /api/cloud/sessions/all")).status).toBe(200);
+    const claimKey = async (waiting: string) =>
+      (await fetch(`${cloud.address}/api/cloud/keys/claim`, { method: "POST", body: JSON.stringify({ code: waiting }) })).json();
+    expect(await claimKey(forAProgram)).toMatchObject({ error: "NOT_ALLOWED" });
+    expect(await claimKey(othersCode)).toHaveProperty("key");
     const claimed = await fetch(`${cloud.address}/api/cloud/links/claim`, { method: "POST", body: JSON.stringify({ code }) });
     expect(await claimed.json()).toMatchObject({ error: "NOT_ALLOWED" });
-    expect((await enter("everywhere@example.com")).account.projects[0]?.links[0]).toMatchObject({ status: "LinkOnline", codeWaiting: false });
+    const back = (await enter("everywhere@example.com")).account.projects[0];
+    expect(back?.links[0]).toMatchObject({ status: "LinkOnline", codeWaiting: false });
+    expect(back?.keys).toEqual([]);
     computer.leave();
   }, 30_000);
 });
@@ -303,7 +312,7 @@ test("A request that is already at work while the person signs out on every devi
   const waysIn = async () =>
     cloud.env.DB.prepare(
       `SELECT (SELECT COUNT(*) FROM links WHERE project_id = ?1) AS links, (SELECT COUNT(*) FROM links WHERE project_id = ?1 AND code_hash IS NOT NULL) AS codes,
-         (SELECT COUNT(*) FROM api_keys WHERE project_id = ?1) AS keys, (SELECT COUNT(*) FROM passkeys WHERE account_id = ?2) AS passkeys`,
+         (SELECT COUNT(*) FROM api_keys WHERE project_id = ?1) AS keys, (SELECT COUNT(*) FROM key_codes WHERE project_id = ?1) AS keyCodes, (SELECT COUNT(*) FROM passkeys WHERE account_id = ?2) AS passkeys`,
     )
       .bind(project, account.id)
       .first();
@@ -313,10 +322,11 @@ test("A request that is already at work while the person signs out on every devi
     await codeOf(linkPersonCalls["POST /api/cloud/projects/:id/links"](asked(project, { name: "Thief" }), person)),
     await codeOf(linkPersonCalls["POST /api/cloud/asks/:id"](asked(askId, { allow: true }), person)),
     await codeOf(accessPersonCalls["POST /api/cloud/projects/:id/keys"](asked(project, { name: "Thief" }), person)),
+    await codeOf(accessPersonCalls["POST /api/cloud/keys/code"](asked("", {}), person)),
     await codeOf(accessPersonCalls["POST /api/cloud/passkeys"](asked("", device), person)),
   ];
   expect(refused).not.toContain("done");
-  expect(await waysIn()).toEqual({ links: 1, codes: 0, keys: 0, passkeys: 0 });
+  expect(await waysIn()).toEqual({ links: 1, codes: 0, keys: 0, keyCodes: 0, passkeys: 0 });
   computer.leave();
 }, 30_000);
 

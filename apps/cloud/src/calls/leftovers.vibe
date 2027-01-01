@@ -40,10 +40,10 @@ effect function clear(env: Env, leftover: Leftover): void!! {
 export effect function tidyLeftovers(env: Env, only?: string): void!! {
   const waiting = try many<Leftover>(
     env.DB,
-    "SELECT kind, id FROM leftovers WHERE (?1 IS NULL OR id = ?1) AND since <= unixepoch() - ?3 LIMIT ?2",
+    "SELECT kind, id FROM leftovers WHERE (?1 IS NULL OR id = ?1) AND since <= ?3 LIMIT ?2",
     only ?? null,
     SWEPT_AT_ONCE,
-    SURELY_MADE_SECONDS,
+    Math.floor(Date.now() / 1000) - SURELY_MADE_SECONDS,
   )
   for (const leftover of waiting) {
     try clear(env, leftover)

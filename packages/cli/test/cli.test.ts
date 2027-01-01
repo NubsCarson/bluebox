@@ -913,6 +913,11 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       expect(running["voice-local"]).toMatchObject({ status: "ready", detail: "Loaded and answering: test-synth, test-stt." });
       expect(running["call-brain"]).toMatchObject({ status: "ready", detail: expect.stringContaining("tiny") as string });
       expect(running["carrier-sip"]?.status).toBe("optional");
+      if (process.platform === "darwin") {
+        expect(["ready", "action_needed"]).toContain(running["mac-blackhole"]?.status);
+        expect(["ready", "action_needed"]).toContain(running["mac-accessibility"]?.status);
+        expect(running["mac-iphone"]?.detail).toContain("Calls on Other Devices");
+      }
 
       vi.stubEnv("BLUEBOX_TELEPHONY_SECRET", "x");
       vi.stubEnv("TELNYX_API_KEY", "");

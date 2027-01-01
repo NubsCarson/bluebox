@@ -1,0 +1,5 @@
+#!/bin/sh
+resources=$(cd "$(dirname "$0")" && pwd)
+export BLUEBOX_COMMAND="$resources/bluebox"
+export BLUEBOX_HELPERS_DIR="$resources/../Helpers"
+exec "$resources/../Helpers/node" "$resources/app/src/main.ts" "$@"

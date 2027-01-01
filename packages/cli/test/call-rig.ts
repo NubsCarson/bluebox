@@ -239,7 +239,11 @@ export async function latestCall(store: BlueboxStoreHandle) {
   return (await Effect.runPromise(store.listCalls(1)))[0];
 }
 
-export async function consoleFor(store: BlueboxStoreHandle, ask?: PersonPrompt) {
+export async function consoleFor(
+  store: BlueboxStoreHandle,
+  ask?: PersonPrompt,
+  sessions?: Parameters<typeof createLiveConsoleApiHandler>[0]["sessions"],
+) {
   const voiceClient = createCliVoiceClient({ dataDir: store.dataDir, testMode: true });
   const api = createLiveConsoleApiHandler({
     store,
@@ -248,6 +252,7 @@ export async function consoleFor(store: BlueboxStoreHandle, ask?: PersonPrompt) 
     ...(ask ? { approvals: createTestApprovalDesk(ask, store) } : {}),
     transports: createCliTransports(store.dataDir, voiceClient),
     getBaseUrl: () => "http://127.0.0.1:4290",
+    ...(sessions ? { sessions } : {}),
   });
   return async (action?: string, payload?: Record<string, unknown>) => {
     const response = await api(consoleRequest(store.dataDir, action, payload));

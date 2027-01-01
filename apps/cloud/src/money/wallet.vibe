@@ -1,6 +1,6 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
-import { Plans, type RefusalCode, type WalletLineKind } from "@bluebox/core"
+import { Plans, type RefusalCode, type WalletLineKind, type WalletLineMeter } from "@bluebox/core"
 import {
   closesPaidWork,
   dayTotalOn,
@@ -17,15 +17,15 @@ import {
 import { sql } from "../db.vibe"
 import { Refused } from "../http.vibe"
 
-export interface Job {
+export interface Job<M extends WalletLineMeter = Plans.Meter> {
   readonly accountId: string
   readonly projectId: string
-  readonly service: "Speaking" | "Listening" | "Calls"
-  readonly meter: Plans.Meter
+  readonly service: "Speaking" | "Listening" | "Calls" | "Thinking"
+  readonly meter: M
   readonly mostUnits: number
 }
 
-export interface Held extends Job {
+export interface Held<M extends WalletLineMeter = Plans.Meter> extends Job<M> {
   readonly holdId: number
   readonly amount: number
   readonly day: number
@@ -47,7 +47,7 @@ interface Line {
   readonly holdId?: number
   readonly unspent?: number
   readonly service?: Job["service"]
-  readonly meter?: Plans.Meter
+  readonly meter?: WalletLineMeter
   readonly units?: number
   readonly projectId?: string
   readonly paymentId?: string
@@ -176,13 +176,13 @@ function whyNoJob(wallet: Wallet, amount: number): RefusalCode {
   return "DAY_LIMIT"
 }
 
-export effect function hold(
+export effect function setAside<M extends WalletLineMeter>(
   db: D1Database,
-  job: Job,
+  job: Job<M>,
+  amount: number,
   now: number,
-  also: (held: Held) => readonly D1PreparedStatement[] = () => [],
-): Held!Refused {
-  const amount = Plans.chargeMicros(job.meter, job.mostUnits)
+  also: (held: Held<M>) => readonly D1PreparedStatement[] = () => [],
+): Held<M>!Refused {
   const day = dayOf(now)
   const { before } = try changeWallet(db, job.accountId, now, (wallet) => ({
     event: { type: "hold", amount, day },
@@ -202,14 +202,33 @@ export effect function hold(
   return { ...job, holdId: before.nextHold, amount, day }
 }
 
+export effect function hold(
+  db: D1Database,
+  job: Job,
+  now: number,
+  also?: (held: Held) => readonly D1PreparedStatement[],
+): Held!Refused {
+  return try setAside(db, job, Plans.chargeMicros(job.meter, job.mostUnits), now, also)
+}
+
 export effect function finish(
   db: D1Database,
   held: Held,
   units: number,
   now: number,
+  also?: readonly D1PreparedStatement[],
+): void!Refused {
+  try chargeFor(db, held, units, Plans.chargeMicros(held.meter, units), now, also)
+}
+
+export effect function chargeFor<M extends WalletLineMeter>(
+  db: D1Database,
+  held: Held<M>,
+  units: number,
+  charge: number,
+  now: number,
   also: readonly D1PreparedStatement[] = [],
 ): void!Refused {
-  const charge = Plans.chargeMicros(held.meter, units)
   try changeWallet(db, held.accountId, now, () => ({
     event: { type: "finish", holdId: held.holdId, charge },
     otherwise: "BAD_REQUEST",

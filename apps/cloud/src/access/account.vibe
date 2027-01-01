@@ -7,7 +7,7 @@ import type { Env } from "../env.vibe"
 import { Refused, type Asked, type Person } from "../http.vibe"
 import { dropLink, viewLinks } from "../links/links.vibe"
 import { marksOf } from "./marks.vibe"
-import { newId, newSecret } from "./secrets.ts"
+import { newConnectCode, newId, newSecret, readConnectCode } from "./secrets.ts"
 import { countTry } from "./tries.vibe"
 
 const NAME_LETTERS = 80
@@ -132,6 +132,77 @@ export effect function addKey(db: D1Database, { sessionHash }: Pick<Person, "ses
   return key
 }
 
+export effect function newKeyCode(
+  db: D1Database,
+  { accountId, sessionHash }: Pick<Person, "accountId" | "sessionHash">,
+  wanted: string | undefined,
+  name: string,
+  now: number,
+): { readonly code: string; readonly expiresAt: number }!Refused {
+  const project = try one<{ readonly id: string; readonly keys: number }>(
+    db,
+    `SELECT id, (SELECT COUNT(*) FROM api_keys WHERE project_id = projects.id AND removed_at IS NULL) AS keys
+     FROM projects WHERE account_id = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY rowid LIMIT 1`,
+    accountId,
+    wanted ?? null,
+  )
+  if (project === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  if (project.keys >= CLOUD_LIMITS.keysPerProject) {
+    throw new Refused({
+      code: "BAD_REQUEST",
+      why: `This project has ${CLOUD_LIMITS.keysPerProject} keys, and that is the most. Remove one first.`,
+    })
+  }
+  const code = newConnectCode()
+  const expiresAt = now + CLOUD_LIMITS.connectCodeSeconds
+  const [saved] = try together(db, [
+    sql(
+      db,
+      `INSERT INTO key_codes (code_hash, project_id, name, expires_at)
+       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE hash = ?)
+       ON CONFLICT (project_id) DO UPDATE SET
+         code_hash = excluded.code_hash, name = excluded.name, expires_at = excluded.expires_at`,
+      sha256Hex(code),
+      project.id,
+      name,
+      expiresAt,
+      sessionHash,
+    ),
+  ])
+  if (saved !== 1) {
+    throw new Refused({ code: "SIGN_IN" })
+  }
+  return { code, expiresAt }
+}
+
+export effect function claimKey(db: D1Database, raw: string, now: number): string!Refused {
+  const key = newSecret(CLOUD_KEY_STARTS.api)
+  const code = sha256Hex(readConnectCode(raw) ?? "")
+  const [added, used] = try together(db, [
+    sql(
+      db,
+      `INSERT INTO api_keys (id, project_id, name, hash, last_four, created_at)
+       SELECT ?1, key_codes.project_id, key_codes.name, ?2, ?3, ?4
+       FROM key_codes JOIN projects ON projects.id = key_codes.project_id JOIN accounts ON accounts.id = projects.account_id
+       WHERE code_hash = ?5 AND expires_at > ?4 AND accounts.closed_at IS NULL
+         AND (SELECT COUNT(*) FROM api_keys WHERE project_id = key_codes.project_id AND removed_at IS NULL) < ?6`,
+      newId("key"),
+      sha256Hex(key),
+      key.slice(-4),
+      now,
+      code,
+      CLOUD_LIMITS.keysPerProject,
+    ),
+    sql(db, "DELETE FROM key_codes WHERE code_hash = ? AND expires_at > ?", code, now),
+  ])
+  if (added !== 1) {
+    throw new Refused({ code: used === 1 ? "BAD_REQUEST" : "NOT_ALLOWED" })
+  }
+  return key
+}
+
 export effect function removeOwn(
   db: D1Database,
   what: "api_keys" | "passkeys",
@@ -203,6 +274,7 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
     sql(db, `DELETE FROM free_calls_given WHERE account_id = ?1 AND NOT ${usedFreeTime}`, accountId),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
+    sql(db, `DELETE FROM key_codes WHERE project_id ${inAccount}`, accountId),
     sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),
     sql(db, `UPDATE api_keys SET removed_at = ?, name = '' WHERE project_id ${inAccount}`, now, accountId),
     sql(db, "UPDATE projects SET name = '' WHERE account_id = ?", accountId),

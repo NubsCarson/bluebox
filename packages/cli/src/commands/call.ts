@@ -63,6 +63,7 @@ export const callCommand = defineCommand({
       return { ok: false, exitCode: 2, message: "A voice name has only letters, digits, - and _." };
     }
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+    (await import("../account.ts")).useSavedModel(dataDir);
 
     return withBlueboxStore(dataDir, async (store) => {
       const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);

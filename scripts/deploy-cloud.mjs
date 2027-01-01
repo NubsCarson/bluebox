@@ -13,8 +13,8 @@ const CONFIG = path.join(CLOUD, ".cache/deploy.json");
 const USAGE = `node scripts/deploy-cloud.mjs --owner you@example.com            Show the plan and check it on this computer. Nothing is sent.
 node scripts/deploy-cloud.mjs --owner you@example.com --publish  Publish it, after you type "publish".
   --owner   The email address of your Cloudflare sign-in. It also becomes the owner of the service.
-  --speech  Also connect the Cloudflare speech models. They cost money only when used.
-            Calls, voice trials and hosted speech do not work without them.`;
+  --speech  Also connect the Cloudflare speech and language models. They cost money only when used.
+            Calls, voice trials, hosted speech and hosted thinking do not work without them.`;
 const NO_OWNER = "Missing: --owner you@example.com, the email address of the Cloudflare sign-in that publishes and owns the service.";
 
 export const TARGET = {
@@ -36,7 +36,7 @@ export const resources = (base, speech) => [
   [`Database ${TARGET.database} (D1)`, "$0"],
   ...base.durable_objects.bindings.map(({ class_name: name }) => [`Object class ${name} (Durable Objects)`, "$0"]),
   [`Address ${TARGET.host}, with a DNS record and a certificate`, "$0"],
-  ...(speech ? [["Connection to Workers AI for calls, voice trials and speech, paid only when used", "$0"]] : []),
+  ...(speech ? [["Connection to Workers AI for calls, voice trials, speech and thinking, paid only when used", "$0"]] : []),
 ];
 
 const yours = (owner) => [
@@ -47,7 +47,7 @@ const yours = (owner) => [
   "Before you open sign-ups: the two keys of a Cloudflare Turnstile widget. Without them sign-ups stay closed. The steps are in docs/HOSTING_AND_TIERS.md. $0.",
   "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
   "Before you open calls: publish with --speech, and put in the secrets TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER and ANTHROPIC_API_KEY. For copied voices and voice trials also CARTESIA_API_KEY.",
-  `Then open sign-ups, links, calls or speech yourself on https://${TARGET.host}/desk.`,
+  `Then open sign-ups, links, calls, speech or thinking yourself on https://${TARGET.host}/desk.`,
 ];
 
 export function deployConfig(base, { owner, accountId, databaseId, speech = false }) {
@@ -104,6 +104,7 @@ export function whatIsOpen(offer) {
     ...(offer.signupsOpen ? ["sign-ups"] : []),
     ...offer.items.filter(({ offered }) => offered).map(({ item }) => `buying ${item}`),
     ...offer.prices.filter(({ open }) => open).map(({ meter }) => `hosted speech, ${meter}`),
+    ...(offer.tokenPrices ?? []).filter(({ open }) => open).map(({ kind }) => `hosted thinking, ${kind}`),
   ];
 }
 
@@ -127,7 +128,7 @@ function keepSpeech(inAccount, somethingIsOnline) {
   const connected = speechIsOnline(inAccount);
   if (connected === true) {
     throw new Error(
-      "Nothing was changed. The service online has the speech models, and publishing without --speech would take them away: calls, voice trials and hosted speech would stop. Add --speech. To stop them on purpose, use the switches on /desk.",
+      "Nothing was changed. The service online has the speech models, and publishing without --speech would take them away: calls, voice trials, hosted speech and hosted thinking would stop. Add --speech. To stop them on purpose, use the switches on /desk.",
     );
   }
   if (connected === undefined && somethingIsOnline) {
@@ -262,10 +263,10 @@ async function main(args) {
     say(`  ${idle} a month when idle  ${what}`);
   }
   if (!speech) {
-    say("\nWITHOUT --speech: the speech models are not connected, so calls, voice trials and hosted speech cannot work.");
+    say("\nWITHOUT --speech: the speech and language models are not connected, so calls, voice trials, hosted speech and hosted thinking cannot work.");
     say("If the service online has them already, publishing like this is refused. Add --speech.");
   }
-  say("\nIt opens nothing: sign-ups, links, calls and speech stay closed, and without Stripe keys nothing is for sale.");
+  say("\nIt opens nothing: sign-ups, links, calls, speech and thinking stay closed, and without Stripe keys nothing is for sale.");
   say("It never sets a secret, and never changes the site at blueboxphone.com.\n");
   say("Yours to do:");
   for (const step of yours(owner)) say(`  - ${step}`);

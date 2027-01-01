@@ -12,7 +12,7 @@ let ann: Visitor;
 
 beforeAll(async () => {
   shop = await openShop();
-  await shop.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0").run();
+  await shop.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0, calls_open = 0, thinking_open = 0").run();
   owner = await visitor(shop.cloud, "owner", OWNER_EMAIL);
   ann = await visitor(shop.cloud, "ann");
 }, 60_000);
@@ -60,24 +60,64 @@ describe("The owner's desk", () => {
           { name: "speakingOpen", parts: [models] },
           { name: "listeningOpen", parts: [models] },
           { name: "callsOpen", parts: ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "ANTHROPIC_API_KEY", models] },
+          { name: "thinkingOpen", parts: [models] },
         ],
       });
       for (const name of ["speakingOpen", "listeningOpen"] as const) {
         expect((await boss.ask("POST /api/cloud/desk/switch", { name, on: false }))[name]).toBe(false);
         expect(await boss.refusal("POST /api/cloud/desk/switch", { name, on: true })).toBe("NOT_OPEN");
       }
+      expect(await boss.refusal("POST /api/cloud/desk/switch", { name: "thinkingOpen", on: true })).toBe("NOT_OPEN");
+      await bare.cloud.env.DB.prepare("UPDATE desk SET thinking_open = 1").run();
+      const closed = await boss.ask("GET /api/cloud/offer");
+      expect(closed.tokenPrices?.map((price) => price.open)).toEqual([false, false]);
+      expect(closed.items.filter((entry) => entry.offered).map((entry) => entry.item)).toEqual(["Link"]);
     } finally {
       await bare.close();
     }
   });
 
+  test("opens calls and thinking each by itself once nothing is missing, and either one alone sells money for use", async () => {
+    const ready = await openShop({
+      TWILIO_ACCOUNT_SID: "AC1",
+      TWILIO_AUTH_TOKEN: "test-token",
+      TWILIO_FROM_NUMBER: "+14155550100",
+      ANTHROPIC_API_KEY: "test-key",
+    });
+    try {
+      await ready.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0").run();
+      const boss = await visitor(ready.cloud, "boss", OWNER_EMAIL);
+      const flip = (name: DeskSwitch, on: boolean) => boss.ask("POST /api/cloud/desk/switch", { name, on });
+      const sold = async () =>
+        (await boss.ask("GET /api/cloud/offer")).items.filter((entry) => entry.offered).map((entry) => entry.item);
+      expect(await flip("thinkingOpen", true)).toMatchObject({ callsOpen: false, thinkingOpen: true, missing: [] });
+      expect(await sold()).toEqual(["TopUp10", "TopUp25"]);
+      expect(await flip("callsOpen", true)).toMatchObject({ callsOpen: true, thinkingOpen: true });
+      expect(await flip("thinkingOpen", false)).toMatchObject({ callsOpen: true, thinkingOpen: false });
+      expect(await sold()).toEqual(["TopUp10", "TopUp25"]);
+      expect(await flip("callsOpen", false)).toMatchObject({ callsOpen: false, thinkingOpen: false });
+      expect(await sold()).toEqual([]);
+    } finally {
+      await ready.close();
+    }
+  }, 60_000);
+
   test("opens each service by itself, and sells only what can be used", async () => {
     expect(await onSale()).toEqual([]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Link" })).toBe("NOT_OPEN");
+    expect(await turn("thinkingOpen", true)).toMatchObject({ thinkingOpen: true, speakingOpen: false, listeningOpen: false, linksOpen: false });
+    expect(await onSale()).toEqual(["TopUp10", "TopUp25"]);
+    expect((await ann.ask("GET /api/cloud/offer")).tokenPrices).toEqual([
+      { kind: "TokensRead", thousandPriceMicros: 400, open: true },
+      { kind: "TokensWritten", thousandPriceMicros: 3_000, open: true },
+    ]);
+    expect(await turn("thinkingOpen", false)).toMatchObject({ thinkingOpen: false });
+    expect(await onSale()).toEqual([]);
+    expect((await ann.ask("GET /api/cloud/offer")).tokenPrices?.map((price) => price.open)).toEqual([false, false]);
     await turn("linksOpen", true);
     expect(await onSale()).toEqual(["Link"]);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Pro" })).toBe("NOT_OPEN");
-    expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false });
+    expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false, thinkingOpen: false });
     expect(await onSale()).toEqual(["Link", "Pro", "TopUp10", "TopUp25"]);
     expect((await ann.ask("GET /api/cloud/offer")).prices).toEqual([
       { meter: "SpokenLetters", unitPriceMicros: 30, open: true },

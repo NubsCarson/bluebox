@@ -248,7 +248,7 @@ pure def lawAFailedCheckSendsNoCode(key: CheckKey, onOwnComputer: bool): bool =
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key, adding a passkey, making a link or a code that connects a computer to it, approving an agent and deleting the account need a sign-in from the last hour, so a stolen session cannot make a way in that lasts or destroy the account. Taking a way in away, or refusing an agent, never needs a new sign-in. Signing in again ends the sign-in that the browser had before. Signing out on every device also ends every code that still waits to connect a computer. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. A new way in is saved only while its sign-in still exists. So nothing that somebody asks for at the very moment the person signs out on every device is left behind.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A program on the person's own computer gets a key without anybody copying one: the signed-in person asks for a code of ten letters and digits and types it into the program, and the program trades it for a new key. The code works once, for ten minutes, and a new code ends the one before it. That key is a key like the others: it is in the list and can be removed at once. Making a key, asking for a code that gives a program its key, adding a passkey, making a link or a code that connects a computer to it, approving an agent and deleting the account need a sign-in from the last hour, so a stolen session cannot make a way in that lasts or destroy the account. Taking a way in away, or refusing an agent, never needs a new sign-in. Signing in again ends the sign-in that the browser had before. Signing out on every device also ends every code that still waits, to connect a computer or to give a program its key. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. A new way in is saved only while its sign-in still exists. So nothing that somebody asks for at the very moment the person signs out on every device is left behind.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =
@@ -290,6 +290,18 @@ pure def mayBeSaved(stillSignedIn: bool, work: AccountWork, signedInAt: int, now
 
 pure def lawSigningOutEverywhereLeavesNoNewWayIn(work: AccountWork, signedInAt: int, now: int): bool =
   not(mayBeSaved(false, work, signedInAt, now))
+
+pure val waitingCodeSeconds = 600
+pure val secondsOldValues = Set(0, 1, 599, 600, 5000)
+
+pure def waitingCodeWorks(signedOutEverywhereSince: bool, usedBefore: bool, secondsOld: int): bool =
+  not(signedOutEverywhereSince) and not(usedBefore) and secondsOld < waitingCodeSeconds
+
+pure def lawSigningOutEverywhereEndsEveryWaitingCode(usedBefore: bool, secondsOld: int): bool =
+  not(waitingCodeWorks(true, usedBefore, secondsOld))
+
+pure def lawAWaitingCodeWorksOnceAndForTenMinutes(signedOutEverywhereSince: bool, usedBefore: bool, secondsOld: int): bool =
+  usedBefore or secondsOld >= waitingCodeSeconds implies not(waitingCodeWorks(signedOutEverywhereSince, usedBefore, secondsOld))
 
 pure def lawAWayInCanAlwaysBeTakenAway(signedInAt: int, now: int): bool =
   mayDoAccountWork(TakeAWayInAway, signedInAt, now)
