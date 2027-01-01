@@ -46,11 +46,12 @@ const PLAYOUT_LEAD_MS = 60;
 const TICK_MS = 100;
 const ADB_POLL_MS = 400;
 const HANG_UP_AGAIN_MS = 1000;
-const QUIT_WAIT_MS = 3000;
+const QUIT_WAIT_MS = process.platform === "win32" ? 8000 : 3000;
 const KILL_WAIT_MS = 1000;
 const LAST_WORDS_WAIT_MS = 500;
 const SETTLE_MS = 300;
 const LAST_LOOK_MS = 2000;
+const ADB_END_KEY_MS = 2000;
 const LONGEST_SOUND_BYTES = 256 * 1024;
 
 export const NO_PHONE_MESSAGE =
@@ -240,6 +241,7 @@ interface LineState {
   dialedNumber: string;
   numberMatched: boolean;
   callSeen: boolean;
+  rangAfterDial: boolean;
   call: BridgeCallState | "";
   bridgeSawCall: boolean;
   bridgeSaysActive: boolean;
@@ -281,6 +283,7 @@ function newLineState(): LineState {
     dialedNumber: "",
     numberMatched: false,
     callSeen: false,
+    rangAfterDial: false,
     call: "",
     bridgeSawCall: false,
     bridgeSaysActive: false,
@@ -373,9 +376,17 @@ function noteAdbState(line: PairedLine, seen: AdbCallState | undefined): void {
   const { state } = line;
   state.adbBlind = seen === undefined;
   state.adbSeen = seen;
-  if (seen === undefined || seen === "ringing" || state.dialedAt === 0) return;
+  if (seen === undefined || state.dialedAt === 0) return;
+  if (seen === "ringing") {
+    state.rangAfterDial ||= !state.callSeen;
+    return;
+  }
   if (seen === "idle") {
     if (state.callSeen) noteCall(line, "ended");
+    return;
+  }
+  if (state.rangAfterDial && !state.callSeen) {
+    leaveLineAlone(line, OTHER_CALL_MESSAGE);
     return;
   }
   const answered =
@@ -437,7 +448,9 @@ function sendHangUp({ adb, bridge, log, state }: PairedLine): void {
     bridge.send({ cmd: "hangup" });
     return;
   }
-  const own = state.callSeen || state.adbBlind || state.adbSeen === "dialing" || state.adbSeen === "active" || state.adbSeen === "offhook";
+  const own =
+    state.callSeen ||
+    (!state.rangAfterDial && (state.adbBlind || state.adbSeen === "dialing" || state.adbSeen === "active" || state.adbSeen === "offhook"));
   if (!own) return;
   void adb.end().then((trouble) => {
     if (trouble !== "") log(`[bluebox] ${trouble}`);
@@ -451,13 +464,15 @@ async function confirmEnd(line: PairedLine): Promise<void> {
   const since = performance.now();
   if (adb !== undefined && !state.callSeen) noteAdbState(line, await adb.callState());
   while (!state.lineClosed) {
-    const leftMs = since + line.limits.endConfirmMs - performance.now();
+    const limitMs = adb !== undefined && state.callSeen ? Math.min(ADB_END_KEY_MS, line.limits.endConfirmMs) : line.limits.endConfirmMs;
+    const leftMs = since + limitMs - performance.now();
     if (leftMs <= 0 || (adb === undefined && !bridge.isRunning())) break;
     sendHangUp(line);
     await waitUpTo(Math.min(HANG_UP_AGAIN_MS, leftMs), line.closed.promise, ...(adb === undefined ? [bridge.exited] : []));
   }
   if (!state.lineClosed && adb !== undefined && state.callSeen) {
     await bridge.close();
+    noteAdbState(line, await adb.callState());
     await waitUpTo(LAST_LOOK_MS, line.closed.promise);
   }
   if (state.lineClosed) return;
@@ -695,86 +710,106 @@ export async function dialHandsFreeCall(
     objective,
     transport: "handsfree",
   } as const;
-  await ensureLiveCallRecord(options.store, { ...callRecord, status: "CallLive" });
-
   let stoppedBy = "";
   let overOutcome = "completed";
+  let recorded = false;
+  let stopWatching: (() => void) | undefined;
+  let stopLooking: (() => Promise<void>) | undefined;
   const hangUp = (reason: string) => hangUpLine(line, reason);
-  void bridge.exited.then(() => {
-    if (!state.lineClosed) loseBridge(line, whyBridgeStopped(line));
-  });
-
   const onSignal = () => hangUp("signal");
-  for (const name of STOP_SIGNALS) process.on(name, onSignal);
-
-  const voice = createPhoneConversation({
-    store: options.store,
-    voiceClient: options.voiceClient,
-    relayHub: options.relayHub,
-    call: { callId, voiceId, objective },
-    brain: {
-      ...(options.llmUrl ? { explicitUrl: options.llmUrl } : {}),
-      ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
-    },
-    isOpen: () => !state.ended,
-    onTurn: (speaker, text) => log(`[${speaker === "TurnAgent" ? "AI" : "CALLER"}] ${text}`),
-    onTrouble: (trouble) => log(`[bluebox] ${trouble}`),
-    onGoodbye: () => hangUp("goodbye"),
-    giveUp: (trouble) => {
-      state.failureMessage ??= trouble;
-      hangUp("the call could not go on");
-    },
-    sendAudio: playOnLine(line),
-  });
-  state.voice = voice;
-
-  const stopWatching = watchCallStop(options.store, () => callId, (signal) => {
-    stoppedBy = signal.reason;
-    hangUp(signal.reason);
-  }, {
-    sayGoodbye: () => {
-      if (state.ended) return;
-      log(`[bluebox] ${TOO_LONG_MESSAGE}`);
-      overOutcome = TOO_LONG_OUTCOME;
-      voice.sayGoodbye(TOO_LONG_GOODBYE);
-    },
-    hangUp: () => hangUp("goodbye"),
-  });
-
-  const stopLooking = watchLine(line);
-  const lateTrouble = whyNotDialAfterAll(line);
-  if (lateTrouble !== undefined) leaveLineAlone(line, lateTrouble);
-  if (!state.ended) {
-    const mayDial = takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "HandsFree" });
-    if (mayDial && (options.claim?.(callId) ?? true)) {
-      await placeCall(line, normalized, phone.name);
-    } else {
-      state.failureMessage = mayDial ? "This prepared call was used already. Prepare it again to call again." : NOT_APPROVED_MESSAGE;
-      state.ended = true;
-      state.lineClosed = true;
-      line.done.resolve();
-    }
-  }
 
   try {
-    await line.done.promise;
-  } finally {
-    await stopLooking();
-    stopWatching();
-    for (const name of STOP_SIGNALS) process.off(name, onSignal);
-    await endLiveCallRecord(options.store, {
-      ...callRecord,
-      status: state.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
-      turnCount: voice.turnCount(),
-      outcome: state.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : overOutcome),
-      unconfirmed: state.unconfirmed,
+    await ensureLiveCallRecord(options.store, { ...callRecord, status: "CallLive" });
+    recorded = true;
+    void bridge.exited.then(() => {
+      if (!state.lineClosed) loseBridge(line, whyBridgeStopped(line));
     });
-    state.lineClosed = true;
-    await bridge.close();
+    for (const name of STOP_SIGNALS) process.on(name, onSignal);
+
+    const voice = createPhoneConversation({
+      store: options.store,
+      voiceClient: options.voiceClient,
+      relayHub: options.relayHub,
+      call: { callId, voiceId, objective },
+      brain: {
+        ...(options.llmUrl ? { explicitUrl: options.llmUrl } : {}),
+        ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
+      },
+      isOpen: () => !state.ended,
+      onTurn: (speaker, text) => log(`[${speaker === "TurnAgent" ? "AI" : "CALLER"}] ${text}`),
+      onTrouble: (trouble) => log(`[bluebox] ${trouble}`),
+      onGoodbye: () => hangUp("goodbye"),
+      giveUp: (trouble) => {
+        state.failureMessage ??= trouble;
+        hangUp("the call could not go on");
+      },
+      sendAudio: playOnLine(line),
+    });
+    state.voice = voice;
+
+    stopWatching = watchCallStop(options.store, () => callId, (signal) => {
+      stoppedBy = signal.reason;
+      hangUp(signal.reason);
+    }, {
+      sayGoodbye: () => {
+        if (state.ended) return;
+        log(`[bluebox] ${TOO_LONG_MESSAGE}`);
+        overOutcome = TOO_LONG_OUTCOME;
+        voice.sayGoodbye(TOO_LONG_GOODBYE);
+      },
+      hangUp: () => hangUp("goodbye"),
+    });
+
+    stopLooking = watchLine(line);
+    const lateTrouble = whyNotDialAfterAll(line);
+    if (lateTrouble !== undefined) leaveLineAlone(line, lateTrouble);
+    if (!state.ended) {
+      const mayDial = takeApprovalToDial(decision.approval, { destination: normalized, text: objective, mode: "HandsFree" });
+      if (mayDial && (options.claim?.(callId) ?? true)) {
+        await placeCall(line, normalized, phone.name);
+      } else {
+        state.failureMessage = mayDial ? "This prepared call was used already. Prepare it again to call again." : NOT_APPROVED_MESSAGE;
+        state.ended = true;
+        state.lineClosed = true;
+        line.done.resolve();
+      }
+    }
+    await line.done.promise;
+  } catch (failure) {
+    const why = `The call could not go on: ${sentence(failure instanceof Error ? failure.message : String(failure))}`;
+    if (state.dialedAt === 0) {
+      state.failureMessage ??= `${why} Nothing was called.`;
+      state.ended = true;
+    } else {
+      state.failureMessage ??= why;
+      if (!state.ended) {
+        hangUpLine(line, "the call could not go on");
+        await line.done.promise;
+      }
+    }
+    throw failure;
+  } finally {
+    try {
+      await stopLooking?.();
+      stopWatching?.();
+      for (const name of STOP_SIGNALS) process.off(name, onSignal);
+      if (recorded) {
+        await endLiveCallRecord(options.store, {
+          ...callRecord,
+          status: state.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
+          turnCount: state.voice?.turnCount() ?? 0,
+          outcome: state.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : overOutcome),
+          unconfirmed: state.unconfirmed,
+        });
+      }
+    } finally {
+      state.lineClosed = true;
+      await bridge.close();
+    }
   }
 
   if (state.failureMessage) {
     return { ok: false, message: state.failureMessage };
   }
-  return { ok: true, callId, turns: voice.turnCount(), ...(stoppedBy !== "" ? { stoppedBy } : {}) };
+  return { ok: true, callId, turns: state.voice?.turnCount() ?? 0, ...(stoppedBy !== "" ? { stoppedBy } : {}) };
 }

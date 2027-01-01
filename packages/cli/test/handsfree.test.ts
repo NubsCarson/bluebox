@@ -6,9 +6,12 @@ import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { ADB_MISSING_MESSAGE, parseTelecomCallState, parseTelephonyCallState } from "../src/adb-phone.ts";
+import { DRY_RUN_NO_CALL } from "../src/commands/call-live.ts";
+import { NO_ROUTE_MESSAGE } from "../src/commands/setup.ts";
 import { TOO_LONG_GOODBYE, TOO_LONG_OUTCOME } from "../src/context.ts";
 import {
   CANNOT_DIAL_MESSAGE,
+  NO_BRIDGE_PROGRAM_MESSAGE,
   NO_PHONE_MESSAGE,
   NO_SOUND_HINT,
   OTHER_CALL_MESSAGE,
@@ -20,7 +23,7 @@ import {
 import { forgetPhone } from "../src/handsfree-phone.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { NUMBER, cli, latestCall, person, until, withClock } from "./call-rig.ts";
-import { DIAL_REFUSAL, EARLY_REMARK, PHONE_ADDRESS, SOUND_TROUBLE, withPairedPhone, type FakePhone } from "./handsfree-rig.ts";
+import { DIAL_REFUSAL, EARLY_REMARK, PHONE_ADDRESS, SOUND_TROUBLE, STRAY_CALL, withPairedPhone, type FakePhone } from "./handsfree-rig.ts";
 import { pause } from "./harness.ts";
 
 const GOODBYE = "Thank you, that is all. Goodbye.";
@@ -101,7 +104,42 @@ describe('a call through a paired phone is placed, held and ended like every oth
       forgetPhone(phone.dir);
       expect((await planned()).out).toContain("Dry-run ready [Carrier]");
       Reflect.deleteProperty(process.env, "BLUEBOX_SIP_USER");
-      expect((await planned()).out).toContain(process.platform === "darwin" ? "Dry-run ready [MacContinuity]" : "Dry-run ready [no way to place a call yet]");
+      const bare = await planned();
+      expect(bare.code).toBe(0);
+      if (process.platform === "darwin") {
+        expect(bare.out).toContain("Dry-run ready [MacContinuity]");
+      } else {
+        expect(bare.out).toContain(`Dry-run: ${DRY_RUN_NO_CALL} [no route]`);
+        expect(bare.out).toContain(NO_ROUTE_MESSAGE);
+        expect(bare.out).not.toContain("Dry-run ready");
+      }
+      expect(phone.log()).toEqual([]);
+    });
+  }, 60_000);
+
+  test('a dry run says in plain words when no real call could go out the way it was asked, and runs nothing to find out (spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer")', async () => {
+    await withPairedPhone(async (phone) => {
+      const planned = (...mode: readonly string[]) => phone.live(undefined, "--to", NUMBER, "--dry-run", ...mode);
+      const bridge = process.env.BLUEBOX_HANDSFREE_BRIDGE;
+      process.env.BLUEBOX_HANDSFREE_BRIDGE = path.join(phone.dir, "no-such-bridge.mjs");
+      const noProgram = await planned("--mode", "HandsFree", "--json");
+      process.env.BLUEBOX_HANDSFREE_BRIDGE = bridge;
+      expect(noProgram.code).toBe(0);
+      expect(JSON.parse(noProgram.out)).toMatchObject({ ok: true, data: { dryRun: true, mode: "HandsFree", routeProblem: NO_BRIDGE_PROGRAM_MESSAGE } });
+      expect(JSON.parse((await planned("--mode", "HandsFree", "--json")).out)).toMatchObject({ ok: true, data: { mode: "HandsFree", routeProblem: null } });
+
+      forgetPhone(phone.dir);
+      for (const [mode, why] of [
+        ["HandsFree", NO_PHONE_MESSAGE],
+        ["Carrier", "Carrier SIP mode requires"],
+      ] as const) {
+        const answer = await planned("--mode", mode);
+        expect(answer.code).toBe(0);
+        expect(answer.out).toContain(`Dry-run: ${DRY_RUN_NO_CALL} [${mode}]`);
+        expect(answer.out).toContain(why);
+        expect(answer.out).not.toContain("Dry-run ready");
+      }
+      expect(DRY_RUN_NO_CALL).toContain("NO REAL CALL COULD GO OUT");
       expect(phone.log()).toEqual([]);
     });
   }, 60_000);
@@ -230,10 +268,71 @@ describe('nothing is dialed on a paired phone without the person\'s yes (spec/po
         });
       });
     }
+    await withPairedPhone(async (phone) => {
+      phone.set("active-first", "");
+      await withBlueboxStore(phone.dir, async (store) => {
+        expect(await phone.dial(store, person(true).ask).result).toEqual({ ok: false, message: OTHER_CALL_MESSAGE });
+        expect(cmds(phone)).toEqual(["dial", "quit"]);
+        expect(phone.line()).toBe("foreign");
+        expect(phone.playedMs()).toBe(0);
+        expect(await turnsOf(store)).toEqual([]);
+      });
+    });
     expect(sameNumber("(415) 555-0101", NUMBER)).toBe(true);
     expect(sameNumber("04155550101", NUMBER)).toBe(true);
     expect(sameNumber("+14155550123", NUMBER)).toBe(false);
     expect(sameNumber("", NUMBER)).toBeUndefined();
+  }, 60_000);
+
+  test('a call the helper reports as dialing and then at once as answered is the call Bluebox placed, and is spoken to and ended as such (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withPairedPhone(async (phone) => {
+      phone.set("active-first", "dialing");
+      const call = phone.live(person(true).ask, "--to", NUMBER, "--mode", "HandsFree");
+      await talking(phone);
+      expect(phone.line()).toBe("own");
+      await cli(["call", "kill-all", "--data-dir", phone.dir]);
+      expect((await call).code).toBe(0);
+      expect(cmds(phone)).toEqual(["dial", "flush", "hangup", "quit"]);
+      expect(phone.line()).toBe("");
+      await withBlueboxStore(phone.dir, async (store) => {
+        expect((await agentTexts(store))[0]).toBe(AI_DISCLOSURE_LINE);
+      });
+    });
+  }, 60_000);
+
+  test('a call that turns out not to be the one Bluebox dialed, after the helper first showed the dialed number, is not spoken to and not ended, and stays on the list of live calls until a person has looked (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withPairedPhone(async (phone) => {
+      phone.set("strays", "");
+      await withBlueboxStore(phone.dir, async (store) => {
+        const ended = await phone.dial(store, person(true).ask).result;
+        expect(ended).toMatchObject({ ok: false, message: expect.stringContaining(STRAY_CALL) as string });
+        expect(cmds(phone)).toEqual(["dial"]);
+        expect(phone.line()).toBe("foreign");
+        expect(phone.playedMs()).toBe(0);
+        expect(await turnsOf(store)).toEqual([]);
+        expect(await latestCall(store)).toMatchObject({ status: "CallLive", endedAt: undefined });
+      });
+    });
+  }, 60_000);
+
+  test('a failure between the yes and the dial calls nobody, closes the helper and leaves no call on the list of live calls (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+    await withPairedPhone(async (phone) => {
+      await withBlueboxStore(phone.dir, async (store) => {
+        const listening = process.listenerCount("SIGINT");
+        const call = phone.dial(store, person(true).ask, undefined, NUMBER, {
+          claim: () => {
+            throw new Error("the prepared call could not be read");
+          },
+        });
+        await expect(call.result).rejects.toThrow("the prepared call could not be read");
+        expect(cmds(phone)).toEqual(["quit"]);
+        expect(phone.line()).toBe("");
+        expect(process.listenerCount("SIGINT")).toBe(listening);
+        const record = await latestCall(store);
+        expect(record).toMatchObject({ status: "CallFailed", outcome: "The call could not go on: the prepared call could not be read. Nothing was called." });
+        expect(record?.endedAt).toBeGreaterThan(0);
+      });
+    });
   }, 60_000);
 
   test('the end of some other call, told before the dialed call shows, is not taken for the end of this call (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
@@ -504,8 +603,10 @@ describe('an Android phone can be dialed, watched and ended over adb while the h
       phone.set("adb-end-ignored", "");
       const call = phone.live(person(true).ask, "--to", NUMBER);
       await talking(phone);
-      await cli(["call", "kill-all", "--data-dir", phone.dir]);
+      const stop = await cli(["call", "kill-all", "--data-dir", phone.dir]);
       const { code, out } = await call;
+      expect(stop.out).not.toContain(STILL);
+      expect(stop.code).toBe(0);
       expect(out).not.toContain(STILL);
       expect(code).toBe(0);
       expect(cmds(phone)).toEqual(["mine", "flush", "quit"]);
@@ -620,6 +721,29 @@ describe('an Android phone can be dialed, watched and ended over adb while the h
         expect(phone.adb().filter((line) => line.startsWith("dial"))).toHaveLength(1);
         expect(phone.adb().filter((line) => line.startsWith("end"))).toEqual([]);
         expect(await latestCall(store)).toMatchObject({ status: "CallFailed" });
+      });
+    });
+  }, 60_000);
+
+  test('a phone that rings with somebody else\'s call after adb was told to dial, and is then answered by the person, is not spoken to and not ended (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
+    await overAdb(async (phone) => {
+      phone.set("adb-ignores-dial", "");
+      await withBlueboxStore(phone.dir, async (store) => {
+        const call = phone.dial(store, person(true).ask);
+        await until(() => phone.adb().includes("rang"), 15_000);
+        await pause(300);
+        phone.set("adb-call", String(Date.now() - 1000));
+        phone.set("adb-rings");
+        expect(await call.result).toEqual({ ok: false, message: OTHER_CALL_MESSAGE });
+        expect(cmds(phone)).toEqual(["mine", "quit"]);
+        expect(phone.adb().filter((line) => line.startsWith("dial"))).toHaveLength(1);
+        expect(phone.adb().filter((line) => line.startsWith("end"))).toEqual([]);
+        expect(phone.log()).not.toContain("ended the call marked mine");
+        expect(fs.existsSync(path.join(phone.dir, "fake-phone", "adb-call"))).toBe(true);
+        expect(phone.playedMs()).toBe(0);
+        expect(await turnsOf(store)).toEqual([]);
+        expect(await latestCall(store)).toMatchObject({ status: "CallFailed", outcome: OTHER_CALL_MESSAGE });
+        expect((await latestCall(store))?.endedAt).toBeGreaterThan(0);
       });
     });
   }, 60_000);

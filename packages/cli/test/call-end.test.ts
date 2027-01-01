@@ -154,6 +154,26 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
       );
     }, 60_000);
 
+    test('once the goodbye of a Mac call that is too long has begun, the sentence that an AI speaks is not started any more (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+      await withClock((sinceStart) =>
+        withFakeMac(async (mac) => {
+          mac.set("banner", "yes");
+          const call = mac.startCall(person(true).ask);
+          await mac.live();
+          await until(mac.bannerShown, 15_000);
+          sinceStart(30 * 60 + 20);
+          await until(() => call.seen().includes("This call has lasted 30 minutes"), 15_000);
+          mac.set("caller-says", "Hello who is this");
+          expect((await call).out).toContain("This call has lasted 30 minutes");
+          expect(spokenOn(mac)).toEqual([]);
+          await withBlueboxStore(mac.dir, async (store) => {
+            expect(await agentTexts(store)).toEqual([]);
+            expect(await latestCall(store)).toMatchObject({ outcome: TOO_LONG_OUTCOME });
+          });
+        }),
+      );
+    }, 60_000);
+
     test('a Mac call that is too long counts as over only once End was pressed, and somebody who never spoke hears no goodbye (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {

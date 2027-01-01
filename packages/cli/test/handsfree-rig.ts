@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createTestApprovalDesk, type BlueboxStoreHandle, type PersonPrompt } from "@bluebox/phone";
 import { createCliVoiceClient } from "../src/index.ts";
-import { dialHandsFreeCall, type HandsFreeLimits } from "../src/handsfree.ts";
+import { dialHandsFreeCall, type HandsFreeCallOptions, type HandsFreeLimits } from "../src/handsfree.ts";
 import { savePhone, type SavedPhone } from "../src/handsfree-phone.ts";
 import { NUMBER, cli, talkativeBrain, withDataDir, withServer } from "./call-rig.ts";
 
@@ -12,6 +12,7 @@ export const PHONE_NAME = "Test Phone";
 export const SOUND_TROUBLE = "The phone kept the sound of the call to itself";
 export const EARLY_REMARK = "The phone took a while to connect";
 export const DIAL_REFUSAL = "The phone refused to dial";
+export const STRAY_CALL = "The call on the phone is not the one that Bluebox dialed, so Bluebox left it alone and stopped";
 
 const FAKE_BRIDGE = String.raw`
 import fs from "node:fs";
@@ -37,6 +38,7 @@ if (args[0] === "list") {
   const samples = rate / 50;
   let call = "";
   let mine = false;
+  let rang = false;
   let told = "";
   let audio = false;
   let played = 0;
@@ -66,7 +68,7 @@ if (args[0] === "list") {
   const leave = () => {
     if (!has("never-confirms")) {
       if (call === "own") end();
-      if (mine && has("adb-call")) {
+      if (mine && !rang && has("adb-call")) {
         fs.rmSync(at("adb-call"), { force: true });
         note("ended the call marked mine");
       }
@@ -97,6 +99,7 @@ if (args[0] === "list") {
   setInterval(() => {
     if (has("die")) process.exit(3);
     if (soundOnly) {
+      rang = rang || has("adb-rings");
       if (has("adb-call") && mine) {
         if (!audio) openAudio();
       } else {
@@ -149,6 +152,22 @@ if (args[0] === "list") {
       say({ event: "call", state: "active", number: "+14155550123" });
       openAudio();
       say({ event: "error", message: "The phone is on a call that Bluebox did not place, so Bluebox did not dial " + command.number, fatal: false });
+    } else if (command.cmd === "dial" && has("strays")) {
+      track("foreign");
+      say({ event: "call", state: "dialing", number: command.number });
+      setTimeout(() => {
+        say({ event: "call", state: "dialing", number: "+14155550123" });
+        say({ event: "error", message: "${STRAY_CALL}", fatal: true }, () => process.exit(1));
+      }, 60);
+    } else if (command.cmd === "dial" && has("active-first") && read("active-first") === "") {
+      track("foreign");
+      say({ event: "call", state: "active", number: command.number });
+      openAudio();
+    } else if (command.cmd === "dial" && has("active-first")) {
+      track("own");
+      say({ event: "call", state: "dialing", number: command.number });
+      say({ event: "call", state: "active", number: command.number });
+      openAudio();
     } else if (command.cmd === "dial" && !has("ignores-dial")) {
       if (has("ends-other-first")) say({ event: "call", state: "ended", number: "+14155550123" });
       track("own");
@@ -193,6 +212,7 @@ if (has("adb-unauthorized")) {
   note("get-state " + serial);
   out("device");
 } else if (asked === "shell dumpsys telephony.registry") {
+  if (!has("adb-blind") && !has("adb-call") && has("adb-rings")) note("rang");
   out(has("adb-blind") ? "Can't find service: telephony.registry" : "    mCallState=0\n    mCallState=" + (has("adb-call") ? "2" : has("adb-rings") ? "1" : "0"));
 } else if (asked === "shell dumpsys telecom") {
   const since = has("adb-call") ? Date.now() - Number(fs.readFileSync(at("adb-call"), "utf8")) : 0;
@@ -255,6 +275,8 @@ type PhoneFlag =
   | "reports-calls"
   | "answered"
   | "foreign-dialing"
+  | "active-first"
+  | "strays"
   | "telecom-unclear";
 
 export interface FakePhone {
@@ -273,6 +295,7 @@ export interface FakePhone {
     ask: PersonPrompt,
     limits?: Partial<HandsFreeLimits>,
     toNumber?: string,
+    more?: Partial<HandsFreeCallOptions>,
   ) => { readonly events: string[]; readonly result: ReturnType<typeof dialHandsFreeCall> };
 }
 
@@ -321,7 +344,7 @@ export async function withPairedPhone(
           adb: () => lines("adb.log"),
           playedMs: () => (Number(lines("played")[0] ?? 0) / 2 / rate) * 1000,
           live: (ask, ...extra) => cli(["call", "live", "--data-dir", dir, "--llm-url", brainUrl, ...extra], ask),
-          dial: (store, ask, limits, toNumber = NUMBER) => {
+          dial: (store, ask, limits, toNumber = NUMBER, more = {}) => {
             const events: string[] = [];
             const result = dialHandsFreeCall({
               store,
@@ -332,6 +355,7 @@ export async function withPairedPhone(
               llmUrl: brainUrl,
               ...(limits === undefined ? {} : { limits }),
               onEvent: (line) => events.push(line),
+              ...more,
             });
             return { events, result };
           },

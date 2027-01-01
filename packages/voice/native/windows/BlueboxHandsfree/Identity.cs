@@ -43,6 +43,11 @@ internal static class Identity
         {
             Wire.Log($"looking for Bluebox's identity failed: {error.Message}");
         }
+        return DeveloperModeOn() ?? true;
+    }
+
+    private static bool? DeveloperModeOn()
+    {
         try
         {
             return Microsoft.Win32.Registry.GetValue(DeveloperModeKey, DeveloperModeValue, 0) is int allowed && allowed == 1;
@@ -50,7 +55,7 @@ internal static class Identity
         catch (Exception error)
         {
             Wire.Log($"reading whether Developer Mode is on failed: {error.Message}");
-            return true;
+            return null;
         }
     }
 
@@ -100,12 +105,15 @@ internal static class Identity
         code switch
         {
             PolicyRefused or NotTrusted or NoSignature or BadSignature or AccessDenied => DeveloperModeSentence,
-            _ => $"{DeveloperModeSentence} Windows said: {OneLine(text)} (0x{code:X8}).",
+            _ when DeveloperModeOn() == false => $"{DeveloperModeSentence} Windows said: {OneLine(text)} (0x{code:X8}).",
+            _ => "Windows did not register the identity Bluebox needs for this phone's calls: " +
+                $"{OneLine(text)} (0x{code:X8}). Run the Bluebox installer again; with an Android phone you can use adb control instead.",
         };
 
     private static string OneLine(string text)
     {
-        var line = text.ReplaceLineEndings(" ").Trim();
+        var line = (text ?? "").ReplaceLineEndings(" ").Trim();
+        if (line.Length == 0) return "Windows gave no reason";
         return line.Length > 300 ? line[..300] : line;
     }
 

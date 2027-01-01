@@ -11,13 +11,22 @@ internal static class Program
 {
     private const string Usage = "usage: bluebox-handsfree list | run --phone <address> [--audio-device <name>] [--control none]";
     private const string SoundOnly = "This run carries sound only (--control none), so it cannot dial, answer or hang up.";
+    private const string NotReady = "The hands-free bridge is not ready yet, so that command was ignored.";
     private static readonly TimeSpan ConnectWait = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan ChainWait = TimeSpan.FromMilliseconds(1500);
+    private const int CloseWithinMs = 6000;
+    private const int CloseWithinWhenForcedMs = 3500;
+    private static readonly TimeSpan ForcedWait = TimeSpan.FromMilliseconds(4500);
+    private static readonly TimeSpan InterruptWait = TimeSpan.FromSeconds(9);
 
     private static readonly CancellationTokenSource Stop = new();
     private static readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly object ChainGate = new();
     private static Task chain = Task.CompletedTask;
     private static int exitCode;
+    private static int closeWithinMs = CloseWithinMs;
+    private static volatile CallControl? live;
+    private static volatile SoundKeeper? liveSound;
     private static bool saidBadSound;
 
     private static async Task<int> Main(string[] args)
@@ -82,7 +91,12 @@ internal static class Program
         }
         catch (Exception error)
         {
-            list = new PhoneList("missing", Array.Empty<Phone>(), new[] { $"Windows did not list the phones: {error.Message.ReplaceLineEndings(" ")}" });
+            list = new PhoneList(
+                "missing",
+                Array.Empty<Phone>(),
+                new[] { $"Windows did not list the phones: {error.Message.ReplaceLineEndings(" ")}" },
+                Array.Empty<Block>(),
+                null);
         }
         Wire.Send(writer =>
         {
@@ -100,6 +114,29 @@ internal static class Program
             writer.WriteStartArray("problems");
             foreach (var problem in list.Problems) writer.WriteStringValue(problem);
             writer.WriteEndArray();
+            writer.WriteStartArray("blocks");
+            foreach (var block in list.Blocks)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("message", block.Message);
+                writer.WriteString("control", block.Control);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            if (list.Sounds is { } sounds)
+            {
+                writer.WriteStartArray("sounds");
+                foreach (var sound in sounds)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", sound.Id);
+                    writer.WriteString("name", sound.Name);
+                    writer.WriteBoolean("input", sound.Input);
+                    writer.WriteBoolean("output", sound.Output);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
         });
         return 0;
     }
@@ -126,9 +163,11 @@ internal static class Program
     {
         void Handle(PosixSignalContext context)
         {
+            var forced = context.Signal is PosixSignal.SIGHUP or PosixSignal.SIGTERM;
+            if (forced) Interlocked.Exchange(ref closeWithinMs, CloseWithinWhenForcedMs);
             context.Cancel = true;
             RequestStop(0);
-            Finished.Task.Wait(TimeSpan.FromSeconds(4));
+            Finished.Task.Wait(forced ? ForcedWait : InterruptWait);
         }
         return new[] { PosixSignal.SIGINT, PosixSignal.SIGQUIT, PosixSignal.SIGHUP, PosixSignal.SIGTERM }
             .Select(signal => PosixSignalRegistration.Create(signal, Handle))
@@ -159,6 +198,7 @@ internal static class Program
         var signals = HookSignals();
         Wire.Broken += () => RequestStop(0);
         Identity.WatchParent(() => RequestStop(0));
+        StartReader();
 
         var problems = new List<string>();
         if (await Phones.AdapterAsync(problems) != "on") return Fatal(problems[0]);
@@ -172,12 +212,13 @@ internal static class Program
         var sound = new SoundKeeper(options.AudioDevice, name, !options.Bluetooth);
         CallControl? control = null;
         Task soundTask = Task.CompletedTask;
+        Task watchTask = Task.CompletedTask;
         try
         {
             if (options.Bluetooth)
             {
-                var (connected, problem) = await CallControl.ConnectAsync(device.BluetoothAddress, options.Phone, sound);
-                if (connected is null) return Fatal(problem);
+                var (connected, problem) = await CallControl.ConnectAsync(device.BluetoothAddress, options.Phone, sound, Stop.Token);
+                if (connected is null) return Stop.IsCancellationRequested ? exitCode : Fatal(problem);
                 control = connected;
             }
             else if (!await WaitConnectedAsync(device))
@@ -188,6 +229,8 @@ internal static class Program
             }
             if (Stop.IsCancellationRequested) return exitCode;
 
+            live = control;
+            liveSound = sound;
             Wire.Ready(address, name, control?.CanDial ?? false, SoundPath.Rate);
             device.ConnectionStatusChanged += (changed, _) =>
             {
@@ -196,8 +239,7 @@ internal static class Program
                 RequestStop(1);
             };
             soundTask = Task.Run(() => sound.RunAsync(Stop.Token));
-            var watchTask = control is null ? Task.CompletedTask : Task.Run(() => control.WatchAsync(Stop.Token));
-            StartReader(control, sound);
+            if (control is not null) watchTask = Task.Run(() => control.WatchAsync(Stop.Token));
 
             try
             {
@@ -206,17 +248,18 @@ internal static class Program
             catch (OperationCanceledException)
             {
             }
-            await watchTask;
             return exitCode;
         }
         finally
         {
             RequestStop(0);
+            var within = TimeSpan.FromMilliseconds(Volatile.Read(ref closeWithinMs));
+            var leaving = control?.HangUpAsync(true) ?? Task.CompletedTask;
             Task pending;
             lock (ChainGate) pending = chain;
-            await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(3)));
-            if (control is not null) await control.CloseAsync();
-            await soundTask;
+            await Task.WhenAny(Task.WhenAll(pending, leaving), Task.Delay(ChainWait));
+            if (control is not null) await control.CloseAsync(within - ChainWait);
+            await Task.WhenAny(Task.WhenAll(watchTask, soundTask), Task.Delay(ChainWait));
             sound.Close();
             foreach (var signal in signals) signal.Dispose();
         }
@@ -240,7 +283,7 @@ internal static class Program
         return true;
     }
 
-    private static void StartReader(CallControl? control, SoundKeeper sound)
+    private static void StartReader()
     {
         var thread = new Thread(() =>
         {
@@ -249,7 +292,7 @@ internal static class Program
                 using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
                 while (!Stop.IsCancellationRequested && reader.ReadLine() is { } line)
                 {
-                    if (line.Trim().Length > 0) Handle(line, control, sound);
+                    if (line.Trim().Length > 0) Handle(line);
                 }
             }
             catch (Exception error) when (error is IOException or ObjectDisposedException or UnauthorizedAccessException)
@@ -273,7 +316,7 @@ internal static class Program
         }
     }
 
-    private static void Handle(string line, CallControl? control, SoundKeeper sound)
+    private static void Handle(string line)
     {
         string command;
         string? number = null;
@@ -303,6 +346,17 @@ internal static class Program
             return;
         }
 
+        if (command == "quit")
+        {
+            RequestStop(0);
+            return;
+        }
+        var control = live;
+        if (liveSound is not { } sound)
+        {
+            Wire.Error(NotReady, false);
+            return;
+        }
         switch (command)
         {
             case "pcm":
@@ -330,7 +384,7 @@ internal static class Program
                 break;
             case "hangup":
                 if (control is null) Wire.Error(SoundOnly, false);
-                else Then(control.HangUpAsync);
+                else Then(() => control.HangUpAsync(false));
                 break;
             case "mine":
                 if (control is null)
@@ -342,9 +396,6 @@ internal static class Program
                 {
                     control.Mine();
                 }
-                break;
-            case "quit":
-                RequestStop(0);
                 break;
             default:
                 Wire.Error($"The command \"{(command.Length > 40 ? command[..40] : command)}\" is not one the hands-free bridge knows.", false);

@@ -45,10 +45,24 @@ export interface PairedPhone {
   readonly connected: boolean;
 }
 
+export interface SoundDevice {
+  readonly id: string;
+  readonly name: string;
+  readonly input: boolean;
+  readonly output: boolean;
+}
+
+export interface PhoneBlock {
+  readonly message: string;
+  readonly control: string;
+}
+
 export interface PhoneList {
   readonly adapter: BridgeAdapter;
   readonly phones: readonly PairedPhone[];
   readonly problems: readonly string[];
+  readonly sounds?: readonly SoundDevice[];
+  readonly blocks?: readonly PhoneBlock[];
 }
 
 export type BridgeEvent =
@@ -164,9 +178,27 @@ function readPairedPhone(value: unknown): PairedPhone | undefined {
     : undefined;
 }
 
+function readSoundDevice(value: unknown): SoundDevice | undefined {
+  return isRecord(value) &&
+    isPlainArgument(value.id, LONGEST_NAME) &&
+    typeof value.name === "string" &&
+    value.name.length <= LONGEST_NAME &&
+    !/\p{Cc}/u.test(value.name) &&
+    typeof value.input === "boolean" &&
+    typeof value.output === "boolean"
+    ? { id: value.id, name: value.name === "" ? value.id : value.name, input: value.input, output: value.output }
+    : undefined;
+}
+
+function readPhoneBlock(value: unknown): PhoneBlock | undefined {
+  return isRecord(value) && typeof value.message === "string" && value.message !== "" && typeof value.control === "string"
+    ? { message: value.message, control: value.control }
+    : undefined;
+}
+
 export function parsePhoneList(text: string): PhoneList | undefined {
   const answer = tryParseJsonRecord(text.trim());
-  const { adapter, phones, problems } = answer ?? {};
+  const { adapter, phones, problems, sounds, blocks } = answer ?? {};
   if (
     (adapter !== "on" && adapter !== "off" && adapter !== "missing") ||
     !Array.isArray(phones) ||
@@ -177,7 +209,13 @@ export function parsePhoneList(text: string): PhoneList | undefined {
   const listed = phones.map(readPairedPhone).filter((phone) => phone !== undefined);
   const told = problems.filter((problem) => typeof problem === "string");
   return listed.length === phones.length && told.length === problems.length
-    ? { adapter, phones: listed, problems: told }
+    ? {
+        adapter,
+        phones: listed,
+        problems: told,
+        ...(Array.isArray(sounds) ? { sounds: sounds.map(readSoundDevice).filter((sound) => sound !== undefined) } : {}),
+        ...(Array.isArray(blocks) ? { blocks: blocks.map(readPhoneBlock).filter((block) => block !== undefined) } : {}),
+      }
     : undefined;
 }
 
@@ -229,6 +267,10 @@ export function listPhones(dataDir: string): Promise<PhoneList> {
       { timeout: LIST_LIMIT_MS, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true },
       (failure, stdout) => {
         if (failure !== null) {
+          if ((failure as NodeJS.ErrnoException).code === "ENOENT") {
+            resolve(noPhones(`Calls through a paired phone need ${bridge.command}, which is not installed on this computer. Install it, then press Refresh.`));
+            return;
+          }
           const why = failure.killed
             ? `it gave no answer in ${String(LIST_LIMIT_MS / 1000)} seconds`
             : failure.message.split("\n")[0] ?? "";

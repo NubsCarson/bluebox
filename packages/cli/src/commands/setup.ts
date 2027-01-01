@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { VoiceClient } from "@bluebox/voice";
 import { ADB_MISSING_MESSAGE, adbProgram } from "../adb-phone.ts";
-import { bridgeCommand, bridgeInstallHint, listPhones, readPhone, type PairedPhone, type PhoneList, type SavedPhone } from "../handsfree-phone.ts";
+import { bridgeCommand, bridgeInstallHint, listPhones, readPhone, type PairedPhone, type PhoneList, type SavedPhone, type SoundDevice } from "../handsfree-phone.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
@@ -43,11 +43,15 @@ export interface SetupStatusReport {
   readonly route: CallRoute;
   readonly phones: readonly PairedPhone[];
   readonly savedPhone: SavedPhone | null;
+  readonly sounds: readonly SoundDevice[] | null;
+  readonly soundAdvice: string;
   readonly items: readonly SetupCheckItem[];
 }
 
 export const NO_ROUTE_MESSAGE =
   "This computer has no way to place a call yet. Pair a phone with this computer and choose it in the Setup tab, or set up a phone company with BLUEBOX_SIP_HOST, BLUEBOX_SIP_USER and BLUEBOX_SIP_PASSWORD.";
+export const APPLE_CHIP_SOUND_MESSAGE =
+  "On a Mac with an Apple chip the sound of a call does not arrive over Bluetooth: Bluebox would dial, hear nothing and hang up. Plug in a USB sound adapter that is cabled to the phone's headset jack, and choose it as the sound device of the call.";
 const VOICES_OFF_MESSAGE = "The voices are not running yet. On a first start they take a few minutes to download.";
 const STREAM_SECRETS = ["TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"];
 const SETUP_CACHE_TTL_MS = 4_000;
@@ -217,13 +221,36 @@ export function chooseRouteMode(has: {
   return (has.platform ?? process.platform) === "darwin" ? "MacContinuity" : null;
 }
 
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"
+export function soundAdviceFor(platform: string = process.platform, chip: string = process.arch): string {
+  return platform === "darwin" && chip === "arm64" ? APPLE_CHIP_SOUND_MESSAGE : "";
+}
+
+function stopsFor(saved: SavedPhone, list: PhoneList): readonly string[] {
+  return (list.blocks ?? []).filter((block) => block.control === saved.control).map((block) => block.message);
+}
+
+function listedSounds(list: PhoneList): readonly SoundDevice[] | null {
+  return list.sounds ?? null;
+}
+
+function soundDeviceMissing(saved: SavedPhone, sounds: readonly SoundDevice[] | null): readonly string[] {
+  const wanted = saved.audioDevice;
+  if (wanted === undefined || sounds === null) return [];
+  const found = sounds.some((sound) => sound.id === wanted || sound.name.toLowerCase().includes(wanted.toLowerCase()));
+  return found
+    ? []
+    : [`The sound device "${wanted}" is not among the sound devices this computer has for a call right now, so a call would have no sound. Plug it in, or choose another sound device of the call in the Setup tab.`];
+}
+
 function missingForPairedPhone(saved: SavedPhone, list: PhoneList, voices: boolean, adb: Finding | undefined): readonly string[] {
   const shown = saved.name === "" ? saved.address : saved.name;
   const listed = list.adapter === "on" && list.phones.some((phone) => phone.address === saved.address);
   return [
     ...(list.adapter === "off" && list.problems.length === 0 ? ["Bluetooth is turned off on this computer. Turn it on."] : []),
     ...(list.adapter === "missing" && list.problems.length === 0 ? ["This computer has no Bluetooth."] : []),
-    ...(listed ? [] : list.problems),
+    ...(listed ? stopsFor(saved, list) : list.problems),
+    ...soundDeviceMissing(saved, listedSounds(list)),
     ...(list.adapter === "on" && !listed
       ? [`${shown} is not among the phones paired with this computer. Pair it again in the computer's Bluetooth settings, then choose it in the Setup tab.`]
       : []),
@@ -306,6 +333,9 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const bridgeInstalled = bridgeCommand(dataDir) !== undefined;
   const savedListed = savedPhone === undefined ? undefined : phoneList.phones.find((phone) => phone.address === savedPhone.address);
   const savedShown = savedPhone === undefined ? "" : savedPhone.name === "" ? savedPhone.address : savedPhone.name;
+  const savedStops = savedPhone === undefined || savedListed === undefined ? [] : stopsFor(savedPhone, phoneList);
+  const soundGone = savedPhone === undefined ? [] : soundDeviceMissing(savedPhone, listedSounds(phoneList));
+  const soundAdvice = soundAdviceFor();
   const phoneItems: SetupCheckItem[] = [
     {
       id: "phone-bridge",
@@ -321,7 +351,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       layer: "phone-paired",
       label: "Bluetooth on This Computer",
       status:
-        phoneList.adapter === "on" && (phoneList.problems.length === 0 || savedListed !== undefined)
+        phoneList.adapter === "on" && (savedListed === undefined ? phoneList.problems.length === 0 : savedStops.length === 0)
           ? "ready"
           : phoneWanted
             ? "action_needed"
@@ -348,13 +378,13 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       id: "phone-saved",
       layer: "phone-paired",
       label: "Phone Bluebox Calls Through",
-      status: savedPhone === undefined ? "optional" : savedListed === undefined ? "action_needed" : "ready",
+      status: savedPhone === undefined ? "optional" : savedListed === undefined || soundGone.length > 0 ? "action_needed" : "ready",
       detail:
         savedPhone === undefined
           ? "No paired phone is chosen. Choose one of the paired phones, and calls go out through it."
           : savedListed === undefined
             ? `${savedShown} is chosen, but it is not among the phones paired with this computer right now.`
-            : `${savedShown} is chosen${savedListed.connected ? " and connected" : ". It is not connected right now; Bluebox connects to it when a call starts"}. Bluebox ${savedPhone.control === "adb" ? "dials and hangs up through the Android tool adb, and the sound goes over Bluetooth" : "dials, talks and hangs up over Bluetooth"}.`,
+            : `${savedShown} is chosen${savedListed.connected ? " and connected" : ". It is not connected right now; Bluebox connects to it when a call starts"}. Bluebox ${savedPhone.control === "adb" ? "dials and hangs up through the Android tool adb, and the sound goes over Bluetooth" : "dials, talks and hangs up over Bluetooth"}.${[...soundGone, ...(savedPhone.audioDevice === undefined && soundAdvice !== "" ? [soundAdvice] : [])].map((sentence) => ` ${sentence}`).join("")}`,
     },
     ...(adb === undefined
       ? []
@@ -478,6 +508,8 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     route,
     phones: phoneList.phones,
     savedPhone: savedPhone ?? null,
+    sounds: listedSounds(phoneList),
+    soundAdvice,
     items,
   };
 }

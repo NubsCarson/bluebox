@@ -10,7 +10,14 @@ namespace Bluebox.Handsfree;
 
 internal sealed record Phone(string Address, string Name, bool Connected);
 
-internal sealed record PhoneList(string Adapter, IReadOnlyList<Phone> Phones, IReadOnlyList<string> Problems);
+internal sealed record Block(string Message, string Control);
+
+internal sealed record PhoneList(
+    string Adapter,
+    IReadOnlyList<Phone> Phones,
+    IReadOnlyList<string> Problems,
+    IReadOnlyList<Block> Blocks,
+    IReadOnlyList<Sound>? Sounds);
 
 internal static partial class Phones
 {
@@ -97,8 +104,10 @@ internal static partial class Phones
     {
         var problems = new List<string>();
         var phones = new List<Phone>();
+        var blocks = new List<Block>();
+        var sounds = SoundDevices.List();
         var adapter = await AdapterAsync(problems);
-        if (adapter == "missing") return new PhoneList(adapter, phones, problems);
+        if (adapter == "missing") return new PhoneList(adapter, phones, problems, blocks, sounds);
         try
         {
             var transports = await CallTransportsAsync();
@@ -124,13 +133,14 @@ internal static partial class Phones
         }
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
-            problems.Add(Identity.NeedsWindows11Sentence);
+            blocks.Add(new Block(Identity.NeedsWindows11Sentence, "bluetooth"));
         }
         else if (!Identity.Has() && !Identity.MayRegister())
         {
-            problems.Add(Identity.DeveloperModeOffSentence);
+            blocks.Add(new Block(Identity.DeveloperModeOffSentence, "bluetooth"));
         }
-        return new PhoneList(adapter, phones, problems);
+        problems.AddRange(blocks.Select(block => block.Message));
+        return new PhoneList(adapter, phones, problems, blocks, sounds);
     }
 
     public static async Task<BluetoothDevice?> FindAsync(string wanted)

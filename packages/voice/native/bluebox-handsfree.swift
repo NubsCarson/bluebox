@@ -137,10 +137,51 @@ private func soundPath(in matches: [SoundDevice]) -> SoundPath? {
     return SoundPath(input: input, output: output)
 }
 
+private func wiredDevices() -> [SoundDevice] {
+    let left: Set<UInt32> = [
+        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate,
+    ]
+    return soundDevices().filter { !left.contains($0.transport) }
+}
+
 private func namedSoundPath(_ query: String) -> SoundPath? {
-    let devices = soundDevices()
-    if let exact = soundPath(in: devices.filter { $0.name == query || $0.uid == query }) { return exact }
-    return soundPath(in: devices.filter { $0.name.range(of: query, options: .caseInsensitive) != nil })
+    let devices = wiredDevices()
+    if let byId = soundPath(in: devices.filter { $0.uid == query }) { return byId }
+    if let byName = soundPath(in: devices.filter { $0.name == query }) { return byName }
+    let partly = devices.filter { $0.name.range(of: query, options: .caseInsensitive) != nil }
+    guard Set(partly.map(\.name)).count == 1 else { return nil }
+    return soundPath(in: partly)
+}
+
+private func callSounds() -> [[String: Any]] {
+    let devices = wiredDevices()
+    var found: [[String: Any]] = []
+    var halves: [String: [SoundDevice]] = [:]
+    var names: [String] = []
+    for device in devices {
+        if device.inputs > 0, device.outputs > 0 {
+            found.append(["id": device.uid, "name": device.name, "input": true, "output": true])
+        } else if device.inputs > 0 || device.outputs > 0 {
+            if halves[device.name] == nil { names.append(device.name) }
+            halves[device.name, default: []].append(device)
+        }
+    }
+    for name in names where !devices.contains(where: { $0.name == name && $0.inputs > 0 && $0.outputs > 0 }) {
+        let parts = halves[name] ?? []
+        if parts.contains(where: { $0.inputs > 0 }), parts.contains(where: { $0.outputs > 0 }) {
+            found.append(["id": name, "name": name, "input": true, "output": true])
+        }
+    }
+    return found
+}
+
+private func sameNumber(_ shown: String, _ dialed: String) -> Bool? {
+    let digits = [shown, dialed].map { $0.filter { ("0"..."9").contains($0) } }.sorted { $0.count < $1.count }
+    let short = digits[0]
+    let long = digits[1]
+    guard !short.isEmpty else { return nil }
+    let tail = String(short.drop { $0 == "0" })
+    return tail.count >= 5 ? long.hasSuffix(tail) : short == long
 }
 
 private func bluetoothSoundPath(address phone: String, name: String) -> SoundPath? {
@@ -328,6 +369,8 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     private var foreign = false
     private var mineUntil: Date?
     private var pendingDial: String?
+    private var dialedAs: String?
+    private var stray: String?
     private var dialTimer: DispatchWorkItem?
     private var endCheck: DispatchWorkItem?
     private var connectTimer: DispatchWorkItem?
@@ -362,8 +405,17 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         }
     }
 
-    private var callToEnd: Bool {
+    private var ownCall: Bool {
         !foreign && (ours || pendingDial != nil)
+    }
+
+    private var mineWaiting: Bool {
+        guard let until = mineUntil else { return false }
+        return Date() < until
+    }
+
+    private var callToEnd: Bool {
+        ownCall || (!foreign && mineWaiting)
     }
 
     private func later(_ seconds: Double, _ work: @escaping () -> Void) -> DispatchWorkItem {
@@ -471,36 +523,53 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     private func claim(_ now: String) {
         if let dialed = pendingDial {
             if now == "dialing" || now == "alerting" {
-                if number == nil || foreign { number = dialed }
                 pendingDial = nil
                 dialTimer?.cancel()
-                ours = true
-                foreign = false
+                let seen = foreign ? nil : number
+                let same = seen.flatMap { sameNumber($0, dialed) }
+                if same == false {
+                    ours = false
+                    notOurs()
+                    sendError("The phone is on a call that Bluebox did not place, so Bluebox did not dial \(dialed).")
+                } else {
+                    if seen == nil { number = dialed }
+                    ours = true
+                    foreign = false
+                    dialedAs = same == true ? nil : dialed
+                }
             } else if now == "active" {
                 pendingDial = nil
                 dialTimer?.cancel()
                 ours = false
-                foreign = true
+                notOurs()
                 sendError("The phone is on a call that Bluebox did not place, so Bluebox did not dial \(dialed).")
             } else if reported == nil {
-                foreign = true
+                notOurs()
             }
             return
         }
         guard !ours else { return }
         let fresh = reported == nil
-        if let until = mineUntil, Date() < until, now != "incoming", fresh || (reported == "incoming" && now != "active") {
+        if mineWaiting, now != "incoming", fresh || (reported == "incoming" && now != "active") {
             mineUntil = nil
             ours = true
             foreign = false
         } else if fresh {
-            foreign = true
+            notOurs()
         }
+    }
+
+    private func notOurs() {
+        foreign = true
+        dialedAs = nil
+        scoTimer?.cancel()
+        closeSound()
+        if linked, hf?.isSCOConnected() == true { hf?.transferAudioToPhone() }
     }
 
     private func hangup() {
         guard mayControl("hang up") else { return }
-        guard callToEnd else { return log("No call of Bluebox's own is up, so nothing was hung up.") }
+        guard ownCall else { return log("No call of Bluebox's own is up, so nothing was hung up.") }
         log("Hanging up.")
         hf?.endCall()
     }
@@ -530,7 +599,11 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
             var event: [String: Any] = ["event": "call", "state": now]
             if let number { event["number"] = number }
             send(event)
-            if linked, leaving == .no, first || number == nil { hf?.currentCallList() }
+            if linked, leaving == .no, first || number == nil || dialedAs != nil { hf?.currentCallList() }
+        }
+        if let dialed = stray {
+            stray = nil
+            return fatal("The call on the phone is not the one to \(dialed) that Bluebox dialed, so Bluebox left it alone and stopped. Nothing was called.")
         }
         if leaving == .hangingUp, now != "incoming", !foreign {
             hf?.endCall()
@@ -548,6 +621,8 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         ours = false
         foreign = false
         pendingDial = nil
+        dialedAs = nil
+        stray = nil
         dialTimer?.cancel()
         scoTimer?.cancel()
         closeSound()
@@ -602,7 +677,7 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     }
 
     private func bridgeBluetooth(until deadline: Date) {
-        guard sound == nil, state != nil, leaving == .no else {
+        guard !foreign, sound == nil, state != nil, leaving == .no else {
             soundOpening = false
             return
         }
@@ -686,26 +761,29 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
 
     func fatal(_ message: String) {
         guard leaving == .no else { return log(message) }
-        sendError(message, fatal: true)
         leave(code: 1)
+        sendError(message, fatal: true)
     }
 
     func leave(code: Int32) {
         guard leaving == .no else { return }
         exitCode = code
+        let hang = callToEnd
+        let reach = hang && linked && hf != nil
+        if reach {
+            leaving = .hangingUp
+            leftAt = Date()
+            if ownCall { hf?.endCall() }
+        }
         connectTimer?.cancel()
         dialTimer?.cancel()
         scoTimer?.cancel()
         closeSound()
-        let hang = callToEnd
-        guard hang, linked, let hf else {
+        guard reach else {
             if hang { log("A call may still be up on the phone, and the link to end it is gone. End it on the phone.") }
             return finish()
         }
-        leaving = .hangingUp
-        leftAt = Date()
-        log("Ending the call before leaving.")
-        hf.endCall()
+        log(ownCall ? "Ending the call before leaving." : "Waiting a moment for the call Bluebox placed to show, to end it before leaving.")
         watchHangup()
     }
 
@@ -714,8 +792,14 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
             guard let self, self.leaving == .hangingUp else { return }
             let waited = Date().timeIntervalSince(self.leftAt)
             let gone = self.foreign || (!self.callActive && self.setup == 0)
-            let least = self.pendingDial != nil ? 2.5 : 0.5
+            let unseen = self.pendingDial != nil || self.mineWaiting
+            let least = unseen ? 2.5 : 0.5
             if !self.linked || (gone && waited >= least) || waited >= 5 {
+                if gone, unseen, !self.foreign, self.linked {
+                    let message = "Bluebox was placing a call when it left, and the phone never showed that call over Bluetooth, so there was nothing to end. Look at the phone and end the call there if one is up."
+                    log(message)
+                    send(["event": "error", "message": message, "fatal": self.exitCode != 0])
+                }
                 if !gone {
                     let message = "The phone did not confirm that the call ended. Look at the phone and end the call there if it is still up."
                     log(message)
@@ -779,12 +863,12 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         guard wasLinked else {
             return fatal("\(phoneName) closed the hands-free link before it was up. On the phone, open Bluetooth, pick this Mac, and allow phone calls.")
         }
-        guard callToEnd else { return fatal("The hands-free link to \(phoneName) closed.") }
-        sendError("The Bluetooth link to \(phoneName) dropped while a call was up. Bluebox is trying to reach the phone again to end the call. If the phone is still on the call, end it there.", fatal: true)
+        guard ownCall else { return fatal("The hands-free link to \(phoneName) closed.") }
         exitCode = 1
-        closeSound()
         leaving = .rescuing
         hf?.connect()
+        sendError("The Bluetooth link to \(phoneName) dropped while a call was up. Bluebox is trying to reach the phone again to end the call. If the phone is still on the call, end it there.", fatal: true)
+        closeSound()
         _ = later(8) { [weak self] in
             guard let self, self.leaving == .rescuing else { return }
             log("The phone could not be reached again. A call may still be up on it.")
@@ -803,6 +887,11 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         guard code == 0, hf?.isSCOConnected() == true else {
             log("The phone's sound link did not open (\(hex(code))).")
             if state != nil, scoTries > 0 { scoFailed() }
+            return
+        }
+        if state != nil, foreign || (!ours && pendingDial == nil) {
+            log("The phone's sound link opened for a call that is not Bluebox's, so the sound goes back to the phone.")
+            hf?.transferAudioToPhone()
             return
         }
         log("The phone's sound link is open.")
@@ -844,9 +933,19 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
             return nil
         }
         guard let status = whole(IOBluetoothHandsFreeCallStatus), status != 5, (whole(IOBluetoothHandsFreeCallMode) ?? 0) == 0 else { return }
-        if let found = call[IOBluetoothHandsFreeCallNumber] as? String {
-            let clean = found.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-            if !clean.isEmpty, number == nil || state == nil { number = clean }
+        let clean = (call[IOBluetoothHandsFreeCallNumber] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        let placed = (whole(IOBluetoothHandsFreeCallDirection) ?? 0) == 0 && [0, 2, 3].contains(status)
+        if ours, !foreign, state != nil, let dialed = dialedAs, placed, let same = sameNumber(clean, dialed) {
+            if same {
+                dialedAs = nil
+            } else {
+                ours = false
+                number = clean
+                notOurs()
+                stray = dialed
+            }
+        } else if !clean.isEmpty, number == nil || state == nil {
+            number = clean
         }
         if state == nil {
             switch status {
@@ -866,6 +965,7 @@ private final class Bridge: NSObject, IOBluetoothHandsFreeDeviceDelegate {
 private let connectSeconds = 15.0
 private let microphoneRefusedMessage =
     "macOS has not let Bluebox use the microphone, and the call's sound reaches this Mac as one. Switch it on under System Settings, Privacy & Security, Microphone."
+private let bluetoothRefusedMessage = "macOS has not let Bluebox use Bluetooth. Switch it on under System Settings, Privacy & Security, Bluetooth."
 private let microphoneAskedMessage =
     "macOS is asking whether Bluebox may use the microphone, because the call's sound reaches this Mac as one. Answer the question on the screen, then start the call again if this one has given up."
 
@@ -898,13 +998,18 @@ private func pairedDevices() -> [IOBluetoothDevice] {
 
 private func list() -> Never {
     var problems: [String] = []
+    var stops: [String] = []
     let adapter = adapterState()
     if bluetoothRefused() {
-        problems.append("macOS has not let Bluebox use Bluetooth. Switch it on under System Settings, Privacy & Security, Bluetooth.")
+        stops.append(bluetoothRefusedMessage)
+        problems.append(bluetoothRefusedMessage)
     }
     if adapter == "missing" { problems.append("This Mac has no Bluetooth.") }
     if adapter == "off" { problems.append("Bluetooth is off on this Mac. Switch it on in System Settings, Bluetooth.") }
-    if microphoneIsRefused() { problems.append(microphoneRefusedMessage) }
+    if microphoneIsRefused() {
+        stops.append(microphoneRefusedMessage)
+        problems.append(microphoneRefusedMessage)
+    }
     let paired = adapter == "missing" ? [] : pairedDevices()
     var phones: [[String: Any]] = []
     for device in paired {
@@ -918,7 +1023,8 @@ private func list() -> Never {
     if adapter == "on", phones.isEmpty, problems.allSatisfy({ $0 == microphoneRefusedMessage }) {
         problems.append("No paired phone offers calls over Bluetooth. Pair the phone with this Mac in System Settings, Bluetooth.")
     }
-    send(["adapter": adapter, "phones": phones, "problems": problems])
+    let blocks = stops.flatMap { message in ["bluetooth", "adb"].map { ["message": message, "control": $0] } }
+    send(["adapter": adapter, "phones": phones, "sounds": callSounds(), "problems": problems, "blocks": blocks])
     exit(0)
 }
 
@@ -963,7 +1069,7 @@ private func run(_ args: [String]) -> Never {
         exit(1)
     }
     if bluetoothRefused() {
-        refuse("macOS has not let Bluebox use Bluetooth. Switch it on under System Settings, Privacy & Security, Bluetooth.")
+        refuse(bluetoothRefusedMessage)
     }
     switch adapterState() {
     case "missing": refuse("This Mac has no Bluetooth.")

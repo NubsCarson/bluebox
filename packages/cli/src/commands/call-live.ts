@@ -63,8 +63,8 @@ import {
 } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { askConnectedAgent, connectToRelay, type CallerRelay } from "../relay.ts";
-import { NO_PHONE_MESSAGE, dialHandsFreeCall } from "../handsfree.ts";
-import { readPhone } from "../handsfree-phone.ts";
+import { NO_BRIDGE_PROGRAM_MESSAGE, NO_PHONE_MESSAGE, dialHandsFreeCall } from "../handsfree.ts";
+import { bridgeCommand, readPhone } from "../handsfree-phone.ts";
 import { dialSipCall } from "../sip-client.ts";
 import { NO_ROUTE_MESSAGE, chooseRouteMode } from "./setup.ts";
 
@@ -817,7 +817,7 @@ async function runLiveDuplexSession(params: {
     let queuedUtterance = "";
     let failure = "";
     let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
-    void openWhenQuiet(route, () => shuttingDown || turnCount() > 0, () => {
+    void openWhenQuiet(route, () => shuttingDown || goodbye.isSaid() || turnCount() > 0, () => {
       if (requireDisclosure) disclosure = "playing";
       speak(requireDisclosure ? AI_DISCLOSURE_LINE : FIRST_HELLO, true);
     });
@@ -901,7 +901,7 @@ async function runLiveDuplexSession(params: {
           writeProgress(ctx, `[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
           recordTurn("TurnCaller", heard);
 
-          if (disclosure === "waiting") {
+          if (disclosure === "waiting" && !goodbye.isSaid()) {
             disclosure = "playing";
             speak(AI_DISCLOSURE_LINE);
           }
@@ -953,6 +953,29 @@ async function runLiveDuplexSession(params: {
     });
     await microphone.waitForHeadset();
   }
+}
+
+const NO_SIP_MESSAGE =
+  "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).";
+const MAC_ONLY_MESSAGE =
+  'This call was prepared for a Mac and its iPhone (mode MacContinuity), which only a Mac can place. Prepare it again with "--mode HandsFree" for a paired phone, or "--mode Carrier" for a phone company.';
+export const DRY_RUN_NO_CALL = "policy and model are ready, but NO REAL CALL COULD GO OUT from this computer yet";
+
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+export function whyNoCallCouldGoOut(
+  mode: LiveCallMode | null,
+  dataDir: string,
+  sipHost: string | undefined,
+  sipUser: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (mode === null) return NO_ROUTE_MESSAGE;
+  if (mode === "HandsFree") {
+    if (readPhone(dataDir) === undefined) return NO_PHONE_MESSAGE;
+    return bridgeCommand(dataDir) === undefined ? NO_BRIDGE_PROGRAM_MESSAGE : undefined;
+  }
+  if (mode === "Carrier") return !sipHost || !sipUser ? NO_SIP_MESSAGE : undefined;
+  return platform === "darwin" ? undefined : MAC_ONLY_MESSAGE;
 }
 
 export async function runLiveCallCommand(
@@ -1020,6 +1043,8 @@ export async function runLiveCallCommand(
   const phoneUiBin = resolvePhoneUiBin(options.dataDir);
 
   if (options.dryRun) {
+    const routeProblem = whyNoCallCouldGoOut(resolvedMode, options.dataDir, sipHost, sipUser);
+    const target = resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination;
     let sampleReply: { readonly spoken: string; readonly endCall: boolean; readonly latencyMs: number } | undefined;
     if (discovery.selected.kind !== "chat-relay") {
       sampleReply = await generateBrainReply(discovery.selected, systemPrompt, [
@@ -1031,6 +1056,7 @@ export async function runLiveCallCommand(
       data: {
         dryRun: true,
         mode: resolvedMode,
+        routeProblem: routeProblem ?? null,
         sipConfigured: Boolean(sipHost && sipUser),
         destination: resolved.destination,
         matchedContact: resolved.matchedContact ?? null,
@@ -1043,9 +1069,11 @@ export async function runLiveCallCommand(
         sampleReply: sampleReply ?? null,
       },
       lines: [
-        `Dry-run ready [${resolvedMode ?? "no way to place a call yet"}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
+        routeProblem === undefined
+          ? `Dry-run ready [${resolvedMode ?? "no route"}] -> ${target}`
+          : `Dry-run: ${DRY_RUN_NO_CALL} [${resolvedMode ?? "no route"}] -> ${target}`,
         `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call in the computer's own sign-in window"})`,
-        ...(resolvedMode === null ? [`  Route:  ${NO_ROUTE_MESSAGE}`] : []),
+        ...(routeProblem === undefined ? [] : [`  Route:  ${routeProblem}`]),
         `  Voice:  ${options.voiceId || DEFAULT_VOICE_ID}`,
         `  Brain:  ${discovery.selected.label} (${discovery.selected.model})`,
         ...(sampleReply ? [`  Sample (${String(sampleReply.latencyMs)}ms): "${sampleReply.spoken}"`] : []),
@@ -1072,11 +1100,7 @@ export async function runLiveCallCommand(
 
   if (resolvedMode === "Carrier") {
     if (!sipHost || !sipUser) {
-      return {
-        ok: false,
-        exitCode: 2,
-        message: "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).",
-      };
+      return { ok: false, exitCode: 2, message: NO_SIP_MESSAGE };
     }
     const { prepared } = options;
     const voiceClient = createCliVoiceClient({ dataDir: options.dataDir });
@@ -1162,7 +1186,7 @@ export async function runLiveCallCommand(
   }
 
   if (process.platform !== "darwin") {
-    return { ok: false, exitCode: 1, message: 'This call was prepared for a Mac and its iPhone (mode MacContinuity), which only a Mac can place. Prepare it again with "--mode HandsFree" for a paired phone, or "--mode Carrier" for a phone company.' };
+    return { ok: false, exitCode: 1, message: MAC_ONLY_MESSAGE };
   }
 
   const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;

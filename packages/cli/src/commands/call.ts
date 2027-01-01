@@ -9,7 +9,7 @@ export const callCommand = defineCommand({
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
-    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier | HandsFree (a paired phone that has this computer as its hands-free unit)" },
+    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier | HandsFree (a paired phone that has this computer as its hands-free unit). Without it, call live chooses a saved paired phone, then a phone company, then the iPhone of a Mac; call prepare does not choose and prepares a MacContinuity call, so name the mode there on Linux and Windows and for a paired phone" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare). For live: a prepared call, whose number, task, voice and kind are used" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
@@ -51,12 +51,16 @@ export const callCommand = defineCommand({
       { createLiveCallBrain },
       { Effect },
       { GENERAL_CALL_TASK, createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
+      { chooseRouteMode },
+      { readPhone },
     ] = await Promise.all([
       import("@bluebox/core"),
       import("@bluebox/phone"),
       import("./brain.ts"),
       import("effect"),
       import("../context.ts"),
+      import("./setup.ts"),
+      import("../handsfree-phone.ts"),
     ]);
 
     if (flags.voice !== undefined && !isVoiceId(flags.voice)) {
@@ -140,6 +144,11 @@ export const callCommand = defineCommand({
           return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call prepare --to <number> --objective <text>" };
         }
         const modeRaw = flags.mode ?? "MacContinuity";
+        const usual = chooseRouteMode({
+          savedPhone: readPhone(dataDir) !== undefined,
+          sipHost: process.env.BLUEBOX_SIP_HOST,
+          sipUser: process.env.BLUEBOX_SIP_USER,
+        });
         if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "Carrier" && modeRaw !== "HandsFree") {
           return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}". Use Rehearsal, MacContinuity, Carrier, or HandsFree.` };
         }
@@ -158,6 +167,11 @@ export const callCommand = defineCommand({
           data: { ...result, telUri: `tel:${result.session.destination}` },
           lines: [
             `Prepared ${result.session.callId} (${result.session.mode} -> ${result.session.destination}, deduplicated=${String(result.deduplicated)})`,
+            ...(flags.mode === undefined && result.session.mode === "MacContinuity" && usual !== "MacContinuity"
+              ? [
+                  `  No --mode was given, so this call is prepared for a Mac and its iPhone (MacContinuity). ${usual === null ? "This computer has no way to place it" : `"call live --to" on this computer would use ${usual}`}: prepare it again with --mode HandsFree for a paired phone or --mode Carrier for a phone company.`,
+                ]
+              : []),
           ],
         };
       }

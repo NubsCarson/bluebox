@@ -297,6 +297,8 @@ internal sealed class SoundPath : IDisposable
     }
 }
 
+internal sealed record Sound(string Id, string Name, bool Input, bool Output);
+
 internal static class SoundDevices
 {
     public const string DefaultMatch = "Hands-Free";
@@ -313,6 +315,49 @@ internal static class SoundDevices
         }
     }
 
+    public static string AdapterOf(MMDevice device)
+    {
+        try
+        {
+            var adapter = device.DeviceFriendlyName;
+            return string.IsNullOrWhiteSpace(adapter) ? NameOf(device) : adapter.Trim();
+        }
+        catch (Exception)
+        {
+            return NameOf(device);
+        }
+    }
+
+    public static IReadOnlyList<Sound>? List()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            var hears = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var speaks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+            foreach (var (flow, into) in new[] { (DataFlow.Capture, hears), (DataFlow.Render, speaks) })
+            {
+                foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
+                {
+                    using (device)
+                    {
+                        var adapter = AdapterOf(device);
+                        if (adapter.Length == 0) continue;
+                        if (!hears.Contains(adapter) && !speaks.Contains(adapter)) order.Add(adapter);
+                        into.Add(adapter);
+                    }
+                }
+            }
+            return order.Select(adapter => new Sound(adapter, adapter, hears.Contains(adapter), speaks.Contains(adapter))).ToList();
+        }
+        catch (Exception error)
+        {
+            Wire.Log($"listing the sound devices failed: {error.Message}");
+            return null;
+        }
+    }
+
     public static MMDevice? Pick(DataFlow flow, string? wanted, string phoneName)
     {
         using var enumerator = new MMDeviceEnumerator();
@@ -323,7 +368,11 @@ internal static class SoundDevices
         {
             var name = NameOf(device);
             var score = 0;
-            if (name.Contains(match, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(AdapterOf(device), match, StringComparison.OrdinalIgnoreCase))
+            {
+                score = 3;
+            }
+            else if (name.Contains(match, StringComparison.OrdinalIgnoreCase))
             {
                 score = phoneName.Length > 0 && name.Contains(phoneName, StringComparison.OrdinalIgnoreCase) ? 2 : 1;
             }

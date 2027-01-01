@@ -11,6 +11,8 @@ internal sealed partial class CallControl
     private static readonly TimeSpan EndWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(1);
     private const long MineWaitMs = 20_000;
+    private const int LeavingEnds = 3;
+    private const long UnseenWaitMs = 2500;
 
     private const string RefusedBySystem =
         "Windows refused to let Bluebox use this phone's calls. Either another app such as Phone Link already holds the phone " +
@@ -29,13 +31,15 @@ internal sealed partial class CallControl
         public required PhoneCall Call { get; init; }
         public required string Id { get; init; }
         public bool Ours { get; set; }
+        public bool Dialed { get; set; }
+        public Task<bool>? Ending { get; set; }
+        public int Ends { get; set; }
         public string? Number { get; set; }
         public string State { get; set; } = "";
     }
 
     private readonly PhoneLineTransportDevice transport;
     private readonly PhoneLine line;
-    private readonly bool registeredHere;
     private readonly SoundKeeper sound;
     private readonly object gate = new();
     private readonly Dictionary<string, Tracked> calls = new();
@@ -44,20 +48,20 @@ internal sealed partial class CallControl
     private long mineUntil;
     private string? dialPending;
 
-    private CallControl(PhoneLineTransportDevice transport, PhoneLine line, bool registeredHere, SoundKeeper sound, HashSet<string> before)
+    private CallControl(PhoneLineTransportDevice transport, PhoneLine line, SoundKeeper sound, HashSet<string> before)
     {
         this.transport = transport;
         this.line = line;
-        this.registeredHere = registeredHere;
         this.sound = sound;
         this.before = before;
     }
 
     public bool CanDial => line.CanDial;
 
-    public static async Task<(CallControl? Control, string Problem)> ConnectAsync(ulong? address, string wanted, SoundKeeper sound)
+    public static async Task<(CallControl? Control, string Problem)> ConnectAsync(ulong? address, string wanted, SoundKeeper sound, CancellationToken stop)
     {
         var transports = await Phones.CallTransportsAsync();
+        if (stop.IsCancellationRequested) return (null, "");
         var entry = address is { } known
             ? transports.FirstOrDefault(candidate => Phones.Carries(candidate, known))
             : transports.FirstOrDefault(candidate => Matches(candidate, wanted));
@@ -66,24 +70,31 @@ internal sealed partial class CallControl
             return (null,
                 "Windows does not offer this phone's calls. Pair the phone under Settings, Bluetooth & devices, allow calls when the phone asks, and keep it near and unlocked.");
         }
-        PhoneLineTransportDevice transport;
-        bool registeredHere;
+        PhoneLineTransportDevice? transport = null;
+        var registered = false;
         try
         {
             transport = PhoneLineTransportDevice.FromId(entry.Id);
             if (transport is null) return (null, RefusedBySystem);
             var access = await transport.RequestAccessAsync();
+            if (stop.IsCancellationRequested) return (null, "");
             if (access == DeviceAccessStatus.DeniedByUser) return (null, RefusedByPerson);
             if (access != DeviceAccessStatus.Allowed)
             {
                 Wire.Log($"phone line access: {access}");
                 return (null, RefusedBySystem);
             }
-            registeredHere = !transport.IsRegistered();
-            if (registeredHere) transport.RegisterApp();
-            if (!await transport.ConnectAsync())
+            if (!transport.IsRegistered()) transport.RegisterApp();
+            registered = true;
+            var connected = await transport.ConnectAsync();
+            if (stop.IsCancellationRequested)
             {
-                Unregister(transport, registeredHere);
+                Unregister(transport);
+                return (null, "");
+            }
+            if (!connected)
+            {
+                Unregister(transport);
                 return (null,
                     "The phone did not take the hands-free connection. Keep it near and unlocked with Bluetooth on. " +
                     "If Phone Link is linked to this phone, unlink it there first, then remove the phone under Settings, Bluetooth & devices and pair it again.");
@@ -92,27 +103,33 @@ internal sealed partial class CallControl
         catch (Exception error)
         {
             Wire.Log($"connecting the phone line failed: {error.Message} (0x{error.HResult:X8})");
+            if (registered && transport is not null) Unregister(transport);
             return (null, error.HResult == AccessDenied || error is UnauthorizedAccessException
                 ? RefusedBySystem
                 : $"Windows could not connect this phone's calls: {error.Message.ReplaceLineEndings(" ")}");
         }
         try
         {
-            var line = await FindLineAsync(transport);
+            var line = await FindLineAsync(transport, stop);
+            if (stop.IsCancellationRequested)
+            {
+                Unregister(transport);
+                return (null, "");
+            }
             if (line is null)
             {
-                Unregister(transport, registeredHere);
+                Unregister(transport);
                 return (null,
                     $"The phone connected, but Windows showed no phone line for it within {LineWait.TotalSeconds:0} seconds. Check that the phone has service and allows calls for this computer in its Bluetooth settings.");
             }
-            var control = new CallControl(transport, line, registeredHere, sound, await CallsUpAsync(line));
+            var control = new CallControl(transport, line, sound, await CallsUpAsync(line));
             PhoneCallManager.CallStateChanged += control.OnCallStateChanged;
             return (control, "");
         }
         catch (Exception error)
         {
             Wire.Log($"finding the phone line failed: {error.Message} (0x{error.HResult:X8})");
-            Unregister(transport, registeredHere);
+            Unregister(transport);
             return (null, error.HResult == AccessDenied || error is UnauthorizedAccessException
                 ? RefusedBySystem
                 : $"Windows could not open this phone's line: {error.Message.ReplaceLineEndings(" ")}");
@@ -123,7 +140,7 @@ internal sealed partial class CallControl
         string.Equals(candidate.Id, wanted, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(candidate.Name, wanted, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<PhoneLine?> FindLineAsync(PhoneLineTransportDevice transport)
+    private static async Task<PhoneLine?> FindLineAsync(PhoneLineTransportDevice transport, CancellationToken stop)
     {
         var found = new TaskCompletionSource<PhoneLine?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var store = await PhoneCallManager.RequestStoreAsync();
@@ -148,9 +165,9 @@ internal sealed partial class CallControl
         watcher.Start();
         try
         {
-            return await found.Task.WaitAsync(LineWait);
+            return await found.Task.WaitAsync(LineWait, stop);
         }
-        catch (TimeoutException)
+        catch (Exception error) when (error is TimeoutException or OperationCanceledException)
         {
             return null;
         }
@@ -181,9 +198,8 @@ internal sealed partial class CallControl
         return up;
     }
 
-    private static void Unregister(PhoneLineTransportDevice transport, bool registeredHere)
+    private static void Unregister(PhoneLineTransportDevice transport)
     {
-        if (!registeredHere) return;
         try
         {
             transport.UnregisterApp();
@@ -212,14 +228,16 @@ internal sealed partial class CallControl
 
     private void OnCallStateChanged(object? sender, object change) => _ = RefreshAsync();
 
-    private async Task RefreshAsync()
+    private Task RefreshAsync() => RefreshAsync(Timeout.InfiniteTimeSpan);
+
+    private async Task RefreshAsync(TimeSpan within)
     {
-        await refreshing.WaitAsync();
+        if (!await refreshing.WaitAsync(within)) return;
         try
         {
             HashSet<string> known;
             lock (gate) known = calls.Keys.ToHashSet();
-            var result = await line.GetAllActivePhoneCallsAsync();
+            var result = await line.GetAllActivePhoneCallsAsync().AsTask().WaitAsync(within);
             if (result.OperationStatus != PhoneLineOperationStatus.Succeeded) return;
             var seen = new HashSet<string>();
             foreach (var call in result.AllActivePhoneCalls)
@@ -248,6 +266,7 @@ internal sealed partial class CallControl
     {
         Tracked tracked;
         var added = false;
+        var dialed = ours;
         var state = StateOf(call);
         lock (gate)
         {
@@ -264,10 +283,12 @@ internal sealed partial class CallControl
                 else if (!ours && IsPendingDial(tracked.Id, state))
                 {
                     ours = true;
+                    dialed = true;
                     number ??= dialPending;
                 }
             }
             if (ours) tracked.Ours = true;
+            if (dialed) tracked.Dialed = true;
             tracked.Number ??= number;
         }
         if (added)
@@ -307,7 +328,7 @@ internal sealed partial class CallControl
 
     private bool IsPendingDial(string id, string state) =>
         dialPending is not null &&
-        state == "dialing" &&
+        state is "dialing" or "active" &&
         !before.Contains(id) &&
         !calls.Values.Any(tracked => tracked.Ours);
 
@@ -338,15 +359,18 @@ internal sealed partial class CallControl
         bool changed;
         bool takeSound;
         bool speaks;
+        bool dialedFirst;
         lock (gate)
         {
             if (!calls.ContainsKey(tracked.Id)) return;
             tracked.Number = number ?? tracked.Number;
             changed = tracked.State != state;
+            dialedFirst = tracked.Ours && tracked.Dialed && tracked.State.Length == 0 && state == "active";
             tracked.State = state;
             takeSound = changed && tracked.Ours && state == "active";
             speaks = changed && Speaks(tracked);
         }
+        if (speaks && dialedFirst) Wire.Call("dialing", tracked.Number);
         if (speaks) Wire.Call(state, tracked.Number);
         if (takeSound) _ = TakeSoundAsync(tracked, false);
         UpdateSound();
@@ -476,38 +500,76 @@ internal sealed partial class CallControl
         UpdateSound();
     }
 
-    public async Task HangUpAsync()
+    public async Task HangUpAsync(bool leaving)
     {
-        List<Tracked> ending;
-        lock (gate) ending = calls.Values.Where(tracked => tracked.Ours).ToList();
-        if (ending.Count == 0) Wire.Log("no call of Bluebox's own is up, so nothing was hung up");
-        foreach (var tracked in ending)
+        List<Task<bool>> ending;
+        lock (gate)
         {
-            try
-            {
-                var ended = await tracked.Call.EndAsync().AsTask().WaitAsync(EndWait);
-                if (ended != PhoneCallOperationStatus.Succeeded) Wire.Log($"ending a call: {ended}");
-            }
-            catch (Exception error)
-            {
-                Wire.Log($"ending a call failed: {error.Message}");
-            }
+            ending = calls.Values.Where(tracked => tracked.Ours).Select(tracked => End(tracked, leaving)).ToList();
+        }
+        if (ending.Count == 0 && !leaving) Wire.Log("no call of Bluebox's own is up, so nothing was hung up");
+        await Task.WhenAll(ending);
+    }
+
+    private Task<bool> End(Tracked tracked, bool leaving)
+    {
+        if (tracked.Ending is { } going && (!going.IsCompleted || (leaving && (going.Result || tracked.Ends >= LeavingEnds))))
+        {
+            return going;
+        }
+        tracked.Ends++;
+        return tracked.Ending = Task.Run(() => EndAsync(tracked));
+    }
+
+    private static async Task<bool> EndAsync(Tracked tracked)
+    {
+        try
+        {
+            var ended = await tracked.Call.EndAsync().AsTask().WaitAsync(EndWait);
+            if (ended != PhoneCallOperationStatus.Succeeded) Wire.Log($"ending a call: {ended}");
+            return ended == PhoneCallOperationStatus.Succeeded;
+        }
+        catch (Exception error)
+        {
+            Wire.Log($"ending a call failed: {error.Message}");
+            return false;
         }
     }
 
-    public async Task CloseAsync()
+    private static TimeSpan Left(long deadline, TimeSpan most)
     {
+        var left = TimeSpan.FromMilliseconds(Math.Max(50, deadline - Environment.TickCount64));
+        return left < most ? left : most;
+    }
+
+    public async Task CloseAsync(TimeSpan within)
+    {
+        var deadline = Environment.TickCount64 + (long)within.TotalMilliseconds;
         PhoneCallManager.CallStateChanged -= OnCallStateChanged;
-        await RefreshAsync();
-        await HangUpAsync();
+        var unseenUntil = Math.Min(deadline, Environment.TickCount64 + UnseenWaitMs);
         var stillUp = true;
-        for (var attempt = 0; attempt < 15 && stillUp; attempt++)
+        try
         {
-            await RefreshAsync();
-            lock (gate) stillUp = calls.Values.Any(tracked => tracked.Ours);
-            if (stillUp) await Task.Delay(200);
+            while (true)
+            {
+                await RefreshAsync(Left(deadline, TimeSpan.FromSeconds(2)));
+                var ending = HangUpAsync(true);
+                bool unseen;
+                lock (gate)
+                {
+                    stillUp = calls.Values.Any(tracked => tracked.Ours);
+                    unseen = !stillUp && (dialPending is not null || mineUntil > Environment.TickCount64);
+                }
+                if (unseen ? Environment.TickCount64 >= unseenUntil : !stillUp || Environment.TickCount64 >= deadline) break;
+                await Task.WhenAny(ending, Task.Delay(Left(deadline, TimeSpan.FromMilliseconds(200))));
+                await Task.Delay(Left(deadline, TimeSpan.FromMilliseconds(200)));
+            }
         }
-        if (stillUp) Wire.Error("Bluebox could not hang up the call. End it on the phone now.", false);
-        Unregister(transport, registeredHere);
+        catch (Exception error)
+        {
+            Wire.Log($"closing the phone line failed: {error.Message}");
+        }
+        if (stillUp) Wire.Error("Bluebox could not confirm that the call was hung up. Look at the phone now and end the call there if it is still up.", false);
+        Unregister(transport);
     }
 }

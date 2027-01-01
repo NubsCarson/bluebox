@@ -11,10 +11,15 @@ import { App } from "../src/App.tsx";
 const STORY = 'spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"';
 const PIXEL = { address: "AA:BB:CC:DD:EE:FF", name: "Pixel 9", connected: true };
 const IPHONE = { address: "11:22:33:44:55:66", name: "iPhone", connected: false };
+const USB = { id: "AppleUSBAudioEngine:1", name: "USB Audio Device", input: true, output: true };
+const SPEAKERS = { id: "BuiltInSpeakerDevice", name: "MacBook Pro Speakers", input: false, output: true };
+const ADAPTER_ADVICE = "Plug in a USB sound adapter that is cabled to the phone's headset jack, and choose it as the sound device of the call.";
 
 interface SetupAnswer {
   readonly route: { readonly mode: string | null; readonly missing: readonly string[] };
   readonly savedPhone: unknown;
+  readonly sounds: unknown;
+  readonly soundAdvice: string;
   readonly items: readonly { readonly id: string; readonly status: string; readonly detail: string }[];
 }
 
@@ -40,10 +45,9 @@ describe(`Choosing the paired phone in the Control Panel (${STORY})`, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-phone-ui-"));
     try {
       const bridge = path.join(dir, "bridge.mjs");
-      fs.writeFileSync(
-        bridge,
-        `if (process.argv[2] !== "list") process.exit(9);\nprocess.stdout.write(${JSON.stringify(JSON.stringify({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] }))});\n`,
-      );
+      const bridgeSays = (answer: unknown) =>
+        fs.writeFileSync(bridge, `if (process.argv[2] !== "list") process.exit(9);\nprocess.stdout.write(${JSON.stringify(JSON.stringify(answer))});\n`);
+      bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] });
       const adb = path.join(dir, "adb");
       fs.writeFileSync(adb, "#!/bin/sh\nprintf 'List of devices attached\\nSER123\\tdevice\\n'\n", { mode: 0o755 });
       vi.stubEnv("BLUEBOX_HANDSFREE_BRIDGE", bridge);
@@ -106,6 +110,12 @@ describe(`Choosing the paired phone in the Control Panel (${STORY})`, () => {
         const chosen = await kept();
         expect(chosen).toMatchObject({ route: { mode: "HandsFree", missing: withoutWindow(chosen) }, savedPhone: { address: PIXEL.address, name: PIXEL.name, control: "bluetooth" } });
         expect(JSON.parse(fs.readFileSync(path.join(dir, "phone.json"), "utf8"))).toEqual({ address: PIXEL.address, name: PIXEL.name, control: "bluetooth" });
+        expect(chosen.sounds).toBeNull();
+        const needsAdapter = chosen.soundAdvice !== "";
+        expect(needsAdapter).toBe(process.platform === "darwin" && process.arch === "arm64");
+        expect((await named("section", "How calls go out")).textContent.includes(ADAPTER_ADVICE)).toBe(needsAdapter);
+        expect(row("Pixel 9").includes(ADAPTER_ADVICE)).toBe(needsAdapter);
+        expect(row("Pixel 9")).toContain(needsAdapter ? "on this Mac, the USB sound adapter cabled to the phone" : "none lets Bluebox find the phone's own sound");
 
         const how = await named<HTMLSelectElement>("select", "How Bluebox dials and hangs up on Pixel 9");
         how.value = "adb";
@@ -122,6 +132,35 @@ describe(`Choosing the paired phone in the Control Panel (${STORY})`, () => {
         const cabled = { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "Pixel 9 Hands-Free" };
         const plugged = await kept();
         expect(plugged).toMatchObject({ route: { mode: "HandsFree", missing: withoutWindow(plugged) }, savedPhone: cabled });
+        expect((await named("section", "How calls go out")).textContent).not.toContain(ADAPTER_ADVICE);
+
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [USB, SPEAKERS] });
+        const GONE = 'The sound device "Pixel 9 Hands-Free" is not among the sound devices this computer has for a call right now, so a call would have no sound. Plug it in, or choose another sound device of the call in the Setup tab.';
+        await vi.waitFor(
+          async () => {
+            await press("Refresh", null);
+            expect((await named("section", "How calls go out")).textContent).toContain(GONE);
+          },
+          { timeout: 15_000, interval: 1000 },
+        );
+        const unplugged = await kept();
+        expect(unplugged).toMatchObject({ route: { mode: "HandsFree", missing: [GONE, ...withoutWindow(unplugged)] }, sounds: [USB, SPEAKERS] });
+        const device = await named<HTMLSelectElement>("select", "Sound device for Pixel 9");
+        expect(Array.from(device.options).map((option) => [option.value, option.textContent])).toEqual([
+          ["", "None: Bluebox finds the phone's own sound"],
+          ["Pixel 9 Hands-Free", "Pixel 9 Hands-Free (as saved; not in the list right now)"],
+          [USB.id, "USB Audio Device"],
+          [SPEAKERS.id, "MacBook Pro Speakers (only speaks)"],
+        ]);
+        expect(device.value).toBe("Pixel 9 Hands-Free");
+        device.value = USB.id;
+        device.dispatchEvent(new Event("change", { bubbles: true }));
+        await press("Save these choices: Pixel 9");
+        await vi.waitFor(async () => expect((await named("section", "How calls go out")).textContent).not.toContain(GONE), { timeout: 8000 });
+        const wired = await kept();
+        expect(wired).toMatchObject({ route: { mode: "HandsFree", missing: withoutWindow(wired) }, savedPhone: { ...cabled, audioDevice: USB.id } });
+        expect(JSON.parse(fs.readFileSync(path.join(dir, "phone.json"), "utf8"))).toEqual({ ...cabled, audioDevice: USB.id });
+        expect(Array.from((await named<HTMLSelectElement>("select", "Sound device for Pixel 9")).options).map((option) => option.value)).toEqual(["", USB.id, SPEAKERS.id]);
 
         await press("Forget this phone");
         await sees("The paired phone is forgotten. Bluebox no longer calls through it.");
@@ -135,5 +174,5 @@ describe(`Choosing the paired phone in the Control Panel (${STORY})`, () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-  }, 30_000);
+  }, 60_000);
 });

@@ -39,6 +39,14 @@ LIST_TOOL_SECONDS = 2.0
 STREAM_TRIES = 5
 STREAM_PAUSE_SECONDS = 3.0
 CLAIM_SECONDS = 20.0
+DIAL_SECONDS = 20.0
+LOOK_SECONDS = 3.0
+STOP_LOOK_SECONDS = 1.0
+STOP_HANGUP_SECONDS = 2.0
+ACTIVATE_SECONDS = 2.0
+LOST_MESSAGE = "The phone's calls are no longer shown to this computer, so Bluebox cannot tell whether its call ended. Look at the phone and end the call there if it is still up."
+UNSURE_MESSAGE = "The phone did not say whether it started the call. Look at the phone."
+UNCONFIRMED_MESSAGE = "The phone did not confirm that the call ended. End the call on the phone."
 OUT_PCM_LIMIT = 100
 OUT_DRAIN_SECONDS = 1.0
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -54,6 +62,20 @@ FRAGMENT_ROLES = """monitor.bluez.properties = {
   bluez5.hfphsp-backend = "native"
   bluez5.enable-msbc = true
 }
+monitor.bluez.rules = [
+  {
+    matches = [
+      {
+        api.bluez5.profile = "headset-audio-gateway"
+      }
+    ]
+    actions = {
+      update-props = {
+        node.autoconnect = false
+      }
+    }
+  }
+]
 """
 FRAGMENT_SEAT = """wireplumber.profiles = {
   main = {
@@ -298,8 +320,9 @@ def parse_json(text):
         return None
 
 
-def busctl(args, limit=8.0, grace=2.0):
-    return tool(["busctl", "--user", "--json=short", "--timeout=" + str(max(1, int(limit)))] + args, limit + grace)
+def busctl(args, limit=8.0, grace=2.0, reply=True):
+    head = ["busctl", "--user", "--json=short", "--timeout=" + str(max(1, int(limit)))]
+    return tool(head + ([] if reply else ["--expect-reply=no"]) + args, limit + grace)
 
 
 def telephony_present(limit=8.0, grace=2.0):
@@ -319,8 +342,8 @@ def name_is_gone(text):
     return any(mark in low for mark in ("serviceunknown", "not provided", "namehasnoowner", "no such name", "unknownobject", "unknown object"))
 
 
-def managed_objects(path):
-    code, out, err = busctl(["call", SERVICE, path, MANAGER_IFACE, "GetManagedObjects"], 5.0)
+def managed_objects(path, limit):
+    code, out, err = busctl(["call", SERVICE, path, MANAGER_IFACE, "GetManagedObjects"], limit)
     if code != 0:
         return None, name_is_gone(err + out)
     found = {}
@@ -367,11 +390,26 @@ def call_nodes(dump, address, audio_device):
     return OTHER_DEVICE if wanted and len(of_phone) == 2 else None
 
 
+BOTH_CONTROLS = ("bluetooth", "adb")
+
+
+def print_list(adapter, phones, problems, stops):
+    blocks = [{"message": message, "control": control} for message, controls in stops for control in controls]
+    sys.stdout.write(json.dumps({"adapter": adapter, "phones": phones, "problems": problems, "sounds": [], "blocks": blocks}) + "\n")
+    return 0
+
+
 def list_command():
     problems = []
+    stops = []
+
+    def stop(message, controls=BOTH_CONTROLS):
+        problems.append(message)
+        stops.append((message, controls))
+
     absent = missing_tools(RUN_TOOLS)
     for name in absent:
-        problems.append("The tool " + name + " is not installed on this computer. Calls through a paired phone need it.")
+        stop("The tool " + name + " is not installed on this computer. Calls through a paired phone need it.")
     budget = Budget(LIST_SECONDS, LIST_TOOL_SECONDS)
     adapter, shown, silent = adapter_state(budget)
     phones = []
@@ -389,35 +427,35 @@ def list_command():
                 "No paired phone offers its calls over Bluetooth. Pair the phone with this computer and allow phone calls for it."
             )
         if adapter == "on" and not offers(shown, UNIT_UUID):
-            problems.append(
+            stop(
                 "This computer does not offer itself to phones as a hands-free unit. Switch that on in WirePlumber, once, with: python3 "
                 + os.path.abspath(__file__)
                 + " setup"
             )
     if budget.left() <= 0.05:
         problems.append("Looking at this computer took too long, so its sound system was not checked. Press Refresh to look again.")
-        sys.stdout.write(json.dumps({"adapter": adapter, "phones": phones, "problems": problems}) + "\n")
-        return 0
+        return print_list(adapter, phones, problems, stops)
     if "pw-dump" not in absent:
         dump, _ = read_dump(budget.left())
         if dump is None:
-            problems.append("PipeWire is not running for this user, so the sound of a call cannot reach this computer.")
+            stop("PipeWire is not running for this user, so the sound of a call cannot reach this computer.")
         else:
             version = pipewire_version(dump)
             if version is not None and version < (1, 4, 0):
-                problems.append(
+                stop(
                     "PipeWire "
                     + ".".join(str(part) for part in version)
-                    + " is older than 1.4, so this computer cannot dial through the phone. An Android phone can still be dialed with adb control."
+                    + " is older than 1.4, so this computer cannot dial through the phone. An Android phone can still be dialed with adb control.",
+                    ("bluetooth",),
                 )
             if not wireplumber_runs(dump, budget):
-                problems.append("WirePlumber is not running, so no phone can connect its calls to this computer.")
+                stop("WirePlumber is not running, so no phone can connect its calls to this computer.")
     if "busctl" not in absent and budget.left() > 0.05 and not telephony_present(budget.left(), 0.3):
-        problems.append(
-            "The PipeWire telephony service org.pipewire.Telephony is not on the session bus, so this computer cannot dial, answer or hang up through the phone."
+        stop(
+            "The PipeWire telephony service org.pipewire.Telephony is not on the session bus, so this computer cannot dial, answer or hang up through the phone.",
+            ("bluetooth",),
         )
-    sys.stdout.write(json.dumps({"adapter": adapter, "phones": phones, "problems": problems}) + "\n")
-    return 0
+    return print_list(adapter, phones, problems, stops)
 
 
 def has_graphical_seat():
@@ -571,6 +609,11 @@ class Bridge:
         self.foreign = set()
         self.claim_until = 0.0
         self.claim_dial = False
+        self.dialed_paths = set()
+        self.dial_pending = False
+        self.dial_abandoned = False
+        self.lost = False
+        self.ended_some = False
         self.sound_latched = False
         self.device_told = False
         self.dialed = ""
@@ -791,7 +834,8 @@ class Bridge:
     def resync(self):
         now = time.monotonic()
         self.next_resync = now + (RESYNC_SECONDS if self.monitor_alive else RESYNC_WITHOUT_MONITOR_SECONDS)
-        objects, gone = managed_objects(ROOT)
+        limit = STOP_LOOK_SECONDS if self.stopping.is_set() else LOOK_SECONDS
+        objects, gone = managed_objects(ROOT, limit)
         if objects is None:
             if gone:
                 self.gateway = None
@@ -806,7 +850,7 @@ class Bridge:
         if gateway is None:
             self.calls = {}
             return False
-        nested, gone = managed_objects(gateway)
+        nested, gone = managed_objects(gateway, limit)
         if nested is None:
             if gone:
                 self.calls = {}
@@ -919,36 +963,42 @@ class Bridge:
     def sort_calls(self):
         self.own.intersection_update(self.calls)
         self.foreign.intersection_update(self.calls)
+        self.dialed_paths.intersection_update(self.calls)
         for path in sorted(self.calls):
             if path in self.own or path in self.foreign:
                 continue
             if self.claiming() and self.calls[path]["state"] in PLACED_STATES:
+                if self.claim_dial:
+                    self.dialed_paths.add(path)
                 self.take([path])
-            else:
+            elif not self.dial_pending:
                 self.foreign.add(path)
+
+    def forget_call(self):
+        self.reported = None
+        self.active_since = None
+        self.dialed = ""
 
     def publish(self, ended_here=False):
         had = bool(self.own)
         self.sort_calls()
-        if had and not self.own and not ended_here and not self.stopping.is_set() and not self.resync():
-            self.fatal(
-                "The phone's calls are no longer shown to this computer, so Bluebox cannot tell whether its call ended. Look at the phone and end the call there if it is still up."
-            )
+        if had and not self.own and not ended_here and not self.resync():
+            if not self.stopping.is_set():
+                self.fatal(LOST_MESSAGE)
+            self.lost = True
+            self.forget_call()
         if had and not self.own:
             self.sort_calls()
-        live = self.live_calls()
-        if self.own:
-            live = [entry for entry in live if entry[1] in self.own]
+        shown = self.own or self.foreign
+        live = [entry for entry in self.live_calls() if entry[1] in shown]
         if not live or (had and not self.own):
             if self.reported is not None:
-                self.reported = None
-                self.active_since = None
-                self.dialed = ""
+                self.forget_call()
                 self.say_call("ended", self.last_number)
         if not live:
             self.set_busy()
             return
-        state, _, call = live[0]
+        state, path, call = live[0]
         if self.reported is None:
             self.last_number = ""
         if call["number"]:
@@ -956,6 +1006,8 @@ class Bridge:
         elif self.own and self.dialed and not self.last_number:
             self.last_number = self.dialed
         if state != self.reported:
+            if self.reported is None and state == "active" and path in self.dialed_paths:
+                self.say_call("dialing", self.last_number)
             self.reported = state
             if state == "active":
                 self.active_since = time.monotonic()
@@ -976,37 +1028,90 @@ class Bridge:
         return bool(self.own) or self.claiming() or self.sound_latched
 
     def set_busy(self):
-        if self.reported is not None or self.audio_open or self.wants_sound():
+        if self.reported is not None or self.audio_open or self.dial_pending or self.wants_sound():
             self.busy.set()
         else:
             self.busy.clear()
 
-    def method(self, path, interface, name, arguments=(), limit=8.0):
-        code, out, err = busctl(["call", SERVICE, path, interface, name] + list(arguments), limit)
+    def method(self, path, interface, name, arguments=(), limit=8.0, reply=True):
+        code, out, err = busctl(["call", SERVICE, path, interface, name] + list(arguments), limit, reply=reply)
         if code != 0:
             log(name + " on " + path + " failed: " + (last_line(err) or last_line(out) or str(code)))
         return code, last_line(err) or last_line(out)
 
     def end_own(self):
+        if self.lost:
+            return False
         placing = self.claim_dial and self.claiming()
         if not self.own and not self.claiming():
             return True
-        self.resync()
+        quick = self.stopping.is_set()
+        limit = STOP_HANGUP_SECONDS if quick else 8.0
+        had = bool(self.own)
+        hung = {}
+        if quick:
+            for _, path, _ in self.live_calls():
+                if path in self.own:
+                    hung[path] = self.method(path, CALL_IFACE, "Hangup", limit=limit)[0] == 0
+        seen = self.resync()
         self.sort_calls()
+        if had and not self.own and not seen and True not in hung.values():
+            self.claim_until = 0.0
+            self.claim_dial = False
+            if not quick:
+                self.fatal(LOST_MESSAGE)
+            self.lost = True
+            self.forget_call()
+            return False
         live = self.live_calls()
         mine = [path for _, path, _ in live if path in self.own]
         alone = all(path in self.own for _, path, _ in live)
-        left = [path for path in mine if self.method(path, CALL_IFACE, "Hangup")[0] != 0]
+        for path in mine:
+            if path not in hung:
+                hung[path] = self.method(path, CALL_IFACE, "Hangup", limit=limit)[0] == 0
+        left = [path for path in mine if not hung[path]]
         if self.gateway is not None and alone and (left or (placing and not mine)):
-            if self.method(self.gateway, AG_IFACE, "HangupAll")[0] == 0:
+            if self.method(self.gateway, AG_IFACE, "HangupAll", limit=limit)[0] == 0:
                 left = []
         for path in mine:
             if path not in left:
                 self.calls.pop(path, None)
+        if True in hung.values() or (mine and not left):
+            self.ended_some = True
         self.claim_until = 0.0
         self.claim_dial = False
+        self.sort_calls()
+        if had and not self.own and self.reported is not None:
+            self.forget_call()
+            self.say_call("ended", self.last_number)
         self.publish(True)
         return not left
+
+    def place(self, gateway, number):
+        code, detail = self.method(gateway, AG_IFACE, "Dial", ["s", number], DIAL_SECONDS)
+        self.events.put(("dialed", (number, code, detail)))
+
+    def on_dialed(self, number, code, detail):
+        self.dial_pending = False
+        abandoned = self.dial_abandoned
+        self.dial_abandoned = False
+        unsure = code == 124 or (code != 0 and "timed out" in detail.lower())
+        if code != 0 and not unsure:
+            if not abandoned:
+                self.problem("The phone did not start the call" + (": " + detail if detail else "") + ".")
+            self.publish()
+            return
+        self.dialed = number
+        self.claim(True)
+        if abandoned:
+            if not self.end_own():
+                self.problem(UNCONFIRMED_MESSAGE)
+            return
+        if unsure:
+            self.problem(UNSURE_MESSAGE)
+        self.publish()
+        if not self.own:
+            self.soon()
 
     def on_mine(self):
         self.sort_calls()
@@ -1043,22 +1148,17 @@ class Bridge:
             if not DIALABLE.match(number):
                 self.problem("This is not a number the phone can dial. Nothing was dialed.")
                 return
+            if self.dial_pending:
+                self.problem("Bluebox is already dialing through the phone, so it did not dial " + number + ".")
+                return
             self.resync()
             self.sort_calls()
             if self.live_calls():
                 self.problem("The phone is already on a call, so Bluebox did not dial " + number + ".")
                 self.publish()
                 return
-            code, detail = self.method(self.gateway, AG_IFACE, "Dial", ["s", number], 20.0)
-            if code == 124 or (code != 0 and "timed out" in detail.lower()):
-                self.dialed = number
-                self.claim(True)
-                self.problem("The phone did not say whether it started the call. Look at the phone.")
-            elif code != 0:
-                self.problem("The phone did not start the call" + (": " + detail if detail else "") + ".")
-            else:
-                self.dialed = number
-                self.claim(True)
+            self.dial_pending = True
+            threading.Thread(target=self.place, args=(self.gateway, number), daemon=True).start()
             self.set_busy()
         elif name == "answer":
             ringing = [path for _, path, call in self.live_calls() if call["state"] == "incoming"]
@@ -1072,8 +1172,11 @@ class Bridge:
             else:
                 self.problem("The phone did not answer the call" + (": " + detail if detail else "") + ".")
         else:
+            if self.dial_pending:
+                self.dial_abandoned = True
+                self.claim(True)
             if not self.end_own():
-                self.problem("The phone did not confirm that the call ended. End the call on the phone.")
+                self.problem(UNCONFIRMED_MESSAGE)
         self.soon()
 
     def stop_streams(self):
@@ -1121,7 +1224,7 @@ class Bridge:
         self.problem(
             "No sound of this phone's calls is named \""
             + self.audio_device
-            + "\", so the call has no sound on this computer. On Linux the sound of a call comes over Bluetooth only: leave the sound device of the call empty on the Setup page, or give part of the name PipeWire shows for the phone."
+            + "\", so the call has no sound on this computer. On Linux the sound of a call comes over Bluetooth only: choose no sound device of the call on the Setup page."
         )
 
     def on_nodes(self, nodes):
@@ -1195,7 +1298,7 @@ class Bridge:
             if waited >= ACTIVATE_AFTER_SECONDS and not self.activate_tried:
                 self.activate_tried = True
                 if self.gateway is not None:
-                    self.method(self.gateway, TRANSPORT_IFACE, "Activate")
+                    self.method(self.gateway, TRANSPORT_IFACE, "Activate", limit=ACTIVATE_SECONDS, reply=False)
             if waited >= SILENT_AFTER_SECONDS and not self.silence_told:
                 self.silence_told = True
                 self.problem(
@@ -1215,6 +1318,8 @@ class Bridge:
                     self.problem("The bridge was sent a line it cannot read: " + value)
                 elif kind in ("eof", "signal"):
                     self.shutdown(0)
+                elif kind == "dialed":
+                    self.on_dialed(*value)
                 elif kind == "monitor":
                     self.on_monitor(value)
                 elif kind == "monitor_exit":
@@ -1241,9 +1346,15 @@ class Bridge:
                 signal.signal(number, signal.SIG_IGN)
             except (OSError, ValueError):
                 pass
+        unsure = self.dial_pending
+        if unsure:
+            self.dial_pending = False
+            self.claim(True)
         try:
             if not self.end_own():
-                self.problem("The phone did not confirm that the call ended. End the call on the phone.")
+                self.problem(UNCONFIRMED_MESSAGE)
+            elif unsure and not self.ended_some:
+                self.problem(UNSURE_MESSAGE)
         except Exception as failure:
             log("ending the call failed: " + str(failure))
         try:

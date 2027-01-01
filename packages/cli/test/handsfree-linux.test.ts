@@ -98,7 +98,10 @@ const drop = (calls, callPath) => {
   write("calls.json", calls);
   signal(GATEWAY, MANAGER, "InterfacesRemoved", "oas", [callPath, [CALL_IFACE, "org.ofono.VoiceCall"]]);
 };
-if (verb === "monitor") {
+const stall = () => new Promise((resolve) => setTimeout(resolve, 30_000));
+if (verb === "monitor" && has("no-monitor")) {
+  process.exit(0);
+} else if (verb === "monitor") {
   let seen = 0;
   setInterval(() => {
     const all = has("monitor.jsonl") ? fs.readFileSync(file("monitor.jsonl")) : Buffer.alloc(0);
@@ -112,7 +115,11 @@ if (verb === "monitor") {
   process.exit(1);
 } else {
   const calls = read("calls.json", {});
-  if (method === "GetManagedObjects" && objectPath === GATEWAY) {
+  if (method === "GetManagedObjects" && has("objects-stall")) await stall();
+  if (method !== "GetManagedObjects" && has("no-gateway")) {
+    process.stderr.write("Call failed: Unknown object '" + objectPath + "'.\\n");
+    process.exit(1);
+  } else if (method === "GetManagedObjects" && objectPath === GATEWAY) {
     answer("a{oa{sa{sv}}}", [Object.fromEntries(Object.entries(calls).map(([callPath, call]) => [callPath, callProps(call)]))]);
   } else if (method === "GetManagedObjects" && has("no-gateway")) {
     answer("a{oa{sa{sv}}}", [{}]);
@@ -125,8 +132,15 @@ if (verb === "monitor") {
         "org.pipewire.Telephony.AudioGatewayTransport1": { Codec: { type: "y", data: 2 }, State: text("idle") },
       },
     }]);
+  } else if (method === "Dial" && has("dial-refused")) {
+    process.stderr.write("Call failed: org.pipewire.Telephony.Error.InvalidState\\n");
+    process.exit(1);
+  } else if (method === "Dial" && has("dial-stalls")) {
+    await stall();
+  } else if (method === "Dial" && has("dial-silent")) {
+    process.exitCode = 0;
   } else if (method === "Dial") {
-    const call = { State: "dialing", LineIdentification: given[1] };
+    const call = { State: has("dial-active") ? "active" : "dialing", LineIdentification: given[1] };
     write("calls.json", { ...calls, ["${CALL}"]: call });
     signal(GATEWAY, MANAGER, "InterfacesAdded", "oa{sa{sv}}", ["${CALL}", callProps(call)]);
   } else if (method === "Answer") {
@@ -401,6 +415,8 @@ describe.skipIf(!CAN_RUN)(
           adapter: "on",
           phones: [{ address: PHONE, name: "Pixel 9", connected: false }],
           problems: [],
+          sounds: [],
+          blocks: [],
         });
 
         machine.put("pipewire-version.json", "1.0.5");
@@ -418,6 +434,9 @@ describe.skipIf(!CAN_RUN)(
         expect(problems.some((problem) => problem.includes("Bluetooth is switched off"))).toBe(true);
         expect(machine.asked("systemctl", "is-active", "wireplumber")).toHaveLength(1);
         expect(problems).toHaveLength(3);
+        const blocks = list?.blocks ?? [];
+        expect(blocks.map((block) => block.control)).toEqual(["bluetooth", "bluetooth"]);
+        expect(blocks.map((block) => block.message)).toEqual(problems.filter((problem) => !problem.includes("switched off")));
       });
     }, 120_000);
 
@@ -589,11 +608,113 @@ describe.skipIf(!CAN_RUN)(
           bridge.send({ cmd: "dial", number: "not a number" });
           expect(await bridge.seen((event) => event.event === "error")).toMatchObject({ fatal: false });
           expect(machine.asked("busctl", "Dial")).toHaveLength(0);
+          machine.put("dial-refused", true);
+          bridge.send({ cmd: "dial", number: NUMBER });
+          const refused = await bridge.seen((event) => event.event === "error" && event.message.includes("did not start the call"));
+          expect(refused).toMatchObject({ fatal: false });
+          expect(refused.event === "error" ? refused.message : "").toContain("InvalidState");
+          expect(machine.asked("busctl", "Dial")).toHaveLength(1);
           machine.callState("active", true);
           await bridge.seen(callIs("active"));
+          expect(calls(bridge.events).map((event) => (event.event === "call" ? event.state : ""))).toEqual(["active"]);
           bridge.hangUpInput();
           expect(await bridge.exit).toBe(0);
           for (const method of ["Hangup", "HangupAll"]) expect(machine.asked("busctl", method)).toHaveLength(0);
+          expect(calls(bridge.events).filter(callIs("ended"))).toEqual([]);
+        });
+      });
+    }, 90_000);
+
+    test("a dial the phone took without showing a call yet is ended for the whole phone only while no other call is there", async () => {
+      for (const other of ["no other call", "a call that rings in"] as const) {
+        await withMachine(async (machine) => {
+          machine.put("dial-silent", true);
+          await withRun(machine, ["--phone", PHONE], async (bridge) => {
+            await bridge.seen((event) => event.event === "ready");
+            bridge.send({ cmd: "dial", number: NUMBER });
+            await until(() => machine.asked("busctl", "Dial").length === 1);
+            const reads = machine.asked("busctl", "GetManagedObjects").length;
+            await until(() => machine.asked("busctl", "GetManagedObjects").length >= reads + 4);
+            if (other === "a call that rings in") {
+              machine.callState("incoming", true, OTHER_CALL);
+              await bridge.seen(callIs("incoming"));
+            }
+            bridge.send({ cmd: "quit" });
+            expect(await bridge.exit, other).toBe(0);
+            expect(machine.asked("busctl", "Hangup"), other).toHaveLength(0);
+            expect(machine.asked("busctl", "HangupAll").map((entry) => entry.args.slice(-3)), other).toEqual(
+              other === "no other call" ? [[GATEWAY, "org.pipewire.Telephony.AudioGateway1", "HangupAll"]] : [],
+            );
+            expect(bridge.events.filter((event) => event.event === "error"), other).toEqual([]);
+          });
+        });
+      }
+    }, 120_000);
+
+    test("a dial the phone has not answered yet does not keep the bridge from stopping in time, and the unfinished dial is ended", async () => {
+      await withMachine(async (machine) => {
+        machine.put("dial-stalls", true);
+        await withRun(machine, ["--phone", PHONE], async (bridge) => {
+          await bridge.seen((event) => event.event === "ready");
+          bridge.send({ cmd: "dial", number: NUMBER });
+          await until(() => machine.asked("busctl", "Dial").length === 1);
+          bridge.send({ cmd: "dial", number: NUMBER });
+          const busy = await bridge.seen((event) => event.event === "error");
+          expect(busy.event === "error" ? busy.message : "").toContain("already dialing");
+          const stopped = Date.now();
+          bridge.signal("SIGTERM");
+          expect(await bridge.exit).toBe(0);
+          expect(Date.now() - stopped).toBeLessThan(4000);
+          expect(machine.asked("busctl", "Dial")).toHaveLength(1);
+          expect(machine.asked("busctl", "Hangup")).toHaveLength(0);
+          expect(machine.asked("busctl", "HangupAll")).toHaveLength(1);
+          await until(() => bridge.events.some((event) => event.event === "error" && event.message.includes("did not say whether it started the call")));
+          expect(bridge.events.filter((event) => event.event === "error")).toHaveLength(2);
+        });
+      });
+    }, 90_000);
+
+    test("a call of Bluebox's that is first seen connected is reported as dialed and then connected, and is ended once", async () => {
+      await withMachine(async (machine) => {
+        machine.put("no-monitor", true);
+        machine.put("dial-active", true);
+        await withRun(machine, ["--phone", PHONE], async (bridge) => {
+          await bridge.seen((event) => event.event === "ready");
+          bridge.send({ cmd: "dial", number: NUMBER });
+          await bridge.seen(callIs("active"));
+          expect(calls(bridge.events)).toEqual([
+            { event: "call", state: "dialing", number: NUMBER },
+            { event: "call", state: "active", number: NUMBER },
+          ]);
+          bridge.signal("SIGTERM");
+          expect(await bridge.exit).toBe(0);
+          expect(machine.asked("busctl", "Hangup").map((entry) => entry.args.slice(-5))).toEqual([HANG_UP_OWN]);
+          expect(machine.asked("busctl", "HangupAll")).toHaveLength(0);
+          await until(() => calls(bridge.events).some(callIs("ended")));
+          expect(bridge.events.filter((event) => event.event === "error")).toEqual([]);
+        });
+      });
+    }, 90_000);
+
+    test("a telephony service that stops answering does not delay the hang-up of Bluebox's call past the time its caller waits", async () => {
+      await withMachine(async (machine) => {
+        await withRun(machine, ["--phone", PHONE], async (bridge) => {
+          await bridge.seen((event) => event.event === "ready");
+          await until(() => machine.asked("busctl", "monitor", "org.pipewire.Telephony").length === 1);
+          bridge.send({ cmd: "dial", number: NUMBER });
+          await bridge.seen(callIs("dialing"));
+          machine.callState("alerting");
+          await bridge.seen(callIs("alerting"));
+          machine.put("objects-stall", true);
+          const stopped = Date.now();
+          bridge.signal("SIGTERM");
+          await until(() => machine.asked("busctl", "Hangup").length === 1);
+          expect(Date.now() - stopped).toBeLessThan(4000);
+          expect(await bridge.exit).toBe(0);
+          expect(machine.asked("busctl", "Hangup").map((entry) => entry.args.slice(-5))).toEqual([HANG_UP_OWN]);
+          expect(machine.asked("busctl", "HangupAll")).toHaveLength(0);
+          await until(() => calls(bridge.events).some(callIs("ended")));
+          expect(bridge.events.filter((event) => event.event === "error")).toEqual([]);
         });
       });
     }, 90_000);
@@ -751,7 +872,32 @@ describe.skipIf(!CAN_RUN)(
           });
         });
       }
-    }, 120_000);
+      for (const told of ["hangup", "quit", "SIGTERM"] as const) {
+        await withMachine(async (machine) => {
+          await withRun(machine, ["--phone", PHONE], async (bridge) => {
+            await bridge.seen((event) => event.event === "ready");
+            await until(() => machine.asked("busctl", "monitor", "org.pipewire.Telephony").length === 1);
+            bridge.send({ cmd: "dial", number: NUMBER });
+            await bridge.seen(callIs("dialing"));
+            machine.callState("active");
+            await bridge.seen(callIs("active"));
+            machine.put("no-gateway", true);
+            if (told === "SIGTERM") bridge.signal(told);
+            else bridge.send({ cmd: told });
+            expect(await bridge.exit, told).toBe(told === "hangup" ? 1 : 0);
+            expect(calls(bridge.events).filter(callIs("ended")), told).toEqual([]);
+            const errors = bridge.events.filter((event) => event.event === "error");
+            expect(errors, told).toHaveLength(1);
+            expect(errors[0], told).toMatchObject({ fatal: told === "hangup" });
+            expect(errors[0]?.event === "error" ? errors[0].message : "", told).toContain(
+              told === "hangup" ? "cannot tell whether its call ended" : "End the call on the phone",
+            );
+            expect(machine.asked("busctl", "Hangup"), told).toHaveLength(told === "hangup" ? 0 : 1);
+            expect(machine.asked("busctl", "HangupAll"), told).toHaveLength(0);
+          });
+        });
+      }
+    }, 180_000);
 
     test("a dial is refused while the phone shows a call, so the person's call is not put on hold", async () => {
       await withMachine(async (machine) => {
@@ -831,6 +977,7 @@ describe.skipIf(!CAN_RUN)(
           expect(machine.asked("busctl", "Activate").map((entry) => entry.args.slice(-3))).toEqual([
             [GATEWAY, "org.pipewire.Telephony.AudioGatewayTransport1", "Activate"],
           ]);
+          expect(machine.asked("busctl", "Activate")[0]?.args).toContain("--expect-reply=no");
           expect(sounds(bridge.events)).toEqual([]);
           bridge.signal("SIGINT");
           expect(await bridge.exit).toBe(0);
@@ -864,6 +1011,9 @@ describe.skipIf(!CAN_RUN)(
         expect(written).toContain("hfp_hf");
         expect(written).toContain('bluez5.hfphsp-backend = "native"');
         expect(written).toContain("monitor.bluez.seat-monitoring = disabled");
+        expect(written.replaceAll(/\s+/gu, " ")).toContain(
+          'monitor.bluez.rules = [ { matches = [ { api.bluez5.profile = "headset-audio-gateway" } ] actions = { update-props = { node.autoconnect = false } } } ]',
+        );
         expect(machine.asked("systemctl", "--user", "restart", "wireplumber")).toHaveLength(1);
 
         const again = await once(machine, ["setup"]);

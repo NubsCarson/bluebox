@@ -3,8 +3,8 @@ import http from "node:http";
 import { Sessions, isRecord, type ConsoleSessionView } from "@bluebox/core";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { withBlueboxStore } from "../src/index.ts";
-import type { CallRoute } from "../src/commands/setup.ts";
+import { createCliVoiceClient, withBlueboxStore } from "../src/index.ts";
+import { inspectApprovalWindow, pickCallRoute, type CallRoute } from "../src/commands/setup.ts";
 import { placeCallWithBluebox, type CallOutcome } from "../src/sessions.ts";
 import { cli, consoleFor, person, until, withDataDir, withServer } from "./call-rig.ts";
 import { withPairedPhone } from "./handsfree-rig.ts";
@@ -302,6 +302,11 @@ describe('Call sessions (spec/core/session.md, "Story: Tell Bluebox whom to call
             expect((await cli(["policy", "posture", "LiveAutonomous", "--data-dir", phone.dir], human.ask)).code).toBe(0);
             const desk = await consoleFor(store, human.ask, {
               searchContacts: () => Promise.resolve({ contacts: [{ name: "Dr. Patel's office", phones: [{ label: "work", e164: DENTIST }] }] }),
+              route: async () => {
+                const found = await pickCallRoute(phone.dir, createCliVoiceClient({ dataDir: phone.dir, testMode: true }));
+                const window = await inspectApprovalWindow();
+                return window?.ok === false ? { ...found, missing: found.missing.filter((sentence) => sentence !== window.detail) } : found;
+              },
             });
             expect((await desk("useOwnModel", { url: `http://127.0.0.1:${String(port)}/v1`, key: "test-key", model: "tiny" })).status).toBe(200);
             expect((await desk("openSession")).status).toBe(200);

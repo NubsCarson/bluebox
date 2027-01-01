@@ -242,6 +242,8 @@ const SETUP_REPORT = {
   route: { mode: "MacContinuity", missing: [] },
   phones: [],
   savedPhone: null,
+  sounds: null,
+  soundAdvice: "",
   items: [
     {
       id: "voice-local",

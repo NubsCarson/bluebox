@@ -15,6 +15,8 @@ NATIVE="$ROOT/packages/voice/native"
 SIGN_ID="${BLUEBOX_SIGN_ID:--}"
 VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$ROOT/package.json")"
 BUILD="$(git -C "$ROOT" rev-list --count HEAD)"
+MIN_MACOS="$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$HERE/Info.plist")"
+TARGET="arm64-apple-macos$MIN_MACOS"
 
 [[ "$(uname -sm)" == "Darwin arm64" ]] || { echo "Bluebox.app is built on a Mac with an Apple chip." >&2; exit 1; }
 
@@ -32,7 +34,7 @@ sign() {
 small_app() {
   local name="$1" exec="$2" id="$3" version="$4" audio="$5" app="$APP/Contents/Helpers/$1.app"
   mkdir -p "$app/Contents/MacOS"
-  swiftc -O "$NATIVE/$exec.swift" -o "$app/Contents/MacOS/$exec"
+  swiftc -O -target "$TARGET" "$NATIVE/$exec.swift" -o "$app/Contents/MacOS/$exec"
   /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string $exec" -c "Add :CFBundleIdentifier string $id" \
     -c "Add :CFBundleInfoDictionaryVersion string 6.0" -c "Add :CFBundleName string $name" \
     -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleShortVersionString string $VERSION" \
@@ -41,6 +43,14 @@ small_app() {
     /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Bluebox" -c "Add :NSAudioCaptureUsageDescription string $audio" "$app/Contents/Info.plist"
   fi
   sign "$app"
+}
+
+runs_on_oldest() {
+  local file
+  for file in "$@"; do
+    [[ "$(vtool -show-build "$file" | awk '$1 == "minos" { print $2 }')" == "$MIN_MACOS" ]] ||
+      { echo "$file is not built for macOS $MIN_MACOS, the oldest that Info.plist promises." >&2; exit 1; }
+  done
 }
 
 mkdir -p "$CACHE"
@@ -80,7 +90,7 @@ done
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/Bluebox.icns"
 
 cp "$CACHE/node/bin/node" "$CACHE/uv/uv" "$APP/Contents/Helpers/"
-swiftc -O "$NATIVE/bluebox-audio-route.swift" -o "$APP/Contents/Helpers/bluebox-audio-route"
+swiftc -O -target "$TARGET" "$NATIVE/bluebox-audio-route.swift" -o "$APP/Contents/Helpers/bluebox-audio-route"
 sign "$APP/Contents/Helpers/uv" "$APP/Contents/Helpers/bluebox-audio-route"
 rm -f "$OUT/handsfree.plist" "$OUT/handsfree.entitlements"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string dev.bluebox.handsfree" -c "Add :CFBundleInfoDictionaryVersion string 6.0" \
@@ -88,14 +98,16 @@ rm -f "$OUT/handsfree.plist" "$OUT/handsfree.entitlements"
   -c "Add :NSBluetoothAlwaysUsageDescription string Bluebox places and ends calls on your phone over Bluetooth." \
   -c "Add :NSMicrophoneUsageDescription string Bluebox hears the phone call through the sound device that carries it." "$OUT/handsfree.plist" >/dev/null
 /usr/libexec/PlistBuddy -c "Add :com.apple.security.device.audio-input bool true" "$OUT/handsfree.entitlements" >/dev/null
-swiftc -O "$NATIVE/bluebox-handsfree.swift" -o "$APP/Contents/Helpers/bluebox-handsfree" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/handsfree.plist"
+swiftc -O -target "$TARGET" "$NATIVE/bluebox-handsfree.swift" -o "$APP/Contents/Helpers/bluebox-handsfree" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/handsfree.plist"
 sign --entitlements "$OUT/handsfree.entitlements" "$APP/Contents/Helpers/bluebox-handsfree"
 small_app BlueboxHelper bluebox-phone-ui dev.bluebox.helper "$(sed -n 's/^private let helperVersion = \([0-9]*\)$/\1/p' "$NATIVE/bluebox-phone-ui.swift")" ""
 small_app BlueboxListener bluebox-audio-tap dev.bluebox.listener "$BUILD" "Bluebox listens to your phone calls, so that the AI can answer. It hears only the call."
 
-swiftc -O "$HERE/Bluebox.swift" -o "$APP/Contents/MacOS/Bluebox"
+swiftc -O -target "$TARGET" "$HERE/Bluebox.swift" -o "$APP/Contents/MacOS/Bluebox"
 sign --entitlements "$HERE/Bluebox.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
+runs_on_oldest "$APP/Contents/MacOS/Bluebox" "$APP/Contents/Helpers/bluebox-handsfree" "$APP/Contents/Helpers/bluebox-audio-route" \
+  "$APP/Contents/Helpers/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui" "$APP/Contents/Helpers/BlueboxListener.app/Contents/MacOS/bluebox-audio-tap"
 
 DMG="$OUT/Bluebox-$VERSION.dmg"
 rm -rf "$OUT/dmg" "$DMG"

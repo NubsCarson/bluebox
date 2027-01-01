@@ -27,7 +27,7 @@ import {
   loadConsoleKey,
   withBlueboxStore,
 } from "../src/index.ts";
-import { chooseRouteMode, inspectApprovalWindow } from "../src/commands/setup.ts";
+import { APPLE_CHIP_SOUND_MESSAGE, chooseRouteMode, inspectApprovalWindow, soundAdviceFor } from "../src/commands/setup.ts";
 import { ADB_MISSING_MESSAGE } from "../src/adb-phone.ts";
 import { bridgeInstallHint, readPhone, savePhone } from "../src/handsfree-phone.ts";
 import { REPO_ROOT, invokeCli, knock, startModel, withServe, withTmpDir } from "./harness.ts";
@@ -975,6 +975,8 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
             readonly route: { readonly mode: string | null; readonly missing: readonly string[] };
             readonly phones: readonly unknown[];
             readonly savedPhone: unknown;
+            readonly sounds: unknown;
+            readonly soundAdvice: string;
             readonly items: readonly Item[];
           };
           return { ...data, item: Object.fromEntries(data.items.map((item) => [item.id, item])) };
@@ -1039,11 +1041,24 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
         bridgeSays({ adapter: "off", phones: [], problems: [OFF_SAID] });
         expect((await still(OFF_SAID)).item["phone-bluetooth"]).toMatchObject({ status: "action_needed", detail: OFF_SAID });
 
-        const ASIDE = "Placing calls over Bluetooth needs Developer Mode. With an Android phone you can use adb control, which needs neither.";
+        const ASIDE = "iPhone is paired, but this computer has not yet seen that it can make calls.";
         bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE] });
         const aside = await still();
         expect(aside.item["phone-bluetooth"]).toMatchObject({ status: "ready", detail: ASIDE });
         expect((await doctor()).failed.filter((id) => id !== "phone-approval")).toEqual([]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE], blocks: [] });
+        expect((await still()).item["phone-bluetooth"]?.status).toBe("ready");
+
+        const STOPS = "Placing calls over Bluetooth needs Developer Mode. With an Android phone you can use adb control, which needs neither.";
+        const stopped = { adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE, STOPS], blocks: [{ message: STOPS, control: "bluetooth" }] };
+        bridgeSays(stopped);
+        const blocked = await still(STOPS);
+        expect(blocked.route.mode).toBe("HandsFree");
+        expect(blocked.item["phone-bluetooth"]).toMatchObject({ status: "action_needed", detail: `${ASIDE} ${STOPS}` });
+        const refused = await doctor();
+        expect(refused.code).not.toBe(0);
+        expect(refused.failed).toContain("phone-bluetooth");
+        expect(refused.said).toContain(STOPS);
 
         bridgeSays({ adapter: "on", phones: [IPHONE], problems: ["The iPhone is out of reach."] });
         const gone = await still(
@@ -1073,7 +1088,42 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
         adbSays("OTHER9\\tdevice\\n");
         await still(expect.stringContaining("is not plugged in"));
         adbSays("OTHER9\\tdevice\\nSER123\\tdevice\\n");
-        expect((await still()).route.mode).toBe("HandsFree");
+        const unlistedSounds = await still();
+        expect(unlistedSounds.route.mode).toBe("HandsFree");
+        expect(unlistedSounds.sounds).toBeNull();
+        expect(unlistedSounds.soundAdvice).toBe(soundAdviceFor());
+        expect(unlistedSounds.item["phone-saved"]?.detail).not.toContain(APPLE_CHIP_SOUND_MESSAGE);
+
+        bridgeSays(stopped);
+        const cabled = await still();
+        expect(cabled.item["phone-bluetooth"]).toMatchObject({ status: "ready", detail: `${ASIDE} ${STOPS}` });
+        expect((await doctor()).failed.filter((id) => id !== "phone-approval")).toEqual([]);
+        bridgeSays({ ...stopped, blocks: [{ message: STOPS, control: "adb" }] });
+        expect((await still(STOPS)).item["phone-bluetooth"]?.status).toBe("action_needed");
+
+        const USB = { id: "AppleUSBAudioEngine:1", name: "USB Audio Device", input: true, output: true };
+        const SPEAKERS = { id: "BuiltInSpeakerDevice", name: "MacBook Pro Speakers", input: false, output: true };
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [USB, SPEAKERS] });
+        const unplugged = await still('The sound device "Pixel 9" is not among the sound devices this computer has for a call right now, so a call would have no sound. Plug it in, or choose another sound device of the call in the Setup tab.');
+        expect(unplugged.sounds).toEqual([USB, SPEAKERS]);
+        expect(unplugged.item["phone-saved"]).toMatchObject({ status: "action_needed", detail: expect.stringContaining('The sound device "Pixel 9" is not among the sound devices') as string });
+        expect((await doctor()).failed).toContain("phone-saved");
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [] });
+        const nothingToChoose = await still(expect.stringContaining('The sound device "Pixel 9" is not among the sound devices'));
+        expect(nothingToChoose.sounds).toEqual([]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [USB, SPEAKERS] });
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: USB.id })).status).toBe(200);
+        expect((await still()).item["phone-saved"]?.status).toBe("ready");
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "usb audio" })).status).toBe(200);
+        expect((await still()).item["phone-saved"]?.status).toBe("ready");
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123" })).status).toBe(200);
+        const found = await still();
+        expect(found.item["phone-saved"]?.detail.includes(APPLE_CHIP_SOUND_MESSAGE)).toBe(soundAdviceFor() !== "");
+        expect(soundAdviceFor("darwin", "arm64")).toBe(APPLE_CHIP_SOUND_MESSAGE);
+        expect(APPLE_CHIP_SOUND_MESSAGE).toContain("USB sound adapter");
+        expect([soundAdviceFor("darwin", "x64"), soundAdviceFor("linux", "arm64"), soundAdviceFor("win32", "arm64")]).toEqual(["", "", ""]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] });
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "Pixel 9" })).status).toBe(200);
         vi.stubEnv("BLUEBOX_ADB", path.join(dir, "no-adb"));
         const noAdb = await still(ADB_MISSING_MESSAGE);
         expect(noAdb.item["phone-adb"]).toMatchObject({ status: "action_needed", detail: expect.stringContaining("set BLUEBOX_ADB to the adb program") as string });

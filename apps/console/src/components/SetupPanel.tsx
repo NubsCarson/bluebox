@@ -34,6 +34,13 @@ interface SavedPhone {
   readonly audioDevice?: string;
 }
 
+interface SoundDevice {
+  readonly id: string;
+  readonly name: string;
+  readonly input: boolean;
+  readonly output: boolean;
+}
+
 interface CallRoute {
   readonly mode: "HandsFree" | "MacContinuity" | "Carrier" | null;
   readonly missing: readonly string[];
@@ -50,6 +57,8 @@ interface SetupReport {
   readonly route: CallRoute;
   readonly phones: readonly PairedPhone[];
   readonly savedPhone: SavedPhone | null;
+  readonly sounds: readonly SoundDevice[] | null;
+  readonly soundAdvice: string;
   readonly items: readonly SetupCheckItem[];
 }
 
@@ -109,6 +118,10 @@ function isSavedPhone(value: unknown): value is SavedPhone {
   );
 }
 
+function isSoundDevice(value: unknown): value is SoundDevice {
+  return isRecord(value) && typeof value.id === "string" && typeof value.name === "string" && typeof value.input === "boolean" && typeof value.output === "boolean";
+}
+
 function isCallRoute(value: unknown): value is CallRoute {
   return (
     isRecord(value) &&
@@ -132,6 +145,8 @@ function isSetupReport(value: unknown): value is SetupReport {
     Array.isArray(value.phones) &&
     value.phones.every(isPairedPhone) &&
     (value.savedPhone === null || isSavedPhone(value.savedPhone)) &&
+    (value.sounds === null || (Array.isArray(value.sounds) && value.sounds.every(isSoundDevice))) &&
+    typeof value.soundAdvice === "string" &&
     Array.isArray(value.items) &&
     value.items.every(isSetupCheckItem)
   );
@@ -374,19 +389,26 @@ function AccessibilityGuideDialog({
 function PhoneChoice({
   phone,
   saved,
+  sounds,
+  soundAdvice,
   busy,
   onUse,
 }: {
   readonly phone: PairedPhone;
   readonly saved: SavedPhone | null;
+  readonly sounds: readonly SoundDevice[] | null;
+  readonly soundAdvice: string;
   readonly busy: boolean;
   readonly onUse: (request: PhoneRequest) => void;
 }) {
   const mine = saved?.address === phone.address ? saved : null;
   const [control, setControl] = useState<PhoneControl>(mine?.control ?? "bluetooth");
   const [adbSerial, setAdbSerial] = useState(mine?.adbSerial ?? "");
-  const [audioDevice, setAudioDevice] = useState(mine?.audioDevice ?? "");
+  const kept = mine?.audioDevice ?? "";
+  const [audioDevice, setAudioDevice] = useState(sounds?.find((sound) => sound.id === kept || sound.name === kept)?.id ?? kept);
   const shown = phone.name === "" ? phone.address : phone.name;
+  const soundLabel = `Sound device of the call (${soundAdvice === "" ? "none lets Bluebox find the phone's own sound" : "on this Mac, the USB sound adapter cabled to the phone"})`;
+  const unlisted = sounds !== null && audioDevice !== "" && !sounds.some((sound) => sound.id === audioDevice);
 
   return (
     <form
@@ -431,14 +453,32 @@ function PhoneChoice({
         </label>
       ) : null}
       <label className="flex flex-col gap-0.5">
-        <span className="text-muted-foreground">Sound device of the call (leave empty to let Bluebox find it)</span>
-        <Input
-          aria-label={`Sound device for ${shown}`}
-          value={audioDevice}
-          onChange={(event) => setAudioDevice(event.target.value)}
-          className="text-xs"
-        />
+        <span className="text-muted-foreground">{soundLabel}</span>
+        {sounds === null ? (
+          <Input
+            aria-label={`Sound device for ${shown}`}
+            value={audioDevice}
+            onChange={(event) => setAudioDevice(event.target.value)}
+            className="text-xs"
+          />
+        ) : (
+          <select
+            aria-label={`Sound device for ${shown}`}
+            value={audioDevice}
+            onChange={(event) => setAudioDevice(event.target.value)}
+            className={cn("border border-border bg-card px-1.5 py-1", focusRing)}
+          >
+            <option value="">None: Bluebox finds the phone's own sound</option>
+            {unlisted ? <option value={audioDevice}>{`${audioDevice} (as saved; not in the list right now)`}</option> : null}
+            {sounds.map((sound) => (
+              <option key={sound.id} value={sound.id}>
+                {`${sound.name}${sound.input && sound.output ? "" : sound.input ? " (only hears)" : " (only speaks)"}`}
+              </option>
+            ))}
+          </select>
+        )}
       </label>
+      {soundAdvice !== "" && audioDevice.trim() === "" ? <p className="w-full text-muted-foreground">{soundAdvice}</p> : null}
       <button type="submit" data-sys="btn" disabled={busy} aria-label={`${mine === null ? "Use this phone" : "Save these choices"}: ${shown}`} className={cn("btn shrink-0", focusRing)}>
         {mine === null ? "Use this phone" : "Save these choices"}
       </button>
@@ -566,6 +606,11 @@ export function SetupPanel() {
         <div className="flex flex-col gap-2.5">
           <section aria-label="How calls go out" data-story='spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"' className="border border-border bg-secondary px-3.5 py-2.5 text-xs text-foreground">
             <p className="font-bold">{report.route.mode === null ? "This computer cannot place a call yet." : ROUTE_WORDS[report.route.mode]}</p>
+            {report.route.mode === "HandsFree" && report.soundAdvice !== "" && report.savedPhone?.audioDevice === undefined ? (
+              <p role="note" aria-label="Sound of the call" className="mt-1">
+                {report.soundAdvice}
+              </p>
+            ) : null}
             {report.route.missing.length === 0 ? null : (
               <ul aria-label="Still needed before a call" className="mt-1 flex list-disc flex-col gap-0.5 pl-4">
                 {report.route.missing.map((sentence) => (
@@ -637,6 +682,8 @@ export function SetupPanel() {
                     key={phone.address}
                     phone={phone}
                     saved={report.savedPhone}
+                    sounds={report.sounds}
+                    soundAdvice={report.soundAdvice}
                     busy={busyPane === "phone"}
                     onUse={(request) => void choosePhone(request)}
                   />

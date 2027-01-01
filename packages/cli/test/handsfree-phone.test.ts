@@ -13,6 +13,7 @@ import {
   savePhone,
   type SavedPhone,
 } from "../src/handsfree-phone.ts";
+import { barePythonCommand } from "@bluebox/voice";
 import { withTmpDir } from "./harness.ts";
 
 const PIXEL: SavedPhone = { address: "AA:BB:CC:DD:EE:FF", name: "Pixel 9", control: "bluetooth" };
@@ -165,6 +166,46 @@ describe('the paired phone of a hands-free call (spec/call/index.md, "Story: Pre
     });
   });
 
+  test("the sound devices a call could use are listed when the bridge names them, each one that can be saved, and a bridge that names none leaves the list out", async () => {
+    await withTmpDir(async (dir) => {
+      const phones = [{ address: "AA:BB:CC:DD:EE:FF", name: "Pixel 9", connected: true }];
+      const answer = (sounds: unknown, blocks?: unknown) =>
+        withBridge(
+          fakeBridge(
+            dir,
+            "sounds.mjs",
+            `process.stdout.write(${JSON.stringify(JSON.stringify({ adapter: "on", phones, problems: [], ...(sounds === undefined ? {} : { sounds }), ...(blocks === undefined ? {} : { blocks }) }))});\n`,
+          ),
+          () => listPhones(dir),
+        );
+      const adapter = { id: "AppleUSBAudioEngine:C-Media:USB Audio:1", name: "USB Audio Device", input: true, output: true };
+      const speaker = { id: "BuiltInSpeakerDevice", name: "", input: false, output: true };
+      expect(await answer([adapter, speaker])).toEqual({ adapter: "on", phones, problems: [], sounds: [adapter, { ...speaker, name: speaker.id }] });
+      expect(await answer([])).toEqual({ adapter: "on", phones, problems: [], sounds: [] });
+      expect("sounds" in (await answer(undefined))).toBe(false);
+      expect("sounds" in (await answer("none"))).toBe(false);
+      const unusable = [
+        { ...adapter, id: "" },
+        { ...adapter, id: "--control" },
+        { ...adapter, id: "a\nb" },
+        { ...adapter, id: " padded " },
+        { ...adapter, id: "x".repeat(201) },
+        { ...adapter, name: 7 },
+        { ...adapter, input: "yes" },
+        { id: "no-directions", name: "x" },
+        "USB Audio Device",
+      ];
+      expect((await answer([...unusable, adapter])).sounds).toEqual([adapter]);
+      const block = { message: "Placing calls over Bluetooth needs Developer Mode.", control: "bluetooth" };
+      expect("blocks" in (await answer(undefined))).toBe(false);
+      expect((await answer(undefined, [block, { message: "", control: "adb" }, { message: "x" }, "no"])).blocks).toEqual([block]);
+      for (const { id } of (await answer([adapter, speaker])).sounds ?? []) {
+        expect(savePhone(dir, { ...PIXEL, audioDevice: id })).toBe("");
+        expect(readPhone(dir)?.audioDevice).toBe(id);
+      }
+    });
+  });
+
   test("no bridge, a bridge that fails and a bridge that prints garbage each give no phones and say why", async () => {
     await withTmpDir(async (dir) => {
       const missing = await withBridge(path.join(dir, "gone.mjs"), () => listPhones(dir));
@@ -191,6 +232,19 @@ describe('the paired phone of a hands-free call (spec/call/index.md, "Story: Pre
       );
       const failed = await withBridge(failing, () => listPhones(dir));
       expect(failed).toEqual({ adapter: "missing", phones: [], problems: [expect.stringContaining("could not list the phones") as string] });
+
+      const needsPython = fakeBridge(dir, "needs-python.py", "print('{}')\n");
+      const searched = process.env.PATH;
+      process.env.PATH = dir;
+      try {
+        expect(await withBridge(needsPython, () => listPhones(dir))).toEqual({
+          adapter: "missing",
+          phones: [],
+          problems: [`Calls through a paired phone need ${barePythonCommand()}, which is not installed on this computer. Install it, then press Refresh.`],
+        });
+      } finally {
+        process.env.PATH = searched;
+      }
     });
   });
 
