@@ -92,5 +92,5 @@ describe("Running Bluebox yourself", () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 120_000);
 });

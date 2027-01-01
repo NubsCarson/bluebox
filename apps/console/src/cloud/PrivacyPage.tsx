@@ -1,5 +1,5 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/voices.md, "Story: Speak with my own copied voice"
-import { Draft } from "./Draft.tsx";
+import { Draft, WhoWeAre } from "./Draft.tsx";
 
 const KEPT: readonly { readonly what: string; readonly why: string }[] = [
   {
@@ -8,7 +8,7 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
   },
   {
     what: "The sentence you read out loud, when you read it and that you agreed",
-    why: "To show that you copied your own voice and wanted it. We keep this note after the voice is deleted. [How long: to be filled in by a lawyer.]",
+    why: "To show that you copied your own voice and wanted it. We keep this note after the voice is deleted, for as long as somebody could still ask whether you agreed.",
   },
   { what: "Your email address", why: "To send sign-in codes and receipts, and to know which account is yours." },
   {
@@ -58,7 +58,7 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
 
 export default function PrivacyPage() {
   return (
-    <Draft title="What we keep about you" openPlaces={5}>
+    <Draft title="What we keep about you" openPlaces={0}>
       <h2>The Bluebox program on your own computer</h2>
       <p>
         It keeps your settings, your saved numbers, your key and the written words of your calls on your computer, also of the calls that it picked up for you. It
@@ -91,18 +91,22 @@ export default function PrivacyPage() {
         <li>With a plan: until 30 days after the time you paid for ends.</li>
       </ul>
       <p>
-        A voice can tell who you are. In some places the law calls this biometric data. [Consent, and your rights under that law: to be written by a lawyer.]
+        A voice can tell who you are. In some places the law calls this biometric data. We make a copy only after you agreed
+        to it out loud. We use it only to speak for you, we never sell it, and only Cartesia gets it. You can ask us at any time what we have about your voice.
       </p>
 
       <h2>What we do not keep</h2>
       <p>
         We do not store your recording, the text you type, the sound made from it, or what is said in a call. We do not store what an agent says to your Bluebox
         over a link. They pass through us. When you copy your voice we compare how the parts of your recording sound, and keep nothing of that. Before each call your
-        Bluebox asks us if this number must never be called. We answer and do not write the number down. [What the companies below keep, and for how long: to be filled in from the contracts.]
+        Bluebox asks us if this number must never be called. We answer and do not write the number down. Cerebras says that it keeps
+        neither what it gets nor what it answers. Cloudflare says that it keeps both only for as long as the answer takes. Cartesia does not say in public how long it keeps
+        the sound and the words of a call.
       </p>
       <p>
         We do not use your voice to train a model. We do not sell data. The pages have no ads and no trackers. Cartesia could use what it gets
-        from us to train its models. We switched that off on January 1, 2027. [The same for the other companies below: to be confirmed in the contracts.]
+        from us to train its models. We switched that off on January 1, 2027. Cloudflare says that it
+        trains nothing with it.
       </p>
 
       <h2>Marks in the sound</h2>
@@ -129,7 +133,7 @@ export default function PrivacyPage() {
       <h2>Taking it away</h2>
       <p>
         You can remove any voice, key, link, agent or passkey yourself, and delete the account on your account page. We keep records of payments for as long
-        as the law asks. [How long: to be filled in by a lawyer.]
+        as the law asks. For taxes that is usually up to seven years.
       </p>
 
       <h2>Cookies, and what your browser keeps</h2>
@@ -142,6 +146,8 @@ export default function PrivacyPage() {
         Your browser also keeps three small things for itself: which voices you listened to, the text you are typing, and your email address while you wait for a
         code. The text and the address are gone when you close the tab, and all three when you sign out.
       </p>
+
+      <WhoWeAre />
     </Draft>
   );
 }

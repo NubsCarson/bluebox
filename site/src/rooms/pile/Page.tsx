@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useRef, useState } from "react";
 
 import { Go } from "../../Go.tsx";
-import { FIRST_CALL, NO_CARD } from "../../pages.ts";
+import { FIRST_CALL } from "../../pages.ts";
 import { href } from "../../place.ts";
 import type { House } from "../../room.ts";
 import { IS_OPEN } from "../../today.ts";
@@ -12,7 +12,7 @@ import { NoWebGL } from "./render.ts";
 import "./pile.css";
 
 const LINE = ["Say who to call and what you want.", "Our AI calls, from your own number. You don't."] as const;
-const FACTS = [...FIRST_CALL, NO_CARD, "Needs an iPhone and a Mac with an Apple chip.", IS_OPEN ? "It starts in the US." : "Not open yet.", "The calls you see here are made up."] as const;
+const FACTS = [...FIRST_CALL, ...(IS_OPEN ? [] : ["Not open yet."])];
 
 function shrink(p: HTMLParagraphElement | null) {
   if (!p?.firstChild) return;
