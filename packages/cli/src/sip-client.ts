@@ -85,6 +85,7 @@ export interface SipCallOptions {
   readonly answerTimeoutMs?: number;
   readonly finalAnswerTimeoutMs?: number;
   readonly onEvent?: (line: string) => void;
+  readonly onDtmfReady?: (sendDtmf: (digits: string) => Promise<void>) => void;
 }
 
 const DEFAULT_SIP_ANSWER_TIMEOUT_MS = 30_000;
@@ -93,6 +94,32 @@ const FINAL_ANSWER_TIMEOUT_MS = 32_000;
 const FIRST_HANG_UP_WAIT_MS = 300;
 const LONGEST_HANG_UP_WAIT_MS = 4000;
 const QUIET_HANG_UP_TRIES = 2;
+const DEFAULT_TELEPHONE_EVENT_PAYLOAD_TYPE = 101;
+const DEFAULT_DTMF_VOLUME = 10;
+const DEFAULT_DTMF_STEP_SAMPLES = 160;
+const DEFAULT_DTMF_DURATION_SAMPLES = 1280;
+const DEFAULT_DTMF_END_RETRANSMITS = 3;
+const DTMF_INTER_DIGIT_PAUSE_MS = 60;
+const DTMF_COMMA_PAUSE_MS = 500;
+const DTMF_EVENT_CODES: Readonly<Record<string, number>> = {
+  "0": 0,
+  "1": 1,
+  "2": 2,
+  "3": 3,
+  "4": 4,
+  "5": 5,
+  "6": 6,
+  "7": 7,
+  "8": 8,
+  "9": 9,
+  "*": 10,
+  "#": 11,
+  A: 12,
+  B: 13,
+  C: 14,
+  D: 15,
+};
+const DTMF_CODE_DIGITS: readonly string[] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "#", "A", "B", "C", "D"];
 const NEVER_ANSWERED_MESSAGE =
   "The phone company did not answer at all, so Bluebox cannot tell whether the phone rang. Check the other phone.";
 
@@ -268,8 +295,141 @@ export function parseSdpRemoteMedia(sdp: string): { readonly host: string; reado
   return isValidIpv4(host) && port >= 1 && port <= 65535 ? { host, port } : undefined;
 }
 
+export function parseSdpTelephoneEventPayloadType(sdp: string): number | undefined {
+  const lines = sdp.split(/\r?\n/);
+  const offered = new Set<number>();
+  for (const line of lines) {
+    const mMatch = /^m=audio\s+\d+\s+RTP\/S?AVPF?\s+(.+)$/i.exec(line.trim());
+    if (mMatch?.[1]) {
+      for (const token of mMatch[1].trim().split(/\s+/)) {
+        const pt = Number.parseInt(token, 10);
+        if (Number.isInteger(pt) && pt >= 0 && pt <= 127) offered.add(pt);
+      }
+    }
+  }
+  for (const line of lines) {
+    const rtpmap = /^a=rtpmap:(\d+)\s+telephone-event\/8000(?:\/\d+)?$/i.exec(line.trim());
+    if (rtpmap?.[1]) {
+      const pt = Number.parseInt(rtpmap[1], 10);
+      if (Number.isInteger(pt) && pt >= 0 && pt <= 127 && (offered.size === 0 || offered.has(pt))) {
+        return pt;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function dtmfDigitToEventCode(digit: string): number | undefined {
+  return DTMF_EVENT_CODES[digit.trim().toUpperCase()];
+}
+
+export function eventCodeToDtmfDigit(event: number): string | undefined {
+  return Number.isInteger(event) && event >= 0 && event < DTMF_CODE_DIGITS.length ? DTMF_CODE_DIGITS[event] : undefined;
+}
+
+export interface Rfc4733EventPayload {
+  readonly event: number;
+  readonly digit: string;
+  readonly end: boolean;
+  readonly reserved: boolean;
+  readonly volume: number;
+  readonly duration: number;
+}
+
+export function encodeRfc4733EventPayload(params: {
+  readonly event: number;
+  readonly end: boolean;
+  readonly volume?: number;
+  readonly duration: number;
+}): Uint8Array {
+  if (!Number.isInteger(params.event) || params.event < 0 || params.event > 15) {
+    throw new Error(`Invalid RFC 4733 DTMF event code: ${String(params.event)}.`);
+  }
+  const volume = params.volume ?? DEFAULT_DTMF_VOLUME;
+  if (!Number.isInteger(volume) || volume < 0 || volume > 63) {
+    throw new Error(`Invalid RFC 4733 volume: ${String(volume)}.`);
+  }
+  if (!Number.isInteger(params.duration) || params.duration < 0 || params.duration > 0xffff) {
+    throw new Error(`Invalid RFC 4733 duration: ${String(params.duration)}.`);
+  }
+  const out = new Uint8Array(4);
+  const view = new DataView(out.buffer);
+  view.setUint8(0, params.event & 0xff);
+  view.setUint8(1, (params.end ? 0x80 : 0x00) | (volume & 0x3f));
+  view.setUint16(2, params.duration & 0xffff, false);
+  return out;
+}
+
+export function decodeRfc4733EventPayload(payload: Uint8Array): Rfc4733EventPayload | undefined {
+  if (payload.byteLength < 4) return undefined;
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const event = view.getUint8(0);
+  const digit = eventCodeToDtmfDigit(event);
+  if (digit === undefined) return undefined;
+  const flagsAndVolume = view.getUint8(1);
+  return {
+    event,
+    digit,
+    end: (flagsAndVolume & 0x80) !== 0,
+    reserved: (flagsAndVolume & 0x40) !== 0,
+    volume: flagsAndVolume & 0x3f,
+    duration: view.getUint16(2, false),
+  };
+}
+
+export interface Rfc4733PacketSequence {
+  readonly packets: readonly Uint8Array[];
+  readonly nextSeq: number;
+  readonly nextTimestamp: number;
+}
+
+export function buildRfc4733DtmfPackets(params: {
+  readonly digit: string;
+  readonly startSeq: number;
+  readonly startTimestamp: number;
+  readonly ssrc: number;
+  readonly payloadType?: number;
+  readonly volume?: number;
+  readonly durationSamples?: number;
+  readonly stepSamples?: number;
+  readonly endRetransmits?: number;
+}): Rfc4733PacketSequence {
+  const event = dtmfDigitToEventCode(params.digit);
+  if (event === undefined) {
+    throw new Error(`Unsupported DTMF digit "${params.digit}".`);
+  }
+  const payloadType = params.payloadType ?? DEFAULT_TELEPHONE_EVENT_PAYLOAD_TYPE;
+  const volume = params.volume ?? DEFAULT_DTMF_VOLUME;
+  const stepSamples = Math.max(80, Math.min(320, params.stepSamples ?? DEFAULT_DTMF_STEP_SAMPLES));
+  const durationSamples = Math.max(stepSamples, Math.min(0xffff, params.durationSamples ?? DEFAULT_DTMF_DURATION_SAMPLES));
+  const endRetransmits = Math.max(1, Math.min(10, params.endRetransmits ?? DEFAULT_DTMF_END_RETRANSMITS));
+  const packets: Uint8Array[] = [];
+  let seq = params.startSeq & 0xffff;
+  const ts = params.startTimestamp >>> 0;
+
+  for (let dur = stepSamples; dur <= durationSamples; dur += stepSamples) {
+    const clamped = Math.min(dur, durationSamples);
+    const body = encodeRfc4733EventPayload({ event, end: false, volume, duration: clamped });
+    packets.push(encodeRtpPacket(body, seq, ts, params.ssrc, payloadType, packets.length === 0));
+    seq = (seq + 1) & 0xffff;
+    if (clamped === durationSamples) break;
+  }
+
+  for (let i = 0; i < endRetransmits; i += 1) {
+    const body = encodeRfc4733EventPayload({ event, end: true, volume, duration: durationSamples });
+    packets.push(encodeRtpPacket(body, seq, ts, params.ssrc, payloadType, false));
+    seq = (seq + 1) & 0xffff;
+  }
+
+  return {
+    packets,
+    nextSeq: seq,
+    nextTimestamp: (ts + durationSamples) >>> 0,
+  };
+}
+
 export function buildSipRequest(params: {
-  readonly method: "INVITE" | "ACK" | "BYE" | "CANCEL";
+  readonly method: "INVITE" | "ACK" | "BYE" | "CANCEL" | "INFO";
   readonly uri: string;
   readonly localIp: string;
   readonly localSipPort: number;
@@ -283,6 +443,7 @@ export function buildSipRequest(params: {
   readonly cseq: number;
   readonly authHeaderName?: "Authorization" | "Proxy-Authorization";
   readonly authHeaderValue?: string;
+  readonly contentType?: string;
   readonly body?: string;
 }): string {
   const uri = assertNoCrlf(params.uri, "uri");
@@ -312,10 +473,48 @@ export function buildSipRequest(params: {
     lines.push(`${params.authHeaderName}: ${assertNoCrlf(params.authHeaderValue, "authHeaderValue")}`);
   }
   if (body.length > 0) {
-    lines.push("Content-Type: application/sdp");
+    lines.push(`Content-Type: ${assertNoCrlf(params.contentType ?? "application/sdp", "contentType")}`);
   }
   lines.push(`Content-Length: ${String(Buffer.byteLength(body, "utf8"))}`, "", body);
   return lines.join("\r\n");
+}
+
+export function buildSipInfoDtmfRequest(params: {
+  readonly digit: string;
+  readonly durationMs?: number;
+  readonly uri: string;
+  readonly localIp: string;
+  readonly localSipPort: number;
+  readonly branch: string;
+  readonly fromUri: string;
+  readonly fromTag: string;
+  readonly toUri: string;
+  readonly toTag?: string;
+  readonly routes?: readonly string[];
+  readonly callId: string;
+  readonly cseq: number;
+}): string {
+  const normalized = params.digit.trim().toUpperCase();
+  if (dtmfDigitToEventCode(normalized) === undefined) {
+    throw new Error(`Unsupported SIP INFO DTMF digit "${params.digit}".`);
+  }
+  const durationMs = Math.max(40, Math.min(2000, Math.round(params.durationMs ?? 160)));
+  return buildSipRequest({
+    method: "INFO",
+    uri: params.uri,
+    localIp: params.localIp,
+    localSipPort: params.localSipPort,
+    branch: params.branch,
+    fromUri: params.fromUri,
+    fromTag: params.fromTag,
+    toUri: params.toUri,
+    ...(params.toTag ? { toTag: params.toTag } : {}),
+    ...(params.routes ? { routes: params.routes } : {}),
+    callId: params.callId,
+    cseq: params.cseq,
+    contentType: "application/dtmf-relay",
+    body: `Signal=${normalized}\r\nDuration=${String(durationMs)}\r\n`,
+  });
 }
 
 export function encodeRtpPacket(
@@ -339,6 +538,7 @@ export function encodeRtpPacket(
 
 export function decodeRtpPacket(packet: Uint8Array): {
   readonly version: number;
+  readonly marker: boolean;
   readonly payloadType: number;
   readonly seq: number;
   readonly timestamp: number;
@@ -359,9 +559,11 @@ export function decodeRtpPacket(packet: Uint8Array): {
     offset += 4 + extWords * 4;
   }
   if (offset > packet.length) return undefined;
+  const b1 = view.getUint8(1);
   return {
     version,
-    payloadType: view.getUint8(1) & 0x7f,
+    marker: (b1 & 0x80) !== 0,
+    payloadType: b1 & 0x7f,
     seq: view.getUint16(2, false),
     timestamp: view.getUint32(4, false),
     ssrc: view.getUint32(8, false),
@@ -415,6 +617,7 @@ interface SipDialogContext {
   lastInviteRaw: string;
   toTag?: string;
   remoteTarget?: string;
+  telephoneEventPayloadType?: number;
   routes: readonly string[];
   ringing: boolean;
   hangUpRaw: string;
@@ -684,6 +887,7 @@ function handleSipDatagram(ctx: SipDialogContext, raw: string): void {
     sendInviteAck(ctx, `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`);
     if (firstAnswer) {
       const media = parseSdpRemoteMedia(msg.body);
+      ctx.telephoneEventPayloadType = parseSdpTelephoneEventPayloadType(msg.body);
       ctx.log(`[bluebox] SIP answered (${media ? `${media.host}:${String(media.port)}` : "no-sdp"})`);
       ctx.onAnswered(media);
     }
@@ -807,9 +1011,63 @@ function attachSipRtpPipeline(params: {
     if (packet?.payloadType === 0) conversation.hear(packet.payload);
   });
 
+  const sendDtmf = async (digits: string): Promise<void> => {
+    speaking = true;
+    try {
+      for (const ch of digits) {
+        if (dialog.ended) break;
+        if (ch === ",") {
+          await Effect.runPromise(Effect.sleep(Duration.millis(DTMF_COMMA_PAUSE_MS)));
+          continue;
+        }
+        if (dtmfDigitToEventCode(ch) === undefined) continue;
+        const remoteMedia = getRemoteMedia();
+        const pt = dialog.telephoneEventPayloadType;
+        if (remoteMedia !== undefined && pt !== undefined) {
+          const seqResult = buildRfc4733DtmfPackets({
+            digit: ch,
+            startSeq: rtpSeq,
+            startTimestamp: rtpTs,
+            ssrc,
+            payloadType: pt,
+          });
+          for (const packet of seqResult.packets) {
+            if (dialog.ended) break;
+            rtpSock.send(packet, remoteMedia.port, remoteMedia.host, () => undefined);
+            await Effect.runPromise(Effect.sleep(Duration.millis(20)));
+          }
+          rtpSeq = seqResult.nextSeq;
+          rtpTs = seqResult.nextTimestamp;
+        } else {
+          dialog.cseq += 1;
+          dialog.sendSip(
+            buildSipInfoDtmfRequest({
+              digit: ch,
+              uri: dialog.remoteTarget ?? dialog.targetUri,
+              localIp: dialog.localIp,
+              localSipPort: dialog.localSipPort,
+              branch: `z9hG4bK-${crypto.randomBytes(6).toString("hex")}`,
+              fromUri: dialog.fromUri,
+              fromTag: dialog.fromTag,
+              toUri: dialog.targetUri,
+              ...(dialog.toTag ? { toTag: dialog.toTag } : {}),
+              routes: dialog.routes,
+              callId: dialog.sipCallId,
+              cseq: dialog.cseq,
+            }),
+          );
+        }
+        await Effect.runPromise(Effect.sleep(Duration.millis(DTMF_INTER_DIGIT_PAUSE_MS)));
+      }
+    } finally {
+      speaking = false;
+    }
+  };
+
   return {
     ...conversation,
     open: () => {
+      options.onDtmfReady?.(sendDtmf);
       void keepLineOpen();
       conversation.open();
     },
