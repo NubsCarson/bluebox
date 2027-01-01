@@ -56,6 +56,11 @@ export class Home {
   readonly dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-home-"));
   #output = "";
   #stop: (() => Promise<void>) | undefined;
+  readonly #env: NodeJS.ProcessEnv;
+
+  constructor(env: Readonly<Record<string, string>> = {}) {
+    this.#env = { ...process.env, ...env };
+  }
 
   get output(): string {
     return this.#output;
@@ -64,7 +69,7 @@ export class Home {
   async bluebox(...argv: string[]): Promise<{ readonly code: number; readonly out: string }> {
     return new Promise((resolve) => {
       let out = "";
-      const child = spawn(process.execPath, [CLI, ...argv, "--data-dir", this.dir], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [CLI, ...argv, "--data-dir", this.dir], { env: this.#env, stdio: ["ignore", "pipe", "pipe"] });
       child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
       child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
       child.once("exit", (code) => resolve({ code: code ?? -1, out }));
@@ -73,6 +78,7 @@ export class Home {
 
   async wake(): Promise<void> {
     const child = spawn(process.execPath, [CLI, "serve", "--port", "0", "--test-voice", "--data-dir", this.dir], {
+      env: this.#env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -88,6 +94,15 @@ export class Home {
       child.stdout.on("data", read);
       child.stderr.on("data", read);
     });
+  }
+
+  async press(action?: string, payload: Readonly<Record<string, string>> = {}): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }> {
+    const address = /http:\/\/127\.0\.0\.1:\d+/.exec(this.#output)?.[0] ?? "";
+    const response = await fetch(`${address}/api/console/${action === undefined ? "snapshot" : "action"}`, {
+      headers: { "x-bluebox-console": fs.readFileSync(path.join(this.dir, "console-key"), "utf8").trim() },
+      ...(action === undefined ? {} : { method: "POST", body: JSON.stringify({ action, payload }) }),
+    });
+    return { status: response.status, body: (await response.json()) as Readonly<Record<string, unknown>> };
   }
 
   async sleep(): Promise<void> {

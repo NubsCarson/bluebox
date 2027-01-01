@@ -4,12 +4,14 @@ export type Mood = "well" | "refuses" | "says nothing" | "is slow";
 
 export interface FakeSpeech extends StandIn {
   readonly asked: readonly { readonly model: string; readonly input: Readonly<Record<string, unknown>> }[];
+  readonly thoughts: Readonly<Record<string, unknown>>[];
   readonly feel: (mood: Mood) => void;
   readonly count: (read: number, written: number) => void;
 }
 
 export async function startSpeech(port = 0): Promise<FakeSpeech> {
   const asked: { readonly model: string; readonly input: Readonly<Record<string, unknown>> }[] = [];
+  const thoughts: Readonly<Record<string, unknown>>[] = [];
   let mood: Mood = "well";
   let slowness = Promise.withResolvers<void>();
   let usage = { prompt_tokens: 1_200, completion_tokens: 80 };
@@ -21,9 +23,10 @@ export async function startSpeech(port = 0): Promise<FakeSpeech> {
     if (model.includes("llama")) {
       const [tool] = (asked.at(-1)?.input.tools ?? []) as readonly { readonly function: { readonly name: string } }[];
       const thought =
-        tool === undefined
+        thoughts.shift() ??
+        (tool === undefined
           ? { response: "Hello from the model." }
-          : { response: null, tool_calls: [{ name: tool.function.name, arguments: { reason: "done" } }] };
+          : { response: null, tool_calls: [{ name: tool.function.name, arguments: { reason: "done" } }] });
       return { body: JSON.stringify(mood === "says nothing" ? {} : { ...thought, usage }) };
     }
     if (model.includes("whisper")) {
@@ -34,6 +37,7 @@ export async function startSpeech(port = 0): Promise<FakeSpeech> {
   return {
     ...server,
     asked,
+    thoughts,
     feel: (next) => {
       mood = next;
       slowness.resolve();
