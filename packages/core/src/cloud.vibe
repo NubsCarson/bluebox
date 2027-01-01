@@ -42,6 +42,7 @@ export const CLOUD_LIMITS = {
 } as const
 
 export const CLOUD_VOICE_CONSENT = "I agree that Bluebox may copy my voice."
+export const CLOUD_VOICE_SCRIPT = `${CLOUD_VOICE_CONSENT} This is how I sound on the phone. I would like to book a table for two on Friday evening. Please tell me when you open, and when you close.`
 
 export const CLOUD_CALL_OPENING = "Hello, this is an AI assistant calling for a customer. This call is recorded."
 export const CLOUD_OWN_VOICE = "mine"
@@ -84,7 +85,7 @@ export const CLOUD_KEY_STARTS = { api: "bbx_key_", box: "bbx_box_", agent: "bbx_
 
 export const CLOUD_REFUSALS = {
   SIGN_IN: { status: 401, message: "Sign in first." },
-  SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. A new key or passkey needs a sign-in from the last hour." },
+  SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. This needs a sign-in from the last hour." },
   TEST_PAYMENTS: { status: 409, message: "Payments are still tests. Put in Stripe's live key first." },
   NOT_OPEN: { status: 503, message: "This is not open yet." },
   STOPPED: { status: 503, message: "Work is stopped for now. Nothing was charged." },
@@ -98,6 +99,7 @@ export const CLOUD_REFUSALS = {
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
+  ROBOT_CHECK: { status: 403, message: "The check that you are a person did not pass. Do it once more, then try again. A passkey works without it." },
   NOT_FOUND: { status: 404, message: "There is nothing here." },
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
@@ -105,7 +107,7 @@ export const CLOUD_REFUSALS = {
   CALL_RUNNING: { status: 429, message: "A call is already running. Wait for it to end, or hang up." },
   NO_CALL_TIME: { status: 402, message: "There is less than one minute of call time left. Add money, then try again." },
   NUMBER_REFUSED: { status: 400, message: "Bluebox calls ordinary phone numbers in the United States and Canada only." },
-  NO_CONSENT: { status: 400, message: `Say "${CLOUD_VOICE_CONSENT}" in the recording, then send it again.` },
+  NO_CONSENT: { status: 400, message: `Begin with "${CLOUD_VOICE_CONSENT}" and read only the words on the page, then send it again.` },
   NO_VOICE: { status: 400, message: "Copy your voice first, or pick a ready-made voice." },
   DEMO_OVER: { status: 410, message: "The two minutes are over. Sign up to keep your voice and call with it." },
   STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
@@ -120,6 +122,7 @@ export interface RefusalBody {
 
 export interface OfferView {
   readonly signupsOpen: boolean
+  readonly robotCheck: string | null
   readonly stopped: boolean
   readonly dayLimit: number
   readonly supportEmail: string | null
@@ -218,6 +221,8 @@ export interface DeskView {
   readonly used: number
   readonly held: readonly { readonly email: string }[]
   readonly testPayments: boolean
+  readonly robotCheckReady: boolean
+  readonly missing: readonly { readonly name: DeskSwitch; readonly parts: readonly string[] }[]
   readonly supportEmail: string | null
   readonly attention: readonly {
     readonly id: string
@@ -284,7 +289,7 @@ export interface CallsView {
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
-  readonly "POST /api/cloud/codes": { readonly asks: { readonly email: string }; readonly gives: { readonly codeId: string } }
+  readonly "POST /api/cloud/codes": { readonly asks: { readonly email: string; readonly robotCheck: string }; readonly gives: { readonly codeId: string } }
   readonly "POST /api/cloud/sessions": {
     readonly asks: { readonly codeId: string; readonly code: string }
     readonly gives: AccountView

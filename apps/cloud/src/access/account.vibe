@@ -1,13 +1,14 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_KEY_STARTS, CLOUD_LIMITS, sha256Hex, type AccountView } from "@bluebox/core"
-import { isFresh } from "../../gen/cloud__access.ts"
+import { isFresh, mayDoAccountWork, type AccountWork } from "../../gen/cloud__access.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
-import { Refused, type Person } from "../http.vibe"
+import { Refused, type Asked, type Person } from "../http.vibe"
 import { dropLink, viewLinks } from "../links/links.vibe"
-import { markOf } from "./marks.vibe"
+import { marksOf } from "./marks.vibe"
 import { newId, newSecret } from "./secrets.ts"
+import { countTry } from "./tries.vibe"
 
 const NAME_LETTERS = 80
 const PASSKEYS_PER_ACCOUNT = 10
@@ -19,6 +20,18 @@ export effect function readName(raw: unknown): string!Refused {
     throw new Refused({ code: "BAD_REQUEST" })
   }
   return name
+}
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+export effect function needsFreshSignIn(asked: Asked, person: Person, work: AccountWork): void!Refused {
+  if (!mayDoAccountWork(work, person.signedInAt, asked.now)) {
+    throw new Refused({ code: "SIGN_IN_AGAIN" })
+  }
+}
+
+export effect function mayAddAWayIn(asked: Asked, person: Person): void!Refused {
+  try needsFreshSignIn(asked, person, "AddAWayIn")
+  try countTry(asked, "new-way-in", person.accountId)
 }
 
 type KeyRow = AccountView["projects"][number]["keys"][number] & { readonly projectId: string }
@@ -94,14 +107,14 @@ export effect function ownProject(db: D1Database, accountId: string, projectId: 
   }
 }
 
-export effect function addKey(db: D1Database, projectId: string, name: string, now: number): string!Refused {
+export effect function addKey(db: D1Database, { sessionHash }: Pick<Person, "sessionHash">, projectId: string, name: string, now: number): string!Refused {
   const key = newSecret(CLOUD_KEY_STARTS.api)
   const [added] = try together(db, [
     sql(
       db,
       `INSERT INTO api_keys (id, project_id, name, hash, last_four, created_at)
        SELECT ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM api_keys WHERE project_id = ? AND removed_at IS NULL) < ?`,
+       WHERE (SELECT COUNT(*) FROM api_keys WHERE project_id = ? AND removed_at IS NULL) < ? AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)`,
       newId("key"),
       projectId,
       name,
@@ -110,6 +123,7 @@ export effect function addKey(db: D1Database, projectId: string, name: string, n
       now,
       projectId,
       CLOUD_LIMITS.keysPerProject,
+      sessionHash,
     ),
   ])
   if (added !== 1) {
@@ -170,20 +184,23 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
   const { DB: db } = env
   const links = try viewLinks(env, accountId, now)
   const account = try one<{ readonly email: string | null }>(db, "SELECT email FROM accounts WHERE id = ?", accountId)
-  const mark = typeof account?.email === "string" ? try markOf(db, account.email) : null
+  const mark = typeof account?.email === "string" ? (try marksOf(db, account.email)).mailbox : null
+  const usedFreeTime = `(EXISTS (SELECT 1 FROM call_time WHERE account_id = ?1 AND free_used > 0)
+    OR EXISTS (SELECT 1 FROM calls WHERE account_id = ?1 AND free_held > 0 AND status IN ('starting', 'ringing', 'talking')))`
   const inAccount = "IN (SELECT id FROM projects WHERE account_id = ?)"
   try together(db, [
     sql(
       db,
-      `UPDATE accounts SET email = NULL, closed_at = ?1, email_mark = CASE
-         WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?2) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?2)
-           OR EXISTS (SELECT 1 FROM call_time WHERE account_id = ?2 AND free_used > 0)
+      `UPDATE accounts SET email = NULL, closed_at = ?2, email_mark = CASE
+         WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = ?1) OR EXISTS (SELECT 1 FROM wallets WHERE account_id = ?1)
+           OR ${usedFreeTime}
          THEN ?3 END
-       WHERE id = ?2`,
-      now,
+       WHERE id = ?1`,
       accountId,
+      now,
       mark,
     ),
+    sql(db, `DELETE FROM free_calls_given WHERE account_id = ?1 AND NOT ${usedFreeTime}`, accountId),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
     sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),

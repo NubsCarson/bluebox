@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free"
-import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICE_CONSENT, Plans, type AccountView, type CallView, type CallsView } from "@bluebox/core";
+import { CLOUD_LIMITS, CLOUD_OWN_VOICE, CLOUD_VOICE_SCRIPT, Plans, type AccountView, type CallView, type CallsView } from "@bluebox/core";
 import { Alert, Field, Input, Select, Textarea, cn, focusRing } from "@repo/ui";
 import { SystemWindow } from "../components/shared.tsx";
 import { sendVoice } from "./client.ts";
@@ -136,8 +136,8 @@ function VoiceWindow({ view }: { readonly view: CallsView }) {
           }}
           className="flex flex-col items-start gap-3"
         >
-          <p>Record yourself saying this sentence, then keep talking for ten seconds or more:</p>
-          <p className="font-bold">&ldquo;{CLOUD_VOICE_CONSENT}&rdquo;</p>
+          <p>Record yourself reading this aloud, and nothing else:</p>
+          <p className="font-bold">&ldquo;{CLOUD_VOICE_SCRIPT}&rdquo;</p>
           <Field label="Your recording">
             {(control) => <Input {...control} name="clip" type="file" accept="audio/*" required className="max-w-xs" />}
           </Field>

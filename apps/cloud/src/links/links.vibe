@@ -3,7 +3,7 @@ import { CLOUD_LIMITS, Links, Plans, sha256Hex, type LinkView, type RefusalCode 
 import { newConnectCode, newId } from "../access/secrets.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
-import { Refused } from "../http.vibe"
+import { Refused, type Person } from "../http.vibe"
 import { linksMayWork } from "../../gen/cloud__desk.ts"
 import { deskState, linksAllowed, readDesk } from "../money/gate.vibe"
 import { monthOf, type MonthUse } from "./book.vibe"
@@ -165,7 +165,7 @@ export effect function hangUpLinks(env: Env, now: number, accountId?: string): v
 
 export effect function addLink(
   env: Env,
-  accountId: string,
+  { accountId, sessionHash }: Pick<Person, "accountId" | "sessionHash">,
   projectId: string,
   name: string,
   now: number,
@@ -189,7 +189,8 @@ export effect function addLink(
          (id, project_id, name, code_hash, code_expires_at, created_at, start_month, start_requests, start_minutes)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM links JOIN projects ON projects.id = links.project_id
-              WHERE projects.account_id = ? AND links.removed_at IS NULL) < ?`,
+              WHERE projects.account_id = ? AND links.removed_at IS NULL) < ?
+         AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)`,
       linkId,
       projectId,
       name,
@@ -201,6 +202,7 @@ export effect function addLink(
       minutes,
       accountId,
       links,
+      sessionHash,
     ),
     sql(
       env.DB,
@@ -219,17 +221,21 @@ export effect function addLink(
   return code
 }
 
-export effect function newCodeFor(env: Env, linkId: string, now: number): string!! {
+export effect function newCodeFor(env: Env, { sessionHash }: Pick<Person, "sessionHash">, linkId: string, now: number): string!Refused {
   const code = newConnectCode()
-  try together(env.DB, [
+  const [saved] = try together(env.DB, [
     sql(
       env.DB,
-      "UPDATE links SET code_hash = ?, code_expires_at = ? WHERE id = ? AND removed_at IS NULL",
+      "UPDATE links SET code_hash = ?, code_expires_at = ? WHERE id = ? AND removed_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)",
       sha256Hex(code),
       now + CLOUD_LIMITS.connectCodeSeconds,
       linkId,
+      sessionHash,
     ),
   ])
+  if (saved !== 1) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
   return code
 }
 

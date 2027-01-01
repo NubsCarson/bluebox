@@ -48,6 +48,7 @@ export {
   CLOUD_CALL_OPENING,
   CLOUD_OWN_VOICE,
   CLOUD_VOICE_CONSENT,
+  CLOUD_VOICE_SCRIPT,
   type CallStatus,
   type CallView,
   type CallsView,

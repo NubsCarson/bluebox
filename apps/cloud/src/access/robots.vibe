@@ -1,0 +1,60 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed"
+import { utf8Decode } from "@bluebox/core"
+import { checkReady, maySendCode, newPersonMayEnter, type CheckKey } from "../../gen/cloud__access.ts"
+import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
+import { ask } from "../calls/outside.ts"
+import { standInAddress, type Env } from "../env.vibe"
+import { Refused } from "../http.vibe"
+import { deskState, type DeskRow } from "../money/gate.vibe"
+import { paymentsAreTests } from "../money/stripe.vibe"
+
+const CLOUDFLARE_ADDRESS = "https://challenges.cloudflare.com"
+const PUBLISHED_TEST_KEY = /^[123]x0{8,}/
+const OWN_COMPUTER = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/
+
+schema Verdict {
+  success: boolean
+}
+
+function keyOf(env: Env): CheckKey {
+  const keys = [env.TURNSTILE_SITE_KEY ?? "", env.TURNSTILE_SECRET_KEY ?? ""]
+  if (keys.includes("")) {
+    return "NoKey"
+  }
+  return keys.some((key) => PUBLISHED_TEST_KEY.test(key)) ? "TestKey" : "RealKey"
+}
+
+export function robotCheckReady(env: Env): boolean {
+  return checkReady(keyOf(env), OWN_COMPUTER.test(env.CLOUD_PUBLIC_URL))
+}
+
+export function robotCheckOnPage(env: Env): string | null {
+  return robotCheckReady(env) ? (env.TURNSTILE_SITE_KEY ?? null) : null
+}
+
+export function newPeopleWelcome(env: Env, desk: DeskRow): boolean {
+  return newPersonMayEnter(newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env), robotCheckReady(env), true)
+}
+
+effect function confirmed(env: Env, answer: string): boolean!! {
+  const address = env.CLOUD_ROBOT_API ? standInAddress(env.CLOUD_ROBOT_API) : CLOUDFLARE_ADDRESS
+  if (address === undefined || answer === "") {
+    return false
+  }
+  const form = new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY ?? "", response: answer }).toString()
+  return effect {
+    const { status, bytes } = try tryPromise(() => ask({ url: `${address}/turnstile/v0/siteverify`, method: "POST", headers: {}, form }))
+    const verdict = try Schema.decodeUnknownEffect(Schema.fromJsonString(Verdict))(utf8Decode(bytes))
+    return status === 200 && verdict.success
+  } catch effect () => {
+    try logWarning("Cloudflare did not say whether the robot check was passed, so no code was sent")
+    return false
+  }
+}
+
+export effect function passRobotCheck(env: Env, answer: string): void!Refused {
+  const ready = robotCheckReady(env)
+  if (!maySendCode(ready, ready && (try confirmed(env, answer)))) {
+    throw new Refused({ code: "ROBOT_CHECK" })
+  }
+}

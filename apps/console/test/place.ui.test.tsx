@@ -79,10 +79,11 @@ describe("Where the pages are", () => {
     }
   });
 
-  test("the published pages load scripts and send data only to their own address and to the visit counter, and no site can frame them", () => {
+  test("the published pages load scripts and send data only to their own address to the visit counter and to the robot check, and no site can frame them", () => {
     const headers = fs.readFileSync(path.resolve(import.meta.dirname, "../public/_headers"), "utf8");
     for (const rule of [
-      "script-src 'self' https://www.googletagmanager.com;",
+      "script-src 'self' https://www.googletagmanager.com https://challenges.cloudflare.com;",
+      "frame-src https://challenges.cloudflare.com;",
       "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com;",
       "form-action 'self';",
       "frame-ancestors 'none'",

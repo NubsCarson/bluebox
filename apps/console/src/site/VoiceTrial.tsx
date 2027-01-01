@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
-import { CLOUD_VOICE_CONSENT, type DemoAnswerView } from "@bluebox/core";
+import { CLOUD_VOICE_SCRIPT, type DemoAnswerView } from "@bluebox/core";
 import { cn } from "@repo/ui";
 import { Fragment, useRef, useState, useTransition, type ReactNode } from "react";
 import { sayInDemo, startDemo } from "../cloud/client.ts";
@@ -65,8 +65,8 @@ export function VoiceTrial({ signUp }: { readonly signUp: ReactNode }) {
       {trial === null ? (
         <>
           <span className={LABEL}>Read this aloud</span>
-          <p className="text-2xl leading-snug font-semibold text-balance">“{CLOUD_VOICE_CONSENT}”</p>
-          <p className="text-muted-foreground">Then keep talking for ten seconds. Anything works.</p>
+          <p className="text-2xl leading-snug font-semibold text-balance">“{CLOUD_VOICE_SCRIPT}”</p>
+          <p className="text-muted-foreground">Read only these words, as you would say them on the phone.</p>
         </>
       ) : (
         <>

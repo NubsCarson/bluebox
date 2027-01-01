@@ -1,7 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { closeCalls } from "../calls/book.vibe"
 import type { AccountView } from "@bluebox/core"
-import { isFresh } from "../../gen/cloud__access.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
@@ -9,24 +8,19 @@ import { Refused, readFields, textField, type Asked, type Person, type Reply } f
 import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
 import { countTry } from "./tries.vibe"
-import { forgetOldMarks } from "./marks.vibe"
-import { addKey, addProject, closeAccess, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
+import { FORGET_BROWSER, rememberBrowser } from "./known-browser.vibe"
+import { forgetOldMarks, passAHoldOn } from "./marks.vibe"
+import { addKey, addProject, closeAccess, mayAddAWayIn, needsFreshSignIn, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { NO_COOKIE, askCode, openSession, tryCode } from "./sign-in.vibe"
 
 const LONGEST_TEXT = 320
+const LONGEST_ROBOT_CHECK = 2_048
 const LONGEST_WINDOW = 86_400
 
 effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
   return { gives: try viewAccount(asked.env, person, asked.now) }
-}
-
-effect function mayAddAWayIn(asked: Asked, person: Person): void!Refused {
-  if (!isFresh(person.signedInAt, asked.now)) {
-    throw new Refused({ code: "SIGN_IN_AGAIN" })
-  }
-  try countTry(asked, "new-way-in", person.accountId)
 }
 
 effect function fromOurPages(asked: Asked): void!Refused {
@@ -47,7 +41,7 @@ effect function enter(asked: Asked, accountId: string): Reply<AccountView>!Refus
   const owner = row.email === asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
   return {
     gives: try viewAccount(asked.env, { accountId, email: row.email, owner, signedInAt: asked.now }, asked.now),
-    cookie: try openSession(asked.env, accountId, asked.now),
+    cookies: [try openSession(asked, accountId), try rememberBrowser(asked, row.email)],
   }
 }
 
@@ -60,7 +54,12 @@ export const accessOpenCalls: OpenHandlers<
   "POST /api/cloud/codes": effect (asked) => {
     try fromOurPages(asked)
     const fields = try readFields(asked.request)
-    return { gives: try askCode(asked, try textField(fields, "email", LONGEST_TEXT)) }
+    const email = try textField(fields, "email", LONGEST_TEXT)
+    const robotCheck = typeof fields.robotCheck === "string" ? fields.robotCheck : ""
+    if (robotCheck.length > LONGEST_ROBOT_CHECK) {
+      throw new Refused({ code: "ROBOT_CHECK" })
+    }
+    return { gives: try askCode(asked, email, robotCheck) }
   },
   "POST /api/cloud/sessions": effect (asked) => {
     try fromOurPages(asked)
@@ -92,19 +91,29 @@ export const accessPersonCalls: PersonHandlers<
 > = {
   "GET /api/cloud/account": show,
   "DELETE /api/cloud/account": effect (asked, person) => {
+    try needsFreshSignIn(asked, person, "DeleteTheAccount")
     try countTry(asked, "stripe-close", person.accountId)
-    try closeCalls(asked.env, person.accountId, asked.now)
+    try closeCalls(asked.env, person.accountId)
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
-    return { gives: null, cookie: NO_COOKIE }
+    try closeCalls(asked.env, person.accountId)
+    try passAHoldOn(asked.env.DB, person.accountId, asked.now)
+    return { gives: null, cookies: [NO_COOKIE, FORGET_BROWSER] }
   },
   "DELETE /api/cloud/sessions": effect (asked, person) => {
     try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE hash = ?", person.sessionHash)])
-    return { gives: null, cookie: NO_COOKIE }
+    return { gives: null, cookies: [NO_COOKIE] }
   },
   "DELETE /api/cloud/sessions/all": effect (asked, person) => {
-    try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE account_id = ?", person.accountId)])
-    return { gives: null, cookie: NO_COOKIE }
+    try together(asked.env.DB, [
+      sql(asked.env.DB, "DELETE FROM sessions WHERE account_id = ?", person.accountId),
+      sql(
+        asked.env.DB,
+        "UPDATE links SET code_hash = NULL, code_expires_at = NULL WHERE project_id IN (SELECT id FROM projects WHERE account_id = ?)",
+        person.accountId,
+      ),
+    ])
+    return { gives: null, cookies: [NO_COOKIE] }
   },
   "POST /api/cloud/passkeys": effect (asked, person) => {
     try mayAddAWayIn(asked, person)
@@ -126,7 +135,7 @@ export const accessPersonCalls: PersonHandlers<
     const fields = try readFields(asked.request)
     const name = try readName(fields.name)
     try ownProject(asked.env.DB, person.accountId, projectId)
-    const key = try addKey(asked.env.DB, projectId, name, asked.now)
+    const key = try addKey(asked.env.DB, person, projectId, name, asked.now)
     return { gives: { key, account: try viewAccount(asked.env, person, asked.now) } }
   },
   "DELETE /api/cloud/keys/:id": effect (asked, person) => {

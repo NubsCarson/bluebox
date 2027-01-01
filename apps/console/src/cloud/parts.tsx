@@ -370,3 +370,12 @@ export function SignedIn({
     </HostedOnly>
   );
 }
+
+export function SignInAgain({ what, next }: { readonly what: string; readonly next: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p>{what} needs a sign-in from the last hour.</p>
+      <LinkButton href={`/sign-in?next=${next}`}>Sign in again</LinkButton>
+    </div>
+  );
+}

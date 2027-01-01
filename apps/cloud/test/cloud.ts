@@ -5,11 +5,13 @@ import { Effect } from "effect";
 import { createTestHarness, unstable_splitSqlQuery, type TestHarness } from "wrangler";
 import type { Env } from "../src/env.vibe";
 import { SESSION_COOKIE } from "../src/session.vibe";
+import { ROBOT_KEYS, startRobots, type FakeRobots } from "./fake-robots.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 
 export const PUBLIC_URL = "http://localhost:8787";
 export const OWNER_EMAIL = "owner@example.com";
+export const MODELS_CONNECTED = { CLOUD_SPEECH_API: "http://127.0.0.1:9" };
 
 interface WranglerFile {
   readonly name: string;
@@ -28,12 +30,15 @@ export interface RunningCloud {
   readonly fetch: TestHarness["fetch"];
   readonly env: Env;
   readonly server: TestHarness;
+  readonly robots: FakeRobots;
   readonly close: () => Promise<void>;
 }
 
 export async function startCloud(vars: Readonly<Record<string, string>> = {}): Promise<RunningCloud> {
   const file = JSON.parse(fs.readFileSync(path.join(root, "wrangler.jsonc"), "utf8")) as WranglerFile;
   const { assets: _assets, send_email: _mail, ...local } = file;
+  const robots = await startRobots();
+  const check = { CLOUD_ROBOT_API: robots.url, TURNSTILE_SITE_KEY: ROBOT_KEYS.site, TURNSTILE_SECRET_KEY: ROBOT_KEYS.passes };
   const server = createTestHarness({
     root,
     workers: [
@@ -41,7 +46,7 @@ export async function startCloud(vars: Readonly<Record<string, string>> = {}): P
         config: {
           ...local,
           main: "test/worker-with-clock.js",
-          vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...vars, CLOCK_AHEAD_MS: String(aheadMs) },
+          vars: { ...local.vars, CLOUD_PUBLIC_URL: PUBLIC_URL, CLOUD_OWNER_EMAIL: OWNER_EMAIL, ...check, ...vars, CLOCK_AHEAD_MS: String(aheadMs) },
         },
       },
     ],
@@ -55,7 +60,16 @@ export async function startCloud(vars: Readonly<Record<string, string>> = {}): P
       await env.DB.prepare(statement).run();
     }
   }
-  return { fetch: server.fetch, env, server, close: () => server.close() };
+  return {
+    fetch: server.fetch,
+    env,
+    server,
+    robots,
+    close: async () => {
+      await server.close();
+      await robots.close();
+    },
+  };
 }
 
 export async function addAccount(env: Env, id: string, email: string): Promise<void> {

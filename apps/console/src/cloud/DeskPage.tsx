@@ -10,7 +10,7 @@ import { desk, showDesk, useWork } from "./state.ts";
 import { dollars, momentWords } from "./words.ts";
 
 const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
-  { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account" },
+  { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account. While calls are open too, visitors can try a copy of their own voice" },
   { name: "linksOpen", what: "Links", means: "Links carry requests, and Link plans can be sold" },
   { name: "speakingOpen", what: "Speaking", means: "Hosted speech turns text into sound" },
   { name: "listeningOpen", what: "Listening", means: "Hosted speech turns sound into text" },
@@ -19,6 +19,7 @@ const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly 
 
 function SwitchesWindow({ view }: { readonly view: DeskView }) {
   const work = useWork();
+  const missing = (name: DeskSwitch) => view.missing.find((door) => door.name === name)?.parts.join(", ") ?? "";
   const flip = (name: DeskSwitch, on: boolean) =>
     work.run("POST /api/cloud/desk/switch", { asks: { name, on } }, showDesk);
   return (
@@ -27,6 +28,12 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
       {view.testPayments ? (
         <Alert variant="info">Payments are tests. Only you can buy, and sign-ups stay closed until Stripe&apos;s live key is in.</Alert>
       ) : null}
+      {view.robotCheckReady ? null : (
+        <Alert variant="info">
+          Sign-ups stay closed until the robot check is set up. Put in the two keys of Cloudflare Turnstile: TURNSTILE_SITE_KEY and
+          TURNSTILE_SECRET_KEY.
+        </Alert>
+      )}
       {view.supportEmail === null ? (
         <Alert variant="info">Customers see no address to write to. Set CLOUD_SUPPORT_EMAIL before you open sign-ups.</Alert>
       ) : null}
@@ -39,8 +46,9 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
         {DOORS.map(({ name, what, means }) => (
           <li key={name} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
             <span>
-              <span className="font-bold">{what}</span>: {view[name] ? "open" : "closed"}
+              <span className="font-bold">{what}</span>: {view[name] ? (missing(name) === "" ? "open" : "open, but it does not work") : "closed"}
               <span className="block text-muted-foreground">{means}</span>
+              {missing(name) === "" ? null : <span className="block break-words">Missing: {missing(name)}</span>}
             </span>
             <PressButton busy={work.busy} onPress={() => flip(name, !view[name])}>
               {view[name] ? "Close" : "Open"} {what.toLowerCase()}

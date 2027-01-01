@@ -194,7 +194,7 @@ describe("Hosted calls", () => {
     expect((await start(PHARMACY, CLOUD_OWN_VOICE, ann)).error).toBe("NO_VOICE");
 
     phone.moves.push({ say: "Is the pharmacy open?", done: true, result: "It is open." });
-    await start(PHARMACY, CLOUD_OWN_VOICE);
+    await start("(415) 555-0177", CLOUD_OWN_VOICE);
     const line = new Line(await lastPlaced());
     await line.answer();
     await until(() => (line.marks.includes("bye") ? true : undefined), "The call in the copied voice");

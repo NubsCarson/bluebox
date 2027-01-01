@@ -1,11 +1,13 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on"
-import { utf8Decode } from "@bluebox/core"
+import { utf8Decode, type DeskSwitch } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { hasModels } from "../speech/model.ts"
 import { ask, carrierSignature, sameText } from "./outside.ts"
 
 const RING_SECONDS = 30
+export const CARRIER_ID = /^[A-Za-z0-9]{2,64}$/
+const NOBODY: readonly string[] = ["busy", "failed", "no-answer", "canceled"]
 
 interface Carrier {
   readonly address: string
@@ -27,8 +29,22 @@ export function brainOf(env: Env): { readonly key: string; readonly address: str
   return key === "" || env.CLOUD_BRAIN_MODEL === "" ? undefined : { key, address, model: env.CLOUD_BRAIN_MODEL }
 }
 
+// spec/core/plans.md, "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on"
+export function partsMissing(env: Env, name: DeskSwitch): readonly string[] {
+  const models = hasModels(env) ? [] : ["the speech models (publish again with --speech)"]
+  if (name === "callsOpen") {
+    const phone = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER"] as const
+    return [
+      ...phone.filter((key) => (env[key] ?? "") === ""),
+      ...(brainOf(env) === undefined ? [env.CLOUD_BRAIN_MODEL === "" ? "CLOUD_BRAIN_MODEL" : "ANTHROPIC_API_KEY"] : []),
+      ...models,
+    ]
+  }
+  return name === "speakingOpen" || name === "listeningOpen" ? models : []
+}
+
 export function callsReady(env: Env): boolean {
-  return carrierOf(env) !== undefined && brainOf(env) !== undefined && hasModels(env)
+  return partsMissing(env, "callsOpen").length === 0
 }
 
 function publicAddress(env: Env, path: string): string {
@@ -57,22 +73,18 @@ effect function reachCarrier(
   }
 }
 
-effect function askCarrier(env: Env, path: string, form: Readonly<Record<string, string>>): Readonly<Record<string, unknown>>!Refused {
-  const answer = try reachCarrier(env, path, "POST", form)
-  const body = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as unknown) catch () => null
-  if (answer.status >= 300 || typeof body !== "object" || body === null) {
-    throw new Refused({ code: "PROVIDER_FAILED" })
-  }
-  return body as Readonly<Record<string, unknown>>
+effect function readAnswer(bytes: Uint8Array): Readonly<Record<string, unknown>>!! {
+  const body = Effect.try(() => JSON.parse(utf8Decode(bytes)) as unknown) catch () => null
+  return typeof body === "object" && body !== null ? (body as Readonly<Record<string, unknown>>) : {}
 }
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used"
 export effect function placeCall(
   env: Env,
   call: { readonly id: string; readonly to: string; readonly secret: string; readonly seconds: number },
-): string!Refused {
+): (string | null)!Refused {
   const stream = publicAddress(env, `/carrier/stream/${call.id}`).replace(/^http/, "ws")
-  const answer = try askCarrier(env, "Calls.json", {
+  const answer = reachCarrier(env, "Calls.json", "POST", {
     To: call.to,
     From: carrierOf(env)?.from ?? "",
     Twiml: `<Response><Connect><Stream url="${stream}"><Parameter name="secret" value="${call.secret}"/></Stream></Connect></Response>`,
@@ -81,15 +93,54 @@ export effect function placeCall(
     RecordingStatusCallback: publicAddress(env, `/carrier/recording/${call.id}`),
     Timeout: String(RING_SECONDS),
     TimeLimit: String(call.seconds),
-  })
-  if (typeof answer.sid !== "string" || !/^[A-Za-z0-9]{2,64}$/.test(answer.sid)) {
+  }) catch () => null
+  if (answer === null) {
+    return null
+  }
+  if (answer.status >= 300) {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
-  return answer.sid
+  const { sid } = try readAnswer(answer.bytes)
+  return typeof sid === "string" && CARRIER_ID.test(sid) ? sid : null
 }
 
 export effect function endCall(env: Env, carrierId: string): void!Refused {
-  try askCarrier(env, `Calls/${carrierId}.json`, { Status: "completed" })
+  if ((try reachCarrier(env, `Calls/${carrierId}.json`, "POST", { Status: "completed" })).status >= 300) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export interface CarrierReport {
+  readonly over: boolean
+  readonly answered: boolean
+  readonly seconds: number
+}
+
+export function reportOf(status: unknown, duration: unknown): CarrierReport {
+  const counted = /^\d{1,9}$/.test(String(duration ?? ""))
+  const answered = status === "completed"
+  return {
+    over: (answered && counted) || NOBODY.includes(String(status)),
+    answered,
+    seconds: answered && counted ? Number(duration) : 0,
+  }
+}
+
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Free seconds cost nothing, and every other second of a call is paid"
+export effect function askAboutCall(env: Env, carrierId: string): CarrierReport!Refused {
+  const answer = try reachCarrier(env, `Calls/${carrierId}.json`, "GET")
+  if (answer.status === 404) {
+    return { over: true, answered: false, seconds: 0 }
+  }
+  const { status, duration } = try readAnswer(answer.bytes)
+  if (answer.status >= 300 || typeof status !== "string") {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  const report = reportOf(status, duration)
+  if (report.answered && !report.over) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return report
 }
 
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen"

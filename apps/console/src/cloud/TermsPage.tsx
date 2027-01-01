@@ -23,7 +23,7 @@ export default function TermsPage() {
         <li>{DAY_LIMITS} Two jobs can run at the same time.</li>
         <li>All customers together have a limit for each day too. When it is reached, new work waits until midnight UTC.</li>
         <li>Money you added to spend does not expire.</li>
-        <li>Work that fails is not charged.</li>
+        <li>Work that fails is not charged. That includes a call that breaks on our side after somebody answered.</li>
         <li>[Refunds: to be decided and written with a lawyer.]</li>
       </ul>
 
@@ -43,7 +43,8 @@ export default function TermsPage() {
           ask for, and for calling only where recording a call this way is allowed.
         </li>
         <li>A copy of a voice is made only from your own voice, with your recorded yes, and speaks only in your own calls.</li>
-        <li>A call needs one minute covered, lasts at most 30 minutes, and one runs at a time. Free minutes are given once.</li>
+        <li>A call needs one minute covered, lasts at most 30 minutes, and one runs at a time. Free minutes are given once to a person.</li>
+        <li>There is a limit on how many calls you can start in an hour and a day, and on how often one number is rung.</li>
         <li>A link works only while your computer is awake and Bluebox is running there.</li>
         <li>You are responsible for the agents you approve and the keys you make.</li>
         <li>We make no promise about how often the service is up.</li>

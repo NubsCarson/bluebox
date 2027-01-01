@@ -3,10 +3,12 @@ import { sha256Hex } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { tidyAccess } from "../src/access/calls.vibe";
 import { closeAccess } from "../src/access/account.vibe";
-import { homeOf } from "../src/access/tries.vibe";
+import { KNOWN_COOKIE } from "../src/access/known-browser.vibe";
+import { homeOf, networksOf } from "../src/access/tries.vibe";
 import { OWNER_EMAIL, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { newDevice } from "./device.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
+import { OWN_SECRET, ROBOT_ANSWER, ROBOT_KEYS } from "./fake-robots.ts";
 import { Visitor } from "./people.ts";
 
 let cloud: RunningCloud;
@@ -40,24 +42,28 @@ describe("A sign-in code", () => {
     expect(owner.cookie).not.toBe("");
 
     const stranger = new Visitor(cloud, "203.0.113.11");
-    const asked = await stranger.ask("POST /api/cloud/codes", { email: "stranger@example.com" });
+    const asked = await stranger.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "stranger@example.com" });
     expect(asked.status).toBe(200);
     expect(Object.keys(asked.body)).toEqual(["codeId"]);
     const guess = await stranger.ask("POST /api/cloud/sessions", { codeId: asked.body.codeId, code: "ABCD-2345" });
 
-    const known = await stranger.ask("POST /api/cloud/codes", { email: OWNER_EMAIL.toUpperCase() });
+    const known = await stranger.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: OWNER_EMAIL.toUpperCase() });
     const code = await mail.codeFor(OWNER_EMAIL);
     const wrongGuess = await stranger.ask("POST /api/cloud/sessions", { codeId: known.body.codeId, code: wrong(code) });
     expect([guess.status, guess.body]).toEqual([wrongGuess.status, wrongGuess.body]);
     expect(guess.error).toBe("NOT_ALLOWED");
     expect(mail.letters.some((letter) => letter.to === "stranger@example.com")).toBe(false);
     expect(await cloud.env.DB.prepare("SELECT 1 FROM sign_in_codes WHERE email = 'stranger@example.com'").first()).toBeNull();
+    const tries = await Promise.all(
+      [asked, known].map(({ body }) => cloud.env.DB.prepare("SELECT tries FROM sign_in_codes WHERE id = ?").bind(body.codeId).first()),
+    );
+    expect(tries).toEqual([{ tries: 1 }, { tries: 1 }]);
   });
 
   test("dies after five wrong tries, after ten minutes, and after it was used", async () => {
     await setDesk(1);
     const ann = new Visitor(cloud, "203.0.113.12");
-    const { codeId } = (await ann.ask("POST /api/cloud/codes", { email: "ann@example.com" })).body;
+    const { codeId } = (await ann.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "ann@example.com" })).body;
     const code = await mail.codeFor("ann@example.com");
     const atOnce = await Promise.all(
       Array.from({ length: 12 }, () => ann.ask("POST /api/cloud/sessions", { codeId, code: wrong(code) })),
@@ -67,7 +73,7 @@ describe("A sign-in code", () => {
     expect(row?.tries).toBe(5);
     expect((await ann.ask("POST /api/cloud/sessions", { codeId, code })).error).toBe("NOT_ALLOWED");
 
-    const second = (await ann.ask("POST /api/cloud/codes", { email: "ann@example.com" })).body.codeId;
+    const second = (await ann.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "ann@example.com" })).body.codeId;
     await expect.poll(() => mail.letters.filter((letter) => letter.to === "ann@example.com").length).toBe(2);
     const fresh = await mail.codeFor("ann@example.com");
     await cloud.env.DB.prepare("UPDATE sign_in_codes SET expires_at = expires_at - 600 WHERE id = ?").bind(second).run();
@@ -83,13 +89,13 @@ describe("A sign-in code", () => {
     const ben = new Visitor(cloud, "203.0.113.13");
     const late = new Visitor(cloud, "203.0.113.14");
     await ben.enter(mail, "ben@example.com");
-    const { codeId } = (await late.ask("POST /api/cloud/codes", { email: "late@example.com" })).body;
+    const { codeId } = (await late.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "late@example.com" })).body;
     const code = await mail.codeFor("late@example.com");
     await setDesk(0);
     expect((await late.ask("POST /api/cloud/sessions", { codeId, code })).error).toBe("NOT_ALLOWED");
     expect(await cloud.env.DB.prepare("SELECT 1 FROM accounts WHERE email = 'late@example.com'").first()).toBeNull();
     const sent = mail.letters.length;
-    const again = (await ben.ask("POST /api/cloud/codes", { email: "ben@example.com" })).body.codeId;
+    const again = (await ben.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "ben@example.com" })).body.codeId;
     await expect.poll(() => mail.letters.length).toBe(sent + 1);
     const back = await ben.ask("POST /api/cloud/sessions", { codeId: again, code: await mail.codeFor("ben@example.com") });
     expect(back.status).toBe(200);
@@ -101,15 +107,20 @@ describe("A sign-in code", () => {
       await cloud.env.DB.prepare("DELETE FROM tries").run();
       const answers = [];
       for (let i = 0; i < 7; i += 1) {
-        answers.push((await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { email })).status);
+        answers.push((await new Visitor(cloud, "203.0.113.20").ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).status);
       }
       expect(answers, email).toEqual([200, 200, 200, 200, 200, 429, 429]);
+      const others = [];
+      for (let i = 0; i < 12; i += 1) {
+        others.push((await new Visitor(cloud, `203.0.113.${String(21 + i)}`).ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).status);
+      }
+      expect(others, email).toEqual([...Array.from({ length: 10 }, () => 200), 429, 429]);
     }
     await cloud.env.DB.prepare("DELETE FROM tries").run();
     const one = new Visitor(cloud, "203.0.113.40");
     const many = [];
     for (let i = 0; i < 21; i += 1) {
-      many.push((await one.ask("POST /api/cloud/codes", { email: `person${String(i)}@example.com` })).status);
+      many.push((await one.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: `person${String(i)}@example.com` })).status);
     }
     expect(many.filter((status) => status === 200)).toHaveLength(20);
     expect(many.at(-1)).toBe(429);
@@ -120,10 +131,11 @@ describe("A sign-in code", () => {
     await setDesk(1);
     await cloud.env.DB.prepare("DELETE FROM tries").run();
     const ask = async (email: string, i: number) =>
-      (await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { email })).status;
+      (await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).status;
     const answers = [];
     for (const [i, name] of ["vic.tim", "vic.tim+a", "victim+b", "v.i.c.t.i.m", "victim+c.d", "victim+e", "vict.im"].entries()) {
-      answers.push(await ask(`${name}@mail.example`, i));
+      answers.push(await ask(`${name}@mail.example`, 0));
+      if (i === 6) expect(await ask(`${name}@mail.example`, 3)).toBe(200);
     }
     expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
     expect([await ask("victor@mail.example", 1), await ask("victim@other.example", 2)]).toEqual([200, 200]);
@@ -134,13 +146,13 @@ describe("A sign-in code", () => {
 
   test("refuses other websites and bad addresses, and tells the owner when email fails", async () => {
     const visitor = new Visitor(cloud, "203.0.113.50");
-    const other = await visitor.ask("POST /api/cloud/codes", { email: OWNER_EMAIL }, {}, { origin: "https://evil.example" });
+    const other = await visitor.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: OWNER_EMAIL }, {}, { origin: "https://evil.example" });
     expect(other.error).toBe("NOT_ALLOWED");
     for (const email of ["", "no-at-sign", "two@@example.com", "a@b", "x@example.com\nbcc: y@example.com", "<x>@example.com"]) {
-      expect((await visitor.ask("POST /api/cloud/codes", { email })).error, email).toBe("BAD_REQUEST");
+      expect((await visitor.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).error, email).toBe("BAD_REQUEST");
     }
     mail.refuse(true);
-    expect((await visitor.ask("POST /api/cloud/codes", { email: OWNER_EMAIL })).status).toBe(200);
+    expect((await visitor.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: OWNER_EMAIL })).status).toBe(200);
     await expect
       .poll(async () => (await cloud.env.DB.prepare("SELECT what FROM attention").first<{ what: string }>())?.what)
       .toContain("could not be sent");
@@ -148,10 +160,150 @@ describe("A sign-in code", () => {
   });
 });
 
+describe("A stranger who asks for somebody else's codes", () => {
+  const askFor = (who: Visitor, email: string) => who.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email });
+  const letters = (email: string) => mail.letters.filter((letter) => letter.to === email).length;
+
+  beforeEach(async () => {
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await setDesk(1);
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes"
+  test("reaches their own limit first, also over a whole day and from many homes of one network", async () => {
+    const answers = [];
+    for (let i = 0; i < 20; i += 1) answers.push((await askFor(new Visitor(cloud, `2001:db8:7:${i.toString(16)}::1`), OWNER_EMAIL)).status);
+    expect(answers.filter((status) => status === 200)).toHaveLength(5);
+    await cloud.env.DB.prepare("UPDATE tries SET count = 15 WHERE what LIKE 'code-%-day:%'").run();
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE '%-hour:%'").run();
+    expect((await askFor(new Visitor(cloud, "2001:db8:7:1::1"), OWNER_EMAIL)).error).toBe("TOO_OFTEN");
+    expect((await new Visitor(cloud, "203.0.113.151").enter(mail, OWNER_EMAIL)).owner).toBe(true);
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes"
+  test("never keeps a person out of a browser that signed in before, however many computers ask", async () => {
+    const wendy = new Visitor(cloud, "203.0.113.150");
+    await wendy.enter(mail, "wendy@example.com");
+    expect(wendy.known).toMatch(new RegExp(`^${KNOWN_COOKIE}=`));
+    expect(wendy.known).not.toContain("wendy");
+    await wendy.ask("DELETE /api/cloud/sessions");
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    for (let i = 0; i < 20; i += 1) await askFor(new Visitor(cloud, `198.51.100.${String(i)}`), "wendy@example.com");
+    expect((await askFor(new Visitor(cloud, "203.0.113.152"), "wendy@example.com")).error).toBe("TOO_OFTEN");
+
+    const other = new Visitor(cloud, "203.0.113.153");
+    await other.enter(mail, "other@example.com");
+    expect((await askFor(other, "wendy@example.com")).error).toBe("TOO_OFTEN");
+    other.known = `${KNOWN_COOKIE}=${"a".repeat(43)}.${"0".repeat(64)}`;
+    expect((await askFor(other, "wendy@example.com")).error).toBe("TOO_OFTEN");
+
+    await expect.poll(() => letters("wendy@example.com")).toBe(16);
+    const back = await askFor(wendy, "WENDY@example.com");
+    expect(back.status).toBe(200);
+    await expect.poll(() => letters("wendy@example.com")).toBe(17);
+    const entered = await wendy.ask("POST /api/cloud/sessions", { codeId: back.body.codeId, code: await mail.codeFor("wendy@example.com") });
+    expect(entered.body.email).toBe("wendy@example.com");
+    wendy.keep(entered.cookie);
+    const more = [];
+    for (let i = 0; i < 5; i += 1) more.push((await askFor(wendy, "wendy@example.com")).status);
+    expect(more).toEqual([200, 200, 200, 200, 429]);
+
+    expect((await wendy.ask("DELETE /api/cloud/account")).status).toBe(200);
+    expect(wendy.known).toBe("");
+  });
+});
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed"
+describe("The robot check", () => {
+  const ask = (at: RunningCloud, email: string, robotCheck?: string) =>
+    new Visitor(at, "203.0.113.200").ask("POST /api/cloud/codes", { email, ...(robotCheck === undefined ? {} : { robotCheck }) } as never);
+  const openDoor = (at: RunningCloud) => at.env.DB.prepare("UPDATE desk SET signups_open = 1").run();
+  const start = (vars: Readonly<Record<string, string>>) =>
+    startCloud({ CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com", ...vars });
+  const lettersTo = (email: string) => mail.letters.filter((letter) => letter.to === email).length;
+
+  beforeEach(async () => {
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await setDesk(1);
+  });
+
+  test("refuses a sign-up without it, with the same words for everybody, and counts nothing against the mailbox", async () => {
+    const seen = [];
+    const [robot, owner] = [lettersTo("robot@example.com"), lettersTo(OWNER_EMAIL)];
+    for (const email of ["robot@example.com", OWNER_EMAIL]) {
+      for (const answer of [undefined, "", "x".repeat(2_049)]) {
+        const { status, body } = await ask(cloud, email, answer);
+        seen.push(JSON.stringify([status, body]));
+      }
+    }
+    expect(new Set(seen).size).toBe(1);
+    expect(seen[0]).toContain('[403,{"error":"ROBOT_CHECK"');
+    expect(cloud.robots.asked.some((fields) => fields.get("response") === "")).toBe(false);
+    expect((await cloud.env.DB.prepare("SELECT 1 FROM tries WHERE what LIKE 'code-email%'").all()).results).toEqual([]);
+    expect([lettersTo("robot@example.com"), lettersTo(OWNER_EMAIL)]).toEqual([robot, owner]);
+    expect(await cloud.env.DB.prepare("SELECT 1 FROM sign_in_codes WHERE email = 'robot@example.com'").first()).toBeNull();
+
+    expect((await ask(cloud, "robot@example.com", ROBOT_ANSWER)).status).toBe(200);
+    expect(Object.fromEntries(cloud.robots.asked.at(-1) ?? [])).toEqual({ secret: ROBOT_KEYS.passes, response: ROBOT_ANSWER });
+    await expect.poll(() => lettersTo("robot@example.com")).toBe(robot + 1);
+  });
+
+  test("sends nothing when Cloudflare says no, says that it was used before, or does not answer", async () => {
+    cloud.robots.breakDown(true);
+    expect((await ask(cloud, "quiet@example.com", ROBOT_ANSWER)).error).toBe("ROBOT_CHECK");
+    cloud.robots.breakDown(false);
+    for (const secret of [ROBOT_KEYS.fails, ROBOT_KEYS.spent]) {
+      const strict = await start({ TURNSTILE_SECRET_KEY: secret });
+      await openDoor(strict);
+      expect((await strict.fetch("/api/cloud/offer").then((answer) => answer.json())) as object).toMatchObject({ signupsOpen: true, robotCheck: ROBOT_KEYS.site });
+      expect((await ask(strict, "quiet@example.com", ROBOT_ANSWER)).error).toBe("ROBOT_CHECK");
+      await strict.close();
+    }
+    const own = await start({ TURNSTILE_SITE_KEY: "0x4AAAAAAA-pretend", TURNSTILE_SECRET_KEY: OWN_SECRET });
+    await openDoor(own);
+    expect((await ask(own, "once@example.com", "one-person")).status).toBe(200);
+    await expect.poll(() => lettersTo("once@example.com")).toBe(1);
+    expect((await ask(own, "quiet@example.com", "one-person")).error).toBe("ROBOT_CHECK");
+    await own.close();
+    expect(lettersTo("quiet@example.com")).toBe(0);
+  }, 60_000);
+
+  test("keeps sign-ups closed without a key, or with a test key online, while the owner can still sign in", async () => {
+    const settings: readonly Readonly<Record<string, string>>[] = [
+      { TURNSTILE_SITE_KEY: "" },
+      { TURNSTILE_SECRET_KEY: "" },
+      { CLOUD_PUBLIC_URL: "https://cloud.example.com" },
+      { CLOUD_PUBLIC_URL: "http://localhost.example.com" },
+      { CLOUD_PUBLIC_URL: "https://cloud.example.com", TURNSTILE_SITE_KEY: "0x4AAAAAAA-pretend" },
+    ];
+    for (const vars of settings) {
+      const closed = await start(vars);
+      const origin = vars.CLOUD_PUBLIC_URL;
+      const owner = origin === undefined ? new Visitor(closed, "203.0.113.201") : new Visitor(closed, "203.0.113.201", origin);
+      expect((await owner.enter(mail, OWNER_EMAIL)).owner).toBe(true);
+      const refused = await owner.ask("POST /api/cloud/desk/switch", { name: "signupsOpen", on: true });
+      expect(refused, JSON.stringify(vars)).toMatchObject({ error: "NOT_OPEN", body: { message: expect.stringContaining("Turnstile") as string } });
+      expect((await owner.ask("GET /api/cloud/desk")).body).toMatchObject({ signupsOpen: false, robotCheckReady: false });
+      await openDoor(closed);
+      expect((await owner.ask("GET /api/cloud/offer")).body).toMatchObject({ signupsOpen: false, robotCheck: null });
+      expect((await owner.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "early@example.com" })).status).toBe(200);
+      expect(closed.robots.asked).toEqual([]);
+      await closed.env.DB.prepare(
+        "INSERT INTO sign_in_codes (id, email, code_hash, expires_at) VALUES ('code_old', 'early@example.com', ?, 9999999999)",
+      )
+        .bind(sha256Hex("code_old:ABCD2345"))
+        .run();
+      expect((await owner.ask("POST /api/cloud/sessions", { codeId: "code_old", code: "ABCD-2345" })).error).toBe("NOT_ALLOWED");
+      await closed.close();
+    }
+    expect(lettersTo("early@example.com")).toBe(0);
+  }, 60_000);
+});
+
 describe("Letters with codes", () => {
   const count = (email: string) => mail.letters.filter((letter) => letter.to === email).length;
   const askFor = async (email: string, address: string) =>
-    (await new Visitor(cloud, address).ask("POST /api/cloud/codes", { email })).status;
+    (await new Visitor(cloud, address).ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email })).status;
   const fill = (what: "letters-new-day" | "letters-day", count: number) =>
     cloud.env.DB.prepare("INSERT INTO tries (what, window, count) VALUES (?, ?, ?)")
       .bind(`${what}:${sha256Hex("everybody")}`, Math.floor(Date.now() / 86_400_000) * 86_400, count)
@@ -174,6 +326,24 @@ describe("Letters with codes", () => {
     expect(await askFor("neighbour@example.com", "2001:db8:1:2::1")).toBe(200);
     await expect.poll(() => count("neighbour@example.com")).toBe(1);
     expect(mail.letters.filter((letter) => letter.to.startsWith("home"))).toHaveLength(20);
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit"
+  test("are counted for the wider networks around a home too, so many homes of one person are not many visitors", async () => {
+    expect(networksOf("2001:db8:1:12ab::7")).toEqual([
+      ["2001:db8:1:12ab::/64", 1],
+      ["20010db8000112/56", 2],
+      ["20010db80001/48", 5],
+    ]);
+    expect(networksOf("203.0.113.7")).toEqual([["203.0.113.7", 1]]);
+    const answers = [];
+    for (let i = 0; i < 42; i += 1) answers.push(await askFor(`wide${String(i)}@example.com`, `2001:db8:2:${(i % 5).toString(16)}::1`));
+    expect(answers).toEqual([...Array.from({ length: 40 }, () => 200), 429, 429]);
+    await cloud.env.DB.prepare("UPDATE tries SET count = 99 WHERE what LIKE 'code-visitor:%' AND count = 40 AND what = ?")
+      .bind(`code-visitor:${sha256Hex("20010db80002/48")}`)
+      .run();
+    expect([await askFor("next@example.com", "2001:db8:2:100::1"), await askFor("next2@example.com", "2001:db8:2:200::1")]).toEqual([200, 429]);
+    expect(await askFor("elsewhere@example.com", "2001:db8:3:1::1")).toBe(200);
   });
 
   test("end for new people after 200 in a day, the owner is told, and people with an account still get theirs", async () => {
@@ -241,7 +411,7 @@ describe("A sign-in on another device", () => {
     await cloud.env.DB.prepare("DELETE FROM tries").run();
     const again = new Visitor(cloud, "203.0.113.112");
     const sent = mail.letters.length;
-    const { codeId } = (await again.ask("POST /api/cloud/codes", { email: "sam@example.com" })).body;
+    const { codeId } = (await again.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "sam@example.com" })).body;
     await expect.poll(() => mail.letters.length).toBe(sent + 1);
     again.keep((await again.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor("sam@example.com") })).cookie);
     expect((await again.ask("POST /api/cloud/projects/:id/keys", { name: "Fresh" }, project)).status).toBe(200);
@@ -249,6 +419,27 @@ describe("A sign-in on another device", () => {
     for (const each of [mine, thief, again]) expect((await each.ask("GET /api/cloud/account")).error).toBe("SIGN_IN");
     expect((await new Visitor(cloud, "203.0.113.113").enter(mail, "sam@example.com")).id).toBe(account.id);
   });
+});
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+test("Signing in again ends the sign-in that the browser had before, and no other", async () => {
+  await setDesk(1);
+  await cloud.env.DB.prepare("DELETE FROM tries").run();
+  const [una, thief, phone] = ["203.0.113.120", "203.0.113.121", "203.0.113.122"].map((address) => new Visitor(cloud, address));
+  if (una === undefined || thief === undefined || phone === undefined) throw new Error("Nobody signs in");
+  await una.enter(mail, "una@example.com");
+  thief.keep(una.cookie);
+  const signInAgain = async (who: Visitor) => {
+    const sent = mail.letters.length;
+    const { codeId } = (await who.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "una@example.com" })).body;
+    await expect.poll(() => mail.letters.length).toBe(sent + 1);
+    who.keep((await who.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor("una@example.com") })).cookie);
+  };
+  await signInAgain(phone);
+  await signInAgain(una);
+  expect((await thief.ask("GET /api/cloud/account")).error).toBe("SIGN_IN");
+  expect((await una.ask("GET /api/cloud/account")).status).toBe(200);
+  expect((await phone.ask("GET /api/cloud/account")).status).toBe(200);
 });
 
 describe("A person's keys", () => {
@@ -310,7 +501,7 @@ describe("A person's keys", () => {
     const account = await fay.enter(mail, "fay@example.com");
     await cloud.env.DB.prepare("DELETE FROM tries").run();
     const sent = mail.letters.length;
-    const { codeId } = (await second.ask("POST /api/cloud/codes", { email: "fay@example.com" })).body;
+    const { codeId } = (await second.ask("POST /api/cloud/codes", { robotCheck: ROBOT_ANSWER, email: "fay@example.com" })).body;
     await expect.poll(() => mail.letters.length).toBe(sent + 1);
     second.keep((await second.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor("fay@example.com") })).cookie);
 

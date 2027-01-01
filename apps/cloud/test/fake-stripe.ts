@@ -73,6 +73,8 @@ const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
   "GET /v1/invoice_payments": /^(invoice|payment\[(type|payment_intent)\]|limit|starting_after)$/,
   "GET /v1/invoices/:id": /^expand\[\]$/,
   "GET /v1/disputes": /^(payment_intent|created\[(gte|lte)\]|limit|starting_after)$/,
+  "GET /v1/charges": /^(payment_intent|limit|starting_after)$/,
+  "POST /v1/refunds": /^(payment_intent|amount|metadata\[move\])$/,
   "GET /v1/refunds": /^(payment_intent|created\[(gte|lte)\]|limit|starting_after)$/,
   "GET /v1/subscriptions": /^(customer|status|limit|starting_after)$/,
   "GET /v1/subscriptions/:id": /^$/,
@@ -267,7 +269,7 @@ export class FakeStripe {
         ],
       };
     }
-    const payment = this.charge(session.customer as string, total, currency, options.later === true ? "processing" : "succeeded");
+    const payment = this.charge(session.customer as string, total, currency, options.later === true ? "processing" : "succeeded", session.payment_intent as string | undefined);
     const paid = this.change(sessionId, {
       ...done,
       payment_status: options.later === true ? "unpaid" : "paid",
@@ -283,6 +285,13 @@ export class FakeStripe {
     };
   }
 
+  refuseCard(sessionId: string, why: "blocked" | "issuer_declined"): { readonly payment: Thing; readonly messages: readonly StripeMessage[] } {
+    const session = this.get(sessionId);
+    const payment = this.charge(session.customer as string, session.amount_total as number, session.currency as string, why);
+    this.change(sessionId, { payment_intent: payment.id });
+    return { payment, messages: [this.message("payment_intent.payment_failed", payment)] };
+  }
+
   clear(paymentId: string): StripeMessage {
     const payment = this.change(paymentId, { status: "succeeded", amount_received: this.get(paymentId).amount });
     const session = this.all("checkout.session").find((candidate) => candidate.payment_intent === paymentId);
@@ -295,7 +304,7 @@ export class FakeStripe {
     return { payment, messages: [this.message("invoice.paid", invoice), this.message("payment_intent.succeeded", payment)] };
   }
 
-  refund(paymentId: string, amount: number): readonly StripeMessage[] {
+  refund(paymentId: string, amount: number, metadata: Readonly<Record<string, string>> = {}): readonly StripeMessage[] {
     const charge = this.get(this.get(paymentId).latest_charge as string);
     const returned = (charge.amount_refunded as number) + amount;
     const refund = this.put({
@@ -305,7 +314,7 @@ export class FakeStripe {
       amount,
       charge: charge.id,
       currency: charge.currency,
-      metadata: {},
+      metadata,
       payment_intent: paymentId,
       reason: null,
       status: "succeeded",
@@ -360,25 +369,30 @@ export class FakeStripe {
     return thing;
   }
 
-  private charge(customer: string, amount: number, currency: string, status: "succeeded" | "processing"): Thing {
-    const paymentId = this.next("pi");
+  private charge(customer: string, amount: number, currency: string, status: "succeeded" | "processing" | "blocked" | "issuer_declined", again?: string): Thing {
+    const refused = status === "blocked" || status === "issuer_declined";
+    const paymentId = again ?? this.next("pi");
     const charge = this.put({
       id: this.next("ch"),
       object: "charge",
       created: this.now(),
       amount,
-      amount_captured: amount,
+      amount_captured: refused ? 0 : amount,
       amount_refunded: 0,
-      captured: true,
+      captured: !refused,
       currency,
       customer,
       disputed: false,
       livemode: false,
       metadata: {},
-      paid: true,
+      outcome: {
+        network_status: status === "blocked" ? "not_sent_to_network" : refused ? "declined_by_network" : "approved_by_network",
+        type: refused ? status : "authorized",
+      },
+      paid: !refused,
       payment_intent: paymentId,
       refunded: false,
-      status: "succeeded",
+      status: refused ? "failed" : "succeeded",
     });
     return this.put({
       id: paymentId,
@@ -395,7 +409,7 @@ export class FakeStripe {
       livemode: false,
       metadata: {},
       payment_method_types: ["card", "link"],
-      status,
+      status: refused ? "requires_payment_method" : status,
     });
   }
 
@@ -639,6 +653,17 @@ export class FakeStripe {
         return this.get(id ?? "").status === "open"
           ? ok(this.change(id ?? "", { status: "expired", url: null }))
           : refuse(400, "checkout_session_not_open", "Only open sessions can be expired.");
+      case "POST /v1/refunds": {
+        const paymentId = fields.get("payment_intent") ?? "";
+        const amount = Number(fields.get("amount"));
+        const charge = this.get(this.get(paymentId).latest_charge as string);
+        if (!(Number.isInteger(amount) && amount > 0 && amount <= (charge.amount as number) - (charge.amount_refunded as number))) {
+          return refuse(400, "amount_too_large", "The refund is greater than what is left of the charge.");
+        }
+        const move = fields.get("metadata[move]");
+        this.refund(paymentId, amount, move === null ? {} : { move });
+        return ok(this.all("refund")[0]);
+      }
       case "DELETE /v1/subscriptions/:id":
         return ok(this.change(id ?? "", { status: "canceled", canceled_at: this.now(), ended_at: this.now() }));
       case "POST /v1/billing_portal/configurations":
@@ -677,6 +702,7 @@ export class FakeStripe {
           "GET /v1/checkout/sessions": "checkout.session",
           "GET /v1/payment_intents": "payment_intent",
           "GET /v1/invoice_payments": "invoice_payment",
+          "GET /v1/charges": "charge",
           "GET /v1/disputes": "dispute",
           "GET /v1/refunds": "refund",
           "GET /v1/subscriptions": "subscription",

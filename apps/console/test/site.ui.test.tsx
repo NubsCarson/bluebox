@@ -171,6 +171,7 @@ describe("The pages that anyone may read", () => {
     expect(home).toContain('<link rel="canonical" href="https://blueboxphone.com/" />');
     expect(home).toContain('<meta name="google-site-verification" content="abcdefghijklmnopqrstuvwxyz" />');
     expect(home).not.toContain('"@type":"FAQPage"');
+    for (const [file, text] of files) expect(text, file).not.toMatch(/googletagmanager/);
     expect(home).not.toContain("Questions</h2>");
     expect(home).toContain("Never make a phone call again.");
     expect(home).toContain(`href="${HOSTED}/sign-in?next=/calls"`);
@@ -222,6 +223,7 @@ describe("The pages that anyone may read", () => {
     expect(countVisits("PublicSite", true)).toBe(true);
     expect(tags()).toBe(1);
     const sent = (window as unknown as { readonly dataLayer: readonly (readonly unknown[])[] }).dataLayer;
+    expect(sent.map((entry) => Object.prototype.toString.call(entry))).toEqual(sent.map(() => "[object Arguments]"));
     expect(sent.find((entry) => entry[0] === "config")?.[1]).toBe("G-TEST1234");
     expect(sent.find((entry) => entry[0] === "consent")?.[2]).toMatchObject({ ad_storage: "denied", ad_user_data: "denied" });
   });

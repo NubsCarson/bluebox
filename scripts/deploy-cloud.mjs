@@ -13,7 +13,8 @@ const CONFIG = path.join(CLOUD, ".cache/deploy.json");
 const USAGE = `node scripts/deploy-cloud.mjs --owner you@example.com            Show the plan and check it on this computer. Nothing is sent.
 node scripts/deploy-cloud.mjs --owner you@example.com --publish  Publish it, after you type "publish".
   --owner   The email address of your Cloudflare sign-in. It also becomes the owner of the service.
-  --speech  Also connect the Cloudflare speech models. They cost money only when used.`;
+  --speech  Also connect the Cloudflare speech models. They cost money only when used.
+            Calls, voice trials and hosted speech do not work without them.`;
 const NO_OWNER = "Missing: --owner you@example.com, the email address of the Cloudflare sign-in that publishes and owns the service.";
 
 export const TARGET = {
@@ -24,23 +25,29 @@ export const TARGET = {
   mailFrom: "codes@blueboxphone.com",
 };
 
-const SET_BY_HAND = /^(?:STRIPE_|CLOUD_SUPPORT_EMAIL$)/;
+const SET_BY_HAND = /^(?:STRIPE_|TURNSTILE_|CLOUD_SUPPORT_EMAIL$)/;
 
-const RESOURCES = [
+const PAID_PATHS = ["/api/", "/v1/", "/mcp/", "/oauth/", "/link/", "/.well-known/oauth-"];
+export const RATE_RULE = PAID_PATHS.map((start) => `starts_with(http.request.uri.path, "${start}")`).join(" or ");
+
+export const resources = (base, speech) => [
   [`Worker ${TARGET.worker}, with the pages in it`, "$0"],
   ["A timer for it, every five minutes", "$0"],
   [`Database ${TARGET.database} (D1)`, "$0"],
-  ["Object class Box (Durable Objects), one small object for each link", "$0"],
+  ...base.durable_objects.bindings.map(({ class_name: name }) => [`Object class ${name} (Durable Objects)`, "$0"]),
   [`Address ${TARGET.host}, with a DNS record and a certificate`, "$0"],
+  ...(speech ? [["Connection to Workers AI for calls, voice trials and speech, paid only when used", "$0"]] : []),
 ];
 
 const yours = (owner) => [
   `Email: Cloudflare, Email Service, Email Sending, Onboard Domain, ${TARGET.zone}. This adds DNS records. $0.`,
   `Your own address ${owner} as a verified destination, so that codes reach you on the free plan. $0.`,
-  `One rate limiting rule for ${TARGET.host}. The numbers are in docs/HOSTING_AND_TIERS.md. $0.`,
+  `One rate limiting rule for the zone ${TARGET.zone}: more than 100 requests in 10 seconds from one address, block for 10 seconds, when\n      ${RATE_RULE}\n    It uses only the path, so it works on the free plan of the zone. $0.`,
   "Before you open sign-ups: the Workers Paid plan, $5 a month for the whole account. The free plan sends codes only to you.",
+  "Before you open sign-ups: the two keys of a Cloudflare Turnstile widget. Without them sign-ups stay closed. The steps are in docs/HOSTING_AND_TIERS.md. $0.",
   "Before you sell: the two Stripe secrets, the price ids and the support address. The steps are in docs/HOSTING_AND_TIERS.md.",
-  `Then open sign-ups, links or speech yourself on https://${TARGET.host}/desk.`,
+  "Before you open calls: publish with --speech, and put in the secrets TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER and ANTHROPIC_API_KEY. For copied voices and voice trials also CARTESIA_API_KEY.",
+  `Then open sign-ups, links, calls or speech yourself on https://${TARGET.host}/desk.`,
 ];
 
 export function deployConfig(base, { owner, accountId, databaseId, speech = false }) {
@@ -100,6 +107,36 @@ export function whatIsOpen(offer) {
   ];
 }
 
+function speechIsOnline(inAccount) {
+  const read = (...args) => {
+    try {
+      return JSON.parse(inAccount(...args, "--name", TARGET.worker, "--json"));
+    } catch {
+      return undefined;
+    }
+  };
+  const versions = read("deployments", "status")?.versions;
+  if (!Array.isArray(versions) || versions.length === 0) {
+    return undefined;
+  }
+  const bindings = versions.map(({ version_id: id }) => read("versions", "view", id)?.resources?.bindings);
+  return bindings.every(Array.isArray) ? bindings.flat().some(({ type }) => type === "ai") : undefined;
+}
+
+function keepSpeech(inAccount, somethingIsOnline) {
+  const connected = speechIsOnline(inAccount);
+  if (connected === true) {
+    throw new Error(
+      "Nothing was changed. The service online has the speech models, and publishing without --speech would take them away: calls, voice trials and hosted speech would stop. Add --speech. To stop them on purpose, use the switches on /desk.",
+    );
+  }
+  if (connected === undefined && somethingIsOnline) {
+    throw new Error(
+      "Nothing was changed. Cloudflare did not say whether the service online has the speech models, and publishing without --speech would take them away. Add --speech. It costs nothing while nobody uses it.",
+    );
+  }
+}
+
 export async function publish({ wrangler, writeConfig, look, ask, say, owner, accountId, speech = false }) {
   const account = pickAccount(JSON.parse(wrangler(["whoami", "--json"]) || "{}"), owner, accountId);
   const before = await look();
@@ -114,6 +151,9 @@ export async function publish({ wrangler, writeConfig, look, ask, say, owner, ac
   const findDatabase = () =>
     JSON.parse(inAccount("d1", "list", "--json")).find(({ name }) => name === TARGET.database)?.uuid;
   let databaseId = findDatabase();
+  if (!speech) {
+    keepSpeech(inAccount, before !== undefined || databaseId !== undefined);
+  }
   if (databaseId === undefined) {
     inAccount("d1", "create", TARGET.database);
     databaseId = findDatabase();
@@ -130,11 +170,16 @@ export async function publish({ wrangler, writeConfig, look, ask, say, owner, ac
     say(`https://${TARGET.host} does not answer yet. A new address can need some minutes. Look at it yourself before you go on.`);
     return true;
   }
-  const opened = whatIsOpen(after).filter((door) => !openBefore.includes(door));
+  const openAfter = whatIsOpen(after);
+  const opened = openAfter.filter((door) => !openBefore.includes(door));
   if (opened.length > 0) {
     throw new Error(`These opened by themselves: ${opened.join(", ")}. Press "Stop everything" on https://${TARGET.host}/desk now.`);
   }
-  say(`Published. Open there now: ${whatIsOpen(after).join(", ") || "nothing"}.`);
+  const closed = openBefore.filter((door) => !openAfter.includes(door));
+  if (closed.length > 0) {
+    throw new Error(`Published, but these closed: ${closed.join(", ")}. https://${TARGET.host}/desk names what is missing.`);
+  }
+  say(`Published. Open there now: ${openAfter.join(", ") || "nothing"}.`);
   return true;
 }
 
@@ -160,14 +205,17 @@ function wrangler(args, env = {}) {
   return run(process.execPath, [path.join(CLOUD, "node_modules/wrangler/bin/wrangler.js"), ...args], {
     env,
     show: !args.includes("--json"),
-    mayFail: args[0] === "whoami",
+    mayFail: ["whoami", "deployments", "versions"].includes(args[0]),
   });
 }
 
+function readBase() {
+  return JSON.parse(fs.readFileSync(path.join(CLOUD, "wrangler.jsonc"), "utf8"));
+}
+
 function writeConfig(choices) {
-  const base = JSON.parse(fs.readFileSync(path.join(CLOUD, "wrangler.jsonc"), "utf8"));
   fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
-  fs.writeFileSync(CONFIG, `${JSON.stringify(deployConfig(base, choices), null, 2)}\n`);
+  fs.writeFileSync(CONFIG, `${JSON.stringify(deployConfig(readBase(), choices), null, 2)}\n`);
   return CONFIG;
 }
 
@@ -210,10 +258,14 @@ async function main(args) {
   const speech = asked.speech === true;
   say(`This publishes the hosted service to the Cloudflare account of ${owner}, and to no other.\n`);
   say("It makes, if they are not there yet:");
-  for (const [what, idle] of [...RESOURCES, ...(speech ? [["Connection to Workers AI for speech, paid only when used", "$0"]] : [])]) {
+  for (const [what, idle] of resources(readBase(), speech)) {
     say(`  ${idle} a month when idle  ${what}`);
   }
-  say("\nIt opens nothing: sign-ups, links and speech stay closed, and without Stripe keys nothing is for sale.");
+  if (!speech) {
+    say("\nWITHOUT --speech: the speech models are not connected, so calls, voice trials and hosted speech cannot work.");
+    say("If the service online has them already, publishing like this is refused. Add --speech.");
+  }
+  say("\nIt opens nothing: sign-ups, links, calls and speech stay closed, and without Stripe keys nothing is for sale.");
   say("It never sets a secret, and never changes the site at blueboxphone.com.\n");
   say("Yours to do:");
   for (const step of yours(owner)) say(`  - ${step}`);

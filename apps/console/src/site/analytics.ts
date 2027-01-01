@@ -1,10 +1,8 @@
 // spec/console/index.md, "Story: Start calling as myself from any page / Visits are counted only on the public pages, and never against a person's wish"
 import { countsVisits, type Place } from "../../gen/console.ts";
 
-type Entry = readonly unknown[];
-
 interface Counted {
-  dataLayer?: Entry[];
+  dataLayer?: ArrayLike<unknown>[];
 }
 
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
@@ -19,10 +17,11 @@ function askedNotToBeTracked(): boolean {
   return nav.globalPrivacyControl === true || nav.doNotTrack === "1";
 }
 
-function push(...entry: Entry): void {
+function push(..._entry: readonly unknown[]): void {
   const counted = window as Counted;
   counted.dataLayer ??= [];
-  counted.dataLayer.push(entry);
+  // eslint-disable-next-line prefer-rest-params -- Google's tag reads only the arguments object and drops an array without a word
+  counted.dataLayer.push(arguments);
 }
 
 let counting = false;

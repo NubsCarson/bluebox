@@ -33,12 +33,24 @@
         "7469d901ce56"
       ],
       "Story: Open an account and keep my keys to myself / A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open": [
-        "58c597af35a5",
+        "5083f89dc112",
         "2ccb71aa09e1"
       ],
+      "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes": [
+        "f53f74d7819d",
+        "0e03be6732c4"
+      ],
+      "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit": [
+        "f9359a15c707",
+        "e4d6f488ff2a"
+      ],
+      "Story: Open an account and keep my keys to myself / Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed": [
+        "88cc508943f3",
+        "e9a940190e4b"
+      ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "5598946faee5",
-        "08f52c9319a9",
+        "899a11dc3d59",
+        "52d05f174f1f",
         "2d8c3ec157cb"
       ]
     },
@@ -50,11 +62,11 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "e1d6b9ff0572",
+        "26de3fe935dd",
         "eaf66e62fe32"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "6c5581f634e0",
+        "ca906797e22a",
         "6a4bc3d2ae8d",
         "ade0dbd25a8f"
       ]
@@ -76,18 +88,18 @@
         "4ecaa864b3b0"
       ],
       "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds": [
-        "f759e832c120",
+        "167a0f88adbc",
         "e56ce6caa6ec",
         "8186e334eb27"
       ],
       "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once": [
-        "854b26dc215d",
+        "2f96db1ad52f",
         "dabf0244e0e1",
         "8186e334eb27"
       ],
       "Story: Pay first, then use / A hold or a debt comes back with the person": [
-        "f25204cc8e53",
-        "156d82bda435",
+        "0be188d7e2fc",
+        "6f70df4b08fa",
         "8186e334eb27"
       ],
       "## Story: Buy a plan or a top-up and get exactly that": [
@@ -102,6 +114,11 @@
         "cd36e54b55f2",
         "8186e334eb27"
       ],
+      "Story: Buy a plan or a top-up and get exactly that / A blocked or disputed card closes the paid work of its account": [
+        "733241a4537d",
+        "d24358158ae9",
+        "499dce8b12d9"
+      ],
       "Story: Buy a plan or a top-up and get exactly that / Test payments buy only for the owner": [
         "df6407f20401",
         "c84c3cacb7ce"
@@ -109,6 +126,18 @@
       "Story: Buy a plan or a top-up and get exactly that / Plan time is paid time that was not given back": [
         "267835d810be",
         "529240973233"
+      ],
+      "## Story: Move from Link to Pro": [
+        "aae3c7115b5b"
+      ],
+      "Story: Move from Link to Pro / Only Link moves to Pro while its month runs": [
+        "15a6e2a18cd2",
+        "b59ef9cb3fce"
+      ],
+      "Story: Move from Link to Pro / A move gives back the Link days that were not used": [
+        "5459e25da2ac",
+        "13020edbaf72",
+        "8186e334eb27"
       ]
     },
     "spec/console/index.md": {
@@ -248,8 +277,8 @@
         "e0304eecd6c6"
       ],
       "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on": [
-        "c5c1b09423e9",
-        "f70315658ae8",
+        "28a693ae295b",
+        "106e751eb048",
         "5839d0ceb3a7"
       ],
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
@@ -260,33 +289,47 @@
         "21d5fe8f3396"
       ],
       "Story: Call as myself with fifteen minutes free / A new person gets fifteen minutes of calls free, once": [
-        "6b9eab7bfbb1",
-        "bfe337643d61"
+        "d5669ed2a1db",
+        "132470a7fc36"
       ],
       "Story: Call as myself with fifteen minutes free / Free seconds cost nothing, and every other second of a call is paid": [
-        "80e897bb93fc",
+        "537d88699547",
         "b8a7abeec139",
-        "4a556b24b904"
+        "f3da11d60b16"
+      ],
+      "Story: Call as myself with fifteen minutes free / A call that breaks on our side costs nothing and uses no free time": [
+        "ca6b8b2f9af3",
+        "9eed55539e63",
+        "46506fa7abce"
+      ],
+      "Story: Call as myself with fifteen minutes free / Every call counts in the owner's day, free or not, and an unanswered one gives all of it back": [
+        "16d3413f0abe",
+        "6510ff42523d",
+        "46506fa7abce"
       ],
       "Story: Call as myself with fifteen minutes free / A call starts only when a minute of it is covered, one at a time, and ends when its time is used": [
-        "94df4b4445f5",
-        "ebafc95d46d0"
+        "6357b5a6f4e0",
+        "01fbb6050776"
+      ],
+      "Story: Call as myself with fifteen minutes free / Nobody is rung over and over": [
+        "92bc348c3c64",
+        "2b854ede65cc"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call opens by saying that an AI is calling": [
         "49590b5a55fd",
         "835b3ad6ad46"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call is recorded only after it said so, and only its owner can listen": [
-        "3f8ffa5e369a",
-        "df351cc34448"
+        "ec4285eb53b7",
+        "779e644b62b6"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted call goes only to an ordinary number in the United States or Canada": [
-        "ffbd9fa288df",
+        "1ef16577e527",
         "2ff6d25f9541"
       ],
       "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner": [
-        "101105a856ed",
-        "1935ecf34bbe"
+        "6f3534699aff",
+        "61d577ed8876"
       ],
       "Story: Call as myself with fifteen minutes free / Hosted calls are offered only when calls and a voice to speak with are switched on": [
         "e3b0c44298fc",
@@ -296,12 +339,13 @@
         "63ec51cf7cdf"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day": [
-        "3fc3465eac83",
-        "9f8dac47c989"
+        "91d8e22903f1",
+        "c0c171dd387b",
+        "246b39f13cfc"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted": [
-        "d03d83e1e3f0",
-        "f538bfd1da11"
+        "afccc4c992db",
+        "5b550947037a"
       ]
     },
     "spec/index.md": {

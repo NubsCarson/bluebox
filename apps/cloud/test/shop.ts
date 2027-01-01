@@ -1,7 +1,7 @@
 import { left } from "../gen/cloud__money.ts";
 import type { CloudCalls, RefusalCode, WalletView } from "@bluebox/core";
 import { readWallet } from "../src/money/wallet.vibe";
-import { PUBLIC_URL, addAccount, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
+import { MODELS_CONNECTED, PUBLIC_URL, addAccount, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 
 export interface Shop {
@@ -23,7 +23,7 @@ export async function openShop(vars: Readonly<Record<string, string>> = {}): Pro
   const stripe = new FakeStripe();
   stripe.key = vars.STRIPE_SECRET_KEY ?? stripe.key;
   await stripe.start();
-  const cloud = await startCloud({ ...stripe.vars(), ...vars });
+  const cloud = await startCloud({ ...stripe.vars(), ...MODELS_CONNECTED, ...vars });
   await cloud.env.DB.prepare("UPDATE desk SET links_open = 1, speaking_open = 1, listening_open = 1").run();
   return {
     cloud,

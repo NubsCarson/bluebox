@@ -1,4 +1,5 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { sha256Hex } from "@bluebox/core";
 import type { Driver, Options } from "../../gen/cloud__access.conformance.ts";
 import type { KeyKind } from "../../gen/cloud__access.ts";
 import { addKey, removeOwn } from "../../src/access/account.vibe";
@@ -10,6 +11,7 @@ import { addLink, dropLink } from "../../src/links/links.vibe";
 import { OWNER_EMAIL, PUBLIC_URL, codeOf, run, signIn, startCloud } from "../cloud.ts";
 import { newDevice } from "../device.ts";
 import { startMail } from "../fake-mail.ts";
+import { ROBOT_ANSWER } from "../fake-robots.ts";
 
 const mail = await startMail();
 const cloud = await startCloud({ CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
@@ -49,22 +51,23 @@ async function accountOf(email: string) {
 }
 
 async function makeKey(kind: KeyKind, accountId: string, project: string): Promise<string> {
+  session += 1;
+  const token = `session-${String(session)}`;
+  const signedIn = await signIn(cloud.env, accountId, token);
+  const person = { accountId, email: "", owner: false, sessionHash: sha256Hex(token), signedInAt: clock };
   switch (kind) {
     case "ApiKey": {
-      await run(addKey(db, project, "key", clock));
+      await run(addKey(db, person, project, "key", clock));
       return (await db.prepare("SELECT id FROM api_keys ORDER BY rowid DESC").first<{ readonly id: string }>())?.id ?? "";
     }
     case "Passkey": {
       const device = newDevice();
-      session += 1;
-      const signedIn = await signIn(cloud.env, accountId, `session-${String(session)}`);
       const { challenge } = await run(newChallenge(asking({}, signedIn)));
-      const person = { accountId, email: "", owner: false, sessionHash: "", signedInAt: clock };
       await run(addPasskey(asking(device.add(challenge)), person));
       return device.id;
     }
     case "BoxKey": {
-      const code = await run(addLink(cloud.env, accountId, project, "link", clock));
+      const code = await run(addLink(cloud.env, person, project, "link", clock));
       return (await run(linkOpenCalls["POST /api/cloud/links/claim"](asking({ code })))).gives.linkId;
     }
   }
@@ -108,7 +111,7 @@ export const driver: Driver = {
         if (event.codeId === "" || codes.has(event.codeId)) return "refused";
         const asked = asking();
         const sent = mail.letters.length;
-        if ((await codeOf(askCode(asked, event.email))) !== "done") return "refused";
+        if ((await codeOf(askCode(asked, event.email, ROBOT_ANSWER))) !== "done") return "refused";
         await asked.settled();
         if (mail.letters.length === sent) return "refused";
         const row = await db.prepare("SELECT id FROM sign_in_codes ORDER BY rowid DESC").first<{ readonly id: string }>();

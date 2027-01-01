@@ -172,7 +172,7 @@ pure val eval_witness_sometimesUsedMoneyThatWasRefundedIsOwed = (
 
 ### Money is set aside before the work and charged once, only when the work succeeds
 
-The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
+The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. A hosted call sets its money aside in the same step that records the call, and settles both in one step, so neither can be left behind. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
 
 ```quint
 pure def dayTotalOn(w: Wallet, day: int): int =
@@ -284,7 +284,7 @@ pure val eval_witness_sometimesTwoJobsRunAtOnce = (
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
-An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
+An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's, and it also ends a hosted call that the account has running. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
 
 ```quint
 pure def canSetDayLimit(w: Wallet, limit: int): bool =
@@ -322,7 +322,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held or used free call time is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its mailbox stays for 180 days, and longer while there is a hold or a debt. When somebody opens or already has another account with the same mailbox, however its address is written, and the old one was on hold, in a dispute or below zero, every open account of that mailbox is put on hold and the owner is told. That happens when the old account is deleted and when the other one is opened, whichever comes last. Somebody who opens another account while the first one is still open and on hold, in a dispute or below zero starts on hold too. An account that was open before the first one got into that state is held only when the first one is deleted. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180
@@ -332,6 +332,27 @@ pure val followsValues = Set(true, false)
 
 pure def followsThePerson(w: Wallet): bool =
   w.frozen or w.payments.some(p => p.disputed) or left(w) < 0
+
+pure def comesBackWith(sameMailbox: bool, follows: bool): bool =
+  sameMailbox and follows
+
+pure def lawAHoldFollowsTheMailboxAndNobodyElse(sameMailbox: bool, follows: bool): bool =
+  (follows and sameMailbox implies comesBackWith(sameMailbox, follows)) and
+  (not(sameMailbox) implies not(comesBackWith(sameMailbox, follows)))
+
+type OtherAccount = OpenBefore | OpensNow
+
+pure def isHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  comesBackWith(sameMailbox, follows) and (firstIsDeleted or other == OpensNow)
+
+pure def lawANewAccountIsNoWayAroundAHold(firstIsDeleted: bool): bool =
+  isHeldToo(true, true, firstIsDeleted, OpensNow)
+
+pure def lawDeletingReachesEveryAccountOfTheMailbox(other: OtherAccount): bool =
+  isHeldToo(true, true, true, other)
+
+pure def lawNobodyElseIsHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  isHeldToo(sameMailbox, follows, firstIsDeleted, other) implies sameMailbox and follows
 
 pure def staysRemembered(closedDay: int, today: int, follows: bool): bool =
   follows or today < closedDay + rememberedDays
@@ -441,6 +462,28 @@ pure def lawAPaymentWithoutADisputeHoldsNobody(givesMoney: bool): bool =
   not(putsOnHold(NoDispute, givesMoney))
 ```
 
+### A blocked or disputed card closes the paid work of its account
+
+Stripe blocks a payment when it looks like fraud. A blocked payment puts the account on hold, also when another card pays a moment later, and the owner is told. A card that the bank only refuses, for example because there is too little money on it, changes nothing. From the moment Stripe tells us of a block or of a dispute, the account starts no paid work and buys nothing, its links hang up and a hosted call that is running is ended. A dispute that is won opens the work again when there is no hold. Only the owner lifts a hold, and the same blocked payment never puts it back.
+
+```quint
+pure val verdictValues = Set("authorized", "manual_review", "issuer_declined", "invalid", "blocked", "new_word")
+
+pure def cardIsBlocked(verdict: str): bool = verdict == "blocked"
+
+pure def closesPaidWork(blocked: bool, dispute: DisputeState): bool =
+  blocked or dispute != NoDispute
+
+pure def lawABlockedCardClosesPaidWork(dispute: DisputeState): bool =
+  closesPaidWork(cardIsBlocked("blocked"), dispute)
+
+pure def lawADisputeClosesPaidWork(blocked: bool, status: str): bool =
+  disputeState(status) != NoDispute implies closesPaidWork(blocked, disputeState(status))
+
+pure def lawACardTheBankRefusesClosesNothing(verdict: str): bool =
+  verdict != "blocked" implies not(closesPaidWork(cardIsBlocked(verdict), NoDispute))
+```
+
 ### Test payments buy only for the owner
 
 Stripe has test keys that take test cards. While a test key is in use only the owner can buy, and sign-ups cannot open. The owner page says that payments are tests.
@@ -488,4 +531,69 @@ pure def lawPaidTimeIsNeverCutShort(planPayments: List[PlanPayment]): bool =
 
 pure def lawAPlanWithNothingPaidIsClosed(planPayments: List[PlanPayment]): bool =
   planPayments.every(p => not(opensTime(p))) implies planPaidUntil(planPayments) == 0
+```
+
+## Story: Move from Link to Pro
+
+> As a customer with a Link, I want to move to Pro on the day I need it and get back what I paid for the Link days I did not use, so that changing my mind costs me nothing.
+
+### Only Link moves to Pro while its month runs
+
+Somebody without a plan can order any plan that is for sale. Somebody with a Link can order Pro at once. Any other change of plan waits: the person cancels, and the plan stays open until its paid month ends. Until Pro is paid, nothing about the Link changes.
+
+```quint
+pure val runningValues = Set("", "Link", "Pro", "Scale")
+pure val wantedValues = Set("Link", "Pro", "Scale")
+
+pure def mayOrderPlan(running: str, wanted: str): bool =
+  running == "" or (running == "Link" and wanted == "Pro")
+
+pure def lawNobodyOrdersThePlanTheyHave(running: str, wanted: str): bool =
+  (running != "" and running == wanted) implies not(mayOrderPlan(running, wanted))
+
+pure def lawOnlyLinkMovesToPro(running: str, wanted: str): bool =
+  (running != "" and mayOrderPlan(running, wanted)) implies (running == "Link" and wanted == "Pro")
+```
+
+### A move gives back the Link days that were not used
+
+Pro costs its whole price, gives all of its money to spend and starts its own month when it is paid. At that moment the Link ends and never renews, so nobody pays for two plans. The part of the Link's month that is left goes back to the card that paid it. It is counted by the second, from the payment of the Link to the payment of Pro, and rounded up to a whole cent, for the customer. Tax goes back in the same share. Time that was used is not charged again, and what was given back before is not given back twice. A Link that is paid after Pro comes back whole. Links, keys, agents and money to spend stay as they are. A refund of Pro later does not bring the Link back.
+
+```quint
+pure val chargedCentsValues = Set(0, 500, 600)
+pure val returnedCentsValues = Set(0, 200, 500)
+pure val paidFromValues = Set(0, 1000)
+pure val linkUntilValues = Set(1000, 2592000)
+pure val movedAtValues = Set(0, 1000, 1296000, 2592000)
+
+pure def givenBackOnMove(chargedCents: int, returnedCents: int, paidFrom: int, linkUntil: int, movedAt: int): int = {
+  val unused = shareReturned(chargedCents, linkUntil - paidFrom, linkUntil - movedAt)
+  val kept = chargedCents - returnedCents
+  if (movedAt >= linkUntil or kept <= 0) 0
+  else if (unused < kept) unused
+  else kept
+}
+
+pure def linkEndsAt(linkUntil: int, movedAt: int): int =
+  if (movedAt < linkUntil) movedAt else linkUntil
+
+pure def lawAMoveNeverGivesBackMoreThanWasKept(chargedCents: int, returnedCents: int, paidFrom: int, linkUntil: int, movedAt: int): bool =
+  (returnedCents >= 0 and returnedCents <= chargedCents) implies (
+    givenBackOnMove(chargedCents, returnedCents, paidFrom, linkUntil, movedAt) >= 0 and
+    givenBackOnMove(chargedCents, returnedCents, paidFrom, linkUntil, movedAt) <= chargedCents - returnedCents
+  )
+
+pure def lawAnUnusedMonthComesBackWhole(chargedCents: int, returnedCents: int, paidFrom: int, linkUntil: int, movedAt: int): bool =
+  (returnedCents >= 0 and returnedCents <= chargedCents and movedAt <= paidFrom and movedAt < linkUntil) implies
+    givenBackOnMove(chargedCents, returnedCents, paidFrom, linkUntil, movedAt) == chargedCents - returnedCents
+
+pure def lawAMonthThatIsOverGivesNothingBack(chargedCents: int, returnedCents: int, paidFrom: int, linkUntil: int, movedAt: int): bool =
+  movedAt >= linkUntil implies givenBackOnMove(chargedCents, returnedCents, paidFrom, linkUntil, movedAt) == 0
+
+pure def lawAPartOfACentGoesToTheCustomer(chargedCents: int, paidFrom: int, linkUntil: int, movedAt: int): bool =
+  (chargedCents > 0 and paidFrom < movedAt and movedAt < linkUntil) implies
+    givenBackOnMove(chargedCents, 0, paidFrom, linkUntil, movedAt) * (linkUntil - paidFrom) >= chargedCents * (linkUntil - movedAt)
+
+pure def lawAMovedLinkGivesNoTimeAfterTheMove(linkUntil: int, movedAt: int): bool =
+  linkEndsAt(linkUntil, movedAt) <= movedAt and linkEndsAt(linkUntil, movedAt) <= linkUntil
 ```

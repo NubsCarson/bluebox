@@ -2,11 +2,11 @@
 import http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { AccountView, Links, Plans } from "@bluebox/core";
-import { forgetOldMarks } from "../src/access/marks.vibe";
+import { forgetOldMarks, markOf } from "../src/access/marks.vibe";
 import { boxOf } from "../src/links/links.vibe";
 import { writingOnlyChanges } from "../src/links/platform.ts";
 import { LinkBook, monthOf } from "../src/links/book.vibe";
-import { OWNER_EMAIL, run } from "./cloud.ts";
+import { MODELS_CONNECTED, OWNER_EMAIL, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 import { FakeComputer, StubbornComputer, startOpenCloud, type OpenCloud } from "./home.ts";
@@ -37,7 +37,7 @@ beforeAll(async () => {
   stripe = new FakeStripe();
   await stripe.start();
   mail = await startMail();
-  cloud = await startOpenCloud({ ...stripe.vars(), CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
+  cloud = await startOpenCloud({ ...stripe.vars(), ...MODELS_CONNECTED, CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
   owner = await enter(OWNER_EMAIL);
 }, 60_000);
 
@@ -400,6 +400,12 @@ describe("Agents that knock on a link", () => {
     expect(answers.at(-1)).toBe(429);
     expect(await knock("203.0.113.201")).toBe(201);
     expect(await knock("203.0.113.201", "x".repeat(9_000))).toBe(413);
+
+    // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit"
+    const homes = [];
+    for (let turn = 0; turn < 151; turn += 1) homes.push(await knock(`2001:db8:5:${turn.toString(16)}00::1`));
+    expect(homes.filter((status) => status === 201)).toHaveLength(150);
+    expect(await knock("2001:db8:6::1")).toBe(201);
   }, 30_000);
 });
 
@@ -465,6 +471,25 @@ describe("A person who deletes an account and comes back", () => {
     await leave(free);
     expect(await mark(id)).toBeNull();
     expect(await frozen(await back("never-paid@example.com"))).toBe(false);
+  }, 30_000);
+
+  test("is held under another spelling of the same mailbox too, in every open account, and nobody else is", async () => {
+    const early = await enter("ma.x+early@example.com");
+    const max = await enter("max@example.com");
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "max@example.com", frozen: true });
+    await leave(max);
+    const again = await back("max+2@example.com");
+    expect([await frozen(again), await frozen(early)]).toEqual([true, true]);
+    expect(await frozen(await back("maxine@example.com"))).toBe(false);
+
+    const lee = await enter("l.ee@example.com");
+    const { id } = (await lee.ask("GET /api/cloud/account")).body;
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "l.ee@example.com", frozen: true });
+    await leave(lee);
+    const older = await run(markOf(db(), "l.ee@example.com"));
+    expect(older).not.toBe(await mark(id));
+    await db().prepare("UPDATE accounts SET email_mark = ? WHERE id = ?").bind(older, id).run();
+    expect(await frozen(await back("l.ee@example.com"))).toBe(true);
   }, 30_000);
 
   test("is forgotten after 180 days, unless there is still a hold", async () => {

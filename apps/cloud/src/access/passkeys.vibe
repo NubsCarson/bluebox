@@ -98,7 +98,7 @@ export effect function addPasskey(asked: Asked, person: Person): void!Refused {
       asked.env.DB,
       `INSERT INTO passkeys (id, account_id, name, public_key, sign_count, created_at)
        SELECT ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM passkeys WHERE account_id = ? AND removed_at IS NULL) < ?
+       WHERE (SELECT COUNT(*) FROM passkeys WHERE account_id = ? AND removed_at IS NULL) < ? AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)
        ON CONFLICT (id) DO NOTHING`,
       id,
       person.accountId,
@@ -108,6 +108,7 @@ export effect function addPasskey(asked: Asked, person: Person): void!Refused {
       asked.now,
       person.accountId,
       PASSKEYS_PER_ACCOUNT,
+      person.sessionHash,
     ),
   ])
   if (added !== 1) {

@@ -27,10 +27,13 @@ interface Tools {
   readonly say: (text: string) => void;
   readonly owner: string;
   readonly accountId?: string | undefined;
+  readonly speech?: boolean;
 }
 
 interface Script {
   readonly TARGET: { readonly host: string };
+  readonly RATE_RULE: string;
+  readonly resources: (base: unknown, speech: boolean) => readonly (readonly [string, string])[];
   readonly deployConfig: (
     base: unknown,
     choices: Choices,
@@ -40,7 +43,11 @@ interface Script {
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const script = (await import(pathToFileURL(path.join(root, "scripts/deploy-cloud.mjs")).href)) as Script;
-const base = JSON.parse(fs.readFileSync(path.join(root, "apps/cloud/wrangler.jsonc"), "utf8")) as unknown;
+const base = JSON.parse(fs.readFileSync(path.join(root, "apps/cloud/wrangler.jsonc"), "utf8")) as {
+  readonly durable_objects: { readonly bindings: readonly { readonly class_name: string }[] };
+  readonly assets: { readonly run_worker_first: readonly string[] };
+};
+const docs = fs.readFileSync(path.join(root, "docs/HOSTING_AND_TIERS.md"), "utf8");
 
 const CLOSED: Offer = {
   signupsOpen: false,
@@ -50,7 +57,15 @@ const CLOSED: Offer = {
 const OWNER = "owner@example.com";
 const ME = { loggedIn: true, email: "Owner@example.com", accounts: [{ id: "acc_1", name: "Mine" }] };
 
-function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | undefined)[]; readonly typed?: string; readonly accountId?: string } = {}) {
+interface Rehearsal {
+  readonly offers?: readonly (Offer | undefined)[];
+  readonly typed?: string;
+  readonly accountId?: string;
+  readonly speech?: boolean;
+  readonly online?: readonly string[] | "unreadable";
+}
+
+function rehearse(who: unknown, options: Rehearsal = {}) {
   const did: string[] = [];
   const said: string[] = [];
   const configs: Choices[] = [];
@@ -61,6 +76,8 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
       wrangler: (args, env) => {
         did.push(`${args.join(" ")}${env?.CLOUDFLARE_ACCOUNT_ID === undefined ? "" : ` in ${env.CLOUDFLARE_ACCOUNT_ID}`}`);
         if (args[0] === "whoami") return JSON.stringify(who);
+        if (args[0] === "deployments") return options.online === undefined || options.online === "unreadable" ? "" : JSON.stringify({ versions: ["", ...options.online.slice(1)].map((_, at) => ({ version_id: `ver_${String(at + 1)}` })) });
+        if (args[0] === "versions") return JSON.stringify({ resources: { bindings: [{ type: "d1", name: "DB" }, { type: options.online?.[Number(args[2]?.slice(4)) - 1] }] } });
         if (args[1] === "create") databases = [{ name: "bluebox-cloud", uuid: "db_1" }];
         return args[1] === "list" ? JSON.stringify([{ name: "another", uuid: "db_0" }, ...databases]) : "";
       },
@@ -73,6 +90,7 @@ function rehearse(who: unknown, options: { readonly offers?: readonly (Offer | u
       say: (text) => said.push(text),
       owner: OWNER,
       accountId: options.accountId,
+      speech: options.speech ?? false,
     });
   return { did, said, configs, publish };
 }
@@ -106,12 +124,12 @@ describe("Publishing the service", () => {
   });
 
   test("makes the database once, always in the one account, and publishes after the database is ready", async () => {
-    const trial = rehearse(ME, { offers: [undefined, CLOSED, CLOSED, CLOSED] });
+    const trial = rehearse(ME, { offers: [undefined, CLOSED, CLOSED, CLOSED], speech: true });
     expect(await trial.publish()).toBe(true);
     const list = "d1 list --json in acc_1";
     const rest = ["d1 migrations apply DB --remote --config deploy.json in acc_1", "deploy --config deploy.json in acc_1"];
     expect(trial.did).toEqual(["whoami --json", list, "d1 create bluebox-cloud in acc_1", list, ...rest]);
-    expect(trial.configs).toEqual([{ owner: OWNER, accountId: "acc_1", databaseId: "db_1", speech: false }]);
+    expect(trial.configs).toEqual([{ owner: OWNER, accountId: "acc_1", databaseId: "db_1", speech: true }]);
     expect(trial.said.at(-1)).toBe("Published. Open there now: nothing.");
     trial.did.length = 0;
     expect(await trial.publish()).toBe(true);
@@ -121,10 +139,52 @@ describe("Publishing the service", () => {
   test("says so loudly when something opened by itself, and keeps quiet about what the owner had opened", async () => {
     const open = { ...CLOSED, signupsOpen: true };
     await expect(rehearse(ME, { offers: [undefined, open] }).publish()).rejects.toThrow("These opened by themselves: sign-ups.");
-    expect(await rehearse(ME, { offers: [open, open] }).publish()).toBe(true);
+    expect(await rehearse(ME, { offers: [open, open], online: [] }).publish()).toBe(true);
     const silent = rehearse(ME, { offers: [undefined, undefined] });
     expect(await silent.publish()).toBe(true);
     expect(silent.said.at(-1)).toContain("does not answer yet");
+  });
+
+  // spec/core/plans.md, "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on"
+  test("never takes the speech models away: without --speech it changes nothing while they are online or cannot be read", async () => {
+    const calls = { ...CLOSED, prices: [{ meter: "CallSeconds", open: true }] };
+    for (const [online, why] of [
+      [["ai"], "would take them away: calls, voice trials and hosted speech would stop. Add --speech."],
+      [["kv", "ai"], "would take them away"],
+      ["unreadable", "Cloudflare did not say whether"],
+    ] as const) {
+      const trial = rehearse(ME, { offers: [calls, calls], online });
+      await expect(trial.publish()).rejects.toThrow(why);
+      expect(trial.configs).toEqual([]);
+      expect(trial.did.filter((step) => /create|apply|^deploy /.test(step))).toEqual([]);
+    }
+    const kept = rehearse(ME, { offers: [calls, calls], online: ["ai"], speech: true });
+    expect(await kept.publish()).toBe(true);
+    expect(kept.configs).toMatchObject([{ speech: true }]);
+    const never = rehearse(ME, { offers: [CLOSED, CLOSED], online: [] });
+    expect(await never.publish()).toBe(true);
+    expect(never.did).toContain("versions view ver_1 --name bluebox-cloud --json in acc_1");
+    await expect(rehearse(ME, { offers: [calls, CLOSED], speech: true }).publish()).rejects.toThrow("Published, but these closed: hosted speech, CallSeconds.");
+  });
+
+  test("lists every object class of the service, and the documents list them too", () => {
+    const listed = script.resources(base, true).map(([what]) => what);
+    const classes = base.durable_objects.bindings.map((binding) => binding.class_name);
+    expect(classes).toEqual(["Box", "CallRoom"]);
+    for (const name of classes) {
+      expect(listed).toContain(`Object class ${name} (Durable Objects)`);
+      expect(docs).toContain(`| Object class \`${name}\` (Durable Objects)`);
+    }
+    expect(listed.join()).toContain("Workers AI for calls");
+    expect(script.resources(base, false).join()).not.toContain("Workers AI");
+  });
+
+  test("asks for a rate limiting rule that a free zone accepts, over every path of the service but those of Stripe and Twilio", () => {
+    expect(new Set(script.RATE_RULE.match(/(?:http|ip|cf)\.[a-z_.]+/g))).toEqual(new Set(["http.request.uri.path"]));
+    expect(docs).toContain(script.RATE_RULE);
+    const covered = [...script.RATE_RULE.matchAll(/"([^"]+)"/g)].map(([, start = ""]) => start);
+    const open = base.assets.run_worker_first.filter((place) => !covered.some((start) => place.startsWith(start)));
+    expect(open).toEqual(["/stripe/*", "/carrier/*"]);
   });
 
   test("publishes to one address, with no price, no stand-in and no speech model unless asked", () => {
@@ -140,7 +200,7 @@ describe("Publishing the service", () => {
       d1_databases: [{ binding: "DB", database_id: "db_1" }],
       vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_OWNER_EMAIL: OWNER, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
     });
-    expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE") || name.includes("SUPPORT"))).toEqual([]);
+    expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE") || name.startsWith("TURNSTILE") || name.includes("SUPPORT"))).toEqual([]);
     expect(config).not.toHaveProperty("ai");
     expect(script.deployConfig(base, { owner: OWNER, databaseId: "db_1", speech: true })).toMatchObject({ ai: { binding: "AI" } });
   });

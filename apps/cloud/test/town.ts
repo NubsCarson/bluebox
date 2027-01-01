@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { startMail, type FakeMail } from "./fake-mail.ts";
+import { ROBOT_KEYS, startRobots } from "./fake-robots.ts";
 import { startSpeech } from "./fake-speech.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 
@@ -21,6 +22,7 @@ export const PORTS = {
   inspector: 5345,
   bluebox: 5346,
   voice: 5347,
+  robots: 5348,
 } as const;
 export const SERVICE = `http://localhost:${String(PORTS.service)}`;
 export const OUTSIDE = `http://127.0.0.1:${String(PORTS.outside)}`;
@@ -66,6 +68,7 @@ export async function openTown(): Promise<Town> {
   await stripe.start(PORTS.stripe);
   const mail = await startMail(PORTS.mail);
   const speech = await startSpeech(PORTS.speech);
+  const robots = await startRobots(PORTS.robots);
   const vars = {
     ...stripe.vars(),
     CLOUD_PUBLIC_URL: SERVICE,
@@ -74,6 +77,9 @@ export async function openTown(): Promise<Town> {
     CLOUD_SUPPORT_EMAIL: "help@example.com",
     CLOUD_MAIL_API: mail.url,
     CLOUD_SPEECH_API: speech.url,
+    CLOUD_ROBOT_API: robots.url,
+    TURNSTILE_SITE_KEY: ROBOT_KEYS.site,
+    TURNSTILE_SECRET_KEY: ROBOT_KEYS.passes,
   };
   const log = fs.openSync(path.join(home, "service.log"), "w");
   const service = spawn(
@@ -91,7 +97,7 @@ export async function openTown(): Promise<Town> {
   const close = async () => {
     await stop(bluebox);
     await stop(service);
-    await Promise.all([stripe.stop(), mail.close(), speech.close()]);
+    await Promise.all([stripe.stop(), mail.close(), speech.close(), robots.close()]);
     fs.rmSync(home, { recursive: true, force: true });
   };
   try {

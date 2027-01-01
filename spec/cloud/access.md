@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
+While sign-ups are closed only people who already have an account, and the owner of the service, can sign in. The page says the same thing in every case, so nobody can learn who has an account, and a wrong code is counted in the same way whether or not a letter was sent. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for new people together and for everybody together, and the owner is told when one of the last two is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -159,9 +159,96 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 )
 ```
 
+### A stranger cannot use up a person's sign-in codes
+
+Codes are counted for each mailbox and visitor together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. All such browsers of one mailbox together may ask as often as all strangers together. So one person who signs in as ever new browsers cannot use up the letters for everybody. That browser is known by a cookie that holds no address and signs nobody in.
+
+```quint
+pure val codesPerAsker = 5
+pure val codesPerMailbox = 15
+pure val codesPerAskerEachDay = 15
+pure val codesPerMailboxEachDay = 45
+pure val askedHereValues = Set(0, 4, 5, 6)
+pure val askedByAllValues = Set(0, 5, 14, 15, 1000)
+pure val askedByOwnBrowsersValues = Set(0, 5, 14, 15, 1000)
+
+pure def mayAskAgain(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool = {
+  val askedTogether = if (knownBrowser) askedByOwnBrowsers else askedByAll
+  askedHere < codesPerAsker and askedTogether < codesPerMailbox
+}
+
+pure def lawStrangersNeverUseUpAKnownBrowser(askedByAll: int): bool =
+  mayAskAgain(true, 0, askedByAll, 0)
+
+pure def lawOneStrangerLeavesCodesForThePerson(askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByAll <= codesPerAsker implies mayAskAgain(false, 0, askedByAll, askedByOwnBrowsers)
+
+pure def lawNobodyAsksWithoutEnd(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedHere >= codesPerAsker implies not(mayAskAgain(knownBrowser, askedHere, askedByAll, askedByOwnBrowsers))
+
+pure def lawNewBrowsersAreNotNewPeople(askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByOwnBrowsers >= codesPerMailbox implies not(mayAskAgain(true, askedHere, askedByAll, askedByOwnBrowsers))
+```
+
+### A visitor with many internet addresses still has a limit
+
+A visitor is counted by the internet address, and by the whole home network where addresses are plentiful. One person can hold many such home networks, so the two wider networks around them are counted too: the next one may do twice as much as one visitor, and the widest five times as much.
+
+```quint
+type Network = HomeNetwork | WiderNetwork | WidestNetwork
+
+pure val mostForOneValues = Set(1, 3, 20)
+pure val homesHeldValues = Set(1, 5, 65536)
+
+pure def networkTimes(network: Network): int =
+  match network {
+    | HomeNetwork => 1
+    | WiderNetwork => 2
+    | WidestNetwork => 5
+  }
+
+pure def mostFromManyHomes(mostForOne: int, homesHeld: int): int = {
+  val alone = homesHeld * mostForOne
+  val together = networkTimes(WidestNetwork) * mostForOne
+  if (alone < together) alone else together
+}
+
+pure def lawManyHomesAreNotManyVisitors(mostForOne: int, homesHeld: int): bool =
+  mostForOne >= 0 implies mostFromManyHomes(mostForOne, homesHeld) <= 5 * mostForOne
+```
+
+### Nobody new gets in without a robot check, and without a key for the check sign-ups stay closed
+
+Asking for a code needs a passed robot check. The page shows Cloudflare Turnstile, and the service itself asks Cloudflare whether the check was passed. It is asked of everybody in the same way, so nobody can learn who has an account. A check that was not passed, was used before or that Cloudflare does not confirm sends no code to anybody. A passkey needs no check. Without a key for the check, sign-ups cannot open, so the check is never skipped for somebody new. People who already have an account, and the owner of the service, can still get a code then. Cloudflare's published test keys pass everybody, so they count as no key, except on a person's own computer.
+
+```quint
+type CheckKey = NoKey | TestKey | RealKey
+
+pure def checkReady(key: CheckKey, onOwnComputer: bool): bool =
+  key == RealKey or (key == TestKey and onOwnComputer)
+
+pure def maySendCode(ready: bool, passed: bool): bool =
+  not(ready) or passed
+
+pure def newPersonMayEnter(doorOpen: bool, ready: bool, passed: bool): bool =
+  doorOpen and ready and maySendCode(ready, passed)
+
+pure def lawNobodyNewWithoutAPassedCheck(doorOpen: bool, ready: bool, passed: bool): bool =
+  newPersonMayEnter(doorOpen, ready, passed) implies passed
+
+pure def lawWithoutAKeySignupsStayClosed(doorOpen: bool, onOwnComputer: bool, passed: bool): bool =
+  not(newPersonMayEnter(doorOpen, checkReady(NoKey, onOwnComputer), passed))
+
+pure def lawATestKeyOpensNothingOnline(doorOpen: bool, passed: bool): bool =
+  not(newPersonMayEnter(doorOpen, checkReady(TestKey, false), passed))
+
+pure def lawAFailedCheckSendsNoCode(key: CheckKey, onOwnComputer: bool): bool =
+  checkReady(key, onOwnComputer) implies not(maySendCode(checkReady(key, onOwnComputer), false))
+```
+
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key, adding a passkey, making a link or a code that connects a computer to it, approving an agent and deleting the account need a sign-in from the last hour, so a stolen session cannot make a way in that lasts or destroy the account. Taking a way in away, or refusing an agent, never needs a new sign-in. Signing in again ends the sign-in that the browser had before. Signing out on every device also ends every code that still waits to connect a computer. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. A new way in is saved only while its sign-in still exists. So nothing that somebody asks for at the very moment the person signs out on every device is left behind.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =
@@ -189,6 +276,23 @@ pure def isFresh(signedInAt: int, now: int): bool =
 
 pure def lawAnOldSignInMakesNoKey(signedInAt: int, now: int): bool =
   now >= signedInAt + freshSeconds implies not(isFresh(signedInAt, now))
+
+type AccountWork = AddAWayIn | DeleteTheAccount | TakeAWayInAway
+
+pure def mayDoAccountWork(work: AccountWork, signedInAt: int, now: int): bool =
+  work == TakeAWayInAway or isFresh(signedInAt, now)
+
+pure def lawAnOldSignInAddsNoWayInAndDeletesNothing(work: AccountWork, signedInAt: int, now: int): bool =
+  now >= signedInAt + freshSeconds and work != TakeAWayInAway implies not(mayDoAccountWork(work, signedInAt, now))
+
+pure def mayBeSaved(stillSignedIn: bool, work: AccountWork, signedInAt: int, now: int): bool =
+  stillSignedIn and mayDoAccountWork(work, signedInAt, now)
+
+pure def lawSigningOutEverywhereLeavesNoNewWayIn(work: AccountWork, signedInAt: int, now: int): bool =
+  not(mayBeSaved(false, work, signedInAt, now))
+
+pure def lawAWayInCanAlwaysBeTakenAway(signedInAt: int, now: int): bool =
+  mayDoAccountWork(TakeAWayInAway, signedInAt, now)
 
 pure def keyOpens(s: Access, keyId: str, kind: KeyKind, account: str): bool = {
   val key = keyOf(s, keyId)

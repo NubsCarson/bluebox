@@ -438,3 +438,36 @@ lemma lawAPlanWithNothingPaidIsClosed_ensures(planPayments: seq<PlanPayment>)
     PlanTimeStaysWithin(0, planPayments, 0);
   }
 }
+
+lemma RoundedUpCoversTheShare(x: int, d: int)
+  requires d > 0
+  ensures ((x + d - 1) / d) * d >= x
+{
+  var y := x + d - 1;
+  assert y == (y / d) * d + y % d;
+}
+
+lemma lawAMoveNeverGivesBackMoreThanWasKept_ensures(chargedCents: int, returnedCents: int, paidFrom: int, linkUntil: int, movedAt: int)
+  ensures (lawAMoveNeverGivesBackMoreThanWasKept(chargedCents, returnedCents, paidFrom, linkUntil, movedAt) == true)
+{
+  if 0 <= returnedCents <= chargedCents {
+    lawAShareReturnedIsNeverMoreThanTheCredit_ensures(chargedCents, linkUntil - paidFrom, linkUntil - movedAt);
+    assert shareReturned(chargedCents, linkUntil - paidFrom, linkUntil - movedAt) >= 0;
+  }
+}
+
+lemma lawAPartOfACentGoesToTheCustomer_ensures(chargedCents: int, paidFrom: int, linkUntil: int, movedAt: int)
+  ensures (lawAPartOfACentGoesToTheCustomer(chargedCents, paidFrom, linkUntil, movedAt) == true)
+{
+  if chargedCents > 0 && paidFrom < movedAt < linkUntil {
+    var whole := linkUntil - paidFrom;
+    var rest := linkUntil - movedAt;
+    var share := shareReturned(chargedCents, whole, rest);
+    assert share == ((chargedCents * rest + whole) - 1) / whole;
+    RoundedUpCoversTheShare(chargedCents * rest, whole);
+    assert share * whole >= chargedCents * rest;
+    MultiplyKeepsOrder(rest, whole, chargedCents);
+    assert chargedCents * whole == whole * chargedCents;
+    assert chargedCents * rest == rest * chargedCents;
+  }
+}

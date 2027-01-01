@@ -6,7 +6,7 @@ import type { PageProps } from "../pages.ts";
 import { createResource } from "../resource.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { leaveTo } from "./leave.ts";
-import { Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { Loaded, Page, PageTitle, PressButton, Problem, SignInAgain, SignedIn } from "./parts.tsx";
 import { useWork } from "./state.ts";
 import { NEVER_THROUGH_A_LINK } from "./words.ts";
 
@@ -16,7 +16,7 @@ function whereItGoes(address: string): string {
   return protocol === "https:" ? host : host === "" ? `an app on your device (${protocol})` : `${host} on your device`;
 }
 
-function Question({ ask }: { readonly ask: AskView }) {
+function Question({ ask, mayAllow, next }: { readonly ask: AskView; readonly mayAllow: boolean; readonly next: string }) {
   const work = useWork();
   const answer = (allow: boolean) =>
     work.attempt(async () => {
@@ -58,9 +58,13 @@ function Question({ ask }: { readonly ask: AskView }) {
         </div>
         <p>You can remove it on your account page at any time.</p>
         <div className="flex flex-wrap gap-2">
-          <PressButton busy={work.busy} onPress={() => answer(true)}>
-            Allow
-          </PressButton>
+          {mayAllow ? (
+            <PressButton busy={work.busy} onPress={() => answer(true)}>
+              Allow
+            </PressButton>
+          ) : (
+            <SignInAgain what="Allowing an agent" next={next} />
+          )}
           <PressButton busy={work.busy} onPress={() => answer(false)}>
             Do not allow
           </PressButton>
@@ -81,9 +85,9 @@ export default function ApprovePage({ address }: PageProps) {
   return (
     <Page>
       <SignedIn next={address.pathname}>
-        {() => (
+        {(person) => (
           <Loaded from={asked} next={address.pathname}>
-            {(ask) => <Question ask={ask} />}
+            {(ask) => <Question ask={ask} mayAllow={person.mayAddKeys} next={address.pathname} />}
           </Loaded>
         )}
       </SignedIn>

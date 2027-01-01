@@ -5,6 +5,8 @@ import { shareReturned } from "../../gen/cloud__money.ts"
 import { many } from "../db.vibe"
 import { supportEmail, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
+import { robotCheckReady } from "../access/robots.vibe"
+import { partsMissing } from "../calls/carrier.vibe"
 import { paymentsAreTests } from "./stripe.vibe"
 import { isDoneByHand, settledForOwner, waitingForOwner, whatOwnerWasTold } from "./attention.vibe"
 import { readDesk } from "./gate.vibe"
@@ -67,7 +69,8 @@ export effect function setHold(db: D1Database, email: string, frozen: boolean, n
     const { results } = try orDie(
       tryPromise(() => db.prepare("SELECT id FROM payments WHERE account_id = ?").bind(account.id).all<{ readonly id: string }>()),
     )
-    try settledForOwner(db, [`${account.id}:back`, ...results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`])], now)
+    const waiting = try many<{ readonly id: string }>(db, "SELECT id FROM attention WHERE seen_at IS NULL AND instr(id, ?) = 1", `${account.id}:`)
+    try settledForOwner(db, [...waiting.map(({ id }) => id), ...results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`])], now)
   }
   return account.id
 }
@@ -126,6 +129,10 @@ export effect function deskView(env: Env, now: number): DeskView!! {
     used: totals?.used ?? 0,
     held,
     testPayments: paymentsAreTests(env),
+    robotCheckReady: robotCheckReady(env),
+    missing: (["speakingOpen", "listeningOpen", "callsOpen"] as const)
+      .map((name) => ({ name, parts: partsMissing(env, name) }))
+      .filter(({ parts }) => parts.length > 0),
     supportEmail: supportEmail(env),
     attention: try waitingForOwner(db),
   }

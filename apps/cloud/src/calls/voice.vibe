@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: Call as myself with fifteen minutes free / A hosted copy of a voice needs its owner's recorded yes, and speaks only for its owner"
-import { CLOUD_VOICE_CONSENT, base64Encode, utf8Decode } from "@bluebox/core"
+import { CLOUD_VOICE_CONSENT, CLOUD_VOICE_SCRIPT, Plans, base64Encode, utf8Decode } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
 import { Refused, readBytes } from "../http.vibe"
 import { LISTENING_MODEL, SPEAKING_MODEL, askModel, bytesOf, readForm } from "../speech/model.ts"
@@ -10,6 +10,7 @@ const VOICE_MODEL = "sonic-3.6"
 const PHONE_SOUND = { container: "raw", encoding: "pcm_mulaw", sample_rate: 8_000 } as const
 const WEB_SOUND = { container: "wav", encoding: "pcm_s16le", sample_rate: 24_000 } as const
 const FORM_EXTRA_BYTES = 100_000
+const VOICE_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 function voiceShop(env: Env): { readonly address: string; readonly headers: Readonly<Record<string, string>> } | undefined {
   const standIn = standInAddress(env.CLOUD_VOICE_API)
@@ -24,7 +25,8 @@ export function copiesReady(env: Env): boolean {
 }
 
 function plain(words: string): string {
-  return words.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim()
+  const letters = words.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "")
+  return letters.replace(/[^a-z\d\s]/gu, " $& ").replace(/\s+/g, " ").replaceAll("blue box", "bluebox").trim()
 }
 
 effect function failed<A>(work: () => Promise<A>): A!Refused {
@@ -54,7 +56,14 @@ export effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
 }
 
 export function saysYes(said: string): boolean {
-  return plain(said).includes(plain(CLOUD_VOICE_CONSENT))
+  const heard = plain(said)
+  const yes = plain(CLOUD_VOICE_CONSENT)
+  const given = plain(CLOUD_VOICE_SCRIPT).slice(yes.length).split(" ")
+  const others = heard.slice(yes.length).split(" ").filter((word) => {
+    const at = given.indexOf(word)
+    return word !== "" && (at < 0 || given.splice(at, 1).length === 0)
+  })
+  return Plans.countsAsAYes(`${heard} `.startsWith(`${yes} `), others.length)
 }
 
 export effect function copyVoice(env: Env, clip: Uint8Array<ArrayBuffer>, name: string): string!Refused {
@@ -66,7 +75,7 @@ export effect function copyVoice(env: Env, clip: Uint8Array<ArrayBuffer>, name: 
     ask({ url: `${shop.address}/voices/clone`, method: "POST", headers: shop.headers, file: { fields: { name, language: "en" }, name: "clip", bytes: clip } }),
   )
   const made = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as { readonly id?: unknown } | null) catch () => null
-  if (answer.status >= 300 || typeof made?.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(made.id)) {
+  if (answer.status >= 300 || typeof made?.id !== "string" || !VOICE_ID.test(made.id)) {
     throw new Refused({ code: "PROVIDER_FAILED" })
   }
   return made.id
@@ -80,6 +89,24 @@ export effect function dropVoice(env: Env, providerId: string): void!Refused {
   const answer = try failed(() => ask({ url: `${shop.address}/voices/${providerId}`, method: "DELETE", headers: shop.headers }))
   if (answer.status >= 300 && answer.status !== 404) {
     throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export effect function dropVoicesNamed(env: Env, name: string): void!Refused {
+  const shop = voiceShop(env)
+  if (shop === undefined) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  const asked = new URLSearchParams({ q: name, is_owner: "true", limit: "100" }).toString()
+  const answer = try failed(() => ask({ url: `${shop.address}/voices?${asked}`, method: "GET", headers: shop.headers }))
+  const found = Effect.try(() => JSON.parse(utf8Decode(answer.bytes)) as { readonly data?: unknown } | null) catch () => null
+  if (answer.status >= 300 || !Array.isArray(found?.data)) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  for (const voice of found.data as readonly { readonly id?: unknown; readonly name?: unknown }[]) {
+    if (voice.name === name && typeof voice.id === "string" && VOICE_ID.test(voice.id)) {
+      try dropVoice(env, voice.id)
+    }
   }
 }
 
