@@ -1,7 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use / A hold or a debt comes back with the person"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
-import { followsThePerson, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
+import { followsThePerson, isHeldToo, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Refused } from "../http.vibe"
 import { tellOwner } from "../money/attention.vibe"
@@ -37,7 +37,7 @@ export effect function marksOf(db: D1Database, email: string): Marks!! {
   return { mailbox: try markOf(db, mailboxOf(email)), address: try markOf(db, email) }
 }
 
-export effect function bringBackAHold(db: D1Database, { mailbox, address }: Marks, now: number): void!Refused {
+export effect function bringBackAHold(db: D1Database, { mailbox, address }: Marks, now: number, opensNow?: string): void!Refused {
   const known = try many<{ readonly id: string; readonly closedAt: number | null }>(
     db,
     "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark IN (?, ?)",
@@ -46,16 +46,19 @@ export effect function bringBackAHold(db: D1Database, { mailbox, address }: Mark
   )
   const open = known.filter(({ closedAt }) => closedAt === null)
   for (const { id, closedAt } of known) {
-    if (closedAt !== null && open.length > 0 && followsThePerson(try readWallet(db, id))) {
-      for (const held of open) {
-        try setWallet(db, held.id, { type: "freeze" }, now)
-        try tellOwner(
-          db,
-          `${held.id}:back`,
-          "Somebody deleted an account that was on hold or owed money, and has another one with the same mailbox. That one is on hold until you lift it.",
-          now,
-        )
-      }
+    const follows = followsThePerson(try readWallet(db, id))
+    const deleted = closedAt !== null
+    const held = open.filter((other) => other.id !== id && isHeldToo(true, follows, deleted, other.id === opensNow ? "OpensNow" : "OpenBefore"))
+    for (const other of held) {
+      try setWallet(db, other.id, { type: "freeze" }, now)
+      try tellOwner(
+        db,
+        `${other.id}:back`,
+        `Somebody ${deleted ? "deleted" : "has"} an account that ${deleted ? "was" : "is"} on hold or ${deleted ? "owed" : "owes"} money, and has another one with the same mailbox. That one is on hold until you lift it.`,
+        now,
+      )
+    }
+    if (deleted && held.length > 0) {
       try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
     }
   }

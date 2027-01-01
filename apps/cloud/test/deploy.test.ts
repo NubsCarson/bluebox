@@ -76,8 +76,8 @@ function rehearse(who: unknown, options: Rehearsal = {}) {
       wrangler: (args, env) => {
         did.push(`${args.join(" ")}${env?.CLOUDFLARE_ACCOUNT_ID === undefined ? "" : ` in ${env.CLOUDFLARE_ACCOUNT_ID}`}`);
         if (args[0] === "whoami") return JSON.stringify(who);
-        if (args[0] === "deployments") return Array.isArray(options.online) ? JSON.stringify({ versions: [{ version_id: "ver_1", percentage: 100 }] }) : "";
-        if (args[0] === "versions") return JSON.stringify({ resources: { bindings: [{ type: "d1", name: "DB" }, ...[options.online ?? []].flat().map((type) => ({ type }))] } });
+        if (args[0] === "deployments") return options.online === undefined || options.online === "unreadable" ? "" : JSON.stringify({ versions: ["", ...options.online.slice(1)].map((_, at) => ({ version_id: `ver_${String(at + 1)}` })) });
+        if (args[0] === "versions") return JSON.stringify({ resources: { bindings: [{ type: "d1", name: "DB" }, { type: options.online?.[Number(args[2]?.slice(4)) - 1] }] } });
         if (args[1] === "create") databases = [{ name: "bluebox-cloud", uuid: "db_1" }];
         return args[1] === "list" ? JSON.stringify([{ name: "another", uuid: "db_0" }, ...databases]) : "";
       },
@@ -150,6 +150,7 @@ describe("Publishing the service", () => {
     const calls = { ...CLOSED, prices: [{ meter: "CallSeconds", open: true }] };
     for (const [online, why] of [
       [["ai"], "would take them away: calls, voice trials and hosted speech would stop. Add --speech."],
+      [["kv", "ai"], "would take them away"],
       ["unreadable", "Cloudflare did not say whether"],
     ] as const) {
       const trial = rehearse(ME, { offers: [calls, calls], online });

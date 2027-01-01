@@ -400,6 +400,12 @@ describe("Agents that knock on a link", () => {
     expect(answers.at(-1)).toBe(429);
     expect(await knock("203.0.113.201")).toBe(201);
     expect(await knock("203.0.113.201", "x".repeat(9_000))).toBe(413);
+
+    // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit"
+    const homes = [];
+    for (let turn = 0; turn < 151; turn += 1) homes.push(await knock(`2001:db8:5:${turn.toString(16)}00::1`));
+    expect(homes.filter((status) => status === 201)).toHaveLength(150);
+    expect(await knock("2001:db8:6::1")).toBe(201);
   }, 30_000);
 });
 

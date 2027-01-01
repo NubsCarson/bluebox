@@ -76,18 +76,25 @@ effect function makeCopy(env: Env, { accountId }: Person, clip: Uint8Array<Array
   }
 }
 
-effect function keepVoice(asked: Asked): Response!Refused {
-  const { env, now, request } = asked
-  const person = try readPerson(asked)
-  if (!cameFromOurPages(asked)) {
-    throw new Refused({ code: "NOT_ALLOWED" })
-  }
+effect function copiesOpen(env: Env): void!Refused {
   const desk = try readDesk(env.DB)
   if (desk.stopped || !desk.callsOpen || !copiesReady(env)) {
     throw new Refused({ code: desk.stopped ? "STOPPED" : "NOT_OPEN" })
   }
-  try countTry(asked, "voice-copy", person.accountId)
+}
+
+effect function keepVoice(asked: Asked): Response!Refused {
+  const { env, request } = asked
+  const { accountId } = try readPerson(asked)
+  if (!cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  try copiesOpen(env)
+  try countTry(asked, "voice-copy", accountId)
   const clip = try clipOf(request, CLIP_BYTES)
+  const person = try readPerson(asked)
+  try copiesOpen(env)
+  const { now } = asked
   try evenIfTheyLeave(asked.later, makeCopy(env, person, clip, now))
   return json(200, try callsView(env, person, now))
 }

@@ -9,7 +9,7 @@ import { forgetKey } from "../links/links.vibe"
 import { closeMoney } from "../money/calls.vibe"
 import { countTry } from "./tries.vibe"
 import { FORGET_BROWSER, rememberBrowser } from "./known-browser.vibe"
-import { forgetOldMarks } from "./marks.vibe"
+import { forgetOldMarks, passAHoldOn } from "./marks.vibe"
 import { addKey, addProject, closeAccess, mayAddAWayIn, needsFreshSignIn, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
 import { cameFromOurPages } from "../session.vibe"
@@ -97,6 +97,7 @@ export const accessPersonCalls: PersonHandlers<
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
     try closeCalls(asked.env, person.accountId)
+    try passAHoldOn(asked.env.DB, person.accountId, asked.now)
     return { gives: null, cookies: [NO_COOKIE, FORGET_BROWSER] }
   },
   "DELETE /api/cloud/sessions": effect (asked, person) => {
@@ -134,7 +135,7 @@ export const accessPersonCalls: PersonHandlers<
     const fields = try readFields(asked.request)
     const name = try readName(fields.name)
     try ownProject(asked.env.DB, person.accountId, projectId)
-    const key = try addKey(asked.env.DB, projectId, name, asked.now)
+    const key = try addKey(asked.env.DB, person, projectId, name, asked.now)
     return { gives: { key, account: try viewAccount(asked.env, person, asked.now) } }
   },
   "DELETE /api/cloud/keys/:id": effect (asked, person) => {

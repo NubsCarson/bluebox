@@ -161,7 +161,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A stranger cannot use up a person's sign-in codes
 
-Codes are counted for each mailbox and visitor together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. That browser is known by a cookie that holds no address and signs nobody in.
+Codes are counted for each mailbox and visitor together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. All such browsers of one mailbox together may ask as often as all strangers together. So one person who signs in as ever new browsers cannot use up the letters for everybody. That browser is known by a cookie that holds no address and signs nobody in.
 
 ```quint
 pure val codesPerAsker = 5
@@ -170,18 +170,24 @@ pure val codesPerAskerEachDay = 15
 pure val codesPerMailboxEachDay = 45
 pure val askedHereValues = Set(0, 4, 5, 6)
 pure val askedByAllValues = Set(0, 5, 14, 15, 1000)
+pure val askedByOwnBrowsersValues = Set(0, 5, 14, 15, 1000)
 
-pure def mayAskAgain(knownBrowser: bool, askedHere: int, askedByAll: int): bool =
-  askedHere < codesPerAsker and (knownBrowser or askedByAll < codesPerMailbox)
+pure def mayAskAgain(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool = {
+  val askedTogether = if (knownBrowser) askedByOwnBrowsers else askedByAll
+  askedHere < codesPerAsker and askedTogether < codesPerMailbox
+}
 
 pure def lawStrangersNeverUseUpAKnownBrowser(askedByAll: int): bool =
-  mayAskAgain(true, 0, askedByAll)
+  mayAskAgain(true, 0, askedByAll, 0)
 
-pure def lawOneStrangerLeavesCodesForThePerson(askedByAll: int): bool =
-  askedByAll <= codesPerAsker implies mayAskAgain(false, 0, askedByAll)
+pure def lawOneStrangerLeavesCodesForThePerson(askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByAll <= codesPerAsker implies mayAskAgain(false, 0, askedByAll, askedByOwnBrowsers)
 
-pure def lawNobodyAsksWithoutEnd(knownBrowser: bool, askedHere: int, askedByAll: int): bool =
-  askedHere >= codesPerAsker implies not(mayAskAgain(knownBrowser, askedHere, askedByAll))
+pure def lawNobodyAsksWithoutEnd(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedHere >= codesPerAsker implies not(mayAskAgain(knownBrowser, askedHere, askedByAll, askedByOwnBrowsers))
+
+pure def lawNewBrowsersAreNotNewPeople(askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByOwnBrowsers >= codesPerMailbox implies not(mayAskAgain(true, askedHere, askedByAll, askedByOwnBrowsers))
 ```
 
 ### A visitor with many internet addresses still has a limit
@@ -242,7 +248,7 @@ pure def lawAFailedCheckSendsNoCode(key: CheckKey, onOwnComputer: bool): bool =
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key, adding a passkey, making a link or a code that connects a computer to it, approving an agent and deleting the account need a sign-in from the last hour, so a stolen session cannot make a way in that lasts or destroy the account. Taking a way in away, or refusing an agent, never needs a new sign-in. Signing in again ends the sign-in that the browser had before. Signing out on every device also ends every code that still waits to connect a computer. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key, adding a passkey, making a link or a code that connects a computer to it, approving an agent and deleting the account need a sign-in from the last hour, so a stolen session cannot make a way in that lasts or destroy the account. Taking a way in away, or refusing an agent, never needs a new sign-in. Signing in again ends the sign-in that the browser had before. Signing out on every device also ends every code that still waits to connect a computer. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. A new way in is saved only while its sign-in still exists. So nothing that somebody asks for at the very moment the person signs out on every device is left behind.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =
@@ -278,6 +284,12 @@ pure def mayDoAccountWork(work: AccountWork, signedInAt: int, now: int): bool =
 
 pure def lawAnOldSignInAddsNoWayInAndDeletesNothing(work: AccountWork, signedInAt: int, now: int): bool =
   now >= signedInAt + freshSeconds and work != TakeAWayInAway implies not(mayDoAccountWork(work, signedInAt, now))
+
+pure def mayBeSaved(stillSignedIn: bool, work: AccountWork, signedInAt: int, now: int): bool =
+  stillSignedIn and mayDoAccountWork(work, signedInAt, now)
+
+pure def lawSigningOutEverywhereLeavesNoNewWayIn(work: AccountWork, signedInAt: int, now: int): bool =
+  not(mayBeSaved(false, work, signedInAt, now))
 
 pure def lawAWayInCanAlwaysBeTakenAway(signedInAt: int, now: int): bool =
   mayDoAccountWork(TakeAWayInAway, signedInAt, now)

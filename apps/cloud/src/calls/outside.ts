@@ -164,6 +164,7 @@ export async function demoTalk(
   brain: { readonly key: string; readonly address: string | undefined; readonly model: string },
   said: string,
   heard: string,
+  shorten: (words: string) => string,
 ): Promise<{ readonly reply: string; readonly said: string }> {
   const before = (said === "" ? [] : (JSON.parse(said) as readonly { readonly role: "user" | "assistant"; readonly content: string }[])).slice(-DEMO_REMEMBERED);
   const messages = [...before, { role: "user" as const, content: heard }];
@@ -175,7 +176,7 @@ export async function demoTalk(
     messages,
     output_config: { effort: "low" },
   });
-  const reply = message.stop_reason === "end_turn" ? (message.content.find((block) => block.type === "text")?.text.trim() ?? "") : "";
+  const reply = message.stop_reason === "end_turn" ? shorten(message.content.find((block) => block.type === "text")?.text.trim() ?? "") : "";
   if (reply === "") throw new Error("The copy had nothing to say");
   return { reply, said: JSON.stringify([...messages, { role: "assistant", content: reply }]) };
 }

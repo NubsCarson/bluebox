@@ -4,12 +4,14 @@ import { it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import type { AccountView } from "@bluebox/core";
+import { sha256Hex, type AccountView } from "@bluebox/core";
 import { left } from "../gen/cloud__money.ts";
-import { readBytes } from "../src/http.vibe";
+import { accessPersonCalls } from "../src/access/calls.vibe";
+import { readBytes, type Asked } from "../src/http.vibe";
+import { linkPersonCalls } from "../src/links/calls.vibe";
 import { readWallet, recordPayment } from "../src/money/wallet.vibe";
 import { writeWav } from "../src/speech/wav.vibe";
-import { OWNER_EMAIL, PUBLIC_URL, run } from "./cloud.ts";
+import { OWNER_EMAIL, PUBLIC_URL, codeOf, run } from "./cloud.ts";
 import { newDevice } from "./device.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { startSpeech, type FakeSpeech } from "./fake-speech.ts";
@@ -274,6 +276,49 @@ describe("A sign-in older than an hour", () => {
     computer.leave();
   }, 30_000);
 });
+
+test("A request that is already at work while the person signs out on every device leaves no way in behind", async () => {
+  const { who, account, project } = await enter("at.work@example.com");
+  await pay(account.id);
+  await cloud.env.DB.prepare("UPDATE plans SET item = 'Scale' WHERE account_id = ?").bind(account.id).run();
+  const { linkId, computer } = await newLink(who, project);
+  const askId = await knock(linkId);
+  const { challenge } = (await who.ask("POST /api/cloud/passkeys/challenge")).body;
+  const person = {
+    accountId: account.id,
+    email: "at.work@example.com",
+    owner: false,
+    sessionHash: sha256Hex(who.cookie.split("=")[1] ?? ""),
+    signedInAt: Math.floor(Date.now() / 1000),
+  };
+  const asked = (id: string, body: unknown): Asked => ({
+    request: new Request(cloud.address, { method: "POST", headers: { cookie: who.cookie }, body: JSON.stringify(body) }),
+    url: new URL(cloud.address),
+    env: cloud.env,
+    params: { id },
+    now: person.signedInAt,
+    later: () => undefined,
+  });
+  expect((await who.ask("DELETE /api/cloud/sessions/all")).status).toBe(200);
+  const waysIn = async () =>
+    cloud.env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM links WHERE project_id = ?1) AS links, (SELECT COUNT(*) FROM links WHERE project_id = ?1 AND code_hash IS NOT NULL) AS codes,
+         (SELECT COUNT(*) FROM api_keys WHERE project_id = ?1) AS keys, (SELECT COUNT(*) FROM passkeys WHERE account_id = ?2) AS passkeys`,
+    )
+      .bind(project, account.id)
+      .first();
+  const device = newDevice().add(challenge, { origin: cloud.address, rpId: "127.0.0.1" });
+  const refused = [
+    await codeOf(linkPersonCalls["POST /api/cloud/links/:id/code"](asked(linkId, {}), person)),
+    await codeOf(linkPersonCalls["POST /api/cloud/projects/:id/links"](asked(project, { name: "Thief" }), person)),
+    await codeOf(linkPersonCalls["POST /api/cloud/asks/:id"](asked(askId, { allow: true }), person)),
+    await codeOf(accessPersonCalls["POST /api/cloud/projects/:id/keys"](asked(project, { name: "Thief" }), person)),
+    await codeOf(accessPersonCalls["POST /api/cloud/passkeys"](asked("", device), person)),
+  ];
+  expect(refused).not.toContain("done");
+  expect(await waysIn()).toEqual({ links: 1, codes: 0, keys: 0, passkeys: 0 });
+  computer.leave();
+}, 30_000);
 
 describe("A body that never ends", () => {
   const slow = () => {

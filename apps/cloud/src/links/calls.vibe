@@ -9,13 +9,14 @@ import {
 } from "@bluebox/mcp"
 import { bearerOf, mayAddAWayIn, needsFreshSignIn, ownProject, readKey, readName, viewAccount } from "../access/account.vibe"
 import { newSecret, readConnectCode } from "../access/secrets.ts"
-import { countTry, visitor } from "../access/tries.vibe"
+import { countTry, visitorHasRoom } from "../access/tries.vibe"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { OpenHandlers, PersonHandlers } from "../handlers.vibe"
 import { Refused, json, readBytes, readFields, refusal, textField, type Asked, type PlainRoute } from "../http.vibe"
 import { linksMayWork } from "../../gen/cloud__desk.ts"
 import { deskState, readDesk } from "../money/gate.vibe"
+import { readPerson } from "../session.vibe"
 import { rawResponse } from "../reply.ts"
 import type { LinkAgent } from "./book.vibe"
 import type { SignInAddresses } from "./box.vibe"
@@ -112,14 +113,14 @@ export const linkPersonCalls: PersonHandlers<
     const name = try readName((try readFields(asked.request)).name)
     try ownProject(env.DB, person.accountId, projectId)
     try mayAddAWayIn(asked, person)
-    const code = try addLink(env, person.accountId, projectId, name, now)
+    const code = try addLink(env, person, projectId, name, now)
     return { gives: { code, account: try viewAccount(env, person, now) } }
   },
   "POST /api/cloud/links/:id/code": effect (asked, person) => {
     const link = try findOwnLink(asked.env, asked.params.id ?? "", person.accountId)
     try mayAddAWayIn(asked, person)
     try mayUseLink(asked.env, link, asked.now)
-    const code = try newCodeFor(asked.env, link.id, asked.now)
+    const code = try newCodeFor(asked.env, person, link.id, asked.now)
     return { gives: { code, account: try viewAccount(asked.env, person, asked.now) } }
   },
   "DELETE /api/cloud/links/:id": effect (asked, person) => {
@@ -151,6 +152,9 @@ export const linkPersonCalls: PersonHandlers<
     const returnTo = try call(() => boxOf(asked.env, link.id).answerAsk(addressesOf(asked.env, link.id), token, allow))
     if (returnTo === null) {
       throw new Refused({ code: "NOT_FOUND" })
+    }
+    if (allow) {
+      try readPerson(asked)
     }
     return { gives: { returnTo } }
   },
@@ -250,8 +254,8 @@ effect function agentSignIn(asked: Asked, step: "register" | "authorize" | "toke
   const { env, request } = asked
   const link = try findLink(env, asked.params.link ?? "")
   const knocks = step === "register" || step === "authorize"
-  if (knocks) {
-    try countTry(asked, "link-knock", `${visitor(asked)} ${link.id}`)
+  if (knocks && !(try visitorHasRoom(asked, "link-knock", link.id))) {
+    throw new Refused({ code: "TOO_OFTEN" })
   }
   const most = step === "register" ? REGISTER_BYTES : SIGN_IN_BYTES
   const rawBody = request.method === "POST" ? utf8Decode(try readBytes(request, most)) : ""

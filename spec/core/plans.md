@@ -378,12 +378,16 @@ pure def lawNoCallIsOfferedWhileCallsAreClosed(speechOpen: bool): bool =
 
 ### A visitor's copy needs the same recorded yes, and there are only so many a day
 
-A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. The owner is told when the trials of a day are used up. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on and new people may open an account. So an owner who opens calls to try them, with sign-ups still closed, pays for no visitor. A trial that began before sign-ups were closed still runs to its end. Stopping everything also stops the answers of a trial that is running.
+A visitor without an account can make one trial copy of their own voice from their own recording. It needs the same spoken yes as a copy on an account. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. Listening to a recording costs money even when it holds no yes, so the service listens to at most a thousand recordings of visitors a day. The owner is told when the trials or the recordings of a day are used up. A trial counts in the owner's daily limit at what two minutes of a call cost to buy. A trial is offered only while calls and copied voices are switched on and new people may open an account. So an owner who opens calls to try them, with sign-ups still closed, pays for no visitor. A trial that began before sign-ups were closed still runs to its end. Stopping everything also stops the answers of a trial that is running. The switches are read again when a recording has arrived. So a recording that was still being sent when everything was stopped makes no copy, on a trial or on an account.
 
 ```quint
 pure val demosPerVisitorEachDay = 3
 
 pure val demosPerDay = 200
+
+pure val recordingsPerDay = 1000
+
+pure val recordingsTodayValues = Set(0, 999, 1000)
 
 pure def demoDayMicros(talkSeconds: int): int =
   talkSeconds * unitCostMicros(CallSeconds)
@@ -401,6 +405,12 @@ pure def lawNoTrialWhileSignupsAreClosed(callsOpen: bool, copiesReady: bool): bo
 pure def mayStartDemo(consentRecorded: bool, visitorDemosToday: int, demosToday: int): bool =
   consentRecorded and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay
 
+pure def mayListenToAVisitor(recordingsToday: int): bool =
+  recordingsToday < recordingsPerDay
+
+pure def lawListeningStopsAtTheLimitOfTheDay(recordingsToday: int): bool =
+  recordingsToday >= recordingsPerDay implies not(mayListenToAVisitor(recordingsToday))
+
 pure def lawNoTrialCopyWithoutAYes(visitorDemosToday: int, demosToday: int): bool =
   not(mayStartDemo(false, visitorDemosToday, demosToday))
 
@@ -411,12 +421,16 @@ pure def lawTrialsStopAtTheLimits(consentRecorded: bool, visitorDemosToday: int,
 
 ### A trial copy talks for two minutes, and is then deleted
 
-The copy answers what the visitor says, in the visitor's own voice, for two minutes from the moment it was made and for at most twenty answers, counted when they are asked for. After that it says nothing more and is deleted. A trial copy never makes a phone call. To keep a voice and call with it, the visitor signs up and records it on the account.
+The copy answers what the visitor says, in the visitor's own voice, for two minutes from the moment it was made and for at most twenty answers, counted when they are asked for. A question counts as asked when its recording has arrived, so one that began in time and arrives too late gets no answer. The copy hears the first thousand letters of a question and says at most a thousand letters, so neither a very long recording nor a request for a very long answer can run up the bill. After that it says nothing more and is deleted. A trial copy never makes a phone call. To keep a voice and call with it, the visitor signs up and records it on the account.
 
 ```quint
 pure val demoSeconds = 120
 
 pure val demoAnswers = 20
+
+pure val demoLetters = 1000
+
+pure val lettersInTurnValues = Set(0, 1, 1000, 1001, 40000)
 
 pure val secondsSinceMadeValues = Set(0, 60, 119, 120, 500)
 
@@ -427,6 +441,12 @@ pure def mayAnswerInDemo(secondsSinceMade: int, answersGiven: int): bool =
 
 pure def demoSecondsLeft(secondsSinceMade: int): int =
   if (secondsSinceMade < 0 or secondsSinceMade >= demoSeconds) 0 else demoSeconds - secondsSinceMade
+
+pure def lettersKept(lettersInTurn: int): int =
+  if (lettersInTurn < demoLetters) lettersInTurn else demoLetters
+
+pure def lawNoTurnOfATrialIsLongerThanAThousandLetters(lettersInTurn: int): bool =
+  lettersKept(lettersInTurn) <= demoLetters
 
 pure def mayCallWith(voiceIsATrialCopy: bool): bool =
   not(voiceIsATrialCopy)

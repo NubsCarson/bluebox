@@ -37,8 +37,8 @@
         "2ccb71aa09e1"
       ],
       "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes": [
-        "e30affe9761b",
-        "bd0bf5670479"
+        "f53f74d7819d",
+        "0e03be6732c4"
       ],
       "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit": [
         "f9359a15c707",
@@ -49,8 +49,8 @@
         "e9a940190e4b"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "65718bffe2c7",
-        "565c14c735f4",
+        "899a11dc3d59",
+        "52d05f174f1f",
         "2d8c3ec157cb"
       ]
     },
@@ -98,8 +98,8 @@
         "8186e334eb27"
       ],
       "Story: Pay first, then use / A hold or a debt comes back with the person": [
-        "9b1f694ba822",
-        "81d83fb7707f",
+        "0be188d7e2fc",
+        "6f70df4b08fa",
         "8186e334eb27"
       ],
       "## Story: Buy a plan or a top-up and get exactly that": [
@@ -339,13 +339,13 @@
         "63ec51cf7cdf"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs the same recorded yes, and there are only so many a day": [
-        "1e4ecaa52e52",
-        "aaff5ecc4d16",
+        "91d8e22903f1",
+        "c0c171dd387b",
         "246b39f13cfc"
       ],
       "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted": [
-        "040cafe243ef",
-        "f538bfd1da11"
+        "afccc4c992db",
+        "5b550947037a"
       ]
     },
     "spec/index.md": {

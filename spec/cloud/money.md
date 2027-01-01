@@ -322,7 +322,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its mailbox stays for 180 days, and longer while there is a hold or a debt. When somebody opens or already has another account with the same mailbox, however its address is written, and the old one was on hold, in a dispute or below zero, every open account of that mailbox is put on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid, was held, used free call time or has a free call running is deleted, a keyed fingerprint of its mailbox stays for 180 days, and longer while there is a hold or a debt. When somebody opens or already has another account with the same mailbox, however its address is written, and the old one was on hold, in a dispute or below zero, every open account of that mailbox is put on hold and the owner is told. That happens when the old account is deleted and when the other one is opened, whichever comes last. Somebody who opens another account while the first one is still open and on hold, in a dispute or below zero starts on hold too. An account that was open before the first one got into that state is held only when the first one is deleted. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180
@@ -339,6 +339,20 @@ pure def comesBackWith(sameMailbox: bool, follows: bool): bool =
 pure def lawAHoldFollowsTheMailboxAndNobodyElse(sameMailbox: bool, follows: bool): bool =
   (follows and sameMailbox implies comesBackWith(sameMailbox, follows)) and
   (not(sameMailbox) implies not(comesBackWith(sameMailbox, follows)))
+
+type OtherAccount = OpenBefore | OpensNow
+
+pure def isHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  comesBackWith(sameMailbox, follows) and (firstIsDeleted or other == OpensNow)
+
+pure def lawANewAccountIsNoWayAroundAHold(firstIsDeleted: bool): bool =
+  isHeldToo(true, true, firstIsDeleted, OpensNow)
+
+pure def lawDeletingReachesEveryAccountOfTheMailbox(other: OtherAccount): bool =
+  isHeldToo(true, true, true, other)
+
+pure def lawNobodyElseIsHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  isHeldToo(sameMailbox, follows, firstIsDeleted, other) implies sameMailbox and follows
 
 pure def staysRemembered(closedDay: int, today: int, follows: bool): bool =
   follows or today < closedDay + rememberedDays

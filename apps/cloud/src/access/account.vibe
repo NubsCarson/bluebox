@@ -107,14 +107,14 @@ export effect function ownProject(db: D1Database, accountId: string, projectId: 
   }
 }
 
-export effect function addKey(db: D1Database, projectId: string, name: string, now: number): string!Refused {
+export effect function addKey(db: D1Database, { sessionHash }: Pick<Person, "sessionHash">, projectId: string, name: string, now: number): string!Refused {
   const key = newSecret(CLOUD_KEY_STARTS.api)
   const [added] = try together(db, [
     sql(
       db,
       `INSERT INTO api_keys (id, project_id, name, hash, last_four, created_at)
        SELECT ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM api_keys WHERE project_id = ? AND removed_at IS NULL) < ?`,
+       WHERE (SELECT COUNT(*) FROM api_keys WHERE project_id = ? AND removed_at IS NULL) < ? AND EXISTS (SELECT 1 FROM sessions WHERE hash = ?)`,
       newId("key"),
       projectId,
       name,
@@ -123,6 +123,7 @@ export effect function addKey(db: D1Database, projectId: string, name: string, n
       now,
       projectId,
       CLOUD_LIMITS.keysPerProject,
+      sessionHash,
     ),
   ])
   if (added !== 1) {

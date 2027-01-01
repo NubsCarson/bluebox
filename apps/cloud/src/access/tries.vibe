@@ -20,6 +20,8 @@ const MOST_TRIES = {
   "code-asker-day": { seconds: DAY, most: codesPerAskerEachDay },
   "code-email-hour": { seconds: HOUR, most: codesPerMailbox },
   "code-email-day": { seconds: DAY, most: codesPerMailboxEachDay },
+  "code-own-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-own-day": { seconds: DAY, most: codesPerMailboxEachDay },
   "code-visitor": { seconds: HOUR, most: 20 },
   "try-visitor": { seconds: HOUR, most: 60 },
   "passkey-visitor": { seconds: HOUR, most: 120 },
@@ -37,6 +39,7 @@ const MOST_TRIES = {
   "letters-new-day": { seconds: DAY, most: 200 },
   "letters-day": { seconds: DAY, most: 1_000 },
   "demo-listen": { seconds: HOUR, most: 20 },
+  "demo-listen-day": { seconds: DAY, most: Plans.recordingsPerDay },
   "voice-copy": { seconds: DAY, most: 10 },
   "call-hour": { seconds: HOUR, most: Plans.callsPerHour },
   "call-day": { seconds: DAY, most: Plans.callsPerDay },
@@ -76,9 +79,9 @@ export effect function isUsedUp(db: D1Database, kind: Kind, who: string, now: nu
 }
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A visitor with many internet addresses still has a limit"
-export effect function visitorHasRoom(asked: Asked, kind: Kind): boolean!! {
+export effect function visitorHasRoom(asked: Asked, kind: Kind, about = ""): boolean!! {
   for (const [network, times] of networksOf(addressOf(asked))) {
-    if (!(try hasRoom(asked.env.DB, kind, network, asked.now, times))) {
+    if (!(try hasRoom(asked.env.DB, kind, `${network} ${about}`.trim(), asked.now, times))) {
       return false
     }
   }
@@ -118,10 +121,6 @@ export function networksOf(address: string): readonly (readonly [string, number]
 
 function addressOf(asked: Asked): string {
   return asked.request.headers.get("cf-connecting-ip") ?? "unknown"
-}
-
-export function visitor(asked: Asked): string {
-  return homeOf(addressOf(asked))
 }
 
 export function widestNetwork(asked: Asked): string {
