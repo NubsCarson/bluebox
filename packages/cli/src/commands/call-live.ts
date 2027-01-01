@@ -1339,16 +1339,12 @@ async function runLiveDuplexSession(params: {
     else if (placed) line.warn(`[bluebox] ${PRESS_CALL}\n`);
 
     const shared = {
-      store,
-      options,
-      ctx,
+      ...params,
       callId,
-      brain,
-      relayHub: params.relayHub,
-      first: params.first,
       speech,
       keypad: keypadOfMacOS(phoneUi),
       isOver: () => shuttingDown,
+      isOnItsWay: () => line.blueboxPressed || line.endSeen || pickedUp,
       send: (message: Readonly<Record<string, unknown>>) => writeToVoice(duplex, message),
       onEnding: (outcome: string) => {
         overOutcome = outcome;

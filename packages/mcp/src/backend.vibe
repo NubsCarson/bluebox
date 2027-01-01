@@ -839,10 +839,14 @@ interface NowOnTheLine {
   readonly needsAPress: boolean
 }
 
-effect function nowOnTheLine(errand: ErrandView): NowOnTheLine!!BlueboxMcpBackend {
-  if (errand.isWritingAnswer) return { now: "The call is over. The answer is being written down.", needsAPress: false }
+const IT_IS_OVER: NowOnTheLine = { now: "The line is closed. What came out is being written down.", needsAPress: false }
+
+effect function nowOnTheLine(errand: ErrandView): NowOnTheLine!!(BlueboxMcpBackend | Call.Machine) {
+  if (errand.isWritingAnswer) return IT_IS_OVER
   const place = errand.places.find(({ state }) => state === "calling")
   if (place === undefined || place.callId === null) return { now: "The next one is being called.", needsAPress: false }
+  const { calls } = try (try Call.Machine).get()
+  if (Call.isTerminalCall(Call.findCall(calls, place.callId).status)) return IT_IS_OVER
   const meta = try (try BlueboxMcpBackend).getCallMetadata(place.callId)
   const line = meta?.line ?? ""
   const theyTalk = meta?.turns.some(({ speaker }) => speaker !== "TurnSystem") === true

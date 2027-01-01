@@ -75,6 +75,7 @@ export interface HoldHost {
   readonly rate: 8000 | 16_000;
   readonly isTrue: (words: string) => boolean;
   readonly listen?: Listen;
+  readonly isOnItsWay?: () => boolean;
   readonly hear: Hear;
   readonly think: (prompt: string, said: string) => Promise<string>;
   readonly greet: (heard: string) => void;
@@ -809,7 +810,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
         return;
       }
       if (!isPickedUp) {
-        ears.getReady();
+        if (Hold.opensTheEars(true, host.isOnItsWay?.() !== false)) ears.getReady();
         beforePickUp = concatPcm16([beforePickUp, pcm]).slice(-(host.rate * BEFORE_THE_PICK_UP_MS) / 1000);
         return;
       }

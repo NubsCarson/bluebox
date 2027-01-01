@@ -205,12 +205,15 @@ describe("Bluebox inside an AI agent", () => {
       }
       expect(over).toMatchObject({ tell: "WhatCameOut", answer: "Nobody was called, because nobody pressed Call in the small window at the top right of your Mac." });
       expect([stranger.cloud.reports, stranger.cloud.freeCall]).toEqual([[], { answer: "ItIsThere", tries_left: 3 }]);
+      const liveLines = () => stranger.cloud.asks.filter(({ route }) => route.startsWith("/v1/audio/live")).length;
+      expect(liveLines()).toBe(0);
 
       const second = await callDave(0);
       await expect.poll(async () => (await use(stranger, "call_status", { errandId: second, waitSeconds: 5 })).needsAPress, { timeout: 40_000 }).toBe(true);
       fs.rmSync(at("call-window"));
       fs.writeFileSync(at("on-the-line"), "");
       await expect.poll(async () => (await use(stranger, "call_status", { errandId: second, waitSeconds: 1 })).now, { timeout: 20_000 }).toMatch(/^Dave Example: (?!Press Call)/);
+      await expect.poll(liveLines, { timeout: 20_000 }).toBeGreaterThan(0);
       await use(stranger, "call_hangup", { errandId: second });
     });
   }, 300_000);

@@ -379,7 +379,7 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,607 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,608 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
@@ -389,7 +389,7 @@ The rules about safety, consent, money and links are written in `spec/` and prov
 | [`spec/call/errand.md`](spec/call/errand.md) | 22 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
 | [`spec/call/quick.md`](spec/call/quick.md) | 216 | It answers at once, never talks over somebody who is not done, and goes on where it was cut off |
 | [`spec/call/talk.md`](spec/call/talk.md) | 61 | The same on lines without live ears. It never agrees to another day than the one you asked for |
-| [`spec/call/hold.md`](spec/call/hold.md) | 36 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
+| [`spec/call/hold.md`](spec/call/hold.md) | 37 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
 | [`spec/call/pickup.md`](spec/call/pickup.md) | 66 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 42 | An agent can never connect itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 12 | The four above agree with each other |

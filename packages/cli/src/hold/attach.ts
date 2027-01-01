@@ -42,6 +42,7 @@ export interface HoldLine extends Talk {
   readonly note: (text: string) => void;
   readonly isSpeaking: () => boolean;
   readonly isOver: () => boolean;
+  readonly isOnItsWay?: () => boolean;
 }
 
 export interface HeldLine {
@@ -149,6 +150,7 @@ export function holdTheLine(line: HoldLine): HeldLine {
     finish: line.finish,
     trouble: line.trouble,
     now: () => performance.now(),
+    ...(line.isOnItsWay === undefined ? {} : { isOnItsWay: line.isOnItsWay }),
     ...(hosted.hearLive === undefined ? {} : { listen: listenThrough(hosted.hearLive, line.rate) }),
     hear: (wav) => hosted.hear(wav),
     isTrue: (words) => onlyTrueText(first, words) === words,

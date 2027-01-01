@@ -66,4 +66,15 @@ case $(uname -s) in
   Darwin) printf '%s' "$step" | grep -q '"step": "SignIn"' || [ "${BLUEBOX_BRIDGE:-yes}" = no ] || fail "the set-up does not begin: $step" ;;
   *) printf '%s' "$step" | grep -q "This computer is not a Mac" || fail "it does not say that calls need a Mac: $step" ;;
 esac
-echo "GOOD: a stranger's agent can install Bluebox and go on."
+
+# spec/core/agents.md, "Story: Have my AI agent make calls for me / Whoever wants Bluebox gone gets it gone, and hears what is left"
+leave() { in_the_empty_home env VITEST=true BLUEBOX_TEST_STOP_DIR="$home/.bluebox/state" "$bluebox" uninstall "$@" 2>&1 || true; }
+leave | grep -q "Nothing was deleted yet." || fail "it does not say first what goes"
+[ -x "$bluebox" ] && [ -d "$home/.bluebox" ] || fail "the question alone has deleted something"
+gone=$(leave --yes)
+printf '%s' "$gone" | grep -q "Bluebox is gone from this computer." || fail "it did not go: $gone"
+for place in "$bluebox" "$home/.bluebox" "$home/.local/share/bluebox" "$home/.codex/skills/bluebox"; do
+  [ ! -e "$place" ] || fail "it says that it is gone, but $place is still there"
+done
+! grep -q bluebox "$home/.codex/config.toml" || fail "it still stands in the settings of the agent"
+echo "GOOD: a stranger's agent can install Bluebox, go on, and take it off again."

@@ -46,6 +46,7 @@ export interface LiveConversation {
   };
   readonly keypad: Keypad;
   readonly isOver: () => boolean;
+  readonly isOnItsWay?: () => boolean;
   readonly send: (message: Readonly<Record<string, unknown>>) => void;
   readonly onEnding: (outcome: string) => void;
   readonly stopNow: (why: string) => void;
@@ -269,6 +270,7 @@ export function holdLiveConversation(call: LiveConversation) {
     holdMinutes: options.holdMinutes ?? 0,
     soundRate: SOUND_RATE,
     isOver: () => call.isOver() || goodbye.isSaid(),
+    ...(call.isOnItsWay === undefined ? {} : { isOnItsWay: call.isOnItsWay }),
     say: speak,
     keypad: call.keypad,
     log: (text) => progress(`[bluebox] ${text}`),

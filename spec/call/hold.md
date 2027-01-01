@@ -256,11 +256,17 @@ Live ears cost a little for every second, so Bluebox takes the simple way: they 
 
 Bluebox knows the sound of the line by itself. Music, ringing, noise or silence that goes on as before lets the ears rest 3 seconds after the last new sound and 2 seconds after the last words. Every sound that is new, such as a voice or music that stops, opens them again, and in loud noise without music a small change is enough, and they also get the second before it, so no first word is lost. After 30 seconds of rest at most they listen for a moment, in case somebody sounds like the music. So music costs next to nothing, an announcement is paid each time it comes, and 20 minutes on hold with an announcement every 45 seconds are about 7 and a half minutes of listening.
 
-When live ears are not open or go away in the middle of a call, Bluebox cuts out each voice itself and sends it as a piece, as [The Ears](../cloud/ears.md) says. The words of a turn that was open then are sent again and not lost, and neither are words that were said while the live ears were still opening. Live ears hear whole sentences and pieces only parts of them, so Bluebox does not stay with the pieces for the whole call. It tries the live ears again after 4 seconds, then after 15 and then every minute, always in a moment when nobody talks. When they fail again, only the time until that is known is lost. So after the third failure in a row they are only tried again while nobody is there. Live ears that refuse, such as without money, are not tried again. The live line is opened with the first sound of the call, before anybody has picked up, so that it is ready for the first word. Until then nothing is sent and nothing is paid.
+When live ears are not open or go away in the middle of a call, Bluebox cuts out each voice itself and sends it as a piece, as [The Ears](../cloud/ears.md) says. The words of a turn that was open then are sent again and not lost, and neither are words that were said while the live ears were still opening. Live ears hear whole sentences and pieces only parts of them, so Bluebox does not stay with the pieces for the whole call. It tries the live ears again after 4 seconds, then after 15 and then every minute, always in a moment when nobody talks. When they fail again, only the time until that is known is lost. So after the third failure in a row they are only tried again while nobody is there. Live ears that refuse, such as without money, are not tried again. The live line is opened with the first sound of the call, before anybody has picked up, so that it is ready for the first word. On the Mac the sound part is there earlier and gives silence while [the Call window](./index.md) still waits for somebody to press. So there the live line stays closed until Call was pressed or the End button shows. Before that nothing is asked of the hosted service, the waiting costs nothing, and it is no try of the [free call](../cloud/free.md). Until then nothing is sent and nothing is paid.
 
 Thinking costs money, too. While nobody is there the brain is asked only about a menu, at most three times about the same one, and about a voice whose words do not say who it is. Such a question is asked at most 5 times and once more for each minute of waiting. Nothing is fetched from the hosted voice while Bluebox waits.
 
 ```quint
+pure def opensTheEars(hasSound: bool, isOnItsWay: bool): bool =
+  hasSound and isOnItsWay
+
+pure def lawNothingIsAskedWhileTheWindowWaits(hasSound: bool): bool =
+  not(opensTheEars(hasSound, false))
+
 pure val firstQuestions = 5
 pure val secondsAfterANewSound = 3
 pure val secondsAfterWords = 2
