@@ -56,7 +56,7 @@ describe.each([...SIZES, { width: 320, height: 568, scheme: "light" }])("The fir
       AGENT_LINE,
       "Your first call is free. Then $9.99 a month.",
       "about 140 minutes of calls, at about 7 cents a minute",
-      "It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now.",
+      "It needs an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. No Windows and no Android for now. It starts in the US.",
     ]) {
       await expect.element(main().getByText(said, { exact: false }).first()).toBeVisible();
     }

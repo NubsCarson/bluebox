@@ -10,7 +10,7 @@ Everybody gets one real call before paying. It needs no card, it speaks with a r
 
 An account counts by its email address, however the address is written, also after it was deleted and opened again. A Mac counts by a number that the program on it made by chance and keeps. The number itself never leaves the Mac. The program sends only a keyed fingerprint of it, together with its key, and the service keeps only a second keyed fingerprint of that. Both fingerprints, of the address and of the Mac, are kept as long as the account is there, and 180 days after it was deleted. Either one is enough for a no: a new account on a Mac that had its free call has none, and neither has an old account on a new Mac. Without the fingerprint of a Mac there is no free call, so a key alone, in a program of somebody else, does not get one.
 
-One free call runs at a time. Every call that went out is a try, and a wish that was written and not dialed is none. It is none either when the Mac asked in its small window whether to call and nobody [pressed Call](../call/index.md) there. When a try reached nobody, the free call is still there: nobody picked up, only a machine did, the iPhone was not there, or something failed on our side. Three tries are the most. The program on the Mac says how the call ended, because only it knows. When it says nothing, for example because the Mac was switched off, the service decides by itself: a line on which it heard words counts as a call that reached somebody.
+One free call runs at a time. Every call that went out is a try, and a wish that was written and not dialed is none. It is none either when the Mac asked in its small window whether to call and nobody [pressed Call](../call/index.md) there. When a try reached nobody, the free call is still there: nobody picked up, only a machine did, the iPhone was not there, or something failed on our side. Three tries are the most. When all three reached nobody, nobody had a free call, so no page says that it is used. It says: "Your three free tries are used." The program on the Mac says how the call ended, because only it knows. When it says nothing, for example because the Mac was switched off, the service decides by itself: a line on which it heard words counts as a call that reached somebody.
 
 That is only a guess, and the word of the Mac counts more. When the internet breaks in the middle of a call, the Mac cannot say at once that nobody was reached. So it keeps that and says it again before it asks for the next call, and then the free call is there again. What the Mac has said once stays.
 
@@ -138,6 +138,12 @@ pure def freeCallIsThere(ofTheAccount: Past, ofTheMac: Past, hasEverPaid: bool):
 pure def mayGetReady(ofTheAccount: Past, ofTheMac: Past, hasEverPaid: bool): bool =
   freeCallIsThere(ofTheAccount, ofTheMac, hasEverPaid) and not(ofTheAccount.isRunning) and not(ofTheMac.isRunning)
 
+pure def whyItIsGone(ofTheAccount: Past, ofTheMac: Past, hasEverPaid: bool): Plans::FreeCallAnswer =
+  if (ofTheAccount.isUsed or ofTheMac.isUsed or hasEverPaid) Plans::ItIsUsedUp else Plans::TheTriesAreUsed
+
+pure def lawWhoReachedNobodyIsNotToldThatTheyHadTheirCall(ofTheAccount: Past, ofTheMac: Past): bool =
+  (not(ofTheAccount.isUsed) and not(ofTheMac.isUsed)) implies whyItIsGone(ofTheAccount, ofTheMac, false) == Plans::TheTriesAreUsed
+
 pure def lawANewAccountOnTheSameMacGetsNothing(ofTheAccount: Past, ofTheMac: Past, hasEverPaid: bool): bool =
   ofTheMac.isUsed implies not(freeCallIsThere(ofTheAccount, ofTheMac, hasEverPaid))
 
@@ -154,7 +160,7 @@ pure def lawOneFreeCallRunsAtATime(ofTheAccount: Past, ofTheMac: Past, hasEverPa
 
 ### The three minutes begin with their first word, and the service counts them
 
-Nobody loses a second to the ringing. The three minutes begin with the first word that the service hears on the line, and they run on when the call waits on hold. Words that the ears make up in a silent piece of sound are none. The service measures them with its own clock, and never asks the Mac for the time.
+Nobody loses a second to the ringing. The three minutes begin with the first word that the service hears on the line, and they run on when the call waits on hold. Who offers the free call says both before it, the pages, the app and the agent: at most three minutes, and hold music counts. So nobody spends it on a place where everybody waits, without knowing. Words that the ears make up in a silent piece of sound are none. The service measures them with its own clock, and never asks the Mac for the time.
 
 When they are over, the service says so on the open line of the ears. The program at home then lets both sides [finish their sentence](../call/quick.md), says a short goodbye and hangs up. The goodbye was fetched before the call, so it is there even when nothing else works. For 25 seconds more the service still hears, thinks and speaks for this call, so that no word breaks off in the middle. After that it does nothing more for it, whatever the program at home does.
 

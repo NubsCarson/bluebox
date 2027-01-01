@@ -48,6 +48,10 @@ describe("Running Bluebox yourself", () => {
       const tools = path.join(place, "tools/node_modules/.bin");
       fs.mkdirSync(tools, { recursive: true });
       for (const tool of ["npm", "pnpm"]) fs.writeFileSync(path.join(tools, tool), "#!/bin/sh\nsleep 1\n", { mode: 0o755 });
+      const fake = path.join(home, "fake");
+      fs.mkdirSync(fake);
+      const onA = (system: "Darwin" | "Linux") => fs.writeFileSync(path.join(fake, "uname"), `#!/bin/sh\n[ "$1" = -m ] && echo arm64 || echo ${system}\n`, { mode: 0o755 });
+      onA("Darwin");
       const install = (says: string) => {
         const source = path.join(home, "bluebox-main");
         fs.mkdirSync(path.join(source, "packages/cli/src"), { recursive: true });
@@ -57,7 +61,7 @@ describe("Running Bluebox yourself", () => {
           encoding: "utf8",
           env: {
             HOME: home,
-            PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+            PATH: `${fake}:${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
             BLUEBOX_SOURCE: `file://${path.join(home, "source.tar.gz")}`,
             BLUEBOX_VOICES: "no",
           },
@@ -67,6 +71,12 @@ describe("Running Bluebox yourself", () => {
       expect(first).toContain(`${home}/.local/bin/bluebox console\n`);
       expect(first).toContain(`${home}/.local/bin/bluebox do setup_next\n`);
       expect(first).not.toContain("This was an update");
+      onA("Linux");
+      const elsewhere = install("one");
+      expect(elsewhere).toContain("This computer is not a Mac, so nobody can be called from it.");
+      expect(elsewhere).toContain("An AI agent stops here and tells its person: Bluebox belongs on a Mac with an iPhone");
+      expect(elsewhere).not.toContain("setup_next");
+      onA("Darwin");
       fs.writeFileSync(path.join(place, "current/.env"), "BLUEBOX_SIP_HOST=sip.example.com\n", { mode: 0o600 });
       expect(install("two")).toContain("This was an update. The one that is awake makes room for it by itself when no call is running.");
       expect(execFileSync(path.join(home, ".local/bin/bluebox"), { encoding: "utf8" })).toBe("two ~/.local/bin/bluebox");

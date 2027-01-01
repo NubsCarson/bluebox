@@ -457,11 +457,46 @@ private struct House {
         let house = await House()
         await house.program.hasOnlyTheFreeCall()
         await house.desk.gear.look().value
-        #expect(house.desk.gear.headline == Headline("First call free.", "At most 3 minutes. Then $9.99 a month (planned)."))
+        #expect(house.desk.gear.headline == Headline("First call free.", "At most 3 minutes, and hold music counts. Then $9.99 a month (planned)."))
         func account(_ free: String) throws -> Account { try readAccount(Data(#"{"plan":null,"minutesLeft":0,"renewsAt":null,"endsAt":null,"email":"a@example.com","freeCall":{"answer":"\#(free)","triesLeft":1}}"#.utf8)) }
         #expect(try account("ItIsThere").free == .isThere)
         #expect(try account("UsedUpForToday").free == .usedUpForToday)
+        #expect(try account("TheTriesAreUsed").free == .triesAreUsed)
+        #expect(Trouble(HomeTrouble.refused(code: "NO_PLAN", words: "Nobody was called. Your three free tries are used."), otherwise: .stopped).headline.line == "Your three free tries are used.")
         #expect(try account("SomethingNewer").free == nil)
+        #expect(try account("ItIsThere").isOnSale == nil)
+        #expect(try readAccount(Data(#"{"minutesLeft":0,"isOnSale":true}"#.utf8)).isOnSale == true)
+        #expect(try readAccount(Data(#"{"minutesLeft":0,"isOnSale":false}"#.utf8)).isOnSale == false)
+    }
+
+    // spec/core/plans.md, "Story: See what hosting costs / The first call is free, and after it a plan pays"
+    @Test func thePriceIsCalledPlannedOnlyWhileTheServiceSaysThatNothingIsForSale() async {
+        let house = await House()
+        for (isOnSale, words) in [(false, "$9.99 a month (planned)."), (true, "$9.99 a month."), (nil, "$9.99 a month.")] as [(Bool?, String)] {
+            await house.program.hasOnlyTheFreeCall(isOnSale: isOnSale)
+            await house.desk.gear.look().value
+            #expect(house.desk.gear.headline.below.hasSuffix(" Then \(words)"))
+        }
+    }
+
+    // spec/mac/index.md, "Story: See and manage everything without the website / One switch lets Bluebox pick up, and it shows what the program says"
+    @Test func oneSwitchPicksUpAndShowsOnlyWhatTheProgramSays() async throws {
+        let house = await House()
+        let (gear, bin) = (house.desk.gear, house.desk.bin)
+        await gear.look().value
+        #expect(gear.pickingUp?.isOn == false)
+        #expect(gear.pickUpWords.contains("no real caller has tried it yet"))
+        await gear.pickUp(true).value
+        #expect(gear.pickingUp?.isOn == true)
+        #expect(gear.pickUpWords == "Bluebox picks up until midnight, after 3 rings. Everybody in your Contacts rings through. Numbers that are not in them are taken.")
+        await gear.pickUp(false).value
+        #expect(gear.pickingUp?.isOn == false)
+        await house.program.hasOnlyTheFreeCall()
+        await gear.pickUp(true).value
+        #expect(gear.pickingUp?.isOn == false)
+        #expect(bin.note?.words == "Picking up calls is part of the plan.")
+        #expect(try readPickingUp(Data(#"{"isOn":true,"inWords":["Bluebox picks up until 5:00 PM today, after 3 rings."],"messages":[]}"#.utf8)) == PickingUp(isOn: true, words: ["Bluebox picks up until 5:00 PM today, after 3 rings."]))
+        #expect(throws: (any Error).self) { try readPickingUp(Data(#"{"messages":[]}"#.utf8)) }
     }
 
     @Test func namesNumbersAndSavedOnes() async throws {

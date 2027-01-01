@@ -7,8 +7,9 @@ import { one } from "../db.vibe"
 import { viewFree } from "../free/calls.vibe"
 import { json, type Asked, type PlainRoute, type Refused } from "../http.vibe"
 import { keyOf } from "../speech/calls.vibe"
-import { mustWork } from "./gate.vibe"
+import { mustWork, readDesk } from "./gate.vibe"
 import { goOn } from "./keep.vibe"
+import { onSale } from "./sale.vibe"
 import { standingOfKey } from "./standing.vibe"
 
 const OWN_MAC = "SELECT email FROM api_keys JOIN accounts ON accounts.id = ?2 WHERE hash = ?1 AND own_mac = 1"
@@ -27,6 +28,7 @@ effect function whatIsLeft(asked: Asked): Response!Refused {
     paid_until: mayCall ? plan.paidUntil : null,
     ending: mayCall && plan.ending,
     email: mac?.email ?? null,
+    on_sale: onSale(asked.env, try readDesk(asked.env.DB), "Bluebox"),
     free_call: free === null ? null : { answer: free.answer, tries_left: free.triesLeft },
   })
 }

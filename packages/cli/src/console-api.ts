@@ -74,7 +74,7 @@ import {
 import { createErrands, type Errands } from "./errand.ts";
 import { findPlaces } from "./find.ts";
 import { NOT_A_NAME_MESSAGE, nameInTask, readCallerName, saveCallerName } from "./first-words.ts";
-import { describeCallEnds, isTheIPhoneReady, nameNumber, readNames, rememberTheIPhone, type HomeCalls } from "./home-calls.ts";
+import { describeCallEnds, forgetNames, isTheIPhoneReady, nameNumber, readNames, rememberTheIPhone, type HomeCalls } from "./home-calls.ts";
 import { SIGNED_IN_ROUTE, createMacSignIn } from "./mac-key.ts";
 import { SAID_TO_OTHERS, thatWasAMistake } from "./never-list.ts";
 import { offersTheOwnVoice } from "./own-voice-offer.ts";
@@ -475,7 +475,8 @@ async function buildLiveSnapshot(
     awaitingSet.add(pending.callId);
   }
 
-  const policyAuditEvents = snap.policy.auditLog
+  const tries = snap.policy.auditLog.filter(Policy.isShown);
+  const policyAuditEvents = tries
     .slice(-20)
     .reverse()
     .map((entry) => ({
@@ -496,7 +497,7 @@ async function buildLiveSnapshot(
     baseUrl,
     link,
     voice: { ...voiceState, jobs: runningJobs, jobIds: runningJobs.map((job) => job.jobId) },
-    policy: { ...snap.policy, keyring: Policy.emptyKeyring },
+    policy: { ...snap.policy, auditLog: tries, keyring: Policy.emptyKeyring },
     call: callState,
     pairing: { ...snap.pairing, vault: Pairing.emptyTokenVault },
     metadata: {
@@ -1091,9 +1092,12 @@ export function createLiveConsoleApiHandler(options: {
       errands?.forgetWith(callId);
       session.awaitingReply.delete(callId);
     },
-    allForgotten: () => {
+    allForgotten: async () => {
+      errands?.forgetAll();
+      forgetNames(options.store.dataDir);
+      await Effect.runPromise(options.store.forgetWhoWasCalled());
       session.auditEvents.length = 0;
-      appendAudit(session, "call", "Deleted all calls and every word of them", "Human Operator", "Deleted all calls");
+      appendAudit(session, "call", "Deleted all calls with every word, name and number", "Human Operator", "Deleted all calls");
     },
   });
   const voices = createVoicesAtHome({ dataDir: options.store.dataDir, approvals });

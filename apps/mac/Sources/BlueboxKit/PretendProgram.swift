@@ -49,6 +49,7 @@ public actor PretendProgram: HomeService {
     private var provesHangUps = true
     private var count = 0
     private var freeTries: Int?
+    private var picksUp = false
     private let goesBy: Bool
     private let takesTime: Bool
     private let now: @Sendable () -> Date
@@ -162,6 +163,7 @@ public actor PretendProgram: HomeService {
         yeses.append(wishId)
         try isAlive(.beforeTheYes)
         if let refusal { throw refusal }
+        if shelf.account.free == .triesAreUsed { throw HomeTrouble.refused(code: "NO_PLAN", words: "Nobody was called. Your three free tries are used.") }
         if shelf.account.free == .isUsedUp { throw HomeTrouble.refused(code: "NO_PLAN", words: "Nobody was called. Your free call is used.") }
         guard let check, check.wishId == wishId, work == nil else { throw HomeTrouble.refused(code: "wish_changed", words: "") }
         self.check = nil
@@ -250,7 +252,7 @@ public actor PretendProgram: HomeService {
         guard let tries = freeTries, shelf.account.free == .isThere else { return errand }
         let wasUsed = errand.ending != .nobodyPickedUp
         freeTries = tries - 1
-        if wasUsed || tries == 1 { shelf.account = Account(minutesLeft: 0, email: shelf.account.email, free: .isUsedUp) }
+        if wasUsed || tries == 1 { shelf.account = Account(minutesLeft: 0, email: shelf.account.email, free: wasUsed ? .isUsedUp : .triesAreUsed) }
         return errand.with(free: FreeCall(wasUsed: wasUsed, triesLeft: tries - 1))
     }
 
@@ -342,7 +344,7 @@ public actor PretendProgram: HomeService {
         try isAlive()
         guard work == nil else { throw HomeTrouble.refused(code: "still_on_the_line", words: "Nothing was deleted. A call is still running or may still be on the line. End it first.") }
         shelf.calls = []
-        (seen.errands, seen.said) = ([], [:])
+        (seen.errands, seen.said, seen.numbers) = ([], [:], [])
     }
 
     // MARK: Voices
@@ -428,11 +430,21 @@ public actor PretendProgram: HomeService {
         shelf.account = .nobody
     }
 
+    public func pickUp(_ change: PickUpChange) throws -> PickingUp {
+        try isAlive()
+        if change == .on, shelf.account.plan == nil { throw HomeTrouble.refused(code: "NO_PLAN", words: "Picking up calls is part of the plan.") }
+        if change == .on, seen.callerName.isEmpty { throw HomeTrouble.refused(code: "no_name", words: "Ask for it, then do this again with name.") }
+        if change != .look { picksUp = change == .on }
+        return picksUp
+            ? PickingUp(isOn: true, words: ["Bluebox picks up until midnight, after 3 rings.", "Everybody in your Contacts rings through. Numbers that are not in them are taken."])
+            : PickingUp(isOn: false, words: ["Bluebox does not pick up. Your phone just rings."])
+    }
+
     public func has(minutes: Int) { shelf.account = Account(plan: shelf.account.plan ?? "Bluebox", minutesLeft: minutes, renewsAt: shelf.account.renewsAt, email: shelf.account.email) }
 
     /// Somebody without a plan. Their first call is free, and after it the next one needs a plan.
-    public func hasOnlyTheFreeCall() {
-        (freeTries, shelf.account) = (3, Account(minutesLeft: 0, email: "rose@example.com", free: .isThere))
+    public func hasOnlyTheFreeCall(isOnSale: Bool? = false) {
+        (freeTries, shelf.account) = (3, Account(minutesLeft: 0, email: "rose@example.com", free: .isThere, isOnSale: isOnSale))
     }
 
     // MARK: Saved

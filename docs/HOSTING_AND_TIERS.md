@@ -34,7 +34,7 @@ The code is open (MIT), also the code of the hosted service. Anybody may run the
 
 ## 2. What it costs
 
-**Your first call is free. Then $9.99 a month.** The free call lasts at most three minutes and speaks with a ready voice. It needs no card. Each email address and each Mac gets one. When it reached nobody it is still there, for three tries at most. All free calls together cost us at most $10 a day, until the owner changes that. The rules are in [`spec/cloud/free.md`](../spec/cloud/free.md). There is one plan and no free one. Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md), and `bluebox billing plans` prints them without going online.
+**Your first call is free. Then $9.99 a month.** The free call lasts at most three minutes, waiting on hold included, and speaks with a ready voice. It needs no card. Each email address and each Mac gets one. When it reached nobody it is still there, for three tries at most. All free calls together cost us at most $10 a day, until the owner changes that. The rules are in [`spec/cloud/free.md`](../spec/cloud/free.md). There is one plan and no free one. Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md), and `bluebox billing plans` prints them without going online.
 
 | | Price | If you only call | If you only type |
 | --- | ---: | --- | --- |
@@ -151,7 +151,7 @@ One program does the rest, [`scripts/cloud.mjs`](../scripts/cloud.mjs). Without 
 ### Before the first time
 
 1. **You:** if you pick Cerebras for the brain, ask there first: it says that its pay-as-you-go plan is not for production.
-2. **You:** let a lawyer read `/terms` and `/privacy`. Both are drafts.
+2. **You:** fill in the places in square brackets on `/terms` and `/privacy` before sign-ups open: legal name, address and support email, how long the notes are kept, the consent for a voice, the rules of the companies behind it, and which law applies. The top of each page counts what is open.
 3. **You:** at Cartesia, take a paid plan (the free one copies no voices). Switch off training on your data before the first voice goes in. Switch on extra use, or Bluebox goes silent when the plan is used up. Then make a key.
 4. **You:** at Cloudflare, take the Workers Paid plan, $5 a month, and set a spending alert. Then:
    - Storage, R2: switch it on. It asks for a card and costs nothing up to 10 GB. The daily copy of the database goes there.
@@ -282,7 +282,7 @@ Every five minutes the service looks at itself. What needs a person stands on `/
 | --- | --- | --- |
 | Cartesia, the ears or the brain is down | Each job fails and costs nothing. Nothing else steps in, except that a call goes on with one sentence at a time when only the live ears are away. It works again when they do | "The voice is down", with what the company answered: no answer, our key refused, or the plan is used up |
 | One company is slow for a minute | Nothing. One or two bad jobs wake nobody | Nothing |
-| Somebody uses far too much | An account stops at $25 a day, or $10 in its first week. All together stop at the limit you set on `/desk` | At four fifths of the limit, when it is used up, and when a day is three times the busiest one of the week |
+| Somebody uses far too much | An account stops at $25 a day, or $20 in its first week. All together stop at the limit you set on `/desk` | At four fifths of the limit, when it is used up, and when a day is three times the busiest one of the week |
 | Stripe is down | Nobody can buy. Payments that arrive late are compared once a day and put right | "Buying is down" |
 | Money does not fit | Nothing is stopped by itself | "The books do not add up". Press "Stop everything" and look before anybody pays again |
 | A dispute | That account cannot start new work | One mail. Answer in Stripe |

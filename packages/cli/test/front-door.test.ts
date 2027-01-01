@@ -6,10 +6,10 @@ import type { IncomingMessage } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { isFromThisComputer } from "@bluebox/voice";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CLOSED_MESSAGE, callsOfTheOpenBluebox } from "../src/app-calls.ts";
 import { loadConsoleKey } from "../src/index.ts";
-import { REPO_ROOT, invokeCli, knock, withServe, withTmpDir } from "./harness.ts";
+import { REPO_ROOT, invokeCli, knock, withServe, withTmpDir, asIfOn } from "./harness.ts";
 
 const PUBLIC_ADDRESS = "https://bluebox.example.test";
 const SOCKET = {
@@ -131,6 +131,13 @@ const callStart = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "
 
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Go is the only yes: a call that the person or an AI app they connected started goes out, and nothing else is asked"
 describe("Nobody but the person and the AI apps they connected starts a call", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_OPTIONS", asIfOn("darwin"));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   test("a web page, a stranger and a program that was never connected are turned away at every door that could call", async () => {
     await withServe(["--test-voice", "--issuer", PUBLIC_ADDRESS], async ({ url, dir }) => {
       const json = { "content-type": "application/json" };

@@ -38,7 +38,9 @@ const BUSY_TRIES = 4;
 const BUSY_WAIT_MS = 250;
 const MOST_REFUSAL_LETTERS = 4_000;
 
-export const NO_KEY_MESSAGE = `Bluebox needs your Bluebox key for the voice, the ears and the brain: make one on ${CLOUD_ADDRESS}/account and enter it with "pnpm bluebox key add".`;
+const HOW_TO_SIGN_IN = `${process.platform === "darwin" ? 'The easy way: "pnpm bluebox do setup_next" opens the page for it. By hand: make' : "Make"} a key on ${CLOUD_ADDRESS}/account and enter it with "pnpm bluebox key add".`;
+export const NO_KEY_MESSAGE = `This computer is not signed in to Bluebox yet. ${HOW_TO_SIGN_IN}`;
+const KEY_IS_OVER_MESSAGE = `This computer is not signed in to Bluebox any more, its key no longer works. ${HOW_TO_SIGN_IN}`;
 
 export const NOT_SAFE_MESSAGE = "The address of the hosted service must start with https://. Nothing was sent.";
 
@@ -124,8 +126,12 @@ export function saveHostedKey(dataDir: string, { address, key }: HostedAccess): 
   writePrivateFile(keyFile(dataDir), `${JSON.stringify({ address, key }, undefined, 2)}\n`);
 }
 
+export function hasSavedKey(dataDir: string): boolean {
+  return fs.existsSync(keyFile(dataDir));
+}
+
 export function forgetHostedKey(dataDir: string): boolean {
-  const had = fs.existsSync(keyFile(dataDir));
+  const had = hasSavedKey(dataDir);
   fs.rmSync(keyFile(dataDir), { force: true });
   return had;
 }
@@ -214,7 +220,7 @@ function readTrouble(status: number, body: string): HostedTrouble {
   return new HostedTrouble(
     code,
     code === "SIGN_IN"
-      ? `Your Bluebox key does not work any more. Make a new one on ${CLOUD_ADDRESS}/account and enter it with "pnpm bluebox key add".`
+      ? KEY_IS_OVER_MESSAGE
       : scrubSecrets(said ?? (isRefusalCode(code) ? CLOUD_REFUSALS[code].message : NO_ANSWER_MESSAGE)).text,
   );
 }
@@ -223,7 +229,7 @@ export function signsOf({ key, mac }: HostedAccess): Readonly<Record<string, str
   return { authorization: `Bearer ${key}`, ...(mac === undefined ? {} : { [FREE_CALL_HEADER]: mac }) };
 }
 
-const FREE_ANSWERS: ReadonlySet<unknown> = new Set<Plans.FreeCallAnswer>(["ItIsThere", "ItIsUsedUp", "UsedUpForToday", "TooManyAtOnce", "NoFreeCalls"]);
+const FREE_ANSWERS: ReadonlySet<unknown> = new Set<Plans.FreeCallAnswer>(["ItIsThere", "ItIsUsedUp", "TheTriesAreUsed", "UsedUpForToday", "TooManyAtOnce", "NoFreeCalls"]);
 
 export function readFreeCall(value: unknown): FreeCallView | null {
   return isRecord(value) && FREE_ANSWERS.has(value.answer) && typeof value.tries_left === "number"

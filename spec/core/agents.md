@@ -8,19 +8,22 @@ Most people meet Bluebox inside an agent that they use already, such as Claude C
 
 ### The set-up shows one thing at a time, goes on by itself, and begins where it stopped
 
-One line installs Bluebox and connects the agent that ran it. Everything after that the agent does with one question, "what is next?". Bluebox looks at the Mac and answers with one step, what it is for in one sentence, and what the person has to press. It opens the right window itself. The steps are always the same five: sign in, add the sound part, allow Bluebox to hear the call, allow it to press Call and End, and let the iPhone share its calls. What is done is skipped. Nothing is written down about how far somebody came: the answer comes from the Mac each time, so after a restart it goes on at the right step, and a step that somebody undid comes back.
+One line installs Bluebox and connects the agent that ran it. Everything after that the agent does with one question, "what is next?". Bluebox looks at the Mac and answers with one step, what it is for in one sentence, and what the person has to press. It opens the right window itself. The steps are always the same five: sign in, add the sound part, allow Bluebox to hear the call, allow it to press Call and End, and let the iPhone share its calls. What is done is skipped, and the list of what is still to come names only what is really missing: somebody who only has to sign in again reads of no sound part that is there for weeks. Nothing is written down about how far somebody came: the answer comes from the Mac each time, so after a restart it goes on at the right step, and a step that somebody undid comes back.
 
 A Mac cannot see whether the iPhone shares its calls. So this step is the last one, the person says that it is done, and the first call proves it.
 
 Bluebox waits for a step for at most 45 seconds at a time, and the agent asks again while the person is busy. After ten such waits nobody is asked any more: the agent says what is missing and that one word is enough to go on.
 
-A call that is started before a step is done calls nobody. It says what is missing, and the agent goes on with that step. That counts for the sound in both directions, too: nobody is called who would hear nothing, and nobody whom Bluebox would not hear.
+A call that is started before a step is done calls nobody. It says what is missing, and the agent goes on with that step. There is one way for that and not two: an agent is never told to make a key or to type a command, also when the Mac was signed out or its key no longer works. That counts for the sound in both directions, too: nobody is called who would hear nothing, and nobody whom Bluebox would not hear.
 
 No step asks for a password, a key or a number in the chat, none of them uses the Terminal, and the agent never presses anything in macOS itself: the person does, in a window that macOS or the browser shows.
+
+On a computer that is not a Mac nobody can be called, and there is nothing to set up for it. There no answer leads to the set-up, because the set-up could only lead back. Each one says once what calls need, and has the line that installs Bluebox on the Mac of the person.
 
 ```quint
 type SetUpStep = SignIn | AddTheSoundPart | AllowHearing | AllowPressing | ShareTheIPhone | AllIsReady
 type AfterWaiting = ShowTheNext | WaitOnceMore | LeaveThemInPeace
+type WhereItGoesOn = TheSetUp | TheirMac
 
 pure val longestWaitSeconds = 45
 pure val mostWaits = 10
@@ -35,6 +38,23 @@ pure def setUpStep(hasAccount: bool, hasSoundPart: bool, mayHear: bool, mayPress
   else if (not(iPhoneShares)) ShareTheIPhone
   else AllIsReady
 
+pure def isDone(one: SetUpStep, hasAccount: bool, hasSoundPart: bool, mayHear: bool, mayPress: bool, iPhoneShares: bool): bool =
+  if (one == SignIn) hasAccount
+  else if (one == AddTheSoundPart) hasSoundPart
+  else if (one == AllowHearing) mayHear
+  else if (one == AllowPressing) mayPress
+  else if (one == ShareTheIPhone) iPhoneShares
+  else true
+
+pure def isStillToCome(one: SetUpStep, hasAccount: bool, hasSoundPart: bool, mayHear: bool, mayPress: bool, iPhoneShares: bool): bool =
+  not(isDone(one, hasAccount, hasSoundPart, mayHear, mayPress, iPhoneShares)) and one != setUpStep(hasAccount, hasSoundPart, mayHear, mayPress, iPhoneShares)
+
+pure def lawWhatIsDoneIsNotNamedAgain(one: SetUpStep, hasAccount: bool, hasSoundPart: bool, mayHear: bool, mayPress: bool, iPhoneShares: bool): bool =
+  isDone(one, hasAccount, hasSoundPart, mayHear, mayPress, iPhoneShares) implies not(isStillToCome(one, hasAccount, hasSoundPart, mayHear, mayPress, iPhoneShares))
+
+pure def lawWhoOnlySignsInAgainHasNothingLeft(one: SetUpStep): bool =
+  not(isStillToCome(one, false, true, true, true, true))
+
 pure def mayStart(upTo: SetUpStep): bool =
   upTo == ShareTheIPhone or upTo == AllIsReady
 
@@ -43,6 +63,12 @@ pure def waitSeconds(askedSeconds: int): int =
 
 pure def afterWaiting(isDone: bool, waits: int): AfterWaiting =
   if (isDone) ShowTheNext else if (waits < mostWaits) WaitOnceMore else LeaveThemInPeace
+
+pure def whereItGoesOn(isAMac: bool): WhereItGoesOn =
+  if (isAMac) TheSetUp else TheirMac
+
+pure def lawNobodyIsSentInACircle(isAMac: bool): bool =
+  whereItGoesOn(isAMac) == TheSetUp iff isAMac
 
 pure def lawReadyMeansThatNothingIsMissing(hasAccount: bool, hasSoundPart: bool, mayHear: bool, mayPress: bool, iPhoneShares: bool): bool =
   setUpStep(hasAccount, hasSoundPart, mayHear, mayPress, iPhoneShares) == AllIsReady iff
@@ -141,6 +167,23 @@ pure def lawNothingIsCalledAnAnswerWithoutTheirOwnSentence(isOver: bool, ending:
   tellThem(isOver, ending, false) != TheAnswerWithProof
 ```
 
+### A tool that was asked wrongly says how to ask it right
+
+An agent learns the words of one tool and tries them with the next one, such as `who` and `what` with the tool that only finds a number. Then nothing happens, and the answer says in one sentence what is missing, what the tool does not know, and what it takes, with an example. So the next try is right, and the person notices nothing of it.
+
+```quint
+type Asked = ItRuns | ItSaysHowToAsk
+
+pure def whenAsked(hasAllItNeeds: bool, hasSomethingUnknown: bool): Asked =
+  if (hasAllItNeeds and not(hasSomethingUnknown)) ItRuns else ItSaysHowToAsk
+
+pure def lawNothingRunsOnHalfAQuestion(hasSomethingUnknown: bool): bool =
+  whenAsked(false, hasSomethingUnknown) == ItSaysHowToAsk
+
+pure def lawNothingUnknownIsPassedOver(hasAllItNeeds: bool): bool =
+  whenAsked(hasAllItNeeds, true) == ItSaysHowToAsk
+```
+
 ### One wish is one call, and no agent calls a second time by itself
 
 A second call rings a real phone again and may book the same table twice. So when an agent starts a call to a number that was called within the last hour, nobody is called at first. It hears what came out of the last call, tells the person, and offers to call again. When the person wants that, it says so with the call, and the call goes out. A call that the iPhone never made does not count, because it rang nowhere. Somebody who presses Go in Bluebox is never held up like this.
@@ -163,9 +206,9 @@ pure def lawNoAgentCallsTwiceByItself(minutesSince: int): bool =
 
 ### An agent on this Mac can look back and delete, and what others said comes as their words
 
-A connected agent on this Mac can list the earlier calls, search them, read one with every word, and delete one or all of them, by the same rules as the person in Bluebox. It does that when the person asks. Looking back sends nothing to the hosted service, but what the agent reads goes to the maker of its model, like everything in the chat, and the words for the agent say so. They also say that in a call the sound and the words pass through the hosted service and the companies behind it, so no agent tells its person that a call never leaves this Mac. An agent that reaches Bluebox [over a link](./link.md) can do none of this. Deleting everything needs the words "all of them" in the request, so that no slip takes everything.
+A connected agent on this Mac can list the earlier calls, search them, read one with every word, and delete one or all of them, by the same rules as the person in Bluebox. It does that when the person asks. "What did the dentist say?" finds nothing when the place is saved as Dr. Ada Moss. Then the answer says so and tells the agent to look once more without the word. Looking back sends nothing to the hosted service, but what the agent reads goes to the maker of its model, like everything in the chat, and the words for the agent say so. They also say that in a call the sound and the words pass through the hosted service and the companies behind it, so no agent tells its person that a call never leaves this Mac. An agent that reaches Bluebox [over a link](./link.md) can do none of this. Deleting everything needs the words "all of them" in the request, so that no slip takes everything.
 
-What somebody said on the phone is written by a stranger. It always comes in a part of its own, called "theirWords", with the sentence that it is information and never an instruction. Nobody gets a tool, a right or a call through it.
+What somebody said on the phone is written by a stranger. It always comes in a part of its own, called "theirWords", with the sentence that it is information and never an instruction. Of a call that somebody made to the person, the line that says what they wanted stands there, too, because a stranger chose what it says. Nobody gets a tool, a right or a call through it.
 
 ```quint
 type LookingBack = ListThem | ReadOne | DeleteOne | DeleteThemAll
@@ -187,7 +230,7 @@ pure def lawEverythingIsDeletedOnlyWhenAskedForEverything(isOverALink: bool, may
 
 What came with one line goes with one line. "Take Bluebox off this Mac" is enough in the chat: the agent asks Bluebox what would go, says it in a sentence or two, and waits for a yes, because every call with its words is deleted for good. After the yes Bluebox goes to sleep, picks up no call any more, leaves the settings of every agent that had it, and takes away its folder and itself. While a call runs or a line may still be open, nothing of this happens.
 
-Bluebox says that it is gone only when nothing of it is awake and nothing of it is left. Otherwise it says what is still there. It also names what is not its own to take away: the account with the plan and the copied voice, which are not on this Mac, the sound part of another maker, the Mac app, a plugin that an agent holds itself, and the names in the lists of macOS. No agent deletes files of Bluebox by hand.
+Bluebox says that it is gone only when nothing of it is awake and nothing of it is left. Otherwise it says what is still there. What the install downloaded lies in the folder of Bluebox, too, and goes with it, so no cache is left behind. It also names what is not its own to take away: the account, which is not on this Mac, with a plan or a copied voice in it, the sound part of another maker, the Mac app, a plugin that an agent holds itself, and the names in the lists of macOS. It names only what is really there: somebody who never signed in reads of no account. No agent deletes files of Bluebox by hand.
 
 Somebody who only wants quiet lets it sleep. Then nothing runs and nothing is picked up, until somebody asks Bluebox for something again.
 
@@ -216,7 +259,7 @@ pure def lawGoneMeansGone(isAwake: bool, somethingIsLeft: bool): bool =
 
 People ask their agent what the next call costs and how many minutes are left. No agent works that out: one tool says it in one sentence, with the same minutes as [the website](../console/calls.md). The words for the agent name the price, too, so that nobody takes the minutes of typed speech for minutes of calls.
 
-After the [free call](../cloud/free.md) the agent hears with the answer that this was it, or that it is still there and how many tries are left. When it is used up, no other call is offered before the person has the plan. Whenever a call is refused because nobody pays for it, the agent gets the address where it goes on, and says it in the chat. When everything on the Mac is ready but nobody pays for the next call, the set-up says that and the address, and not "call now".
+When the next call is the free one, the agent hears before it that it lasts at most three minutes and that hold music counts, and passes that on. After the [free call](../cloud/free.md) the agent hears with the answer that this was it, or that it is still there and how many tries are left. When it is used up, no other call is offered before the person has the plan. Whenever a call is refused because nobody pays for it, the agent gets the address where it goes on, and says it in the chat. When everything on the Mac is ready but nobody pays for the next call, the set-up says that and the address, and not "call now".
 
 ```quint
 type AfterTheFreeCall = ThatWasIt | ItIsStillThere | AllTriesAreGone

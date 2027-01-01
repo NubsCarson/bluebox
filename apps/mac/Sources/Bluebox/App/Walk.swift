@@ -426,6 +426,10 @@ final class Walk {
         await rest(0.8)
         if let one = all(in: host).first(where: { $0.role == "AXCheckBox" && $0.words == "Ask me before each call" }) { await click(host.convertPoint(fromScreen: NSPoint(x: one.frame.midX, y: one.frame.midY)), in: host) }
         await until("a switch in the gear works") { board.asksFirst }
+        await until("the gear says that picking up is off and new") { find("Until midnight, as you had it last time", in: host) != nil }
+        if let one = all(in: host).first(where: { $0.role == "AXCheckBox" && $0.words == "Pick up calls for me" }) { await click(host.convertPoint(fromScreen: NSPoint(x: one.frame.midX, y: one.frame.midY)), in: host) }
+        await until("the switch for picking up shows what the program says") { desk.gear.pickingUp?.isOn == true && find("Bluebox picks up until midnight", in: host) != nil }
+        await desk.gear.pickUp(false).value
         await press("Hold to delete", in: host)
         await rest(0.5)
         check("a short press deletes nothing", (try? await program.calls(search: "", before: nil).calls.count) ?? 0 > 10)

@@ -6,13 +6,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, test } from "vitest";
-import { PLANS_PAGE, PRESS_CALL } from "@bluebox/core";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { INSTALL_LINE, NOT_A_MAC, PLANS_PAGE, PRESS_CALL } from "@bluebox/core";
 import { CONTACTS_JXA_SCRIPT, searchContacts } from "@bluebox/mcp";
 import { getTheSoundPart } from "../src/agent-set-up.ts";
 import { lookInContacts } from "../src/in-contacts.ts";
 import { runTheScript } from "./contacts-rig.ts";
-import { withTmpDir } from "./harness.ts";
+import { withCloud } from "./cloud-rig.ts";
+import { REPO_ROOT, asIfOn, serveIn, withTmpDir } from "./harness.ts";
 import { withStranger, type Stranger } from "./stranger.ts";
 
 type Said = Readonly<Record<string, unknown>> & { readonly theirWords?: { readonly about: string; readonly words: unknown } };
@@ -38,7 +39,88 @@ async function getReady(stranger: Stranger): Promise<void> {
   expect((await use(stranger, "setup_next", { iPhoneIsOn: true })).isReady).toBe(true);
 }
 
+const run = (...words: readonly string[]) =>
+  promisify(execFile)(process.execPath, [path.join(REPO_ROOT, "packages/cli/src/main.ts"), ...words], { encoding: "utf8" }).then(
+    ({ stdout }) => stdout,
+    (cause: unknown) => (cause as { readonly stderr: string }).stderr.replace(/^error: /, ""),
+  );
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("Bluebox inside an AI agent", () => {
+  // spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
+  test("on a computer that is not a Mac no answer leads in a circle, and each has the line for the Mac of the person", async () => {
+    vi.stubEnv("NODE_OPTIONS", asIfOn("linux"));
+    await withTmpDir((dir) =>
+      serveIn(dir, [], async () => {
+        for (const [tool, asked, says] of [
+          ["setup_next", {}, NOT_A_MAC],
+          ["call_start", { who: "+19375550111", what: "Ask when they open." }, `Nobody was called. ${NOT_A_MAC}`],
+          ["plan_status", {}, "This computer is not signed in to Bluebox yet. The first call is free"],
+          ["voice_list", {}, "This computer is not signed in to Bluebox yet. Once it is signed in, ready voices speak at once"],
+          ["voice_speak", { text: "Hello." }, "This computer is not signed in to Bluebox yet."],
+          ["call_rehearse", { destination: "+19375550111", objective: "Ask when they open." }, "This computer is not signed in to Bluebox yet."],
+          ["place_find", { words: "plumber", place: "Dayton, Ohio" }, "Nobody was called. This computer is not signed in to Bluebox yet."],
+        ] as const) {
+          const { error, message } = JSON.parse(await run("do", tool, JSON.stringify(asked), "--data-dir", dir)) as { readonly error: string; readonly message: string };
+          expect(error, tool).toBe("NOT_AVAILABLE");
+          expect(message.startsWith(says), message).toBe(true);
+          expect(message).toContain(INSTALL_LINE);
+          expect(message).not.toMatch(/setup_next|key add/);
+        }
+        const now = JSON.parse(await run("do", "call_start", JSON.stringify({ who: "911", what: "Send an ambulance." }), "--data-dir", dir)) as { readonly state: string; readonly reason: string };
+        expect(now).toMatchObject({ state: "no", reason: expect.stringMatching(/911/) as string });
+        for (const command of ["setup", "doctor"]) {
+          const says = await run(command, "--data-dir", dir);
+          expect(says).toContain(`Phone calls: ${NOT_A_MAC} So nobody can be called from here`);
+          expect(says).not.toMatch(/setup_next|BlackHole|BlueboxHelper/);
+        }
+      }),
+    );
+  }, 120_000);
+
+  // spec/voice/index.md, "Story: Speak, listen and think with my own Bluebox key / Everything that speaks, listens or thinks is hosted, and nothing local steps in for it"
+  test("the voices are the hosted ones, an agent can speak with each of them, and before signing in it hears when they come", async () => {
+    vi.stubEnv("NODE_OPTIONS", asIfOn("darwin"));
+    await withCloud((cloud) =>
+      withTmpDir(async (dir) => {
+        const ask = async (tool: string, asked: Readonly<Record<string, unknown>> = {}) => JSON.parse(await run("do", tool, JSON.stringify(asked), "--data-dir", dir)) as Said;
+        expect(await ask("voice_list")).toEqual({ error: "NOT_AVAILABLE", message: expect.stringMatching(/^This Mac is not signed in to Bluebox yet\. Once it is signed in, ready voices speak at once, .*Use setup_next now/) as string, details: { reason: "NO_KEY" } });
+        cloud.give(dir);
+        const { voices } = (await ask("voice_list")) as unknown as { readonly voices: readonly { readonly voiceId: string; readonly name: string; readonly isYourOwn: boolean }[] };
+        expect(voices.map(({ voiceId }) => voiceId)).toEqual(cloud.voices.map(({ id }) => id));
+        for (const { voiceId } of voices) expect(await ask("voice_speak", { text: "Hello.", voiceId })).toMatchObject({ voiceId, mimeType: "audio/wav" });
+        expect(cloud.of("/tts/bytes").map(({ fields }) => fields.voice)).toEqual(voices.map(({ voiceId }) => voiceId));
+        expect(JSON.stringify(voices)).not.toMatch(/af_heart|Daemon|Engine/);
+        expect(await ask("voice_speak", { text: "Hello.", voiceId: "af_nobody" })).toMatchObject({ error: "STATE_REJECTED" });
+        cloud.refuse = () => "SIGN_IN";
+        expect((await ask("voice_list")).message).toMatch(/^This Mac is not signed in to Bluebox any more\..*Use setup_next now/);
+      }),
+    );
+  }, 120_000);
+
+  test("doctor and setup say in plain words what is missing and name the easy way, and a folder that cannot be written is named with what helps", async () => {
+    vi.stubEnv("NODE_OPTIONS", asIfOn("darwin"));
+    vi.stubEnv("BLUEBOX_COMMAND", "~/.local/bin/bluebox");
+    await withTmpDir(async (dir) => {
+      for (const command of ["setup", "doctor"]) {
+        const says = await run(command, "--data-dir", path.join(dir, "bluebox"));
+        expect(says).toContain("The easy way, one step after the other: ~/.local/bin/bluebox do setup_next");
+        expect(says).toContain("[NOT YET] Your account: This computer is not signed in to Bluebox yet.");
+        expect(says).toContain(`The part that carries the sound of a call: `);
+        expect(says).not.toMatch(/Sound Bridge|Continuity|Accessibility not|modelPriority|ElizaOS|OPT\]|TODO|dataDir|pnpm/);
+      }
+      expect(await run("help")).toMatch(/^Usage: ~\/\.local\/bin\/bluebox <command>/);
+      expect(await run("help", "uninstall")).toContain("Usage: ~/.local/bin/bluebox uninstall [--yes]");
+      fs.writeFileSync(path.join(dir, "file"), "");
+      const closed = path.join(dir, "file", "bluebox");
+      for (const words of [["do", "calls_list"], ["serve", "--port", "0"]]) expect(await run(...words, "--data-dir", closed)).toContain(`Bluebox cannot write into ${closed}, where it keeps calls and settings. An AI agent in a sandbox asks for leave`);
+    });
+  }, 120_000);
+
+
   // spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
   test("a stranger is led through five steps that go on by themselves, and after a restart the next one is there", async () => {
     await withStranger(
@@ -81,6 +163,12 @@ describe("Bluebox inside an AI agent", () => {
           expect(await use(stranger, "setup_next", { openAgain: true })).toMatchObject({ isReady: false, step });
           fs.rmSync(path.join(stranger.dir, mark));
         }
+        stranger.person.isThere = false;
+        stranger.cloud.refuse = () => "SIGN_IN";
+        const signedOut = await use(stranger, "call_start", AT_LUIGIS);
+        expect(signedOut).toMatchObject({ details: { reason: "SIGN_IN" }, message: expect.stringMatching(/^Nobody was called\. This Mac is not signed in to Bluebox any more\. Use setup_next/) as string });
+        expect(String(signedOut.message)).not.toMatch(/key|account/);
+        expect(await use(stranger, "setup_next", { openAgain: true })).toMatchObject({ isReady: false, step: "SignIn", number: 1, stillToCome: [] });
         expect(stranger.events().filter((event) => event.startsWith("dialed"))).toEqual([]);
         expect(fs.existsSync(path.join(stranger.dir, "refused"))).toBe(false);
       },
@@ -156,7 +244,7 @@ describe("Bluebox inside an AI agent", () => {
       stranger.cloud.left = 0;
       stranger.cloud.freeCall = { answer: "ItIsThere", tries_left: 3 };
       await getReady(stranger);
-      expect(await use(stranger, "plan_status")).toMatchObject({ freeCallIsThere: true, says: expect.stringContaining("Your first call is free, at most 3 minutes. You have 3 tries for it.") as string, aCallCosts: "about 7 cents a minute" });
+      expect(await use(stranger, "plan_status")).toMatchObject({ freeCallIsThere: true, says: expect.stringContaining("Your first call is free, at most 3 minutes, and hold music counts. You have 3 tries for it.") as string, aCallCosts: "about 7 cents a minute" });
       const over = await callToTheEnd(stranger, AT_LUIGIS);
       expect(over).toMatchObject({ tell: "TheAnswerWithProof", freeCall: `That was your free call. Calls go on for $9.99 a month, about 140 minutes of calls: ${PLANS_PAGE}` });
       expect(over.afterwards).toBeUndefined();

@@ -170,7 +170,7 @@ import Testing
         #expect(walk.mac.facts.account == .free)
         #expect(!walk.scenes.contains(.accountPlans) && !walk.scenes.contains(.accountNoPlan))
         #expect(!walk.orders.contains(.showPlans))
-        #expect(SetUpWords.of(.account).text?.contains("Your first call is free. Then $9.99 a month (planned).") == true)
+        #expect(SetUpWords.of(.account).text?.contains("Your first call is free. Then $9.99 a month.") == true)
     }
 
     @Test func theExamplesAreMeantForThePersonAndNameNobody() {

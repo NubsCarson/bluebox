@@ -65,6 +65,10 @@
   text-transform: uppercase;
 }
 
+.bb-early p {
+  overflow-wrap: anywhere;
+}
+
 .bb-early noscript {
   display: grid;
   gap: 4px;

@@ -152,7 +152,7 @@ const ANSWER_WORDS: ReadonlySet<unknown> = new Set<AnswerWord>(["GotIt", "TheySa
 const PLACE_STATES: ReadonlySet<unknown> = new Set<CalledPlace["state"]>(["waiting", "calling", "done", "skipped"]);
 const SPEAKERS: Readonly<Record<string, Turn["who"]>> = { TurnAgent: "bluebox", TurnCaller: "them" };
 
-const FREE_ANSWERS: readonly Plans.FreeCallAnswer[] = ["ItIsThere", "ItIsUsedUp", "UsedUpForToday", "TooManyAtOnce", "NoFreeCalls"];
+const FREE_ANSWERS: readonly Plans.FreeCallAnswer[] = ["ItIsThere", "ItIsUsedUp", "TheTriesAreUsed", "UsedUpForToday", "TooManyAtOnce", "NoFreeCalls"];
 
 type Fields = Readonly<Record<string, unknown>>;
 

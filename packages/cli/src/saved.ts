@@ -4,6 +4,7 @@ import { WishRules, isRecord, tryParseJson, type SavedErrand } from "@bluebox/co
 import { randomOpaqueToken } from "@bluebox/mcp";
 import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import type { HomeAnswer } from "./home-calls.ts";
+import { noToASecret } from "./ordinary.ts";
 
 const SAVED_FILE = "saved-errands.json";
 export const MOST_WHO_LETTERS = 200;
@@ -46,5 +47,7 @@ export function answerSaved(dataDir: string, method: string, asked: Readonly<Rec
   }
   if (who === "" && what === "") return { ok: false, error: "invalid_payload", message: "Write who to call or what for." };
   if (who.length > MOST_WHO_LETTERS || what.length > MOST_WHAT_LETTERS) return { ok: false, error: "invalid_payload", message: "That is too long to save." };
+  const secret = noToASecret(who) ?? noToASecret(what);
+  if (secret !== undefined) return { ok: false, error: "invalid_payload", message: `Nothing was saved. ${secret.reason.split(". ")[0] ?? ""}. Take it out and try again.` };
   return write(dataDir, [{ savedId: savedId !== "" && others.length < saved.length ? savedId : `saved-${randomOpaqueToken(9)}`, name, who, what }, ...others]);
 }

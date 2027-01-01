@@ -11,7 +11,7 @@ updated: 2026-12-31
 ---
 
 ::: short
-Bluebox is not open yet. When it is, give it the calls that are only a question: opening hours, a form, a ride, whether somebody repairs that kind of chair. Keep the ones where they ask who you are. An AI has no paper, no right and no patience for "how is she really doing?" You have.
+<<open? Give Bluebox :: Bluebox is not open yet. When it is, give it>> the calls that are only a question: opening hours, a form, a ride, whether somebody repairs that kind of chair. Keep the ones where they ask who you are. An AI has no paper, no right and no patience for "how is she really doing?" You have.
 :::
 
 ## Good calls to give away
@@ -55,9 +55,9 @@ A: She needs an iPhone and a Mac with an Apple chip, and somebody who sets it up
 Q: Whose number do they see?
 A: Yours. It calls over your iPhone. When they call back, they reach you and not a robot.
 Q: Can it wait on hold with Medicare for me?
-A: We don't promise that yet, no real call has shown it. And Medicare wants to talk to you or to her anyway. [What helps against the music today](/blog/stop-waiting-on-hold).
+A: We don't promise that yet. It has waited on hold in real calls to our own test line, and nowhere else. And Medicare wants to talk to you or to her anyway. [What helps against the music today](/blog/stop-waiting-on-hold).
 Q: What does it cost?
-A: {{first-call}} The first one is [at most 3 minutes long and needs no card](/for/your-first-call). After that a call minute is {{minute}}. [All prices](/prices).
+A: {{first-call}} The first one is [at most 3 minutes long, hold music counts, and it needs no card](/for/your-first-call). After that a call minute is {{minute}}. [All prices](/prices).
 :::
 
 ::: bluebox

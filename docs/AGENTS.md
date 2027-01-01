@@ -1,6 +1,6 @@
 # Bluebox in Your AI Agent
 
-Somebody with a Mac and an iPhone pastes one line into the agent they already use. The agent installs Bluebox, leads them through five small steps, and from then on "call Luigi's and get me a table for 4" is enough. The rules behind this are in [`spec/core/agents.md`](../spec/core/agents.md), and the words that every agent gets are in [`skills/bluebox/SKILL.md`](../skills/bluebox/SKILL.md).
+Somebody who has an iPhone and a Mac with an Apple chip and macOS 14.4 or newer pastes one line into the agent they already use. The agent installs Bluebox, leads them through five small steps, and from then on "call Luigi's and get me a table for 4" is enough. The rules behind this are in [`spec/core/agents.md`](../spec/core/agents.md), and the words that every agent gets are in [`skills/bluebox/SKILL.md`](../skills/bluebox/SKILL.md).
 
 ```text
 Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
@@ -80,10 +80,12 @@ The install line takes what is on the **main** branch in that minute, and so do 
 1. Before the merge, on a Mac and on Linux: `bash scripts/try-install.sh`. It installs the folder as it stands into an empty home, looks whether an agent can go on from there, calls nobody and cleans up. After the push once more with `--branch <branch>`, which takes what GitHub gives out.
 2. The hosted service is open, and its page `/mac/` signs a Mac in.
 3. Raise `version` in `package.json`, in the five manifests of `plugins/bluebox`, and nowhere else. A test compares them. Without a new number nobody who has the package gets the new one.
-4. Merge to main. From this moment on strangers get it.
-5. At once: `bash scripts/try-install.sh --released`. It does the same with the line from the internet. When it does not say GOOD, take the merge back.
-6. `https://blueboxphone.com/SKILL.md` gives the same words as `skills/bluebox/SKILL.md`.
-7. Only then tell people.
+4. Take "(planned)" and "not open yet" out of the README and the docs: `grep -n "(planned)\|not open yet" README.md docs/*.md` shows where they stand. The pages of the service, the Mac app and the program need no change: they ask the service whether the plan is for sale.
+5. Merge to main. From this moment on strangers get it.
+6. At once: `bash scripts/try-install.sh --released`. It does the same with the line from the internet. When it does not say GOOD, take the merge back.
+7. `https://blueboxphone.com/SKILL.md` gives the same words as `skills/bluebox/SKILL.md`.
+8. `"open": true` in `site/data/truth.json`, then build, check and publish the website. From then on `/get` and `/how` show the line above, and no page says "not open yet" any more.
+9. Only then tell people.
 
 To try a branch before the merge, without a stranger seeing it: `bash scripts/try-install.sh --branch <branch>`, when the branch is on GitHub. It uses an empty home and cleans up. Somebody who wants to keep that version on their own Mac runs:
 

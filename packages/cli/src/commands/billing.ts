@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"
-import { CALL_PRICE, CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, aboutCallMinutes, formatMicros } from "@bluebox/core";
+import { CALL_PRICE, CLOUD_ITEMS, CLOUD_METERS, PLANS_PAGE, PLAN_PRICE, Plans, aboutCallMinutes, formatMicros } from "@bluebox/core";
 import { defineCommand } from "../runner.ts";
 
 function describeItem(item: Plans.Item): string {
@@ -41,8 +41,8 @@ export const billingCommand = defineCommand({
         prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter) })),
       },
       lines: [
-        `Your first call is free. Then ${PLAN_PRICE} a month (planned).`,
-        "What hosted Bluebox costs, once it is open:",
+        `Your first call is free. Then ${PLAN_PRICE} a month. Whether it is open yet stands here: ${PLANS_PAGE}`,
+        "What hosted Bluebox costs:",
         ...CLOUD_ITEMS.map(describeItem),
         "What use costs there:",
         `  A call: ${CALL_PRICE}`,

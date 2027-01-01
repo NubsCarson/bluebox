@@ -18,7 +18,7 @@ import {
   type RequestId,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import AjvImport, { type ValidateFunction } from "ajv";
+import AjvImport, { type ErrorObject, type ValidateFunction } from "ajv";
 import { BLUEBOX_VERSION, tryParseJson } from "@bluebox/core";
 import {
   BodyTooLargeError,
@@ -33,6 +33,11 @@ interface AjvConstructor {
   new (options?: { readonly allErrors?: boolean; readonly strict?: boolean }): {
     compile(schema: Record<string, unknown>): ValidateFunction;
   };
+}
+
+/** @throws {never} */
+export function thisIsAMac(): boolean {
+  return process.platform === "darwin";
 }
 
 function resolveAjvConstructor(): AjvConstructor {
@@ -52,6 +57,29 @@ function resolveAjvConstructor(): AjvConstructor {
 const AjvCtor = resolveAjvConstructor();
 const sharedAjv = new AjvCtor({ allErrors: true, strict: false });
 
+const KINDS: Readonly<Record<string, string>> = { string: "a text", integer: "a whole number", number: "a number", boolean: "true or false", array: "a list", object: "one JSON object" };
+
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / A tool that was asked wrongly says how to ask it right"
+function inPlainWords({ instancePath, keyword, params, message }: ErrorObject): string {
+  const field = instancePath.slice(1).replaceAll("/", " ") || "the input";
+  const told = params as Readonly<Record<string, unknown>>;
+  const limit = String(told.limit);
+  const words: Readonly<Record<string, string>> = {
+    required: `${String(told.missingProperty)} is missing`,
+    additionalProperties: `it does not know ${String(told.additionalProperty)}`,
+    type: `${field} has to be ${KINDS[String(told.type)] ?? String(told.type)}`,
+    enum: `${field} has to be one of ${Array.isArray(told.allowedValues) ? told.allowedValues.join(", ") : ""}`,
+    minLength: `${field} is empty or too short`,
+    maxLength: `${field} is too long, at most ${limit} letters`,
+    minItems: `${field} is empty`,
+    maxItems: `${field} has too many, at most ${limit}`,
+    minimum: `${field} has to be at least ${limit}`,
+    maximum: `${field} has to be at most ${limit}`,
+    pattern: `${field} has letters or signs that are not allowed there`,
+  };
+  return words[keyword] ?? `${field} ${message ?? "is not right"}`;
+}
+
 export interface ValidationOutcome {
   readonly ok: boolean;
   readonly errors: readonly string[];
@@ -64,12 +92,7 @@ export function compileStrictSchema(schema: Record<string, unknown>): (input: un
     if (valid) {
       return { ok: true, errors: [] };
     }
-    const errors = (validate.errors ?? []).map((err) => {
-      const pathLabel = err.instancePath ? err.instancePath : "input";
-      const detail = err.message ?? "invalid value";
-      return `${pathLabel}: ${detail}`;
-    });
-    return { ok: false, errors };
+    return { ok: false, errors: (validate.errors ?? []).map(inPlainWords) };
   };
 }
 

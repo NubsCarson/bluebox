@@ -144,6 +144,35 @@
   opacity: var(--come);
 }
 
+.bb-line .bb-doors {
+  position: relative;
+  grid-area: 2 / 3;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  opacity: var(--come);
+}
+
+.bb-line .bb-doors .bb-form {
+  align-self: stretch;
+  max-width: 560px;
+  opacity: 1;
+}
+
+.bb-stage[data-agent] .bb-get small {
+  display: none;
+}
+
+.bb-stage[data-agent="both"] .bb-doors {
+  align-self: end;
+}
+
+.bb-stage[data-agent="both"] .bb-right {
+  padding-bottom: 150px;
+}
+
 .bb-stage[data-form] .bb-get {
   width: var(--w);
   flex-direction: column;
@@ -366,6 +395,39 @@
     align-self: center;
   }
 
+  .bb-stage[data-agent="both"] .bb-agent {
+    display: none;
+  }
+
+  .bb-stage[data-agent="both"] .bb-right {
+    padding-bottom: 40px;
+  }
+
+  .bb-agent {
+    gap: 4px;
+    font-size: 13px;
+  }
+
+  .bb-line .bb-agent .bb-field {
+    display: flex;
+  }
+
+  .bb-line .bb-agent .bb-field input {
+    height: 30px;
+    padding: 0 8px 0 12px;
+    background: none;
+  }
+
+  .bb-line .bb-agent .bb-field button {
+    height: 30px;
+    padding: 0 14px;
+    border: 0;
+  }
+
+  .bb-agent .bb-kept:not([data-said]) {
+    display: none;
+  }
+
   .bb-name-of {
     font-size: 11px;
     letter-spacing: -0.02em;
@@ -494,6 +556,26 @@
     font-size: 15px;
   }
 
+  .bb-line .bb-doors {
+    grid-area: 4 / 1;
+    align-self: stretch;
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+
+  .bb-line .bb-doors .bb-form {
+    max-width: none;
+    padding-bottom: 0;
+  }
+
+  .bb-stage[data-agent="both"] {
+    --k: clamp(40px, min(var(--w) * 0.8, (100svh - 590px) / 4.4, 12svh), 170px);
+  }
+
+  .bb-stage[data-agent="both"] .bb-right {
+    padding-bottom: 6px;
+  }
+
   .bb-stage[data-form] .bb-pad {
     grid-area: 5 / 1;
   }
@@ -513,6 +595,34 @@
 
   .bb-name-of {
     font-size: 13px;
+  }
+}
+
+@media (width <= 860px) and (aspect-ratio <= 11 / 10) and (height <= 720px) {
+  .bb-stage[data-agent="both"] .bb-agent .bb-kept:not([data-said]) {
+    display: none;
+  }
+
+  .bb-stage[data-agent="both"] .bb-note p:first-child {
+    font-weight: 500;
+  }
+
+  .bb-stage[data-agent="both"] .bb-note {
+    font-size: 14px;
+    gap: 0;
+    padding: 0 0 6px;
+  }
+
+  .bb-stage[data-agent="both"] .bb-doors {
+    gap: 6px;
+  }
+
+  .bb-stage[data-agent="both"] .bb-doors .bb-form {
+    gap: 4px;
+  }
+
+  .bb-stage[data-agent="both"] .bb-field input, .bb-stage[data-agent="both"] .bb-field button {
+    height: 40px;
   }
 }
 

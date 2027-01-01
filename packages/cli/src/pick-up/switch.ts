@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { NOT_A_NAME_MESSAGE, readCallerName, saveCallerName } from "../first-words.ts";
 import { deskAtWork, getReadyForACaller, ownerOf, startTheDesk, voiceForCallers, whyThisMacCannotPickUp } from "./desk.ts";
 import { askForTheCall } from "./line.ts";
-import { wasPickedUp } from "./rings.ts";
+import { talkedWithCallers, wasPickedUp } from "./rings.ts";
 import { isOnNow, readUntil, readWishToPickUp, saveWishToPickUp, type ContactsWish, type PickUpWish } from "./wish.ts";
 import { whyNotToTell } from "./words.ts";
 
@@ -109,6 +109,11 @@ export async function listTaken(store: BlueboxStoreHandle): Promise<readonly Tak
     const { answer, urgent } = tryParseJsonRecord(metadataJson) ?? {};
     return { callId, from: destination, at: createdAt, isRunning: endedAt === undefined, isUrgent: urgent === 1, line: typeof answer === "string" ? answer : "" };
   });
+}
+
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+export async function talkedToday(store: BlueboxStoreHandle): Promise<number> {
+  return talkedWithCallers(await Effect.runPromise(store.listAllCalls()), Date.now());
 }
 
 export async function takeOver(store: BlueboxStoreHandle): Promise<TakenMessage | undefined> {

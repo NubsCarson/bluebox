@@ -2,7 +2,7 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import type { FreeCallView, Plans } from "@bluebox/core"
 import { freeCallsMayStart } from "../../gen/cloud__desk.ts"
-import { freeCallIsThere, mostTries, type FreeMoney } from "../../gen/cloud__free.ts"
+import { freeCallIsThere, mostTries, whyItIsGone, type FreeMoney } from "../../gen/cloud__free.ts"
 import { readKey } from "../access/account.vibe"
 import { macIn, marksOf } from "../access/marks.vibe"
 import { network } from "../access/tries.vibe"
@@ -28,7 +28,7 @@ export effect function viewFree(
   const { ofTheAccount, ofTheMac, running } = try readFree(db, who)
   const triesLeft = Math.max(0, mostTries - Math.max(ofTheAccount.tries, ofTheMac.tries))
   if (!freeCallIsThere(ofTheAccount, ofTheMac, hasEverPaid)) {
-    return { answer: "ItIsUsedUp", triesLeft: 0 }
+    return { answer: whyItIsGone(ofTheAccount, ofTheMac, hasEverPaid), triesLeft: 0 }
   }
   const desk = try readDesk(db)
   if (!freeCallsMayStart(deskState(desk))) {

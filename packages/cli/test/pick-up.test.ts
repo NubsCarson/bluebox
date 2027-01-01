@@ -130,6 +130,35 @@ describe('Bluebox picks up on the Mac (spec/call/pickup.md, "Story: Let Bluebox 
     });
   }, A_TEST);
 
+  // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+  test('strangers together have thirty minutes a day: a talk ends when they are over, and then the phone just rings (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', async () => {
+    await withRingingMac(async (mac) => {
+      const longTalk = { callId: "call-in-before", idempotencyKey: "call-in-before", destination: "+14155550199", voiceId: "", mode: "MacContinuity", status: "CallCompleted", objective: "", systemPrompt: "", transport: "MacContinuity", remoteCallId: "", recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 2, outcome: "completed", metadataJson: JSON.stringify({ pickedUp: 1, talkedSeconds: 1_738 }) } as const;
+      const before = Date.now() - 7_200_000;
+      await withBlueboxStore(mac.dir, (store) => Effect.runPromise(store.upsertCallRecord({ ...longTalk, createdAt: before, updatedAt: before, endedAt: before + 1_740_000 })));
+      mac.cloud.reply = () => "What can I pass on?";
+      const desk = await mac.waiting();
+      mac.somebodyCalls();
+      await until(() => mac.spoken().length > 0, 20_000);
+      const began = performance.now();
+      for (let words = 1; mac.has("on-call") && words < 20; words += 1) {
+        await mac.says(`And that is point ${String(words)} of my long story.`);
+        await pause(5_000);
+      }
+      expect(performance.now() - began).toBeLessThan(85_000);
+      expect(mac.spoken().join(" ")).toContain("I have to hang up now, but I'll pass on what you said. Goodbye.");
+      await until(() => desk.seen().includes("The call is over"), 10_000);
+      expect((await mac.pickUp("status")).out).toContain("The 30 minutes a day for callers are used up, so your phone just rings for now.");
+      const steps = mac.steps().length;
+      mac.somebodyCalls("+1 (415) 555-0143");
+      await pause(8_000);
+      expect(mac.steps()).toHaveLength(steps);
+      expect(mac.has("rings")).toBe(true);
+      mac.set("rings", undefined);
+      await desk.end();
+    });
+  }, 180_000);
+
   test('what callers may be told counts for the time it was said for, and next week nobody hears it (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', async () => {
     await withRingingMac(async (mac) => {
       const notes = async (...asked: readonly string[]) => {

@@ -1,4 +1,5 @@
 import { FIRST_CALL } from "../pages.ts";
+import { IS_OPEN } from "../today.ts";
 import { DAVE, type Film, type Look, type Move, type Rgb } from "./pool.ts";
 
 const rgb = (hex: string): Rgb => {
@@ -64,6 +65,7 @@ export interface Scene {
   readonly beats: readonly Beat[];
   readonly note: Note;
   readonly form?: boolean;
+  readonly agent?: boolean;
   readonly get?: string;
   readonly again?: readonly Scene[];
 }
@@ -115,31 +117,33 @@ export const LEAVING: Readonly<Record<string, Scene>> = {
 
 const PRICE: Beat = { loud: 1.25, l: "$9.99\nA MONTH", r: "ABOUT 7¢\nA MINUTE", both: "$9.99\nA MONTH.\nABOUT 7¢\nA MINUTE.", picture: SALE, aloud: "$9.99 a month, and about 7 cents a call minute. Planned prices." };
 const FREE: Beat = { l: "YOUR\nFIRST CALL\nIS FREE.", r: "THEN\n$9.99\nA MONTH.", both: "YOUR FIRST CALL\nIS FREE. THEN\n$9.99 A MONTH.", aloud: FIRST_CALL.join(" ") };
-const NEEDS: Note = ["Needs an iPhone, and a Mac with an Apple chip.", "Planned price. In the US first. Not open yet."];
+const HOW_FREE = ["First call: 3 minutes, hold music counts, no card", "/for/your-first-call"] as const;
+const NEEDS: Note = ["Needs an iPhone, and a Mac with an Apple chip.", IS_OPEN ? "Planned price. It starts in the US." : "Planned price. In the US first. Not open yet.", HOW_FREE];
+const NOT_YET = IS_OPEN ? "Starts in the US" : "Not open yet";
 const LEGAL = [["Privacy", "/privacy"], ["Terms", "/terms"]] as const;
 const WRITE_TO_US = ["Tell us on GitHub. Everybody can read it", "https://github.com/NubsCarson/bluebox/issues"] as const;
-const HOW_FREE = ["First call: at most 3 minutes, no card", "/for/your-first-call"] as const;
 
 export const SHORT: Readonly<Record<string, Scene>> = {
   "/prices": {
     world: sale,
-    get: "Not open yet",
+    get: NOT_YET,
     note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan, planned price. More problems? Add $10, $25 or $100.", HOW_FREE],
     beats: [{ ...PRICE, moves: [TAPE], stay: 3.6 }, { l: "BUT WAIT.", r: "THE FIRST\nONE IS\nFREE.", stay: 2.4, picture: SALE, moves: [TAPE] }, { ...FREE, picture: SALE, moves: [WORN] }],
-    again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Planned prices. They were planned last time, too."], { picture: SALE, moves: [TAPE] }), get: "Not open yet" }],
+    again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Planned prices. They were planned last time, too."], { picture: SALE, moves: [TAPE] }), get: NOT_YET }],
   },
   "/how": {
     world: call,
+    agent: IS_OPEN,
     note: ["It calls from your own number. If they ask, it says it's an AI.", "You read along, you can hang up, and you get the answer."],
     beats: [{ l: "WHO?\nWHAT?\nGO.", r: "A NUMBER.\nA MISSION.\nIT CALLS.", both: "WHO? A NUMBER.\nWHAT? A MISSION.\nGO. IT CALLS.", rows: true, aloud: "Who? A number. What? A mission. Go. It calls." }],
-    again: [joke(call, "THERE IS NO", "STEP FOUR.", ["We looked.", "Who. What. Go."])],
+    again: [{ ...joke(call, "THERE IS NO", "STEP FOUR.", ["We looked.", "Who. What. Go."]), agent: IS_OPEN }],
   },
   "/truth": {
     world: milk,
-    note: ["It can't wait on hold, press menu keys or pick up yet. We know.", "It is not open yet.", ...LEGAL],
+    note: ["Hold, phone menus and voicemail worked in real calls to our own test line, and were tried nowhere else yet.", IS_OPEN ? "It can't pick up when somebody calls you. It starts in the US." : "It can't pick up when somebody calls you. It is not open yet.", ...LEGAL],
     beats: [
       { l: "IT IS\nAN AI.", r: "ASK, AND\nIT SAYS SO.", both: "IT IS AN AI.\nASK, AND IT\nSAYS SO.", stay: 2.8, aloud: "It is an AI. If they ask, it says it's an AI." },
-      { l: "IT CAN'T\nHOLD.", r: "YET. DAVE\nCAN.", both: "IT CAN'T HOLD.\nYET. DAVE CAN." },
+      { l: "IT WAITED\nON HOLD.", r: "ON OUR\nOWN TEST\nLINE.", both: "IT WAITED ON HOLD.\nON OUR OWN\nTEST LINE." },
     ],
     again: [
       joke(milk, "IT IS STILL", "AN AI.", ["Ask it again. Same answer.", "You can hang up on it, any time. It takes it well."]),
@@ -148,7 +152,7 @@ export const SHORT: Readonly<Record<string, Scene>> = {
   },
   "/help": {
     world: night,
-    note: ["Nothing is open yet, so nothing is broken yet.", "The AI is up, though. Press 1.", WRITE_TO_US],
+    note: [IS_OPEN ? "Is something broken? Leave a note." : "Nothing is open yet, so nothing is broken yet.", "The AI is up, though. Press 1.", WRITE_TO_US],
     beats: [{ l: "THERE IS\nONE.", r: "THEY ARE\nASLEEP.", both: "THERE IS ONE.\nTHEY ARE\nASLEEP.", noise: "snore" }],
     again: [joke(night, "FIVE MORE", "MINUTES.", ["That was at seven.", "The AI is up, though. Press 1."], { noise: "snore" })],
   },

@@ -46,12 +46,22 @@ public struct Check: Equatable, Sendable {
     public let calledFor: String
     /// Not only until the first yes: the person wants the best one.
     public let asksAll: Bool
+    /// What time it is at the other end, and that a call to another country may cost extra.
+    public let there: String
+    /// Three, and ten when it is night there.
+    public let secondsToStop: Int
 
     public var who: String { inOneLine(places.map(\.name)) }
 
-    public init(wishId: String, places: [Place], task: String, says: String, mayTell: [String] = [], calledFor: String = "", asksAll: Bool = false) {
+    public init(wishId: String, places: [Place], task: String, says: String, mayTell: [String] = [], calledFor: String = "", asksAll: Bool = false, there: String = "", secondsToStop: Int = Check.secondsByDay) {
         (self.wishId, self.places, self.task, self.says, self.mayTell, self.calledFor, self.asksAll) = (wishId, places, task, says, mayTell, calledFor, asksAll)
+        (self.there, self.secondsToStop) = (there, min(max(secondsToStop, Check.secondsByDay), Check.mostSeconds))
     }
+}
+
+extension Check {
+    public static let secondsByDay = 3
+    static let mostSeconds = 30
 }
 
 public struct Choice: Equatable, Sendable {
@@ -118,7 +128,9 @@ public func readWishAnswer(_ data: Data) throws -> WishAnswer {
             says: answer.text("says"),
             mayTell: answer.texts("mayTell"),
             calledFor: answer.text("calledFor"),
-            asksAll: answer.isTrue("asksAll")
+            asksAll: answer.isTrue("asksAll"),
+            there: answer.text("there"),
+            secondsToStop: answer.number("secondsToStop").map { Int($0) } ?? Check.secondsByDay
         )
         try isThere(wishId, check.task, check.says)
         // spec/console/calls.md, "Story: Call somebody from my own phone": the first sentence says for whom it calls.

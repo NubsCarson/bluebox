@@ -258,24 +258,28 @@ pure def lawOnlyReturnSendsAnything(what: WhileItListens): bool =
 
 ### Go is the only yes, and Stop is there before the first ring
 
-Return is the whole of it. The name and the number stand there at once, with what Bluebox will say first, and it dials three seconds later. Stop is there all the time and in the same place. Stop, Escape or a changed word within the three seconds means that nobody is called, and the words are still in the bar. Trying again after a trouble is a new Go with its own three seconds. Somebody who was sent to buy minutes and comes back with some is asked right there whether to call now. No second question comes, unless the person switched on "Ask me before each call". Two presses, a lost answer or a new start of the program never make a second call out of one Go.
+Return is the whole of it. The name and the number stand there at once, with what Bluebox will say first and [what time it is at the other end](../policy/), and it dials three seconds later. Between nine at night and eight in the morning there it waits ten seconds, and when the number is in another country it says that the call may cost extra. Stop is there all the time and in the same place. Stop, Escape or a changed word within these seconds means that nobody is called, and the words are still in the bar. Trying again after a trouble is a new Go with its own three seconds. Somebody who was sent to buy minutes and comes back with some is asked right there whether to call now. No second question comes, unless the person switched on "Ask me before each call". Two presses, a lost answer or a new start of the program never make a second call out of one Go.
 
 ```quint
+import policy as Policy from "../policy"
+
 type AfterGo = ItDials | NobodyIsCalled | StillCounting
 
-pure val secondsBeforeItDials = 3
-pure val secondsSinceGoValues = Set(0, 2, 3, 9)
+pure val secondsSinceGoValues = Set(0, 2, 3, 9, 10)
 
-pure def afterGo(secondsSinceGo: int, stopped: bool, wordsChanged: bool): AfterGo =
+pure def afterGo(secondsSinceGo: int, isNight: bool, stopped: bool, wordsChanged: bool): AfterGo =
   if (stopped or wordsChanged) NobodyIsCalled
-  else if (secondsSinceGo < secondsBeforeItDials) StillCounting
+  else if (secondsSinceGo < Policy::secondsToStop(isNight)) StillCounting
   else ItDials
 
-pure def lawStopInTimeCallsNobody(secondsSinceGo: int, wordsChanged: bool): bool =
-  afterGo(secondsSinceGo, true, wordsChanged) == NobodyIsCalled
+pure def lawStopInTimeCallsNobody(secondsSinceGo: int, isNight: bool, wordsChanged: bool): bool =
+  afterGo(secondsSinceGo, isNight, true, wordsChanged) == NobodyIsCalled
 
-pure def lawNothingElseIsNeededAfterGo(secondsSinceGo: int): bool =
-  secondsSinceGo >= secondsBeforeItDials implies afterGo(secondsSinceGo, false, false) == ItDials
+pure def lawAtNightThereIsMoreTimeToStop(wordsChanged: bool): bool =
+  afterGo(9, true, false, wordsChanged) != ItDials
+
+pure def lawNothingElseIsNeededAfterGo(secondsSinceGo: int, isNight: bool): bool =
+  secondsSinceGo >= Policy::secondsToStop(isNight) implies afterGo(secondsSinceGo, isNight, false, false) == ItDials
 ```
 
 ### A Go is good for two minutes
@@ -459,6 +463,20 @@ pure def lawANumberThatIsNotKnownIsNeverShown(isKnown: bool): bool =
   shownNumber(isKnown) == ShownAsItIs iff isKnown
 ```
 
+### One switch lets Bluebox pick up, and it shows what the program says
+
+"Pick up calls for me" switches [picking up](../call/pickup.md) on until midnight and off again. The switch shows what the program says and never the press alone. When the plan, the name of the person or a part on this Mac is missing, it goes back, and the sentence says why. While it is on, the row says until when, after how many rings and whose calls are taken. While it is off, the row says that it picks up as it was set last time, which at first is only numbers that are not in the Contacts, and, as long as it is true, that no real caller has tried it yet. Another time, other rings, other callers and what callers may be told are said to an AI agent. "Everything" under Delete switches it off as well.
+
+```quint
+type PickUpAnswer = TheProgramSaysOn | TheProgramSaysOff | TheProgramRefuses
+
+pure def switchShowsOn(wasPressed: bool, answer: PickUpAnswer): bool =
+  answer == TheProgramSaysOn
+
+pure def lawAPressAloneNeverLooksLikeOn(wasPressed: bool, answer: PickUpAnswer): bool =
+  answer != TheProgramSaysOn implies not(switchShowsOn(wasPressed, answer))
+```
+
 ## Story: Get this Mac ready without Terminal
 
 > As a person who never changed a setting like this, I want to be asked for one yes at a time, in plain words, and see each tick come by itself, so that I know what I allow and why.
@@ -484,7 +502,7 @@ pure def lawReadyMeansAllOfThem(account: bool, iPhone: bool, hasSound: bool, may
 
 ### The first call is free, and nobody is asked for a plan before it
 
-The account step is done with a plan, or with the one free call that is still there. Its page says: "Your first call is free. Then $9.99 a month (planned)." Until then the place of the minutes says "First call free.", the first page "Your first call is free. At most 3 minutes.", and the own voice "Needs a plan". While the free call runs, "Free call, at most 3 minutes" stands beside the clock. After the call the answer is the headline, as always, and below everything that belongs to it stands one quiet line: "That was your free call. $9.99 a month." When nobody was reached, the line is: "That did not use up your free call. You have 2 tries left." When the free calls of the day are used up, or the free call is used, the app says so before the call, and the wish stays in the bar.
+The account step is done with a plan, or with the one free call that is still there. Its page says: "Your first call is free. Then $9.99 a month." The place of the minutes adds "(planned)" while the service says that nothing is for sale, and on the day it opens the word goes by itself. Until then the place of the minutes says "First call free.", the first page "Your first call is free. At most 3 minutes, and hold music counts.", and the own voice "Needs a plan". While the free call runs, "Free call, at most 3 minutes" stands beside the clock. After the call the answer is the headline, as always, and below everything that belongs to it stands one quiet line: "That was your free call. $9.99 a month." When nobody was reached, the line is: "That did not use up your free call. You have 2 tries left." When the free calls of the day are used up, or the free call is used, the app says so before the call, and the wish stays in the bar.
 
 ```quint
 type AccountNow = NobodyIsSignedIn | NoPlanAndNoFreeCall | NoPlanButTheFreeCall | HasAPlan
@@ -548,6 +566,8 @@ pure def lawAFailedCallTakesTheWordBack(personSaysSo: bool): bool =
 
 The app puts its listener, its helper and its sound router into the data folder, where the program looks for them. macOS ties a yes to the exact helper it was given for, so a helper that is there and new enough stays. Only a missing, broken or older one is replaced.
 
+A helper that the install line builds anew cannot use the old yes, so the install takes that one back and macOS asks afresh. The yes belongs to the account of the person on this Mac and not to a folder. So only the Bluebox in the real home folder takes it back, and never one that somebody tries in another folder, whatever the computer was told about where its home is.
+
 ```quint
 pure val thereValues = Set(-1, 0, 1, 2, 3)
 pure val broughtValues = Set(1, 2)
@@ -557,6 +577,12 @@ pure def helperIsReplaced(there: int, brought: int): bool =
 
 pure def lawAHelperThatIsNewEnoughKeepsItsYes(there: int, brought: int): bool =
   there >= brought implies not(helperIsReplaced(there, brought))
+
+pure def takesTheOldYesBack(isBuiltAnew: bool, standsInTheRealHome: bool): bool =
+  isBuiltAnew and standsInTheRealHome
+
+pure def lawATrialTakesNoYesAway(isBuiltAnew: bool): bool =
+  not(takesTheOldYesBack(isBuiltAnew, false))
 ```
 
 #### Can macOS do it without BlackHole? Read on December 30 and 31, 2026

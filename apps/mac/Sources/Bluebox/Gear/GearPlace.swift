@@ -2,7 +2,7 @@
 import BlueboxKit
 import SwiftUI
 
-/// Everything about the person and this Mac. Paying is the one thing that is on the website.
+/// Everything about the person and this Mac. Paying is the one thing that is on app.blueboxphone.com.
 struct GearPlace: View {
     let desk: Desk
     let mac: MacSettings
@@ -67,6 +67,7 @@ struct GearPlace: View {
             Switch("One sound when there's an answer", isOn: mac.isLoud) { mac.isLoud = $0 }
             Switch("Start with this Mac", isOn: mac.startsWithTheMac) { mac.setStartsWithTheMac($0) }
             Switch("Ask me before each call", isOn: board.asksFirst) { gear.askFirst($0) }
+            Switch("Pick up calls for me", isOn: gear.pickingUp?.isOn == true, note: gear.pickUpWords) { gear.pickUp($0) }.disabled(gear.pickingUp == nil || gear.isChangingPickUp)
             if !mac.isPretending { SoundRow { [board] in board.isBusy || board.line != .quiet } }
             Folded(gear: gear, fold: .numbers, name: "Saved numbers", count: gear.numbers.count) { NumberList(gear: gear) }
             Folded(gear: gear, fold: .saved, name: "Saved calls", count: gear.saved.count) { SavedOnes(gear: gear) }
@@ -112,13 +113,14 @@ private struct Setting<End: View>: View {
 private struct Switch: View {
     let name: String
     let isOn: Bool
+    let note: String?
     let set: (Bool) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    init(_ name: String, isOn: Bool, set: @escaping (Bool) -> Void) { (self.name, self.isOn, self.set) = (name, isOn, set) }
+    init(_ name: String, isOn: Bool, note: String? = nil, set: @escaping (Bool) -> Void) { (self.name, self.isOn, self.note, self.set) = (name, isOn, note, set) }
 
     var body: some View {
-        Setting(name) {
+        Setting(name, note: note) {
             Toggle(name, isOn: Binding { isOn } set: { set($0) }).toggleStyle(.switch).controlSize(.large).labelsHidden().tint(Ink.sign.of(scheme))
         }
     }
@@ -308,7 +310,7 @@ private struct Wiping: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            one("All calls", "Every answer and every word. Your numbers and your voice stay.") { desk.gear.deleteAllCalls() }
+            one("All calls", "Every answer, every word, every name and number. Your voice, your settings, your saved calls and who said never to call again stay.") { desk.gear.deleteAllCalls() }
             one("Everything", "Calls, numbers, your voice, your account on this Mac. Your plan stays until you end it on app.blueboxphone.com.") {
                 Task { if await desk.gear.deleteEverything().value { desk.enter(.home) } }
             }

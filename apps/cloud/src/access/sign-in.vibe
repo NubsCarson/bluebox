@@ -225,10 +225,11 @@ export effect function tryCode(asked: Asked, codeId: string, code: string, shown
   const right = timingSafeEqualStrings(hashOf(codeId, readSignInCode(code)), taken.codeHash)
   const agreed = saidYes(shownVersion)
   const known = try one<Agreement>(env.DB, "SELECT id, agreed_version AS version FROM accounts WHERE email = ?", taken.email)
-  const mayComeInWithAYes = enabled(access, { type: "tryCode", codeId, right, agreed: true })
-  if (right && !agreed && mayComeInWithAYes && mustAgree(known?.version ?? 0, CLOUD_WORDS_VERSION)) {
+  const mayTry = enabled(access, { type: "tryCode", codeId, right: false, agreed })
+  const needsTheYes = mayTry && right && !agreed && mustAgree(known?.version ?? 0, CLOUD_WORDS_VERSION)
+  if (!mayTry || needsTheYes) {
     try together(env.DB, [sql(env.DB, "UPDATE sign_in_codes SET tries = tries - 1 WHERE id = ? AND used_at IS NULL AND tries > 0", codeId)])
-    throw new Refused({ code: "MUST_AGREE" })
+    throw new Refused({ code: needsTheYes ? "MUST_AGREE" : "NOT_ALLOWED" })
   }
   const event = { type: "tryCode", codeId, right, agreed } as const
   if (!enabled(access, event) || codeOf(step(access, event), codeId).status !== "CodeUsed") {

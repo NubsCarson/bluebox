@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { INSTALL_LINE, NOT_A_MAC } from "@bluebox/core";
 import type { VoiceClient } from "@bluebox/voice";
 import { skillFolders } from "../ai-apps.ts";
 import { LOCAL_FLAG, defineCommand } from "../runner.ts";
@@ -38,6 +39,7 @@ export interface SetupStatusReport {
 
 const STREAM_SECRETS = ["TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"];
 const SETUP_CACHE_TTL_MS = 4_000;
+export const THE_EASY_WAY = "The easy way, one step after the other: pnpm bluebox do setup_next";
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
 const setupInFlight = new Map<string, Promise<SetupStatusReport>>();
 
@@ -130,27 +132,27 @@ export function openMacSystemSettingsPane(
   dataDir: string,
 ): { readonly ok: boolean; readonly detail: string } {
   if (process.platform !== "darwin") {
-    return { ok: false, detail: `System Settings deep links are macOS-only (current: ${process.platform}).` };
+    return { ok: false, detail: `There are no such settings on this computer. ${NOT_A_MAC}` };
   }
   const appBundle = path.join(dataDir, "BlueboxHelper.app");
   if (pane === "reveal-helper") {
     const target = fs.existsSync(appBundle) ? appBundle : resolvePhoneUiBin(dataDir);
     if (!fs.existsSync(target)) {
-      return { ok: false, detail: `BlueboxHelper.app not found at ${appBundle}. Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh` };
+      return { ok: false, detail: `BlueboxHelper is not on this Mac. This line brings it: ${INSTALL_LINE}. From the source: bash packages/voice/native/setup-voice-env.sh` };
     }
     spawn("open", ["-R", target], { stdio: "ignore", detached: true }).unref();
-    return { ok: true, detail: `Revealed ${path.basename(target)} in Finder — drag it into Accessibility and toggle ON.` };
+    return { ok: true, detail: `Finder shows ${path.basename(target)}. Pull it into the list under Accessibility and switch it on.` };
   }
   if (pane === "accessibility" && fs.existsSync(appBundle)) {
     spawn("open", ["-n", "-a", appBundle, "--args", "setup"], { stdio: "ignore", detached: true }).unref();
     return {
       ok: true,
-      detail: "Opened macOS Accessibility for BlueboxHelper — toggle BlueboxHelper ON.",
+      detail: "A list has opened in System Settings. Switch on BlueboxHelper in it.",
     };
   }
   const url = SYSTEM_SETTINGS_PANE_URLS[pane];
   spawn("open", [url], { stdio: "ignore", detached: true }).unref();
-  return { ok: true, detail: `Opened macOS System Settings (${url}).` };
+  return { ok: true, detail: "System Settings has opened at the right place." };
 }
 
 async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
@@ -201,7 +203,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     {
       id: "hosted-key",
       layer: "voice",
-      label: "Your Bluebox Key (Voice, Ears and Brain)",
+      label: "Your account",
       status: voiceHealth?.ok === true ? "ready" : "action_needed",
       detail: voiceHealth?.engines.tts[0]?.detail ?? "The hosted service did not answer.",
     },
@@ -210,11 +212,11 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
           {
             id: "sound-bridge",
             layer: "phone-mac" as const,
-            label: "Sound Bridge to Your Phone Line",
+            label: "The part that carries the sound of a call",
             status: soundReady ? ("ready" as const) : ("action_needed" as const),
             detail: soundReady
-              ? "Installed. It carries the sound of a call and holds no models."
-              : "Needed for calls from this Mac. Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh",
+              ? "It is there."
+              : `It is missing. This line brings it: ${INSTALL_LINE}. From the source: bash packages/voice/native/setup-voice-env.sh`,
           },
         ]
       : []),
@@ -245,12 +247,45 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
 
   const needsTheMac = isHosted && process.platform === "darwin" && !carrierSipReady && !carrierStreamsReady;
   const whenMissing = needsTheMac ? ("action_needed" as const) : ("optional" as const);
+  const macItems: readonly SetupCheckItem[] = [
+    {
+      id: "mac-blackhole",
+      layer: "phone-mac",
+      label: "The sound part (Bluebox Sound or BlackHole)",
+      status: blackHoleReady ? "ready" : whenMissing,
+      detail:
+        soundPart === undefined
+          ? 'It is not there yet. Without it the other side hears nothing. "pnpm bluebox do setup_next" opens its installer.'
+          : `${soundPart} is there, so the other side can hear Bluebox.`,
+      settingsPane: "audio",
+    },
+    {
+      id: "mac-accessibility",
+      layer: "phone-mac",
+      label: "BlueboxHelper, which presses Call and End",
+      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : whenMissing,
+      detail: helperTooOld
+        ? HELPER_TOO_OLD_MESSAGE
+        : accessibilityTrusted
+          ? "This Mac lets it press."
+          : "This Mac does not let it press yet. Without that Bluebox cannot hang up, so it starts no call. Switch on BlueboxHelper under System Settings, Privacy & Security, Accessibility.",
+      settingsPane: "accessibility",
+    },
+    {
+      id: "mac-contacts",
+      layer: "phone-mac",
+      label: "Your Contacts",
+      status: "optional",
+      detail: "Bluebox only reads them. Your Mac asks once, when you call somebody by name.",
+      settingsPane: "contacts",
+    },
+  ];
   const items: SetupCheckItem[] = [
     ...(isHosted ? hostedItems : localItems),
     {
       id: "carrier-sip",
       layer: "phone-carrier",
-      label: "Carrier Direct SIP / Streams",
+      label: isHosted ? "Calls through a phone company, without an iPhone" : "Carrier Direct SIP / Streams",
       status: streamsCannotHangUp ? "action_needed" : carrierSipReady || carrierStreamsReady ? "ready" : "optional",
       detail:
         [
@@ -262,44 +297,10 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
               ]
             : []),
         ].join(" ") ||
+        (isHosted ? "For developers only. How it is done stands in the README." : "") ||
         "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for phone calls. For Media Streams set TWILIO_AUTH_TOKEN for Twilio, or TELNYX_PUBLIC_KEY and TELNYX_API_KEY for Telnyx. Bluebox needs the token or the API key to hang up.",
     },
-    {
-      id: "mac-blackhole",
-      layer: "phone-mac",
-      label: "Sound Part (Bluebox Sound or BlackHole 2ch)",
-      status: blackHoleReady ? "ready" : whenMissing,
-      detail:
-        process.platform !== "darwin"
-          ? "macOS only"
-          : soundPart === undefined
-            ? 'Needed for calls from this Mac: with it the other side hears Bluebox. "pnpm bluebox do setup_next" opens its installer.'
-            : `${soundPart} is there, so the other side can hear Bluebox.`,
-      ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
-    },
-    {
-      id: "mac-accessibility",
-      layer: "phone-mac",
-      label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : whenMissing,
-      detail:
-        process.platform !== "darwin"
-          ? "macOS only"
-          : helperTooOld
-            ? HELPER_TOO_OLD_MESSAGE
-            : accessibilityTrusted
-              ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
-              : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
-      ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
-    },
-    {
-      id: "mac-contacts",
-      layer: "phone-mac",
-      label: "macOS Contacts Lookup (Read-Only)",
-      status: "optional",
-      detail: "Your Mac asks once, when you call somebody by name.",
-      ...(process.platform === "darwin" ? { settingsPane: "contacts" as const } : {}),
-    },
+    ...(process.platform === "darwin" ? macItems : [{ id: "no-mac", layer: "phone-mac" as const, label: "Phone calls", status: "optional" as const, detail: `${NOT_A_MAC} So nobody can be called from here.` }]),
   ];
 
   return {
@@ -360,7 +361,7 @@ function installSkillToAgentRoots(skillSourcePath: string): readonly string[] {
 
 export const setupCommand = defineCommand({
   name: "setup",
-  summary: "See what is ready for calls (your key, your phone line), open the right macOS settings, or install the Bluebox skill for your agents",
+  summary: "See what is ready for calls, open the right settings of the Mac, or give your AI agents the words for Bluebox",
   usage: "bluebox setup [--local] [--open accessibility|contacts|microphone|audio|reveal-helper] [--install-skill] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
@@ -428,15 +429,14 @@ export const setupCommand = defineCommand({
     }
 
     const report = await inspectSetupStatus(dataDir, createCliVoiceClient({ dataDir, local: flags.local }), { bypassCache: true });
+    const isWaiting = report.items.some(({ status }) => status === "action_needed");
     return {
       ok: true,
       data: report,
       lines: [
-        `Bluebox Setup (${report.platform}, dataDir=${dataDir})`,
-        "  The easy way, one step after the other: pnpm bluebox do setup_next",
-        ...report.items.map(
-          (item) => `  [${item.status === "ready" ? "OK" : item.status === "optional" ? "OPT" : "TODO"}] ${item.label}: ${item.detail}`,
-        ),
+        isWaiting ? "What is ready on this computer, and what is not yet:" : "Everything that has to be ready on this computer is.",
+        ...(process.platform === "darwin" && isWaiting ? [`  ${THE_EASY_WAY}`] : []),
+        ...report.items.map((item) => `  [${item.status === "ready" ? "OK" : item.status === "optional" ? "IF YOU LIKE" : "NOT YET"}] ${item.label}: ${item.detail}`),
       ],
     };
   },

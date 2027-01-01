@@ -2,7 +2,7 @@
 path: /for/your-first-call
 search: free ai phone call
 title: A free AI phone call: how your first one works
-description: Your first call is free. Then $9.99 a month (planned). One real call, at most 3 minutes, with a ready voice, no card. Not open yet.
+description: Your first call is free. Then $9.99 a month (planned). One real call, at most 3 minutes, with a ready voice, no card.<<open?  It starts in the US. ::  Not open yet.>>
 h1: Your first call is free. Pick the one you dread.
 lead: One real call, no card. You can spend it on the opening hours of a bakery. Or on the call that has been on your list since spring.
 card: Planned: one call, three minutes, no card. And which one to pick.
@@ -11,16 +11,18 @@ updated: 2026-12-31
 ---
 
 ::: short
-{{first-call}} At most 3 minutes, with a ready voice, and no card. After that a plan pays. Bluebox is not open yet, so today you can only get in line.
+{{first-call}} At most 3 minutes, and hold music counts. A ready voice speaks, and you need no card. After that a plan pays.<<open? ::  Bluebox is not open yet, so today you can only get in line.>>
 :::
 
 ## How it goes
 
-On the day it opens, there are three steps.
+<<open? There :: On the day it opens, there>> are three steps.
 
 1. Get Bluebox for your Mac. It needs an Apple chip, and an iPhone next to it.
 2. Sign in with your email.
 3. Make your first call. It is free.
+
+Once, before that first call, your Mac needs a sound part and two permissions, and your iPhone has to share its calls with it. Bluebox leads you through it, one window after the other.
 
 You write who to call and what you want, and you press Go. If they ask, it says it's an AI. You read along, and you can hang up at any time. You can also make toast.
 
@@ -35,7 +37,7 @@ Three minutes are long for a question and short for a fight. These fit:
 
 These don't:
 
-- Anybody with hold music. Three minutes of pan flute are not a call, they are a song. And no real call of ours has waited through one yet.
+- Anybody with hold music. Three minutes of pan flute are not a call, they are a song. The longest one that ours has waited through took 80 seconds, on our own test line.
 - Your bank. That one needs [your own mouth](/blog/calls-to-make-yourself).
 - Your mother. She will notice, and it will take longer than three minutes.
 
@@ -49,7 +51,7 @@ Dave had no such limit. That was the problem.
 
 ::: faq
 Q: Is the first call really free?
-A: Yes. One call, at most 3 minutes, with a ready voice. You need no card. When nobody picks up, it is still yours, for up to 3 tries.
+A: Yes. One call, at most 3 minutes, and hold music counts. A ready voice speaks, and you need no card. When nobody picks up, it is still yours, for up to 3 tries.
 Q: What happens after 3 minutes?
 A: Bluebox says a short goodbye and hangs up. It never stops in the middle of a word.
 Q: Can I use my own voice for it?

@@ -1,10 +1,14 @@
 // spec/console/calls.md, "Story: Call somebody from my own phone"; spec/console/calls.md, "Story: Get Bluebox ready to call"
+import fs from "node:fs";
 import path from "node:path";
 import {
+  AgentRules,
   CLOUD_ADDRESS,
   CLOUD_REFUSALS,
   Call,
   FREE_CALL_IS_USED,
+  FREE_TRIES_ARE_USED,
+  NOT_A_MAC,
   firstSentence,
   base64Encode,
   isRecord,
@@ -62,6 +66,7 @@ export const HELPER_TOO_OLD_WORDS = "Nobody was called, because a part of Bluebo
 export const WHO_IS_IT_FOR_WORDS = "Nobody was called. First tell Bluebox your name: the other side hears for whom it calls.";
 
 const LINE_IS_BUSY = { ok: false, error: "audio_lease_busy", message: "Another call is using this Mac's phone line. End it first." } as const;
+export const NOBODY_CALLED_FROM_HERE = { ok: false, error: "not_a_mac", message: `Nobody was called. ${NOT_A_MAC}` } as const;
 const NOT_READY_WORDS: Readonly<Record<string, string>> = {
   NO_KEY: "Connect this Mac with your account first.",
   SIGN_IN: "This Mac is not connected with your account any more. Connect it again.",
@@ -93,7 +98,7 @@ export interface HomeCalls {
   readonly forgetKey: () => Promise<HomeAccount>;
   readonly testCall: () => Promise<HomeAnswer<{ readonly said: string; readonly sound: string }>>;
   readonly dial: (callId: string, how?: HowItStarted) => Promise<HomeAnswer<null>>;
-  readonly mayCallNow: () => Promise<HomeAnswer<null>>;
+  readonly mayCallNow: () => Promise<HomeAnswer<{ readonly isFree: boolean }>>;
   readonly untilOver: () => Promise<void>;
   readonly untilNoted: () => Promise<void>;
   readonly waitForAtTheEnd: (work: Promise<unknown>) => void;
@@ -108,6 +113,10 @@ export function readNames(dataDir: string): Readonly<Record<string, string>> {
 export function nameNumber(dataDir: string, number: string, name: string): void {
   const { [number]: _before, ...others } = readNames(dataDir);
   writePrivateFile(path.join(dataDir, NAMES_FILE), JSON.stringify(name === "" ? others : { ...others, [number]: name }));
+}
+
+export function forgetNames(dataDir: string): void {
+  fs.rmSync(path.join(dataDir, NAMES_FILE), { force: true });
 }
 
 export function rememberTheIPhone(dataDir: string): void {
@@ -140,7 +149,7 @@ export function describeCallEnds(calls: readonly CallRecord[], stranded: readonl
 // spec/core/plans.md, "Story: See what hosting costs / The first call is free, and after it a plan pays"
 function whyNoFreeCall(freeCall: FreeCallView | null): string | null {
   if (freeCall === null) return "NO_PLAN";
-  return { ItIsThere: null, ItIsUsedUp: "NO_PLAN", NoFreeCalls: "NO_PLAN", UsedUpForToday: "FREE_LIMIT", TooManyAtOnce: "FREE_BUSY" }[freeCall.answer];
+  return { ItIsThere: null, ItIsUsedUp: "NO_PLAN", TheTriesAreUsed: "NO_PLAN", NoFreeCalls: "NO_PLAN", UsedUpForToday: "FREE_LIMIT", TooManyAtOnce: "FREE_BUSY" }[freeCall.answer];
 }
 
 export function whyNobodyPays({ lastFour, problem, left }: HomeAccount): string | null {
@@ -237,13 +246,15 @@ export function createHomeCalls(options: {
       }
     },
     mayCallNow: async () => {
+      if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return NOBODY_CALLED_FROM_HERE;
       if (running !== undefined) return LINE_IS_BUSY;
       const seen = await account();
       const trouble = whyNobodyPays(seen);
-      if (trouble === "NO_PLAN" && seen.freeCall?.answer === "ItIsUsedUp") return { ok: false, error: trouble, message: `Nobody was called. ${FREE_CALL_IS_USED}` };
+      const freeCall = seen.freeCall?.answer;
+      if (trouble === "NO_PLAN" && (freeCall === "ItIsUsedUp" || freeCall === "TheTriesAreUsed")) return { ok: false, error: trouble, message: `Nobody was called. ${freeCall === "ItIsUsedUp" ? FREE_CALL_IS_USED : FREE_TRIES_ARE_USED}` };
       if (trouble !== null) return { ok: false, error: trouble, message: `Nobody was called. ${NOT_READY_WORDS[trouble] ?? (trouble in CLOUD_REFUSALS ? CLOUD_REFUSALS[trouble as RefusalCode].message : "Try again.")}` };
       const why = await Effect.runPromise(whyTheMacCannotCall((args) => runBlueboxHelper(dataDir, args)));
-      return why === undefined ? { ok: true, gives: null } : whyNotDialed({ ok: false, exitCode: 1, message: why.message, data: { reason: why.reason } });
+      return why === undefined ? { ok: true, gives: { isFree: freeCall === "ItIsThere" } } : whyNotDialed({ ok: false, exitCode: 1, message: why.message, data: { reason: why.reason } });
     },
     untilOver: async () => {
       await running;

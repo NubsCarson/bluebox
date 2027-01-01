@@ -32,6 +32,13 @@ sign_app() {
   codesign --force --sign "${BLUEBOX_SIGN_ID:--}" "$1" >/dev/null 2>&1 || printf '[bluebox] Warning: signing failed for %s.\n' "$1" >&2
 }
 
+# spec/mac/index.md, "Story: Get this Mac ready without Terminal / The app brings its own parts and keeps the yes that a person gave"
+is_the_bluebox_of_this_account() {
+  local home
+  home="$(id -P 2>/dev/null | awk -F: '{ print $(NF - 1) }')"
+  [[ -n "$home" && -d "$home/.bluebox" && "$(cd "$DATA_DIR" && pwd -P)" == "$(cd "$home/.bluebox" && pwd -P)" ]]
+}
+
 umask 077
 mkdir -p "$DATA_DIR" "$BIN_DIR" "$DATA_DIR/voices" "$DATA_DIR/state"
 
@@ -208,7 +215,7 @@ PLIST
       chmod 700 "$HELPER_APP/Contents/MacOS/bluebox-phone-ui"
       sign_app "$HELPER_APP"
       # macOS holds its yes for the old build, and switching that off and on does not help the new one. So it asks afresh.
-      if [[ "$REBUILD_HELPER" == "1" && "$DATA_DIR" == "$HOME/.bluebox" ]]; then tccutil reset Accessibility dev.bluebox.helper >/dev/null 2>&1 || true; fi
+      if [[ "$REBUILD_HELPER" == "1" ]] && is_the_bluebox_of_this_account; then tccutil reset Accessibility dev.bluebox.helper >/dev/null 2>&1 || true; fi
       rm -f "$BIN_DIR/bluebox-phone-ui"
       ln -s "$HELPER_APP/Contents/MacOS/bluebox-phone-ui" "$BIN_DIR/bluebox-phone-ui"
     else

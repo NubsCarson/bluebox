@@ -252,7 +252,7 @@ pure def lawAnOldGoCallsNobody(
 
 ### Emergency numbers, numbers that cost extra and numbers that are none are never called, and a call abroad says so
 
-Bluebox is too slow for an emergency, so it never calls 911, 988, 112 and their like: the person takes the phone and calls. It never calls numbers that charge the caller extra, such as area codes 900, 500 and 700 or an exchange 976, and nothing that cannot be a phone number. No yes changes that, and nobody is asked for one. A number in another country can be called, and where it is shown it says that it is one and that it may cost extra. The islands that share the country code +1 count as another country.
+Bluebox is too slow for an emergency, so it never calls 911, 988, 112 and their like: the person takes the phone and calls. It never calls numbers that charge the caller extra, such as area codes 900, 500 and 700 or an exchange 976, and nothing that cannot be a phone number. No yes changes that, and nobody is asked for one. A number in another country can be called, and where it is shown it says that it is one and that the phone company may charge extra: beside stop, in the question of macOS, in the answer for an AI app, which passes it on, and in the Terminal. Bluebox starts in the US and is made for numbers there and in Canada. The pages, the README and the words for agents say that, and none of them says that other countries cannot be called. The islands that share the country code +1 count as another country.
 
 ```quint
 pure def saysItMayCostExtra(kind: NumberKind): bool =
@@ -277,9 +277,9 @@ pure def lawACallAbroadIsNoSurprise(kind: NumberKind): bool =
 
 ### Somebody who says never to call again is not called again
 
-When the other side says on a real call that it does not want to be called again, Bluebox writes the number down, and no wish, no saved name and no AI app calls it any more. It says so instead of calling. This stays when the call and its words are deleted. When Bluebox heard it wrong, the person can take the number off that list. An AI app cannot. A sentence that only says that another call is not needed, because something is settled or there is another number or a website for it, is no such wish.
+When the other side says on a real call that Bluebox made that it does not want to be called again, Bluebox writes the number down, and no wish, no saved name and no AI app calls it any more. It says so instead of calling. This stays when the call and its words are deleted. When Bluebox heard it wrong, the person can take the number off that list. An AI app cannot. A sentence that only says that another call is not needed, because something is settled or there is another number or a website for it, is no such wish.
 
-It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it asks the brain once if the other side really meant that, tells the hosted service about the number only after a yes, and tries again later when that did not work. Only a call that Bluebox made itself counts for everybody, because only then is it sure whose number that is. Who [calls the person](../call/pickup.md) can show any number they like, so what such a caller says stays on the list at home, where the person can take it off. A caller without a number goes on no list. After a no the number stays on the list here alone. When the person says that it was a mistake, Bluebox takes back at the service what it had told, and tries that again before the next call when the service did not answer. When another Bluebox heard the same from them, the number stays on the list, and Bluebox says so at once. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
+It counts for [every Bluebox](../cloud/never.md), not only for this one. When the person gave Bluebox a key, it asks the brain once if the other side really meant that, tells the hosted service about the number only after a yes, and tries again later when that did not work. Only a call that Bluebox made itself counts for everybody, because only then is it sure whose number that is. Who [calls the person](../call/pickup.md) can show any number they like, so what such a caller says puts no number on any list, neither here nor for everybody: otherwise one prank call would keep a person from their own dentist. It is not lost either. The line about that call says it, and before the next call to this number Bluebox says it once more: beside stop, with ten seconds to press it, and to an AI app instead of calling, so that it asks the person first. Who then calls all the same has decided, and it is not said again. After a no the number stays on the list here alone. When the person says that it was a mistake, Bluebox takes back at the service what it had told, and tries that again before the next call when the service did not answer. When another Bluebox heard the same from them, the number stays on the list, and Bluebox says so at once. Before each call it asks the service if this number said so to anybody. It asks in the moment when the call is started and waits at most a second and a half, so nobody notices it. When somebody else's Bluebox heard it, the number goes on the list here, too, and is not called. When the service does not answer, or there is no key, the list at home decides alone.
 
 ```quint
 type EverybodysList = SaidNever | NothingKnown | NoAnswerCame
@@ -295,6 +295,23 @@ pure def lawOneOfTheTwoListsIsEnough(onOwnList: bool, everybodys: EverybodysList
 
 pure def lawWithoutAnAnswerTheListAtHomeDecides(onOwnList: bool): bool =
   mayNotBeCalled(onOwnList, NoAnswerCame) == onOwnList
+
+type WhatNeverDoes = TheNumberGoesOnTheList | ItIsSaidBeforeTheNextCall
+
+pure def whatNeverDoes(blueboxCalledThem: bool): WhatNeverDoes =
+  if (blueboxCalledThem) TheNumberGoesOnTheList else ItIsSaidBeforeTheNextCall
+
+pure def lawAShownNumberGoesOnNoList(blueboxCalledThem: bool): bool =
+  whatNeverDoes(blueboxCalledThem) == TheNumberGoesOnTheList implies blueboxCalledThem
+
+pure def goesOutAfterTheyCalled(saidNever: bool, isAnAgent: bool, thePersonSaidYes: bool): bool =
+  not(saidNever) or not(isAnAgent) or thePersonSaidYes
+
+pure def lawAnAgentAsksBeforeItCallsThem(thePersonSaidYes: bool): bool =
+  goesOutAfterTheyCalled(true, true, thePersonSaidYes) iff thePersonSaidYes
+
+pure def lawThePersonDecidesAlone(saidNever: bool, thePersonSaidYes: bool): bool =
+  goesOutAfterTheyCalled(saidNever, false, thePersonSaidYes)
 
 pure def everybodyIsTold(blueboxCalledThem: bool, isANumber: bool, wasMeant: bool): bool =
   blueboxCalledThem and isANumber and wasMeant
@@ -338,13 +355,16 @@ pure def lawWhoSaidNeverIsNotCalled(
 
 ### The same number is called at most five times in a day
 
-Bluebox calls one number at most five times in 24 hours, so that nobody's phone rings all day because of it. Every call that really went out counts, also one that nobody picked up. A try that never left the computer does not count, for example because the iPhone was not there. When no sound came and the Mac cannot say whether it rang, it counts. It counts on this computer for everything that starts calls, and deleting a call changes nothing. The sixth one is not made: Bluebox says so in one sentence, as soon as the number is known, and says what to do instead: call them yourself, or try again tomorrow. Nobody is asked anything.
+Bluebox calls one number at most five times in 24 hours, so that nobody's phone rings all day because of it. Every call that really went out counts, also one that nobody picked up. A try that never left the computer does not count, for example because the iPhone was not there. When no sound came and the Mac cannot say whether it rang, it counts. It counts on this computer for everything that starts calls, and deleting a call changes nothing. Also when the person deletes all calls with every number, the count of this one day stays, so that nobody is called more often because somebody cleaned up. It goes when the day is over. The sixth one is not made: Bluebox says so in one sentence, as soon as the number is known, and says what to do instead: call them yourself, or try again tomorrow. Nobody is asked anything.
 
 ```quint
 pure val secondsOfADay = 86400
 
+pure def isCounted(entry: AuditRecord, now: int): bool =
+  (entry.actionKind == "called" or entry.actionKind == "counted") and entry.timestamp > now - secondsOfADay
+
 pure def callsInADayTo(log: List[AuditRecord], destination: str, now: int): int =
-  log.select(entry => entry.actionKind == "called" and entry.destination == destination and entry.timestamp > now - secondsOfADay).length()
+  log.select(entry => isCounted(entry, now) and entry.destination == destination).length()
 
 pure def canNoteCalled(s: PolicyState, destination: str): bool =
   destination != ""
@@ -430,7 +450,7 @@ pure def lawAnOrdinaryTaskIsNeverRefused(startedBy: StartedBy, kind: NumberKind)
 
 ### The time at the other end stands beside stop, and at night there is more time to stop
 
-After Go a person has three seconds to stop before Bluebox dials. Beside stop stands what time it is at the other end. A number in America and Canada tells it by its area code, and one in another country by its country. Where a number fits several time zones, the hours of all of them are said. A number that is at home nowhere, such as one with 800, has no time. A phone that travels can be somewhere else, so the page says what time it is there and nothing more.
+After Go a person has three seconds to stop before Bluebox dials. Beside stop stands what time it is at the other end. A number in America and Canada tells it by its area code, and one in another country by its country. Where a number fits several time zones, the hours of all of them are said. A number that is at home nowhere, such as one with 800, has no time. A phone that travels can be somewhere else, so the page says what time it is there and nothing more, and for a number in another country that it may cost extra.
 
 Between nine at night and eight in the morning there, the person has ten seconds instead of three. When Go is for several places, one where it is night is enough for that. Nothing is asked, and the call goes out all the same. The command in the Terminal has no such wait: it writes the same sentence, then it calls. A connected AI app reads the sentence in the answer.
 
@@ -486,16 +506,18 @@ pure def lawOnlyAPersonTurnsTheQuestionsOff(asksNow: bool): bool =
 
 > As the person whose phone line this is, I want keys of other services to stay sealed inside this computer and every try to call to be written down, so that nothing leaks and I can always see what was done in my name.
 
-### Secret API keys never leave the keyring, and the record only grows
+### Secret API keys never leave the keyring, and the record grows until the person deletes their calls
 
 `SecretApiKey` values reside exclusively in `SecretKeyring` without any declassification path, while public `configuredSecretIds` tracks configured key identifiers. `requireDisclosure` counts for practice calls only: a real call always says first for whom it calls, and whoever asks is told that it is an AI ([Call](../call/)).
 
-`evaluateDial` applies the rule for a call and appends an `AuditRecord` with `seq == s.auditLog.length() + 1`, `actionKind == "dial"`, `destination`, `permitted`, and `timestamp == s.clock`. It counts the calls of the last day in this same log: `noteCalled` appends one entry with `actionKind == "called"` when a call really went out. A number that is called stands in the address book from then on. The number, text and kind of call that were started are the ones that are dialed and recorded: Bluebox keeps them in memory, and a stored call that no longer matches is refused. The audit log is strictly sequenced (`seq == index + 1`) and append-only.
+`evaluateDial` applies the rule for a call and appends an `AuditRecord` with `seq == s.auditLog.length() + 1`, `actionKind == "dial"`, `destination`, `permitted`, and `timestamp == s.clock`. It counts the calls of the last day in this same log: `noteCalled` appends one entry with `actionKind == "called"` when a call really went out. A number that is called stands in the address book from then on. The number, text and kind of call that were started are the ones that are dialed and recorded: Bluebox keeps them in memory, and a stored call that no longer matches is refused. The audit log is strictly sequenced (`seq == index + 1`) and append-only, with one exception that only the person can make: [deleting all calls](../core/home.md).
+
+`forgetThePast` empties the address book and takes the number, the time and the outcome out of every entry. Only what the count of the last day needs is left, a number with its time, and its entry says `counted`. `forgetOldCounts` takes that away, too, as soon as the day is over and Bluebox wakes up or looks at its calls again. No list shows what was forgotten or only counted. Nobody comes off the list of those who said never to call again.
 
 ```quint
 pure val secretIdValues = Set("cartesia-cloud", "openai-brain", "")
 pure val apiKeyValues = Set("sk-secret-1", "sk-secret-2")
-pure val nextClockValues = Set(1, 2, 3, 5)
+pure val nextClockValues = Set(1, 2, 3, 5, 86406)
 
 pure def canStoreSecret(s: PolicyState, secretId: str): bool =
   secretId != "" and not(s.configuredSecretIds.contains(secretId))
@@ -555,6 +577,30 @@ pure def evaluateDial(
   }
 }
 
+pure val forgottenKind = "forgotten"
+
+pure def isShown(entry: AuditRecord): bool =
+  entry.actionKind != forgottenKind and entry.actionKind != "counted"
+
+pure def withoutItsPast(entry: AuditRecord, now: int): AuditRecord =
+  if (isCounted(entry, now)) { ...entry, actionKind: "counted" }
+  else { seq: entry.seq, actionKind: forgottenKind, destination: forgottenKind, permitted: false, timestamp: 1 }
+
+pure def canForgetThePast(s: PolicyState): bool =
+  s.addressBook.exists(d => d != "") or s.auditLog.length() > 0
+
+pure def forgetThePast(s: PolicyState): PolicyState =
+  { ...s, addressBook: Set(), auditLog: s.auditLog.listMap(entry => withoutItsPast(entry, s.clock)) }
+
+pure def isAnOldCount(entry: AuditRecord, now: int): bool =
+  entry.actionKind == "counted" and not(isCounted(entry, now))
+
+pure def canForgetOldCounts(s: PolicyState): bool =
+  s.auditLog.some(entry => isAnOldCount(entry, s.clock))
+
+pure def forgetOldCounts(s: PolicyState): PolicyState =
+  { ...s, auditLog: s.auditLog.listMap(entry => if (isAnOldCount(entry, s.clock)) withoutItsPast(entry, s.clock) else entry) }
+
 pure def alwaysPolicyIdentifiersNonEmpty(s: PolicyState): bool =
   s.clock > 0 and
   s.addressBook.forall(d => d != "") and
@@ -586,8 +632,17 @@ pure def dialAuditStepConsistent(before: PolicyState, after: PolicyState): bool 
 
 pure def stepAuditLogIsAppendOnly(before: PolicyState, via: str, after: PolicyState): bool =
   after.auditLog.length() >= before.auditLog.length() and
-  before.auditLog.every(entry => after.auditLog.nthOr(entry.seq - 1, emptyAuditRecord) == entry) and
+  ((via != "forgetThePast" and via != "forgetOldCounts") implies before.auditLog.every(entry => after.auditLog.nthOr(entry.seq - 1, emptyAuditRecord) == entry)) and
   (via == "evaluateDial" implies dialAuditStepConsistent(before, after))
+
+pure def stillCountsTheSame(entry: AuditRecord, kept: AuditRecord, now: int): bool =
+  isCounted(entry, now) implies (isCounted(kept, now) and kept.destination == entry.destination and kept.timestamp == entry.timestamp)
+
+pure def stepForgettingMakesNoRoomForASixthCall(before: PolicyState, after: PolicyState): bool =
+  before.auditLog.every(entry => stillCountsTheSame(entry, after.auditLog.nthOr(entry.seq - 1, emptyAuditRecord), before.clock))
+
+pure def stepForgettingLeavesNoNumberBehind(before: PolicyState, via: str, after: PolicyState): bool =
+  via == "forgetThePast" implies (after.addressBook.forall(d => d == "") and after.auditLog.every(entry => isCounted(entry, after.clock) or entry.destination == forgottenKind))
 
 pure def sometimesACallGoesOutWithoutAnyQuestion(s: PolicyState): bool =
   not(s.asksFirst) and s.auditLog.some(entry => entry.permitted)
@@ -600,6 +655,26 @@ pure def sometimesWhoSaidNeverIsNotCalled(s: PolicyState): bool =
 
 pure def sometimesTheSixthCallInADayIsNotMade(s: PolicyState): bool =
   s.auditLog.some(entry => not(entry.permitted) and not(s.neverAgain.contains(entry.destination)) and callsInADayTo(s.auditLog, entry.destination, s.clock) == mostCallsADay)
+
+pure def sometimesThePastIsForgottenAndTheDayStillCounts(s: PolicyState): bool =
+  s.addressBook.forall(d => d == "") and s.auditLog.some(entry => entry.destination == forgottenKind) and callsInADayTo(s.auditLog, "+14155550101", s.clock) == 1
+
+pure def sometimesTheCountGoesWhenTheDayIsOver(s: PolicyState): bool =
+  s.clock > secondsOfADay and s.auditLog.length() == 2 and s.auditLog.every(entry => entry.destination == forgottenKind)
+
+pure val eval_witness_sometimesTheCountGoesWhenTheDayIsOver = (
+  ("evaluateDial", "+14155550101", ThePerson, OrdinaryNumber, OrdinaryTask, false, false),
+  ("noteCalled", "+14155550101"),
+  "forgetThePast",
+  ("advanceClock", 86406),
+  "forgetOldCounts"
+)
+
+pure val eval_witness_sometimesThePastIsForgottenAndTheDayStillCounts = (
+  ("evaluateDial", "+14155550101", ThePerson, OrdinaryNumber, OrdinaryTask, false, false),
+  ("noteCalled", "+14155550101"),
+  "forgetThePast"
+)
 
 pure val eval_witness_sometimesACallGoesOutWithoutAnyQuestion = (
   ("advanceClock", 2),

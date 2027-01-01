@@ -3,12 +3,13 @@ import path from "node:path";
 import { AgentRules, isRecord, tryParseJsonRecord, type AccountAtHome, type AppAnswer, type AppCalls, type EarlierCalls, type ErrandView, type FindView, type PickUpView, type SetUpView, type StartView, type WholeEarlierCall } from "@bluebox/core";
 import { readTextIfExists } from "@bluebox/voice";
 import { readRelayAddress } from "./relay.ts";
+import { nameCommand } from "./runner.ts";
 import { wakeBluebox } from "./wake-up.ts";
 
 const LONGEST_START_MS = 120_000;
 const LONGEST_LOOK_MS = 20_000;
 export const CLOSED_MESSAGE = 'Bluebox is not open on this computer. Open the Bluebox app, or run "pnpm bluebox serve" in the background, then try again.';
-const CLOSED = { ok: false, error: "bluebox_closed", message: CLOSED_MESSAGE } as const;
+const CLOSED = { ok: false, error: "bluebox_closed", message: nameCommand(CLOSED_MESSAGE) } as const;
 const TOO_OLD = { ok: false, error: "bluebox_too_old", message: "The Bluebox that is awake on this computer is an older one and does not know this yet. Stop it once, and the new one starts by itself." } as const;
 
 export function callsOfTheOpenBluebox(dataDir: string, root?: string): AppCalls {

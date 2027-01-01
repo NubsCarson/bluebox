@@ -1,16 +1,19 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
 import path from "node:path";
 import { Policy, kindOfNumber, saysNeverCallAgain, tryParseJsonRecord } from "@bluebox/core";
-import type { ApprovalDesk, ApprovalSubject, BlueboxStoreHandle } from "@bluebox/phone";
+import { isIPhoneTrouble, type ApprovalDesk, type ApprovalSubject, type BlueboxStoreHandle, type CallRecord } from "@bluebox/phone";
 import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
+import { CALL_WAS_CANCELLED, NOBODY_PRESSED_CALL } from "./context.ts";
 import { connectHosted, readHostedAccess, type HostedAccess } from "./hosted.ts";
+import { wasDialed } from "./last-time.ts";
 import { askForOneWord } from "./ordinary.ts";
 import { wasPickedUp } from "./pick-up/rings.ts";
 
 const TOLD_FILE = "never-told.json";
 const BRAIN_MS = 10_000;
 const CALLS_LOOKED_AT = 200;
+const DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
 export const SAID_TO_OTHERS = { error: "said_to_others", message: "Another Bluebox heard the same from them, so this number stays on the list. Write to us if that is wrong." } as const;
 
 type Store = Pick<BlueboxStoreHandle, "dataDir" | "policyMachine">;
@@ -91,6 +94,24 @@ export function askIfMeant(store: Calls, access: HostedAccess): IsMeant {
       engines.close();
     }
   };
+}
+
+function wentOut(record: CallRecord): boolean {
+  return wasDialed(record) && !isIPhoneTrouble(record.outcome) && ![NOBODY_PRESSED_CALL, CALL_WAS_CANCELLED].some((words) => record.outcome.endsWith(words));
+}
+
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
+export async function saidNeverWhenTheyCalled(store: Pick<BlueboxStoreHandle, "listAllCalls" | "listCallTurns">, places: readonly { readonly name: string; readonly number: string }[]): Promise<string> {
+  const calls = (await Effect.runPromise(store.listAllCalls())).filter(({ mode }) => mode !== "Rehearsal").sort((one, other) => other.createdAt - one.createdAt);
+  for (const { name, number } of places) {
+    const withThem = calls.filter(({ destination }) => destination === number);
+    const ours = withThem.findIndex((call) => !wasPickedUp(call) && wentOut(call));
+    for (const { callId, createdAt } of ours < 0 ? withThem : withThem.slice(0, ours)) {
+      const turns = await Effect.runPromise(store.listCallTurns(callId));
+      if (turns.some(({ speaker, text }) => speaker === "TurnCaller" && saysNeverCallAgain(text))) return `Somebody who called you from the number of ${name} on ${DAY.format(createdAt)} said never to call it again. Anybody can show a number, so it may not have been them.`;
+    }
+  }
+  return "";
 }
 
 async function takeBack(store: Store, access: HostedAccess, number: string): Promise<Policy.WhenTakenBack> {

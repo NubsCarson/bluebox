@@ -41,6 +41,7 @@ export interface PickUpLine {
   readonly dataDir: string;
   readonly ctx: CliContext;
   readonly owner: PhoneOwner;
+  readonly talkedToday: number;
   readonly phoneUi: PhoneUi;
   readonly route: RouteHelper;
   readonly outputDevice: string;
@@ -116,11 +117,22 @@ export async function takeTheCall(host: PickUpLine, caller: SeenCaller, hosted: 
   let outcome = "completed";
   let stoppedBy = "";
   let ending: Promise<void> | undefined;
+  let talksSince: number | undefined;
+
+  const talksSeconds = () => (talksSince === undefined ? 0 : Math.floor((performance.now() - talksSince) / 1000));
+
+  const noteTheTalk = async (): Promise<void> => {
+    if (talksSince === undefined) return;
+    const talkedSeconds = talksSeconds() + 1;
+    talksSince = undefined;
+    await Effect.runPromise(store.noteOnCall(callId, { talkedSeconds }).pipe(Effect.catch(() => Effect.void)));
+  };
 
   const endTheTalk = (why: string, hangsUp = state.line() !== "ThePersonHasIt"): Promise<void> => {
     ending ??= (async () => {
       isOver = true;
       say(`The call is over (${why}).`);
+      await noteTheTalk();
       await silenceVoice(duplex);
       if (line.endSeen && hangsUp) await closeMacLine(line);
       await microphone.giveBack();
@@ -134,6 +146,7 @@ export async function takeTheCall(host: PickUpLine, caller: SeenCaller, hosted: 
     if (ending !== undefined || !state.move({ type: "handOver" })) return;
     wasHandedOver = true;
     talk?.fallSilent();
+    await noteTheTalk();
     await silenceVoice(duplex);
     await microphone.giveBack();
     await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnSystem", text: `${owner.name} took over.` }).pipe(Effect.catch(() => Effect.void)));
@@ -210,7 +223,6 @@ export async function takeTheCall(host: PickUpLine, caller: SeenCaller, hosted: 
   };
 
   const watchTheLine = async (): Promise<void> => {
-    const startedAt = performance.now();
     let looksWithoutEnd = 0;
     let saidThatItIsLong = false;
     while (!isOver) {
@@ -222,7 +234,7 @@ export async function takeTheCall(host: PickUpLine, caller: SeenCaller, hosted: 
         return;
       }
       if (await wantsToTakeOver(store, callId)) await handOver();
-      if (!saidThatItIsLong && !wasHandedOver && PickUpRules.takenCallIsTooLong(Math.floor((performance.now() - startedAt) / 1000))) {
+      if (!saidThatItIsLong && !wasHandedOver && (PickUpRules.takenCallIsTooLong(talksSeconds()) || PickUpRules.timeForCallersIsUp(host.talkedToday, talksSeconds()))) {
         saidThatItIsLong = true;
         outcome = TOO_LONG_OUTCOME;
         talk?.leave(TIME_IS_OVER_FOR_A_CALLER);
@@ -260,6 +272,7 @@ export async function takeTheCall(host: PickUpLine, caller: SeenCaller, hosted: 
     const pressedAt = performance.now();
     if (isPressed && (await until(lineIsOpen, LINE_OPENS_WITHIN_MS, LOOK_MS)) && state.move({ type: "beginToTalk" })) {
       isTaken = true;
+      talksSince = performance.now();
       say(`Picked up. ${callerInWords(caller)} is on the line.`);
       const conversation = beginTheTalk();
       talk = conversation;

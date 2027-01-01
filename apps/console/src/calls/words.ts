@@ -367,6 +367,7 @@ export function quietWords(free: FreeCallNote | null): string {
 }
 
 export function accountTrouble(code: string, freeCall: Plans.FreeCallAnswer | null = null): AccountTrouble {
+  if (code === "NO_PLAN" && freeCall === "TheTriesAreUsed") return { ...FREE_CALL_USED, title: "Your three free tries are used" };
   if (code === "NO_PLAN" && freeCall === "ItIsUsedUp") return FREE_CALL_USED;
   return ACCOUNT_TROUBLES[code] ?? LATER;
 }

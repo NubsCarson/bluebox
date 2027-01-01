@@ -4,23 +4,25 @@ import { KEY } from "./cloud-rig.ts";
 import { person, withDataDir, withHostedDir } from "./call-rig.ts";
 import { onOwnPage } from "./page-rig.ts";
 
-const NOTHING = { plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: null };
+const NOTHING = { plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: null, isOnSale: null };
 
 test("the app shows the plan, the minutes, the day and the address, and never the key or a way to pay", async () => {
   await withHostedDir((dir, cloud) =>
     onOwnPage(dir, person(true).ask, async (page) => {
       const look = () => page.ask("GET", "account");
       const paidUntil = 1_900_000_000_000;
-      expect(await look()).toEqual({ status: 200, body: { plan: "Bluebox", minutesLeft: 120, renewsAt: paidUntil, endsAt: null, email: "rose@example.com", freeCall: null } });
+      expect(await look()).toEqual({ status: 200, body: { plan: "Bluebox", minutesLeft: 120, renewsAt: paidUntil, endsAt: null, email: "rose@example.com", freeCall: null, isOnSale: false } });
       cloud.isEnding = true;
       cloud.left = 690_000;
       expect((await look()).body).toMatchObject({ minutesLeft: 9, renewsAt: null, endsAt: paidUntil });
       cloud.left = 0;
       cloud.plan = null;
       cloud.isOwnMac = false;
-      expect((await look()).body).toEqual({ ...NOTHING, minutesLeft: 0 });
+      expect((await look()).body).toEqual({ ...NOTHING, minutesLeft: 0, isOnSale: false });
       cloud.freeCall = { answer: "ItIsThere", tries_left: 2 };
-      expect((await look()).body).toEqual({ ...NOTHING, minutesLeft: 0, freeCall: { answer: "ItIsThere", triesLeft: 2 } });
+      expect((await look()).body).toEqual({ ...NOTHING, minutesLeft: 0, isOnSale: false, freeCall: { answer: "ItIsThere", triesLeft: 2 } });
+      cloud.isOnSale = true;
+      expect((await look()).body).toMatchObject({ isOnSale: true });
       cloud.refuse = () => "NOT_FOUND";
       expect(await look()).toEqual({ status: 200, body: NOTHING });
       cloud.refuse = () => "SIGN_IN";

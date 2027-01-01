@@ -1,5 +1,6 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / The time at the other end stands beside stop, and at night there is more time to stop"
 import * as Policy from "../gen/policy.effect.vibe"
+import { kindOfNumber } from "./numbers.vibe"
 
 const AMERICAN_AREAS: Readonly<Record<string, string>> = {
   "America/New_York":
@@ -148,7 +149,21 @@ function hoursInWords(hours: readonly number[]): string {
   return hours.length === 2 ? `${from} or ${hourInWords(last)}` : `between ${from} and ${hourInWords(last)}`
 }
 
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / Emergency numbers, numbers that cost extra and numbers that are none are never called, and a call abroad says so"
+export function abroadInWords(places: readonly PlaceOnThePhone[]): string {
+  const [first, ...others] = places.filter(({ number }) => Policy.saysItMayCostExtra(kindOfNumber(number)))
+  if (first === undefined) return ""
+  const where = others.length + 1 === places.length ? (places.length === 1 ? "This number is" : "These numbers are") : `${first.name} is`
+  return `${where} in another country, so your phone company may charge extra.`
+}
+
 export function timeThere(places: readonly PlaceOnThePhone[], now: number): TimeThere {
+  const abroad = abroadInWords(places)
+  const time = hoursOf(places, now)
+  return { ...time, words: [time.words, abroad].filter((words) => words !== "").join(" ") }
+}
+
+function hoursOf(places: readonly PlaceOnThePhone[], now: number): TimeThere {
   const known = places.map(({ name, number }) => ({ name, hours: hoursThere(number, now) })).filter(({ hours }) => hours.length > 0)
   const atNight = known.find(({ hours }) => hours.some(Policy.isNightThere))
   const shown = atNight ?? known[0]

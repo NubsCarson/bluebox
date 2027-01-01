@@ -10,12 +10,14 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
     @Test func aWholeOneIsShownWordForWord() throws {
         let ready = try answer(#"""
         {"state":"ready","wishId":"wish-1","places":[{"name":"Luigi's","number":"+16155550142","street":null}],
-         "task":"A table for 4","says":"Hi, I'm calling for Rose.","mayTell":["K7Q2MX"],"calledFor":"Rose"}
+         "task":"A table for 4","says":"Hi, I'm calling for Rose.","mayTell":["K7Q2MX"],"calledFor":"Rose","there":"It is 11 at night there.","secondsToStop":10}
         """#)
         #expect(ready == .ready(Check(
             wishId: "wish-1", places: [Place(name: "Luigi's", number: "+16155550142")], task: "A table for 4",
-            says: "Hi, I'm calling for Rose.", mayTell: ["K7Q2MX"], calledFor: "Rose"
+            says: "Hi, I'm calling for Rose.", mayTell: ["K7Q2MX"], calledFor: "Rose", there: "It is 11 at night there.", secondsToStop: 10
         )))
+        let plain = try answer(#"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"}],"task":"t","says":"Hi, I'm calling for Rose.","there":null,"secondsToStop":0}"#)
+        #expect(plain == .ready(Check(wishId: "w", places: [Place(name: "A", number: "+1")], task: "t", says: "Hi, I'm calling for Rose.", there: "", secondsToStop: 3)))
     }
 
     @Test func itCanAskBackLetPickOrSayNo() throws {

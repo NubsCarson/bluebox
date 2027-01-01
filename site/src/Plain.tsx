@@ -1,8 +1,12 @@
 import { useRef } from "react";
+import { AgentLine } from "./AgentLine.tsx";
 import { InLine } from "./InLine.tsx";
 import { useMyPlace } from "./line.ts";
 import { KEYS, pageOfKey, type PageInfo } from "./pages.ts";
 import { href } from "./place.ts";
+import { AGENT_LINE, AGENT_NEEDS, AGENT_SAYS, IS_OPEN } from "./today.ts";
+
+const IN_THE_BOX = new Set(IS_OPEN ? [AGENT_SAYS, AGENT_LINE, AGENT_NEEDS] : []);
 
 const take = (page: HTMLElement | null | undefined) => page?.focus({ preventScroll: true });
 const arrive = (title: HTMLElement | null) => void take(title?.closest("main"));
@@ -23,7 +27,8 @@ export function Plain({ page, menu }: { readonly page: PageInfo; readonly menu: 
         </div>
         <h1 key={`${page.path} ${menu ? "menu" : ""}`} ref={arrive}>{isLine && isIn ? "You are in line." : title}</h1>
         {isLine ? <InLine ref={null} done={() => take(pageRef.current)} /> : null}
-        {isLine && isIn ? null : words.map((said) => <p key={said}>{said}</p>)}
+        {AgentLine && !menu && (isLine || page.path === "/how") ? <AgentLine /> : null}
+        {isLine && isIn ? null : words.filter((said) => !IN_THE_BOX.has(said)).map((said) => <p key={said}>{said}</p>)}
         <nav aria-label="Menu">
           {KEYS.map(({ key, name }) => {
             const to = pageOfKey(key);

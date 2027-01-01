@@ -516,7 +516,7 @@ describe("The person's own Mac", () => {
     await cloud.env.DB.prepare("DELETE FROM tries").run();
 
     const whatIsLeft = async (key: string) => (await cloud.fetch("/v1/left", { headers: { authorization: `Bearer ${key}` } })).json();
-    expect(await whatIsLeft(mine)).toEqual({ left_micros: 0, plan: null, paid_until: null, ending: false, email: "zoe@example.com", free_call: null });
+    expect(await whatIsLeft(mine)).toEqual({ left_micros: 0, plan: null, paid_until: null, ending: false, email: "zoe@example.com", free_call: null, on_sale: false });
     const keyId = (await zoe.who.ask("GET /api/cloud/account")).body.projects[0]?.keys[0]?.id ?? "";
     const made = clones();
     let letGo: () => void = () => undefined;

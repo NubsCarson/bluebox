@@ -50,9 +50,9 @@ public struct SetUpWords: Equatable, Sendable {
     public var small: String?
 
     public static let price = "$9.99"
-    public static let freeNow = "Your first call is free. At most 3 minutes."
+    public static let freeNow = "Your first call is free. At most 3 minutes, and hold music counts."
     public static let fromPrice = "\(price) a month."
-    public static let firstIsFree = "Your first call is free. Then \(price) a month (planned)."
+    public static let firstIsFree = "Your first call is free. Then \(price) a month."
     public static let placeholder = "Table for 4 at Luigi's, Friday at 7"
     public static let examples = [
         (name: "Move my dentist", wish: "Move my dentist to next week"),

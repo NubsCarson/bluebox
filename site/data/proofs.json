@@ -1,5 +1,11 @@
 [
   {
+    "claim": "The line for an AI agent is the one of the program",
+    "says": "Install Bluebox, so that",
+    "file": "docs/AGENTS.md",
+    "has": "Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh"
+  },
+  {
     "claim": "Who asks is told that it is an AI",
     "says": "says? it(?:'|’)s an AI",
     "file": "packages/cli/src/the-truth.ts",
@@ -87,7 +93,7 @@
     "claim": "It refuses emergencies and never says card numbers, PINs and passwords",
     "says": "refuses emergencies|never says a card number",
     "file": "spec/call/errand.md",
-    "has": "PINs and passwords are taken out of a wish before anybody reads it. The wish goes on without them, and Bluebox never says them."
+    "has": "a PIN or a password in it is not called, and nobody reads it: no brain, no service and no list."
   },
   {
     "claim": "It keeps no recording",

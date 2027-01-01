@@ -7,6 +7,7 @@ import { LINK_SCOPES, parseLinkMessage, type LinkMessage, type Links, type Refus
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
+import { noteCalled } from "../src/context.ts";
 import { loadConsoleKey, withBlueboxStore } from "../src/index.ts";
 import { invokeCli, knock, serveIn, withTmpDir } from "./harness.ts";
 
@@ -236,7 +237,7 @@ describe("Bluebox on a person's own computer", () => {
   test("shows an agent the calls it prepared, and nothing of the calls of the person or of another agent", async () => {
     await withCloud(async (cloud) =>
       withTmpDir(async (dir) => {
-        await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls,relay", "--data-dir", dir]);
+        await invokeCli(["connect", "ABCDE-FGHJK", "--cloud", cloud.address, "--allow", "calls,relay,safety", "--data-dir", dir]);
         await serveIn(dir, ["--test-voice"], async ({ url }) => {
           await expect.poll(() => cloud.hellos.length).toBe(1);
           const voice = await copyVoice(url, "Boss", "private");
@@ -248,7 +249,8 @@ describe("Bluebox on a person's own computer", () => {
               store.recordCallTurn({ callId: call?.callId ?? "", speaker: "TurnCaller", text: "My card number ends in 4242" }),
             );
           });
-          const secrets = ["+14155550142", "4242", "Ask about my card", voice];
+          await withBlueboxStore(dir, (store) => noteCalled(store, "+14155550142"));
+          const secrets = ["+14155550142", "4155550142", "4242", "Ask about my card", voice];
           const ask = (name: string, args: Readonly<Record<string, unknown>> = {}, agentId = "agt_1") =>
             cloud.ask(tool(name, args), EVERY_PERMISSION, agentId);
           const own = { destination: "+14155550101", objective: "Book a table", callId: "call-of-the-agent" };
@@ -264,11 +266,17 @@ describe("Bluebox on a person's own computer", () => {
             ask("call_prepare", { ...own, callId: "call-of-the-person" }),
             ask("call_prepare", { ...own, callId: "another", idempotencyKey: "my-own-key" }),
             ask("call_hangup", { callId: "call-of-the-person" }),
+            ask("policy_status"),
+            ask("numbers_list"),
           ]);
           for (const text of [shown, ...asked.map(({ body }) => body)]) {
             for (const secret of secrets) expect(text).not.toContain(secret);
           }
           expect(asked.slice(0, 3).map(({ body }) => body).join()).not.toContain("Book a table");
+          const [settings, numbers] = asked.slice(-2);
+          expect(settings?.body).toContain("numbersCount");
+          expect(settings?.body).not.toContain("recentAudit");
+          expect(numbers).toMatchObject({ status: 403 });
           expect(asked[1]?.body).toContain("NOT_FOUND");
           expect(asked[2]?.body).toContain("NOT_FOUND");
           expect((await ask("call_status", { callId: "call-of-the-agent" })).body).toContain("+14155550101");

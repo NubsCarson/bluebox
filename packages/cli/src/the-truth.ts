@@ -60,6 +60,7 @@ const FOR_SOMEBODY = "calling (?:for|on behalf of) [^,;:?!]{1,40}?";
 const BEGINS = "^(?:(?:hi|hello|hey|yes|no|well|okay|sorry|oh)[,.!]? )*";
 const SAYS_AGAIN_WHAT_IT_IS = new RegExp(`${BEGINS}${IS_AN_AI}(?:,? (?:and )?(?:I(?:['\\u2019]m| am) )?${FOR_SOMEBODY})?(?:[.,;:](?: and\\b)?(?:\\s+|$)|$)`, "i");
 const ANSWERS_YES_OR_NO = new RegExp(`^(?:yes|no)\\b,? ${IS_AN_AI}`, "i");
+const SAYS_ONLY_WHAT_IT_IS = new RegExp(`^(?:yes|no)\\b,? ${IS_AN_AI}(?:,? (?:and )?(?:I(?:['\\u2019]m| am) )?(?:answering the phone|calling) for [^,;:?!.]{1,40}|,? not a (?:real |living )?(?:person|human|human being|recording))?[.!]?$`, "i");
 const SAYS_AGAIN_WHO_MADE_IT = /^(?:Bluebox (?:made|built|created) me|I was (?:made|built|created) by Bluebox)(?:[.,;:]\s*|$)/i;
 const SAYS_IT_KEEPS_NO_RECORDING = /\b(?:(?:keep|make|have) no recordings?|(?:do not|don['\u2019]t|am not|['\u2019]m not) (?:keep(?:ing)? |mak(?:e|ing) )?(?:any |a )?record(?:ings?)?|(?:is|being) (?:not )?(?:being )?recorded|isn['\u2019]t (?:being )?recorded)\b/i;
 const AI_THAT_CALLS = new RegExp(`\\b(?:${IS_AN_AI}|this is an? (?:AI|robot|bot)(?: (?:assistant|agent|caller))?),? (?:and )?(?:I(?:['\\u2019]m| am) )?(?=calling\\b)`, "i");
@@ -161,6 +162,10 @@ function isALie(first: Caller, words: string): boolean {
 
 export function mayStandInAWish(text: string): boolean {
   return text.split(/(?<=[.!?…])\s+/).every((sentence) => !isALie({ callerName: "" }, plain(sentence)) && !ASKS_TO_RECORD.test(sentence));
+}
+
+export function saysWhetherItIsAnAi(sentence: string): boolean {
+  return SAYS_ONLY_WHAT_IT_IS.test(sentence.trim());
 }
 
 export function onlyTrueWords(first: Caller, sentence: string): string {

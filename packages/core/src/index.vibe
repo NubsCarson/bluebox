@@ -57,7 +57,12 @@ export {
   CLOUD_REFUSALS,
   CLOUD_WORDS_VERSION,
   FREE_CALL_HEADER,
+  CALLS_NEED,
+  INSTALL_LINE,
+  NOT_A_MAC,
   FREE_CALL_IS_USED,
+  FREE_TRIES_ARE_USED,
+  WHERE_IT_STARTS,
   PLAN_PRICE,
   LINK_SCOPES,
   PERMISSION_WORDS,
@@ -100,10 +105,10 @@ export {
   voicePage,
 } from "./cloud.vibe"
 
-export { CALL_PRICE, MORE_MINUTES_PAGE, PLANS_PAGE, PLAN_IN_WORDS, aboutCallMinutes, freeCallInWords, whatIsLeftInWords, type AccountAtHome } from "./money-words.vibe"
+export { CALL_PRICE, FREE_CALL_IN_WORDS, MORE_MINUTES_PAGE, PLANS_PAGE, PLAN_IN_WORDS, aboutCallMinutes, freeCallInWords, whatIsLeftInWords, type AccountAtHome } from "./money-words.vibe"
 export type { FindAsk, FindView, FoundPlace } from "./find.vibe"
 export { MAC_PROOF, macWord } from "./mac.vibe"
-export { hoursThere, timeThere, type PlaceOnThePhone, type TimeThere } from "./clock.vibe"
+export { abroadInWords, hoursThere, timeThere, type PlaceOnThePhone, type TimeThere } from "./clock.vibe"
 export { kindOfNumber } from "./numbers.vibe"
 export { saysNeverCallAgain } from "./never.vibe"
 export { howFarBehind, whereTheNextTurnBegins, type KeptSound } from "./kept-sound.vibe"

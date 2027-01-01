@@ -3,7 +3,7 @@ import { LOCAL_FLAG, defineCommand } from "../runner.ts";
 
 export const doCommand = defineCommand({
   name: "do",
-  summary: "Use one tool of Bluebox from a shell, for an AI agent that has no MCP door to it yet, such as: bluebox do setup_next",
+  summary: "Use one tool of Bluebox from a shell, for an AI agent that has no MCP door to it yet, such as: pnpm bluebox do setup_next",
   usage: 'bluebox do <tool> [\'{"who":"Luigi\\\'s in Dayton","what":"a table for 4 on Friday at 7"}\'] [--until-over] [--data-dir <dir>]',
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },

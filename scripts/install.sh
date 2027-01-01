@@ -65,9 +65,12 @@ get_node() {
 
 check_bridge() {
   if [ "$(uname -s)" != Darwin ]; then
-    say "Phone calls need a Mac and an iPhone. On this computer Bluebox can only practise them."
+    say "This computer is not a Mac, so nobody can be called from it. Calls need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer."
   fi
   if [ "$bridge" = no ]; then return; fi
+  if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
+    stop "calls need a Mac with an Apple chip, such as M1 or newer, and this one has another chip"
+  fi
   if [ "$(uname -s)" = Darwin ] && ! sw_vers -productVersion | awk -F. '{ exit !($1 > 14 || ($1 == 14 && $2 >= 4)) }'; then
     stop "calls need macOS 14.4 or newer. This Mac has $(sw_vers -productVersion). Update it under System Settings, General, Software Update, then run this same line again"
   fi
@@ -122,7 +125,9 @@ connect_the_agent() {
 main() {
   command -v curl >/dev/null 2>&1 || stop "it needs curl"
   check_bridge
-  mkdir -p "$HOME_DIR" "$BIN_DIR"
+  mkdir -p "$HOME_DIR/cache" "$BIN_DIR" 2>/dev/null && [ -w "$HOME_DIR" ] && [ -w "$BIN_DIR" ] ||
+    stop "it cannot write into $HOME_DIR and $BIN_DIR. An AI agent in a sandbox asks for leave to run this line outside of it"
+  export XDG_CACHE_HOME="$HOME_DIR/cache" XDG_STATE_HOME="$HOME_DIR/cache/state" npm_config_cache="$HOME_DIR/cache/npm" NODE_COMPILE_CACHE="$HOME_DIR/cache/node" UV_PYTHON_INSTALL_DIR="$HOME_DIR/tools/python"
   work=
   app=
   trap 'rm -rf ${work:+"$work"} ${app:+"$app"} ${lock:+"$lock"}' EXIT
@@ -130,7 +135,7 @@ main() {
   only_once
   work=$(mktemp -d "$HOME_DIR/work.XXXXXX")
 
-  say "Bluebox goes into $HOME_DIR and the command into $BIN_DIR/bluebox. This takes about five minutes."
+  say "Bluebox goes into $HOME_DIR and the command into $BIN_DIR/bluebox. It takes one to six minutes."
   say "An AI agent that runs this: give it ten minutes, or let it run in the background."
   get_node
   PATH=$HOME_DIR/tools/node_modules/.bin:$HOME_DIR/tools/bin:$NODE_DIR:$PATH
@@ -172,10 +177,14 @@ END
   if [ -n "$before" ]; then say "This was an update. The one that is awake makes room for it by itself when no call is running."; fi
   connect_the_agent
   say ""
-  say "An AI agent goes on now, in this same chat:"
-  say "  1. Read $HOME_DIR/current/skills/bluebox/SKILL.md, it is short."
-  say "  2. Run: $BIN_DIR/bluebox do setup_next"
-  say "     It opens one window after the other and says what to tell the person. Nobody types anything here."
+  if [ "$(uname -s)" = Darwin ]; then
+    say "An AI agent goes on now, in this same chat:"
+    say "  1. Read $HOME_DIR/current/skills/bluebox/SKILL.md, it is short."
+    say "  2. Run: $BIN_DIR/bluebox do setup_next"
+    say "     It opens one window after the other and says what to tell the person. Nobody types anything here."
+  else
+    say "An AI agent stops here and tells its person: Bluebox belongs on a Mac with an iPhone, and the same line installs it there. Here nobody can be called, and nothing has to be set up."
+  fi
   say "A person without an agent starts with: $BIN_DIR/bluebox serve, and then in a second window: $BIN_DIR/bluebox console"
 }
 

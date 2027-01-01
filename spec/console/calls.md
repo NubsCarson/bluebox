@@ -209,7 +209,7 @@ pure def lawNothingAgreedIsSaidOnlyWhenTheySaidNothing(theySpoke: bool, word: An
 
 ### The first call is free, and its price stands only below the answer
 
-Before the [free call](../cloud/free.md) the page says that it is free and lasts at most three minutes, and it asks for no plan. After the call the answer is the headline, as always. Below everything that belongs to it stands one quiet line: "That was your free call. $9.99 a month." When nobody was reached, the line says that the free call is still there and how many tries are left. It is never a window of its own, and no button for a plan is bigger than the ones for the answer. When the free calls of the day are used up, the page says: "Free calls are used up for today. Try tomorrow, or start for $9." The wish stays.
+Before the [free call](../cloud/free.md) the page says that it is free, that it lasts at most three minutes and that hold music counts, and it asks for no plan. After the call the answer is the headline, as always. Below everything that belongs to it stands one quiet line: "That was your free call. $9.99 a month." When nobody was reached, the line says that the free call is still there and how many tries are left. It is never a window of its own, and no button for a plan is bigger than the ones for the answer. When the free calls of the day are used up, the page says: "Free calls are used up for today. Try tomorrow, or start for $9.99." The wish stays.
 
 ```quint
 type QuietLine = NoQuietLine | ThatWasTheFreeCall | TheFreeCallIsStillThere | TheTriesAreUsedUp
@@ -296,7 +296,7 @@ pure def lawAPhoneThatCannotHangUpIsNotReady(mayHearAndSpeak: bool, iPhoneIsSet:
 
 ### What a call needs is said before anybody pays
 
-The pages say first that [the first call is free](../core/plans.md#the-first-call-is-free-and-after-it-a-plan-pays), and then what the plan costs. Calls need an iPhone and a Mac with an Apple chip. The first page and the price page say it before the first button that takes money, and say as well what works without them: typed words speak in any browser. The page about calls adds the version of macOS.
+The pages say first that [the first call is free](../core/plans.md#the-first-call-is-free-and-after-it-a-plan-pays), and then what the plan costs. Calls need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer, and Bluebox starts in the US. That is written once in the code, and the pages, the README, the words for agents and the installer all say the same. The installer stops on a Mac with another chip or an older macOS and says why, instead of building something that cannot call. The first page and the price page say it before the first button that takes money, and say as well what works without them: typed words speak in any browser. The page about calls adds that a number in another country can be called, and that the phone company may charge extra for it.
 
 ```quint
 type SaidSoFar = NothingIsSaidYet | TheFreeCallIsSaid | ThePriceIsSaid | TheNeedsAreSaid

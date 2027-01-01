@@ -5,6 +5,9 @@ import {
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
   DEFAULT_VOICE_ID,
+  FREE_CALL_IN_WORDS,
+  HomeRules,
+  INSTALL_LINE,
   Links,
   MORE_MINUTES_PAGE,
   PLANS_PAGE,
@@ -47,7 +50,8 @@ import {
   type ContactsSearchResult,
 } from "./contacts.ts"
 import { permissionOfTool } from "./permissions.vibe"
-import { isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
+import { thisIsAMac } from "./platform.ts"
+import { howToAsk, isMcpToolName, validateToolArguments, type McpToolName } from "./tools.vibe"
 import { randomOpaqueToken } from "./web.ts"
 
 export type McpErrorCode =
@@ -109,6 +113,14 @@ export interface PendingRelayTurn {
   readonly createdAt: string
 }
 
+export interface HostedVoice {
+  readonly voiceId: string
+  readonly name: string
+  readonly about: string
+  readonly language: string
+  readonly isYourOwn: boolean
+}
+
 export interface SynthesizeResult {
   readonly audioBytes: Uint8Array
   readonly mimeType: string
@@ -132,7 +144,9 @@ export service BlueboxMcpBackend {
     readonly ttsEngines: readonly string[]
     readonly sttEngines: readonly string[]
     readonly warmupMs?: number
+    readonly notSignedIn?: "NO_KEY" | "SIGN_IN"
   }!McpToolError
+  hostedVoices(): (readonly HostedVoice[] | undefined)!McpToolError
   synthesize(input: {
     readonly text: string
     readonly voiceId: string
@@ -256,16 +270,39 @@ function mayShowCall(ctx: McpCallContext, call: { readonly preparedBy?: string }
   return ctx.linkAgent === undefined || Links.callShows(call?.preparedBy ?? "", ctx.linkAgent)
 }
 
+effect function shownOwner(ctx: McpCallContext, callId: string) {
+  return callId === "" || mayShowCall(ctx, try (try BlueboxMcpBackend).getCallMetadata(callId)) ? callId : ANOTHER_CALL
+}
+
 effect function shownCall(ctx: McpCallContext, call: Call.CallSession) {
   return mayShowCall(ctx, try (try BlueboxMcpBackend).getCallMetadata(call.callId))
     ? call
     : { callId: call.callId, status: call.status }
 }
 
-effect function syncDaemonReadyStatus() {
+// spec/voice/index.md, "Story: Speak, listen and think with my own Bluebox key / Everything that speaks, listens or thinks is hosted, and nothing local steps in for it"
+effect function knowTheVoices() {
+  const voice = try Voice.Machine
+  const hosted = try (try BlueboxMcpBackend).hostedVoices()
+  let state = try ensureDefaultVoicesRegistered()
+  for (const { voiceId, name, language, isYourOwn } of hosted ?? []) {
+    if (isYourOwn && Voice.canCloneVoice(state, voiceId, name, "EngineCartesiaCloud", language, "VoicePrivate", true)) {
+      state = voice.send({ type: "cloneVoice", voiceId, name, engine: "EngineCartesiaCloud", language, access: "VoicePrivate", speakerConsent: true }) catch () => state
+    }
+    if (!isYourOwn && Voice.canRegisterVoice(state, voiceId, name, "EngineCartesiaCloud", language, "VoicePublic")) {
+      state = voice.send({ type: "registerVoice", voiceId, name, engine: "EngineCartesiaCloud", language, access: "VoicePublic" }) catch () => state
+    }
+  }
+  return { state, hosted }
+}
+
+effect function syncDaemonReadyStatus(ctx: McpCallContext) {
   const voice = try Voice.Machine
   const backend = try BlueboxMcpBackend
   const health = try backend.getVoiceHealth()
+  if (health.notSignedIn !== undefined) {
+    throw new McpToolError({ code: "NOT_AVAILABLE", message: `${onThisComputer(NOT_SIGNED_IN[health.notSignedIn])} ${SIGNED_IN_IT_HAS} ${ctx.linkAgent === undefined ? setUpHelps() : "Only its owner can do that, on that computer."}`, details: { reason: health.notSignedIn } })
+  }
   let state = try voice.get()
   if (Voice.canSetDaemonStatus(state, health.daemonStatus)) {
     state = voice.send({ type: "setDaemonStatus", nextStatus: health.daemonStatus }) catch () => state
@@ -275,10 +312,18 @@ effect function syncDaemonReadyStatus() {
 
 effect function handleVoiceList(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireScope(ctx, "voice:read")
-  try ensureDefaultVoicesRegistered()
-  const { state, health } = try syncDaemonReadyStatus()
+  const { health } = try syncDaemonReadyStatus(ctx)
+  const { state, hosted } = try knowTheVoices()
   const includeInactive = input.includeInactive === true
   const languageFilter = typeof input.language === "string" ? input.language.toLowerCase() : undefined
+  if (hosted !== undefined) {
+    return {
+      voices: hosted.filter(({ isYourOwn, language }) =>
+        (ctx.linkAgent === undefined || Links.voicePasses("VoiceRead", isYourOwn)) &&
+        (languageFilter === undefined || language.toLowerCase().startsWith(languageFilter.slice(0, 2)))),
+      next: "Without a voiceId the voice that the person picked speaks, so give one only when they ask for another voice.",
+    }
+  }
   const voices = state.voices.filter((v) => {
     if (!includeInactive && !v.active) return false
     if (ctx.linkAgent !== undefined && !Links.voicePasses("VoiceRead", v.access === "VoicePrivate")) return false
@@ -310,8 +355,8 @@ effect function handleVoiceSpeak(ctx: McpCallContext, input: Record<string, unkn
   const speed = typeof input.speed === "number" ? input.speed : 1.0
   const modelId = typeof input.modelId === "string" ? input.modelId : undefined
 
-  try ensureDefaultVoicesRegistered()
-  const { state } = try syncDaemonReadyStatus()
+  try syncDaemonReadyStatus(ctx)
+  const state = typeof input.voiceId === "string" ? (try knowTheVoices()).state : try ensureDefaultVoicesRegistered()
   const jobId = `job-${(try orDie(Effect.try(() => randomOpaqueToken(8)))).slice(0, 12)}`
   if (!Voice.canStartSynthesis(state, jobId, voiceId)) {
     throw new McpToolError({
@@ -361,6 +406,7 @@ effect function handleVoiceTranscribe(ctx: McpCallContext, input: Record<string,
   if (audioBytes.byteLength === 0) {
     throw new McpToolError({ code: "INVALID_INPUT", message: "audioBase64 decoded to empty payload" })
   }
+  try syncDaemonReadyStatus(ctx)
   const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/wav"
   const language = typeof input.language === "string" ? input.language : undefined
   const model = typeof input.model === "string" ? input.model : undefined
@@ -449,10 +495,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
 
   const normalized = normalizePhoneNumber(String(input.destination ?? ""))
   if (!normalized) {
-    throw new McpToolError({
-      code: "INVALID_INPUT",
-      message: "destination must be a valid phone number (E.164 or 10-digit NANP)",
-    })
+    throw new McpToolError({ code: "INVALID_INPUT", message: howToAsk("call_prepare", [NO_PHONE_NUMBER]) })
   }
   const objective = String(input.objective ?? "").trim()
   if (containsSecretText(objective)) {
@@ -514,10 +557,11 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
   }
 }
 
+const NO_PHONE_NUMBER = "destination is not a whole phone number"
 const MOST_ERRANDS_SHOWN = 10
 const MOST_CALLS_SHOWN = 20
 const REHEARSAL_STOPPED_OVER_LINK =
-  "The practice call stopped, because the voice or the language model on that computer did not answer. Its owner can run bluebox doctor there to see why."
+  "The practice call stopped, because the voice or the language model on that computer did not answer. Its owner sees why in Bluebox there."
 
 effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireScope(ctx, "call:rehearse")
@@ -526,11 +570,9 @@ effect function handleCallRehearse(ctx: McpCallContext, input: Record<string, un
 
   const normalized = normalizePhoneNumber(String(input.destination ?? ""))
   if (!normalized) {
-    throw new McpToolError({
-      code: "INVALID_INPUT",
-      message: "destination must be a valid phone number (E.164 or 10-digit NANP)",
-    })
+    throw new McpToolError({ code: "INVALID_INPUT", message: howToAsk("call_rehearse", [NO_PHONE_NUMBER]) })
   }
+  try syncDaemonReadyStatus(ctx)
   const objective = String(input.objective ?? "").trim()
   if (containsSecretText(objective)) {
     throw new McpToolError({
@@ -621,10 +663,20 @@ const CODE_OF_REFUSAL: Readonly<Record<string, McpErrorCode>> = {
   not_ended: "STILL_ON_THE_LINE",
   still_on_the_line: "STATE_REJECTED",
   just_called: "STATE_REJECTED",
+  said_never_when_calling: "STATE_REJECTED",
   not_found: "NOT_FOUND",
 }
 
 const SET_UP_HELPS = "Use setup_next now, it leads the person there. Then start this again by yourself."
+const THEIR_MAC_HELPS = `Tell the person once that Bluebox belongs on a Mac with an iPhone, and that this line installs it there: ${INSTALL_LINE}. On this computer nothing more can be set up, so try no other tool for it.`
+const SIGNED_IN_IT_HAS = "Once it is signed in, ready voices speak at once, and with the plan a copy of the person's own voice."
+const NOT_SIGNED_IN: Readonly<Record<"NO_KEY" | "SIGN_IN", string>> = {
+  NO_KEY: "This Mac is not signed in to Bluebox yet.",
+  SIGN_IN: "This Mac is not signed in to Bluebox any more.",
+}
+const onThisComputer = (words: string) => (thisIsAMac() ? words : words.replace("This Mac", "This computer"))
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
+const setUpHelps = () => (AgentRules.whereItGoesOn(thisIsAMac()) === "TheSetUp" ? SET_UP_HELPS : THEIR_MAC_HELPS)
 const WHAT_HELPS: Readonly<Record<string, string>> = {
   NO_KEY: SET_UP_HELPS,
   SIGN_IN: SET_UP_HELPS,
@@ -639,8 +691,10 @@ const WHAT_HELPS: Readonly<Record<string, string>> = {
   FREE_BUSY: "Say this to the person in one line, with the address, and offer to try again in ten minutes.",
   no_phone: "Say this to the person. Start it again when they say that the iPhone is near, and not by yourself.",
   audio_lease_busy: "Another call is on this Mac's line, maybe started by another agent or by the person. Wait until it is over, or ask which one matters more.",
-  install_again: "Run the install line once more yourself. Nothing gets lost.",
+  install_again: "Do that yourself, then start this again.",
+  not_a_mac: THEIR_MAC_HELPS,
   bluebox_closed: "Nothing was called. Try once more, then say this to the person.",
+  said_never_when_calling: "Ask the person whether to call all the same. Only after their yes start it once more with who, what and again.",
   just_called: "Nobody was called now. Tell the person what came out, and offer to call again. When they asked for one more call, start it once more with who, what and again.",
   too_slow: "Look with call_status whether the call is on its way, before you start it again.",
 }
@@ -651,7 +705,8 @@ const WHERE_IT_GOES_ON: Readonly<Record<string, string>> = {
   FREE_BUSY: PLANS_PAGE,
 }
 const PLAIN_WORDS: Readonly<Record<string, string>> = {
-  NO_KEY: "Nobody was called. This Mac is not signed in to Bluebox yet.",
+  NO_KEY: `Nobody was called. ${NOT_SIGNED_IN.NO_KEY}`,
+  SIGN_IN: `Nobody was called. ${NOT_SIGNED_IN.SIGN_IN}`,
 }
 
 effect function askBluebox<A>(ask: (calls: AppCalls) => Promise<AppAnswer<A>>): A!McpToolError!BlueboxMcpBackend {
@@ -665,7 +720,8 @@ effect function askBluebox<A>(ask: (calls: AppCalls) => Promise<AppAnswer<A>>): 
   if (!answer.ok) {
     const { error, message } = answer
     const address = WHERE_IT_GOES_ON[error]
-    const words = [PLAIN_WORDS[error] ?? message, address === undefined || message.includes(address) ? undefined : `It goes on here: ${address}`, WHAT_HELPS[error]]
+    const helps = WHAT_HELPS[error]
+    const words = [onThisComputer(PLAIN_WORDS[error] ?? message), address === undefined || message.includes(address) ? undefined : `It goes on here: ${address}`, helps === SET_UP_HELPS ? setUpHelps() : helps]
     throw new McpToolError({
       code: CODE_OF_REFUSAL[error] ?? "NOT_AVAILABLE",
       message: words.filter((each) => each !== undefined).join(" "),
@@ -710,11 +766,12 @@ effect function handleCallStart(ctx: McpCallContext, input: Record<string, unkno
   }
   const started = try askBluebox((calls) => calls.start(ctx.actorId, wish))
   if (started.state === "calling") {
-    const { lastTime, ...others } = started
+    const { lastTime, isFree, ...others } = started
     return {
       ...others,
+      ...(isFree ? { freeCall: `This is the free call: ${FREE_CALL_IN_WORDS}.` } : {}),
       ...(lastTime === undefined ? {} : { lastTime: { on: WHEN.format(new Date(lastTime.at)), whatCameOut: lastTime.note } }),
-      next: "Say in one short line whom Bluebox calls. Then call call_status with this errandId, and write nothing until it is over.",
+      next: `Say in one short line whom Bluebox calls${isFree ? ", and what stands in freeCall" : ""}${others.there?.includes("another country") === true ? ", and that it is in another country and may cost extra" : ""}. Then call call_status with this errandId, and write nothing until it is over.`,
     }
   }
   if (started.state === "choose") {
@@ -817,8 +874,8 @@ const PLAN_COMES_FIRST = "Offer no other call now: it needs the plan."
 const SAY_THE_FREE_CALL = "After the answer, say in one short line what stands in freeCall, with its address."
 const NOT_MORE_THAN_THIS = "Tell the person what came out, the answer first, in one or two sentences. Say nothing that does not stand here."
 
-function wordsOfAStranger(words: unknown) {
-  return { about: SOMEBODY_ELSE_SAID_THIS, words }
+function wordsOfAStranger(words: unknown, inOneLine: string | null = null) {
+  return { about: SOMEBODY_ELSE_SAID_THIS, ...(inOneLine === null ? {} : { inOneLine }), words }
 }
 
 function inMinutes(milliseconds: number): string {
@@ -920,14 +977,14 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
       call: found,
       objective: meta?.objective ?? "",
       ...(ctx.linkAgent === undefined ? { about: SOMEBODY_ELSE_SAID_THIS, turns: meta?.turns ?? [] } : {}),
-      audioLeaseOwner: callState.audioLeaseOwner,
+      audioLeaseOwner: try shownOwner(ctx, callState.audioLeaseOwner),
       asksFirst: policyState.asksFirst,
     }
   }
   if (backend.listCallSummaries) {
     const summaries = try backend.listCallSummaries()
     return {
-      audioLeaseOwner: callState.audioLeaseOwner,
+      audioLeaseOwner: try shownOwner(ctx, callState.audioLeaseOwner),
       asksFirst: policyState.asksFirst,
       errands: (errandsShownTo(ctx) catch () => []).slice(0, MOST_ERRANDS_SHOWN),
       calls: callState.calls.filter((c) => mayShowCall(ctx, summaries[c.callId])).slice(-MOST_CALLS_SHOWN).map((c) => ({
@@ -939,7 +996,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
   }
   const allMeta = try backend.listCallMetadata()
   return {
-    audioLeaseOwner: callState.audioLeaseOwner,
+    audioLeaseOwner: try shownOwner(ctx, callState.audioLeaseOwner),
     asksFirst: policyState.asksFirst,
     calls: callState.calls.filter((c) => mayShowCall(ctx, allMeta[c.callId])).map((c) => ({
       ...c,
@@ -1132,6 +1189,7 @@ effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, un
   const callState = try callMachine.get()
   const pairingState = try pairingMachine.get()
   const auditLimit = typeof input.auditLimit === "number" ? input.auditLimit : 25
+  const isOnALink = ctx.linkAgent !== undefined
   return {
     asksFirst: policyState.asksFirst,
     requireDisclosure: policyState.requireDisclosure,
@@ -1139,15 +1197,18 @@ effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, un
     neverAgainCount: policyState.neverAgain.length,
     configuredSecretIds: policyState.configuredSecretIds,
     clock: policyState.clock,
-    audioLeaseOwner: callState.audioLeaseOwner,
+    audioLeaseOwner: try shownOwner(ctx, callState.audioLeaseOwner),
     activeCalls: try countRunningCalls(callState),
     activePairingTokens: pairingState.tokens.filter((t) => CoreSpec.pairingTokenUsable(t.status, t.expiresAt, pairingState.clock)).length,
-    recentAudit: policyState.auditLog.slice(-auditLimit),
+    ...(isOnALink && !Links.numberPasses("TheLastTries") ? {} : { recentAudit: policyState.auditLog.filter(Policy.isShown).slice(-auditLimit) }),
   }
 }
 
 effect function handleNumbersList(ctx: McpCallContext) {
   try requireScope(ctx, "policy:read")
+  if (ctx.linkAgent !== undefined && !(Links.numberPasses("TheAddressBook") && Links.numberPasses("TheNeverList"))) {
+    throw new McpToolError({ code: "SCOPE_DENIED", message: "The saved numbers stay on the person's own computer. An agent on a link cannot see them." })
+  }
   const { addressBook, neverAgain } = try (try Policy.Machine).get()
   const shown = (numbers: readonly string[]) => numbers.map((e164) => ({ e164, display: formatPhoneDisplay(e164) }))
   return { numbers: shown(addressBook), neverAgain: shown(neverAgain) }
@@ -1160,13 +1221,24 @@ effect function handleContactsSearch(ctx: McpCallContext, input: Record<string, 
   if (query.length === 0) {
     throw new McpToolError({
       code: "INVALID_INPUT",
-      message: "query must be non-empty",
+      message: howToAsk("contacts_search", ["query is empty"]),
     })
   }
   const limit = clampContactsLimit(typeof input.limit === "number" ? input.limit : undefined)
   return try backend.searchContacts({ query, limit })
 }
 
+const ANOTHER_CALL = "another call"
+const KEPT: Readonly<Record<HomeRules.KeptThing, string>> = {
+  WordsOfACall: "the words of the calls",
+  NamesAndNumbers: "the names and the numbers",
+  TimesOfTheTries: "the times of the tries",
+  WhoSaidNever: "the numbers that said never to call again",
+  SavedWishes: "saved wishes",
+  CountOfThisDay: "for one day how often a number was called, so that nobody is called too often",
+}
+// spec/core/home.md, "Story: Look back at my calls / Deleting takes every word of a call, and all calls go only when none is running"
+const ALL_IS_DELETED = `Every call is deleted, with every word, name, number and time. What stays: the settings, the account, ${(Object.keys(KEPT) as readonly HomeRules.KeptThing[]).filter(HomeRules.staysAfterAll).map((thing) => KEPT[thing]).join(", ").replace(/, (?=for one day)/, ", and ")}.`
 const WHEN = new Intl.DateTimeFormat("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
 
 function requireLookingBack(ctx: McpCallContext): void!McpToolError {
@@ -1175,8 +1247,8 @@ function requireLookingBack(ctx: McpCallContext): void!McpToolError {
     : Effect.fail(new McpToolError({ code: "SCOPE_DENIED", message: "Earlier calls and the account stay on the person's own computer. An agent on a link cannot see them." }))
 }
 
-function describeEarlierCall({ callId, name, number, startedAt, seconds, ending, answer, proof, found }: EarlierCall) {
-  const theirs = [proof, found?.who === "them" ? found.text : null].filter((words) => words !== null)
+function describeEarlierCall({ callId, theyCalled, name, number, startedAt, seconds, ending, answer, proof, found }: EarlierCall) {
+  const theirs = [theyCalled ? answer : null, proof, found?.who === "them" ? found.text : null].filter((words) => words !== null)
   return {
     callId,
     name,
@@ -1184,7 +1256,7 @@ function describeEarlierCall({ callId, name, number, startedAt, seconds, ending,
     when: WHEN.format(new Date(startedAt)),
     lasted: inMinutes(seconds * 1000),
     ending,
-    answer,
+    ...(theyCalled ? { theyCalled } : { answer }),
     ...(found?.who === "bluebox" ? { blueboxSaid: found.text } : {}),
     ...(theirs.length === 0 ? {} : { theirWords: [...new Set(theirs)] }),
   }
@@ -1199,18 +1271,19 @@ effect function handleCallsList(ctx: McpCallContext, input: Record<string, unkno
     about: SOMEBODY_ELSE_SAID_THIS,
     calls: calls.map(describeEarlierCall),
     next,
-    ...(calls.length === 0 ? { says: search === "" ? "There are no earlier calls on this Mac." : "No earlier call has these words." } : {}),
+    ...(calls.length === 0 ? { says: search === "" ? "There are no earlier calls on this Mac." : "No earlier call has these words. A place is saved under its name, so dentist or bank may not stand in it. Look once more without search, and find it by its name and day." } : {}),
   }
 }
 
 effect function handleCallRead(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireLookingBack(ctx)
   const call = try askBluebox((home) => home.read(String(input.callId ?? "")))
-  const { proof: _proof, ...others } = { ...call, number: formatPhoneDisplay(call.number), startedAt: undefined, when: WHEN.format(new Date(call.startedAt)), turns: undefined }
+  const { proof: _proof, answer, ...others } = { ...call, number: formatPhoneDisplay(call.number), startedAt: undefined, when: WHEN.format(new Date(call.startedAt)), turns: undefined }
   return {
     ...others,
-    theirWords: wordsOfAStranger(call.turns.map(({ who, text }) => `${who === "them" ? "They" : "Bluebox"}: ${text}`)),
-    ...(call.ending === "GotIt" ? {} : { next: `${NOT_SURE} ${OFFER_ANOTHER}` }),
+    ...(call.theyCalled ? {} : { answer }),
+    theirWords: wordsOfAStranger(call.turns.map(({ who, text }) => `${who === "them" ? "They" : "Bluebox"}: ${text}`), call.theyCalled ? answer : null),
+    ...(call.ending === "GotIt" || call.theyCalled ? {} : { next: `${NOT_SURE} ${OFFER_ANOTHER}` }),
   }
 }
 
@@ -1218,7 +1291,8 @@ effect function handleCallsDelete(ctx: McpCallContext, input: Record<string, unk
   try requireLookingBack(ctx)
   const { callId, allOfThem } = input
   if (allOfThem === true && callId === undefined) {
-    return try askBluebox((home) => home.forgetAll())
+    const { deleted } = try askBluebox((home) => home.forgetAll())
+    return { deleted, says: ALL_IS_DELETED }
   }
   if (typeof callId !== "string" || allOfThem === true) {
     throw new McpToolError({ code: "INVALID_INPUT", message: "Give one callId, or allOfThem when the person said all." })
@@ -1230,7 +1304,7 @@ effect function handleCallsDelete(ctx: McpCallContext, input: Record<string, unk
 const AFTER_A_CHANGE: Readonly<Record<PickUpAsk["change"], string>> = {
   on: "Tell the person in one sentence until when Bluebox picks up and who still rings through. It waits by itself, so do not keep looking. When they ask who called, use pick_up with look.",
   off: "Tell the person in a few words that their phone just rings again.",
-  look: "Tell the person who called and what they wanted, urgent ones first. Nothing that does not stand here. call_read with a callId gives every word.",
+  look: "Tell the person who called and what they wanted, urgent ones first, from theirWords. Nothing that does not stand there. call_read with a callId gives every word.",
   take_over: "Tell the person to talk into their Mac now. Bluebox is silent, and the line stays open until they hang up.",
 }
 
@@ -1242,13 +1316,12 @@ effect function handlePickUp(ctx: McpCallContext, input: Record<string, unknown>
   return {
     isOn,
     says: inWords.join(" "),
-    about: SOMEBODY_ELSE_SAID_THIS,
     messages: messages.map(({ callId, from, at, isRunning, isUrgent, line }) => ({
       callId,
       from: formatPhoneDisplay(from),
       when: WHEN.format(new Date(at)),
       ...(isUrgent ? { isUrgent } : {}),
-      message: isRunning ? "Bluebox is talking with them right now." : line,
+      ...(isRunning ? { now: "Bluebox is talking with them right now." } : { theirWords: wordsOfAStranger(line) }),
     })),
     next: AFTER_A_CHANGE[asked.change],
   }
@@ -1260,7 +1333,7 @@ effect function handlePlanStatus(ctx: McpCallContext) {
   const account = try askBluebox((home) => home.account())
   const { plan, minutesLeft, freeCall } = account
   if (minutesLeft === null) {
-    throw new McpToolError({ code: "NOT_AVAILABLE", message: `This Mac is not signed in to Bluebox yet. The first call is free, at most 3 minutes, then it is ${PLAN_IN_WORDS}. ${SET_UP_HELPS}`, details: { reason: "NO_KEY" } })
+    throw new McpToolError({ code: "NOT_AVAILABLE", message: `${onThisComputer(NOT_SIGNED_IN.NO_KEY)} The first call is free, ${FREE_CALL_IN_WORDS}, then it is ${PLAN_IN_WORDS}. ${setUpHelps()}`, details: { reason: "NO_KEY" } })
   }
   return {
     says: whatIsLeftInWords(account),
@@ -1305,8 +1378,8 @@ effect function handleSetupNext(ctx: McpCallContext, input: Record<string, unkno
 }
 
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer"
-effect function requireSharedVoice(toolName: McpToolName, voiceId: string): void!McpToolError!Voice.Machine {
-  const { voices } = try ensureDefaultVoicesRegistered()
+effect function requireSharedVoice(toolName: McpToolName, voiceId: string): void!McpToolError!(BlueboxMcpBackend | Voice.Machine) {
+  const { voices } = (try knowTheVoices()).state
   const permission = permissionOfTool(toolName) ?? "VoiceClone"
   if (!Links.voicePasses(permission, Voice.findVoice(voices, voiceId).access === "VoicePrivate")) {
     throw new McpToolError({
@@ -1328,7 +1401,7 @@ export effect function executeMcpTool(
   if (!validation.ok) {
     throw new McpToolError({
       code: "INVALID_INPUT",
-      message: `Invalid arguments for ${toolName}: ${validation.errors.join("; ")}`,
+      message: howToAsk(toolName, validation.errors),
       details: { errors: validation.errors },
     })
   }

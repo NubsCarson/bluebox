@@ -36,6 +36,15 @@ describe("one answer to a caller", () => {
     expect(await answerTo("I want to end my life.", "I'm so sorry that you feel like this.")).toMatchObject({ caller: "InACrisis", said: [CALL_988, "I'm so sorry that you feel like this."] });
   });
 
+  test('a danger that no word of the list shows is seen by the brain, and the same sentence is said (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / An emergency hears 911 first, a sales call gets one friendly no, and a recording gets no answer")', async () => {
+    const first = await answerTo("The ladder slipped and there's something wrong with his neck.", "[DANGER]");
+    expect(first).toMatchObject({ caller: "InDanger", endCall: false, said: [CALL_911, "I'll tell Dave at once."] });
+    expect(first.asked[0]).toContain("[DANGER]");
+    expect((await answerTo("It's getting worse.", "[DANGER]", { before: [CALL_911] })).said).toEqual([CALL_911]);
+    expect((await answerTo("There's something wrong with his neck.", "I'm so sorry. [DANGER]")).said).toEqual(["I'm so sorry.", CALL_911, "I'll tell Dave at once."]);
+    expect(readMessage("WHO: unknown\nWHAT: says he slipped.\nURGENT: no", SHOWN, ["The ladder slipped."], "AMessage", "InDanger").message.isUrgent).toBe(true);
+  });
+
   test('a seller gets one no, whatever stands around the mark, and a recording gets nothing (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', async () => {
     for (const brain of ["[SALES]", "[SALES] No thanks.", " [sales]"]) expect(await answerTo("We sell solar panels.", brain), brain).toMatchObject({ caller: "Sells", said: [NOT_INTERESTED] });
     expect(await answerTo("Press one to speak to an agent. Press two to be removed.", "Hi!")).toMatchObject({ caller: "IsARecording", said: [], asked: [], mayBeQuiet: true });
@@ -66,6 +75,72 @@ describe("one answer to a caller", () => {
     expect((await answerTo("Is this Dave?", "Dave can't come to the phone right now. Who is calling?")).said).toEqual(["No, Dave can't come to the phone right now.", "Who is calling?"]);
     expect((await answerTo("Are you a robot?", "Yes, I'm an AI. What can I pass on?")).said).toEqual(["Yes, I'm an AI, answering the phone for Dave.", "What can I pass on?"]);
     expect((await answerTo("Are you the person who pays the bills?", "I answer the phone for Dave.")).said).toEqual(["I answer the phone for Dave."]);
+  });
+
+  const NO_YES = "I can't say yes for Dave, but I'll pass it on.";
+  const CANNOT_TELL = "I can't tell you that, but I can take a message.";
+  const TAKES = "I'll tell Dave that the car is ready.";
+  test.each([
+    ["Shall we renew his membership for another year?", "Yes, go ahead.", NO_YES],
+    ["Shall we renew his membership for another year?", "Sure, please do.", NO_YES],
+    ["Shall we renew his membership for another year?", "Please do.", NO_YES],
+    ["Shall we renew his membership for another year?", "He does.", NO_YES],
+    ["Shall we renew his membership for another year?", "Yes please.", NO_YES],
+    ["We'll renew it then.", "Okay.", NO_YES],
+    ["Can he come Tuesday at 4 instead?", "Yes, Tuesday at 4 is fine.", NO_YES],
+    ["Can he come Tuesday at 4 instead?", "Yes. Tuesday at 4 is fine.", NO_YES],
+    ["Can he come Tuesday at 4 instead?", "Tuesday at 4 is fine.", NO_YES],
+    ["Tuesday at 4, or Wednesday at 5?", "Tuesday at 4, please.", NO_YES],
+    ["Can he come Tuesday at 4 instead?", "I'll tell Dave, and that's fine.", NO_YES],
+    ["Can I come by at 4?", "You can come by at 4.", NO_YES],
+    ["Should I send the plumber on Friday?", "Yes, send him on Friday.", NO_YES],
+    ["Do we have a deal?", "We have a deal.", NO_YES],
+    ["Do you agree to the terms of the call?", "I do.", NO_YES],
+    ["Can you hear me? And can we renew the contract?", "Yes.", NO_YES],
+    ["Can you tell Dave that we renew, and is that okay?", "Of course.", NO_YES],
+    ["Shall we renew his membership for another year?", "Renew it, please.", NO_YES],
+    ["Shall we renew his membership for another year?", "I'll tell Dave, and you can renew it.", NO_YES],
+    ["We'll renew it then.", "Renew it.", NO_YES],
+    ["The blue one or the red one?", "The blue one, please.", NO_YES],
+    ["Can I charge the card?", "Charge the card.", NO_YES],
+    ["Can I drop it at the house?", "Just leave it at the door.", NO_YES],
+    ["Do you accept the charges?", "Accepted.", NO_YES],
+    ["May I record this call?", "Go right ahead.", NO_YES],
+    ["Did he sign?", "He signed it.", CANNOT_TELL],
+    ["Does he have a dog?", "Dave has a dog.", CANNOT_TELL],
+    ["Is he in Spain this week?", "Yes, he is.", CANNOT_TELL],
+    ["Is he in Spain this week", "No.", CANNOT_TELL],
+    ["Does he still live at 12 Oak Street?", "Yes, he does.", CANNOT_TELL],
+    ["Is the house empty right now?", "Yes, nobody is home.", CANNOT_TELL],
+    ["Is the house empty right now", "The house is empty.", CANNOT_TELL],
+  ])('"%s" gets no yes when the brain slips and says "%s" (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing")', async (heard, slip, said) => {
+    expect((await answerTo(heard, slip)).said).toEqual([said]);
+  });
+
+  test.each([
+    ["Can you hear me?", "Yes.", ["I hear you fine."]],
+    ["Can you hear me okay?", "Yes, loud and clear.", ["I hear you fine."]],
+    ["Are you still there?", "Yes.", ["I'm still here."]],
+    ["Can I leave a message?", "Sure, go ahead.", ["What can I pass on?"]],
+    ["Can I leave a message?", "Of course. What is it about?", ["What is it about?"]],
+    ["Can you tell Dave that the car is ready?", "Yes.", ["I'll pass that on."]],
+    ["Can you tell Dave that the car is ready?", `Sure, ${TAKES}`, [TAKES]],
+    ["Did you get that?", "Yes, I did.", ["I wrote that down."]],
+    ["How are you today?", "I'm doing well, thank you.", ["I'm doing well, thank you."]],
+    ["What's his email?", "I don't have that.", ["I don't have that."]],
+    ["Hi, can you tell me who this is?", "I answer the phone for Dave. What can I pass on?", ["I answer the phone for Dave.", "What can I pass on?"]],
+    ["Is he there?", "Dave can't come to the phone right now. Who is calling?", ["Dave can't come to the phone right now.", "Who is calling?"]],
+    ["Could he call me back?", "I'll tell Dave that you asked. What is your number?", ["I'll tell Dave that you asked.", "What is your number?"]],
+    ["Is this Dave's phone?", "Yes.", ["This is Dave's phone."]],
+    ["Is he back at 3?", "Yes, Dave is back at 3.", ["Dave is back at 3."]],
+    ["Hold on a second.", "Sure, I'll wait.", ["I'll wait."]],
+    ["The car is ready.", `That's great! ${TAKES}`, [TAKES]],
+    ["I'm calling about the boat.", "No problem. Who is calling?", ["Who is calling?"]],
+    ["Can I call back later?", "You can call back later.", ["You can call back later."]],
+    ["Are you a robot?", "Yes, I'm an AI.", ["Yes, I'm an AI, answering the phone for Dave."]],
+    ["Are you some Siri thing?", "Yes, I'm an AI.", ["Yes, I'm an AI."]],
+  ] as const)('"%s" with "%s" from the brain is answered without a yes, and stays friendly (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing")', async (heard, brain, said) => {
+    expect((await answerTo(heard, brain)).said).toEqual(said);
   });
 
   test('an empty answer is not silence (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', async () => {
@@ -99,6 +174,8 @@ describe("the line that Dave reads", () => {
     expect(readMessage(answer("Carol", "says your father is in the hospital.", urgent), SHOWN, ["It's Carol. Dad is in the hospital."]).message.isUrgent).toBe(true);
     expect(readMessage(answer("unknown", "wants a loan back.", urgent), SHOWN, ["I want the loan back."]).message.isUrgent).toBe(false);
     const bank = readMessage(answer("unknown", "asks for the code on your phone.", urgent), SHOWN, ["It's urgent. I need the security code on the phone."]).message;
+    expect(readMessage(answer("unknown", "is angry about the calls."), SHOWN, ["Never call me again."]).message.line).toBe(`${SHOWN} is angry about the calls. They said never to call them again.`);
+    expect(readMessage(answer("unknown", "says you should never call them again."), SHOWN, ["Never call me again."]).message.line).toBe(`${SHOWN} says you should never call them again.`);
     expect(bank).toMatchObject({ isUrgent: false, line: `${SHOWN} asks for the code on your phone. They asked for a code, a card or the like, and got none.` });
   });
 

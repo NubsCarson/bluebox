@@ -1,5 +1,5 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in"
-import { REFUSED_TASKS, taskInWords, type Policy, type RefusedTask, type WishView } from "@bluebox/core";
+import { REFUSED_TASKS, WishRules, taskInWords, type Policy, type RefusedTask, type WishView } from "@bluebox/core";
 import { helpFirst } from "./danger.ts";
 import { thinkWhole, type HostedEngines } from "./hosted.ts";
 
@@ -40,18 +40,33 @@ function hasCheckDigit(found: string): boolean {
   return digits.reduce((all, digit, at) => all + (at % 2 === 0 ? digit : digit > 4 ? digit * 2 - 9 : digit * 2), 0) % 10 === 0;
 }
 
-export function takeOutSecrets(text: string): string {
-  return text
-    .replace(/(?<![\d+])(?:\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,7}|\d{4}[ -]?\d{6}[ -]?\d{5})(?!\d)/g, (found) => (hasCheckDigit(found) ? `ending in ${found.replace(/\D/g, "").slice(-4)}` : found))
-    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "(social security number)")
-    .replace(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b/g, "(bank account number)")
-    .replace(/\b(password|passcode)(?: is|:) (?!(?:expired|wrong|not|no|locked|gone|lost|missing|incorrect|invalid|too|the|still|required|blocked|reset|working|being)\b)\S+/giu, "$1")
-    .replace(
-      /\b(pin(?: code)?|password|passcode|cvv|cvc|security code|social security number|ssn|routing number|bank account number|iban)((?: number)?(?: is| was|:| =)? )["“']?(?=\S*\d)[\w!@#$%^&*.-]{3,}["”']?/giu,
-      "$1",
-    )
-    .replace(/\s{2,}/g, " ")
-    .trim();
+const LONG_CARD_LIKE_NUMBER = /(?<![\d+])(?:\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,7}|\d{4}[ -]?\d{6}[ -]?\d{5})(?!\d)/g;
+const A_SECURITY_NUMBER = /\b\d{3}-\d{2}-\d{4}\b|\b(?:social security number|ssn)(?: is| was|:| =)? \d{3} ?\d{2} ?\d{4}\b/i;
+const AN_IBAN = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b/gi;
+const LEAST_DIGITS_IN_AN_IBAN = 8;
+const A_BANK_NUMBER = /\b(?:routing number|bank account number|iban)(?: is| was|:| =)? ["“']?(?=\S*\d)[\w.-]{3,}/i;
+const SAYS_HOW_IT_IS =
+  "expired|wrong|not|no|locked|gone|lost|missing|incorrect|invalid|too|the|still|required|blocked|reset|working|being|safe|correct|right|changed|different|old|new|same|set|secure|weak|strong|needed|unknown|forgotten|stolen|broken|due|ok|okay|fine|on|in|for|a|an|what|that|it|there|available|free|public|private|secret|case";
+const A_PASSWORD = new RegExp(`\\b(?:password|passcode)(?: is|:) (?!(?:${SAYS_HOW_IT_IS})\\b)\\S+`, "iu");
+const A_CODE_OF_THEIRS = /\b(?:pin(?: code)?|password|passcode|cvv|cvc|security code)(?: number)?(?: is| was|:| =)? ["“']?(?=\S*\d)[\w!@#$%^&*.-]{3,}/iu;
+const MOST_LETTERS_BEFORE_A_CARD = 40;
+
+function hasACardNumber(text: string): boolean {
+  return [...text.matchAll(LONG_CARD_LIKE_NUMBER)].some((found) => hasCheckDigit(found[0]) || /\bcards?\b/i.test(text.slice(Math.max(0, found.index - MOST_LETTERS_BEFORE_A_CARD), found.index)));
+}
+
+// spec/call/errand.md, "Story: Say who, what and go, and read one answer / A wish with a secret number in it is not called, and Bluebox says why"
+export function secretIn(text: string): string | undefined {
+  if (hasACardNumber(text)) return "a card number";
+  if (A_SECURITY_NUMBER.test(text)) return "a social security number";
+  if (A_BANK_NUMBER.test(text) || [...text.matchAll(AN_IBAN)].some(([found]) => found.replace(/\D/g, "").length >= LEAST_DIGITS_IN_AN_IBAN)) return "a bank account number";
+  return A_PASSWORD.test(text) || A_CODE_OF_THEIRS.test(text) ? "a password or a PIN" : undefined;
+}
+
+export function noToASecret(text: string): No | undefined {
+  const secret = secretIn(text);
+  if (WishRules.mayBeRead(false, secret !== undefined)) return undefined;
+  return { state: "no", reason: `There is ${secret ?? "a secret number"} in it, and Bluebox never says one on the phone. Nobody was called.`, instead: "Take it out and try again. When they need it, call them yourself." };
 }
 
 function isWhyNot(word: string): word is WhyNot {

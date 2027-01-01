@@ -6,6 +6,7 @@ import {
   DEFAULT_VOICE_ID,
   WishRules,
   formatPhoneDisplay,
+  Policy,
   isRecord,
   timeThere,
   toErrorMessage,
@@ -26,12 +27,15 @@ import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Effect } from "effect";
 import { hearsAndIsHeard } from "./agent-set-up.ts";
 import { describeCallNotes } from "./call-note.ts";
+import { takePreparedCall } from "./commands/call-live.ts";
 import { findPlaces } from "./find.ts";
 import { readCallerName, saveCallerName } from "./first-words.ts";
 import { FREE_FOR_ONE_PLACE, freeNoteIn, sayWhatWasNotSaidYet } from "./free-call.ts";
-import { describeCallEnds, nameNumber, readNames, type HomeAnswer, type HomeCalls } from "./home-calls.ts";
+import { NOBODY_CALLED_FROM_HERE, describeCallEnds, nameNumber, readNames, type HomeAnswer, type HomeCalls } from "./home-calls.ts";
 import { connectHosted, readHostedAccess, thinkWhole } from "./hosted.ts";
+import { noToASecret, whyRefused } from "./ordinary.ts";
 import { lastTimeWith } from "./last-time.ts";
+import { saidNeverWhenTheyCalled } from "./never-list.ts";
 import { answerSaved, cleanText } from "./saved.ts";
 import { createWishDesk, type WholeWish, type WishDesk } from "./wish.ts";
 
@@ -83,6 +87,7 @@ export interface Errands {
   readonly view: () => readonly ErrandView[];
   readonly stopWith: (callId: string) => boolean;
   readonly forgetWith: (callId: string) => void;
+  readonly forgetAll: () => void;
 }
 
 function text(value: unknown): string | null {
@@ -232,6 +237,32 @@ function readKept(file: string): readonly Errand[] {
   return Array.isArray(kept) ? kept.flatMap(readErrand) : [];
 }
 
+async function mayStart(home: Pick<HomeCalls, "mayCallNow">, store: BlueboxStoreHandle, places: readonly PlaceToCall[], isAnAgentAlone: boolean): ReturnType<HomeCalls["mayCallNow"]> {
+  const never = await saidNeverWhenTheyCalled(store, places);
+  if (!Policy.goesOutAfterTheyCalled(never !== "", isAnAgentAlone, false)) return { ok: false, error: "said_never_when_calling", message: `Nobody was called. ${never}` };
+  const mayCall = await home.mayCallNow();
+  if (!mayCall.ok) return mayCall;
+  const hears = await hearsAndIsHeard(store.dataDir);
+  return hears.ok ? mayCall : hears;
+}
+
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in"
+async function mayDial(home: Pick<HomeCalls, "mayCallNow">, store: BlueboxStoreHandle, callId: string): Promise<HomeAnswer<unknown>> {
+  const prepared = takePreparedCall(store, callId);
+  if (!prepared.ok) return { ok: false, error: "action_rejected", message: prepared.message };
+  const { to, objective } = prepared.options;
+  const refused = whyRefused(objective) ?? noToASecret(objective);
+  if (refused !== undefined) return { ok: false, error: "refused_task", message: [refused.reason, refused.instead].filter(Boolean).join(" ") };
+  const never = whyNotCalled(to, await Effect.runPromise(store.policyMachine.get()));
+  if (never !== undefined) return { ok: false, error: never.why, message: never.detail };
+  return mayStart(home, store, [{ name: readNames(store.dataDir)[to] ?? formatPhoneDisplay(to), number: to, street: null }], true);
+}
+
+function pickedService(dataDir: string): readonly string[] {
+  const address = readHostedAccess(dataDir)?.address ?? CLOUD_ADDRESS;
+  return address === CLOUD_ADDRESS ? [] : [`hosted service ${address}`];
+}
+
 export function createErrands(options: {
   readonly store: BlueboxStoreHandle;
   readonly home: HomeCalls;
@@ -245,7 +276,7 @@ export function createErrands(options: {
   const { dataDir } = store;
   const file = path.join(dataDir, ERRANDS_FILE);
   const notCalled = (number: string) => whyNotCalled(number, Effect.runSync(store.policyMachine.get()), now());
-  const deskOf = oneForEachApp(() => createWishDesk({ dataDir, now, whyNotCalled: notCalled, ...(options.macName ? { macName: options.macName } : {}), ...(options.contacts ? { contacts: options.contacts } : {}) }));
+  const deskOf = oneForEachApp(() => createWishDesk({ ...(AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac" ? { notFromHere: NOBODY_CALLED_FROM_HERE } : {}), dataDir, now, whyNotCalled: notCalled, saidNever: (places) => saidNeverWhenTheyCalled(store, places), ...(options.macName ? { macName: options.macName } : {}), ...(options.contacts ? { contacts: options.contacts } : {}) }));
   const ask = (app: string, asked: Parameters<WishDesk["ask"]>[0]) => sayWhatWasNotSaidYet(store).then(() => deskOf(app).ask(asked));
   let errands = readKept(file);
   let running: Running | undefined;
@@ -365,8 +396,8 @@ export function createErrands(options: {
     const before = await justCalled(store, errands, places, now());
     if (before !== undefined && AgentRules.secondCall(app !== THE_PERSON, before.minutes, again) === "OfferItFirst") return before.answer;
     try {
-      for (const ready of [await home.mayCallNow(), await hearsAndIsHeard(dataDir)]) if (!ready.ok) return ready;
-      const address = readHostedAccess(dataDir)?.address ?? CLOUD_ADDRESS;
+      const ready = await mayStart(home, store, places, app !== THE_PERSON && !again);
+      if (!ready.ok) return ready;
       const subject: ApprovalSubject = {
         action: "wish",
         destination: "",
@@ -375,7 +406,7 @@ export function createErrands(options: {
         places: places.map(({ name, number }) => ({ name, number })),
         calledFor: first.callerName,
         asksAll: wish.wantsAll,
-        picked: address === CLOUD_ADDRESS ? [] : [`hosted service ${address}`],
+        picked: pickedService(dataDir),
         startedAfterStop,
         ...(app === THE_PERSON ? {} : { startedBy: "AConnectedApp" as const }),
       };
@@ -411,7 +442,7 @@ export function createErrands(options: {
         return dialed;
       }
       home.waitForAtTheEnd(callTheRest(wish, run));
-      return { ok: true, gives: { state: "calling", errandId: errand.errandId, callId: place?.callId ?? null, places, task, says: first.words, calledFor: first.callerName, there: timeThere(places, now()).words || null, ...(lastTime === undefined ? {} : { lastTime }) } };
+      return { ok: true, gives: { state: "calling", errandId: errand.errandId, callId: place?.callId ?? null, places, task, says: first.words, calledFor: first.callerName, isFree: ready.gives.isFree, there: timeThere(places, now()).words || null, ...(lastTime === undefined ? {} : { lastTime }) } };
     } catch (cause: unknown) {
       forgetTheRun();
       return { ok: false, error: "failed", message: toErrorMessage(cause) };
@@ -422,7 +453,7 @@ export function createErrands(options: {
     const startedAfterStop = store.lastStop();
     await waitForWhatWasStopped();
     if (running !== undefined || going !== undefined) return STILL_ON_ITS_WAY;
-    const ready = await hearsAndIsHeard(dataDir);
+    const ready = await mayDial(home, store, callId);
     return ready.ok ? home.dial(callId, { startedBy: "AConnectedApp", startedAfterStop }) : ready;
   };
 
@@ -494,5 +525,6 @@ export function createErrands(options: {
       if (running?.errand.places.some((place) => place.callId === callId) === true) return;
       keep(errands.filter(({ places }) => !places.some((place) => place.callId === callId)));
     },
+    forgetAll: () => keep(errands.filter((errand) => errand === running?.errand)),
   };
 }

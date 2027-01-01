@@ -50,7 +50,7 @@ describe('this Mac and its free call (spec/cloud/free.md, "Story: Try one real c
       await onOwnPage(dir, person(true).ask, async (page) => {
         const key = async () => (await page.ask("GET", "key")).body;
         expect(await key()).toMatchObject({ voice: "Skylar", left: null, problem: null, freeCall: { answer: "ItIsThere", triesLeft: 3 } });
-        for (const [answer, problem] of [["ItIsUsedUp", "NO_PLAN"], ["NoFreeCalls", "NO_PLAN"], ["UsedUpForToday", "FREE_LIMIT"], ["TooManyAtOnce", "FREE_BUSY"]] as const) {
+        for (const [answer, problem] of [["ItIsUsedUp", "NO_PLAN"], ["TheTriesAreUsed", "NO_PLAN"], ["NoFreeCalls", "NO_PLAN"], ["UsedUpForToday", "FREE_LIMIT"], ["TooManyAtOnce", "FREE_BUSY"]] as const) {
           cloud.freeCall = { answer, tries_left: 0 };
           expect(await key(), answer).toMatchObject({ problem, freeCall: { answer } });
         }

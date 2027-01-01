@@ -98,10 +98,36 @@ export function wasPickedUp({ metadataJson }: Pick<CallRecord, "metadataJson">):
   return tryParseJsonRecord(metadataJson)?.pickedUp === 1;
 }
 
+function takenToday(calls: readonly CallRecord[], now: number): readonly CallRecord[] {
+  return calls.filter((record) => wasPickedUp(record) && now - record.createdAt < A_DAY_MS);
+}
+
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+export function talkedWithCallers(calls: readonly CallRecord[], now: number): number {
+  const longest = PickUpRules.longestTakenMinutes * 60;
+  return takenToday(calls, now)
+    .map(({ createdAt, endedAt, metadataJson }) => {
+      const talked = tryParseJsonRecord(metadataJson)?.talkedSeconds;
+      return typeof talked === "number" ? talked : Math.min(longest, Math.ceil(((endedAt ?? now) - createdAt) / 1000));
+    })
+    .reduce((sum, seconds) => sum + seconds, 0);
+}
+
+export function countTheRings(now: () => number = () => Date.now()): { readonly mayGetReady: () => boolean; readonly gotReady: () => void } {
+  let rangAt: readonly number[] = [];
+  const today = () => rangAt.filter((at) => now() - at < A_DAY_MS);
+  return {
+    mayGetReady: () => PickUpRules.getsReadyForARing(today().length),
+    gotReady: () => {
+      rangAt = [...today(), now()];
+    },
+  };
+}
+
 export function mayBeTakenAgain(caller: SeenCaller, calls: readonly CallRecord[], now: number): boolean {
-  const taken = calls.filter((record) => wasPickedUp(record) && now - record.createdAt < A_DAY_MS);
+  const taken = takenToday(calls, now);
   const fromThem = taken.filter((record) => record.destination === calledFrom(caller) && now - record.createdAt < AN_HOUR_MS);
-  return PickUpRules.mayBeTaken(fromThem.length, taken.length);
+  return PickUpRules.mayBeTaken(fromThem.length, taken.length) && PickUpRules.hasTimeForACaller(talkedWithCallers(calls, now));
 }
 
 export type RingNews =

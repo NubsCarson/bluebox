@@ -56,6 +56,7 @@ struct Called: View {
                 }
             }
             if check.places.count > 1 { Text(check.asksAll ? "I ask all of them, then tell you the best one." : "One after the other, until the first yes.").words(size * 0.75).foregroundStyle(Ink.faint) }
+            if !check.there.isEmpty { Text(check.there).words(size * 0.75).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true) }
             Text("“\(check.says)”").words(size).lineSpacing(size * 0.2).foregroundStyle(Ink.soft).fixedSize(horizontal: false, vertical: true)
         }
     }

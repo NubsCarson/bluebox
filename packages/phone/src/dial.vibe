@@ -1,5 +1,5 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls"; spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"; spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely"
-import { Call, CoreSpec, Policy, kindOfNumber, taskInWords, whyThisTaskIsRefused } from "@bluebox/core"
+import { Call, CoreSpec, type Policy, kindOfNumber, taskInWords, whyThisTaskIsRefused } from "@bluebox/core"
 import {
   type ApprovalOutcome,
   type ApprovalSubject,
@@ -21,6 +21,7 @@ import {
 } from "./errors.vibe"
 import { CARRIER_STILL_ON_THE_LINE, MAC_STILL_ON_THE_LINE } from "./stop.vibe"
 import type { BlueboxStoreHandle, CallRecord } from "./store.vibe"
+import { policyAtThisHour } from "./this-hour.vibe"
 import type { CallTransport, TransportCallContext, TransportDialResult } from "./transports.vibe"
 
 export const CALL_CHANGED_MESSAGE =
@@ -100,11 +101,7 @@ export effect function askToDial(input: {
   const { destination } = subject
   const kind = kindOfNumber(destination)
   const stopWasPressed = () => input.lastStop() !== startedAfterStop
-  let before = try policyMachine.get()
-  const nowSec = Math.floor(Date.now() / 1000)
-  if (Policy.canAdvanceClock(before, nowSec)) {
-    before = policyMachine.send({ type: "advanceClock", nextClock: nowSec }) catch () => before
-  }
+  const before = try policyAtThisHour(policyMachine)
   const inWords = taskInWords(subject.text)
   const taskKind = inWords === "OrdinaryTask" ? (input.taskKind ?? inWords) : inWords
   const refused = whyThisTaskIsRefused(taskKind)

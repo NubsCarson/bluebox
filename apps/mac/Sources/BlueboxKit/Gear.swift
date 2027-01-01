@@ -6,6 +6,7 @@ import Observation
 public enum FreeCallAnswer: String, Sendable {
     case isThere = "ItIsThere"
     case isUsedUp = "ItIsUsedUp"
+    case triesAreUsed = "TheTriesAreUsed"
     case usedUpForToday = "UsedUpForToday"
     case tooManyAtOnce = "TooManyAtOnce"
     case noFreeCalls = "NoFreeCalls"
@@ -22,15 +23,37 @@ public struct Account: Equatable, Sendable {
     public let email: String?
     /// Nil with a plan, and when the service says nothing about it.
     public let free: FreeCallAnswer?
+    /// Nil when the service did not say it. The price is called planned only while the service says that nothing is for sale.
+    public let isOnSale: Bool?
     public var hasOnlyTheFreeCall: Bool { plan == nil && free == .isThere }
     /// The own voice speaks with a plan only. Until then a ready one does.
     public var needsAPlanForAVoice: Bool { plan == nil && free != nil }
 
-    public init(plan: String? = nil, minutesLeft: Int? = nil, renewsAt: Date? = nil, endsAt: Date? = nil, email: String? = nil, free: FreeCallAnswer? = nil) {
-        (self.plan, self.minutesLeft, self.renewsAt, self.endsAt, self.email, self.free) = (plan, minutesLeft, renewsAt, endsAt, email, free)
+    public init(plan: String? = nil, minutesLeft: Int? = nil, renewsAt: Date? = nil, endsAt: Date? = nil, email: String? = nil, free: FreeCallAnswer? = nil, isOnSale: Bool? = nil) {
+        (self.plan, self.minutesLeft, self.renewsAt, self.endsAt, self.email, self.free, self.isOnSale) = (plan, minutesLeft, renewsAt, endsAt, email, free, isOnSale)
     }
 
     public static let nobody = Account()
+}
+
+/// Whether Bluebox picks up calls to the iPhone, in the words of the program.
+public struct PickingUp: Equatable, Sendable {
+    public let isOn: Bool
+    public let words: [String]
+
+    public init(isOn: Bool, words: [String]) { (self.isOn, self.words) = (isOn, words) }
+}
+
+public enum PickUpChange: String, Sendable {
+    case look
+    case on
+    case off
+}
+
+public func readPickingUp(_ data: Data) throws -> PickingUp {
+    let answer = try Fields(data)
+    guard answer.names.contains("isOn") else { throw NotUnderstood() }
+    return PickingUp(isOn: answer.isTrue("isOn"), words: answer.texts("inWords"))
 }
 
 public protocol GearService: Sendable {
@@ -40,6 +63,7 @@ public protocol GearService: Sendable {
     func forget(number: String) async throws
     func askFirst(_ asks: Bool) async throws
     func signOut() async throws
+    func pickUp(_ change: PickUpChange) async throws -> PickingUp
 }
 
 public func readAccount(_ data: Data) throws -> Account {
@@ -47,7 +71,8 @@ public func readAccount(_ data: Data) throws -> Account {
     guard answer.names.contains("minutesLeft") else { throw NotUnderstood() }
     return Account(
         plan: answer.textIfAny("plan"), minutesLeft: answer.number("minutesLeft").map { Int($0) }, renewsAt: answer.time("renewsAt"), endsAt: answer.time("endsAt"),
-        email: answer.textIfAny("email"), free: answer.names.contains("freeCall") ? FreeCallAnswer(rawValue: answer.inside("freeCall").text("answer")) : nil
+        email: answer.textIfAny("email"), free: answer.names.contains("freeCall") ? FreeCallAnswer(rawValue: answer.inside("freeCall").text("answer")) : nil,
+        isOnSale: answer.names.contains("isOnSale") ? answer.isTrue("isOnSale") : nil
     )
 }
 
@@ -58,6 +83,9 @@ extension HomeErrands: GearService {
     public func forget(number: String) async throws { try await act("forgetNumber", ["destination": number]) }
     public func askFirst(_ asks: Bool) async throws { try await act("setAsksFirst", ["asks": asks], waits: Wait.person) }
     public func signOut() async throws { _ = try await ask("key", "DELETE", waits: Wait.work) }
+    public func pickUp(_ change: PickUpChange) async throws -> PickingUp {
+        try await understand(ask("pick-up", "POST", ["change": change.rawValue], waits: change == .look ? Wait.look : Wait.person), readPickingUp)
+    }
 }
 
 @MainActor
@@ -71,6 +99,9 @@ public final class GearRoom {
 
     public private(set) var account: Account?
     public private(set) var isDeleting = false
+    /// Nil until the program has said it.
+    public private(set) var pickingUp: PickingUp?
+    public private(set) var isChangingPickUp = false
     /// Signed out, but it can still come back.
     private var isLeaving = false
     public var fold: Fold?
@@ -93,7 +124,32 @@ public final class GearRoom {
     @discardableResult
     public func look() -> Task<Void, Never> {
         guard let service else { return Task {} }
-        return Task { if let next = try? await service.account(), !isLeaving, next != account { account = next } }
+        return Task {
+            if let next = try? await service.account(), !isLeaving, next != account { account = next }
+            if let next = try? await service.pickUp(.look), !isChangingPickUp, next != pickingUp { pickingUp = next }
+        }
+    }
+
+    // spec/mac/index.md, "Story: See and manage everything without the website / One switch lets Bluebox pick up, and it shows what the program says"
+    @discardableResult
+    public func pickUp(_ isOn: Bool) -> Task<Void, Never> {
+        guard let service, !isChangingPickUp else { return Task {} }
+        isChangingPickUp = true
+        return Task {
+            defer { isChangingPickUp = false }
+            do { pickingUp = try await service.pickUp(isOn ? .on : .off) } catch {
+                switch error as? HomeTrouble {
+                case .refused("no_name", _): bin.say("Write your name above first. Callers hear whose phone it is.")
+                case let .refused(_, words) where !words.isEmpty: bin.say(words)
+                default: bin.say("That didn't work. Your phone just rings.")
+                }
+            }
+        }
+    }
+
+    public var pickUpWords: String {
+        guard let pickingUp, pickingUp.isOn else { return "Until midnight, as you had it last time. At first that is only numbers that are not in your Contacts. It's new: no real caller has tried it yet." }
+        return pickingUp.words.prefix(2).joined(separator: " ")
     }
 
     public var numbers: [SavedNumber] { board.numbers.filter { !goneNumbers.contains($0.number) } }
@@ -106,8 +162,9 @@ public final class GearRoom {
         guard account != .nobody else { return Headline("Not signed in yet.", "Everything that works without an account works.") }
         if account.plan == nil {
             switch account.free {
-            case .isThere, .tooManyAtOnce: return Headline("First call free.", "At most 3 minutes. Then \(SetUpWords.price) a month (planned).")
+            case .isThere, .tooManyAtOnce: return Headline("First call free.", "At most 3 minutes, and hold music counts. Then \(SetUpWords.price) a month\(account.isOnSale == false ? " (planned)" : "").")
             case .usedUpForToday: return Headline("Free calls are used up for today.", "Try tomorrow, or start for \(SetUpWords.price).")
+            case .triesAreUsed: return Headline("Your three free tries are used.", "Calls go on for \(SetUpWords.price) a month.")
             case .isUsedUp: return Headline("Your free call is used.", "Calls go on for \(SetUpWords.price) a month.")
             case .noFreeCalls, nil: break
             }
@@ -214,12 +271,12 @@ public final class GearRoom {
                 return false
             }
             await board.look()
-            bin.say("All calls are deleted.")
+            bin.say("All calls are deleted. Your settings, your saved calls and who said never to call again stay.")
             return true
         }
     }
 
-    /// Calls, numbers, saved calls, my own voice and the account on this Mac. The plan stays until it is ended on the website.
+    /// Calls, numbers, saved calls, my own voice and the account on this Mac. The plan stays until it is ended on app.blueboxphone.com.
     @discardableResult
     public func deleteEverything() -> Task<Bool, Never> {
         guard let service, mayDeleteAll else { return Task { false } }
@@ -228,6 +285,7 @@ public final class GearRoom {
         return Task {
             defer { isDeleting = false }
             do {
+                if let off = try? await service.pickUp(.off) { pickingUp = off }
                 try await service.forgetAllCalls()
                 for one in numbers { try await service.forget(number: one.number) }
                 for one in saved { try await service.forget(savedId: one.id) }

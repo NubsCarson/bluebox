@@ -2,9 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { VoiceDaemonHealth } from "@bluebox/voice";
+import { INSTALL_LINE, NOT_A_MAC } from "@bluebox/core";
 import { LOCAL_FLAG, defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
-import { readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
+import { THE_EASY_WAY, readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
+
+const IS_MISSING = `it is missing. This line brings it: ${INSTALL_LINE}`;
 
 interface DoctorCheck {
   readonly id: string;
@@ -16,28 +19,22 @@ interface DoctorCheck {
 
 async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
-    return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
+    return { ok: false, detail: NOT_A_MAC };
   }
   const binPath = resolvePhoneUiBin(dataDir);
-  if (!fs.existsSync(binPath)) {
-    return { ok: false, detail: `Not compiled (${binPath}) — run packages/voice/native/setup-voice-env.sh` };
-  }
+  if (!fs.existsSync(binPath)) return { ok: false, detail: IS_MISSING };
   const parsed = await runBlueboxHelper(dataDir, ["doctor"]);
-  if (!parsed) {
-    return { ok: false, detail: `Binary present at ${binPath}, failed to run doctor` };
-  }
+  if (!parsed) return { ok: false, detail: `it does not start. This line brings a new one: ${INSTALL_LINE}` };
   const { HELPER_TOO_OLD_MESSAGE, isHelperTooOld } = await import("@bluebox/phone");
   if (isHelperTooOld(parsed)) {
     return { ok: false, detail: HELPER_TOO_OLD_MESSAGE };
   }
   const trusted = Boolean(parsed.trusted);
-  const appPath = path.join(dataDir, "BlueboxHelper.app");
-  const displayPath = fs.existsSync(appPath) ? appPath : binPath;
   return {
     ok: trusted,
     detail: trusted
-      ? `Accessibility granted (${displayPath})`
-      : `Compiled at ${displayPath}; macOS Accessibility not yet granted (run 'pnpm bluebox setup --open accessibility')`,
+      ? "this Mac lets it press"
+      : "this Mac does not let it press yet. Switch on BlueboxHelper under System Settings, Privacy & Security, Accessibility",
   };
 }
 
@@ -82,20 +79,20 @@ async function checkPythonModules(
 
 async function checkSoundPart(routeBin: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
-    return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
+    return { ok: false, detail: NOT_A_MAC };
   }
   const { VIRTUAL_MICROPHONES } = await import("@bluebox/phone");
   const listed = fs.existsSync(routeBin) ? await readCommand(routeBin, ["--list"]) : undefined;
   const devices = listed || (await readCommand("system_profiler", ["SPAudioDataType"])) || "";
   const found = VIRTUAL_MICROPHONES.find((name) => devices.includes(name));
   return found === undefined
-    ? { ok: false, detail: "Neither Bluebox Sound nor BlackHole 2ch is on this Mac (brew install blackhole-2ch)" }
-    : { ok: true, detail: `${found} detected` };
+    ? { ok: false, detail: "it is not there yet. Without it the other side hears nothing" }
+    : { ok: true, detail: `${found} is there` };
 }
 
 export const doctorCommand = defineCommand({
   name: "doctor",
-  summary: "Check what Bluebox needs on this computer: Node 26, your key, the sound bridge and the helper for calls",
+  summary: "Look what Bluebox still needs on this computer",
   usage: "bluebox doctor [--data-dir <dir>] [--local] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
@@ -125,6 +122,7 @@ export const doctorCommand = defineCommand({
 
     const voiceClient = createCliVoiceClient({ dataDir, local: flags.local });
     const isHosted = voiceClient.mode === "cloud";
+    const isAMac = process.platform === "darwin";
 
     const [pyMods, soundPart, phoneUi, brainDiscovery, voiceHealth] = await Promise.all([
       checkPythonModules(venvPython, isHosted ? ["sounddevice", "numpy"] : ["paradee", "kokoro_onnx", "fermion"]),
@@ -160,18 +158,22 @@ export const doctorCommand = defineCommand({
     const hostedChecks: readonly DoctorCheck[] = [
       {
         id: "hosted-key",
-        label: "Your Bluebox Key",
+        label: "Your account",
         ok: voiceHealth?.ok === true,
         optional: true,
         detail: voiceHealth?.engines.tts[0]?.detail ?? "The hosted service did not answer",
       },
-      {
-        id: "sound-bridge",
-        label: "Sound Bridge",
-        ok: soundModules,
-        optional: true,
-        detail: soundModules ? venvPython : `Not installed (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
-      },
+      ...(isAMac
+        ? [
+            {
+              id: "sound-bridge",
+              label: "The part that carries the sound of a call",
+              ok: soundModules && envReport.audioTapExists && envReport.audioRouteExists,
+              optional: true,
+              detail: soundModules && envReport.audioTapExists && envReport.audioRouteExists ? "it is there" : IS_MISSING,
+            },
+          ]
+        : [{ id: "no-mac", label: "Phone calls", ok: false, optional: true, detail: `${NOT_A_MAC} So nobody can be called from here` }]),
     ];
     const localChecks: readonly DoctorCheck[] = [
       {
@@ -218,22 +220,11 @@ export const doctorCommand = defineCommand({
         optional: true,
         detail: `cli=${envReport.fluidAudioBin ?? "not built"}, parakeetModel=${String(fluidModelCached)}`,
       },
-    ];
-    const checks: readonly DoctorCheck[] = [
-      { id: "node", label: "Node.js 26+", ok: nodeMajor >= 26, detail: `v${nodeVersion}` },
       {
         id: "sqlite",
         label: "Node 26 node:sqlite",
         ok: nodeMajor >= 26,
         detail: nodeMajor >= 26 ? `Available on Node v${nodeVersion}` : `Requires Node 26+ (current v${nodeVersion})`,
-      },
-      ...(isHosted ? hostedChecks : localChecks),
-      {
-        id: "blackhole",
-        label: "Virtual Microphone (Bluebox Sound or BlackHole)",
-        ok: soundPart.ok,
-        optional: true,
-        detail: soundPart.detail,
       },
       {
         id: "swift-binaries",
@@ -246,31 +237,38 @@ export const doctorCommand = defineCommand({
             : `Missing in ${path.dirname(envReport.audioTapBin)}`,
       },
       {
-        id: "phone-ui",
-        label: "macOS Phone Continuity AX Helper",
-        ok: phoneUi.ok,
-        optional: true,
-        detail: phoneUi.detail,
-      },
-      {
         id: "elizaos",
         label: "ElizaOS v4 Plugin Bridge",
         ok: true,
         detail: `${elizaInfo.name} v${elizaInfo.version} (modelPriority=${String(elizaInfo.modelPriority)})`,
       },
     ];
+    const checks: readonly DoctorCheck[] = [
+      { id: "node", label: "Node 26 or newer", ok: nodeMajor >= 26, detail: `v${nodeVersion}` },
+      ...(isHosted ? hostedChecks : localChecks),
+      ...(isHosted && !isAMac
+        ? []
+        : [
+            { id: "blackhole", label: "The sound part (Bluebox Sound or BlackHole)", ok: soundPart.ok, optional: true, detail: soundPart.detail },
+            { id: "phone-ui", label: "BlueboxHelper, which presses Call and End", ok: phoneUi.ok, optional: true, detail: phoneUi.detail },
+          ]),
+    ];
+    const isWaiting = checks.some(({ ok }) => !ok);
+    const marks = isHosted ? (["OK", "NOT YET", "MISSING"] as const) : (["OK", "OPT", "FAIL"] as const);
+    const markOf = ({ ok, optional }: DoctorCheck) => marks[ok ? 0 : optional === true ? 1 : 2];
 
     const requiredOk = checks.filter((c) => !c.optional).every((c) => c.ok);
     const data = { version: BLUEBOX_VERSION, dataDir, requiredOk, checks, brain: brainDiscovery ?? null, environment: envReport };
     if (!requiredOk) {
-      return { ok: false, message: "One or more required prerequisites failed", data };
+      return { ok: false, message: "Bluebox needs Node 26 or newer. The install line brings its own.", data };
     }
     return {
       ok: true,
       data,
       lines: [
-        `bluebox doctor v${BLUEBOX_VERSION} (dataDir=${dataDir})`,
-        ...checks.map((c) => `  [${c.ok ? "OK" : c.optional ? "OPT" : "FAIL"}] ${c.label}: ${c.detail}`),
+        `Bluebox ${BLUEBOX_VERSION}, with its calls and settings in ${dataDir}`,
+        ...checks.map((check) => `  [${markOf(check)}] ${check.label}: ${check.detail}`),
+        ...(isHosted && isAMac && isWaiting ? [THE_EASY_WAY] : []),
       ],
     };
   },

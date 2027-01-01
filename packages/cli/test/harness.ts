@@ -10,6 +10,10 @@ import { runCliAsTestPerson } from "../src/testing.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
+export function asIfOn(platform: "darwin" | "linux"): string {
+  return `--import=data:text/javascript,Object.defineProperty(process,%22platform%22,%7Bvalue:%22${platform}%22%7D)`;
+}
+
 export async function withTmpDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-cli-"));
   try {

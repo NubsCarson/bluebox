@@ -7,6 +7,7 @@ import {
   Voice,
   kindOfNumber,
   saysNeverCallAgain,
+  tryParseJsonRecord,
   sha256Hex,
   toErrorMessage,
 } from "@bluebox/core"
@@ -16,6 +17,7 @@ import {
   SecretVaultError,
   StorageError,
 } from "./errors.vibe"
+import { policyAtThisHour } from "./this-hour.vibe"
 
 export type MachineName = "voice" | "policy" | "call" | "pairing"
 
@@ -114,6 +116,7 @@ module node {
     slugify,
     utf8Decode,
     utf8Encode,
+    toErrorMessage,
   } from "@bluebox/core"
   import { resolveDataDir, writePrivateFile } from "@bluebox/voice"
   import type {
@@ -396,10 +399,14 @@ module node {
     const stopDir = resolveStopDir(stateDir)
     const audioLeasePath = path.join(stopDir, "audio-route-lease.json")
 
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-    fs.mkdirSync(recordingsDir, { recursive: true, mode: 0o700 })
-    fs.mkdirSync(stopDir, { recursive: true, mode: 0o700 })
+    try {
+      for (const folder of [dataDir, stateDir, recordingsDir, stopDir]) {
+        fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+      }
+      fs.accessSync(stateDir, fs.constants.W_OK)
+    } catch (cause) {
+      throw new Error(`Bluebox cannot write into ${dataDir}, where it keeps calls and settings. An AI agent in a sandbox asks for leave to run Bluebox outside of it. Otherwise make this folder yours again, or name another one in BLUEBOX_DATA_DIR. The computer says: ${toErrorMessage(cause)}`, { cause })
+    }
     try {
       fs.chmodSync(dataDir, 0o700)
       fs.chmodSync(stateDir, 0o700)
@@ -731,6 +738,11 @@ module node {
       handle.db.exec("ROLLBACK")
       throw cause
     }
+    handle.db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  }
+
+  /** @throws {Error} */
+  export function leaveNoTraceInTheLog(handle: SqliteHandle): void {
     handle.db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
   }
 
@@ -1238,6 +1250,7 @@ import {
   mayForgetCallRow,
   noteOnCallRow,
   forgetCallRow,
+  leaveNoTraceInTheLog,
   openSqlite,
   readAudioLeaseFile,
   readEncryptedSecretRow,
@@ -1308,6 +1321,8 @@ export interface BlueboxStoreHandle {
   listAllCalls(): readonly CallRecord[]!StorageError
   spokenWords(): ReadonlyMap<string, string>!StorageError
   forgetCall(callId: string): boolean!StorageError
+  forgetWhoWasCalled(): void!(StorageError | Policy.Rejected)
+  forgetOldCounts(): void!(StorageError | Policy.Rejected)
   lastStop(): string
   recordStop(): void!StorageError
   recordCallTurn(input: {
@@ -1489,7 +1504,8 @@ effect function rememberWhoSaidNever(
   callId: string,
 ): void!(StorageError | Policy.Rejected) {
   const call = try Effect.try({ try: () => getCallRow(handle, callId), catch: toStorageError("rememberWhoSaidNever") })
-  if (call === undefined || call.mode === "Rehearsal" || kindOfNumber(call.destination) === "NotANumber" || !Policy.canNeverCallAgain(try policyMachine.get(), call.destination)) {
+  const blueboxCalledThem = tryParseJsonRecord(call?.metadataJson ?? "")?.pickedUp !== 1
+  if (call === undefined || Policy.whatNeverDoes(blueboxCalledThem) !== "TheNumberGoesOnTheList" || call.mode === "Rehearsal" || kindOfNumber(call.destination) === "NotANumber" || !Policy.canNeverCallAgain(try policyMachine.get(), call.destination)) {
     return
   }
   try policyMachine.send({ type: "neverCallAgain", destination: call.destination })
@@ -1541,6 +1557,28 @@ function callStopMethods(
         try: () => markCallUnconfirmedRow(handle, callId, detail),
         catch: toStorageError("markCallUnconfirmed"),
       })
+    },
+  }
+}
+
+// spec/policy/index.md, "Story: Keep keys sealed and a true record of every call / Secret API keys never leave the keyring, and the record grows until the person deletes their calls"
+function forgettingMethods(handle: SqliteHandle, policyMachine: Policy.Machine.Shape): Pick<BlueboxStoreHandle, "forgetWhoWasCalled" | "forgetOldCounts"> {
+  const leaveNoTrace = effect () => try Effect.try({ try: () => leaveNoTraceInTheLog(handle), catch: toStorageError("leaveNoTrace") })
+  return {
+    effect forgetWhoWasCalled() {
+      if (Policy.canForgetThePast(try policyAtThisHour(policyMachine))) {
+        try policyMachine.send({ type: "forgetThePast" })
+        try leaveNoTrace()
+      }
+    },
+    effect forgetOldCounts() {
+      if (!(try policyMachine.get()).auditLog.some(({ actionKind }) => actionKind === "counted")) {
+        return
+      }
+      if (Policy.canForgetOldCounts(try policyAtThisHour(policyMachine))) {
+        try policyMachine.send({ type: "forgetOldCounts" })
+        try leaveNoTrace()
+      }
     },
   }
 }
@@ -1644,6 +1682,7 @@ export effect function openBlueboxStore(
       }
       return isGone
     },
+    ...forgettingMethods(handle, machines.policyMachine),
     lastStop: () => readLastStop(handle),
     effect recordStop() {
       try Effect.try({ try: () => recordStopSync(handle), catch: toStorageError("recordStop") })
@@ -1794,5 +1833,6 @@ export effect function openBlueboxStore(
     },
   }
 
+  store.forgetOldCounts() catch () => undefined
   return store
 }

@@ -3,12 +3,15 @@ import { Call, HomeRules, formatPhoneDisplay, isCallId, tryParseJsonRecord, type
 import type { BlueboxStoreHandle, CallRecord } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describeCallNotes } from "./call-note.ts";
+import { wasDialed } from "./last-time.ts";
 import { whatCameOut } from "./errand.ts";
-import { readNames, type HomeAnswer } from "./home-calls.ts";
+import { isTheIPhoneReady, readNames, rememberTheIPhone, type HomeAnswer } from "./home-calls.ts";
+import { wasPickedUp } from "./pick-up/rings.ts";
 
 export interface PastCall {
   readonly callId: string;
   readonly errandId: string | null;
+  readonly theyCalled: boolean;
   readonly name: string;
   readonly number: string;
   readonly startedAt: number;
@@ -93,7 +96,7 @@ export function createPastCalls(options: {
   readonly errands: () => readonly ErrandView[];
   readonly end: (callId: string) => Promise<unknown>;
   readonly forgotten: (callId: string) => void;
-  readonly allForgotten: () => void;
+  readonly allForgotten: () => Promise<void>;
 }) {
   const { store, errands } = options;
 
@@ -102,9 +105,8 @@ export function createPastCalls(options: {
     const notes = describeCallNotes(records);
     return records.flatMap((record) => {
       const note = notes[record.callId];
-      const wasDialed = record.turnCount > 0 || typeof tryParseJsonRecord(record.metadataJson)?.startedAt === "number";
       const hasEnded = Call.isTerminalCall(record.status) && record.endedAt !== undefined;
-      return HomeRules.isPast(record.mode === "Rehearsal", wasDialed, hasEnded, stranded.has(record.callId)) ? { record, startedAt: note?.startedAt ?? record.createdAt } : [];
+      return HomeRules.isPast(record.mode === "Rehearsal", wasDialed(record), hasEnded, stranded.has(record.callId)) ? { record, startedAt: note?.startedAt ?? record.createdAt } : [];
     });
   };
 
@@ -124,6 +126,7 @@ export function createPastCalls(options: {
       const { ending, answer, proof } = isBeingWritten ? { ending: null, answer: null, proof: null } : whatCameOut(record);
       return {
         callId,
+        theyCalled: wasPickedUp(record),
         errandId: place?.errandId ?? (typeof errandId === "string" ? errandId : null),
         name: names[destination] ?? place?.name ?? formatPhoneDisplay(destination),
         number: destination,
@@ -141,6 +144,7 @@ export function createPastCalls(options: {
     const [, at = "", id = ""] = CURSOR.exec(before) ?? [];
     if (before !== "" && id === "") return WRONG_PAGE;
     const from = Number(at);
+    await Effect.runPromise(store.forgetOldCounts());
     const isOlder = ({ record, startedAt }: Kept) => before === "" || startedAt < from || (startedAt === from && record.callId < id);
     const kept = (await readPast(await Effect.runPromise(store.listAllCalls()))).filter(isOlder).sort(newestFirst);
     const describeOne = describe();
@@ -169,6 +173,7 @@ export function createPastCalls(options: {
 
   const forgetAll = async (): Promise<HomeAnswer<{ readonly deleted: number }>> => {
     const records = await Effect.runPromise(store.listAllCalls());
+    const knowsTheIPhone = isTheIPhoneReady(store.dataDir, records);
     const isOpen = ({ status, endedAt }: CallRecord) => endedAt === undefined && status !== "CallPrepared";
     const isReal = ({ mode }: CallRecord) => mode !== "Rehearsal";
     const someMayBeOnTheLine = (await Effect.runPromise(store.listStrandedCalls())).length > 0;
@@ -184,7 +189,8 @@ export function createPastCalls(options: {
         options.forgotten(callId);
       } else isWhole = false;
     }
-    options.allForgotten();
+    if (knowsTheIPhone) rememberTheIPhone(store.dataDir);
+    if (isWhole) await options.allForgotten();
     return isWhole ? { ok: true, gives: { deleted } } : NOT_ALL;
   };
 

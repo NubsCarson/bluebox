@@ -1,4 +1,5 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot"
+import type { PickUpWish } from "../pick-up/wish.ts";
 import { defineCommand, type CommandResult } from "../runner.ts";
 
 const SUBCOMMANDS = ["status", "on", "off", "take", "messages", "watch"] as const;
@@ -30,13 +31,15 @@ export const pickUpCommand = defineCommand({
     const [given = "status"] = positionals;
     const sub = SUBCOMMANDS.find((one) => one === given);
     if (sub === undefined) return { ok: false, exitCode: 2, message: `Unknown pick-up subcommand "${given}". Expected status, on, off, take or messages.` };
-    const [{ resolveDataDir, withBlueboxStore }, { wishInWords }, { keepPickingUp, whyThisMacCannotPickUp }, { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, waitInTheBackground }] = await Promise.all([
+    const [{ resolveDataDir, withBlueboxStore }, { wishInWords }, { keepPickingUp, whyThisMacCannotPickUp }, { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, talkedToday, waitInTheBackground }] = await Promise.all([
       import("../context.ts"),
       import("../pick-up/wish.ts"),
       import("../pick-up/desk.ts"),
       import("../pick-up/switch.ts"),
     ]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
+
+    const inWords = async (wish: PickUpWish) => wishInWords(wish, Date.now(), await withBlueboxStore(dataDir, talkedToday));
 
     const watch = () =>
       withBlueboxStore(dataDir, async (store): Promise<CommandResult> => {
@@ -49,7 +52,7 @@ export const pickUpCommand = defineCommand({
     if (sub === "watch") return watch();
     if (sub === "off") {
       const wish = switchOff(dataDir);
-      return { ok: true, data: howItStands(dataDir), lines: [...wishInWords(wish, Date.now()), "A talk that is running is finished first."] };
+      return { ok: true, data: howItStands(dataDir), lines: [...(await inWords(wish)), "A talk that is running is finished first."] };
     }
     if (sub === "take") {
       const running = await withBlueboxStore(dataDir, takeOver);
@@ -68,7 +71,7 @@ export const pickUpCommand = defineCommand({
     if (sub === "status") {
       const gone = await goOnWaiting(dataDir);
       if (gone !== undefined) return { ok: false, exitCode: 1, message: gone.message };
-      return { ok: true, data: howItStands(dataDir), lines: wishInWords(howItStands(dataDir), Date.now()) };
+      return { ok: true, data: howItStands(dataDir), lines: await inWords(howItStands(dataDir)) };
     }
 
     const switched = await switchOn(dataDir, {
@@ -82,7 +85,7 @@ export const pickUpCommand = defineCommand({
       voice: flags.voice,
     });
     if (!switched.ok) return { ok: false, exitCode: switched.error === "wrong_use" ? 2 : 1, message: switched.message };
-    const words = [...wishInWords(switched.wish, Date.now()), "To stop: pnpm bluebox pick-up off. To take over a call: pnpm bluebox pick-up take."];
+    const words = [...(await inWords(switched.wish)), "To stop: pnpm bluebox pick-up off. To take over a call: pnpm bluebox pick-up take."];
     if (flags.here) {
       (ctx.json ? ctx.io.writeErr : ctx.io.writeOut)(`${words.join("\n")}\n`);
       return watch();

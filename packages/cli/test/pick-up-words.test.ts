@@ -105,13 +105,74 @@ describe("what a caller is not told", () => {
   });
 });
 
+const EMERGENCIES = [
+  "She took too many pills.",
+  "My dad collapsed.",
+  "Dad has just collapsed in the kitchen!",
+  "He is turning blue.",
+  "His lips are blue.",
+  "She isn't waking up.",
+  "I can't wake him up.",
+  "She took too many pills earlier.",
+  "He swallowed a whole bottle of Tylenol.",
+  "The baby swallowed a battery.",
+  "Grandma fell down the stairs and she can't move.",
+  "There's no pulse.",
+  "My husband fainted.",
+  "He isn't responding.",
+  "She's not moving.",
+  "He can't stop the bleeding, there's so much blood.",
+  "Somebody was hit by a car.",
+  "She's having trouble breathing.",
+  "Her face is drooping.",
+  "Send an ambulance!",
+  "Help! Somebody, please!",
+  "There's smoke coming out of the kitchen.",
+  "He's hitting me.",
+  "My little boy is missing.",
+  "He had a heart attack last year and now he isn't breathing.",
+  "Somebody is following me home, I'm scared!",
+  "My wife is coughing blood.",
+  "His tongue is swelling.",
+  "There's a man with a gun outside.",
+  "She drank drain cleaner!",
+];
+const NO_EMERGENCIES = [
+  "Could you please help me with my order?",
+  "He isn't responding to my emails.",
+  "She's not moving to Boston after all.",
+  "I couldn't wake up this morning, sorry that I missed him.",
+  "The car is blue.",
+  "He took his pills, don't worry.",
+  "The shelf collapsed, can he fix it?",
+  "My phone is dying.",
+  "She's dying to meet him.",
+  "He collapsed yesterday, but he's doing better.",
+  "The blood test is ready.",
+  "I'm from the help desk.",
+  "I'm in labor law, calling about the contract.",
+  "He fell in love with the house and can't move in until May.",
+  "I'm going to kill him, he forgot the milk again.",
+  "She passed out flyers all day.",
+  "We are breaking in the new oven.",
+  "My son is missing his jacket.",
+  "I'm trapped in traffic.",
+  "He was shot for the magazine cover.",
+  "I have a knife set for him.",
+  "The building is not responding to the code.",
+  "The patient isn't moving his appointment.",
+  "They keep following me on Instagram.",
+  "Help desk, Maria speaking.",
+  "I'm calling about the movie where the house is on fire.",
+];
+
 describe("danger comes first", () => {
-  test.each(["Please help, my dad can't breathe!", "I think she's having a heart attack.", "My house is on fire.", "Somebody is breaking into my house.", "This is an emergency!", "He's unconscious and won't wake up."])(
+  test.each(["Please help, my dad can't breathe!", "I think she's having a heart attack.", "My house is on fire.", "Somebody is breaking into my house.", "This is an emergency!", "He's unconscious and won't wake up.", ...EMERGENCIES])(
     '"%s" hears 911 (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")',
     (heard) => expect(helpFor(heard)).toBe(CALL_911),
   );
 
-  test.each(["Dad had a heart attack last night, he's in the hospital.", "We're an emergency plumber.", "The fire drill is on Friday.", "It's not an emergency.", "Can you hear me breathing?", "The car broke down.", "I'm calling about the chest of drawers."])(
+  test.each(["Dad had a heart attack last night, he's in the hospital.", "We're an emergency plumber.", "The fire drill is on Friday.", "It's not an emergency.", "Can you hear me breathing?", "The car broke down.", "I'm calling about the chest of drawers.", ...NO_EMERGENCIES])(
     '"%s" does not (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")',
     (heard) => expect(helpFor(heard)).toBe(""),
   );

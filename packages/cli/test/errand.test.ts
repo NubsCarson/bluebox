@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ErrandView } from "@bluebox/core";
+import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { onOwnPage as openOwnPage, type OwnPage } from "./page-rig.ts";
 import type { PersonPrompt } from "@bluebox/phone";
@@ -337,6 +338,30 @@ onMac("one Go for a whole wish on this Mac", () => {
       });
     });
   }, 180_000);
+
+  // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
+  test("after somebody who called from a number said never to call it, an app asks the person first, and the person reads it beside stop", async () => {
+    await withFakeMac(async (mac) => {
+      thinks(mac, NOTES);
+      await onOwnPage(mac, person(false).ask, async (page) => {
+        const taken = { callId: "call-in-1", idempotencyKey: "call-in-1", destination: NUMBERS[1], voiceId: "", mode: "MacContinuity", status: "CallCompleted", objective: "", systemPrompt: "", transport: "MacContinuity", remoteCallId: "", recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 1, outcome: "completed", metadataJson: JSON.stringify({ pickedUp: 1 }), createdAt: Date.now(), updatedAt: Date.now(), endedAt: Date.now() } as const;
+        await Effect.runPromise(page.store.upsertCallRecord(taken));
+        await Effect.runPromise(page.store.recordCallTurn({ callId: "call-in-1", speaker: "TurnCaller", text: "Never call me again." }));
+        const asked = { who: WHO[1], what: "a room tonight, under $150" };
+        const start = async (more: object = {}) => (await page.ask("POST", "call", { app: "Claude", ...asked, ...more })).body;
+        expect(await start()).toMatchObject({ error: "said_never_when_calling", message: expect.stringMatching(/^Nobody was called\. Somebody who called you from the number of Oak Inn on .* said never to call it again\. Anybody can show a number/) as string });
+        expect(dialed(mac)).toEqual([]);
+        const { body } = await page.ask("POST", "wish", asked);
+        expect(body).toMatchObject({ state: "ready", secondsToStop: 10, there: expect.stringContaining("said never to call it again") as string });
+        const { errandId } = await start({ again: true });
+        await until(() => mac.onCall(), 20_000);
+        expect((await page.ask("POST", "stop-errand", { errandId })).status).toBe(200);
+        await over(page);
+        expect(dialed(mac)).toEqual([NUMBERS[1]]);
+        expect((await page.ask("POST", "wish", asked)).body.there).not.toContain("never to call");
+      });
+    });
+  }, 120_000);
 
   test("when Bluebox closes in the middle, the call ends, nobody else is called, and the list says so afterwards", async () => {
     await withFakeMac(async (mac) => {

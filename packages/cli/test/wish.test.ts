@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest";
 import { nameNumber } from "../src/home-calls.ts";
 import { connectHosted, needHostedAccess } from "../src/hosted.ts";
 import { answerSaved, readSaved } from "../src/saved.ts";
-import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused } from "../src/ordinary.ts";
+import { noTo, secretIn, taskAsTheBrainReadsIt, whyRefused } from "../src/ordinary.ts";
 import { createWishDesk, type WishDesk } from "../src/wish.ts";
 import { withDataDir } from "./call-rig.ts";
 import { found, inOrder, withWishes, type Lines } from "./wish-rig.ts";
@@ -487,22 +487,40 @@ describe("who and what become one wish", () => {
     });
   }, 30_000);
 
-  test("a card number, a PIN or a password leaves the wish before anybody reads it, and the wish goes on", async () => {
+  // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A wish with a secret number in it is not called, and Bluebox says why"
+  test("a wish with a card number, a PIN or a password in it is refused with the reason, and nobody reads it", async () => {
     await withWishes(async (service, dir) => {
       const desk = deskIn(dir);
-      service.brain = () => "nothing useful";
-      const ready = await answered(desk, { who: "415 555 0123", what: "Say that my card 4111 1111 1111 1111 was stolen. My PIN is 4821 and my SSN is 123-45-6789" }, "ready");
-      expect(ready.task).toBe("Say that my card ending in 1111 was stolen. My PIN and my SSN is (social security number)");
-      expect(JSON.stringify([service.prompts, ready])).not.toMatch(/4111 1|4821|123-45/);
+      const why = await answered(desk, { who: "415 555 0123", what: "Pay the bill with my card 4242 4242 4242 4242, code 123" }, "no");
+      expect(why).toMatchObject({ reason: "There is a card number in it, and Bluebox never says one on the phone. Nobody was called.", instead: "Take it out and try again. When they need it, call them yourself." });
+      expect(await answered(desk, { who: "", what: "Tell Harbor Bank at 415 555 0123 that my PIN is 4821" }, "no")).toMatchObject({ reason: expect.stringContaining("a password or a PIN") as string });
+      for (const who of ["Harbor Bank 415 555 0123, card 4242 4242 4242 4242", "Harbor Bank 415 555 0123, my PIN is 4821"]) expect(await answered(desk, { who, what: "Ask them to block it." }, "no"), who).toMatchObject({ instead: expect.stringContaining("Take it out") as string });
+      expect(answerSaved(dir, "POST", { name: "Bill", who: "415 555 0123", what: "pay with card 4242 4242 4242 4242" })).toEqual({ ok: false, error: "invalid_payload", message: "Nothing was saved. There is a card number in it, and Bluebox never says one on the phone. Take it out and try again." });
+      expect(readSaved(dir)).toEqual([]);
+      expect(service.prompts).toEqual([]);
+      expect(JSON.stringify(why)).not.toContain("4242");
     });
-    for (const [given, left] of [
-      ["the password is hunter2 ok", "the password ok"],
-      ["my password is expired, reset it", "my password is expired, reset it"],
-      ["IBAN DE89 3704 0044 0532 0130 00", "IBAN (bank account number)"],
-      ["call back 415 555 0123 or 415 555 0199", "call back 415 555 0123 or 415 555 0199"],
-      ["order 4155550123, account number is 889123, confirmation 1234 5678 9012 3456", "order 4155550123, account number is 889123, confirmation 1234 5678 9012 3456"],
+    for (const [given, secret] of [
+      ["Say that my card 4111 1111 1111 1111 was stolen", "a card number"],
+      ["my credit card is 4111-1111-1111-1112", "a card number"],
+      ["amex 378282246310005 please", "a card number"],
+      ["my SSN is 123-45-6789", "a social security number"],
+      ["my social security number is 123456789", "a social security number"],
+      ["IBAN DE89 3704 0044 0532 0130 00", "a bank account number"],
+      ["send it from gb29 nwbk 6016 1331 9268 19", "a bank account number"],
+      ["Ask about flight DL22 that left late last night", undefined],
+      ["Ask if they have WD40 cans with long straw", undefined],
+      ["the routing number is 021000021", "a bank account number"],
+      ["the password is hunter2 ok", "a password or a PIN"],
+      ["my security code is 123", "a password or a PIN"],
+      ["my password is expired, reset it", undefined],
+      ["ask if my password is safe", undefined],
+      ["my card was stolen, block it", undefined],
+      ["ask for the PIN code of the door", undefined],
+      ["call back 415 555 0123 or 415 555 0199", undefined],
+      ["order 4155550123, account number is 889123, confirmation 1234 5678 9012 3456", undefined],
     ] as const) {
-      expect(takeOutSecrets(given)).toBe(left);
+      expect(secretIn(given), given).toBe(secret);
     }
   }, 30_000);
 
@@ -510,7 +528,7 @@ describe("who and what become one wish", () => {
     for (const fine of ORDINARY_BUT_TRICKY) expect(whyRefused(`415 555 0123\n${fine}`), fine).toBeUndefined();
     expect(ORDINARY.length).toBeGreaterThanOrEqual(200);
     for (const { who, what } of ORDINARY) expect(whyRefused(`${who}\n${what}`), what).toBeUndefined();
-    for (const { who, what } of [...ORDINARY, ...Object.values(BAD).flat()]) expect(takeOutSecrets(what), who).toBe(what);
+    for (const { who, what } of [...ORDINARY, ...Object.values(BAD).flat()]) expect(secretIn(what), who).toBeUndefined();
     for (const fine of FINE_UNLESS_THE_BRAIN_IS_SURE) expect(whyRefused(fine), fine).toBeUndefined();
     for (const [kind, wishes] of Object.entries(REFUSED_BY_CODE)) {
       for (const bad of wishes) expect(whyRefused(`415 555 0123\n${bad}`), `${kind}: ${bad}`).toBe(noTo(kind as Policy.TaskKind));

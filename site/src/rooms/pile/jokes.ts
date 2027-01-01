@@ -1,3 +1,5 @@
+import { IS_OPEN } from "../../today.ts";
+
 export type Line = {
   who: "blue" | "kyle" | "answer";
   says: string;
@@ -122,13 +124,16 @@ export const SAY = {
   first: "Throw that one first.",
 };
 
+const NOT_YET = IS_OPEN ? "This one is only for show." : "Not open yet.";
+const NO_TURN = IS_OPEN ? [["This one is only for show.", "I call for real, down there."], ["Still for show.", "The real one is down there."], ["For show.", "The blue button, down there."]] : [["Not open yet. You're next.", "So was Dave."], ["Still not open.", "You're very next."], ["Not yet.", "Get in line, down there."]];
+
 export function answer(text: string, times: number): { says: string[]; back?: boolean } {
   const has = (...words: string[]) => new RegExp(`(^|[^a-z0-9])(${words.join("|")})([^a-z0-9]|$)`, "i").test(text);
   if (has("911", "988", "ambulance", "emergency", "suicide", "police")) return { says: ["Call that one yourself. Now."], back: true };
   if (has("mom", "mum", "mommy", "mama", "mother", "ma")) return { says: [SAY.mom], back: true };
   if (has("ex", "exes", "ex-wife", "ex-husband", "ex-girlfriend", "ex-boyfriend")) return { says: ["No. And you know why."], back: true };
-  if (has("boss", "work", "quit", "job")) return { says: ["Not open yet.", "So you still work there."] };
-  if (has("gym", "kyle")) return { says: ["Not open yet.", "Kyle needs a minute anyway."] };
-  if (has("dave")) return { says: ["Not open yet.", "And he's not picking up."] };
-  return { says: [["Not open yet. You're next.", "So was Dave."], ["Still not open.", "You're very next."], ["Not yet.", "Get in line, down there."]][times % 3] };
+  if (has("boss", "work", "quit", "job")) return { says: [NOT_YET, "So you still work there."] };
+  if (has("gym", "kyle")) return { says: [NOT_YET, "Kyle needs a minute anyway."] };
+  if (has("dave")) return { says: [NOT_YET, "And he's not picking up."] };
+  return { says: NO_TURN[times % NO_TURN.length] };
 }

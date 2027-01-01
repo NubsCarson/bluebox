@@ -84,7 +84,7 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
     mouth: mouthOverTheBridge(host.send),
     think: async (ask) => {
       const thought = await answerACaller(hosted, owner, prompt, ask);
-      if (!ask.isDropped() && thought.caller !== "Ordinary") seems = thought.caller;
+      if (!ask.isDropped() && thought.caller !== "Ordinary" && !PickUpRules.isUrgent(seems, false)) seems = thought.caller;
       return thought;
     },
     fetchSound: (words, onSound, signal) => hosted.say(words, onSound, signal),

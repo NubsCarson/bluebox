@@ -15,9 +15,10 @@ import { onlyIfTheBrainAnswers, openHostedCall, type HostedCall } from "../hoste
 import { HostedTrouble, connectHosted, needHostedAccess, notForACall, readPickedVoice, type HostedEngines } from "../hosted.ts";
 import type { CliContext } from "../runner.ts";
 import { takeTheCall, type TakenCall } from "./line.ts";
-import { callerInWords, followTheRings, mayBeTakenAgain, watchTheRings, type SeenCaller } from "./rings.ts";
+import { callerInWords, countTheRings, followTheRings, mayBeTakenAgain, talkedWithCallers, watchTheRings, type SeenCaller } from "./rings.ts";
 import { LINES_FOR_A_CALLER, TIME_IS_OVER_FOR_A_CALLER } from "./talk.ts";
 import { isOnNow, readWishToPickUp, type PickUpWish } from "./wish.ts";
+import { I_AM_FINE, I_AM_STILL_HERE, I_HEAR_YOU, I_WROTE_IT_DOWN, WHAT_TO_PASS_ON } from "./no-yes.ts";
 import { CALL_911, CALL_988, GOODBYE_TO_A_SELLER, I_CANNOT_TELL, I_PASS_IT_ON, NOT_INTERESTED, cannotComeToThePhone, firstWordsForACaller, inThisRole, insteadOf, type PhoneOwner } from "./words.ts";
 import { noItIsAnAi, yesItIsAnAi } from "../the-truth.ts";
 
@@ -75,6 +76,11 @@ export async function getReadyForACaller(dataDir: string, owner: PhoneOwner, voi
     GOODBYE_TO_A_SELLER,
     CALL_988,
     I_PASS_IT_ON,
+    I_HEAR_YOU,
+    WHAT_TO_PASS_ON,
+    I_AM_STILL_HERE,
+    I_WROTE_IT_DOWN,
+    I_AM_FINE,
     TIME_IS_OVER_FOR_A_CALLER,
     ...Object.values(LINES_FOR_A_CALLER),
   ];
@@ -208,10 +214,16 @@ export async function keepPickingUp({ store, ctx, onTaken, isStopped }: DeskOpti
     isBusy = (await Effect.runPromise(store.readAudioRouteLease().pipe(Effect.catch(() => Effect.succeed(undefined))))) !== undefined;
   };
 
+  const ringsToday = countTheRings();
+  const getReady = (): Promise<HostedCall> => {
+    ringsToday.gotReady();
+    return getReadyForACaller(dataDir, ownerOf(dataDir, wish), wish.voiceId);
+  };
+
   const rings = watchTheRings({
     wish: () => wish,
     isBusy: () => isBusy || talking !== undefined,
-    mayBeTaken: (caller) => mayBeTakenAgain(caller, calls, Date.now()),
+    mayBeTaken: (caller) => mayBeTakenAgain(caller, calls, Date.now()) && (ready !== undefined || ringsToday.mayGetReady()),
   });
 
   const letItGo = () => {
@@ -220,7 +232,7 @@ export async function keepPickingUp({ store, ctx, onTaken, isStopped }: DeskOpti
   };
 
   const take = async (caller: SeenCaller): Promise<void> => {
-    const hosted = ready ?? getReadyForACaller(dataDir, ownerOf(dataDir, wish), wish.voiceId);
+    const hosted = ready ?? getReady();
     ready = undefined;
     try {
       const route = audioRouteHelper(env.audioRouteBin);
@@ -232,6 +244,7 @@ export async function keepPickingUp({ store, ctx, onTaken, isStopped }: DeskOpti
             dataDir,
             ctx,
             owner: ownerOf(dataDir, wish),
+            talkedToday: talkedWithCallers(calls, Date.now()),
             phoneUi,
             route,
             outputDevice,
@@ -274,7 +287,7 @@ export async function keepPickingUp({ store, ctx, onTaken, isStopped }: DeskOpti
           void Effect.runPromise(store.listAllCalls().pipe(Effect.catch(() => Effect.succeed([])))).then((all) => {
             calls = all;
           });
-          ready ??= getReadyForACaller(dataDir, ownerOf(dataDir, wish), wish.voiceId);
+          ready ??= getReady();
           ready.catch(() => undefined);
         }
         if (news.kind === "gone" && talking === undefined) letItGo();

@@ -1,7 +1,7 @@
 // spec/core/home.md, "Story: Look back at my calls"
 import fs from "node:fs";
 import path from "node:path";
-import type { Call } from "@bluebox/core";
+import { Policy, type Call } from "@bluebox/core";
 import type { BlueboxStoreHandle, CallRecord } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
@@ -104,10 +104,10 @@ describe("Every past call", () => {
       const { calls, next } = await list(page);
       expect(next).toBeNull();
       expect(calls).toEqual([
-        { callId: "call-of-a-wish", errandId: "errand-7", name: "Luigi's", number: LUIGI, startedAt: START + 10 * MINUTE, seconds: 60, ending: "TheySaidNo", answer: "They are full.", proof: null },
-        { callId: "call-good", errandId: null, name: "Luigi's", number: LUIGI, startedAt: START + 9 * MINUTE, seconds: 222, ending: "GotIt", answer: "A table at 7:30.", proof: "We have one at 7:30." },
-        { callId: "call-quiet", errandId: null, name: "+1 (415) 555-0142", number: DENTIST, startedAt: START + 8 * MINUTE, seconds: 60, ending: expect.any(String) as string, answer: expect.any(String) as string, proof: null },
-        { callId: "call-writing", errandId: null, name: "Luigi's", number: LUIGI, startedAt: START + 7 * MINUTE, seconds: 60, ending: null, answer: null, proof: null },
+        { callId: "call-of-a-wish", errandId: "errand-7", theyCalled: false, name: "Luigi's", number: LUIGI, startedAt: START + 10 * MINUTE, seconds: 60, ending: "TheySaidNo", answer: "They are full.", proof: null },
+        { callId: "call-good", errandId: null, theyCalled: false, name: "Luigi's", number: LUIGI, startedAt: START + 9 * MINUTE, seconds: 222, ending: "GotIt", answer: "A table at 7:30.", proof: "We have one at 7:30." },
+        { callId: "call-quiet", errandId: null, theyCalled: false, name: "+1 (415) 555-0142", number: DENTIST, startedAt: START + 8 * MINUTE, seconds: 60, ending: expect.any(String) as string, answer: expect.any(String) as string, proof: null },
+        { callId: "call-writing", errandId: null, theyCalled: false, name: "Luigi's", number: LUIGI, startedAt: START + 7 * MINUTE, seconds: 60, ending: null, answer: null, proof: null },
       ]);
       for (const hidden of ["call-practice", "call-prepared", "call-running", "call-maybe", "call-nowhere", "%2e%2e%2fconsole-key"]) {
         expect((await page.ask("GET", `calls/${hidden}`)).status, hidden).toBe(404);
@@ -176,7 +176,7 @@ describe("Deleting all calls", () => {
   const SECRET = "a very private sentence about my knee";
 
   // spec/core/home.md, "Story: Look back at my calls / Deleting takes every word of a call, and all calls go only when none is running"
-  test("takes every word, also of practice and prepared calls, and leaves names and saved wishes", async () => {
+  test("takes every word, name and number, also of practice and prepared calls, and leaves saved wishes", async () => {
     await withPage(async (page, dir) => {
       nameNumber(dir, LUIGI, "Luigi's");
       await page.ask("POST", "saved", { name: "Table", who: "Luigi's", what: "a table" });
@@ -188,12 +188,38 @@ describe("Deleting all calls", () => {
       const seen = await page.look();
       expect([(await list(page)).calls, seen.call.calls, seen.metadata.callNotes, seen.metadata.errands]).toEqual([[], [], {}, []]);
       expect(JSON.stringify(seen)).not.toContain("knee");
-      expect(seen.metadata.names).toEqual({ [LUIGI]: "Luigi's" });
+      expect(seen.metadata.names).toEqual({});
       expect((await page.ask("GET", "saved")).body.saved).toHaveLength(1);
       for (const file of fs.readdirSync(dir).filter((name) => fs.statSync(path.join(dir, name)).isFile())) {
         expect(fs.readFileSync(path.join(dir, file)).includes("about my knee"), file).toBe(false);
       }
       expect(await page.ask("POST", "forget-all")).toEqual({ status: 200, body: { deleted: 0 } });
+    });
+  }, 30_000);
+
+  // spec/policy/index.md, "Story: Keep keys sealed and a true record of every call / Secret API keys never leave the keyring, and the record grows until the person deletes their calls"
+  test("takes the numbers and the times of every try away, keeps who said never, and counts the calls of this one day until it is over", async () => {
+    await withPage(async (page, dir) => {
+      const now = Math.floor(Date.now() / 1000);
+      const send = (event: Parameters<BlueboxStoreHandle["policyMachine"]["send"]>[0]) => Effect.runPromise(page.store.policyMachine.send(event));
+      const tries = async () => (await Effect.runPromise(page.store.policyMachine.get())).auditLog.map(({ actionKind, destination }) => `${actionKind} ${destination}`);
+      const isInAFile = (number: string) => fs.readdirSync(dir).some((name) => fs.statSync(path.join(dir, name)).isFile() && fs.readFileSync(path.join(dir, name)).includes(number.slice(-10)));
+      await send({ type: "advanceClock", nextClock: now - 100_000 });
+      await send({ type: "noteCalled", destination: LUIGI });
+      await send({ type: "saveNumber", destination: LUIGI });
+      await send({ type: "advanceClock", nextClock: now - 60 });
+      await send({ type: "noteCalled", destination: DENTIST });
+      await send({ type: "neverCallAgain", destination: "+14155550177" });
+      expect(await page.ask("POST", "forget-all")).toMatchObject({ status: 200 });
+      expect(await tries()).toEqual(["forgotten forgotten", `counted ${DENTIST}`]);
+      const { policy } = await page.look();
+      expect([policy.addressBook, policy.auditLog, policy.neverAgain]).toEqual([[], [], ["+14155550177"]]);
+      expect(Policy.callsInADayTo((await Effect.runPromise(page.store.policyMachine.get())).auditLog, DENTIST, now)).toBe(1);
+      expect([isInAFile(LUIGI), isInAFile(DENTIST)]).toEqual([false, true]);
+      await send({ type: "advanceClock", nextClock: now + 86_400 });
+      await list(page);
+      expect(await tries()).toEqual(["forgotten forgotten", "forgotten forgotten"]);
+      expect(isInAFile(DENTIST)).toBe(false);
     });
   }, 30_000);
 

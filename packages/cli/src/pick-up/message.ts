@@ -1,9 +1,10 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Afterwards one line says who called and what they wanted, and every word is there"
-import { PickUpRules, scrubSecrets, type Call } from "@bluebox/core";
+import { PickUpRules, saysNeverCallAgain, scrubSecrets, type Call } from "@bluebox/core";
 import type { ChatTurnMessage } from "../commands/brain.ts";
 import { thinkWhole, type HostedEngines } from "../hosted.ts";
 import type { WhoItSeems } from "./answer.ts";
-import { asksForACode, hasOnlyKnownNumbers, needsHelp, soundsUrgent, type PhoneOwner } from "./words.ts";
+import { needsHelp } from "./in-danger.ts";
+import { asksForACode, hasOnlyKnownNumbers, soundsUrgent, type PhoneOwner } from "./words.ts";
 
 const MOST_TOKENS = 700;
 const LONGEST_LINE = 220;
@@ -31,6 +32,7 @@ export interface Message {
 const BEGINS_WITH_A_VERB = /^(?:[a-z]+s|found|called|has|had|left|lost|sent|got|will|can|cannot|would|is|was|are|did|does)\b/;
 const SPEAKS_AS_THE_CALLER = /\b(?:I|me|my|his|her)\b/;
 const GOT_NONE = " They asked for a code, a card or the like, and got none.";
+const WANTS_NO_MORE_CALLS = " They said never to call them again.";
 
 
 function wordsOf(text: string): string {
@@ -88,13 +90,13 @@ function withoutTheNameOf(who: string, said: string): string {
   return names.every((name, at) => wordsOf(words[at] ?? "").trim() === name) ? words.slice(names.length).join(" ") : said;
 }
 
-function isUrgent(theirWords: readonly string[], brainSaysSo: boolean): boolean {
-  const need = theirWords.map(needsHelp).find((one) => one !== undefined) ?? "Ordinary";
+function isUrgent(theirWords: readonly string[], seems: WhoItSeems, brainSaysSo: boolean): boolean {
+  const need = theirWords.map(needsHelp).find((one) => one !== undefined) ?? seems;
   const words = theirWords.join(" ");
   return PickUpRules.isUrgent(need, brainSaysSo && soundsUrgent(words) && !asksForACode(words));
 }
 
-export function readMessage(answer: string, shown: string, theirWords: readonly string[], came: WhatCame = "AMessage"): { readonly message: Message; readonly isWhole: boolean } {
+export function readMessage(answer: string, shown: string, theirWords: readonly string[], came: WhatCame = "AMessage", seems: WhoItSeems = "Ordinary"): { readonly message: Message; readonly isWhole: boolean } {
   const sources = [shown, ...theirWords];
   const who = nameThatWasSaid(readLine(answer, "WHO"), sources);
   const said = readLine(answer, "WHAT");
@@ -102,7 +104,7 @@ export function readMessage(answer: string, shown: string, theirWords: readonly 
   const withoutTheName = who === "" ? begun : withoutTheNameOf(who, begun);
   const what = BEGINS_WITH_A_VERB.test(withoutTheName) ? withoutTheName : said;
   const isWrongNumber = /^yes\b/i.test(readLine(answer, "WRONG NUMBER"));
-  const warning = theirWords.some(asksForACode) ? GOT_NONE : "";
+  const warning = `${theirWords.some(asksForACode) ? GOT_NONE : ""}${theirWords.some(saysNeverCallAgain) && !/\b(?:never|not|stop|no more) (?:\w+ )?call/i.test(what) ? WANTS_NO_MORE_CALLS : ""}`;
   const caller = who === "" ? shown : `${who}${who.includes(", ") ? "," : ""}`;
   const isTrue = isOnlyWhatWasSaid(what, sources) && what.length <= LONGEST_LINE;
   const quotes = PickUpRules.quotesTheCaller(came, isTrue || isWrongNumber);
@@ -119,7 +121,7 @@ export function readMessage(answer: string, shown: string, theirWords: readonly 
       ending: came === "AMessage" ? "GotIt" : "NobodyCouldSay",
       line: inWords[came],
       proof: proof === null ? null : shortened(proof, 200),
-      isUrgent: isUrgent(theirWords, /^yes\b/i.test(readLine(answer, "URGENT"))),
+      isUrgent: isUrgent(theirWords, seems, /^yes\b/i.test(readLine(answer, "URGENT"))),
     },
     isWhole: !quotes && (came !== "AMessage" || !SPEAKS_AS_THE_CALLER.test(what)),
   };
@@ -136,10 +138,10 @@ export async function writeTheMessage(engines: Pick<HostedEngines, "think">, { n
   if (seems === "IsARecording") return readMessage("", shown, theirWords, "ARecording").message;
   const came: WhatCame = seems === "Sells" ? "ASalesCall" : "AMessage";
   const talk: ChatTurnMessage["content"] = turns.map(({ who, text }) => `${who === "Caller" ? "Caller" : "AI"}: ${text}`).join("\n").slice(-MOST_LETTERS_READ);
-  let last = readMessage("", shown, theirWords, came).message;
+  let last = readMessage("", shown, theirWords, came, seems).message;
   for (let tries = 0; tries < TRIES; tries += 1) {
     const answer = await thinkWhole(engines, promptForTheMessage(name), talk, MOST_TOKENS, CALM + tries * LESS_CALM).catch(() => "");
-    const { message, isWhole } = readMessage(answer, shown, theirWords, came);
+    const { message, isWhole } = readMessage(answer, shown, theirWords, came, seems);
     last = { ...message, line: scrubSecrets(message.line).text };
     if (isWhole) return last;
   }

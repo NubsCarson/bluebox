@@ -1,6 +1,6 @@
 // spec/cloud/free.md, "Story: Try one real call before I pay"
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
-import { FREE_CALL_IS_USED } from "@bluebox/core"
+import { FREE_CALL_IS_USED, FREE_TRIES_ARE_USED } from "@bluebox/core"
 import { freeCallsMayStart } from "../../gen/cloud__desk.ts"
 import {
   enabled,
@@ -13,6 +13,7 @@ import {
   mostTries,
   networksShare,
   step,
+  whyItIsGone,
   worksNow,
   type Event,
   type FreeCall,
@@ -169,7 +170,8 @@ export effect function getReady(db: D1Database, who: WhoTries, hasEverPaid: bool
   const before = try readFree(db, who)
   const { ofTheAccount, ofTheMac } = before
   if (!freeCallIsThere(ofTheAccount, ofTheMac, hasEverPaid)) {
-    throw new Refused({ code: "NO_PLAN", why: hasEverPaid ? undefined : FREE_CALL_IS_USED })
+    const words = whyItIsGone(ofTheAccount, ofTheMac, hasEverPaid) === "TheTriesAreUsed" ? FREE_TRIES_ARE_USED : FREE_CALL_IS_USED
+    throw new Refused({ code: "NO_PLAN", why: hasEverPaid ? undefined : words })
   }
   if (!mayGetReady(ofTheAccount, ofTheMac, hasEverPaid)) {
     throw new Refused({ code: "BUSY", why: RUNS_ELSEWHERE })

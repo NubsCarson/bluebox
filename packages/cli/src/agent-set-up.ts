@@ -3,12 +3,12 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { AgentRules, MORE_MINUTES_PAGE, isRecord, tryParseJsonRecord, whatIsLeftInWords, type SetUpAsk, type SetUpView } from "@bluebox/core";
+import { AgentRules, FREE_CALL_IN_WORDS, INSTALL_LINE, MORE_MINUTES_PAGE, NOT_A_MAC, isRecord, tryParseJsonRecord, whatIsLeftInWords, type SetUpAsk, type SetUpView } from "@bluebox/core";
 import { IPHONE_WORDS, isHelperTooOld } from "@bluebox/phone";
 import { inspectVoiceEnvironment } from "@bluebox/voice";
 import { Effect } from "effect";
 import { openMacSystemSettingsPane, readCommand, runBlueboxHelper } from "./commands/setup.ts";
-import { whyNobodyPays, type HomeAccount, type HomeAnswer } from "./home-calls.ts";
+import { NOBODY_CALLED_FROM_HERE, whyNobodyPays, type HomeAccount, type HomeAnswer } from "./home-calls.ts";
 
 type Step = AgentRules.SetUpStep;
 type Open = (what: string) => void;
@@ -23,8 +23,8 @@ export const SOUND_PART = {
 } as const;
 const NEEDS_MONEY: ReadonlySet<string> = new Set(["NO_PLAN", "FREE_LIMIT", "FREE_BUSY"]);
 const A_SOUND_PART = /blackhole|bluebox sound/i;
-const NOT_A_MAC = { ok: false, error: "not_a_mac", message: "Calls need a Mac and an iPhone. This computer is not a Mac." } as const;
-const INSTALL_AGAIN = { ok: false, error: "install_again", message: "A part of Bluebox on this Mac is missing or too old. Run the install line once more, then ask again. Nothing that was allowed or saved gets lost, but macOS may ask once more for the switch that lets Bluebox press End." } as const;
+const ONLY_ON_A_MAC = { ok: false, error: "not_a_mac", message: NOT_A_MAC } as const;
+const INSTALL_AGAIN = { ok: false, error: "install_again", message: `A part of Bluebox on this Mac is missing or too old. This line brings it back: ${INSTALL_LINE}. Nothing that was saved gets lost, but macOS may ask once more for the switch that lets Bluebox press End.` } as const;
 const NOBODY_WOULD_HEAR = { ok: false, error: "no_sound_part", message: "Nobody was called, because your Mac has no sound part yet. The other side would hear nothing." } as const;
 const BLUEBOX_WOULD_NOT_HEAR = { ok: false, error: "may_not_hear", message: "Nobody was called, because your Mac does not let Bluebox hear the call yet." } as const;
 const NO_INTERNET = { ok: false, error: "NO_ANSWER", message: "Bluebox did not answer. Check the internet connection of this Mac, then ask again." } as const;
@@ -44,6 +44,7 @@ const WORDS: Readonly<Record<(typeof STEPS)[number], Words>> = {
 
 interface Seen {
   readonly step: Step;
+  readonly toCome: readonly (typeof STEPS)[number][];
   readonly mayHear: string;
   readonly hasFile: boolean;
   readonly line: Readonly<Record<string, unknown>>;
@@ -83,6 +84,7 @@ async function mayHear(program: string): Promise<string> {
 }
 
 export async function hearsAndIsHeard(dataDir: string): Promise<HomeAnswer<null>> {
+  if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return NOBODY_CALLED_FROM_HERE;
   const { audioRouteBin, audioTapBin } = inspectVoiceEnvironment(dataDir);
   const [devices, hearing] = await Promise.all([readCommand(audioRouteBin, ["--list"]), mayHear(audioTapBin)]);
   const hasSoundPart = devices === undefined || devices === "" || A_SOUND_PART.test(devices);
@@ -98,7 +100,7 @@ export function createAgentSetUp(doors: SetUpDoors) {
   let hasInstaller = false;
 
   const look = async (): Promise<HomeAnswer<Seen>> => {
-    if (process.platform !== "darwin") return NOT_A_MAC;
+    if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return ONLY_ON_A_MAC;
     const { audioRouteBin, audioTapBin, audioTapExists, audioRouteExists } = inspectVoiceEnvironment(dataDir);
     if (!audioTapExists || !audioRouteExists) return INSTALL_AGAIN;
     const [account, devices, hearing, helper, hasFile] = await Promise.all([
@@ -113,8 +115,8 @@ export function createAgentSetUp(doors: SetUpDoors) {
     const line = isRecord(helper.line) ? helper.line : {};
     const hasAccount = account.lastFour !== null && account.problem !== "SIGN_IN";
     const iPhoneShares = (await doors.iPhoneIsReady()) || line.callsWithoutIPhone === true;
-    const step = AgentRules.setUpStep(hasAccount, A_SOUND_PART.test(devices ?? ""), hearing === "yes", helper.trusted === true, iPhoneShares);
-    return { ok: true, gives: { step, mayHear: hearing, hasFile, line, account } };
+    const isThere = [hasAccount, A_SOUND_PART.test(devices ?? ""), hearing === "yes", helper.trusted === true, iPhoneShares] as const;
+    return { ok: true, gives: { step: AgentRules.setUpStep(...isThere), toCome: STEPS.filter((step) => AgentRules.isStillToCome(step, ...isThere)), mayHear: hearing, hasFile, line, account } };
   };
 
   const open = async ({ step, mayHear: hearing, hasFile }: Seen, doOpen: Open = openOnTheMac): Promise<void> => {
@@ -151,14 +153,14 @@ export function createAgentSetUp(doors: SetUpDoors) {
     }
     const nobodyPays = whyNobodyPays(account);
     if (nobodyPays === "NO_MONEY") return `Everything on this Mac is ready, but no minutes are left. Add some here: ${MORE_MINUTES_PAGE}`;
-    if (nobodyPays !== null) return `Everything on this Mac is ready. ${NEEDS_MONEY.has(nobodyPays) ? whatIsLeftInWords({ plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: account.freeCall }) : "But Bluebox cannot call yet. Ask once more in a minute."}`;
-    return `Everything is ready. ${account.freeCall?.answer === "ItIsThere" ? "Your first call is free, at most 3 minutes. " : ""}Who should I call, and what for?`;
+    if (nobodyPays !== null) return `Everything on this Mac is ready. ${NEEDS_MONEY.has(nobodyPays) ? whatIsLeftInWords({ plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: account.freeCall, isOnSale: null }) : "But Bluebox cannot call yet. Ask once more in a minute."}`;
+    return `Everything is ready. ${account.freeCall?.answer === "ItIsThere" ? `Your first call is free, ${FREE_CALL_IN_WORDS}. ` : ""}Who should I call, and what for?`;
   };
 
   const view = (seen: Seen, isNew: boolean, then: AgentRules.AfterWaiting): SetUpView => {
     const at = STEPS.findIndex((step) => step === seen.step);
     const words = at < 0 ? { title: "Ready for calls", why: "" } : WORDS[STEPS[at] ?? "SignIn"];
-    return { step: seen.step, number: at < 0 ? STEPS.length : at + 1, of: STEPS.length, ...words, tellThePerson: tell(seen), then, isNew, mayCallNow: AgentRules.whenTheMacIsReady(whyNobodyPays(seen.account) === null) === "CallNow", stillToCome: at < 0 ? [] : STEPS.slice(at + 1).map((step) => WORDS[step].title) };
+    return { step: seen.step, number: at < 0 ? STEPS.length : at + 1, of: STEPS.length, ...words, tellThePerson: tell(seen), then, isNew, mayCallNow: AgentRules.whenTheMacIsReady(whyNobodyPays(seen.account) === null) === "CallNow", stillToCome: seen.toCome.map((step) => WORDS[step].title) };
   };
 
   return async ({ waitSeconds = 0, openAgain = false, iPhoneIsOn = false }: SetUpAsk): Promise<HomeAnswer<SetUpView>> => {

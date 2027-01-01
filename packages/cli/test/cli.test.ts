@@ -677,7 +677,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Press Go, 
                 query,
                 contacts: [],
                 reason: "unsupported_platform",
-                hint: "macOS Contacts lookup is only supported on darwin.",
+                hint: "The Contacts are on the person's Mac, and this computer is not one.",
               });
             }
             return Promise.resolve({
@@ -734,7 +734,7 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Press Go, 
 
     const linuxRes = await invokeCli(["contacts", "search", "linux-check"], mockCommands);
     expect(linuxRes.code).toBe(0);
-    expect(linuxRes.stdout).toContain("unsupported_platform");
+    expect(linuxRes.stdout).toBe("The Contacts are on the person's Mac, and this computer is not one.\n");
 
     const missingSub = await invokeCli(["contacts"], mockCommands);
     expect(missingSub.code).toBe(2);
@@ -1223,12 +1223,14 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       put(path.join(tools, "codesign"), "exit 0");
       put(path.join(tools, "swiftc"), `printf '#!/bin/sh\\necho '"'"'{"ok":true,"trusted":false,"version":%s}'"'"'\\n' ${String(HELPER_VERSION)} > "$4"; chmod 755 "$4"`);
       put(path.join(data, "venv/bin/python"), "cat > /dev/null");
+      put(path.join(tools, "tccutil"), `echo "$*" >> "${dir}/tcc.log"`);
+      const homeOfTheAccount = (home: string) => put(path.join(tools, "id"), `echo 'ann:********:501:20::0:0:Ann:${home}:/bin/zsh'`);
+      homeOfTheAccount("/nobody/is/here");
       const older = `echo '{"ok":true,"trusted":true}'`;
       put(helper, older);
-      const setup = async (...args: readonly string[]) =>
-        (await promisify(execFile)("bash", [path.join(native, "setup-voice-env.sh"), ...args], {
-          env: { HOME: dir, PATH: `${tools}:/usr/bin:/bin`, BLUEBOX_DATA_DIR: data },
-        })).stdout;
+      const setupIn = async (env: Readonly<Record<string, string>>, ...args: readonly string[]) =>
+        (await promisify(execFile)("bash", [path.join(native, "setup-voice-env.sh"), ...args], { env: { HOME: dir, PATH: `${tools}:/usr/bin:/bin`, ...env } })).stdout;
+      const setup = (...args: readonly string[]) => setupIn({ BLUEBOX_DATA_DIR: data }, ...args);
       const update = await setup();
       expect(update).toContain("from an older Bluebox");
       expect(update).toContain(`bash "${native}/setup-voice-env.sh" --rebuild-helper`);
@@ -1240,6 +1242,18 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       const again = await setup();
       expect(again).toContain("Preserving existing");
       expect(again).not.toContain("from an older Bluebox");
+
+      // spec/mac/index.md, "Story: Get this Mac ready without Terminal / The app brings its own parts and keeps the yes that a person gave"
+      const takenBack = () => (fs.existsSync(path.join(dir, "tcc.log")) ? fs.readFileSync(path.join(dir, "tcc.log"), "utf8") : "");
+      fs.renameSync(data, path.join(dir, ".bluebox"));
+      fs.symlinkSync(path.join(dir, ".bluebox"), data);
+      await setupIn({}, "--rebuild-helper");
+      expect(takenBack()).toBe("");
+      homeOfTheAccount(dir);
+      await setupIn({ HOME: "/nobody/is/here", BLUEBOX_DATA_DIR: path.join(dir, ".bluebox") });
+      expect(takenBack()).toBe("");
+      await setupIn({}, "--rebuild-helper");
+      expect(takenBack()).toBe("reset Accessibility dev.bluebox.helper\n");
 
       const log = path.join(dir, "uv.log");
       const packages = () => new Set(fs.readFileSync(log, "utf8").trim().split("\n").flatMap((line) => line.split(" ").slice(4)));

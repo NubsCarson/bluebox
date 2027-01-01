@@ -20,7 +20,7 @@ Say who to call and what for, or let your AI app say it. Bluebox phones over you
 
 ## Start
 
-**In the AI agent you already use.** You need a Mac and an iPhone. Paste this into Claude Code, Codex, OpenCode or another agent that can use a terminal:
+**In the AI agent you already use.** You need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US. Paste this into Claude Code, Codex, OpenCode or another agent that can use a terminal:
 
 ```text
 Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/ins
 ~/.local/bin/bluebox serve
 ```
 
-The first line takes a few minutes and downloads no models. It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, the one that is awake makes room for the new one by itself when your agent needs it and no call is running.
+The first line takes one to six minutes and downloads no models. What it downloads lies in `~/.local/share/bluebox` and goes with `uninstall`. On Linux Bluebox can speak and practise with your key, but it calls nobody. It never asks for a password. On a Mac it needs Apple's command line tools (`xcode-select --install`), and it says so when they are missing. After an update, the one that is awake makes room for the new one by itself when your agent needs it and no call is running.
 
 Leave the second line running. In another terminal, enter your Bluebox key once and open the Control Panel:
 
@@ -176,7 +176,7 @@ Your data and your paired agents carry over. These things changed for scripts:
 - `call ... --record` is gone. Calls are not recorded.
 - The MCP field `recordRequested` is gone too.
 
-If you make calls from your Mac, your `BlueboxHelper` may be too old to close the Call banner when you press stop. `bluebox setup` says so and shows the command that builds it again (`setup-voice-env.sh --rebuild-helper`). After that, switch BlueboxHelper on under Accessibility. The first call also asks whether Bluebox may record audio from other apps: that is how it hears the call. Until then Bluebox starts no call from the Mac.
+If you make calls from your Mac, your `BlueboxHelper` may be too old to close the Call banner when you press stop. `bluebox setup` says so. The install line builds a new one, from the source `setup-voice-env.sh --rebuild-helper` does. After that, switch BlueboxHelper on under Accessibility. The first call also asks whether Bluebox may record audio from other apps: that is how it hears the call. Until then Bluebox starts no call from the Mac.
 
 ---
 
@@ -379,27 +379,27 @@ Bluebox has one address on this computer plus local `stdio` MCP, so external CRM
 
 ## Formal Verification
 
-The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,608 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
+The rules about safety, consent, money and links are written in `spec/` and proved in Dafny by `pnpm check`. On this version that is **1,669 proofs**, none left out and none taken on trust. They cover the rules, not the audio, phone or Python code around them.
 
 | Rules | Proofs | What is proved |
 | --- | ---: | --- |
 | [`spec/voice/index.md`](spec/voice/index.md) | 36 | A copied voice needs the speaker's consent. A voice in use cannot be deleted. Without a key nothing speaks, and no engine on your computer steps in unasked |
-| [`spec/policy/index.md`](spec/policy/index.md) | 80 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
+| [`spec/policy/index.md`](spec/policy/index.md) | 117 | A call goes out when the person or a connected AI app started it, the number is a real one and not an emergency number or one that costs extra, nobody there said never to call again, and stop was not pressed for it. Nothing else is asked, unless the person switched that on. Every dial attempt is logged |
 | [`spec/call/index.md`](spec/call/index.md) | 124 | One call at a time holds the Mac's sound. A recording is kept only when it was asked for and agreed to. Every real call has the same longest length. Nobody on the line is left in silence |
-| [`spec/call/errand.md`](spec/call/errand.md) | 22 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
+| [`spec/call/errand.md`](spec/call/errand.md) | 24 | One wish brings one answer. An answer needs a sentence that proves it, and nobody is called twice for the same wish unasked. The mother of somebody else, or one of two people with one name, is never called without a question |
 | [`spec/call/quick.md`](spec/call/quick.md) | 216 | It answers at once, never talks over somebody who is not done, and goes on where it was cut off |
 | [`spec/call/talk.md`](spec/call/talk.md) | 61 | The same on lines without live ears. It never agrees to another day than the one you asked for |
 | [`spec/call/hold.md`](spec/call/hold.md) | 37 | It presses no key that nobody named, talks over nobody, and hears the person who comes after the music |
-| [`spec/call/pickup.md`](spec/call/pickup.md) | 66 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking |
+| [`spec/call/pickup.md`](spec/call/pickup.md) | 74 | Off means off, also in the last second. Who should ring you rings through, and nobody is fooled about who is talking. Nobody who calls gets a yes, and all of them together get thirty minutes a day |
 | [`spec/pairing/index.md`](spec/pairing/index.md) | 42 | An agent can never connect itself. A pairing works once, and a removed token stays removed |
 | [`spec/core/index.md`](spec/core/index.md) | 12 | The four above agree with each other |
-| [`spec/core/agents.md`](spec/core/agents.md) | 27 | One Bluebox runs on a Mac, and no agent calls the same number a second time by itself. None is told to call when nobody pays for it, and Bluebox says that it is gone only when nothing of it is left |
-| [`spec/core/home.md`](spec/core/home.md) | 8 | Nothing is deleted while a line may be open, and the voice you picked is the one that speaks |
-| [`spec/core/plans.md`](spec/core/plans.md) | 15 | Each price is above what it costs. Nothing is sold while it is switched off |
-| [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
+| [`spec/core/agents.md`](spec/core/agents.md) | 32 | One Bluebox runs on a Mac, and no agent calls the same number a second time by itself. None is told to call when nobody pays for it, and Bluebox says that it is gone only when nothing of it is left |
+| [`spec/core/home.md`](spec/core/home.md) | 10 | Nothing is deleted while a line may be open, and the voice you picked is the one that speaks. Deleting all calls takes every name and number with them |
+| [`spec/core/plans.md`](spec/core/plans.md) | 16 | Each price is above what it costs. Nothing is sold while it is switched off |
+| [`spec/core/link.md`](spec/core/link.md) | 88 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
 | [`spec/cloud/money.md`](spec/cloud/money.md) | 146 | Nobody spends more than they paid. Each payment counts once |
 | [`spec/cloud/keep.md`](spec/cloud/keep.md) | 55 | Money is added by itself only after the person switched it on, one step at a time, and never above the limit of the month |
-| [`spec/cloud/free.md`](spec/cloud/free.md) | 69 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
+| [`spec/cloud/free.md`](spec/cloud/free.md) | 70 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
 | [`spec/cloud/voices.md`](spec/cloud/voices.md) | 132 | Nobody speaks with somebody else's voice. A removed voice stays removed |
 | [`spec/cloud/brain.md`](spec/cloud/brain.md) | 15 | An answer never costs more than was set aside. Words that were sent are paid, and an answer without a word costs nothing |
 | [`spec/cloud/ears.md`](spec/cloud/ears.md) | 20 | What was heard is paid by the second, and a line on which the ears were gone costs nothing |
@@ -407,10 +407,10 @@ The rules about safety, consent, money and links are written in `spec/` and prov
 | [`spec/cloud/never.md`](spec/cloud/never.md) | 5 | A number that wants no more calls is called by none |
 | [`spec/cloud/desk.md`](spec/cloud/desk.md) | 55 | One switch stops all paid work |
 | [`spec/cloud/watch.md`](spec/cloud/watch.md) | 9 | A full day is always told, a few failures wake nobody, and a copy of the database is kept for thirty days |
-| [`spec/cloud/access.md`](spec/cloud/access.md) | 110 | A sign-in code works once. A removed key never works again. Who takes the address out of the waiting line gets no mail again |
+| [`spec/cloud/access.md`](spec/cloud/access.md) | 111 | A sign-in code works once. A removed key never works again. Who takes the address out of the waiting line gets no mail again |
 | [`spec/console/index.md`](spec/console/index.md) | 15 | A copy on your own computer sells nothing |
 | [`spec/console/calls.md`](spec/console/calls.md) | 32 | A call that may be on the line can always be ended |
-| [`spec/mac/index.md`](spec/mac/index.md) | 44 | The Mac app says that nobody was called only when that is certain |
+| [`spec/mac/index.md`](spec/mac/index.md) | 47 | The Mac app says that nobody was called only when that is certain |
 | [`spec/mac/sound.md`](spec/mac/sound.md) | 14 | No music gets into a call, old sound is never heard again, and it is silent when nobody speaks |
 | [`spec/mac/updates.md`](spec/mac/updates.md) | 11 | No update comes during a call, and nobody goes back to an older version by it |
 

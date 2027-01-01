@@ -17,7 +17,7 @@ const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
   call_relay_poll: "CallRelay",
   call_relay_reply: "CallRelay",
   policy_status: "PolicyRead",
-  numbers_list: "PolicyRead",
+  numbers_list: "CallDial",
   contacts_search: "ContactsRead",
   setup_next: "CallDial",
   calls_list: "CallDial",

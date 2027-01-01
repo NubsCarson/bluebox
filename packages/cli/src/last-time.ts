@@ -1,5 +1,5 @@
 // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A new call knows what came out of the last one with the same number"
-import { Call, WishRules, containsSecretText, type LastTime } from "@bluebox/core";
+import { Call, WishRules, containsSecretText, tryParseJsonRecord, type LastTime } from "@bluebox/core";
 import type { BlueboxStoreHandle, CallRecord } from "@bluebox/phone";
 import { Effect } from "effect";
 import { wasPickedUp } from "./pick-up/rings.ts";
@@ -12,6 +12,11 @@ const DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", d
 
 export function isPlainNote(note: string): boolean {
   return note !== "" && note.length <= LONGEST_NOTE && !AN_ORDER.test(note) && !containsSecretText(note);
+}
+
+// spec/core/home.md, "Story: Look back at my calls / Every call that is over stays on this Mac until the person deletes it"
+export function wasDialed({ turnCount, metadataJson }: Pick<CallRecord, "turnCount" | "metadataJson">): boolean {
+  return turnCount > 0 || typeof tryParseJsonRecord(metadataJson)?.startedAt === "number";
 }
 
 export async function lastTimeWith(store: BlueboxStoreHandle, number: string, now: number, readAnswer: (record: CallRecord) => { readonly ending: Call.CallEnding; readonly answer: string }): Promise<LastTime | undefined> {

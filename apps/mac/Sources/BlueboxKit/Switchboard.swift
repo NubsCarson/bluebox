@@ -73,7 +73,6 @@ public final class Switchboard {
     }
 
     /// Long enough to read a name and press Stop.
-    public static let countdown: TimeInterval = 3
     /// Later than that the Mac slept or the program was away, and perhaps nobody is here any more.
     static let goIsGood: TimeInterval = 120
     /// Long enough to read an answer before the next call begins.
@@ -173,7 +172,7 @@ public final class Switchboard {
         }
     }
 
-    /// Go. Bluebox reads the wish, shows whom it calls, and dials three seconds later. During a call the wish waits behind it.
+    /// Go. Bluebox reads the wish, shows whom it calls, and dials three seconds later, or ten when it is night there. During a call the wish waits behind it.
     @discardableResult
     public func ask() -> Task<Void, Never> {
         if hasToWait { return sentYes?.wish == wish && !isAhead ? done : queueUp() }
@@ -296,10 +295,10 @@ public final class Switchboard {
     private func count(_ check: Check) {
         guard isGoGood else { return come(to: .writing(.stillWaiting)) }
         let mine = turn
-        step = .counting(check, until: now().addingTimeInterval(Switchboard.countdown))
+        step = .counting(check, until: now().addingTimeInterval(TimeInterval(check.secondsToStop)))
         refresh()
         Task {
-            await wait(Switchboard.countdown)
+            await wait(TimeInterval(check.secondsToStop))
             guard mine == turn, case .counting = step else { return }
             guard isGoGood else { return come(to: .writing(.stillWaiting)) }
             if checkToGo != nil { return await go().value }

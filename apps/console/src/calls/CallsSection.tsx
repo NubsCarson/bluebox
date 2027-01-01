@@ -1,5 +1,5 @@
 // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"
-import { Plans, firstSentence } from "@bluebox/core";
+import { CALLS_NEED, Plans, WHERE_IT_STARTS, firstSentence } from "@bluebox/core";
 import { LinkButton } from "../cloud/parts.tsx";
 import { aboutMinutes, dollars } from "../cloud/words.ts";
 import { Panel } from "../components/shared.tsx";
@@ -33,7 +33,7 @@ export function CallsSection() {
       <div className="flex flex-col items-start gap-4">
         <h2 className="text-3xl font-semibold tracking-tight text-balance">It can call for you, too</h2>
         <p className="text-lg text-pretty text-muted-foreground">
-          Write who to call and what for. Bluebox calls from your own phone, talks, and tells you the answer. If they ask, it says it&apos;s an AI. For now it works only with an iPhone and a Mac with an Apple chip.
+          Write who to call and what for. Bluebox calls from your own phone, talks, and tells you the answer. If they ask, it says it&apos;s an AI. For now it needs {CALLS_NEED}. {WHERE_IT_STARTS}
         </p>
         <LinkButton href="/calls">How calls work</LinkButton>
       </div>
@@ -46,7 +46,7 @@ export function CallsSection() {
 export function CallsNeed() {
   return (
     <p data-story='spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"' className="text-lg font-medium text-pretty">
-      For calls you need an iPhone and a Mac with an Apple chip. Typed words speak in any browser.
+      For calls you need {CALLS_NEED}. {WHERE_IT_STARTS} Typed words speak in any browser.
     </p>
   );
 }

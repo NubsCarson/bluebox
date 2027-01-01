@@ -17,6 +17,7 @@ extension Trouble {
         case "NO_MONEY": Headline("No minutes left.", Trouble.stillHere)
         case "NO_PLAN": Headline("Now you need a plan.", "\(SetUpWords.price) a month. \(Trouble.stillHere)")
         case Trouble.freeCallIsUsed: Headline("Your free call is used.", "Calls go on for \(SetUpWords.price) a month. Nobody was called. Your wish waits here.")
+        case Trouble.freeTriesAreUsed: Headline("Your three free tries are used.", "Calls go on for \(SetUpWords.price) a month. Nobody was called. Your wish waits here.")
         case "FREE_LIMIT": Headline("Free calls are used up for today.", "Try tomorrow, or start for \(SetUpWords.price). \(Trouble.stillHere)")
         case "FREE_BUSY": Headline("Many free calls are running right now.", "Try again in ten minutes, or start for \(SetUpWords.price). \(Trouble.stillHere)")
         case "minutes_are_there", "still_waiting", "ready_now": words.inTwo.map { Headline($0, $1) } ?? Headline(words, "")
@@ -51,7 +52,7 @@ extension Trouble {
 extension Trouble {
     private static let pages = [
         "NO_KEY": "Sign in", "SIGN_IN": "Sign in", "NO_VOICE": "Pick a voice", "NOT_FOUND": "Pick a voice",
-        "NO_MONEY": "Get more", "NO_PLAN": "Get the plan", freeCallIsUsed: "Get the plan", "FREE_LIMIT": "See the price",
+        "NO_MONEY": "Get more", "NO_PLAN": "Get the plan", freeCallIsUsed: "Get the plan", freeTriesAreUsed: "Get the plan", "FREE_LIMIT": "See the price",
     ]
 }
 

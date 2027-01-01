@@ -52,7 +52,7 @@ export function createHostedVoiceClient(options: {
   readonly machine?: BlueboxStoreHandle["voiceMachine"];
 }): VoiceClient {
   let connection: { readonly key: string; readonly engines: HostedEngines } | undefined;
-  let checked: { readonly key: string; readonly at: number; readonly trouble: string } | undefined;
+  let checked: { readonly key: string; readonly at: number; readonly trouble: VoiceError | undefined } | undefined;
 
   const engines = (): HostedEngines => {
     const access = needHostedAccess(options.dataDir);
@@ -67,16 +67,16 @@ export function createHostedVoiceClient(options: {
   const ask = <A>(work: (hosted: HostedEngines) => Promise<A>): Effect.Effect<A, VoiceError> =>
     Effect.tryPromise({ try: async () => work(engines()), catch: asVoiceError });
 
-  const troubleNow = async (): Promise<string> => {
+  const troubleNow = async (): Promise<VoiceError | undefined> => {
     let key = "";
     try {
       const access = needHostedAccess(options.dataDir);
       key = `${access.address} ${access.key}`;
       if (checked?.key === key && Date.now() - checked.at < HEALTH_KEPT_MS) return checked.trouble;
       pickVoice(await engines().voices(), "", readPickedVoice(options.dataDir));
-      checked = { key, at: Date.now(), trouble: "" };
+      checked = { key, at: Date.now(), trouble: undefined };
     } catch (cause: unknown) {
-      checked = { key, at: Date.now(), trouble: asVoiceError(cause).reason };
+      checked = { key, at: Date.now(), trouble: asVoiceError(cause) };
     }
     return checked.trouble;
   };
@@ -94,8 +94,9 @@ export function createHostedVoiceClient(options: {
   const health = () =>
     Effect.promise(troubleNow).pipe(
       Effect.map((trouble) => {
-        const ready = trouble === "";
-        const detail = ready ? "Answers with your Bluebox key" : trouble;
+        const ready = trouble === undefined;
+        const detail = trouble?.reason ?? "Signed in, and the service answers.";
+        const notSignedIn = (["NO_KEY", "SIGN_IN"] as const).find((code) => code === trouble?.code);
         const available = whyNoKey(options.dataDir) === "";
         return {
           ok: ready,
@@ -109,6 +110,7 @@ export function createHostedVoiceClient(options: {
           defaultTtsEngine: "hosted-voice",
           defaultSttEngine: "hosted-ears",
           cloneCapable: false,
+          ...(notSignedIn === undefined ? {} : { notSignedIn }),
         };
       }),
     );

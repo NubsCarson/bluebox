@@ -17,15 +17,15 @@ export const uninstallCommand = defineCommand({
     const { command = "", args = [] } = clientEntry(ctx, dataDir);
     const answer = await wayOut({ dataDir, rootDir: ctx.rootDir, entry: { command, args } }, flags.yes);
     if (!answer.ok) return { ok: false, exitCode: 1, message: answer.message, data: { reason: answer.error } };
-    const { calls, agents, plugins, folders, stays, left, isGone } = answer.gives;
+    const { calls, agents, plugins, folders, stays, left, isGone, isSignedIn } = answer.gives;
     if (!flags.yes) {
       const lines = [
         "Nothing was deleted yet. Taking Bluebox off this computer deletes for good:",
-        `  ${String(calls)} ${calls === 1 ? "call" : "calls"} with every word, the saved names and numbers, the settings, and the key of your account on this computer`,
+        `  ${String(calls)} ${calls === 1 ? "call" : "calls"} with every word, the saved names and numbers, and the settings${isSignedIn ? ", with the key of your account" : ""}`,
         ...folders.map((place) => `  ${place}`),
         ...(agents.length === 0 ? [] : [`It also takes Bluebox back from ${named(agents)}.`]),
         ...stays,
-        "An AI agent says this to its person first, and waits for their yes. Then: bluebox uninstall --yes",
+        "An AI agent says this to its person first, and waits for their yes. Then: pnpm bluebox uninstall --yes",
       ];
       return { ok: true, data: answer.gives, lines };
     }

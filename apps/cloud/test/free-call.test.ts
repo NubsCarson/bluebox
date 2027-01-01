@@ -177,7 +177,7 @@ describe("One free call", () => {
       await callsSomebody(dan);
       expect(await isOver(dan, false)).toEqual({ used: false, tries_left: mostTries - tries });
     }
-    expect([await thinks(dan), await left(dan)]).toEqual(["NO_PLAN", { answer: "ItIsUsedUp", tries_left: 0 }]);
+    expect([await thinks(dan), await left(dan)]).toEqual(["NO_PLAN", { answer: "TheTriesAreUsed", tries_left: 0 }]);
   }, 30_000);
 
   test("does not count a wish that was never dialed, and keeps what it cost on the same try", async () => {

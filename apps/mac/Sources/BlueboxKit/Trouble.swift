@@ -24,6 +24,7 @@ public struct Trouble: Equatable, Sendable {
 
 extension Trouble {
     static let freeCallIsUsed = "FREE_CALL_IS_USED"
+    static let freeTriesAreUsed = "FREE_TRIES_ARE_USED"
     static let nothingWritten = Trouble("nothing_written", "Write who to call, and what for.", .writeAgain)
     static let noTask = Trouble("no_task", "And what should Bluebox ask them?", .writeAgain)
     static let noReply = Trouble("no_reply", "Write a short answer first.", .writeAgain)
@@ -57,6 +58,7 @@ extension Trouble {
         account("NO_MONEY", "You have no minutes left. Your wish waits here.", "plans#more"),
         account("NO_PLAN", "You need a plan to call. Your wish waits here.", "plans"),
         account(freeCallIsUsed, "Your free call is used. Calls go on for \(SetUpWords.price) a month. Your wish waits here.", "plans"),
+        account(freeTriesAreUsed, "Your three free tries are used. Calls go on for \(SetUpWords.price) a month. Your wish waits here.", "plans"),
         account("FREE_LIMIT", "Free calls are used up for today. Try tomorrow, or start for \(SetUpWords.price).", "plans"),
         Trouble("FREE_BUSY", "Many free calls are running right now. Try again in ten minutes, or start for \(SetUpWords.price).", .pressAgain),
         account("NO_VOICE", "Your Bluebox needs a voice first. Your wish waits here.", "voice"),
@@ -67,7 +69,7 @@ extension Trouble {
     ].map { ($0.code, $0) })
 
     var leadsToTheSetUp: Bool { help == .getThisMacReady || ["NO_KEY", "SIGN_IN"].contains(code) }
-    var isAboutMoney: Bool { ["NO_MONEY", "NO_PLAN", Trouble.freeCallIsUsed, "FREE_LIMIT"].contains(code) }
+    var isAboutMoney: Bool { ["NO_MONEY", "NO_PLAN", Trouble.freeCallIsUsed, Trouble.freeTriesAreUsed, "FREE_LIMIT"].contains(code) }
 
     static func minutesAreThere(_ minutes: Int, who: String) -> Trouble {
         Trouble("minutes_are_there", "You have \(minutes == 1 ? "one minute" : "\(minutes) minutes"). Call \(who)?", .pressAgain)
@@ -75,7 +77,7 @@ extension Trouble {
 
     init(_ error: any Error, otherwise: Trouble) {
         guard case let .refused(said, words) = error as? HomeTrouble else { self = otherwise; return }
-        let code = said == "NO_PLAN" && words.contains("free call") ? Trouble.freeCallIsUsed : said
+        let code = said != "NO_PLAN" ? said : words.contains("free tries") ? Trouble.freeTriesAreUsed : words.contains("free call") ? Trouble.freeCallIsUsed : said
         let help = code == "policy_denied" ? Help.getThisMacReady : otherwise.help
         self = Trouble.known[code] ?? Trouble(code, words.isEmpty ? otherwise.words : words, help)
     }

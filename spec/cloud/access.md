@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes [for each mailbox](#a-stranger-cannot-use-up-a-persons-sign-in-codes), however its address is written, for each visitor, for the whole network a visitor comes from, for new people together and for everybody together. The owner is told when half of the codes for new people are gone, and when one of the last two limits is reached.
+While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. A code whose owner may not come in, because sign-ups were closed in the meantime, loses no try: the answer is the same for a right and a wrong one, and when they open again within the ten minutes it still works. There is a limit on codes [for each mailbox](#a-stranger-cannot-use-up-a-persons-sign-in-codes), however its address is written, for each visitor, for the whole network a visitor comes from, for new people together and for everybody together. The owner is told when half of the codes for new people are gone, and when one of the last two limits is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -284,6 +284,24 @@ pure val eval_witness_sometimesSomebodyComesInWhileSignupsAreClosed = (
   ("askCode", "code-1", "ann@example.com"),
   ("tryCode", "code-1", true, true)
 )
+```
+
+### The terms and the privacy page say what Bluebox really does, and what is still open
+
+Both pages are about the service as it is. They name who speaks, who listens and who thinks. They forbid to make Bluebox deny that it is an AI, and say that it does not bring it up by itself. They forbid to call somebody again who wants no more calls, and to advertise, and not the ordinary call to a shop or a friend. They say what stays when somebody deletes their calls, that Bluebox is no way to reach 911, and what it may do when it picks up.
+
+What only the owner can fill in stands in square brackets until it is filled in, such as the legal name and the address. As long as one is open, the page says at the top how many there are. No page says that a lawyer read it, and none says that it does not count while it asks people to agree to it.
+
+```quint
+type TopOfThePage = NothingStandsThere | SaysHowManyAreOpen
+
+pure val openPlacesValues = Set(0, 1, 5)
+
+pure def topOfThePage(openPlaces: int): TopOfThePage =
+  if (openPlaces > 0) SaysHowManyAreOpen else NothingStandsThere
+
+pure def lawAnOpenPlaceIsNeverHidden(openPlaces: int): bool =
+  openPlaces > 0 implies topOfThePage(openPlaces) == SaysHowManyAreOpen
 ```
 
 ### An account opens only after one yes to being 18 and to the terms

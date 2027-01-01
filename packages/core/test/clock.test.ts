@@ -1,6 +1,6 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / The time at the other end stands beside stop, and at night there is more time to stop"
 import { expect, test } from "vitest";
-import { Policy, hoursThere, timeThere } from "../src/index.vibe";
+import { Policy, abroadInWords, hoursThere, timeThere } from "../src/index.vibe";
 
 const at = (iso: string) => Date.parse(iso);
 const WINTER = at("2026-12-31T14:20:00Z");
@@ -14,9 +14,9 @@ test.each([
   ["+18505550101", "It is 8 or 9 in the morning there.", false],
   ["+18085550101", "It is 4 in the morning there.", true],
   ["+17095550101", "It is 10 in the morning there.", false],
-  ["+442079460958", "It is 2 in the afternoon there.", false],
-  ["+81355550101", "It is 11 at night there.", true],
-  ["+61255550101", "It is between 10 at night and 1 in the morning there.", true],
+  ["+442079460958", "It is 2 in the afternoon there. This number is in another country, so your phone company may charge extra.", false],
+  ["+81355550101", "It is 11 at night there. This number is in another country, so your phone company may charge extra.", true],
+  ["+61255550101", "It is between 10 at night and 1 in the morning there. This number is in another country, so your phone company may charge extra.", true],
   ["+18005550101", "", false],
   ["+1999", "", false],
 ])("a number tells what time it is there (%s)", (number, words, isNight) => {
@@ -42,6 +42,17 @@ test("of several places the one where it is night is named, and one sentence is 
   expect(timeThere([west, { ...west, name: "Harbor House" }], WINTER).words).toBe("It is 6 in the morning there.");
   expect(timeThere([{ name: "Hotline", number: "+18005550101" }, east], WINTER)).toEqual({ words: "It is 9 in the morning at Hotel Vera.", isNight: false });
   expect(timeThere([], WINTER)).toEqual({ words: "", isNight: false });
+});
+
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / Emergency numbers, numbers that cost extra and numbers that are none are never called, and a call abroad says so"
+test("a number in another country says that it may cost extra, one in the US or Canada and a toll-free one say nothing", () => {
+  const home = { name: "Oak Inn", number: "+14155550142" };
+  const london = { name: "Hotel Rose", number: "+442079460958" };
+  expect(abroadInWords([home, { name: "Hotline", number: "+18005550101" }, { name: "Ann", number: "+17095550101" }])).toBe("");
+  expect(abroadInWords([london])).toBe("This number is in another country, so your phone company may charge extra.");
+  expect(abroadInWords([{ name: "Kingston", number: "+18765550100" }])).toContain("another country");
+  expect(abroadInWords([london, { ...london, name: "Harbor House" }])).toBe("These numbers are in another country, so your phone company may charge extra.");
+  expect(timeThere([home, london], WINTER).words).toBe("It is 6 in the morning at Oak Inn. Hotel Rose is in another country, so your phone company may charge extra.");
 });
 
 test("every zone that is named exists, for each area code and each country", () => {

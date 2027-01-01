@@ -9,7 +9,7 @@ import { readNames, type HomeAnswer } from "./home-calls.ts";
 import { askInOneBreath } from "./hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type HostedEngines } from "./hosted.ts";
 import { findByName, mayLookIntoContacts, plainName } from "./in-contacts.ts";
-import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
+import { noTo, noToASecret, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
 import { mayStandInAWish } from "./the-truth.ts";
 import { inTheirOwnWords, lostFrom } from "./their-message.ts";
@@ -284,8 +284,10 @@ export function createWishDesk(options: {
   readonly macName?: () => Promise<string>;
   readonly whyNotCalled?: (number: string) => WhyNotCalled | undefined;
   readonly contacts?: ContactsSearchExecutor;
+  readonly saidNever?: (places: readonly PlaceToCall[]) => Promise<string>;
+  readonly notFromHere?: HomeAnswer<never>;
 }) {
-  const { dataDir, now = () => Date.now(), macName = macOwner, whyNotCalled = () => undefined } = options;
+  const { notFromHere, dataDir, now = () => Date.now(), macName = macOwner, whyNotCalled = () => undefined, saidNever = () => Promise.resolve("") } = options;
   const steps = new Map<string, Draft>();
   let newest: { readonly whole: WholeWish; readonly readyAt: number } | undefined;
   let gone = "";
@@ -467,8 +469,9 @@ export function createWishDesk(options: {
     const written = question === "" || lostFrom(question, reading.task).length > 0 ? await askInOneBreath(engines, callerName, reading.task) : openWith(callerName, question);
     const first = whyRefused(written.words) === undefined ? written : openWith(callerName, GENERAL_QUESTION);
     const there = timeThere(places, now());
+    const never = await saidNever(places);
     return {
-      view: { state: "ready", wishId: "", places, task: reading.task, says: first.words, mayTell: findDetails(reading), calledFor: callerName, asksAll: WANTS_ALL.test(text), there: there.words || null, secondsToStop: Policy.secondsToStop(there.isNight) },
+      view: { state: "ready", wishId: "", places, task: reading.task, says: first.words, mayTell: findDetails(reading), calledFor: callerName, asksAll: WANTS_ALL.test(text), there: [there.words, never].filter((words) => words !== "").join(" ") || null, secondsToStop: Policy.secondsToStop(there.isNight || never !== "") },
       draft: known,
       whole: { places, task: reading.task, first, wantsAll: WANTS_ALL.test(text), wantsTheCheapest: WANTS_THE_CHEAPEST.test(text) },
     };
@@ -491,7 +494,7 @@ export function createWishDesk(options: {
       if (typeof asked?.wishId === "string") {
         const draft = steps.get(asked.wishId);
         if (Array.isArray(asked.pick) && draft !== undefined) start = pickFrom(draft, asked.pick);
-        else if (typeof asked.answer === "string" && cleanText(asked.answer) !== "") start = draft?.takesAnswer?.(takeOutSecrets(cleanText(asked.answer)).slice(0, MOST_WHAT_LETTERS));
+        else if (typeof asked.answer === "string" && cleanText(asked.answer) !== "") start = noToASecret(cleanText(asked.answer)) ?? draft?.takesAnswer?.(cleanText(asked.answer).slice(0, MOST_WHAT_LETTERS));
         if (start === undefined) return { ok: false, error: "wish_changed", message: "This is not open any more. Write it once more." };
       } else {
         const [who, what] = [asked?.who, asked?.what].map((given) => cleanText(typeof given === "string" ? given.replace(/[[\]]/g, "").replace(/\s*\n\s*/g, ", ") : "")) as [string, string];
@@ -500,11 +503,12 @@ export function createWishDesk(options: {
           return { ok: true, gives: no(`That is a bit long. Take out about ${String(Math.max(who.length - mostWho, what.length - MOST_WHAT_LETTERS))} letters.`) };
         }
         steps.clear();
-        start = { who: what === "" ? takeOutSecrets(who) : who, what: takeOutSecrets(what), hasAsked: false };
+        start = { who, what, hasAsked: false };
       }
       if ("state" in start) return { ok: true, gives: start };
-      const refused = refusedAtOnce(start);
+      const refused = refusedAtOnce(start) ?? noToASecret(start.who) ?? noToASecret(start.what);
       if (refused !== undefined) return { ok: true, gives: refused };
+      if (notFromHere !== undefined) return notFromHere;
       try {
         const engines = connectHosted(needHostedAccess(dataDir));
         try {

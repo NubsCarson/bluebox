@@ -429,7 +429,7 @@ export function Loaded<T>({
     return (
       <Panel>
         <StepTitle>Sign in first</StepTitle>
-        <p>This page is only for the person it belongs to.</p>
+        <p>Type your email on the next page. That is all you need to begin, also when this is your first time here.</p>
         <div>
           <LinkButton href={`/sign-in?next=${encodeURIComponent(next)}`} strong>
             Sign in

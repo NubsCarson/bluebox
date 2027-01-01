@@ -53,13 +53,20 @@ pure def lawAPrivateVoiceNeverPasses(permission: Permission): bool =
 
 ### An agent on a link sees only the calls it prepared, and never what was said in them
 
-Calls the person or another agent made do not show over a link: no number, no task, no voice and no words. Of a call it prepared itself an agent sees the number, the task and how it ended. It hears what is said only while the call runs, when the person allowed it to talk in calls. The person's own computer checks this, so the hosted service cannot see the person's own calls either.
+Calls the person or another agent made do not show over a link: no number, no task, no voice and no words. So the address book, the numbers that are never called again and the last tries to call do not pass either, because the numbers of the person's own calls stand in them. An agent that may read the safety settings learns only how many numbers there are, and that the line is busy. Of a call it prepared itself an agent sees the number, the task and how it ended. It hears what is said only while the call runs, when the person allowed it to talk in calls. The person's own computer checks this, so the hosted service cannot see the person's own calls either.
 
 ```quint
 pure val preparedByValues = Set("agent-1", "agent-2", "")
 
 pure def callShows(preparedBy: str, agentId: str): bool =
   agentId != "" and preparedBy == agentId
+
+type NumbersIn = ACallItPrepared | TheAddressBook | TheLastTries | TheNeverList
+
+pure def numberPasses(stands: NumbersIn): bool = stands == ACallItPrepared
+
+pure def lawNoListOfNumbersPasses(stands: NumbersIn): bool =
+  stands != ACallItPrepared implies not(numberPasses(stands))
 
 pure def lawACallOfThePersonNeverShows(agentId: str): bool =
   not(callShows("", agentId))

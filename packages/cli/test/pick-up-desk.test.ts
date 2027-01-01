@@ -45,7 +45,7 @@ test('in the background it waits on, one desk for one folder, takes a hidden cal
     expect(messages).toMatchObject([{ from: "No Caller ID", isRunning: false, isUrgent: false, line: "No Caller ID says the boat is ready." }]);
     await withBlueboxStore(mac.dir, async (store) => {
       const nothing = () => undefined;
-      const past = createPastCalls({ store, errands: () => [], end: () => Promise.resolve(), forgotten: nothing, allForgotten: nothing });
+      const past = createPastCalls({ store, errands: () => [], end: () => Promise.resolve(), forgotten: nothing, allForgotten: () => Promise.resolve() });
       const page = await past.answer("GET", "calls", { search: "boat" });
       expect(page).toMatchObject({ ok: true, gives: { calls: [{ name: "No Caller ID", ending: "GotIt", answer: "No Caller ID says the boat is ready." }] } });
       const [record] = await Effect.runPromise(store.listAllCalls());

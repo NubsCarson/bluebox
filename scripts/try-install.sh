@@ -21,15 +21,16 @@ esac
 
 home=$(mktemp -d "${TMPDIR:-/tmp}/bluebox-try.XXXXXX")
 bluebox=$home/.local/bin/bluebox
+mkdir "$home.tmp"
 in_the_empty_home() {
-  env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$home" CODEX_CI=1 \
+  env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$home.tmp" CODEX_CI=1 \
     ${BLUEBOX_BRIDGE:+BLUEBOX_BRIDGE="$BLUEBOX_BRIDGE"} ${source:+BLUEBOX_SOURCE="$source"} "$@"
 }
 close_it() {
   pid=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$home/.bluebox/relay.json" 2>/dev/null || true)
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
   for _ in $(seq 1 40); do [ -e "$home/.bluebox/relay.json" ] || break; sleep 0.25; done
-  chmod -R u+w "$home" && rm -rf "$home"
+  chmod -R u+w "$home" "$home.tmp" && rm -rf "$home" "$home.tmp"
 }
 trap close_it EXIT
 fail() {
@@ -56,20 +57,32 @@ started=$(date +%s)
 in_the_empty_home sh "$home/install.sh" | tee "$home/said"
 printf '\nInstalled in %s seconds.\n' "$(($(date +%s) - started))"
 grep -q "Codex has Bluebox from its next start on." "$home/said" || fail "the agent that ran it was not connected"
-grep -q "do setup_next" "$home/said" || fail "it does not say how an agent goes on"
 grep -q "bluebox/bin\|\.local/bin/bluebox" "$home/.codex/config.toml" || fail "nothing stands in the settings of the agent"
 [ -f "$home/.codex/skills/bluebox/SKILL.md" ] || fail "the agent did not get the skill"
 ask calls_list | grep -q "There are no earlier calls on this Mac." || fail "Bluebox did not wake up by itself: $(ask calls_list)"
 ask call_start '{"who":"+19375550111","what":"Ask when they open."}' | grep -q "Nobody was called" || fail "a call without an account gave no plain answer"
 step=$(ask setup_next)
+# spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
 case $(uname -s) in
-  Darwin) printf '%s' "$step" | grep -q '"step": "SignIn"' || [ "${BLUEBOX_BRIDGE:-yes}" = no ] || fail "the set-up does not begin: $step" ;;
-  *) printf '%s' "$step" | grep -q "This computer is not a Mac" || fail "it does not say that calls need a Mac: $step" ;;
+  Darwin)
+    grep -q "do setup_next" "$home/said" || fail "it does not say how an agent goes on"
+    printf '%s' "$step" | grep -q '"step": "SignIn"' || [ "${BLUEBOX_BRIDGE:-yes}" = no ] || fail "the set-up does not begin: $step"
+    ;;
+  *)
+    grep -q "An AI agent stops here" "$home/said" && ! grep -q "do setup_next" "$home/said" || fail "it sends an agent on, where nobody can be called"
+    for answer in "$step" "$(ask call_start '{"who":"Mom","what":"Ask about Sunday."}')" "$(ask plan_status)" "$(ask voice_list)" "$(ask place_find '{"words":"plumber"}')"; do
+      ! printf '%s' "$answer" | grep -q setup_next && printf '%s' "$answer" | grep -q "install.sh | sh" || fail "it leads in a circle on a computer that is not a Mac: $answer"
+    done
+    printf '%s' "$step" | grep -q "This computer is not a Mac" || fail "it does not say that calls need a Mac: $step"
+    ;;
 esac
 
 # spec/core/agents.md, "Story: Have my AI agent make calls for me / Whoever wants Bluebox gone gets it gone, and hears what is left"
 leave() { in_the_empty_home env VITEST=true BLUEBOX_TEST_STOP_DIR="$home/.bluebox/state" "$bluebox" uninstall "$@" 2>&1 || true; }
-leave | grep -q "Nothing was deleted yet." || fail "it does not say first what goes"
+said=$(leave)
+printf '%s' "$said" | grep -q "Nothing was deleted yet." || fail "it does not say first what goes"
+printf '%s' "$said" | grep -q "Then: ~/.local/bin/bluebox uninstall --yes" || fail "it names a command that nobody has: $said"
+! printf '%s' "$said" | grep -q "account" || fail "it speaks of an account that nobody has: $said"
 [ -x "$bluebox" ] && [ -d "$home/.bluebox" ] || fail "the question alone has deleted something"
 gone=$(leave --yes)
 printf '%s' "$gone" | grep -q "Bluebox is gone from this computer." || fail "it did not go: $gone"
@@ -77,4 +90,6 @@ for place in "$bluebox" "$home/.bluebox" "$home/.local/share/bluebox" "$home/.co
   [ ! -e "$place" ] || fail "it says that it is gone, but $place is still there"
 done
 ! grep -q bluebox "$home/.codex/config.toml" || fail "it still stands in the settings of the agent"
+left=$(cd "$home" && find . -type f ! -path ./.codex/config.toml ! -path ./bluebox.tar.gz ! -path ./files ! -path ./install.sh ! -path ./said | sed 's|^\./||' | cut -d / -f 1-3 | sort | uniq -c)
+[ -z "$left" ] || fail "it says that it is gone, but this is left of it: $left"
 echo "GOOD: a stranger's agent can install Bluebox, go on, and take it off again."

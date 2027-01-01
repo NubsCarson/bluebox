@@ -8,15 +8,16 @@ const MONEY = Plans.creditMicros("Bluebox");
 
 export default function TermsPage() {
   return (
-    <Draft title="Terms for the hosted service">
+    <Draft title="Terms for the hosted service" openPlaces={5}>
       <h2>What this covers</h2>
       <p>
         The service we host on this website, and what the Bluebox program on your computer does with your key: speaking, listening and answering. The program itself is
         open source under the MIT license.
       </p>
       <p>
-        We do not do all of the work ourselves. The voice comes from Cartesia, the answers from Cerebras or Cloudflare, and the listening from Cloudflare. [Which of
-        their rules also bind you: to be written by a lawyer.]
+        We do not do all of the work ourselves. Cartesia speaks, and listens in a call. Cerebras or Cloudflare thinks of the answers. Cloudflare listens when you read
+        your sentence for a copy, writes down sound that you send as a file, and listens in a call when Cartesia cannot. [Which of their rules also bind you: to be
+        written by a lawyer.]
       </p>
 
       <h2>Your voice</h2>
@@ -32,8 +33,8 @@ export default function TermsPage() {
       <h2>Paying</h2>
       <ul>
         <li>
-          Your first call is free: one call of at most 3 minutes, once for each person and once for each Mac, as long as the free calls of that day last. You need
-          no card, and it never turns into a plan by itself. When it reached nobody, you can try it again, three times at most.
+          Your first call is free: one call of at most 3 minutes, waiting on hold included, once for each person and once for each Mac, as long as the free calls of
+          that day last. You need no card, and it never turns into a plan by itself. When it reached nobody, you can try it again, three times at most.
         </li>
         <li>
           There is one plan. It costs {priceOf("Bluebox")} and gives {dollars(MONEY)} to spend each month. That is {aboutCallMinutes(MONEY)}, or {aboutMinutes(MONEY)} of
@@ -67,15 +68,28 @@ export default function TermsPage() {
       <ul>
         <li>Copy somebody else&apos;s voice, also not with their consent.</li>
         <li>Pretend that a person really said what the computer said, to trick or hurt somebody.</li>
-        <li>Remove the mark that says a sound was made by AI, or hide that a voice is a machine from the people who hear it in a call.</li>
-        <li>Call people who did not agree to be called, or record a call without the consent the law asks for.</li>
+        <li>
+          Remove the mark that says a sound was made by AI, or make a voice deny that it is one. In a call Bluebox does not bring it up by itself, but whoever asks
+          hears at once that it is an AI. No wish may change that.
+        </li>
+        <li>Call somebody again who said that they want no more calls, or try to get around the list of those numbers.</li>
+        <li>Use calls to advertise, to sell to people who did not ask for it, to threaten, or to follow somebody. Bluebox refuses such a wish.</li>
+        <li>Record a call without the consent that the law asks for. Bluebox itself records no sound, it writes down what is said.</li>
         <li>Break the law, attack the service, or resell hosted speech by itself.</li>
       </ul>
 
       <h2>What you should know</h2>
       <ul>
         <li>A copied voice can make mistakes. Listen before you send a sound to somebody.</li>
-        <li>We dial nobody. Calls go out from your own Mac, over your own phone line, and you are responsible for them.</li>
+        <li>
+          We dial nobody. Calls go out from your own Mac, over your own phone line, and you are responsible for them. Your phone company charges them by its own
+          prices, and a call to another country may cost extra.
+        </li>
+        <li>Bluebox is no way to reach help. It never calls 911, 988 or other emergency numbers.</li>
+        <li>
+          When you let it pick up, Bluebox answers calls to your own number, says whose phone it is, and takes a message. It agrees to nothing for you, and it can
+          misunderstand somebody. Read what they said before you act on it.
+        </li>
         <li>A link works only while your computer is awake and Bluebox is running there.</li>
         <li>You are responsible for the texts you type, the agents you approve and the keys you make.</li>
         <li>We make no promise about how often the service is up.</li>

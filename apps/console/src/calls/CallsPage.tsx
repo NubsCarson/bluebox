@@ -1,5 +1,5 @@
 // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"
-import { CLOUD_ADDRESS, Call, Plans, type AccountView } from "@bluebox/core";
+import { CALLS_NEED, CLOUD_ADDRESS, Call, Plans, WHERE_IT_STARTS, type AccountView } from "@bluebox/core";
 import { useState, type ReactNode } from "react";
 import { firstVoice, linksToHosted } from "../../gen/console.ts";
 import { wayToStart } from "../../gen/console__calls.ts";
@@ -23,7 +23,8 @@ const KEY_NAME = "My Mac";
 const KEY_ADDRESS = "/calls?to=key";
 
 const NEEDS = [
-  "An iPhone, and a Mac with an Apple chip and macOS 14.4 or newer. Both use the same Apple account and the same Wi-Fi.",
+  `You need ${CALLS_NEED}. Both use the same Apple account and the same Wi-Fi.`,
+  `${WHERE_IT_STARTS} It can also call numbers in other countries, and then your phone company may charge extra.`,
   "An account here. The first call is free and needs no card. After it a plan pays. A ready voice speaks, or with a plan a copy of your own.",
   "Some quiet time, once. You change a setting on your iPhone and a few on your Mac, and put Bluebox on it. It also needs a small program for the sound, called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.",
 ] as const;
@@ -60,7 +61,7 @@ function Hosted({ children }: { readonly children: (progress: Progress) => React
         person: person.ok ? person.gives : null,
         hasVoice: theirs.ok && firstVoice(theirs.gives.voices.length, theirs.gives.ready.length) !== "MakesOneFirst",
         hasPlan: money?.ok === true && money.gives.plan.open,
-        hasFreeCall: money.ok && money.gives.freeCall.answer !== "ItIsUsedUp" && money.gives.freeCall.answer !== "NoFreeCalls",
+        hasFreeCall: money.ok && !["ItIsUsedUp", "TheTriesAreUsed", "NoFreeCalls"].includes(money.gives.freeCall.answer),
       });
 }
 
@@ -341,7 +342,7 @@ function AllAboutCalls({ here, toStart }: { readonly here: Surroundings; readonl
           <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">Calls from your own phone</h1>
           <Lead>Write who to call and what for. Bluebox calls from your own number, talks, and tells you the answer.</Lead>
           <div className="flex flex-col gap-3 sm:items-start">
-            <p className="font-medium">For now it works only with an iPhone and a Mac with an Apple chip.</p>
+            <p className="font-medium">For now it needs {CALLS_NEED}. {WHERE_IT_STARTS}</p>
             <Begin here={here} />
           </div>
         </div>

@@ -29,8 +29,8 @@ const PAGES: Readonly<Record<string, PageEntry>> = {
   approve: { title: "Allow an agent", Page: lazy(() => import("./cloud/ApprovePage.tsx")) },
   mac: { title: "Is this your Mac?", Page: lazy(() => import("./cloud/MacPage.tsx")) },
   desk: { title: "Owner", Page: lazy(() => import("./cloud/DeskPage.tsx")) },
-  terms: { title: "Terms (draft)", Page: lazy(() => import("./cloud/TermsPage.tsx")) },
-  privacy: { title: "Privacy (draft)", Page: lazy(() => import("./cloud/PrivacyPage.tsx")) },
+  terms: { title: "Terms", Page: lazy(() => import("./cloud/TermsPage.tsx")) },
+  privacy: { title: "Privacy", Page: lazy(() => import("./cloud/PrivacyPage.tsx")) },
 };
 
 export function pageAt(pathname: string): PageEntry | undefined {

@@ -5,11 +5,12 @@ import { Policy } from "@bluebox/core";
 import { openBlueboxStore, type ApprovalDesk, type ApprovalSubject, type BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { approveLiveDial } from "../src/context.ts";
+import { NOBODY_PRESSED_CALL, approveLiveDial } from "../src/context.ts";
 import { readHostedAccess, saveHostedKey } from "../src/hosted.ts";
-import { askIfMeant, askingEverybody, tellWhoSaidNever, thatWasAMistake } from "../src/never-list.ts";
-import { withHostedDir } from "./call-rig.ts";
-import { withTmpDir } from "./harness.ts";
+import { askIfMeant, askingEverybody, saidNeverWhenTheyCalled, tellWhoSaidNever, thatWasAMistake } from "../src/never-list.ts";
+import { person, withFakeMac, withHostedDir } from "./call-rig.ts";
+import { pause, withTmpDir } from "./harness.ts";
+import { onOwnPage } from "./page-rig.ts";
 
 const KEY = "bbx_key_test_only_0123456789abcdef";
 const SHOP = "+14155550123";
@@ -232,17 +233,21 @@ test("the brain reads the sentence itself before a number is told to everybody, 
 test("who calls the person can show any number, so nobody else hears of it, and a caller without a number stands in nobody's way", () =>
   withHostedDir(async (dir, cloud) => {
     const store = await Effect.runPromise(openBlueboxStore({ dataDir: dir }));
-    const aCall = async (callId: string, destination: string, metadata: Readonly<Record<string, number>>) => {
+    const aCall = async (callId: string, destination: string, metadata: Readonly<Record<string, number>>, how: { readonly status?: "CallPrepared" | "CallKilled"; readonly outcome?: string } = {}) => {
       const now = Date.now();
       const record = { callId, idempotencyKey: callId, destination, voiceId: "ready_skylar", mode: "MacContinuity", status: "CallCompleted", objective: "Ask for the price.", systemPrompt: "", transport: "mac-continuity", remoteCallId: "" } as const;
-      await Effect.runPromise(store.upsertCallRecord({ ...record, recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 1, outcome: "completed", metadataJson: JSON.stringify(metadata), createdAt: now, updatedAt: now, endedAt: now }));
+      await Effect.runPromise(store.upsertCallRecord({ ...record, recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: how.status === undefined ? 1 : 0, outcome: "completed", metadataJson: JSON.stringify(metadata), createdAt: now, updatedAt: now, endedAt: now, ...how }));
+      if (how.status !== undefined) return;
       await Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnCaller", text: "Never call me again." }));
     };
     try {
       await aCall("call-in-1", "No Caller ID", { pickedUp: 1 });
       await aCall("call-in-2", SHOP, { pickedUp: 1 });
       await aCall("call-out-3", FRIEND, {});
-      expect(await own(store)).toEqual([SHOP, FRIEND]);
+      expect(await own(store)).toEqual([FRIEND]);
+      const places = [{ name: "Oak Street Shop", number: SHOP }];
+      expect(await saidNeverWhenTheyCalled(store, places)).toMatch(/^Somebody who called you from the number of Oak Street Shop on \w+, \w+ \d+ said never to call it again\. Anybody can show a number/);
+      expect(await saidNeverWhenTheyCalled(store, [{ name: "Friend", number: FRIEND }])).toBe("");
       saveHostedKey(dir, { address: cloud.url, key: KEY });
       const access = readHostedAccess(dir);
       if (access === undefined) throw new Error("no key");
@@ -254,9 +259,39 @@ test("who calls the person can show any number, so nobody else hears of it, and 
       await heardNever(store, "Unknown");
       await tellWhoSaidNever(store, readHostedAccess(dir), asks);
       expect([...list]).toEqual([FRIEND]);
+      await pause(5);
+      await aCall("call-only-written-down", SHOP, {}, { status: "CallPrepared", outcome: "" });
+      await aCall("call-stopped-before-it-rang", SHOP, {}, { status: "CallKilled", outcome: "stopped" });
+      await aCall("call-nobody-pressed", SHOP, { startedAt: Date.now() }, { status: "CallKilled", outcome: NOBODY_PRESSED_CALL });
+      expect(await saidNeverWhenTheyCalled(store, places)).toMatch(/^Somebody who called you/);
+      await aCall("call-stopped-while-it-rang", SHOP, { startedAt: Date.now() }, { status: "CallKilled", outcome: "stopped" });
+      expect(await saidNeverWhenTheyCalled(store, places)).toBe("");
+      await Effect.runPromise(store.forgetCall("call-stopped-while-it-rang"));
+      expect(await saidNeverWhenTheyCalled(store, places)).toMatch(/^Somebody who called you/);
       await aCall("call-out-4", SHOP, {});
       expect(await asks(SHOP)).toBe(true);
+      expect(await saidNeverWhenTheyCalled(store, places)).toBe("");
+      expect(await own(store)).toContain(SHOP);
     } finally {
       await Effect.runPromise(store.close());
     }
   }), 30_000);
+
+// spec/policy/index.md, "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in"
+test.skipIf(process.platform !== "darwin")("an app that writes a call down first and starts it then hears the same no as with a wish: for a caller who said never, and for a card number", () =>
+  withFakeMac((mac) =>
+    onOwnPage(mac.dir, person(false).ask, async (page) => {
+      const now = Date.now() - 60_000;
+      const taken = { callId: "call-in-1", idempotencyKey: "call-in-1", destination: SHOP, voiceId: "", mode: "MacContinuity", status: "CallCompleted", objective: "", systemPrompt: "", transport: "mac-continuity", remoteCallId: "" } as const;
+      await Effect.runPromise(page.store.upsertCallRecord({ ...taken, recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 1, outcome: "completed", metadataJson: JSON.stringify({ pickedUp: 1 }), createdAt: now, updatedAt: now, endedAt: now }));
+      await Effect.runPromise(page.store.recordCallTurn({ callId: "call-in-1", speaker: "TurnCaller", text: "Never call me again." }));
+      const dial = async (destination: string, objective: string) => {
+        await page.act("prepareCall", { destination, voiceId: "", mode: "MacContinuity", objective });
+        const callId = (await page.look()).call.calls.at(-1)?.callId;
+        return (await page.ask("POST", "dial", { callId })).body;
+      };
+      for (let twice = 0; twice < 2; twice += 1) expect(await dial(SHOP, "Ask for a room.")).toMatchObject({ error: "said_never_when_calling", message: expect.stringMatching(/^Nobody was called\. Somebody who called you/) as string });
+      expect(await dial(FRIEND, "Ask for a room, my card is 4242 4242 4242 4242.")).toMatchObject({ error: "refused_task", message: expect.stringContaining("There is a card number in it") as string });
+      expect(mac.steps().filter((step) => step.startsWith("dial"))).toEqual([]);
+    }),
+  ), 60_000);

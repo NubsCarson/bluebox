@@ -3,9 +3,9 @@ import { HomeRules, Plans, type AccountAtHome } from "@bluebox/core";
 import { kindRefusal, type HomeAnswer } from "./home-calls.ts";
 import { HostedTrouble, connectHosted, readFreeCall, readHostedAccess } from "./hosted.ts";
 
-const NOTHING_KNOWN: AccountAtHome = { plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: null };
+const NOTHING_KNOWN: AccountAtHome = { plan: null, minutesLeft: null, renewsAt: null, endsAt: null, email: null, freeCall: null, isOnSale: null };
 
-function readAccount({ left_micros: left, plan, paid_until: paidUntil, ending, email, free_call: freeCall }: Readonly<Record<string, unknown>>): AccountAtHome {
+function readAccount({ left_micros: left, plan, paid_until: paidUntil, ending, email, free_call: freeCall, on_sale: isOnSale }: Readonly<Record<string, unknown>>): AccountAtHome {
   const paidUntilMs = typeof plan === "string" && typeof paidUntil === "number" ? paidUntil * 1000 : null;
   return {
     plan: typeof plan === "string" ? plan : null,
@@ -17,6 +17,7 @@ function readAccount({ left_micros: left, plan, paid_until: paidUntil, ending, e
     endsAt: ending === true ? paidUntilMs : null,
     email: typeof email === "string" ? email : null,
     freeCall: readFreeCall(freeCall),
+    isOnSale: typeof isOnSale === "boolean" ? isOnSale : null,
   };
 }
 

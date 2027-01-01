@@ -6,6 +6,10 @@ export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
 export const CLOUD_ADDRESS = "https://app.blueboxphone.com"
+export const CALLS_NEED = "an iPhone and a Mac with an Apple chip and macOS 14.4 or newer"
+export const WHERE_IT_STARTS = "It starts in the US."
+export const NOT_A_MAC = `Calls need ${CALLS_NEED}. This computer is not a Mac.`
+export const INSTALL_LINE = "curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh"
 export const CLOUD_ITEMS: readonly Item[] = ["Bluebox", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "ThoughtTokens"]
 export const CLOUD_BRAIN_MODEL = "bluebox-brain"
@@ -14,6 +18,7 @@ export const FREE_CALL_HEADER = "bluebox-mac"
 export const PLAN_PRICE = formatMicros(creditMicros("Bluebox"))
 
 export const FREE_CALL_IS_USED = `Your free call is used. Calls go on for ${PLAN_PRICE} a month.`
+export const FREE_TRIES_ARE_USED = `Your three free tries are used. Calls go on for ${PLAN_PRICE} a month.`
 
 export const CLOUD_LIMITS = {
   signInCodeSeconds: 600,
@@ -58,7 +63,7 @@ export const PERMISSION_WORDS: Readonly<Record<Permission, string>> = {
   CallRehearse: "Run practice calls, where no phone rings",
   CallPrepare: "Prepare calls, without dialing them, and see how those calls end",
   CallRelay: "Hear, answer and end a call that is already running",
-  PolicyRead: "Read your safety settings and the numbers in them",
+  PolicyRead: "Read your safety settings, without any number",
   CallDial: "Call people for you, without asking you again",
   VoiceClone: "Copy a voice",
   ContactsRead: "Read your contacts",

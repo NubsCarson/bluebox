@@ -68,7 +68,7 @@ describe("The call page and the program that really runs on the Mac", () => {
     expect((await act({ action: "saveNumber", payload: { destination: NUMBER, name: "Mother" } })).people).toEqual([{ number: NUMBER, name: "Mother" }]);
     expect((await act({ action: "forgetNumber", payload: { destination: NUMBER } })).people).toEqual([]);
 
-    expect(await ask("POST", "wish", { who: "Mom", what: TASK })).toMatchObject({ ok: false, error: "NO_KEY" });
+    expect(await ask("POST", "wish", { who: "Mom", what: TASK })).toMatchObject({ ok: false, error: process.platform === "darwin" ? "NO_KEY" : "not_a_mac" });
     expect(readWish(await ask("POST", "wish", { who: "911", what: "Send an ambulance" }))).toMatchObject({ state: "no", instead: "" });
     expect(await act({ action: "stopEverything" })).toMatchObject({ iPhoneIsSet: true });
     expect(await act({ action: "setAsksFirst", payload: { asks: true } })).toMatchObject({ asksFirst: true });

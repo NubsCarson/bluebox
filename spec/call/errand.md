@@ -16,8 +16,6 @@ What is refused is refused before anything else, also when no account is connect
 
 An ordinary wish is never refused, whatever it is about, in whatever language and spelling: a complaint, a late refund, a doctor, a landlord, an old friend, something to sell. Bluebox refuses four things only, and says what it can do instead: threatening or harassing somebody, following somebody or finding out where they are behind their back, pretending to be a person, and calling people to advertise. [One place](../policy/) decides that for a wish and for every other way to start a call. Code decides first. The brain can add a no from the same list and can never take one away. Bluebox also calls no number that is forbidden, that said never to call again, or that it called five times in the last day. Among the places it found itself it leaves such a number out.
 
-Card numbers, bank numbers, social security numbers, PINs and passwords are taken out of a wish before anybody reads it. The wish goes on without them, and Bluebox never says them.
-
 ```quint
 type WishStep = RefuseIt | AskForIt | LetThemPick | ShowIt
 
@@ -35,6 +33,21 @@ pure def lawARefusedWishIsNeverShown(isMissing: bool, hasAsked: bool, mustPick: 
 
 pure def lawOnlyAWholeWishIsShown(isRefused: bool, isMissing: bool, hasAsked: bool, mustPick: bool): bool =
   wishStep(isRefused, isMissing, hasAsked, mustPick) == ShowIt iff (not(isRefused) and not(isMissing) and not(mustPick))
+```
+
+### A wish with a secret number in it is not called, and Bluebox says why
+
+A wish with a card number, a bank number, a social security number, a PIN or a password in it is not called, and nobody reads it: no brain, no service and no list. Bluebox says at once which of them it saw, that it never says one on the phone, and that the wish goes out as soon as it is taken out. It does not take it out by itself and call all the same, because then the other side asks for the card that the person believes to be on its way. The same holds for the answer to a question of Bluebox. Words about a card or a password are no secret: "my card was stolen" and "the password is expired" go out.
+
+```quint
+pure def mayBeRead(isRefused: bool, hasASecret: bool): bool =
+  not(isRefused) and not(hasASecret)
+
+pure def lawASecretIsReadByNobody(isRefused: bool): bool =
+  not(mayBeRead(isRefused, true))
+
+pure def lawAnOrdinaryWishIsRead(hasASecret: bool): bool =
+  not(hasASecret) implies mayBeRead(false, hasASecret)
 ```
 
 ### What was found is called: the only one, the one with that name, or all of a kind

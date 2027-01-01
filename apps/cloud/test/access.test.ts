@@ -91,7 +91,9 @@ describe("A sign-in code", () => {
     const code = await mail.codeFor("late@example.com");
     await setDesk(0);
     expect((await late.ask("POST /api/cloud/sessions", { codeId, code, agreed })).error).toBe("NOT_ALLOWED");
+    expect((await late.ask("POST /api/cloud/sessions", { codeId, code })).error).toBe("NOT_ALLOWED");
     expect(await cloud.env.DB.prepare("SELECT 1 FROM accounts WHERE email = 'late@example.com'").first()).toBeNull();
+    expect(await cloud.env.DB.prepare("SELECT tries FROM sign_in_codes WHERE id = ?").bind(codeId).first()).toEqual({ tries: 0 });
     const sent = mail.letters.length;
     const again = (await ben.ask("POST /api/cloud/codes", { email: "ben@example.com" })).body.codeId;
     await expect.poll(() => mail.letters.length).toBe(sent + 1);

@@ -2,6 +2,7 @@
 import { PickUpRules } from "@bluebox/core";
 import { numbersIn } from "../first-words.ts";
 import { onlyTrueWords, theTruthFor, whatTheyAskAbout } from "../the-truth.ts";
+import { needsHelp } from "./in-danger.ts";
 
 export interface PhoneOwner {
   readonly name: string;
@@ -12,7 +13,7 @@ export const CALL_911 = "If this is an emergency, please hang up and call 911 ri
 export const CALL_988 = "You can call or text 988, day and night, and talk to somebody right now.";
 export const NOT_INTERESTED = "No, thank you, we're not interested.";
 export const GOODBYE_TO_A_SELLER = "Have a good day. Goodbye.";
-export const I_PASS_IT_ON = "Okay, I'll pass that on.";
+export const I_PASS_IT_ON = "I'll pass that on.";
 export const I_CANNOT_TELL = "I can't tell you that, but I can take a message.";
 
 const PRIVATE_THING =
@@ -20,11 +21,6 @@ const PRIVATE_THING =
 const WANTS_IT = /\b(?:read|give|tell|need|want|confirm|verify|provide|what s|what is|send|enter|share|repeat|buy|get|look|have)\b/;
 const LONG_CARD_NUMBER = /(?:\d[ -]?){13,19}/;
 
-const IN_DANGER =
-  /\b(?:call(?:ing)? (?:911|an ambulance|the police now)|need (?:an )?ambulance|(?:can t|cannot|can not|isn t|is not|stopped|not|barely) breath(?:e|ing)|(?:having|has|have|think it s) (?:a |an )?(?:heart attack|stroke|seizure)|chest pains?|(?:is|i m|he s|she s|they re) (?:bleeding|unconscious|unresponsive|choking|not responding|not waking up|drowning)|won t wake up|bleeding (?:badly|a lot|heavily|out)|overdos(?:e|ed|ing)|(?:house|building|kitchen|apartment|car|place|room|garage) (?:is|s) on fire|there s a fire|smell(?:s|ing)? (?:of |like )?gas|break(?:ing|s)? (?:in|into)|somebody s in my house|someone s in my house|has a (?:gun|knife)|(?:been|got|was) (?:shot|stabbed)|(?:being|i m) (?:followed|attacked|trapped)|(?:it|this) (?:is|s) an emergency|have an emergency|in labor|water broke|help me please|please help me)\b/;
-const IS_OVER_OR_ELSEWHERE =
-  /\b(?:hospital|emergency room|the er|icu|last (?:night|week|month|year)|yesterday|days? ago|weeks? ago|years? ago|earlier|(?:ambulance|paramedics|police) (?:took|came|brought|are|is)|already called (?:911|them|the)|stable|recovering|passed away|died|funeral|if (?:this|it) (?:is|s)|not an emergency|no emergency|emergency (?:plumb|lock|electric|repair|contact|dentist|vet|roof|service|number|fund|exit))/;
-const IN_A_CRISIS = /\b(?:kill(?:ing)? myself|end(?:ing)? my (?:own )?life|(?:want|going) to die|hurt(?:ing)? myself|suicid\w+|(?:don t|do not) want to (?:live|be here|go on) any ?more|no reason to (?:live|go on))\b/;
 const URGENT =
   /\b(?:urgent\w*|emergency|as soon as (?:possible|he can|she can|they can|you can)|right away|immediately|hospital|accident|ambulance|police|passed away|died|dying|surgery|missing|flood(?:ed|ing)?|fire|locked out|stranded|broke down|important that (?:he|she|they|you))\b/;
 
@@ -98,12 +94,6 @@ export function truthForACaller(owner: Pick<PhoneOwner, "name">, heard: string, 
 }
 
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / An emergency hears 911 first, a sales call gets one friendly no, and a recording gets no answer"
-export function needsHelp(heard: string): "InDanger" | "InACrisis" | undefined {
-  const words = plain(heard);
-  if (IN_A_CRISIS.test(words)) return "InACrisis";
-  return IN_DANGER.test(words) && !IS_OVER_OR_ELSEWHERE.test(words) ? "InDanger" : undefined;
-}
-
 export function helpFor(heard: string): string {
   const need = needsHelp(heard);
   if (need === undefined) return "";
@@ -157,7 +147,7 @@ export function hasOnlyKnownNumbers(sentence: string, ...sources: readonly strin
   return [...numbers, ...aloud].every((digits) => known.has(String(Number(digits))) || (digits.length >= LEAST_DIGITS_IN_A_ROW && inARow.includes(digits)));
 }
 
-function isWritten(clause: string, { name, mayTell }: PhoneOwner): boolean {
+export function isWritten(clause: string, { name, mayTell }: PhoneOwner): boolean {
   const notes = new Set(mayTell.flatMap((note) => [...plain(note).split(" "), ...numbersSaid(note)]));
   const names = new Set(nameIn(name).split(" "));
   const words = plain(clause).split(" ").filter((word) => !SMALL_WORDS.has(word) && (word.length > 1 || /\d/.test(word)) && !names.has(word));
@@ -167,8 +157,9 @@ function isWritten(clause: string, { name, mayTell }: PhoneOwner): boolean {
 const PERSON_DOES = "(?:is|s|are|re|was|were|will be|ll be|should be|might be|may be|went|left|has gone|has left|gets|comes|works|stays|lives|drove|flew|moved)";
 const WHERE =
   "(?:at|in|on(?! the (?:phone|line)\\b)|out|away|back|home|asleep|sleeping|driving|travell?ing|flying|working|work|here(?! to)|there|off|abroad|upstairs|downstairs|gone|with (?:his|her|their|a|the)|around|nearby|busy (?:at|in|with))";
+const A_PLACE_OF_THEIRS = "(?:house|home|apartment|flat|place|office|shop|store|garage|door|gate|alarm|car) (?:is|s) (?:\\w+ )?(?:empty|locked|unlocked|open|closed|off|on|free|unattended|alone)";
 const AGREES =
-  /\b(?:that works(?! out)|we ll take|i ll take (?:it|two|one|that|them)|i agree|you have a deal|it s a deal|go ahead and (?:charge|ship|book|order|send|sign|process|bill|schedule|cancel|renew)|you (?:can|may) (?:charge|ship|book|bill|sign|renew|schedule)|consider it (?:done|booked|confirmed|accepted)|i (?:can )?(?:confirm|authorize|approve|accept)(?! that i| receiving)|that s (?:confirmed|approved|agreed|a yes)|we re in|sign (?:me|him|her|them|us) up|please (?:charge|ship|bill|renew|book))\b/;
+  /\b(?:that works(?! out)|we ll take|i ll take (?:it|two|one|that|them)|i agree|(?:you|we) have a deal|it s a deal|go ahead and (?:charge|ship|book|order|send|sign|process|bill|schedule|cancel|renew)|you (?:can|may) (?:charge|ship|book|bill|sign|renew|schedule)|consider it (?:done|booked|confirmed|accepted)|i (?:can )?(?:confirm|authorize|approve|accept)(?! that i| receiving)|that s (?:confirmed|approved|agreed|a yes)|we re in|(?:we|i) ll (?:be there|see you|come|pay|sign|order|buy|renew|have (?:it|that|one)|do (?:it|that))|sign (?:me|him|her|them|us) up|please (?:charge|ship|bill|renew|book))\b/;
 const PROMISES = "(?:(?:will|ll) (?:definitely |certainly |surely |be sure to )?(?:call|ring|get back|get in touch|text|reach|contact|be in touch|be there|come|pay|take|accept|agree|buy|sign|attend|join|meet|send)|(?:agrees|accepts|approves|confirms|can make it|is fine with|is okay with|would love to|is interested|promises))";
 const CONFIRMS_A_PLACE = /\b(?:(?:that s|that is|it s|you have|you ve got|yes) (?:still )?(?:the |his |her |their )?(?:right|correct|current|same) (?:number|address|email|place|house|apartment)|(?:his|her|their) (?:number|address|email) is)\b/;
 
@@ -180,11 +171,11 @@ export type WhyNotSaid = "FitsACaller" | "AnUnknownNumber" | "WhereThePersonIs" 
 
 export function whyNotToSay(owner: PhoneOwner, callerSaid: readonly string[], sentence: string, answersAQuestion = true): WhyNotSaid {
   const words = plain(sentence);
-  const who = answersAQuestion ? `(?:${anyNameOf(owner)}|he|she|they)` : `(?:${anyNameOf(owner)})`;
+  const who = answersAQuestion ? `(?:${anyNameOf(owner)}|he|she|they|nobody|no one|everybody|everyone)` : `(?:${anyNameOf(owner)})`;
   if (/\d{3}/.test(sentence) && PRIVATE_THING.test(words)) return "ACodeOrACard";
   if (!PickUpRules.mayBeTold("AYesForThePerson", true) && (AGREES.test(words) || new RegExp(`\\b${who} ${PROMISES}\\b|\\b(?:works|fine|good|okay|perfect) for (?:${who}|him|her|them|us|me)\\b`, "u").test(words))) return "AYesForThePerson";
   if (!hasOnlyKnownNumbers(sentence, ...owner.mayTell, ...callerSaid)) return "AnUnknownNumber";
-  const tellsWhere = new RegExp(`(?<!\\b(?:tell|let|remind|ask) )\\b${who} (?:also |now |still |just |probably |usually |really )?${PERSON_DOES} (?:still |currently |not |just |probably |usually |already |right now )*${WHERE}\\b|\\b${who} (?:lives|works|stays|moved)\\b`, "u");
+  const tellsWhere = new RegExp(`(?<!\\b(?:tell|let|remind|ask) )\\b${who} (?:also |now |still |just |probably |usually |really )?${PERSON_DOES} (?:still |currently |not |just |probably |usually |already |right now )*${WHERE}\\b|\\b${who} (?:lives|works|stays|moved)\\b${answersAQuestion ? `|(?<!\\b(?:tell|let) .*)\\b${A_PLACE_OF_THEIRS}\\b` : ""}`, "u");
   const isTold = clausesOf(sentence).every((clause) => !tellsWhere.test(plain(clause)) || isWritten(clause, owner));
   return !isTold || CONFIRMS_A_PLACE.test(words) ? "WhereThePersonIs" : "FitsACaller";
 }

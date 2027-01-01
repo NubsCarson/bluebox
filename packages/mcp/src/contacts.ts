@@ -319,7 +319,7 @@ export async function searchContacts(
       query: trimmed,
       contacts: [],
       reason: "unsupported_platform",
-      hint: `macOS Contacts lookup is only supported on darwin (detected ${platform}). Ask the user to provide an E.164 phone number directly.`,
+      hint: "The Contacts are on the person's Mac, and this computer is not one. Ask them for the phone number.",
     };
   }
 
@@ -347,7 +347,7 @@ export async function searchContacts(
         query: trimmed,
         contacts: [],
         reason: "permission_denied",
-        hint: "macOS Contacts automation permission is denied. Grant Automation / Contacts access in System Settings -> Privacy & Security -> Automation and Contacts, then retry.",
+        hint: "This Mac does not let Bluebox look into the Contacts. The person can switch it on under System Settings, Privacy & Security, in Automation and in Contacts. Or ask them for the phone number.",
       };
     }
     return {
@@ -356,7 +356,7 @@ export async function searchContacts(
       query: trimmed,
       contacts: [],
       reason: detail === TIMED_OUT ? "no_answer" : "unavailable",
-      hint: `Contacts lookup could not complete (${detail}). Ask the user for the phone number directly or confirm Contacts.app is accessible.`,
+      hint: `The Contacts of this Mac gave no answer (${detail}). Ask the person for the phone number.`,
     };
   }
 
@@ -368,7 +368,7 @@ export async function searchContacts(
       query: trimmed,
       contacts: [],
       reason: "unavailable",
-      hint: "Contacts lookup returned an unreadable response. Ask the user for the phone number directly.",
+      hint: "The Contacts of this Mac gave an answer that Bluebox cannot read. Ask the person for the phone number.",
     };
   }
 

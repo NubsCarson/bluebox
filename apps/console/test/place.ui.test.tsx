@@ -89,6 +89,22 @@ describe("Where the pages are", () => {
     }
   });
 
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / The terms and the privacy page say what Bluebox really does, and what is still open"
+  test("the terms and the privacy page fit the product, count what is still open, and say nothing about a lawyer who read them", async () => {
+    const [terms, privacy] = [(await look("https://blueboxphone.com/terms")).text, (await look("https://blueboxphone.com/privacy")).text];
+    for (const page of [terms, privacy]) {
+      const open = page.match(/\[[A-Z][^\]]+\]/g)?.length ?? 0;
+      expect(page.includes("still open")).toBe(open > 0);
+      expect(page).toContain(`${String(open)} places on this page are still open.`);
+      expect(page).not.toMatch(/not in force|has not read it|lawyer (?:has )?read/);
+    }
+    expect(terms).toContain("Cartesia speaks, and listens in a call.");
+    expect(terms).toContain("whoever asks hears at once that it is an AI");
+    expect(terms).not.toContain("who did not agree to be called");
+    expect(terms).toContain("It never calls 911, 988 or other emergency numbers.");
+    expect(privacy).toContain("for one day how often a number was called");
+  });
+
   test("the daily limits in the words of the billing, pricing and terms pages are the ones the wallet is proved with", () => {
     const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, file), "utf8");
     const rules = read("../../../spec/cloud/money.md");

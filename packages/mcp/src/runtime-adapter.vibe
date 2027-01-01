@@ -280,7 +280,15 @@ export effect function makeStoreBlueboxBackend(
         ttsEngines: health.engines.tts.filter((e) => e.ready || e.available).map((e) => e.id),
         sttEngines: health.engines.stt.filter((e) => e.ready || e.available).map((e) => e.id),
         warmupMs: health.warmupMs,
+        ...(health.notSignedIn === undefined ? {} : { notSignedIn: health.notSignedIn }),
       }
+    },
+    effect hostedVoices() {
+      if (voiceClient.mode !== "cloud") return undefined
+      const voices = voiceClient.listVoices() catch effect (err) => {
+        throw new McpToolError({ code: "BACKEND_ERROR", message: scrubSecrets(toErrorMessage(err)).text })
+      }
+      return voices.map(({ id, name, description, language, cloned }) => ({ voiceId: id, name, about: description, language, isYourOwn: cloned }))
     },
     effect synthesize(input) {
       const sampleRate = input.sampleRate as SampleRate

@@ -1,5 +1,5 @@
 // spec/console/calls.md, "Story: See at once what Bluebox does for me"
-import { Call, Plans, firstSentence } from "@bluebox/core";
+import { CALLS_NEED, Call, Plans, WHERE_IT_STARTS, firstSentence } from "@bluebox/core";
 import { cn } from "@repo/ui";
 import type { CSSProperties, ReactNode } from "react";
 import { linksToHosted } from "../gen/console.ts";
@@ -234,7 +234,7 @@ function NotToday() {
     <section aria-label="What it can't do yet" className="grid gap-4 border-t border-border pt-10 md:grid-cols-2 md:gap-14 md:pt-14">
       <h2 className="text-3xl font-semibold tracking-tight">What it can&apos;t do yet</h2>
       <div className="flex flex-col gap-3 text-lg">
-        <p className="text-pretty">It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now.</p>
+        <p className="text-pretty">It needs {CALLS_NEED}. No Windows and no Android for now. {WHERE_IT_STARTS}</p>
         <p className="text-pretty">Picking up when somebody calls you is so new that no real caller has tried it. Don&apos;t count on it yet.</p>
         <p className="text-pretty text-muted-foreground">And some places, like your bank, will still want to hear from you.</p>
         <p>
@@ -261,7 +261,7 @@ export function FrontPage() {
             <div className="flex flex-col gap-3 sm:items-start">
               <Begin here={here} />
               <p className="text-lg font-medium">{firstCallWords(here.offer)}</p>
-              <p className="text-muted-foreground">For now it needs an iPhone and a Mac with an Apple chip.</p>
+              <p className="text-muted-foreground">For now it needs {CALLS_NEED}. {WHERE_IT_STARTS}</p>
             </div>
           </div>
           <GymCall />

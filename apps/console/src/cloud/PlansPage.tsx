@@ -82,7 +82,7 @@ interface Ask {
 const ABOUT_THE_FREE_CALL: readonly Ask[] = [
   {
     ask: "Is the first call really free?",
-    answer: "Yes. One call, at most 3 minutes, with a ready voice. You need no card. When nobody picks up, it is still yours, for up to 3 tries.",
+    answer: "Yes. One call, at most 3 minutes, with a ready voice. Hold music counts, so do not begin with the place that lets everybody wait. You need no card. When nobody picks up, it is still yours, for up to 3 tries.",
   },
   { ask: "What happens after the 3 minutes?", answer: "Bluebox says a short goodbye and hangs up. It never stops in the middle of a word." },
   { ask: "How often can I have a free call?", answer: "Once for each person and once for each Mac. Free calls also have a limit for each day, for everybody together." },
@@ -145,10 +145,18 @@ interface Customer {
   readonly hasVoice: boolean;
   readonly hasPlan: boolean;
   readonly money: WalletView | null;
-  readonly hasUsedTheFreeCall: boolean;
+  readonly whatIsUsed: "Your free call is" | "Your three free tries are" | null;
 }
 
-const NOBODY: Customer = { known: true, signedIn: false, hasOwnVoice: false, hasVoice: false, hasPlan: false, money: null, hasUsedTheFreeCall: false };
+const USED: Readonly<Record<Plans.FreeCallAnswer, Customer["whatIsUsed"]>> = {
+  ItIsThere: null,
+  ItIsUsedUp: "Your free call is",
+  TheTriesAreUsed: "Your three free tries are",
+  UsedUpForToday: null,
+  TooManyAtOnce: null,
+  NoFreeCalls: null,
+};
+const NOBODY: Customer = { known: true, signedIn: false, hasOwnVoice: false, hasVoice: false, hasPlan: false, money: null, whatIsUsed: null };
 
 function Hosted({ children }: { readonly children: (who: Customer) => ReactNode }) {
   const theirs = useResource(voices);
@@ -161,15 +169,15 @@ function Hosted({ children }: { readonly children: (who: Customer) => ReactNode 
     hasVoice: first !== "MakesOneFirst",
     hasPlan: money?.ok === true && money.gives.plan.open,
     money: money?.ok === true ? money.gives : null,
-    hasUsedTheFreeCall: money?.ok === true && money.gives.freeCall.answer === "ItIsUsedUp",
+    whatIsUsed: money?.ok === true ? USED[money.gives.freeCall.answer] : null,
   });
 }
 
-function FirstCall({ here, isUsed }: { readonly here: Surroundings; readonly isUsed: boolean }) {
-  const isThere = isFirstCallFree(here.offer) && !isUsed;
+function FirstCall({ here, whatIsUsed }: { readonly here: Surroundings } & Pick<Customer, "whatIsUsed">) {
+  const isThere = isFirstCallFree(here.offer) && whatIsUsed === null;
   return (
     <p className="text-xl font-medium text-pretty">
-      {isUsed ? `Your free call is used. Calls go on for ${PLAN_COSTS}.` : firstCallWords(here.offer)}
+      {whatIsUsed === null ? firstCallWords(here.offer) : `${whatIsUsed} used. Calls go on for ${PLAN_COSTS}.`}
       {isThere ? " No card needed for the first one." : null} {isThere && here.place === "HostedService" ? <a href="/calls?to=start">Make my first call</a> : null}
     </p>
   );
@@ -209,7 +217,7 @@ function Offer({ here, who, part }: { readonly here: Surroundings; readonly who:
               ? "Call and type as much as your minutes allow. Cancel any time."
               : "Everything is in it. Ready voices speak from the first minute, and you can copy your own and hear it once before you pay. Cancel any time."}
         </Lead>
-        {who.hasPlan ? null : <FirstCall here={here} isUsed={who.hasUsedTheFreeCall} />}
+        {who.hasPlan ? null : <FirstCall here={here} whatIsUsed={who.whatIsUsed} />}
         <CallsNeed />
         <WhereYouAre here={here} />
         {here.place === "HostedService" && who.known && !who.signedIn && !takesNewPeople(here) ? <GetInLine /> : null}

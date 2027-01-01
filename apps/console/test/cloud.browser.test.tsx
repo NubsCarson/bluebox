@@ -110,7 +110,7 @@ async function chooseRecording(seconds: number): Promise<void> {
 }
 
 const RECORDING = /^Play my recording/;
-const CALLS_NEED = "For calls you need an iPhone and a Mac with an Apple chip.";
+const CALLS_NEED = "For calls you need an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US.";
 const OWN_VOICE = /^This is my own voice, I am 18 or older/;
 
 function sentencesAsked(): number {
@@ -1691,7 +1691,7 @@ describe("On a person's own computer", () => {
     const says = (text: string) => expect.element(status.getByText(text, { exact: false })).toBeVisible();
     await says("Online agents can reach this computer through a link");
     await says("https://cloud.example.com/mcp/lnk_1");
-    await says("Allowed: see your list of voices; speak with your voices; read your safety settings and the numbers in them.");
+    await says("Allowed: see your list of voices; speak with your voices; read your safety settings, without any number.");
     await looksRight();
     await button("Agent Pairing").click();
     await expect.element(status).toBeVisible();

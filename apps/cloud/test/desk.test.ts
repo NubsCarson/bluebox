@@ -1,6 +1,6 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import type { DeskSwitch, OfferView } from "@bluebox/core";
+import { sha256Hex, type DeskSwitch, type OfferView } from "@bluebox/core";
 import { linksAllowed } from "../src/money/gate.vibe";
 import { finish, hold, type Job } from "../src/money/wallet.vibe";
 import { whyItStaysClosed } from "../src/watch/needs.ts";
@@ -40,9 +40,14 @@ describe("The owner's desk", () => {
     expect(await onSale()).toEqual([]);
     await turn("linksOpen", true);
     expect(await onSale()).toEqual([]);
+    const { projects } = await ann.ask("POST /api/cloud/projects", { name: "My Mac" });
+    await shop.cloud.env.DB.prepare("INSERT INTO api_keys (id, project_id, name, hash, last_four, created_at) VALUES ('key_ann', ?, 'My Mac', ?, 'ann1', 1)").bind(projects[0]?.id ?? "", sha256Hex("bbx_key_of_ann")).run();
+    const theMacHears = async () => ((await (await shop.cloud.fetch("/v1/left", { headers: { authorization: "Bearer bbx_key_of_ann" } })).json()) as { readonly on_sale: boolean }).on_sale;
+    expect(await theMacHears()).toBe(false);
     expect(await ann.refusal("POST /api/cloud/checkout", { item: "Bluebox" })).toBe("NOT_OPEN");
     expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false });
     expect(await onSale()).toEqual(["Bluebox", "TopUp10", "TopUp25", "TopUp100"]);
+    expect(await theMacHears()).toBe(true);
     expect((await ann.ask("GET /api/cloud/offer")).prices).toEqual([
       { meter: "SpokenLetters", unitPriceMicros: 100, open: true },
       { meter: "HeardSeconds", unitPriceMicros: 180, open: false },

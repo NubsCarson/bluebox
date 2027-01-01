@@ -41,7 +41,7 @@ Our own Bluebox is not in this table. We have built it, but no real call has sho
 :::
 
 ::: when holdTestPassed
-Our own Bluebox waits and presses the menu as well. It waits 20 minutes unless you say otherwise, 25 at most, and no call lasts longer than 30. That line is not from a help page. It is from our own calls.
+Our own Bluebox is not in this table<<open? . :: , because you can't use it yet.>> In a real call to our own test line it pressed the key in the menu and waited through 80 seconds of hold music, until somebody was there. That is one line, and it is ours. We have not tried it on anybody else's yet, so we don't promise it there.
 :::
 
 ## Take the call back

@@ -3,7 +3,7 @@ import { isRecord, type PickUpView } from "@bluebox/core";
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import type { HomeAnswer } from "../home-calls.ts";
 import { HostedTrouble } from "../hosted.ts";
-import { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, waitInTheBackground, type PickUpAsked } from "./switch.ts";
+import { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, talkedToday, waitInTheBackground, type PickUpAsked } from "./switch.ts";
 import { wishInWords } from "./wish.ts";
 
 const NO_NAME = "Callers hear first whose phone it is, and Bluebox does not know the person's name yet. Ask for it, then do this again with name.";
@@ -52,5 +52,5 @@ export async function pickUpForAnAgent(store: BlueboxStoreHandle, given: unknown
   if (gone !== undefined) return gone;
   if (asked.change === "take_over" && (await takeOver(store)) === undefined) return NOBODY_TALKS;
   const stands = howItStands(dataDir);
-  return { ok: true, gives: { isOn: stands.isOn, inWords: wishInWords(stands, Date.now()), messages: await listTaken(store) } };
+  return { ok: true, gives: { isOn: stands.isOn, inWords: wishInWords(stands, Date.now(), await talkedToday(store)), messages: await listTaken(store) } };
 }

@@ -1,4 +1,5 @@
 // spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+import { CALLS_NEED } from "@bluebox/core";
 import type { ReactNode } from "react";
 import { CONSOLE_LINE, INSTALL_LINE, KEY_LINE, START_LINE } from "../commands.ts";
 import { Panel } from "../components/shared.tsx";
@@ -22,7 +23,7 @@ export default function RunPage() {
       </Lead>
 
       <Way title="On your Mac">
-        <p>Real calls need a Mac and an iPhone with the same Apple account. On a Linux computer you get practice calls only.</p>
+        <p>Real calls need {CALLS_NEED}, both with the same Apple account. On a Linux computer you get practice calls only.</p>
         <p>Paste this into the app Terminal:</p>
         <Command name="Install" text={INSTALL_LINE} />
         <p>
@@ -60,7 +61,7 @@ export default function RunPage() {
         <div>
           <h3 className="font-semibold">What the container cannot do</h3>
           <ul className="list-disc pl-5">
-            <li>Real calls over your iPhone. They need a Mac</li>
+            <li>Real calls over your iPhone</li>
             <li>Hear your microphone or play through your loudspeaker</li>
             <li>Look up your Mac contacts</li>
           </ul>

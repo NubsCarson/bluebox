@@ -42,13 +42,20 @@ pure def lawOnlyThePlanOpensVoicesAndLinks(thing: Item): bool =
 
 ### The first call is free, and after it a plan pays
 
-Everybody gets [one call](../cloud/free.md) before paying. It lasts at most three minutes, it speaks with a ready voice, and it needs no card. After it, and for everything else, a plan pays. Every page, the Mac app, the terms and every film say it in the same words: "Your first call is free. Then $9.99 a month." As long as nothing is for sale, "(planned)" stands behind it.
+Everybody gets [one call](../cloud/free.md) before paying. It lasts at most three minutes, waiting on hold included, it speaks with a ready voice, and it needs no card. After it, and for everything else, a plan pays. Every page, the Mac app, the terms and every film say it in the same words: "Your first call is free. Then $9.99 a month." As long as nothing is for sale, "(planned)" stands behind it. Nobody has to take that word out by hand on the day it opens: the pages, the Mac app and the program ask the service, and the word goes when the plan is for sale. The app and the program can ask only when somebody is signed in. Before that they leave the word out, and the program names the page that knows.
 
 The open plan always comes first. So nobody who pays gets a call that ends after three minutes, and a plan whose money is used up does not turn into a free call.
 
 ```quint
 type CallPayer = ThePlanPays | TheFreeCallPays | NobodyPays
-type FreeCallAnswer = ItIsThere | ItIsUsedUp | UsedUpForToday | TooManyAtOnce | NoFreeCalls
+type FreeCallAnswer = ItIsThere | ItIsUsedUp | TheTriesAreUsed | UsedUpForToday | TooManyAtOnce | NoFreeCalls
+
+type WhatTheServiceSays = ItIsForSale | NothingIsForSale | NobodyIsSignedIn
+
+pure def saysPlanned(service: WhatTheServiceSays): bool = service == NothingIsForSale
+
+pure def lawThePlannedWordGoesOnTheDayItOpens(service: WhatTheServiceSays): bool =
+  service == ItIsForSale implies not(saysPlanned(service))
 
 pure val freeCallSeconds = 180
 

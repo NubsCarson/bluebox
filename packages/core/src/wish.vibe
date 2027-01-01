@@ -75,6 +75,7 @@ export type StartView =
       readonly task: string
       readonly says: string
       readonly calledFor: string
+      readonly isFree: boolean
       readonly there: string | null
       readonly lastTime?: LastTime
     }

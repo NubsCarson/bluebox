@@ -1,7 +1,7 @@
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in"; spec/policy/index.md, "Story: Press Go, and Bluebox calls / The same number is called at most five times in a day"; spec/policy/index.md, "Story: Press Go, and Bluebox calls / The time at the other end stands beside stop, and at night there is more time to stop"
 import { TOO_OFTEN, TOO_OFTEN_MESSAGE, whyNotCalled, type BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { withBlueboxStore } from "../src/index.ts";
 import { NUMBER, answerEverything, cli, person, startSipCall, until, withDataDir, withHostedDir, withPhoneCompany, type PhoneCompany } from "./call-rig.ts";
 import type { FakeCloud } from "./cloud-rig.ts";
@@ -75,6 +75,14 @@ describe("what Bluebox does not do", () => {
 });
 
 describe("the same number", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform") ?? { value: process.platform };
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", platform);
+  });
+
   test("is called five times in a day, the sixth call is not made on any way in, and deleting a call changes nothing", async () => {
     await withDataDir((dir) =>
       withPhoneCompany(answerEverything, (company) =>

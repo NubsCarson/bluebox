@@ -27,11 +27,22 @@ pure def lawACallThatNeverRangIsNotInTheList(isPractice: bool, hasEnded: bool, m
 
 ### Deleting takes every word of a call, and all calls go only when none is running
 
-Deleting one call takes its words, its answer and the wish that it belongs to. Deleting all of them takes the calls that were practised or only prepared as well. While a call runs, may still be on the line, or a wish is on its way, nothing is deleted and Bluebox says why: a call that nobody can see any more could not be hung up either. Saved numbers, saved wishes, the voice and the account stay.
+Deleting one call takes its words, its answer and the wish that it belongs to. Deleting all of them takes the calls that were practised or only prepared as well, and with them every name and number that Bluebox kept, and when it tried to call whom. So nobody can read afterwards whom the person called. While a call runs, may still be on the line, or a wish is on its way, nothing is deleted and Bluebox says why: a call that nobody can see any more could not be hung up either. Besides the settings three things stay, and Bluebox says so: who said never to call again, because that is a promise to them, what was saved under a name as a wish, and for one day [how often a number was called](../policy/), without which somebody could be called more than five times in it. The voice and the account have their own buttons.
 
 ```quint
 pure def mayDeleteAll(someCallIsRunning: bool, someMayBeOnTheLine: bool, aWishIsOnItsWay: bool): bool =
   not(someCallIsRunning) and not(someMayBeOnTheLine) and not(aWishIsOnItsWay)
+
+type KeptThing = WordsOfACall | NamesAndNumbers | TimesOfTheTries | WhoSaidNever | SavedWishes | CountOfThisDay
+
+pure def staysAfterAll(thing: KeptThing): bool =
+  thing == WhoSaidNever or thing == SavedWishes or thing == CountOfThisDay
+
+pure def lawNobodyCanReadWhomThePersonCalled(thing: KeptThing): bool =
+  (thing == WordsOfACall or thing == NamesAndNumbers or thing == TimesOfTheTries) implies not(staysAfterAll(thing))
+
+pure def lawAPromiseToThemIsKept(thing: KeptThing): bool =
+  thing == WhoSaidNever implies staysAfterAll(thing)
 
 pure def lawNothingIsDeletedBehindARunningCall(someMayBeOnTheLine: bool, aWishIsOnItsWay: bool): bool =
   not(mayDeleteAll(true, someMayBeOnTheLine, aWishIsOnItsWay))

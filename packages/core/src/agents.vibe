@@ -35,6 +35,7 @@ export interface SpokenWords {
 export interface EarlierCall {
   readonly callId: string
   readonly errandId: string | null
+  readonly theyCalled: boolean
   readonly name: string
   readonly number: string
   readonly startedAt: number

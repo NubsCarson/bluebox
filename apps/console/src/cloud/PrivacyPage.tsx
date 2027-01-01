@@ -58,13 +58,17 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
 
 export default function PrivacyPage() {
   return (
-    <Draft title="What we keep about you">
+    <Draft title="What we keep about you" openPlaces={5}>
       <h2>The Bluebox program on your own computer</h2>
       <p>
         It keeps your settings, your saved numbers, your key and the written words of your calls on your computer, also of the calls that it picked up for you. It
         calls us only when you gave it your key or linked it. When you name somebody, it looks that name up in the Contacts of your Mac. Your Contacts stay there,
         and it keeps only the name and the number of the person you call. In a call with your key, the sound of both sides and the words pass through us and the companies named below, so that Bluebox can hear, answer
         and speak. Bluebox makes no sound recording of a call.
+      </p>
+      <p>
+        You can delete one call there, or all of them with every name and number that Bluebox kept. Besides your settings three things stay on your computer then: the numbers of people
+        who said never to call again, the wishes that you saved under a name, and for one day how often a number was called.
       </p>
       <p>
         An AI agent that you connected, such as Claude Code or Codex, can start calls, get their answers, and read, search and delete earlier calls when you ask

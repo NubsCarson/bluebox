@@ -13,9 +13,9 @@ describe("The prices a person sees on their own computer", () => {
     const calls = vi.spyOn(globalThis, "fetch");
     const { code, stdout } = await invokeCli(["billing"]);
     expect(code).toBe(0);
-    expect(stdout).toContain("Your first call is free. Then $9.99 a month (planned).");
+    expect(stdout).toContain("Your first call is free. Then $9.99 a month. Whether it is open yet stands here: https://app.blueboxphone.com/plans");
     expect(stdout).toContain("This program costs nothing. The voice, the ears and the brain it uses are the hosted ones. After the first call they are paid from your plan.");
-    expect(stdout).toContain("What hosted Bluebox costs, once it is open:");
+    expect(stdout).toContain("What hosted Bluebox costs:");
     expect(stdout).toContain("Bluebox: $9.99 a month, $9.99 to spend, about 140 minutes of calls, or about 99 minutes of typed speech, 1 copied voice, 1 link\n");
     expect(stdout).toContain("Top-up: $25.00 once, $25.00 to spend, about 350 minutes of calls, or about 250 minutes of typed speech\n");
     expect(stdout).toContain("Top-up: $100.00 once, $100.00 to spend, about 1420 minutes of calls, or about 1000 minutes of typed speech\n");

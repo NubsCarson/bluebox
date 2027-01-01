@@ -1,8 +1,8 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It waits some rings, takes only the callers that the person gave it, and stays out when they are busy"
 import type { CallRecord } from "@bluebox/phone";
 import { expect, test } from "vitest";
-import { isForThePerson, mayBeTakenAgain, readWhatRings, watchTheRings, type SeenCaller, type WhatRings } from "../src/pick-up/rings.ts";
-import type { PickUpWish } from "../src/pick-up/wish.ts";
+import { countTheRings, isForThePerson, mayBeTakenAgain, readWhatRings, talkedWithCallers, watchTheRings, type SeenCaller, type WhatRings } from "../src/pick-up/rings.ts";
+import { wishInWords, type PickUpWish } from "../src/pick-up/wish.ts";
 
 const WISH: PickUpWish = { isOn: true, until: null, rings: 2, contacts: "AllRingThrough", names: [], takesStrangers: true, mayTell: [], voiceId: "" };
 const STRANGER: SeenCaller = { shown: "(415) 555-0142", number: "4155550142", kind: "Number", isFaceTime: false, isScreened: false };
@@ -101,6 +101,35 @@ test('the same caller is taken three times an hour, and nobody runs up the bill 
   expect(mayBeTakenAgain(STRANGER, [taken(5), taken(10), taken(61)], now)).toBe(true);
   expect(mayBeTakenAgain(STRANGER, [taken(5), taken(10), taken(20, "+14155550142", 0)], now)).toBe(true);
   expect(mayBeTakenAgain(STRANGER, Array.from({ length: 40 }, (_, i) => taken(70 + i, `+1415555${String(1000 + i)}`)), now)).toBe(false);
+});
+
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+test('callers together get thirty minutes a day, and then the phone just rings and the person reads why (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', () => {
+  const now = 100 * 3_600_000;
+  const talked = (minutesAgo: number, talkedSeconds: number | undefined, lastedSeconds = 600, pickedUp = 1) =>
+    ({ destination: `+1415555${String(1000 + minutesAgo)}`, createdAt: now - minutesAgo * 60_000, endedAt: now - minutesAgo * 60_000 + lastedSeconds * 1000, metadataJson: JSON.stringify({ pickedUp, talkedSeconds }) }) as CallRecord;
+  const almost = [talked(100, 600), talked(200, 600), talked(300, 540)];
+  expect(talkedWithCallers(almost, now)).toBe(1740);
+  expect(mayBeTakenAgain(STRANGER, almost, now)).toBe(true);
+  expect(mayBeTakenAgain(STRANGER, [...almost, talked(400, 1)], now)).toBe(false);
+  expect(mayBeTakenAgain(STRANGER, [...almost, talked(1441, 600)], now)).toBe(true);
+  expect(talkedWithCallers([talked(100, 30, 3_600), talked(200, undefined, 90), talked(300, undefined, 3_600), talked(400, 500, 500, 0)], now)).toBe(30 + 90 + 600);
+  expect(wishInWords(WISH, now, 0).join(" ")).toContain("It talks with callers for at most 30 minutes a day, about $2.");
+  expect(wishInWords(WISH, now, 61).join(" ")).toContain("2 are used.");
+  expect(wishInWords(WISH, now, 1741).join(" ")).toContain("The 30 minutes a day for callers are used up, so your phone just rings for now.");
+});
+
+test('who only rings and hangs up cannot empty the plan either: Bluebox gets ready for a hundred rings a day (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', () => {
+  let now = 0;
+  const rings = countTheRings(() => now);
+  for (let ring = 0; ring < 100; ring += 1) {
+    expect(rings.mayGetReady()).toBe(true);
+    rings.gotReady();
+    now += 6_000;
+  }
+  expect(rings.mayGetReady()).toBe(false);
+  now = 24 * 3_600_000;
+  expect(rings.mayGetReady()).toBe(true);
 });
 
 test('what the helper tells is read, and something else is nobody who calls (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', () => {

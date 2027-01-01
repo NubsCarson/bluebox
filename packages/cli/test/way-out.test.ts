@@ -3,11 +3,14 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { CLOUD_ADDRESS } from "@bluebox/core";
 import { Effect } from "effect";
 import { expect, test } from "vitest";
+import { saveHostedKey } from "../src/hosted.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { deskAtWork } from "../src/pick-up/desk.ts";
 import { wayOut } from "../src/way-out.ts";
+import { KEY } from "./cloud-rig.ts";
 import { withTmpDir } from "./harness.ts";
 import { withStranger } from "./stranger.ts";
 
@@ -23,12 +26,15 @@ test("what one line installed is gone after one yes, what belongs to others stay
     };
     const program = ".local/share/bluebox";
     write(`${program}/app-20270101010101/skills/bluebox/SKILL.md`, "---\nname: bluebox\n---\nnew words, ~/.local/bin/bluebox do setup_next");
-    for (const part of ["app-20261231010101/old", "node-v26.13.0/bin/node", "tools/pnpm", "packages/store", "install.log"]) write(`${program}/${part}`, "x");
+    for (const part of ["app-20261231010101/old", "node-v26.13.0/bin/node", "tools/pnpm", "packages/store", "cache/uv/wheel", "install.log"]) write(`${program}/${part}`, "x");
     fs.symlinkSync(at(program, "app-20270101010101"), at(program, "current"));
     write(`${program}/my own notes.txt`, "not from Bluebox");
     write(".local/bin/bluebox", `#!/bin/sh\nexec node "${at(program)}/current/packages/cli/src/main.ts" "$@"\n`);
     write(".local/bin/other", "x");
     write(".bluebox/console-key", "a key");
+    write(".bluebox/BlueboxHelper.app/Contents/Info.plist", "x");
+    write("HAL/BlackHole2ch.driver/Contents/Info.plist", "x");
+    saveHostedKey(at(".bluebox"), { address: CLOUD_ADDRESS, key: KEY });
     write(".codex/config.toml", `${OTHERS}\n\n[mcp_servers.bluebox]\ncommand = "${at(".local/bin/bluebox")}"\nargs = ["mcp"]\n`);
     write(".codex/skills/bluebox/SKILL.md", "---\nname: bluebox\n---\nolder words, ~/.local/bin/bluebox do call_start");
     write(".cursor/mcp.json", JSON.stringify({ mcpServers: { other: { command: "other" } } }));
@@ -36,7 +42,7 @@ test("what one line installed is gone after one yes, what belongs to others stay
     write(".gemini/settings.json", "{}");
     write(".gemini/extensions/bluebox/gemini-extension.json", '{ "name": "bluebox" }');
     await withBlueboxStore(at(".bluebox"), (store) => Effect.runPromise(store.listAllCalls()));
-    const way = { dataDir: at(".bluebox"), rootDir: at(program, "current"), entry: { command: at(".local/bin/bluebox"), args: ["mcp"] }, home };
+    const way = { dataDir: at(".bluebox"), rootDir: at(program, "current"), entry: { command: at(".local/bin/bluebox"), args: ["mcp"] }, home, soundPart: at("HAL/BlackHole2ch.driver") };
     const everything = () => fs.readdirSync(home, { recursive: true }).map(String).filter((name) => !/bluebox\.db/.test(name)).sort();
 
     const before = everything();
@@ -45,8 +51,8 @@ test("what one line installed is gone after one yes, what belongs to others stay
 
     const gone = await wayOut(way, true);
     expect(gone).toMatchObject({ ok: true, gives: { isGone: true, left: [], agents: ["Codex"], plugins: ["Gemini CLI"] } });
-    expect(JSON.stringify(gone)).toMatch(/Your account, your plan and your copied voice stay.*BlackHole stays/);
-    for (const place of [".bluebox", ".local/bin/bluebox", `${program}/current`, `${program}/tools`, `${program}/node-v26.13.0`, ".codex/skills/bluebox"]) expect(fs.existsSync(at(place)), place).toBe(false);
+    expect(JSON.stringify(gone)).toMatch(/Your account stays, and a plan or a copied voice in it, too.*BlackHole stays.*may still stand in the lists of System Settings/);
+    for (const place of [".bluebox", ".local/bin/bluebox", `${program}/current`, `${program}/tools`, `${program}/cache`, `${program}/node-v26.13.0`, ".codex/skills/bluebox"]) expect(fs.existsSync(at(place)), place).toBe(false);
     expect(fs.readdirSync(at(program))).toEqual(["my own notes.txt"]);
     expect(fs.readFileSync(at(".codex/config.toml"), "utf8").trim()).toBe(OTHERS);
     for (const place of [".local/bin/other", ".cursor/skills/bluebox/SKILL.md", ".cursor/mcp.json"]) expect(fs.existsSync(at(place)), place).toBe(true);
@@ -60,7 +66,7 @@ test("a folder with another name, and a program that runs from its source, are n
     fs.writeFileSync(path.join(dataDir, "letter.txt"), "mine");
     const rootDir = path.join(home, "source");
     fs.mkdirSync(rootDir);
-    expect(await wayOut({ dataDir, rootDir, entry: { command: "bluebox", args: [] }, home }, true)).toMatchObject({ ok: true, gives: { folders: [] } });
+    expect(await wayOut({ dataDir, rootDir, entry: { command: "bluebox", args: [] }, home, soundPart: path.join(home, "none") }, true)).toMatchObject({ ok: true, gives: { folders: [], stays: expect.not.arrayContaining([expect.stringMatching(/account|BlackHole|System Settings/)]) as string[] } });
     expect([fs.existsSync(path.join(dataDir, "letter.txt")), fs.existsSync(rootDir)]).toEqual([true, true]);
   });
 }, 30_000);
@@ -90,7 +96,8 @@ test("an agent lets it sleep, wakes it again, and takes it away only without a c
 
     const first = (await run("uninstall")).stdout;
     expect(first).toContain("Nothing was deleted yet.");
-    expect(first).toContain("  1 call with every word");
+    expect(first).toContain("  1 call with every word, the saved names and numbers, and the settings, with the key of your account\n");
+    expect(first).toContain(`Then: ${stranger.bluebox} uninstall --yes`);
     expect(first).toContain(`  ${data}\n`);
     expect([fs.existsSync(data), await isAwake()]).toEqual([true, true]);
     const last = (await run("uninstall", "--yes")).stdout;

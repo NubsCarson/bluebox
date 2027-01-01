@@ -173,6 +173,12 @@ function readFolder(name, { strict }) {
   }
 }
 
+function readHouse() {
+  const root = path.join(HERE, "dist/assets");
+  const line = proofs.find(({ file }) => file === "docs/AGENTS.md").has;
+  for (const file of truth.open || !fs.existsSync(root) ? [] : fs.readdirSync(root).filter((name) => name.endsWith(".js"))) if (fs.readFileSync(path.join(root, file), "utf8").includes(line)) wrong(`dist/assets/${file}`, "carries the line for an AI agent, and Bluebox is not open");
+}
+
 function readPictures() {
   const file = path.join(HERE, "pictures/words.json");
   const painted = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
@@ -262,6 +268,7 @@ async function readLinks() {
 
 readSources();
 readPictures();
+readHouse();
 readFolder("site", { strict: true });
 readFolder("preview", { strict: false });
 if (values.repo !== undefined) {

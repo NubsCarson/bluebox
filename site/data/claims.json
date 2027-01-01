@@ -61,11 +61,11 @@
     },
     {
       "id": "waits on hold",
-      "says": "\\b(?:waits?|waiting|sits?|stays?) (?:\\w+ ){0,2}on hold|\\bminutes on hold\\b|\\bpress(?:es|ing)? (?:the |menu )?(?:keys|menu)",
+      "says": "\\b(?:waits?|waited|waiting|sits?|stays?) (?:\\w+ ){0,2}on hold|\\bminutes on hold\\b|\\bpress(?:es|ed|ing)? (?:the |menu |a )?(?:keys?|menu)|\\b(?:leaves|left|leaving) (?:a )?messages? on\\b",
       "about": "Bluebox",
-      "unless": "\\bnot\\b|n't\\b|Until|unless|Not proven|Google|Apple|Genspark|DialMCP",
-      "true": "holdTestPassed",
-      "why": "No real call has shown it yet."
+      "unless": "\\bnot\\b|n't\\b|Until|unless|our own test line|Google|Apple|Genspark|DialMCP",
+      "true": "holdOnOtherLines",
+      "why": "Real calls have shown it on our own test line only. Say that in the same sentence."
     },
     {
       "id": "it is open",
@@ -74,6 +74,12 @@
       "unless": "\\bnot\\b|n't\\b|Mitra",
       "true": "open",
       "why": "Bluebox is not open."
+    },
+    {
+      "id": "the line for an AI agent",
+      "says": "\\bInstall Bluebox, so that\\b|scripts/install\\.sh\\b|\\bpaste (?:this|a|one) line to your AI agent\\b",
+      "true": "open",
+      "why": "Nobody can finish the set-up before the service is open."
     },
     {
       "id": "answers calls",
@@ -185,7 +191,7 @@
   "old": [
     {
       "when": "open",
-      "says": "\\bnot open\\b|\\bonce it is open\\b|\\bwhen it opens\\b|\\bnobody can use us yet\\b|\\bwe are not\\. Read\\b|\\bIt exists for you\\b",
+      "says": "\\bnot open\\b(?! this door)|\\bonce it is open\\b|\\bwhen it opens\\b|\\bnobody can use us yet\\b|\\bwe are not\\. Read\\b|\\bIt exists for you\\b",
       "why": "Bluebox is open now."
     },
     {
@@ -200,8 +206,13 @@
     },
     {
       "when": "holdTestPassed",
-      "says": "\\bnot proven yet\\b|\\bwe don't promise it\\b",
-      "why": "It waits on hold now."
+      "says": "\\bnot proven\\b|\\bno real call (?:of ours )?has (?:shown|waited)\\b|\\bcan't (?:hold|wait on hold)\\b|\\bcan't do yet: waiting\\b",
+      "why": "Real calls to our own test line have shown hold, phone menus and voicemail."
+    },
+    {
+      "when": "holdOnOtherLines",
+      "says": "\\bour own test line\\b|\\bnowhere else\\b|\\bwe don't promise (?:it|them|that)\\b",
+      "why": "It worked on somebody else's line, too."
     }
   ]
 }

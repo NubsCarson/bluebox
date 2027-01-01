@@ -17,7 +17,8 @@ export const policyCommand = defineCommand({
       return { ok: false, exitCode: 2, message: "Use: pnpm bluebox policy ask on   or: pnpm bluebox policy ask off" };
     }
 
-    const [{ createApprovalDesk, createCallOrchestrator }, { Effect }, { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, setAsksFirst, withBlueboxStore }] = await Promise.all([
+    const [{ Policy }, { createApprovalDesk, createCallOrchestrator }, { Effect }, { createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, setAsksFirst, withBlueboxStore }] = await Promise.all([
+      import("@bluebox/core"),
       import("@bluebox/phone"),
       import("effect"),
       import("../context.ts"),
@@ -41,12 +42,13 @@ export const policyCommand = defineCommand({
       }
       const policy = await Effect.runPromise(store.policyMachine.get());
       const { asksFirst, addressBook, neverAgain, requireDisclosure, configuredSecretIds, clock, auditLog } = policy;
+      const shown = auditLog.filter(Policy.isShown);
       return {
         ok: true,
-        data: { asksFirst, addressBook, neverAgain, requireDisclosure, configuredSecretIds, clock, auditCount: auditLog.length, recentAudit: auditLog.slice(-10) },
+        data: { asksFirst, addressBook, neverAgain, requireDisclosure, configuredSecretIds, clock, auditCount: shown.length, recentAudit: shown.slice(-10) },
         lines: [
           inWords(asksFirst),
-          `  Numbers saved: ${String(addressBook.length)}. Said never to call again: ${String(neverAgain.length)}. Tries to call written down: ${String(auditLog.length)}.`,
+          `  Numbers saved: ${String(addressBook.length)}. Said never to call again: ${String(neverAgain.length)}. Tries to call written down: ${String(shown.length)}.`,
         ],
       };
     });

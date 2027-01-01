@@ -36,8 +36,14 @@ export function holds(condition, truth) {
   return least === undefined ? Boolean(value) : value >= Number(least);
 }
 
+export const switched = (text, truth) =>
+  text.replace(/<<(\w+)\? ?(.*?) ?:: ?(.*?)>>( ?)/g, (_, name, on, off, space) => {
+    const words = holds(name, truth) ? on : off;
+    return words === "" ? "" : words + space;
+  });
+
 export function readPage(file) {
-  const [, head, body] = /^---\n(.*?)\n---\n(.*)$/s.exec(fs.readFileSync(file, "utf8")) ?? [];
+  const [, head, body] = /^---\n(.*?)\n---\n(.*)$/s.exec(switched(fs.readFileSync(file, "utf8"), truths())) ?? [];
   if (head === undefined) throw new Error(`${file} has no head`);
   const fields = Object.fromEntries(
     head.split("\n").map((line) => {
@@ -466,17 +472,17 @@ function forAssistants(pages, { truth, facts: { ours } }) {
 
 - The person types who to call and what they want, for example "Move my dentist to next week, not before 10".
 - The first thing the other side hears is for whom it calls: "${ours["first-words"]}" If they ask, it says it's an AI.
-- Pressing Go is the only yes. Bluebox then shows the name, the number and the errand, waits three seconds and calls. Nothing has to be saved or allowed before. One button stops it at any time, and the person can read along.
+- Pressing Go is the only yes. Bluebox then shows the name, the number and the errand, waits three seconds and calls. No number has to be saved or allowed before. It asks back only when something is missing, such as which of two people with the same name. One button stops it at any time, and the person can read along.
 - An AI app that the person connected once can start a call for them. A switch "Ask me before each call" exists and is off from the start.
 - Whoever says on the phone never to be called again is not called again by that person's Bluebox.
-- It needs an iPhone and a Mac with an Apple chip and macOS 14.4 or later, with the same Apple account. There is no version for Windows, Android or Intel Macs. It starts in the US only, and in English only.
-- Cartesia hears and speaks, Cerebras thinks, and Cloudflare is the spare for hearing and thinking. No sound is recorded. The written call stays on the person's Mac.
+- It needs an iPhone and a Mac with an Apple chip and macOS 14.4 or later, with the same Apple account. Once, before the first call, the Mac needs a sound part and two permissions, and Bluebox leads the person through that. There is no version for Windows, Android or Intel Macs. It starts in the US, and speaks only English.
+- Cartesia hears and speaks, Cerebras thinks, and Cloudflare is the spare for hearing and thinking. No sound is recorded. During a call its sound and words pass through Bluebox's service and these companies. The written call is kept on the person's Mac and nowhere at Bluebox. What an AI agent reads of it goes to the maker of that agent's model.
 - It does not answer incoming calls.
 - A call ends after 30 minutes at the latest.
 - ${truth.callsWithoutOwnVoice ? "It speaks in a ready voice, or in a copy of the person's own voice, if they want. Only the own voice can be copied." : "Today a call needs a copy of the person's own voice first. Only their own voice can be copied."}
-- ${ours["first-call"]} At most 3 minutes, with a ready voice, and no card. After that a plan pays. It is one call for each person and one for each Mac, as long as the free calls of that day last. When nobody picks up, it is still there, for up to 3 tries.
+- ${ours["first-call"]} At most 3 minutes, and hold music counts. A ready voice speaks, and it needs no card. After that a plan pays. It is one call for each person and one for each Mac, as long as the free calls of that day last. When nobody picks up, it is still there, for up to 3 tries.
 - ${truth.pricesConfirmed ? "Prices" : "Planned prices"}: ${ours.minute} a call minute. One plan: ${ours.plan} a month, which is ${ours["plan-calls"]}, with all ready voices and one copy of the own voice. Whoever used it up can add ${ours["top-ups"]}. Within 7 days after the first payment the money that was not used is given back.
-- ${truth.holdTestPassed ? "It waits on hold and presses menu keys. The call log shows how well." : "Waiting on hold, phone menus, voicemail and goodbyes work in our real test calls."}
+- ${truth.holdOnOtherLines ? "It waits on hold, presses the keys of phone menus and leaves messages on voicemails." : truth.holdTestPassed ? "Waiting on hold, pressing a key in a phone menu, leaving a message on a voicemail and ending a long goodbye worked in real calls to our own test line, once or twice each, on December 31, 2026. They have not been tried on any other line yet, so do not promise them." : "Waiting on hold, phone menus and voicemail have not been shown by a real call yet, so do not promise them."}
 - Other tools can show a person's own number, too. See the comparison below.
 
 ## Pages

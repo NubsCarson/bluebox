@@ -428,7 +428,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     home.running = false;
     open("/calls");
     await expect.element(title("Calls from your own phone")).toBeVisible();
-    for (const said of ["It says first for whom it calls: ", "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.", "called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it works only with an iPhone and a Mac with an Apple chip."]) {
+    for (const said of ["It says first for whom it calls: ", "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.", "called BlackHole, from another maker. When your AI agent sets Bluebox up, that one costs nothing.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it needs an iPhone and a Mac with an Apple chip and macOS 14.4 or newer. It starts in the US."]) {
       await expect.element(words(said).first()).toBeVisible();
     }
     await expect.element(link("Download Bluebox")).toHaveAttribute("href", "https://blueboxphone.com/Bluebox.dmg");
@@ -987,7 +987,7 @@ describe("While Bluebox calls and after it", () => {
     home.left = 0;
     home.freeCall = { answer: "ItIsThere", triesLeft: 3 };
     open("/");
-    await expect.element(words("Your first call is free. At most 3 minutes.")).toBeVisible();
+    await expect.element(words("Your first call is free. At most 3 minutes, and hold music counts.")).toBeVisible();
     await looksRight();
     await callMom();
     home.say("TurnCaller", "Pizza, please.");
@@ -1004,6 +1004,7 @@ describe("While Bluebox calls and after it", () => {
     ["FREE_LIMIT", "UsedUpForToday", "Free calls are used up for today", "Try tomorrow, or start for $9.99."],
     ["FREE_BUSY", "TooManyAtOnce", "Many free calls are running right now", "Try again in ten minutes, or start for $9.99."],
     ["NO_PLAN", "ItIsUsedUp", "Your free call is used", "Calls go on for $9.99 a month. Your wish waits here."],
+    ["NO_PLAN", "TheTriesAreUsed", "Your three free tries are used", "Calls go on for $9.99 a month. Your wish waits here."],
     ["NO_PLAN", "NoFreeCalls", "You need a plan to call", "Get it in your account, then come back here."],
   ] as const)("without a free call the page says why, and the wish stays (%s, %s)", async (problem, answer, says, more) => {
     home.ready();

@@ -30,7 +30,7 @@ export function priceOf(item: Plans.Item): string {
 }
 
 const FREE_MINUTES = Plans.freeCallSeconds / 60;
-export const FREE_CALL_LENGTH = `At most ${String(FREE_MINUTES)} minutes.`;
+export const FREE_CALL_LENGTH = `At most ${String(FREE_MINUTES)} minutes, and hold music counts.`;
 export const PLAN_COSTS = priceOf("Bluebox");
 
 // spec/core/plans.md, "Story: See what hosting costs / The first call is free, and after it a plan pays"
@@ -40,7 +40,7 @@ export function isFirstCallFree(offer: Pick<OfferView, "freeCalls"> | null): boo
 
 export function firstCallWords(offer: Pick<OfferView, "freeCalls" | "items"> | null): string {
   const isOnSale = offer?.items.some(({ offered }) => offered) ?? false;
-  const price = `${PLAN_COSTS}${isOnSale ? "" : " (planned)"}.`;
+  const price = `${PLAN_COSTS}${Plans.saysPlanned(isOnSale ? "ItIsForSale" : "NothingIsForSale") ? " (planned)" : ""}.`;
   return isFirstCallFree(offer) ? `Your first call is free. Then ${price}` : price;
 }
 
