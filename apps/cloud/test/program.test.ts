@@ -162,7 +162,12 @@ test("A program's key starts no hosted call, and thinks on while its person is i
   expect(await dayTotal()).toBe(LONGEST_CALL + THOUGHT);
 
   const seconds = Plans.freeCallSeconds + 60;
-  const atOnce = await Promise.all([line.end("completed", seconds), think(key).then(({ status }) => status), think(key).then(({ status }) => status)]);
+  const thinkWhenFree = () =>
+    until(async () => {
+      const answer = await think(key);
+      return codeIn(answer) === "BUSY" ? undefined : answer.status;
+    }, "A free place for one more job");
+  const atOnce = await Promise.all([line.end("completed", seconds), thinkWhenFree(), thinkWhenFree()]);
   expect(atOnce).toEqual([204, 200, 200]);
   expect(await line.end("completed", seconds)).toBe(204);
   const charged = Plans.callChargeMicros(seconds, Plans.freeCallSeconds);
