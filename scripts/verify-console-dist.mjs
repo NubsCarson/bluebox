@@ -11,6 +11,8 @@ const REQUIRED_FILES = [
   ".well-known/agent-skills/bluebox/SKILL.md",
 ];
 
+const OUR_PUBLIC_ADDRESS = /(?<![A-Za-z0-9._%+-])hello@blueboxphone\.com(?![A-Za-z0-9-]|\.[A-Za-z0-9])/g;
+
 const TEXT_EXTENSIONS = new Set([
   "",
   ".html",
@@ -136,7 +138,7 @@ export function verifyConsoleDist(distDir) {
     const text = fs.readFileSync(path.join(resolvedDir, rel), "utf8");
     const lines = text.split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index] ?? "";
+      const line = (lines[index] ?? "").replaceAll(OUR_PUBLIC_ADDRESS, "");
       for (const rule of rules) {
         if (rule.except !== rel && rule.regex.test(line)) {
           leaks.push({ file: rel, line: index + 1, rule: rule.id });
