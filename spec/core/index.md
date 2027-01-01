@@ -10,7 +10,7 @@ It also holds what the Mac program, the website and the hosted service share: [P
 
 ### Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally
 
-Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). A call on a real line (`MacContinuity` and `Carrier`) goes out if and only if `Policy::callGoesOut` lets it, while a `Rehearsal` calls nobody and needs nothing. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. The longest [wait on hold](../call/hold.md) always leaves time to talk before the longest call is over. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable. When a [wish](../call/errand.md) was stopped, it calls nobody else, whatever the last call brought. On a real line the sentence that says for whom it calls is what Bluebox [says first](../call/talk.md), whatever the setting for practice calls says. When a call goes quiet, Bluebox [asks whether they are still there](../call/quick.md) long before whoever talks next would count as a new person.
+Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). A call on a real line (`MacContinuity` and `Carrier`) goes out if and only if `Policy::callGoesOut` lets it, while a `Rehearsal` calls nobody and needs nothing. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. The longest [wait on hold](../call/hold.md) always leaves time to talk before the longest call is over. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable. When a [wish](../call/errand.md) was stopped, it calls nobody else, whatever the last call brought. On a real line the sentence that says for whom it calls is what Bluebox [says first](../call/talk.md), whatever the setting for practice calls says. When a call goes quiet, Bluebox [asks whether they are still there](../call/quick.md) long before whoever talks next would count as a new person. A call that Bluebox [picked up](../call/pickup.md) ends before the longest call does, and nobody in it is hung up on before they were asked whether they are still there.
 
 ```quint
 import voice as V from "../voice"
@@ -21,11 +21,13 @@ import call__hold as H from "../call/hold"
 import errand as E from "../call/errand"
 import talk as T from "../call/talk"
 import quick as Q from "../call/quick"
+import pickup as U from "../call/pickup"
 
 pure val expiresAtValues = Set(1, 3, 5)
 pure val clockValues = Set(1, 3, 5)
 pure val chosenValues = Set(0, 1, 25, 90)
 pure val placesLeftValues = Set(0, 1, 4)
+pure val takenSecondsValues = Set(0, 599, 600, 1800)
 pure val callsInADayValues = Set(0, 4, 5, 6)
 
 pure def modeRequiresAudioLease(mode: C::CallMode): bool =
@@ -71,6 +73,13 @@ pure def lawTheyAreAskedBeforeTheyCountAsNew(owesAnAnswer: bool): bool =
 
 pure def lawTheWaitLeavesTimeToTalk(chosen: int): bool =
   H::holdMinutes(chosen) + H::minutesKeptForTalking <= C::longestCallMinutes
+
+pure def lawATakenCallEndsBeforeTheLongestCall(takenSeconds: int): bool =
+  C::callIsTooLong(takenSeconds) implies U::takenCallIsTooLong(takenSeconds)
+
+pure def lawTheyAreAskedBeforeTheLineIsGivenUp(owesAnAnswer: bool): bool =
+  Q::quietMove(false, false, owesAnAnswer, false, U::quietSecondsUntilItHangsUp * 1000) != Q::KeepQuiet and
+  Q::stillThereAfterMillis < U::quietSecondsUntilItHangsUp * 1000
 
 pure def lawOnlyMacContinuityRequiresAudioLease(mode: C::CallMode): bool =
   modeRequiresAudioLease(mode) iff (mode == C::MacContinuity)

@@ -575,6 +575,7 @@ export const serveCommand = defineCommand({
           tools: await Effect.runPromise(Effect.provide(captureBlueboxMcpLayer(), mcpLayer)),
           say: (line) => logLine(`${line}\n`),
         });
+        void import("../pick-up/switch.ts").then(({ goOnAfterARestart }) => goOnAfterARestart(dataDir, logLine));
         await waitForShutdownSignal();
         return { ok: true, data: { url: running.url, publicUrl: getPublicBaseUrl(), stopped: true } };
       } finally {

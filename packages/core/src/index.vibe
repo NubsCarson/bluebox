@@ -7,6 +7,7 @@ export * as Voice from "../gen/voice.effect.vibe"
 export * as WishRules from "../gen/call__errand.effect.vibe"
 export * as TalkRules from "../gen/call__talk.effect.vibe"
 export * as QuickRules from "../gen/call__quick.effect.vibe"
+export * as PickUpRules from "../gen/call__pickup.effect.vibe"
 export * as HomeRules from "../gen/core__home.effect.vibe"
 
 export {

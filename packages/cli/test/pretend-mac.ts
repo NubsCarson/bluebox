@@ -62,6 +62,7 @@ function furnish(helperVersion: number): void {
     '  elif [ -e "$M/call-window" ]; then echo \'{"ok":true,"buttons":[{"title":"Call","inCallBanner":true,"clickToCall":true}]}\'',
     '  else echo \'{"ok":true,"buttons":[]}\'; fi; exit 0',
     "fi",
+    'if [ "$1" = incoming ]; then while echo \'{"ok":true,"trusted":true,"calls":[],"aCallRuns":false,"somebodyTalks":false}\' && [ "$2" = --watch ] && kill -0 "$4" 2> /dev/null; do /bin/sleep 0.4; done; exit 0; fi',
     'case "$3" in',
     '  dismiss) if [ ! -e "$M/call-window" ]; then echo "$NONE"; exit 4; fi; /bin/rm "$M/call-window"; log "call window closed";;',
     '  call) if [ ! -e "$M/call-window" ]; then echo "$NONE"; exit 4; fi; /bin/rm "$M/call-window"; log "call pressed"; : > "$M/on-the-line";;',

@@ -263,13 +263,14 @@ export async function fetchOpening(dataDir: string, access: HostedAccess, text: 
 
 export async function openHostedCall(options: {
   readonly dataDir: string;
+  readonly access?: HostedAccess;
   readonly voiceId: string;
   readonly begin: (engines: HostedEngines) => Promise<FirstWords>;
   readonly callerName: string;
   readonly goodbyes: readonly string[];
 }): Promise<HostedCall> {
   let mostWaitMs = ANSWER_MS;
-  const access = needHostedAccess(options.dataDir);
+  const { access = needHostedAccess(options.dataDir) } = options;
   const engines = connectHosted(access, () => mostWaitMs);
   const lines = new Map<string, Uint8Array>();
   try {

@@ -43,7 +43,7 @@ export function isLiveSpeech(id: string | undefined): boolean {
   return id?.startsWith(LIVE) === true;
 }
 
-function mouthOverTheBridge(send: LiveCallHost["send"]): Mouth {
+export function mouthOverTheBridge(send: LiveCallHost["send"]): Mouth {
   let count = 0;
   return {
     announce: (text) => {
@@ -86,7 +86,7 @@ function answerWith({ askAgent, first, hosted, task }: LiveCallHost): LiveTalkHo
   };
 }
 
-async function keepTime(talk: LiveTalk, isOver: () => boolean): Promise<void> {
+export async function keepTime(talk: LiveTalk, isOver: () => boolean): Promise<void> {
   while (!talk.isOver() && !isOver()) {
     talk.tick();
     await Effect.runPromise(Effect.sleep(Duration.millis(TICK_MS)));

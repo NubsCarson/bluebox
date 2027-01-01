@@ -6,7 +6,7 @@ import CoreAudio
 import CoreWLAN
 import Foundation
 
-private let helperVersion = 6
+private let helperVersion = 8
 
 private let notificationCenter = "com.apple.notificationcenterui"
 
@@ -593,6 +593,142 @@ private func dismiss(_ look: Look, onlyFailed: Bool, again: () -> Look) -> Never
     refuse("dismiss", "banner_not_closed", look: left, exitCode: 5)
 }
 
+private let wordsOfTheBanner = "/System/iOSSupport/System/Library/PrivateFrameworks/FaceTimeNotificationUI.framework/Versions/A/Resources/Localizable.loctable"
+private let secondsBetweenLooks = 0.4
+private let secondsBetweenLooksWhileItRings = 0.2
+private let looksUntilItIsToldAgain = 25
+
+private enum WordsForACaller {
+    private static let banner = read(wordsOfTheBanner)
+    private static let callers = read(telephony + "/Versions/A/Resources/TelephonyUtilities.loctable")
+    static let answer = said(banner) { $0 == "ANSWER" }.union(["answer", "accept"])
+    static let end = said(banner) { $0 == "END" }.union(["end", "end call"])
+    static let answerAsAudio = said(banner) { $0 == "ANSWER_AS_AUDIO" }.union(["answer as audio"])
+    static let screening = said(banner) { ["CALL_SCREENING_INFO", "RECEPTIONIST_SECONDARY_INFO", "STOP_LIVE_VOICEMAIL_CONTROL"].contains($0) }.union(["screening call"])
+    static let hidden = said(callers) { ["BLOCKED", "UNKNOWN", "UNKNOWN_LABEL", "MAYBE_PRIVATE"].contains($0) }.union(["no caller id", "unknown", "unknown caller", "private"])
+    static let suspicious = said(callers) { $0.hasPrefix("MAYBE_") && !$0.hasPrefix("MAYBE_NICKNAME") && $0 != "MAYBE_PRIVATE" }.union(["spam"])
+    static let maybe = (said(callers) { $0.hasPrefix("MAYBE_NICKNAME") } + ["maybe: %@"]).map { $0.components(separatedBy: "%@") }.filter { $0.count == 2 && $0.joined().count > 1 }
+    static let notAName = said(banner) { _ in true }.union(["phone", "facetime", "iphone", "avatarview", "notification center", "from your iphone", "mobile", "incoming call"])
+
+    private static func read(_ file: String) -> [[String: Any]] {
+        (NSDictionary(contentsOfFile: file) as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
+    }
+
+    private static func said(_ everyLanguage: [[String: Any]], _ isWanted: (String) -> Bool) -> Set<String> {
+        Set(everyLanguage.flatMap { words in words.filter { isWanted($0.key) }.values.compactMap { ($0 as? String).map(asRead) } }.filter { !$0.isEmpty })
+    }
+}
+
+private struct SomebodyWhoCalls {
+    let window: Int
+    let answer: Int
+    let shown: String
+    let number: String
+    let kind: String
+    let isFaceTime: Bool
+    let isScreened: Bool
+
+    var json: [String: Any] {
+        ["shown": shown, "number": number, "kind": kind, "isFaceTime": isFaceTime, "isScreened": isScreened]
+    }
+}
+
+private func isOnlyAGuess(_ shown: String) -> Bool {
+    WordsForACaller.maybe.contains { around in asRead(shown).hasPrefix(around[0].trimmingCharacters(in: .whitespaces)) && asRead(shown).hasSuffix(around[1].trimmingCharacters(in: .whitespaces)) }
+}
+
+private func aCallRuns(in window: Window) -> Bool {
+    window.nodes.contains { $0.isButton && !WordsForACaller.end.isDisjoint(with: $0.labels.map(asRead)) }
+}
+
+private func somebodyWhoCalls(in window: Window, at place: Int) -> [SomebodyWhoCalls] {
+    let nodes = window.nodes
+    let isAnswer = { (node: Node) in node.isButton && !WordsForACaller.answer.isDisjoint(with: node.labels.map(asRead)) }
+    guard !aCallRuns(in: window) else { return [] }
+    return nodes.indices.filter { isAnswer(nodes[$0]) }.map { answer in
+        let above = everyParent(of: answer, in: nodes)
+        let banner = above.first { hasTheCallMark(nodes[$0]) } ?? above.first { root in
+            everything(under: root, of: nodes).contains { !nodes[$0].isButton && !(nodes[$0].title + nodes[$0].value + nodes[$0].description).isEmpty }
+        } ?? answer
+        let all = everything(under: banner, of: nodes)
+        let texts = all.filter { !nodes[$0].isButton }.flatMap { [nodes[$0].title, nodes[$0].value, nodes[$0].description] }.filter { !$0.isEmpty }
+        let parts = texts.flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ",\n\u{2022}\u{00B7}")) }.map(plain).filter { !$0.isEmpty }
+        let numbers = texts.flatMap(phoneNumbers)
+        let isSaid = { (words: Set<String>) in parts.contains { words.contains(asRead($0)) } || texts.contains { words.contains(asRead($0)) } }
+        let isAStranger = isSaid(WordsForACaller.hidden) || isSaid(WordsForACaller.suspicious) || parts.contains(where: isOnlyAGuess)
+        let isForFaceTime = { (text: String) in asRead(text).contains("facetime") && !asRead(text).contains("facetime_") }
+        let name = parts.first { part in
+            phoneNumbers(in: part).isEmpty && !WordsForACaller.notAName.contains(asRead(part)) && !isForFaceTime(part) && part.contains(where: \.isLetter)
+        }
+        let shownNumber = parts.first { !phoneNumbers(in: $0).isEmpty }
+        return SomebodyWhoCalls(
+            window: place,
+            answer: answer,
+            shown: shownNumber ?? name ?? "",
+            number: numbers.first ?? "",
+            kind: !numbers.isEmpty ? "Number" : isAStranger ? "Hidden" : name == nil ? "Unclear" : "Name",
+            isFaceTime: texts.contains(where: isForFaceTime) || all.contains { nodes[$0].isButton && !WordsForACaller.answerAsAudio.isDisjoint(with: nodes[$0].labels.map(asRead)) },
+            isScreened: texts.contains { text in WordsForACaller.screening.contains { asRead(text).contains($0) } }
+        )
+    }
+}
+
+private func somebodyTalksOnThisMac() -> Bool {
+    var everyProcess = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &everyProcess, 0, nil, &size) == noErr else { return false }
+    var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &everyProcess, 0, nil, &size, &processes) == noErr else { return false }
+    let runs = { (process: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool in
+        var asked = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var isRunning: UInt32 = 0
+        var bytes = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(process, &asked, 0, nil, &bytes, &isRunning) == noErr && isRunning != 0
+    }
+    return processes.contains { runs($0, kAudioProcessPropertyIsRunningInput) && runs($0, kAudioProcessPropertyIsRunningOutput) }
+}
+
+private func whoCalls(in windows: [Window]) -> [SomebodyWhoCalls] {
+    windows.enumerated().flatMap { somebodyWhoCalls(in: $1, at: $0) }
+}
+
+private func whatRings(in windows: [Window], isPretended: Bool) -> [String: Any] {
+    [
+        "ok": true,
+        "trusted": true,
+        "calls": whoCalls(in: windows).map(\.json),
+        "aCallRuns": windows.contains(where: aCallRuns),
+        "somebodyTalks": !isPretended && somebodyTalksOnThisMac(),
+    ]
+}
+
+private func pressAnswer(for caller: String, in windows: [Window]) -> Never {
+    guard let one = whoCalls(in: windows).first(where: { $0.shown == plain(caller) && !$0.isFaceTime && !$0.isScreened }) else {
+        emitJson(["ok": false, "trusted": true, "action": "answer", "error": "button_not_found", "hint": "Nobody with this name or number calls any more."], exitCode: 4)
+    }
+    let err = windows[one.window].perform(one.answer, kAXPressAction)
+    emitJson(["ok": err == .success, "trusted": true, "action": "answer", "axError": Int(err.rawValue)], exitCode: err == .success ? 0 : 5)
+}
+
+private func watchForCalls(until isOver: () -> Bool) -> Never {
+    var told = ""
+    var looks = 0
+    while !isOver() {
+        let windows = seenWindows(of: runningTelephonyApps())
+        let now = whatRings(in: windows, isPretended: false)
+        let text = (try? JSONSerialization.data(withJSONObject: now, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{\"ok\":false}"
+        looks += 1
+        if text != told || looks >= looksUntilItIsToldAgain {
+            (told, looks) = (text, 0)
+            print(text)
+            fflush(stdout)
+        }
+        let rings = (now["calls"] as? [Any])?.isEmpty == false
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: rings ? secondsBetweenLooksWhileItRings : secondsBetweenLooks))
+    }
+    exit(0)
+}
+
 private final class Facts: @unchecked Sendable {
     private let lock = NSLock()
     private var known: [String: any Sendable] = [:]
@@ -714,7 +850,7 @@ private func main() {
     let given = { (name: String) in args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
     if sub == "--help" || sub == "-h" {
-        print("Usage: bluebox-phone-ui <doctor [--line]|setup|open-pane <accessibility|contacts|microphone|audio>|contact --number <number>|status [--number <number>] [--name <name>]|press --action call --number <number> [--name <name>]|press --action end|press --action dismiss [--number <number>] [--only failed]>")
+        print("Usage: bluebox-phone-ui <doctor [--line]|setup|open-pane <accessibility|contacts|microphone|audio>|contact --number <number>|status [--number <number>] [--name <name>]|press --action call --number <number> [--name <name>]|press --action end|incoming [--watch --owner <pid> [--while <file>]]|press --action answer --caller <name or number as shown>|press --action dismiss [--number <number>] [--only failed]>")
         exit(0)
     }
 
@@ -816,8 +952,16 @@ private func main() {
         ].merging(look.troubleJson) { $1 })
     }
 
+    if sub == "incoming" {
+        guard args.contains("--watch"), pretend == nil else { emitJson(whatRings(in: look.windows, isPretended: pretend != nil)) }
+        let owner = given("--owner").flatMap { pid_t($0) }
+        let file = given("--while")
+        watchForCalls(until: { file.map { !FileManager.default.fileExists(atPath: $0) } ?? false || owner.map { kill($0, 0) != 0 && errno == ESRCH } ?? (getppid() == 1) })
+    }
+
     if sub == "press" {
         switch (given("--action") ?? (args.count >= 2 ? args[1] : "")).lowercased() {
+        case "answer": pressAnswer(for: given("--caller") ?? "", in: look.windows)
         case "call", "dial": pressCall(look)
         case "end", "hangup": pressEnd(look)
         case "dismiss": dismiss(look, onlyFailed: given("--only") == "failed", again: { pretend == nil ? lookNow() : Look([], wanted: wanted) })

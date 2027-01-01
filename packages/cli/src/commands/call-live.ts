@@ -311,11 +311,11 @@ async function resolveDestinationOrContact(
   return { ok: true, destination: only.destination, matchedContact: only.contact.name };
 }
 
-function audioRouteHelper(routeBin: string): RouteHelper {
+export function audioRouteHelper(routeBin: string): RouteHelper {
   return async (args) => (await promisify(execFile)(routeBin, [...args], { encoding: "utf8", timeout: 4000 })).stdout;
 }
 
-async function readAudioRoute(route: RouteHelper): Promise<AudioRoute> {
+export async function readAudioRoute(route: RouteHelper): Promise<AudioRoute> {
   const current = parseRoutePair(await route(["--json"]));
   if (!current?.input || !current.output) {
     throw new Error("Could not read which microphone and speakers this Mac uses now, so they could not be given back after the call.");
@@ -330,7 +330,7 @@ async function whyMicrophoneIsBusy(store: BlueboxStoreHandle): Promise<string | 
     : undefined;
 }
 
-function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRoute, virtualMic: string) {
+export function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRoute, virtualMic: string) {
   let taking: Promise<unknown> | undefined;
   let problem = "";
   let fallback: AudioRoute | undefined;
@@ -366,7 +366,7 @@ function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRout
   };
 }
 
-function writeToVoice(voice: ReturnType<typeof spawn> | null, payload: Record<string, unknown>): void {
+export function writeToVoice(voice: ReturnType<typeof spawn> | null, payload: Record<string, unknown>): void {
   if (!voice || voice.exitCode !== null || !voice.stdin || voice.stdin.destroyed || !voice.stdin.writable) {
     return;
   }
@@ -377,7 +377,7 @@ function writeToVoice(voice: ReturnType<typeof spawn> | null, payload: Record<st
   }
 }
 
-async function acquireLiveCallLifecycle(params: {
+export async function acquireLiveCallLifecycle(params: {
   readonly store: BlueboxStoreHandle;
   readonly callId: string;
   readonly destination: string;
@@ -462,7 +462,7 @@ async function acquireLiveCallLifecycle(params: {
   return { ok: true };
 }
 
-async function releaseLiveCallLifecycle(params: {
+export async function releaseLiveCallLifecycle(params: {
   readonly store: BlueboxStoreHandle;
   readonly callId: string;
   readonly destination: string;
@@ -503,7 +503,7 @@ async function releaseLiveCallLifecycle(params: {
   });
 }
 
-function buildLiveDuplexArgs(params: {
+export function buildLiveDuplexArgs(params: {
   readonly duplexScript: string;
   readonly options: LiveCallCliOptions & { readonly outputDevice: string };
   readonly audioTapBin: string;
@@ -556,7 +556,7 @@ interface MacLineState {
   mayStillFail: boolean;
 }
 
-function newMacLine(line: Pick<MacLineState, "store" | "callId" | "phoneUi" | "route" | "warn">): MacLineState {
+export function newMacLine(line: Pick<MacLineState, "store" | "callId" | "phoneUi" | "route" | "warn">): MacLineState {
   return {
     ...line,
     dialedAt: 0,
@@ -601,7 +601,7 @@ function openTelUri(line: MacLineState, destination: string, onFailure: (detail:
   });
 }
 
-async function soundsLikeACall(route: RouteHelper): Promise<boolean> {
+export async function soundsLikeACall(route: RouteHelper): Promise<boolean> {
   return (await route(["--call-sound"]).catch(() => "")).trim() === "on";
 }
 
@@ -777,7 +777,7 @@ async function askWhetherEndedByHand(line: MacLineState, approvals: ApprovalDesk
   line.hungUpByHand ||= answer.approved && spendApproval(answer.approval, subject);
 }
 
-function untilVoiceEnds(voice: ReturnType<typeof spawn>, ctx: CliContext): Promise<void> {
+export function untilVoiceEnds(voice: ReturnType<typeof spawn>, ctx: CliContext): Promise<void> {
   return new Promise((resolve) => {
     voice.once("error", (err) => {
       ctx.io.writeErr(`[bluebox] Duplex process error: ${err.message}\n`);
@@ -787,7 +787,7 @@ function untilVoiceEnds(voice: ReturnType<typeof spawn>, ctx: CliContext): Promi
   });
 }
 
-async function silenceVoice(voice: ReturnType<typeof spawn> | null): Promise<void> {
+export async function silenceVoice(voice: ReturnType<typeof spawn> | null): Promise<void> {
   if (voice?.pid === undefined || voice.exitCode !== null || voice.signalCode !== null) return;
   const gone = new Promise<void>((resolve) => {
     voice.once("exit", () => resolve());
@@ -798,7 +798,7 @@ async function silenceVoice(voice: ReturnType<typeof spawn> | null): Promise<voi
   await gone;
 }
 
-async function closeMacLine(line: MacLineState): Promise<void> {
+export async function closeMacLine(line: MacLineState): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     await line.pressing;
     const { opened } = line;

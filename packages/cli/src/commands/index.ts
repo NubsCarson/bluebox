@@ -11,6 +11,7 @@ import { keyCommand } from "./key.ts";
 import { mcpCommand } from "./mcp.ts";
 import { numbersCommand } from "./numbers.ts";
 import { pairCommand } from "./pair.ts";
+import { pickUpCommand } from "./pick-up.ts";
 import { policyCommand } from "./policy.ts";
 import { serveCommand } from "./serve.ts";
 import { setupCommand } from "./setup.ts";
@@ -27,6 +28,7 @@ export const commands: readonly RegisteredCommand[] = [
   voiceCommand,
   brainCommand,
   callCommand,
+  pickUpCommand,
   contactsCommand,
   numbersCommand,
   policyCommand,
