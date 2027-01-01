@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say voice="Polly.Matthew">Please hold. Somebody will be with you shortly.</Say>
+  <Play>https://raw.githubusercontent.com/NubsCarson/bluebox/wip/calls-newest/scripts/first-real-test/line/hold-music.mp3</Play>
+  <Say voice="Polly.Matthew">Your call is important to us. Please stay on the line.</Say>
+  <Play>https://raw.githubusercontent.com/NubsCarson/bluebox/wip/calls-newest/scripts/first-real-test/line/hold-music.mp3</Play>
+  <Pause length="1" />
+  <Say voice="Polly.Joanna">Hi, Oak Street Dental, this is Priya. How can I help you?</Say>
+  <Pause length="10" />
+  <Say voice="Polly.Joanna">Tomorrow we are open from nine to four.</Say>
+  <Pause length="8" />
+  <Say voice="Polly.Joanna">You are very welcome! Bye! Okay, bye now! Have a good one! Bye bye!</Say>
+  <Pause length="8" />
+  <Hangup />
+</Response>
