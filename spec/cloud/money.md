@@ -282,6 +282,38 @@ pure val eval_witness_sometimesTwoJobsRunAtOnce = (
 )
 ```
 
+### Each charge says what it was for and counts it in its own unit
+
+The list of charges on the account page names every charge: speaking in letters, listening in seconds, calling in paid seconds, and thinking in the tokens that were read and written together. No two kinds of work share a name. The free seconds of a call are not in its charge, so they are not counted there.
+
+```quint
+type ChargedFor = SpokenLetters | HeardSeconds | CallSeconds | Tokens
+type ChargeName = Speaking | Listening | Calling | Thinking
+type ChargeUnit = Letter | Second | PaidSecond | Token
+
+pure def chargeName(what: ChargedFor): ChargeName =
+  match what {
+    | SpokenLetters => Speaking
+    | HeardSeconds => Listening
+    | CallSeconds => Calling
+    | Tokens => Thinking
+  }
+
+pure def chargeUnit(what: ChargedFor): ChargeUnit =
+  match what {
+    | SpokenLetters => Letter
+    | HeardSeconds => Second
+    | CallSeconds => PaidSecond
+    | Tokens => Token
+  }
+
+pure def lawNoTwoKindsOfWorkShareAName(what: ChargedFor, other: ChargedFor): bool =
+  what != other implies (
+    chargeName(what) != chargeName(other) and
+    chargeUnit(what) != chargeUnit(other)
+  )
+```
+
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
 An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. After 100 failed jobs on one day the account starts no more until midnight UTC, so jobs that fail and cost nothing cannot use up the day of everybody. Stop is the customer's own switch. Freeze is the owner's, and it also ends a hosted call that the account has running. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.

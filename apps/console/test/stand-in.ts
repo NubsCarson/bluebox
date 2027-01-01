@@ -1,6 +1,7 @@
 import {
   CLOUD_CALL_OPENING,
   CLOUD_ITEMS,
+  CLOUD_LIMITS,
   CLOUD_METERS,
   CLOUD_OWN_VOICE,
   CLOUD_REFUSALS,
@@ -90,6 +91,7 @@ export class StandIn {
     speakingOpen: true,
     listeningOpen: false,
     callsOpen: true,
+    thinkingOpen: false,
     dayTotal: 1_230_000,
     dayLimit: 50_000_000,
     accounts: 1,
@@ -125,7 +127,7 @@ export class StandIn {
   }
 
   offer(): OfferView {
-    const { linksOpen, speakingOpen, listeningOpen, stopped, dayLimit, supportEmail } = this.desk;
+    const { linksOpen, speakingOpen, listeningOpen, thinkingOpen, stopped, dayLimit, supportEmail } = this.desk;
     return {
       signupsOpen: this.signupsOpen,
       robotCheck: this.desk.robotCheckReady ? ROBOT_SITE_KEY : null,
@@ -138,7 +140,7 @@ export class StandIn {
         creditMicros: Plans.creditMicros(item),
         links: Plans.linksIncluded(item),
         monthly: Plans.isMonthly(item),
-        offered: Plans.isOffered(item, true, linksOpen, speakingOpen || listeningOpen),
+        offered: Plans.isOffered(item, true, linksOpen, speakingOpen || listeningOpen || thinkingOpen),
       })),
       prices: CLOUD_METERS.map((meter) => ({
         meter,
@@ -170,7 +172,7 @@ export class StandIn {
       owner: email === OWNER,
       mayAddKeys: true,
       passkeys: [],
-      projects: [{ id: "prj_1", name: "My first project", keys: [], links: [] }],
+      projects: [{ id: "prj_1", name: "My first project", keys: [], keyCodeWaiting: false, links: [] }],
     };
     return this.signedIn;
   }
@@ -208,6 +210,8 @@ export class StandIn {
   }
 
   #codes = 0;
+  #keyCodes = 0;
+  #keyCode: { readonly code: string; readonly projectId: string; readonly name: string } | undefined;
 
   readonly #handlers: Handlers = {
     "GET /api/cloud/offer": () => this.offer(),
@@ -226,6 +230,21 @@ export class StandIn {
       return known?.passkeys.some((passkey) => passkey.id === id) ? (this.signedIn = known) : refuse("NOT_ALLOWED");
     },
     "POST /api/cloud/links/claim": () => refuse("NOT_FOUND"),
+    "POST /api/cloud/keys/claim": ({ code }) => {
+      const waiting = this.#keyCode;
+      if (this.signedIn === null || waiting?.code !== code) return refuse("NOT_ALLOWED");
+      this.#keyCode = undefined;
+      this.#change((project) =>
+        project.id === waiting.projectId
+          ? {
+              ...project,
+              keyCodeWaiting: false,
+              keys: [...project.keys, { id: this.#id("key"), name: waiting.name, lastFour: NEW_KEY.slice(-4), createdAt: NOW, usedAt: null }],
+            }
+          : project,
+      );
+      return { key: NEW_KEY };
+    },
     "GET /api/cloud/account": () => this.#person(),
     "DELETE /api/cloud/account": () => {
       this.signedIn = null;
@@ -253,7 +272,7 @@ export class StandIn {
     },
     "POST /api/cloud/projects": ({ name }) => {
       const person = this.#person();
-      this.signedIn = { ...person, projects: [...person.projects, { id: this.#id("prj"), name, keys: [], links: [] }] };
+      this.signedIn = { ...person, projects: [...person.projects, { id: this.#id("prj"), name, keys: [], keyCodeWaiting: false, links: [] }] };
       return this.signedIn;
     },
     "POST /api/cloud/projects/:id/keys": ({ name }, { id }) => ({
@@ -266,6 +285,17 @@ export class StandIn {
     }),
     "DELETE /api/cloud/keys/:id": (_, { id }) =>
       this.#change((project) => ({ ...project, keys: project.keys.filter((apiKey) => apiKey.id !== id) })),
+    "POST /api/cloud/keys/code": ({ projectId = "", name = "" }) => {
+      if (!this.#person().mayAddKeys) return refuse("SIGN_IN_AGAIN");
+      this.#keyCodes += 1;
+      const code = `PROGR-AM23${String(this.#keyCodes)}`;
+      this.#keyCode = { code, projectId, name };
+      return {
+        code,
+        expiresAt: NOW + CLOUD_LIMITS.connectCodeSeconds,
+        account: this.#change((project) => (project.id === projectId ? { ...project, keyCodeWaiting: true } : project)),
+      };
+    },
     "POST /api/cloud/projects/:id/links": ({ name }, { id }) => {
       if (!this.wallet.plan.open) return refuse("NO_PLAN");
       if (this.#person().projects.some(({ links }) => links.length > 0)) {
@@ -353,6 +383,8 @@ export class StandIn {
     },
     "GET /api/cloud/desk": () => this.desk,
     "POST /api/cloud/desk/switch": ({ name, on }) => {
+      const parts = this.desk.missing.find((door) => door.name === name)?.parts ?? [];
+      if (on && !Plans.worksNow(on, parts.length)) return refuse("NOT_OPEN", `This cannot work yet. Missing: ${parts.join(", ")}.`);
       this.desk = { ...this.desk, [name]: on };
       return this.desk;
     },
@@ -415,7 +447,7 @@ export class StandIn {
   }
 
   #allowed(name: string, headers: Headers): RefusalCode | undefined {
-    const open = ["offer", "codes", "sessions", "passkeys/challenge", "passkeys/sign-in", "links/claim"];
+    const open = ["offer", "codes", "sessions", "passkeys/challenge", "passkeys/sign-in", "links/claim", "keys/claim"];
     if (open.some((path) => name === `GET /api/cloud/${path}` || name === `POST /api/cloud/${path}`)) return undefined;
     if (this.signedIn === null) return "SIGN_IN";
     if (!name.startsWith("GET ") && headers.get("x-bluebox") !== "1") return "NOT_ALLOWED";

@@ -155,11 +155,18 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await owner.open("/desk");
   await owner.sees("Owner page");
   await owner.shoot("desk-closed");
-  for (const door of ["sign-ups", "links", "speaking"]) {
+  await owner.sees("TWILIO_ACCOUNT_SID");
+  await owner.press("Open calls");
+  await owner.sees("This cannot work yet. Missing: TWILIO_ACCOUNT_SID");
+  await owner.button("Open thinking").waitFor();
+  for (const door of ["sign-ups", "links", "speaking", "thinking"]) {
     await owner.press(`Open ${door}`);
     await owner.button(`Close ${door}`).waitFor();
   }
-  say("owner: signed in with an emailed code, found nothing for sale, and opened sign-ups, links and speaking");
+  await owner.open("/desk");
+  await owner.button("Close thinking").waitFor();
+  await owner.shoot("desk-open");
+  say("owner: signed in with an emailed code, found nothing for sale, and opened sign-ups, links, speaking and thinking");
 
   await ann.open("/prices");
   await ann.seesPrices();
@@ -290,6 +297,41 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.open("/billing");
   await ann.button("Pay for Link at Stripe").waitFor();
   say("back: the same email starts on hold until the owner lifts it");
+
+  await ann.open("/billing?item=TopUp10");
+  await ann.buy("Top-up $10");
+  await ann.open("/account");
+  await ann.write("Name of the program", "Bluebox on my Mac");
+  await ann.press("Make a sign-in code");
+  const waiting = ann.page.getByText(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  const code = (await waiting.textContent()) ?? "";
+  await ann.sees("It works once, for 10 minutes, until");
+  await ann.shoot("account-program-code");
+  await outside.goto(town.ownPage());
+  await outside.getByLabel("Sign-in code").fill(code);
+  await outside.getByLabel("Sign-in code").press("Enter");
+  await outside.getByText("Signed in. Bluebox thinks with the hosted model").waitFor();
+  await ann.sees("Bluebox on my Mac");
+  await waiting.waitFor({ state: "detached" });
+  const ask = async (answer: string) => {
+    await outside.getByLabel("What do you want").fill("Ask the dentist when they open.");
+    await outside.getByRole("button", { name: "Send" }).click();
+    await outside.getByText(answer).waitFor();
+  };
+  await outside.getByRole("button", { name: "New call" }).click();
+  await ask("I could not work that out.");
+  await ann.open("/account");
+  await ann.sees("Thinking, 1,280 tokens read and written");
+  assert.equal(await ann.page.getByText("Listening,").count(), 0);
+  await ann.shoot("account-thinking");
+  await ann.press("Remove the key Bluebox on my Mac", "Yes, remove it");
+  await ann.button("Remove the key Bluebox on my Mac").waitFor({ state: "detached" });
+  await ask("This key does not work.");
+  say("program: ann's own Bluebox signed in with a code, thought with the hosted model, was charged for thinking, and was refused when its key was removed");
+  await owner.open("/desk");
+  await owner.press("Close thinking");
+  await owner.button("Open thinking").waitFor();
+  say("owner: closed thinking again");
 }
 
 if (pictures !== undefined) fs.mkdirSync(pictures, { recursive: true });

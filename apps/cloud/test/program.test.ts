@@ -220,6 +220,11 @@ test("The customer's own day limit counts a call and thinking together, and what
   expect(await lastLine().end("completed", 60)).toBe(204);
   const call = Plans.callChargeMicros(60, 0);
   expect((await who.ask("GET /api/cloud/wallet")).body).toMatchObject({ usedToday: call + THOUGHT, held: 0, left: PAID - call - THOUGHT });
+  // spec/cloud/money.md, "Story: Pay first, then use / Each charge says what it was for and counts it in its own unit"
+  expect((await who.ask("GET /api/cloud/wallet")).body.lines.filter(({ kind }) => kind === "finish").map(({ meter, units, amount }) => [meter, units, amount])).toEqual([
+    ["CallSeconds", 60, call],
+    ["Tokens", READ + WRITTEN, THOUGHT],
+  ]);
   expect((await think(key)).status).toBe(200);
   expect((await start(who)).error).toBe("DAY_LIMIT");
   expect(await dayTotal()).toBe(call + 2 * THOUGHT);

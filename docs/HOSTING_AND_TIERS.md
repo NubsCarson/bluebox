@@ -171,7 +171,7 @@ None of this has run against real Twilio, Cartesia, Anthropic or Cloudflare yet.
 
 **The owner has not accepted this service, its two prices or its rules yet.** It is written and tested, and it stays closed.
 
-The language model that plans and speaks a call can run here, paid from the same wallet. The owner switches it on by itself, as `thinkingOpen`. The request and the answer have the shape of OpenAI's chat completions, so a program that speaks to OpenAI needs only another address and key:
+The language model that plans and speaks a call can run here, paid from the same wallet. The owner opens and closes it by itself on `/desk`, like the other services. The request and the answer have the shape of OpenAI's chat completions, so a program that speaks to OpenAI needs only another address and key:
 
 ```sh
 curl https://cloud.blueboxphone.com/v1/chat/completions -H "Authorization: Bearer YOUR_KEY" \
@@ -190,10 +190,10 @@ Cloudflare lists this model at $0.293 for a million tokens read and $2.253 for a
 
 A program on the person's own computer, such as a Mac app, gets its key this way:
 
-1. A page of ours, where the person is signed in, sends `POST /api/cloud/keys/code` with `{}`, or with a `name` for the key and the `projectId` it belongs to. It needs a sign-in from the last hour. The answer is `{"code": "ABCDE-23456", "expiresAt": 1700000000}`. The page shows the code.
+1. On `/account`, under "Sign in a program", the signed-in person names the program and presses "Make a sign-in code". The page sends `POST /api/cloud/keys/code` with the `name` and the `projectId` the key belongs to. It needs a sign-in from the last hour. The answer has the `code`, when it ends as `expiresAt`, and the `account`. The page shows the code until it is used or over.
 2. The person types the code into the program. The program sends `POST /api/cloud/keys/claim` with `{"code": "ABCDE-23456"}` and gets `{"key": "bbx_key_…"}`.
 
-The code works once, for ten minutes, and a new code ends the one before it. Signing out on every device ends it too. One visitor can try 30 codes an hour. The key is in the list on `/account` like every other and can be removed there at once. No page shows such a code yet: see [What has run for real, and what has not](#what-has-run-for-real-and-what-has-not).
+The code works once, for ten minutes, and a new code ends the one before it. Signing out on every device ends it too. One visitor can try 30 codes an hour. The key is in the list on `/account` like every other and can be removed there at once.
 
 The Mac app takes the code on its tab "Calls for You". It asks `https://cloud.blueboxphone.com`, or the address in `BLUEBOX_CLOUD` when you run a service of your own.
 
@@ -348,7 +348,7 @@ So nobody knows yet how fast a hosted call answers, how it sounds, whether it co
 **Still open:**
 
 - How that model takes earlier tool calls and tool results, and whether it always counts its tokens, is not tried. An answer without a token count is treated as failed and costs nothing.
-- The pages do not know thinking yet. `/desk` has no switch for it, so the owner opens it with `POST /api/cloud/desk/switch` and `{"name": "thinkingOpen", "on": true}`. The prices on the front page have no row for it, `/account` writes a thinking charge as listening, and no page shows the code for a program.
+- The prices on the front page have no row for thinking yet, because the owner has not accepted them.
 - The robot check was tried with Cloudflare's published test keys only, never with a real widget. Behind it are limits: for each visitor, for each mailbox (a plus sign or dots in the address do not make a new one), 200 letters a day to new people and 1,000 a day in all. The owner page tells you when a limit for the day is reached.
 - A person on hold can still come back with another email address. The Radar rule above catches a card that was disputed. You have to switch it on.
 - The passkey check is our own code. Somebody else should review it.

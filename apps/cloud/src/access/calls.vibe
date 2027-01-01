@@ -164,7 +164,8 @@ export const accessPersonCalls: PersonHandlers<
     if (projectId !== undefined && typeof projectId !== "string") {
       throw new Refused({ code: "BAD_REQUEST" })
     }
-    return { gives: try newKeyCode(asked.env.DB, person, projectId, try readName(name), asked.now) }
+    const made = try newKeyCode(asked.env.DB, person, projectId, try readName(name), asked.now)
+    return { gives: { ...made, account: try viewAccount(asked.env, person, asked.now) } }
   },
 }
 

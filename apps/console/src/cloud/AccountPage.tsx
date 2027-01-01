@@ -72,7 +72,11 @@ function MoneyWindow({ money, offer }: { readonly money: WalletView; readonly of
 function KeyRow({ apiKey }: { readonly apiKey: KeyView }) {
   const work = useWork();
   return (
-    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
+    <li
+      data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
+      data-quint="removeKey"
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3"
+    >
       <span className="min-w-0">
         <span className="block font-bold break-words">{apiKey.name}</span>
         <span className="block text-muted-foreground">
@@ -227,6 +231,52 @@ function LinkRow({ link, freshCode, mayAddKeys }: { readonly link: LinkView; rea
   );
 }
 
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+function Programs({ project, mayAddKeys }: { readonly project: ProjectView; readonly mayAddKeys: boolean }) {
+  const [made, setMade] = useState<{ readonly code: string; readonly expiresAt: number }>();
+  const work = useWork();
+  return (
+    <section
+      aria-label={`Programs in ${project.name}`}
+      data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
+      data-quint="mayDoAccountWork"
+      className="flex flex-col gap-3 border-t-2 border-border pt-4"
+    >
+      <h4 className="font-bold">Sign in a program</h4>
+      <p>
+        The Bluebox on your own computer signs in with a code, and gets a key of its own. This works for the Mac app and for{" "}
+        <code data-sys="monaco">bluebox serve</code>. The key is then in the list above, and you can remove it there.
+      </p>
+      {made !== undefined && project.keyCodeWaiting ? (
+        <div data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"' data-quint="waitingCodeWorks">
+          <ShownOnce title="Your sign-in code" text={made.code} copyLabel="Copy the sign-in code">
+            It works once, for {String(CLOUD_LIMITS.connectCodeSeconds / 60)} minutes, until {momentWords(made.expiresAt)}. A new code
+            ends this one. In your own Bluebox, open Calls for You and enter it under Sign in. We cannot show it again.
+          </ShownOnce>
+        </div>
+      ) : null}
+      {mayAddKeys ? (
+        <NameForm
+          label="Name of the program"
+          button="Make a sign-in code"
+          hint="Bluebox on my Mac"
+          busy={work.busy}
+          onName={(name, form) =>
+            work.run("POST /api/cloud/keys/code", { asks: { projectId: project.id, name } }, ({ code, expiresAt, account }) => {
+              setMade({ code, expiresAt });
+              showAccount(account);
+              arrivals.reload();
+            }, form)
+          }
+        />
+      ) : (
+        <SignInAgain what="A sign-in code for a program" next="/account" />
+      )}
+      <Problem message={work.problem} />
+    </section>
+  );
+}
+
 function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView; readonly mayAddKeys: boolean }) {
   const [newKey, setNewKey] = useState<string>();
   const [newLink, setNewLink] = useState<{ readonly id: string | undefined; readonly code: string }>();
@@ -307,6 +357,7 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
           <SignInAgain what="A new key" next="/account" />
         )}
         <Problem message={keyWork.problem} />
+        <Programs project={project} mayAddKeys={mayAddKeys} />
       </section>
     </SystemWindow>
   );
@@ -322,7 +373,7 @@ function ChargesWindow() {
   return (
     <SystemWindow title="Charges" ariaLabel="Charges" paneClassName="p-5 sm:p-7">
       {charges.length === 0 ? <p>No money has come in or gone out yet.</p> : null}
-      <ul>
+      <ul data-story='spec/cloud/money.md, "Story: Pay first, then use"' data-quint="chargeName">
         {charges.map(({ at, what, amount }, index) => (
           <li
             // eslint-disable-next-line @eslint-react/no-array-index-key -- wallet lines carry no id and are only shown

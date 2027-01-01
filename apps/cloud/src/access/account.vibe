@@ -51,9 +51,11 @@ export effect function viewAccount(
          WHERE account_id = ? AND removed_at IS NULL ORDER BY rowid`,
         accountId,
       ),
-      projects: many<{ readonly id: string; readonly name: string }>(
+      projects: many<{ readonly id: string; readonly name: string; readonly codes: number }>(
         db,
-        "SELECT id, name FROM projects WHERE account_id = ? ORDER BY rowid",
+        `SELECT id, name, (SELECT COUNT(*) FROM key_codes WHERE project_id = projects.id AND expires_at > ?) AS codes
+         FROM projects WHERE account_id = ? ORDER BY rowid`,
+        now,
         accountId,
       ),
       keys: many<KeyRow>(
@@ -74,8 +76,9 @@ export effect function viewAccount(
     owner: person.owner,
     mayAddKeys: isFresh(person.signedInAt, now),
     passkeys,
-    projects: projects.map((project) => ({
+    projects: projects.map(({ codes, ...project }) => ({
       ...project,
+      keyCodeWaiting: codes > 0,
       keys: keys.filter((key) => key.projectId === project.id).map(({ projectId: _, ...key }) => key),
       links: links.filter((link) => link.projectId === project.id).map(({ projectId: _, ...link }) => link),
     })),

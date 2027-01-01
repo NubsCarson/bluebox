@@ -33,6 +33,7 @@ export interface Town {
   readonly mail: FakeMail;
   readonly tell: (messages: readonly StripeMessage[]) => Promise<readonly number[]>;
   readonly connect: (command: string) => Promise<string>;
+  readonly ownPage: () => string;
   readonly close: () => Promise<void>;
 }
 
@@ -109,7 +110,7 @@ export async function openTown(): Promise<Town> {
   }
 
   const ownBluebox = (...args: readonly string[]) => [BLUEBOX, ...args, "--data-dir", path.join(home, "bluebox")];
-  const ownEnv = { ...process.env, HOME: home };
+  const ownEnv = { ...process.env, HOME: home, BLUEBOX_CLOUD: SERVICE };
   return {
     stripe,
     mail,
@@ -137,6 +138,8 @@ export async function openTown(): Promise<Town> {
       await until(async () => (await fetch(`http://127.0.0.1:${own}/health`)).ok, "The pretend computer's Bluebox");
       return said;
     },
+    ownPage: () =>
+      `http://127.0.0.1:${String(PORTS.bluebox)}/console#key=${fs.readFileSync(path.join(home, "bluebox/console-key"), "utf8").trim()}`,
     close,
   };
 }
