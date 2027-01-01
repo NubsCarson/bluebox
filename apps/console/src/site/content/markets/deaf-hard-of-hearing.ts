@@ -3,14 +3,10 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "deaf-hard-of-hearing",
   name: "Deaf and hard of hearing",
-  keyword: "phone calls for deaf people",
   keywords: [
-    "how do phone calls work for deaf people",
-    "relay phone call for deaf",
-    "phone caption calls for deaf",
     "phone calls for hearing impaired",
     "phone calls with a stutter",
-    "how do deaf people make phone calls",
+    "make a phone call by typing",
   ],
   title: "Phone calls for deaf people, made by Bluebox | Bluebox",
   description:
@@ -18,7 +14,7 @@ export const market: Market = {
   headline: "Type the request. Read the answer.",
   sub: "Bluebox makes the phone call, speaks and listens for you, then tells you in text what was said.",
   asks: [
-    "Call the pharmacy and ask if my prescription is in stock.",
+    "Call the bakery and ask if my cake is ready for pickup.",
     "Call the restaurant and book a table for four on Friday at 7 pm.",
     "Call the garage and ask if my car is ready and what I owe.",
   ],

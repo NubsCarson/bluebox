@@ -1,15 +1,13 @@
 import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import { surroundings } from "./place.ts";
+import { placeForNow, surroundings } from "./place.ts";
 import { countVisits } from "./site/analytics.ts";
-import { metaAt } from "./site/meta.ts";
+import { NOT_FOUND, metaAt } from "./site/meta.ts";
 import "./main.css";
 
 const page = metaAt(window.location.pathname);
-if (page !== undefined) {
-  document.title = page.title;
-}
+document.title = (page ?? NOT_FOUND).title;
 
 surroundings.subscribe(() => {
   const here = surroundings.get();
@@ -18,9 +16,11 @@ surroundings.subscribe(() => {
 
 const rootElement = document.getElementById("root");
 if (rootElement) {
-  createRoot(rootElement).render(
+  const app = (
     <StrictMode>
       <App />
-    </StrictMode>,
+    </StrictMode>
   );
+  if (rootElement.hasChildNodes() && placeForNow() === "PublicSite") hydrateRoot(rootElement, app);
+  else createRoot(rootElement).render(app);
 }

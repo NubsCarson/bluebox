@@ -3,33 +3,32 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "customer-service",
   name: "Customer service",
-  keyword: "ai to wait on hold for me",
   keywords: [
-    "app that waits on hold for you",
-    "ai to call customer service",
     "ai that makes phone calls for me",
+    "ai to call customer service for me",
     "someone to call and cancel my subscription",
-    "ai to call my internet provider",
-    "ai to call the airline for a refund",
+    "ai to call about my order",
+    "ai to call a company for me",
+    "call customer service without talking",
   ],
-  title: "AI to Wait on Hold for Me and Make the Call | Bluebox",
+  title: "AI to Call Customer Service for You | Bluebox",
   description:
-    "Bluebox calls the airline, bank or internet provider for you, waits, does the talking and tells you what was said. Your first 15 minutes are free.",
-  headline: "Skip the hold music. Bluebox makes the call.",
-  sub: "Type what you need from the airline, bank or provider, and get back what they said.",
+    "Bluebox calls the shop, the repair company or the front desk for you, asks your question and tells you what they said. Your first 15 minutes are free.",
+  headline: "Get the answer without making the call",
+  sub: "Type the number and what you need to know. Bluebox calls, asks, and tells you what they said.",
   asks: [
-    "Call my internet provider and cancel my plan at the end of this billing cycle.",
-    "Call the airline and ask where my refund for the cancelled flight is.",
-    "Call the DMV office and ask what documents I need to renew in person.",
+    "Call the furniture store and ask when my sofa will be delivered.",
+    "Call the repair shop and ask if the part for my dishwasher has come in.",
+    "Call my gym and ask what I need to do to cancel at the end of the month.",
   ],
   points: [
     {
-      title: "It waits, not you",
-      body: "Bluebox sits through the phone menu and the hold music.",
+      title: "It does the talking",
+      body: "Bluebox makes your request to the person who answers, using the details you typed.",
     },
     {
-      title: "It does the talking",
-      body: "It makes your request to the person who answers, using the details you typed.",
+      title: "It sounds like you",
+      body: "Record a short sample once. Bluebox makes your calls in your own voice.",
     },
     {
       title: "You get the answer",
@@ -43,7 +42,7 @@ export const market: Market = {
     },
     {
       q: "Who can it call?",
-      a: "Airlines, banks, internet providers, government offices: any ordinary number you give it.",
+      a: "Shops, repair companies, gyms, front desks, local offices: any ordinary number where a person picks up. It does not wait on hold or work through a phone menu.",
     },
     {
       q: "Which numbers can it call?",

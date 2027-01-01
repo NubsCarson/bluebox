@@ -6,7 +6,7 @@ export interface Faq {
 export interface Market {
   readonly slug: string;
   readonly name: string;
-  readonly keyword: string;
+  readonly keyword?: string;
   readonly keywords: readonly string[];
   readonly title: string;
   readonly description: string;
@@ -18,11 +18,24 @@ export interface Market {
   readonly post: string;
 }
 
+export interface Table {
+  readonly head: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
 export type Block =
   | { readonly h2: string }
   | { readonly p: string }
   | { readonly ul: readonly string[] }
-  | { readonly ol: readonly string[] };
+  | { readonly ol: readonly string[] }
+  | { readonly table: Table };
+
+export function wordsOf(block: Block): readonly string[] {
+  if ("h2" in block) return [block.h2];
+  if ("p" in block) return [block.p];
+  if ("table" in block) return [...block.table.head, ...block.table.rows.flat()];
+  return "ul" in block ? block.ul : block.ol;
+}
 
 export interface Post {
   readonly slug: string;

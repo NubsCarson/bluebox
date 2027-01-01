@@ -3,15 +3,15 @@ import type { Post } from "../types.ts";
 export const post: Post = {
   slug: "why-adhd-makes-phone-calls-hard",
   market: "adhd-autism",
-  keyword: "why are phone calls so hard with adhd",
-  title: "Why are phone calls so hard with ADHD? What actually helps",
+  keyword: "adhd phone call avoidance",
+  title: "ADHD Phone Call Avoidance: Why It Happens, How to Get It Done",
   description:
-    "Phone calls stack task initiation, working memory and listening into one live moment. Here is why that is hard with ADHD or autism, and what helps.",
+    "Why people with ADHD avoid phone calls, a five-minute way to get one done, a script to read out loud, and the ways around the call.",
   date: "2026-12-30",
   summary:
-    "Phone calls are hard with ADHD because one call asks for several executive function skills at once: getting started, holding details in mind, following speech with no visual backup, and answering in real time. Scripts, notes, scheduled call times and written alternatives take most of that load away.",
+    "ADHD phone call avoidance is common because one call asks for several executive function skills at once: getting started, holding details in mind, following speech with no visual backup, and answering in real time. Scripts, notes, scheduled call times and written alternatives take most of that load away.",
   body: [
-    { h2: "Why are phone calls so hard with ADHD?" },
+    { h2: "Why do people with ADHD avoid phone calls?" },
     {
       p: "A phone call looks like one small task. It is really several at once. You have to start it, remember why you called, listen to a voice with nothing to look at, hold on to what was said, and reply right away. Each of those leans on executive function, the set of brain functions that [CHADD, the US ADHD organization](https://chadd.org/about-adhd/executive-function-skills/), describes as activating, organizing, integrating and managing other functions.",
     },
@@ -30,7 +30,7 @@ export const post: Post = {
       p: "Another cluster on CHADD's list is using working memory and accessing recall. On a call, working memory carries everything. The date they offered, the reference number, the thing you meant to ask next. Nothing stays on a screen for you to check.",
     },
     {
-      p: "Listening itself can be the hard part. In [a 2026 article](https://add.org/adhd-and-auditory-processing/), the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among common workplace challenges. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
+      p: "Listening itself can be the hard part. In [a 2026 article](https://add.org/adhd-and-auditory-processing/), the Attention Deficit Disorder Association (ADDA) says ADHD and auditory processing issues are linked but are not the same thing, and it lists following phone calls and virtual meetings among the things adults with auditory processing difficulties may struggle with at work. Phone audio removes lip movement, facial expression and captions, so there is nothing to fall back on if your attention slips for a second.",
     },
     { h2: "Autism and phone calls" },
     {
@@ -38,6 +38,19 @@ export const post: Post = {
     },
     {
       p: "The authors concluded that services should move away from relying on phone calls and offer written options such as email and live messaging. That frames the issue well. The difficulty is not a defect in the caller. It is a mismatch between one narrow channel and the way a person communicates best. Some people are both autistic and ADHD, and may recognize both sets of reasons.",
+    },
+    { h2: "A five-minute way to get the call done" },
+    {
+      p: "This is a routine, not a treatment. It is built to shrink the start, because the start is where most calls die.",
+    },
+    {
+      ol: [
+        "Minute one: open a note and type who you are calling and the one thing you want.",
+        "Minute two: add the number and the two or three facts they will ask for.",
+        "Minute three: write your first sentence word for word.",
+        "Minute four: decide what you will accept, such as any morning next week.",
+        "Minute five: dial, and read the first sentence. If nobody answers, write the time you will try again and stop.",
+      ],
     },
     { h2: "What helps before, during and after a call" },
     {
@@ -70,6 +83,10 @@ export const post: Post = {
     {
       p: "At work, the [Job Accommodation Network](https://askjan.org/disabilities/Attention-Deficit-Hyperactivity-Disorder-AD-HD.cfm) (JAN), a US service that advises on workplace accommodations, lists options for ADHD that include written instructions, a quiet workspace, noise cancellation, to-do lists and reminders. ADDA says formal accommodations need documentation from your doctor. Rights and processes differ by country and employer, so check what applies to you. Nothing here is medical or legal advice. If you think you may have ADHD, NIMH says it is never too late to seek a diagnosis.",
     },
+    { h2: "Ask somebody else to make it" },
+    {
+      p: "Handing over a call is a fair choice, not a failure. Ask a partner or a friend to make the one you dread and take on a task of theirs in return. Give them the note from the five-minute routine. If you would rather compare the AI services that place calls, read [our comparison of the assistants](/blog/ai-that-makes-phone-calls-for-you).",
+    },
     { h2: "Or let Bluebox make the call" },
     {
       p: "If the call is a plain errand, you can hand it off. With Bluebox, you type what you need, such as asking your doctor's office for an appointment next week. Bluebox places the call, does the talking, and tells you what was said. It can use a clone of your own voice or a ready-made one. Every call opens by saying it is an AI assistant calling on your behalf. The first 15 minutes are free.",
@@ -77,8 +94,8 @@ export const post: Post = {
   ],
   faq: [
     {
-      q: "Is avoiding phone calls an ADHD thing?",
-      a: "It is common among people with ADHD, though it is not a diagnostic sign. Calls combine getting started, working memory and live listening, which are executive function skills that CHADD says are closely tied to ADHD.",
+      q: "Do people with ADHD dislike talking on the phone?",
+      a: "Many do, though it is not a diagnostic sign. Calls combine getting started, working memory and live listening, which are executive function skills that CHADD says are closely tied to ADHD.",
     },
     {
       q: "Why can I text but not call?",

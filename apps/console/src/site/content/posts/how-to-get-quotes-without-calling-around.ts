@@ -44,7 +44,7 @@ export const post: Post = {
         "Email each business directly, or use the contact form on its own website, and paste in your job description.",
         "Text, if the business lists a number for texts.",
         "Say in the message that you prefer a reply in writing.",
-        "For a move, ask for a virtual survey. The federal booklet [Your Rights and Responsibilities When You Move](https://www.law.cornell.edu/cfr/text/49/part-375/appendix-A) says a mover's physical survey can be done on-site or virtually.",
+        "For a move, ask for a virtual survey. The federal booklet [Your Rights and Responsibilities When You Move](https://www.law.cornell.edu/cfr/text/49/appendix-A_to_part_375) says a mover's physical survey can be done on-site or virtually.",
         "Ask people you trust who they used. The FTC recommends starting with recommendations from people you know.",
       ],
     },
@@ -143,7 +143,7 @@ export const post: Post = {
     },
     {
       name: "Cornell Legal Information Institute: 49 CFR Appendix A to Part 375, Your Rights and Responsibilities When You Move",
-      url: "https://www.law.cornell.edu/cfr/text/49/part-375/appendix-A",
+      url: "https://www.law.cornell.edu/cfr/text/49/appendix-A_to_part_375",
     },
   ],
 };

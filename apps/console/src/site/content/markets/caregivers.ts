@@ -3,29 +3,27 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "caregivers",
   name: "Family caregivers",
-  keyword: "making phone calls for elderly parents",
   keywords: [
-    "how to make phone calls on behalf of an elderly parent",
     "calling doctors for an aging parent",
     "help managing phone calls for elderly mother",
-    "can i call medicare for my parent",
     "calling my parent's pharmacy for them",
-    "caregiver phone calls on hold",
+    "phone calls for family caregivers",
   ],
   title: "Help Making Phone Calls for Elderly Parents | Bluebox",
   description:
-    "Bluebox calls your parent's doctor, pharmacy, insurer or utility for you and tells you what was said. Your first 15 minutes of calling are free.",
-  headline: "Fewer hours on hold for your parent's care",
-  sub: "Bluebox calls the doctor's office, pharmacy, insurer or utility you choose, does the talking, and tells you what was said.",
+    "Bluebox calls your parent's doctor, pharmacist or building manager for you and tells you what was said. Your first 15 minutes of calling are free.",
+  headline: "Care for your parent without making every call",
+  sub:
+    "Bluebox calls the doctor's office, neighborhood pharmacy or building manager you choose, does the talking, and tells you what was said.",
   asks: [
     "Call Mom's cardiologist and confirm her appointment on the 14th at 10 am.",
-    "Call Dad's pharmacy and ask if his blood pressure refill is ready for pickup.",
-    "Ask the electric company what form they need to add me to my father's account.",
+    "Call Dad's neighborhood pharmacy and ask if his refill is ready for pickup.",
+    "Call Dad's building manager and ask when the elevator will be fixed.",
   ],
   points: [
     {
-      title: "Hand off the hold time",
-      body: "Bluebox places the call, waits, does the talking, and tells you what was said.",
+      title: "Hand off the call",
+      body: "Type who to call and what to ask. Bluebox places the call and does the talking.",
     },
     {
       title: "It sounds like you",
@@ -44,6 +42,10 @@ export const market: Market = {
     {
       q: "Which calls for a parent work best?",
       a: "Confirming an appointment, checking hours, asking if a refill is ready, or asking what forms an office needs.",
+    },
+    {
+      q: "Can it call Medicare, an insurer or a utility?",
+      a: "Those lines usually answer with a menu, a wait and an identity check, and Bluebox does none of the three. The guide below explains how to get permission on file and call yourself.",
     },
     {
       q: "Which numbers can it call?",

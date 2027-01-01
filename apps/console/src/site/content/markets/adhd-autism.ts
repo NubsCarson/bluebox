@@ -3,29 +3,25 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "adhd-autism",
   name: "ADHD and autism",
-  keyword: "adhd phone call avoidance",
   keywords: [
-    "adhd hate phone calls",
-    "adhd phone call anxiety",
-    "phone anxiety autism",
     "adhd making phone calls",
-    "why are phone calls so hard with adhd",
+    "someone to make phone calls for me adhd",
     "autism phone calls",
   ],
-  title: "ADHD phone call avoidance: Bluebox calls for you | Bluebox",
+  title: "Hand Off the Phone Call You Keep Putting Off | Bluebox",
   description:
-    "For ADHD phone call avoidance: type the call you keep putting off, Bluebox makes it and tells you what was said. First 15 minutes free.",
+    "For ADHD and autistic adults: type the call once while you think of it. Bluebox makes it and tells you what was said. First 15 minutes free.",
   headline: "The call you keep putting off, done.",
   sub: "Type it once while you are thinking of it. Bluebox makes the call and reports back.",
   asks: [
     "Call my doctor's office and ask for a refill appointment next week, mornings only.",
-    "Call the internet company and ask why my bill went up this month.",
+    "Call the bike shop and ask if my repair is finished.",
     "Call the vet and book Luna's annual checkup on any Saturday in March.",
   ],
   points: [
     {
       title: "Start with one sentence",
-      body: "No hold music, no menu, no finding the right moment. You type the request and you are done.",
+      body: "No dialing, no rehearsing, no finding the right moment. You type the request and Bluebox makes the call.",
     },
     {
       title: "Nothing to remember",

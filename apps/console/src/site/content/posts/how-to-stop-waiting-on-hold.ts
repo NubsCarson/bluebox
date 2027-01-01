@@ -80,10 +80,10 @@ export const post: Post = {
     },
     { h2: "Or let Bluebox make the call" },
     {
-      p: "Bluebox makes phone calls for you. You type what you need, such as \"Call my internet provider and cancel my plan at the end of this billing cycle\". Bluebox places the call, does the talking and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf, in a clone of your own voice or a ready-made one. The first 15 minutes are free.",
+      p: "Bluebox makes phone calls for you. You type what you need, such as \"Call my gym and ask what I need to do to cancel at the end of the month\". Bluebox places the call, does the talking and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf, in a clone of your own voice or a ready-made one. The first 15 minutes are free.",
     },
     {
-      p: "The limits are real. Bluebox makes one call at a time, in English, and a call lasts at most 30 minutes, so a very long hold can run out. If the company needs a password or a one-time code, that step is still yours.",
+      p: "The limits are real. Bluebox does not wait on hold or work through a phone menu, so it suits numbers where a person picks up. It makes one call at a time, in English, for up to 30 minutes. The call is recorded, the person who answers is told so at the start, and only you can play the recording. If the company needs a password or a one-time code, that step is still yours.",
     },
   ],
   faq: [

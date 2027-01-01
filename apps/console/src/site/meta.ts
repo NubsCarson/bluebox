@@ -1,5 +1,7 @@
+// spec/console/index.md, "Story: Start calling as myself from any page / A page held back from the launch stays readable and is never offered"
+import { isListed, isOffered } from "../../gen/console.ts";
 import { BLOG, HOME } from "./content/home.ts";
-import { MARKETS, POSTS, marketAt, marketPath, postAt, postPath } from "./content/index.ts";
+import { MARKETS, OFFERED_POSTS, POSTS, isHeldBack, marketAt, marketPath, postAt, postPath } from "./content/index.ts";
 import type { Faq, Market, Post } from "./content/types.ts";
 
 export const SITE_ORIGIN = "https://blueboxphone.com";
@@ -13,6 +15,7 @@ export interface PageMeta {
   readonly title: string;
   readonly description: string;
   readonly index: boolean;
+  readonly heldBack: boolean;
   readonly kind: "website" | "article";
   readonly image: string;
   readonly published?: string;
@@ -28,7 +31,7 @@ const ORGANIZATION: Json = {
   "@id": absolute("/#organization"),
   name: SITE_NAME,
   url: absolute("/"),
-  logo: absolute("/favicon.svg"),
+  logo: absolute("/logo.png"),
 };
 
 function faqPage(faq: readonly Faq[]): Json {
@@ -53,6 +56,7 @@ function homeMeta(): PageMeta {
     title: HOME.title,
     description: HOME.description,
     index: true,
+    heldBack: false,
     kind: "website",
     image: "/og.png",
     jsonLd: [
@@ -86,6 +90,7 @@ function marketMeta(market: Market): PageMeta {
     title: market.title,
     description: market.description,
     index: true,
+    heldBack: isHeldBack(market),
     kind: "website",
     image: `/og/${market.slug}.png`,
     jsonLd: [
@@ -113,6 +118,7 @@ function postMeta(post: Post): PageMeta {
     title: post.title.length > 58 ? post.title : `${post.title} | ${SITE_NAME}`,
     description: post.description,
     index: true,
+    heldBack: isHeldBack(post),
     kind: "article",
     image: `/og/${post.slug}.png`,
     published: post.date,
@@ -146,6 +152,7 @@ function blogMeta(): PageMeta {
     title: BLOG.title,
     description: BLOG.description,
     index: true,
+    heldBack: false,
     kind: "website",
     image: "/og.png",
     jsonLd: [
@@ -155,14 +162,14 @@ function blogMeta(): PageMeta {
         name: BLOG.headline,
         url: absolute("/blog"),
         publisher: { "@id": absolute("/#organization") },
-        blogPost: POSTS.map((post) => ({ "@type": "BlogPosting", headline: post.title, url: absolute(postPath(post.slug)), datePublished: post.date })),
+        blogPost: OFFERED_POSTS.map((post) => ({ "@type": "BlogPosting", headline: post.title, url: absolute(postPath(post.slug)), datePublished: post.date })),
       },
     ],
   };
 }
 
 function plain(path: string, title: string, description: string, index: boolean): PageMeta {
-  return { path, title: `${title} | ${SITE_NAME}`, description, index, kind: "website", image: "/og.png", jsonLd: [] };
+  return { path, title: `${title} | ${SITE_NAME}`, description, index, heldBack: false, kind: "website", image: "/og.png", jsonLd: [] };
 }
 
 const APP_PAGES: readonly PageMeta[] = [
@@ -173,11 +180,22 @@ const APP_PAGES: readonly PageMeta[] = [
   plain("/account", "Account", "Your Bluebox account.", false),
   plain("/calls", "Calls", "Your Bluebox calls.", false),
   plain("/billing", "Billing", "Your Bluebox billing.", false),
+  plain("/approve", "Allow an agent", "Allow an agent to use your Bluebox.", false),
   plain("/desk", "Owner", "Owner's page.", false),
   plain("/console", "Control Panel", "The Bluebox Control Panel.", false),
 ];
 
+export const NOT_FOUND: PageMeta = plain("/404", "Page not found", "This page does not exist.", false);
+
 export const PAGES: readonly PageMeta[] = [homeMeta(), ...MARKETS.map(marketMeta), blogMeta(), ...POSTS.map(postMeta), ...APP_PAGES];
+
+export function mayBeFound(page: PageMeta): boolean {
+  return isOffered(isListed(page !== NOT_FOUND, page.index), page.heldBack);
+}
+
+export function offeredPages(): readonly PageMeta[] {
+  return PAGES.filter(mayBeFound);
+}
 
 export function metaAt(pathname: string): PageMeta | undefined {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;

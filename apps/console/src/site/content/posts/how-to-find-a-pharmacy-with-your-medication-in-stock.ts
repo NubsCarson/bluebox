@@ -3,8 +3,8 @@ import type { Post } from "../types.ts";
 export const post: Post = {
   slug: "how-to-find-a-pharmacy-with-your-medication-in-stock",
   market: "medication",
-  keyword: "how to find a pharmacy with my medication in stock",
-  title: "How to Find a Pharmacy With Your Medication in Stock",
+  keyword: "how to check if a pharmacy has a medication in stock",
+  title: "How to Check If a Pharmacy Has Your Medication in Stock",
   description:
     "Which drugs are short right now, why pharmacies may not share stock by phone, a script for the call, and how transfers work for controlled prescriptions.",
   date: "2026-12-30",
@@ -20,7 +20,7 @@ export const post: Post = {
     },
     { h2: "Which medications are in shortage right now?" },
     {
-      p: "The FDA keeps a public Drug Shortages database. When we checked it on December 30, 2026, it listed several ADHD stimulants as currently in shortage: amphetamine mixed salts tablets, the generic form of Adderall, lisdexamfetamine capsules and chewable tablets, the generic form of Vyvanse, methylphenidate extended-release tablets and extended-release film, and the dextroamphetamine patch.",
+      p: "The FDA keeps a public Drug Shortages database. When we checked it on December 31, 2026, it listed several ADHD stimulants as currently in shortage: amphetamine mixed salts tablets, the generic form of Adderall, lisdexamfetamine capsules and chewable tablets, the generic form of Vyvanse, methylphenidate extended-release tablets and extended-release film, and the dextroamphetamine patch.",
     },
     {
       p: "GLP-1 drugs are a mixed picture. [The FDA says it determined](https://www.fda.gov/drugs/drug-alerts-and-statements/fda-clarifies-policies-compounders-national-glp-1-supply-begins-stabilize) that the tirzepatide shortage was resolved in December 2024 and the semaglutide shortage in February 2025. The same FDA page warns that patients and prescribers may still see intermittent and limited local supply disruptions. Liraglutide injection was still listed as in shortage when we checked.",

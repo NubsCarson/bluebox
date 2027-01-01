@@ -3,14 +3,8 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "small-business",
   name: "Small business",
-  keyword: "ai phone calls for small business",
   keywords: [
-    "ai phone calls for business",
-    "ai for making phone calls",
     "ai to call suppliers for me",
-    "ai appointment confirmation calls",
-    "ai to chase unpaid invoices by phone",
-    "outbound ai calling for small business",
   ],
   title: "AI Phone Calls for Small Business Owners | Bluebox",
   description:

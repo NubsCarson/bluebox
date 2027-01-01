@@ -74,6 +74,36 @@ pure def lawAnOwnCopyStartsInItsOwnControlPanel(hostedAddressKnown: bool): bool 
   startsAt(OwnComputer, hostedAddressKnown) == OpenControlPanel
 ```
 
+### An address without a page says so and is never listed
+
+An address that has no page shows a page that says it was not found, with the same start button, instead of the front page. The public site and the hosted service answer it as not found. Search engines are offered only the pages that anyone may read, so never an address without a page and never a page of an account.
+
+```quint
+pure def isListed(addressHasPage: bool, anyoneMayReadThePage: bool): bool =
+  addressHasPage and anyoneMayReadThePage
+
+pure def lawAnAddressWithoutAPageIsNeverListed(anyoneMayReadThePage: bool): bool =
+  not(isListed(false, anyoneMayReadThePage))
+
+pure def lawAnAccountPageIsNeverListed(addressHasPage: bool): bool =
+  not(isListed(addressHasPage, false))
+```
+
+### A page held back from the launch stays readable and is never offered
+
+The owner can hold a public page back. Anyone who has its address can still read it, and it keeps the same start button. Search engines are asked to leave it out, and the sitemap, the feed, the file for language models, the blog and the footer do not name it. No page that is offered leads to it.
+
+```quint
+pure def isOffered(listed: bool, heldBack: bool): bool =
+  listed and not(heldBack)
+
+pure def lawAHeldBackPageIsNeverOffered(listed: bool): bool =
+  not(isOffered(listed, true))
+
+pure def lawOnlyAListedPageIsOffered(heldBack: bool): bool =
+  not(isOffered(false, heldBack))
+```
+
 ### Visits are counted only on the public pages, and never against a person's wish
 
 The pages count visits only on a page that anyone may read, such as the front page, a guide or the prices, and never on a page of an account. They count only when a measurement id was given when they were built, the address is the public site or the hosted service, and the browser did not ask not to be tracked. A copy on a person's own computer is never counted.

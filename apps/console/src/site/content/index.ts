@@ -31,6 +31,10 @@ import { post as pIsAiColdCallingLegal } from "./posts/is-ai-cold-calling-legal.
 import { post as pAiPhoneCallsForRealEstateAgents } from "./posts/ai-phone-calls-for-real-estate-agents.ts";
 import { post as pAiPhoneCallsForRecruiters } from "./posts/ai-phone-calls-for-recruiters.ts";
 import { post as pAiPhoneCallsForSmallBusiness } from "./posts/ai-phone-calls-for-small-business.ts";
+import { post as pGoogleDuplexAlternative } from "./posts/google-duplex-alternative.ts";
+import { post as pCanChatgptMakePhoneCalls } from "./posts/can-chatgpt-make-phone-calls.ts";
+import { post as pCanGoogleAiMakeACall } from "./posts/can-google-ai-make-a-call.ts";
+import { post as pIsAiCallingIllegal } from "./posts/is-ai-calling-illegal.ts";
 import { post as pHowAiVoiceCloningWorks } from "./posts/how-ai-voice-cloning-works.ts";
 import type { Market, Post } from "./types.ts";
 
@@ -59,6 +63,10 @@ export const MARKETS: readonly Market[] = [
 export const POSTS: readonly Post[] = [
   pHowToGetOverPhoneCallAnxiety,
   pAiThatMakesPhoneCallsForYou,
+  pGoogleDuplexAlternative,
+  pCanChatgptMakePhoneCalls,
+  pCanGoogleAiMakeACall,
+  pIsAiCallingIllegal,
   pHowToFindAPharmacyWithYourMedicationInStock,
   pCanAiMakeRestaurantReservations,
   pHowToBookADoctorsAppointmentWithoutCalling,
@@ -75,6 +83,24 @@ export const POSTS: readonly Post[] = [
   pAiPhoneCallsForSmallBusiness,
   pHowAiVoiceCloningWorks,
 ];
+
+const HELD_BACK: ReadonlySet<Market | Post> = new Set([
+  mCustomerService,
+  mSales,
+  mRealEstate,
+  mRecruiters,
+  mSmallBusiness,
+  pAiPhoneCallsForRealEstateAgents,
+  pAiPhoneCallsForRecruiters,
+  pAiPhoneCallsForSmallBusiness,
+]);
+
+export function isHeldBack(page: Market | Post): boolean {
+  return HELD_BACK.has(page);
+}
+
+export const OFFERED_MARKETS = MARKETS.filter((market) => !isHeldBack(market));
+export const OFFERED_POSTS = POSTS.filter((post) => !isHeldBack(post));
 
 export function marketPath(slug: string): string {
   return slug === CLONE_SLUG ? `/${CLONE_SLUG}` : `/for/${slug}`;

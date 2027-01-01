@@ -3,41 +3,51 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "busy-people",
   name: "Skip the call",
-  keyword: "ai that makes phone calls for you",
+  keyword: "someone to make phone calls for me",
   keywords: [
+    "can i pay someone to make phone calls for me",
+    "is there a service that can make phone calls for you",
+    "get someone to make phone calls for you",
+    "who can make phone calls for me",
     "ai app that makes phone calls for you",
-    "ai that can make phone calls for me",
-    "ai agent to make phone calls for you",
-    "have ai make phone calls for you",
-    "ai personal assistant that makes calls",
-    "ai phone call assistant free",
-    "ai phone call assistant iphone",
   ],
-  title: "AI That Makes Phone Calls for You, as You | Bluebox",
+  title: "Someone to Make Phone Calls for Me: Who Can Do It | Bluebox",
   description:
-    "Type what you need. Bluebox places the call, does the talking, and tells you what was said. Use your own cloned voice. First 15 minutes free.",
-  headline: "Type the errand. Skip the phone call.",
-  sub: "Bluebox calls the number you choose, does the talking, and tells you what was said.",
+    "Three ways to have somebody else make a phone call for you: a friend, a person you pay, or Bluebox, which calls in your voice and tells you what they said.",
+  headline: "Find someone to make your phone calls",
+  sub: "Ask a friend, pay a person, or type the errand and let Bluebox call and tell you what was said.",
   asks: [
-    "Call the pharmacy and ask if my prescription is in stock.",
+    "Call the hardware store and ask if they cut keys for a mailbox.",
     "Call the dentist and move my Tuesday cleaning to any afternoon next week.",
     "Ask the bike shop how much a tune-up costs and how long it takes.",
   ],
   points: [
     {
-      title: "You type, it talks",
-      body: "Write the errand in a sentence, and Bluebox places the call and handles the conversation.",
+      title: "A friend or relative",
+      body: "Best for a call that is personal or hard. They know you, and they can decide things on the spot.",
     },
     {
-      title: "It sounds like you",
-      body: "Record a short sample once. Bluebox makes your calls in your own voice.",
+      title: "A person you pay",
+      body: "A virtual assistant or freelancer fits many calls a week. You write a brief and trust them with your details.",
     },
     {
-      title: "You get the answer",
-      body: "When the call ends, Bluebox tells you what was said, so the errand is off your list.",
+      title: "Bluebox",
+      body: "Best for one plain errand. Type it, Bluebox calls in your voice, and you read what was said.",
     },
   ],
   faq: [
+    {
+      q: "Is there a service that can make phone calls for you?",
+      a: "Yes. Virtual assistants and freelancers do it by the hour or by the task, and AI services such as Bluebox do it by the call or by the minute. The article below compares the AI ones.",
+    },
+    {
+      q: "When should I ask a person instead?",
+      a: "When the call needs a decision, an identity check, a long wait on hold or a phone menu. Bluebox does not wait on hold or work through a menu.",
+    },
+    {
+      q: "What should I tell whoever makes the call?",
+      a: "The name and number, what you want, what you would also accept, and what they must not agree to. Never hand over a password or a one-time code.",
+    },
     {
       q: "Will it sound like me?",
       a: "Yes. Record a short sample once and Bluebox makes your calls in your voice. You can pick a ready-made voice instead.",

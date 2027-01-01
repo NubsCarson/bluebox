@@ -3,18 +3,17 @@ import type { Market } from "../types.ts";
 export const market: Market = {
   slug: "quotes",
   name: "Getting quotes",
-  keyword: "get quotes without calling around",
+  keyword: "ai that calls businesses for quotes",
   keywords: [
     "ai to call for quotes",
-    "get moving quotes without phone calls",
-    "get contractor quotes without calling",
-    "ai to call around for prices",
+    "ai to call for prices",
     "someone to call plumbers for me",
     "ai to call auto shops for a quote",
+    "what ai is best for quotes",
   ],
-  title: "Get Quotes Without Calling Around Yourself | Bluebox",
+  title: "AI That Calls Businesses for Quotes | Bluebox",
   description:
-    "Bluebox calls the movers, plumbers or auto shops you choose, asks your questions and tells you what each one said. Your first 15 minutes are free.",
+    "Bluebox calls the mover, plumber or auto shop you choose, asks for a price and tells you what they said. One business per call. First 15 minutes free.",
   headline: "Get quotes without calling around.",
   sub: "Give Bluebox the job and a number. It calls the business and tells you what they quoted.",
   asks: [
@@ -43,7 +42,7 @@ export const market: Market = {
     },
     {
       q: "Can it call several businesses?",
-      a: "Yes, one after another. Each hears the same job description, and you get each answer.",
+      a: "Yes, one call at a time. You start a call to each one with the same job description, and you get each answer.",
     },
     {
       q: "Which numbers can it call?",

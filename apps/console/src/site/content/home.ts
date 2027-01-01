@@ -1,4 +1,5 @@
 export const HOME = {
+  keyword: "ai that makes phone calls for you",
   title: "Bluebox | AI that makes phone calls for you, in your voice",
   description:
     "Hate making phone calls? Tell Bluebox what you need. It calls, talks in your own voice, and tells you what they said. Your first 15 minutes are free.",
@@ -14,7 +15,7 @@ export const HOME = {
       { you: false, words: "Sure. We have 3:30 open." },
       { you: true, words: "3:30 works. Thank you!" },
     ],
-    answer: "Done. Friday at 3:30 pm. They'll text you a reminder.",
+    answer: "Done. Your cleaning is now Friday at 3:30 pm.",
   },
 } as const;
 

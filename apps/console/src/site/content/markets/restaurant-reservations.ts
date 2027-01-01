@@ -5,12 +5,11 @@ export const market: Market = {
   name: "Restaurant reservations",
   keyword: "ai to make dinner reservations",
   keywords: [
-    "can ai make restaurant reservations",
+    "ai to call restaurant for reservation",
     "ai agent to make restaurant reservations",
-    "can ai make dinner reservations",
     "ai that calls restaurants for you",
     "book a restaurant by phone without calling",
-    "ai bots making restaurant reservations",
+    "what is the best app to make dining reservations",
   ],
   title: "AI to Make Dinner Reservations by Phone | Bluebox",
   description:
@@ -25,7 +24,7 @@ export const market: Market = {
   points: [
     {
       title: "Works where apps do not",
-      body: "Many restaurants only take bookings by phone, and Bluebox calls the number you give it.",
+      body: "Some restaurants take bookings only by phone. Bluebox calls the number you give it and asks for your table.",
     },
     {
       title: "Booked under your name",
@@ -40,6 +39,14 @@ export const market: Market = {
     {
       q: "Will it sound like me?",
       a: "Yes. Record a short sample once and Bluebox makes your calls in your voice. You can pick a ready-made voice instead.",
+    },
+    {
+      q: "Can ChatGPT make reservations for me?",
+      a: "For some restaurants, online. OpenAI's help page says ChatGPT can show times from OpenTable, Resy or Yelp and complete some of the bookings. It does not change or cancel one.",
+    },
+    {
+      q: "Can Gemini make dinner reservations?",
+      a: "Yes. Google's help page says Gemini can call US businesses that Google has verified to book and manage reservations, except in some states. Bluebox calls the number you type, in your own voice if you want.",
     },
     {
       q: "Can it cancel or change a booking?",

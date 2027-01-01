@@ -90,7 +90,7 @@ export const post: Post = {
     },
     { h2: "Or let Bluebox make the call" },
     {
-      p: "Bluebox makes phone calls for you. You type what you need, such as asking the pharmacy if your prescription is in stock. Bluebox places the call, does the talking, and tells you what was said. It can use a clone of your own voice or a ready-made one, and every call opens by saying it is an AI assistant calling on your behalf. The first 15 minutes are free.",
+      p: "Bluebox makes phone calls for you. You type what you need, such as moving a haircut to Thursday. Bluebox places the call, does the talking, and tells you what was said. It can use a clone of your own voice or a ready-made one, and every call opens by saying it is an AI assistant calling on your behalf. The first 15 minutes are free.",
     },
   ],
   faq: [

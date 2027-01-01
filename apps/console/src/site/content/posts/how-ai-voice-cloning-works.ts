@@ -60,9 +60,9 @@ export const post: Post = {
     {
       ul: [
         "FCC: in [a declaratory ruling released February 8, 2024](https://docs.fcc.gov/public/attachments/FCC-24-17A1.pdf), the Federal Communications Commission confirmed that AI-generated voices are artificial voices under the Telephone Consumer Protection Act. Calls using them need the prior express consent of the person called unless an emergency or exemption applies, and must identify who is responsible for the call.",
-        "FTC: on February 15, 2024, [the Federal Trade Commission finalized a rule](https://www.ftc.gov/news-events/news/press-releases/2024/02/ftc-proposes-new-protections-combat-ai-impersonation-individuals) against impersonating governments and businesses and proposed extending it to impersonation of individuals, citing voice cloning scams. Check the FTC for the current status of that proposal.",
+        "FTC: on February 15, 2024, [the Federal Trade Commission finalized a rule](https://www.ftc.gov/news-events/news/press-releases/2024/02/ftc-proposes-new-protections-combat-ai-impersonation-individuals) against impersonating governments and businesses and proposed extending it to impersonation of individuals, citing voice cloning scams. In [a notice published on October 1, 2026](https://www.federalregister.gov/d/2026-20143), the FTC said it had held a hearing on that proposal in January 2025 and was still evaluating its options.",
         "Tennessee: the ELVIS Act took effect July 1, 2024. According to [a Holland & Knight summary](https://www.hklaw.com/en/insights/publications/2024/04/first-of-its-kind-ai-law-addresses-deep-fakes-and-voice-clones), it protects a person's voice as a property right, covers both the actual voice and a simulation of it, and can reach tools whose primary purpose is producing a specific person's voice without authorization.",
-        "Congress: the NO FAKES Act would create federal liability for distributing unauthorized digital replicas of a person's voice or likeness. [A sponsor's release says](https://www.blackburn.senate.gov/2026/6/blackburn-coons-bipartisan-bill-to-protect-individuals-and-creators-from-deepfakes-passes-senate-judiciary-committee) it advanced unanimously out of the Senate Judiciary Committee on June 18, 2026. We found no record of it becoming law as of this writing.",
+        "Congress: the NO FAKES Act would create federal liability for distributing unauthorized digital replicas of a person's voice or likeness. [A sponsor's release says](https://www.blackburn.senate.gov/2026/6/blackburn-coons-bipartisan-bill-to-protect-individuals-and-creators-from-deepfakes-passes-senate-judiciary-committee) it advanced unanimously out of the Senate Judiciary Committee on June 18, 2026. When we checked on December 31, 2026, we found no record of a vote by the full Senate or of it becoming law.",
       ],
     },
     { h2: "How to protect your family from voice clone scams" },
@@ -92,7 +92,7 @@ export const post: Post = {
     },
     { h2: "Or let Bluebox make the call" },
     {
-      p: "Bluebox applies these rules to one job: phone calls. You clone your own voice from a short recording, confirm your consent, and type what you need, such as asking a pharmacy whether a prescription is in stock. Bluebox places the call, does the talking, and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf. You can pick a ready-made voice instead, and the first 15 minutes of calling are free.",
+      p: "Bluebox applies these rules to one job: phone calls. You clone your own voice from a short recording, confirm your consent, and type what you need, such as asking a restaurant for a table on Friday. Bluebox places the call, does the talking, and tells you what was said. Every call opens by saying it is an AI assistant calling on your behalf. You can pick a ready-made voice instead, and the first 15 minutes of calling are free.",
     },
   ],
   faq: [
@@ -133,6 +133,10 @@ export const post: Post = {
     {
       name: "Federal Trade Commission: FTC Proposes New Protections to Combat AI Impersonation of Individuals",
       url: "https://www.ftc.gov/news-events/news/press-releases/2024/02/ftc-proposes-new-protections-combat-ai-impersonation-individuals",
+    },
+    {
+      name: "Federal Trade Commission: Rule on Impersonation of Government and Businesses, advance notice of proposed rulemaking (October 1, 2026)",
+      url: "https://www.federalregister.gov/d/2026-20143",
     },
     {
       name: "Federal Trade Commission: Scammers use AI to enhance their family emergency schemes",
