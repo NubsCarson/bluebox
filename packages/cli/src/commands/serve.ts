@@ -357,6 +357,8 @@ export const serveCommand = defineCommand({
       { onlyIfTheBrainAnswers, openHostedCall },
       { whyNoKey },
       { createAiApps },
+      { contactsOfThisMac },
+      { callsOfTheOpenBluebox },
       { createErrands },
       { clientEntry },
       { createHomeCalls },
@@ -375,6 +377,8 @@ export const serveCommand = defineCommand({
       import("../hosted-call.ts"),
       import("../hosted.ts"),
       import("../ai-apps.ts"),
+      import("../in-contacts.ts"),
+      import("../app-calls.ts"),
       import("../errand.ts"),
       import("./mcp.ts"),
       import("../home-calls.ts"),
@@ -479,9 +483,9 @@ export const serveCommand = defineCommand({
         const approvals = approvalDeskOf(ctx, store);
         const transports = createCliTransports(dataDir, voiceClientForMcp);
         home = createHomeCalls({ store, approvals, ctx, say: logLine });
-        const errands = createErrands({ store, home, approvals, orchestrator: createCallOrchestrator({ store, relayHub, approvals, transports }) });
+        const errands = createErrands({ store, home, approvals, contacts: contactsOfThisMac(dataDir), orchestrator: createCallOrchestrator({ store, relayHub, approvals, transports }) });
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
-          appCalls: errands.forApps,
+          appCalls: { ...callsOfTheOpenBluebox(dataDir), ...errands.forApps },
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
@@ -547,7 +551,7 @@ export const serveCommand = defineCommand({
           ),
         );
         boundUrl = running.url;
-        withdrawRelay = publishRelay(dataDir, running.url, relayHub);
+        withdrawRelay = publishRelay(dataDir, running.url, relayHub, ctx.rootDir);
 
         if (flags.smoke) {
           if (supervisor) {

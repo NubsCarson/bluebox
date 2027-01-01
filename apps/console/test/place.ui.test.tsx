@@ -93,7 +93,7 @@ describe("Where the pages are", () => {
     const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, file), "utf8");
     const rules = read("../../../spec/cloud/money.md");
     expect(rules).toContain("pure val highestDayLimit = 25000000");
-    expect(rules).toContain("pure val firstWeekDayLimit = 20000000");
+    expect(rules).toContain("pure val firstWeekDayLimit = 10000000");
     expect(rules).toContain("(w.payments.length() == 0 or day < w.firstDay + 7) and w.dayLimit > firstWeekDayLimit");
     expect(DAY_LIMITS).toBe("The highest limit is $25 a day, and $20 a day until seven days after your first payment.");
     for (const page of ["BillingPage", "PlansPage", "TermsPage"]) {

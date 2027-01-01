@@ -9,7 +9,7 @@ const MOST_LOOK_MS = 6_000;
 
 interface Whom {
   readonly destination: string;
-  readonly matchedContact?: string;
+  readonly mayLook: boolean;
 }
 
 function counted(given: unknown): number {
@@ -23,15 +23,18 @@ async function askTheHelper(helper: string, number: string): Promise<Readonly<Re
   return seen?.mayLook === true ? seen : undefined;
 }
 
-export async function nameInTheCallWindow(helper: string, { destination, matchedContact }: Whom, search: ContactsSearchExecutor = (query, limit) => searchContacts(query, { limit })): Promise<string> {
+export async function nameInTheCallWindow(helper: string, { destination, mayLook }: Whom, search: ContactsSearchExecutor = (query, limit) => searchContacts(query, { limit })): Promise<string> {
   const seen = await askTheHelper(helper, destination);
   if (seen !== undefined) {
     return Call.theNameIsEnough(counted(seen.withTheNumber), counted(seen.withTheName)) && typeof seen.name === "string" ? seen.name : "";
   }
-  if (matchedContact === undefined) return "";
-  const { supported, contacts, truncated = false } = await search(matchedContact, MAX_CONTACTS_LIMIT);
-  if (!supported || truncated) return "";
-  const sameName = contacts.filter(({ name }) => name.toLowerCase() === matchedContact.toLowerCase());
-  const withTheNumber = contacts.filter(({ phones }) => phones.some(({ e164 }) => e164 === destination));
-  return Call.theNameIsEnough(withTheNumber.length, sameName.length) ? matchedContact : "";
+  if (!mayLook) return "";
+  const byNumber = await search(destination, MAX_CONTACTS_LIMIT);
+  const withTheNumber = byNumber.contacts.filter(({ phones }) => phones.some(({ e164 }) => e164 === destination));
+  const [holder] = withTheNumber;
+  if (holder === undefined) return "";
+  const byName = await search(holder.name, MAX_CONTACTS_LIMIT);
+  if ([byNumber, byName].some(({ supported, truncated = false }) => !supported || truncated)) return "";
+  const withTheName = byName.contacts.filter(({ name }) => name.toLowerCase() === holder.name.toLowerCase());
+  return Call.theNameIsEnough(withTheNumber.length, withTheName.length) ? holder.name : "";
 }

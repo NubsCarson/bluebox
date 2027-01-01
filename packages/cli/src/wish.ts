@@ -1,13 +1,14 @@
 // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A wish is read by the brain and checked by code, and at most one question comes back"
 import { execFile } from "node:child_process";
 import { Policy, WishRules, cleanCallerName, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, timeThere, type PlaceToCall, type PlaceToPick, type WishView } from "@bluebox/core";
-import { randomOpaqueToken } from "@bluebox/mcp";
+import { randomOpaqueToken, type ContactsSearchExecutor } from "@bluebox/mcp";
 import { TOO_OFTEN, type WhyNotCalled } from "@bluebox/phone";
 import { findPlaces } from "./find.ts";
 import { GENERAL_QUESTION, hasOnlyNumbersOf, openWith, readCallerName, readQuestion, type FirstWords } from "./first-words.ts";
 import { readNames, type HomeAnswer } from "./home-calls.ts";
 import { askInOneBreath } from "./hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type HostedEngines } from "./hosted.ts";
+import { lookInContacts } from "./in-contacts.ts";
 import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
 import { mayStandInAWish } from "./the-truth.ts";
@@ -266,6 +267,13 @@ const askNumber = (draft: Draft, names: readonly string[], isPerson: boolean, lo
   },
 });
 
+const askWhichPerson = (draft: Draft, name: string, people: number): Missing => ({
+  question: `${String(people)} people in your Contacts are called ${name}. Which one? Write the whole name.`,
+  kind: "name",
+  still: no(`Bluebox does not know which ${name} you mean.`, "Write the phone number, then it can call."),
+  takes: (answer) => ({ who: answer.slice(0, MOST_WHO_LETTERS), what: draft.what === "" ? draft.who : draft.what, hasAsked: true }),
+});
+
 const askWholeNumber = (draft: Draft): Missing => ({
   question: "Some digits are missing. What is the whole phone number, with the area code?",
   kind: "number",
@@ -278,6 +286,7 @@ export function createWishDesk(options: {
   readonly now?: () => number;
   readonly macName?: () => Promise<string>;
   readonly whyNotCalled?: (number: string) => WhyNotCalled | undefined;
+  readonly contacts?: ContactsSearchExecutor;
 }) {
   const { dataDir, now = () => Date.now(), macName = macOwner, whyNotCalled = () => undefined } = options;
   const steps = new Map<string, Draft>();
@@ -346,6 +355,7 @@ export function createWishDesk(options: {
       return why;
     };
     const mentioned = new Set<string>();
+    let whyNotFound = "";
     for (const piece of reading.names) {
       const [, at = ""] = TOKEN.exec(piece) ?? [];
       const name = cleanText(piece.replace(EVERY_TOKEN, " ")).replace(/^[\s:,-]+|[\s:,-]+$/g, "");
@@ -362,7 +372,15 @@ export function createWishDesk(options: {
       const saved = Object.entries(readNames(dataDir)).filter(([number]) => whyNotThisNumber(number) === undefined);
       const same = saved.filter(([, known]) => plain(known) === plain(name) || plain(known) === plain(name.replace(/^(?:my|the) /i, "")));
       const near = same.length > 0 || reading.town !== "" ? same : saved.filter(([, known]) => plain(known).includes(plain(name)));
-      if (near.length === 1) {
+      const inContacts = same.length === 1 || options.contacts === undefined || reading.kind === "sort" || reading.town !== "" ? undefined : await lookInContacts(options.contacts, name, (number) => whyNotThisNumber(number) === undefined);
+      if (inContacts?.what === "AskForTheNumber" && inContacts.why !== "") whyNotFound = inContacts.why;
+      if (inContacts?.what === "AskWhichPerson" && inContacts.found.length > Policy.mostPlaces) return askWhichPerson(draft, name, inContacts.people);
+      if (inContacts?.what === "AskWhichPerson") {
+        picks.push(...inContacts.found);
+      } else if (inContacts?.what === "CallThisPerson") {
+        const why = add(inContacts.name, inContacts.number);
+        if (why !== undefined) return why;
+      } else if (near.length === 1) {
         for (const [number, known] of near) add(known, number);
       } else if (near.length > 1) {
         picks.push(...near.map(([number, known]) => ({ name: known, number, street: null, town: null })));
@@ -381,7 +399,10 @@ export function createWishDesk(options: {
     }
     const left = draft.typed !== undefined || (reading.kind === "person" && fixed.length > 0) ? [] : unknown;
     if (fixed.length + picks.length + left.length === 0) return askWho(draft);
-    if (left.length > 0 && reading.kind === "person") return askNumber(draft, left, true);
+    if (left.length > 0 && reading.kind === "person") {
+      const missing = askNumber(draft, left, true);
+      return whyNotFound === "" ? missing : { ...missing, question: `${whyNotFound} ${missing.question}` };
+    }
     if (left.length > 0) {
       const looked = await lookUp(draft, reading, left);
       if (!("callIt" in looked)) return looked;

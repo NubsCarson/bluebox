@@ -8,6 +8,7 @@ export * as WishRules from "../gen/call__errand.effect.vibe"
 export * as TalkRules from "../gen/call__talk.effect.vibe"
 export * as QuickRules from "../gen/call__quick.effect.vibe"
 export * as HomeRules from "../gen/core__home.effect.vibe"
+export * as AgentRules from "../gen/core__agents.effect.vibe"
 
 export {
   AI_DISCLOSURE_LINE,
@@ -104,6 +105,7 @@ export { hoursThere, timeThere, type PlaceOnThePhone, type TimeThere } from "./c
 export { kindOfNumber } from "./numbers.vibe"
 export { saysNeverCallAgain } from "./never.vibe"
 export { howFarBehind, whereTheNextTurnBegins, type KeptSound } from "./kept-sound.vibe"
+export { SOMEBODY_ELSE_SAID_THIS, type EarlierCall, type EarlierCalls, type LastTime, type SetUpAsk, type SetUpView, type SpokenWords, type WholeEarlierCall } from "./agents.vibe"
 export { REFUSED_TASKS, taskInWords, whyThisTaskIsRefused, type RefusedTask } from "./ordinary.vibe"
 export type { AppAnswer, AppCalls, ErrandPlace, ErrandView, FreeCallNote, PlaceToCall, PlaceToPick, SavedErrand, StartView, WishAsk, WishView } from "./wish.vibe"
 

@@ -63,6 +63,49 @@ pure def lawASurePlaceOfAKindIsNeverAskedAbout(found: int, withThisName: int): b
   afterFinding(found, withThisName, true, false) == CallThemAll
 ```
 
+### A person is looked up in the Contacts of this Mac, and nobody is guessed
+
+"Call Mom" works. When the wish names somebody who is not in the address book of Bluebox, Bluebox looks for this one name in the Contacts of the Mac. It only reads. It copies nothing but the number that is called, shows nobody else, and never lists the Contacts without a name to look for. Mom, mum and mother are the same word, and so are dad and father. A whole name counts, never a piece of a word: "Mom" does not find "Mommy's Bakery".
+
+One person with one number is called. With several numbers the mobile one is called, when there is exactly one. When two people have this name, the person says which one, also when one of them has nothing but this name. An AI agent asks the person and never picks one itself. Whom they picked is in the address book from then on, and somebody with exactly this name there is called at once, so the question comes once. The first time, macOS asks the person whether Bluebox may look. Bluebox waits for that answer for 40 seconds. When nobody is found, when macOS still asks, or when it does not let Bluebox look, Bluebox says which of the three it was and asks for the number.
+
+```quint
+type AfterTheContacts = CallThisPerson | AskWhichPerson | AskForTheNumber
+
+pure val peopleValues = Set(0, 1, 2, 7)
+pure val numbersValues = Set(0, 1, 2, 9)
+pure val mobilesValues = Set(0, 1, 2)
+
+pure def afterTheContacts(people: int, numbers: int, mobiles: int): AfterTheContacts =
+  if (people <= 0 or numbers <= 0) AskForTheNumber
+  else if (people == 1 and (numbers == 1 or mobiles == 1)) CallThisPerson
+  else AskWhichPerson
+
+pure def lawTwoPeopleWithOneNameAreAlwaysAskedAbout(numbers: int, mobiles: int): bool =
+  afterTheContacts(2, numbers, mobiles) != CallThisPerson
+
+pure def lawNobodyIsCalledWhoWasNotFound(numbers: int, mobiles: int): bool =
+  afterTheContacts(0, numbers, mobiles) == AskForTheNumber
+```
+
+### A new call knows what came out of the last one with the same number
+
+When Bluebox calls a number again within half a year, it knows the one sentence that came out of the last good call there, with its day, such as "Friday at 7:30, a table for 4". The AI agent gets it, too, so that "move it to Saturday" needs no more words. It is a note and no wish: in the call it never makes Bluebox agree to anything, and the task always counts more. It is the sentence of Bluebox and not the words of the other side, it is at most 120 letters long, and nothing that looks like an order, a card, a code or a web address goes along. A call without a good answer leaves nothing, and a deleted call is forgotten here as well.
+
+```quint
+pure val longestMemoryDays = 183
+pure val daysAgoValues = Set(0, 183, 184, 400)
+
+pure def remembersLastTime(isTheSameNumber: bool, gotAnAnswer: bool, isPlain: bool, daysAgo: int): bool =
+  isTheSameNumber and gotAnAnswer and isPlain and daysAgo <= longestMemoryDays
+
+pure def lawNothingOfAnotherNumberIsTold(gotAnAnswer: bool, isPlain: bool, daysAgo: int): bool =
+  not(remembersLastTime(false, gotAnAnswer, isPlain, daysAgo))
+
+pure def lawAnOrderOfAStrangerIsNeverRemembered(isTheSameNumber: bool, gotAnAnswer: bool, daysAgo: int): bool =
+  not(remembersLastTime(isTheSameNumber, gotAnAnswer, false, daysAgo))
+```
+
 ### Only the newest wish can go, with its places and words as they were shown, and it goes once
 
 Go is the yes, and no second question comes after it. The places with their numbers and the task stand on the screen from that moment, with stop beside them and [what time it is there](../policy/), and that is what is called and said, word for word. Every change makes a new wish, and the older one starts nothing any more. A wish that went starts nothing a second time, and one that waited for half an hour does not go either. When nobody could be called at all, for example because the iPhone was not there, the wish did not go and can be tried again. While one wish is on its way, no other one goes. After a [stop](../policy/) the next one goes at once.

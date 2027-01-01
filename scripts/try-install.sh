@@ -1,0 +1,65 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<'END'
+bash scripts/try-install.sh             Install this folder, as it stands, into an empty home and look whether an agent can use it.
+bash scripts/try-install.sh --released  The same with the line that strangers paste, from the internet. For the day of the release.
+
+Nobody is called, nothing outside of the empty home is changed, and it is removed at the end. BLUEBOX_BRIDGE=no leaves out the part for the Mac.
+END
+}
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+case ${1:-} in
+  "") released=no ;;
+  --released) released=yes ;;
+  *) usage && exit 2 ;;
+esac
+
+home=$(mktemp -d "${TMPDIR:-/tmp}/bluebox-try.XXXXXX")
+bluebox=$home/.local/bin/bluebox
+in_the_empty_home() {
+  env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$home" CODEX_CI=1 \
+    ${BLUEBOX_BRIDGE:+BLUEBOX_BRIDGE="$BLUEBOX_BRIDGE"} ${source:+BLUEBOX_SOURCE="$source"} "$@"
+}
+close_it() {
+  pid=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$home/.bluebox/relay.json" 2>/dev/null || true)
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+  for _ in $(seq 1 40); do [ -e "$home/.bluebox/relay.json" ] || break; sleep 0.25; done
+  chmod -R u+w "$home" && rm -rf "$home"
+}
+trap close_it EXIT
+fail() {
+  printf 'NOT GOOD: %s\n' "$*" >&2
+  exit 1
+}
+ask() { in_the_empty_home "$bluebox" do "$@" 2>&1 || true; }
+
+mkdir "$home/.codex"
+if [ "$released" = yes ]; then
+  source=
+  curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh -o "$home/install.sh"
+else
+  source=file://$home/bluebox.tar.gz
+  name=$(basename "$root")
+  git -C "$root" ls-files -co --exclude-standard | while read -r file; do if [ -f "$root/$file" ]; then printf '%s/%s\n' "$name" "$file"; fi; done >"$home/files"
+  tar -czf "$home/bluebox.tar.gz" -C "$(dirname "$root")" -T "$home/files"
+  cp "$root/scripts/install.sh" "$home/install.sh"
+fi
+
+started=$(date +%s)
+in_the_empty_home sh "$home/install.sh" | tee "$home/said"
+printf '\nInstalled in %s seconds.\n' "$(($(date +%s) - started))"
+grep -q "Codex has Bluebox from its next start on." "$home/said" || fail "the agent that ran it was not connected"
+grep -q "do setup_next" "$home/said" || fail "it does not say how an agent goes on"
+grep -q "bluebox/bin\|\.local/bin/bluebox" "$home/.codex/config.toml" || fail "nothing stands in the settings of the agent"
+[ -f "$home/.codex/skills/bluebox/SKILL.md" ] || fail "the agent did not get the skill"
+ask calls_list | grep -q "There are no earlier calls on this Mac." || fail "Bluebox did not wake up by itself: $(ask calls_list)"
+ask call_start '{"who":"+19375550111","what":"Ask when they open."}' | grep -q "Nobody was called" || fail "a call without an account gave no plain answer"
+step=$(ask setup_next)
+case $(uname -s) in
+  Darwin) printf '%s' "$step" | grep -q '"step": "SignIn"' || [ "${BLUEBOX_BRIDGE:-yes}" = no ] || fail "the set-up does not begin: $step" ;;
+  *) printf '%s' "$step" | grep -q "This computer is not a Mac" || fail "it does not say that calls need a Mac: $step" ;;
+esac
+echo "GOOD: a stranger's agent can install Bluebox and go on."

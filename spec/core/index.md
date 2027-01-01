@@ -2,7 +2,7 @@
 
 Bluebox Core composes the four formally verified domain models—[Voice](../voice/), [Policy](../policy/), [Call](../call/), and [Pairing](../pairing/)—and owns the generated core adapters mirrored into `packages/core/gen/`.
 
-It also holds what the Mac program, the website and the hosted service share: [Plans and prices](./plans.md), [What stays at home](./home.md) and [Links](./link.md).
+It also holds what the Mac program, the website and the hosted service share: [Plans and prices](./plans.md), [What stays at home](./home.md), [Links](./link.md) and [Bluebox inside an AI agent](./agents.md).
 
 ## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems
 

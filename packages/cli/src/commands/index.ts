@@ -1,10 +1,12 @@
 import type { RegisteredCommand } from "../runner.ts";
+import { appsCommand } from "./apps.ts";
 import { billingCommand } from "./billing.ts";
 import { brainCommand } from "./brain.ts";
 import { callCommand } from "./call.ts";
 import { connectCommand } from "./connect.ts";
 import { consoleCommand } from "./console.ts";
 import { contactsCommand } from "./contacts.ts";
+import { doCommand } from "./do.ts";
 import { doctorCommand } from "./doctor.ts";
 import { initCommand } from "./init.ts";
 import { keyCommand } from "./key.ts";
@@ -23,6 +25,8 @@ export const commands: readonly RegisteredCommand[] = [
   serveCommand,
   consoleCommand,
   setupCommand,
+  doCommand,
+  appsCommand,
   talkCommand,
   voiceCommand,
   brainCommand,

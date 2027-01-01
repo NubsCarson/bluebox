@@ -69,6 +69,7 @@ export function rightsInWords(permissions: readonly Permission[]): readonly stri
   return [
     ...permissions.map((permission) => PERMISSION_WORDS[permission]),
     ...(readsCalls ? ["Read all your calls and what was said in them"] : []),
+    ...(permissions.includes("CallDial") ? ["Delete earlier calls"] : []),
   ]
 }
 

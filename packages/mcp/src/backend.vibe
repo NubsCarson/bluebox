@@ -1,4 +1,5 @@
 import {
+  AgentRules,
   Call,
   CoreSpec,
   DEFAULT_LOCAL_VOICES,
@@ -6,6 +7,7 @@ import {
   Links,
   Pairing,
   Policy,
+  SOMEBODY_ELSE_SAID_THIS,
   Voice,
   base64Decode,
   base64Encode,
@@ -17,6 +19,7 @@ import {
   toErrorMessage,
   type AppAnswer,
   type AppCalls,
+  type EarlierCall,
   type ErrandView,
   type WishAsk,
 } from "@bluebox/core"
@@ -79,6 +82,7 @@ export interface CallMetaRecord {
   readonly objective: string
   readonly preparedBy?: string
   readonly systemPrompt?: string
+  readonly line?: string
   readonly turns: readonly CallTranscriptTurn[]
   readonly createdAt: string
   readonly updatedAt: string
@@ -503,6 +507,7 @@ effect function handleCallPrepare(ctx: McpCallContext, input: Record<string, unk
 }
 
 const MOST_ERRANDS_SHOWN = 10
+const MOST_CALLS_SHOWN = 20
 const REHEARSAL_STOPPED_OVER_LINK =
   "The practice call stopped, because the voice or the language model on that computer did not answer. Its owner can run bluebox doctor there to see why."
 
@@ -606,7 +611,32 @@ const CODE_OF_REFUSAL: Readonly<Record<string, McpErrorCode>> = {
   action_rejected: "STATE_REJECTED",
   audio_lease_busy: "AUDIO_LEASE_BUSY",
   not_ended: "STILL_ON_THE_LINE",
+  still_on_the_line: "STATE_REJECTED",
+  just_called: "STATE_REJECTED",
   not_found: "NOT_FOUND",
+}
+
+const SET_UP_HELPS = "Use setup_next now, it leads the person there. Then start this again by yourself."
+const WHAT_HELPS: Readonly<Record<string, string>> = {
+  NO_KEY: SET_UP_HELPS,
+  SIGN_IN: SET_UP_HELPS,
+  cannot_hang_up: SET_UP_HELPS,
+  no_sound_part: SET_UP_HELPS,
+  may_not_hear: SET_UP_HELPS,
+  calls_from_iphone_off: SET_UP_HELPS,
+  NO_PLAN: "Say this to the person in one line. Their wish stays as it is: start it again when they have paid.",
+  NO_MONEY: "Say this to the person in one line. Their wish stays as it is: start it again when they have added minutes.",
+  FREE_LIMIT: "Say this to the person in one line. Their wish stays as it is.",
+  FREE_BUSY: "Say this to the person in one line, and offer to try again in ten minutes.",
+  no_phone: "Say this to the person. Start it again when they say that the iPhone is near, and not by yourself.",
+  audio_lease_busy: "Another call is on this Mac's line, maybe started by another agent or by the person. Wait until it is over, or ask which one matters more.",
+  install_again: "Run the install line once more yourself. Nothing gets lost.",
+  bluebox_closed: "Nothing was called. Try once more, then say this to the person.",
+  just_called: "Nobody was called now. Tell the person what came out, and offer to call again. When they asked for one more call, start it once more with who, what and again.",
+  too_slow: "Look with call_status whether the call is on its way, before you start it again.",
+}
+const PLAIN_WORDS: Readonly<Record<string, string>> = {
+  NO_KEY: "Nobody was called. This Mac is not signed in to Bluebox yet.",
 }
 
 effect function askBluebox<A>(ask: (calls: AppCalls) => Promise<AppAnswer<A>>): A!McpToolError!BlueboxMcpBackend {
@@ -618,7 +648,9 @@ effect function askBluebox<A>(ask: (calls: AppCalls) => Promise<AppAnswer<A>>): 
     throw new McpToolError({ code: "BACKEND_ERROR", message: scrubSecrets(toErrorMessage(err)).text })
   }
   if (!answer.ok) {
-    throw new McpToolError({ code: CODE_OF_REFUSAL[answer.error] ?? "NOT_AVAILABLE", message: answer.message, details: { reason: answer.error } })
+    const { error, message } = answer
+    const help = WHAT_HELPS[error]
+    throw new McpToolError({ code: CODE_OF_REFUSAL[error] ?? "NOT_AVAILABLE", message: [PLAIN_WORDS[error] ?? message, ...(help === undefined ? [] : [help])].join(" "), details: { reason: error } })
   }
   return answer.gives
 }
@@ -633,16 +665,17 @@ effect function handlePlaceFind(ctx: McpCallContext, input: Record<string, unkno
 
 function readWish(input: Record<string, unknown>): WishAsk | undefined {
   const { who, what, wishId, answer, pick } = input
+  const again = input.again === true ? { again: true } : {}
   if (typeof wishId === "string") {
     if (Array.isArray(pick)) {
-      return { wishId, pick: pick as readonly number[] }
+      return { wishId, pick: pick as readonly number[], ...again }
     }
-    return typeof answer === "string" ? { wishId, answer } : undefined
+    return typeof answer === "string" ? { wishId, answer, ...again } : undefined
   }
   if (typeof who !== "string" && typeof what !== "string") {
     return undefined
   }
-  return { who: typeof who === "string" ? who : "", what: typeof what === "string" ? what : "" }
+  return { who: typeof who === "string" ? who : "", what: typeof what === "string" ? what : "", ...again }
 }
 
 // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Go is the only yes: a call that the person or an AI app they connected started goes out, and nothing else is asked"
@@ -655,7 +688,21 @@ effect function handleCallStart(ctx: McpCallContext, input: Record<string, unkno
   if ("what" in wish && containsSecretText(wish.what)) {
     throw new McpToolError({ code: "SECRET_BLOCKED", message: "What to say must not contain a key or a password." })
   }
-  return try askBluebox((calls) => calls.start(ctx.actorId, wish))
+  const started = try askBluebox((calls) => calls.start(ctx.actorId, wish))
+  if (started.state === "calling") {
+    const { lastTime, ...others } = started
+    return {
+      ...others,
+      ...(lastTime === undefined ? {} : { lastTime: { on: WHEN.format(new Date(lastTime.at)), whatCameOut: lastTime.note } }),
+      next: "Say in one short line whom Bluebox calls. Then call call_status with this errandId, and write nothing until it is over.",
+    }
+  }
+  if (started.state === "choose") {
+    return { ...started, next: "Ask the person which one, with what tells them apart. Never pick yourself. Then call_start with this wishId and pick." }
+  }
+  return started.state === "ask"
+    ? { ...started, next: "Ask the person this question, unless they told you the answer already. Never look for a private person's number on the web. Then call_start with this wishId and answer." }
+    : started
 }
 
 effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknown>) {
@@ -739,20 +786,68 @@ effect function errandsShownTo(ctx: McpCallContext): readonly ErrandView[]!McpTo
   return ctx.linkAgent !== undefined || (try BlueboxMcpBackend).appCalls() === undefined ? [] : try askBluebox((calls) => calls.errands())
 }
 
-effect function followErrand(ctx: McpCallContext, errandId: string, callState: Call.CallState) {
-  const backend = try BlueboxMcpBackend
+const LOOK_AGAIN = "1500 millis"
+const USUAL_WAIT_SECONDS = 30
+const OWN_VOICE_OFFER = "Ask once, in one sentence, whether the next calls should sound like them: reading aloud on https://blueboxphone.com/voice takes less than a minute, and it is part of the plan. Take a no as a no."
+const NOT_SURE = "There is no proved answer: say that plainly, and never that something is booked or confirmed, also when the words of the call sound like it. Do not call again by yourself: offer it, and wait for their yes."
+const NOT_MORE_THAN_THIS = "Tell the person what came out, the answer first, in one or two sentences. Say nothing that does not stand here."
+
+function wordsOfAStranger(words: unknown) {
+  return { about: SOMEBODY_ELSE_SAID_THIS, words }
+}
+
+function inMinutes(milliseconds: number): string {
+  const minutes = Math.max(0, Math.floor(milliseconds / 60_000))
+  return minutes === 0 ? "less than a minute" : minutes === 1 ? "1 minute" : `${String(minutes)} minutes`
+}
+
+effect function findErrand(ctx: McpCallContext, errandId: string): ErrandView!McpToolError!BlueboxMcpBackend {
   const errand = (try errandsShownTo(ctx)).find((one) => one.errandId === errandId)
   if (errand === undefined) {
     throw new McpToolError({ code: "NOT_FOUND", message: `There is no call "${errandId}".` })
   }
-  const said: { readonly place: string; readonly callId: string; readonly status: Call.CallStatus; readonly turns: readonly CallTranscriptTurn[] }[] = []
-  for (const { name, callId } of errand.places) {
-    if (callId !== null) {
-      const turns = (try backend.getCallMetadata(callId))?.turns ?? []
-      said.push({ place: name, callId, status: Call.findCall(callState.calls, callId).status, turns })
+  return errand
+}
+
+effect function nowOnTheLine(errand: ErrandView): string!!BlueboxMcpBackend {
+  if (errand.isWritingAnswer) return "The call is over. The answer is being written down."
+  const place = errand.places.find(({ state }) => state === "calling")
+  if (place === undefined || place.callId === null) return "The next one is being called."
+  const meta = try (try BlueboxMcpBackend).getCallMetadata(place.callId)
+  const line = meta?.line ?? ""
+  return `${place.name}: ${line !== "" ? line : (meta?.turns.length ?? 0) > 0 ? "They are talking." : "It is ringing."}`
+}
+
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / A call is followed quietly, and the answer is never made up"
+effect function followErrand(ctx: McpCallContext, errandId: string, asked: number) {
+  const until = Date.now() + AgentRules.waitSeconds(asked) * 1000
+  let errand = try findErrand(ctx, errandId)
+  while (errand.ending === null && Date.now() < until) {
+    try Effect.sleep(LOOK_AGAIN)
+    errand = try findErrand(ctx, errandId)
+  }
+  const { ending, proof, answer, places, task, startedAt } = errand
+  if (ending === null) {
+    return {
+      isOver: false,
+      now: try nowOnTheLine(errand),
+      since: inMinutes(Date.now() - startedAt),
+      next: "There is no answer yet. Call call_status again with this errandId, or do other work first. Write nothing to the person until it is over.",
     }
   }
-  return { isOver: errand.ending !== null, errand, calls: said }
+  const tell = AgentRules.tellThem(true, ending, proof !== null)
+  const offers = tell === "TheAnswerWithProof" ? (askBluebox((calls) => calls.offersTheOwnVoice(errandId)) catch () => false) : false
+  return {
+    isOver: true,
+    tell,
+    ending,
+    answer,
+    task,
+    places: places.map(({ name, number, callId, ending: ended, answer: said }) => ({ name, number, callId, ending: ended, ...(places.length > 1 ? { answer: said } : {}) })),
+    ...(proof === null ? {} : { theirWords: wordsOfAStranger(proof) }),
+    next: `${NOT_MORE_THAN_THIS}${tell === "TheAnswerWithProof" ? "" : ` ${NOT_SURE}`}${offers ? " Then do what stands in afterwards: you get it only this once." : ""} call_read with a callId gives every word.`,
+    ...(offers ? { afterwards: OWN_VOICE_OFFER } : {}),
+  }
 }
 
 effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unknown>) {
@@ -766,7 +861,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
   const policyState = try policyMachine.get()
   const callId = typeof input.callId === "string" ? input.callId : undefined
   if (typeof input.errandId === "string") {
-    return try followErrand(ctx, input.errandId, callState)
+    return try followErrand(ctx, input.errandId, typeof input.waitSeconds === "number" ? input.waitSeconds : USUAL_WAIT_SECONDS)
   }
   if (callId) {
     const found = Call.findCall(callState.calls, callId)
@@ -777,7 +872,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
     return {
       call: found,
       objective: meta?.objective ?? "",
-      ...(ctx.linkAgent === undefined ? { turns: meta?.turns ?? [] } : {}),
+      ...(ctx.linkAgent === undefined ? { about: SOMEBODY_ELSE_SAID_THIS, turns: meta?.turns ?? [] } : {}),
       audioLeaseOwner: callState.audioLeaseOwner,
       asksFirst: policyState.asksFirst,
     }
@@ -788,7 +883,7 @@ effect function handleCallStatus(ctx: McpCallContext, input: Record<string, unkn
       audioLeaseOwner: callState.audioLeaseOwner,
       asksFirst: policyState.asksFirst,
       errands: (errandsShownTo(ctx) catch () => []).slice(0, MOST_ERRANDS_SHOWN),
-      calls: callState.calls.filter((c) => mayShowCall(ctx, summaries[c.callId])).map((c) => ({
+      calls: callState.calls.filter((c) => mayShowCall(ctx, summaries[c.callId])).slice(-MOST_CALLS_SHOWN).map((c) => ({
         ...c,
         objective: summaries[c.callId]?.objective ?? "",
         transcriptCount: summaries[c.callId]?.transcriptCount ?? c.turnCount,
@@ -1025,6 +1120,96 @@ effect function handleContactsSearch(ctx: McpCallContext, input: Record<string, 
   return try backend.searchContacts({ query, limit })
 }
 
+const WHEN = new Intl.DateTimeFormat("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
+
+function requireLookingBack(ctx: McpCallContext): void!McpToolError {
+  return AgentRules.mayLookBack(ctx.linkAgent !== undefined, true)
+    ? requireScope(ctx, "call:dial")
+    : Effect.fail(new McpToolError({ code: "SCOPE_DENIED", message: "Earlier calls stay on the person's own computer. An agent on a link cannot see them." }))
+}
+
+function describeEarlierCall({ callId, name, number, startedAt, seconds, ending, answer, proof, found }: EarlierCall) {
+  const theirs = [proof, found?.who === "them" ? found.text : null].filter((words) => words !== null)
+  return {
+    callId,
+    name,
+    number: formatPhoneDisplay(number),
+    when: WHEN.format(new Date(startedAt)),
+    lasted: inMinutes(seconds * 1000),
+    ending,
+    answer,
+    ...(found?.who === "bluebox" ? { blueboxSaid: found.text } : {}),
+    ...(theirs.length === 0 ? {} : { theirWords: [...new Set(theirs)] }),
+  }
+}
+
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / An agent on this Mac can look back and delete, and what others said comes as their words"
+effect function handleCallsList(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireLookingBack(ctx)
+  const search = typeof input.search === "string" ? input.search : ""
+  const { calls, next } = try askBluebox((home) => home.past({ search, before: typeof input.before === "string" ? input.before : "" }))
+  return {
+    about: SOMEBODY_ELSE_SAID_THIS,
+    calls: calls.map(describeEarlierCall),
+    next,
+    ...(calls.length === 0 ? { says: search === "" ? "There are no earlier calls on this Mac." : "No earlier call has these words." } : {}),
+  }
+}
+
+effect function handleCallRead(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireLookingBack(ctx)
+  const call = try askBluebox((home) => home.read(String(input.callId ?? "")))
+  const { proof: _proof, ...others } = { ...call, number: formatPhoneDisplay(call.number), startedAt: undefined, when: WHEN.format(new Date(call.startedAt)), turns: undefined }
+  return {
+    ...others,
+    theirWords: wordsOfAStranger(call.turns.map(({ who, text }) => `${who === "them" ? "They" : "Bluebox"}: ${text}`)),
+    ...(call.ending === "GotIt" ? {} : { next: NOT_SURE }),
+  }
+}
+
+effect function handleCallsDelete(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireLookingBack(ctx)
+  const { callId, allOfThem } = input
+  if (allOfThem === true && callId === undefined) {
+    return try askBluebox((home) => home.forgetAll())
+  }
+  if (typeof callId !== "string" || allOfThem === true) {
+    throw new McpToolError({ code: "INVALID_INPUT", message: "Give one callId, or allOfThem when the person said all." })
+  }
+  try askBluebox((home) => home.forget(callId))
+  return { deleted: 1, callId }
+}
+
+const WHAT_TO_DO_NEXT: Readonly<Record<AgentRules.AfterWaiting, string>> = {
+  ShowTheNext: "Say tellThePerson with why, short and in your own words. Then call setup_next again with waitSeconds 45.",
+  WaitOnceMore: "The person is still at it. Write nothing, and call setup_next again with waitSeconds 45. When they closed the window, use openAgain.",
+  LeaveThemInPeace: "Stop waiting. Tell the person in one line what is still missing, and that they only have to say go on.",
+}
+
+// spec/core/agents.md, "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped"
+effect function handleSetupNext(ctx: McpCallContext, input: Record<string, unknown>) {
+  try requireScope(ctx, "call:dial")
+  const { step, then, isNew, ...others } = try askBluebox((calls) =>
+    calls.setUp({
+      ...(typeof input.waitSeconds === "number" ? { waitSeconds: input.waitSeconds } : {}),
+      openAgain: input.openAgain === true,
+      iPhoneIsOn: input.iPhoneIsOn === true,
+    }),
+  )
+  const isReady = step === "AllIsReady"
+  const asksForAWord = step === "ShareTheIPhone" && !isReady
+  return {
+    isReady,
+    step,
+    ...others,
+    next: isReady
+      ? "Everything is ready. When the person already said whom to call, call now with call_start. Otherwise say tellThePerson."
+      : asksForAWord
+        ? "Say tellThePerson with why. Wait for their answer, then call setup_next with iPhoneIsOn."
+        : isNew ? WHAT_TO_DO_NEXT.ShowTheNext : WHAT_TO_DO_NEXT[then],
+  }
+}
+
 // spec/core/link.md, "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer"
 effect function requireSharedVoice(toolName: McpToolName, voiceId: string): void!McpToolError!Voice.Machine {
   const { voices } = try ensureDefaultVoicesRegistered()
@@ -1074,6 +1259,10 @@ export effect function executeMcpTool(
     when "policy_status": try handlePolicyStatus(ctx, input);
     when "numbers_list": try handleNumbersList(ctx);
     when "contacts_search": try handleContactsSearch(ctx, input);
+    when "setup_next": try handleSetupNext(ctx, input);
+    when "calls_list": try handleCallsList(ctx, input);
+    when "call_read": try handleCallRead(ctx, input);
+    when "calls_delete": try handleCallsDelete(ctx, input);
   }
 }
 

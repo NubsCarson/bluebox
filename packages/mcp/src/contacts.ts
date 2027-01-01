@@ -8,6 +8,7 @@ export const DEFAULT_CONTACTS_LIMIT = 10;
 export const MAX_CONTACTS_LIMIT = 25;
 
 const DEFAULT_OSASCRIPT_TIMEOUT_MS = 8_000;
+const TIMED_OUT = "Contacts lookup timed out";
 const MAX_OSASCRIPT_BUFFER_BYTES = 2 * 1024 * 1024;
 
 export interface ContactPhoneEntry {
@@ -18,6 +19,7 @@ export interface ContactPhoneEntry {
 
 export interface ContactEntry {
   readonly name: string;
+  readonly nickname?: string;
   readonly organization?: string;
   readonly phones: readonly ContactPhoneEntry[];
 }
@@ -25,6 +27,7 @@ export interface ContactEntry {
 export type ContactsUnavailableReason =
   | "unsupported_platform"
   | "permission_denied"
+  | "no_answer"
   | "unavailable";
 
 export interface ContactsSearchResult {
@@ -54,6 +57,7 @@ export type ContactsSearchExecutor = (
 export interface SearchContactsOptions {
   readonly limit?: number;
   readonly platform?: string;
+  readonly waitMs?: number;
   readonly execOsascript?: OsascriptExecutor;
   readonly provider?: ContactsSearchExecutor;
 }
@@ -77,6 +81,10 @@ export const CONTACTS_JXA_SCRIPT = [
   "  try { var rawOrgs = people.organization(); if (Array.isArray(rawOrgs)) { orgs = rawOrgs; } } catch (e) {}",
   "  var notes = [];",
   "  try { var rawNotes = people.note(); if (Array.isArray(rawNotes)) { notes = rawNotes; } } catch (e) {}",
+  "  var digits = /^[+0-9 ().-]+$/.test(query) ? query.replace(/[^0-9]/g, '') : '';",
+  "  var wanted = digits.length >= 7 ? digits.slice(-10) : '';",
+  "  var numbers = [];",
+  "  try { var rawNumbers = wanted ? people.phones.value() : []; if (Array.isArray(rawNumbers)) { numbers = rawNumbers; } } catch (e) {}",
   "  var matches = [];",
   "  var truncated = false;",
   "  for (var i = 0; i < count; i++) {",
@@ -84,7 +92,8 @@ export const CONTACTS_JXA_SCRIPT = [
   "    var nickVal = nicknames[i] ? String(nicknames[i]) : '';",
   "    var orgVal = orgs[i] ? String(orgs[i]) : '';",
   "    var noteVal = notes[i] ? String(notes[i]) : '';",
-  "    var matched =",
+  "    var hasNumber = wanted !== '' && (numbers[i] || []).some(function (each) { return String(each).replace(/[^0-9]/g, '').slice(-10) === wanted; });",
+  "    var matched = hasNumber ||",
   "      nameVal.toLowerCase().indexOf(query) !== -1 ||",
   "      nickVal.toLowerCase().indexOf(query) !== -1 ||",
   "      orgVal.toLowerCase().indexOf(query) !== -1 ||",
@@ -108,7 +117,7 @@ export const CONTACTS_JXA_SCRIPT = [
   "      }",
   "    } catch (e) {}",
   "    var displayName = nameVal.trim() || orgVal.trim() || nickVal.trim() || 'Unnamed Contact';",
-  "    matches.push({ name: displayName, organization: orgVal.trim(), phones: phones });",
+  "    matches.push({ name: displayName, nickname: nickVal.trim(), organization: orgVal.trim(), phones: phones });",
   "  }",
   "  return JSON.stringify({ contacts: matches, truncated: truncated });",
   "}",
@@ -205,14 +214,17 @@ function parseRawContactsPayload(
     }
     const rec = item as {
       readonly name?: unknown;
+      readonly nickname?: unknown;
       readonly organization?: unknown;
       readonly phones?: unknown;
     };
     const name = typeof rec.name === "string" && rec.name.trim().length > 0 ? rec.name.trim() : "Unnamed Contact";
     const org = typeof rec.organization === "string" ? rec.organization.trim() : "";
+    const nickname = typeof rec.nickname === "string" ? rec.nickname.trim() : "";
     const phones = normalizePhoneEntries(rec.phones);
     normalized.push({
       name,
+      ...(nickname.length > 0 && nickname.toLowerCase() !== name.toLowerCase() ? { nickname } : {}),
       ...(org.length > 0 && org.toLowerCase() !== name.toLowerCase() ? { organization: org } : {}),
       phones,
     });
@@ -235,7 +247,7 @@ function extractExecErrorDetail(error: unknown): string {
       readonly code?: unknown;
     };
     if (err.killed === true) {
-      return "Contacts lookup timed out";
+      return TIMED_OUT;
     }
     if (typeof err.stderr === "string" && err.stderr.trim().length > 0) {
       return err.stderr.trim().split("\n")[0]?.slice(0, 240) ?? "osascript failed";
@@ -263,9 +275,9 @@ function isContactsPermissionError(detail: string): boolean {
   );
 }
 
-async function defaultExecOsascript(args: readonly string[]): Promise<OsascriptExecResult> {
+async function execOsascriptFor(args: readonly string[], waitMs = DEFAULT_OSASCRIPT_TIMEOUT_MS): Promise<OsascriptExecResult> {
   const res = await execFileAsync("osascript", [...args], {
-    timeout: DEFAULT_OSASCRIPT_TIMEOUT_MS,
+    timeout: waitMs,
     maxBuffer: MAX_OSASCRIPT_BUFFER_BYTES,
     encoding: "utf8",
   });
@@ -307,7 +319,7 @@ export async function searchContacts(
     };
   }
 
-  const execFn = options?.execOsascript ?? defaultExecOsascript;
+  const execFn = options?.execOsascript ?? ((words: readonly string[]) => execOsascriptFor(words, options?.waitMs));
   const args = buildContactsOsascriptArgs(trimmed, limit);
 
   let output: OsascriptExecResult;
@@ -330,7 +342,7 @@ export async function searchContacts(
       platform: "darwin",
       query: trimmed,
       contacts: [],
-      reason: "unavailable",
+      reason: detail === TIMED_OUT ? "no_answer" : "unavailable",
       hint: `Contacts lookup could not complete (${detail}). Ask the user for the phone number directly or confirm Contacts.app is accessible.`,
     };
   }

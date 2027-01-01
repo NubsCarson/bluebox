@@ -19,6 +19,10 @@ const TOOL_PERMISSIONS: Readonly<Record<McpToolName, Links.Permission>> = {
   policy_status: "PolicyRead",
   numbers_list: "PolicyRead",
   contacts_search: "ContactsRead",
+  setup_next: "CallDial",
+  calls_list: "CallDial",
+  call_read: "CallDial",
+  calls_delete: "CallDial",
 }
 
 const PERMISSIONS = Object.keys(LINK_SCOPES) as readonly Links.Permission[]
