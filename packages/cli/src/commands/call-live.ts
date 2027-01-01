@@ -37,7 +37,7 @@ import {
   type PhoneUi,
   type RouteHelper,
 } from "@bluebox/phone";
-import { inspectVoiceEnvironment } from "@bluebox/voice";
+import { inspectVoiceEnvironment, voiceSetupCommand } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import {
   chosenBrainUrl,
@@ -63,7 +63,12 @@ import {
 } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { askConnectedAgent, connectToRelay, type CallerRelay } from "../relay.ts";
+import { NO_PHONE_MESSAGE, dialHandsFreeCall } from "../handsfree.ts";
+import { readPhone } from "../handsfree-phone.ts";
 import { dialSipCall } from "../sip-client.ts";
+import { NO_ROUTE_MESSAGE, chooseRouteMode } from "./setup.ts";
+
+export type LiveCallMode = Exclude<Call.CallMode, "Rehearsal">;
 
 export interface LiveCallCliOptions {
   readonly to: string;
@@ -71,7 +76,7 @@ export interface LiveCallCliOptions {
   readonly objective: string;
   readonly blueboxUrl: string;
   readonly dataDir: string;
-  readonly mode?: "MacContinuity" | "Carrier";
+  readonly mode?: LiveCallMode;
   readonly sipHost?: string;
   readonly sipPort?: number;
   readonly sipUser?: string;
@@ -148,7 +153,7 @@ export function takePreparedCall(
   | {
       readonly ok: true;
       readonly options: Pick<LiveCallCliOptions, "to" | "voiceId" | "objective" | "prepared"> & {
-        readonly mode: "MacContinuity" | "Carrier";
+        readonly mode: LiveCallMode;
       };
     }
   | { readonly ok: false; readonly message: string } {
@@ -197,7 +202,7 @@ function claimPreparedCall(store: BlueboxStoreHandle, { callId }: PreparedPlan, 
       const record = yield* store.getCallRecord(callId);
       const now = Date.now();
       if (record !== undefined) {
-        yield* store.upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, updatedAt: now, endedAt: now });
+        yield* store.upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, remoteCallId: placedAs, updatedAt: now, endedAt: now });
       }
       return true;
     }).pipe(Effect.catch(() => Effect.succeed(false))),
@@ -972,7 +977,8 @@ export async function runLiveCallCommand(
   const sipUser = options.sipUser ?? process.env.BLUEBOX_SIP_USER ?? "";
   const sipPassword = options.sipPassword ?? process.env.BLUEBOX_SIP_PASSWORD ?? "";
   const sipFrom = options.sipFrom ?? process.env.BLUEBOX_SIP_FROM ?? sipUser;
-  const resolvedMode: "MacContinuity" | "Carrier" = options.mode ?? (sipHost ? "Carrier" : "MacContinuity");
+  const resolvedMode =
+    options.mode ?? chooseRouteMode({ savedPhone: readPhone(options.dataDir) !== undefined, sipHost, sipUser });
 
   const policy = await Effect.runPromise(store.policyMachine.get());
   const allowed = Policy.liveDialPermitted(
@@ -1037,13 +1043,18 @@ export async function runLiveCallCommand(
         sampleReply: sampleReply ?? null,
       },
       lines: [
-        `Dry-run ready [${resolvedMode}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
-        `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call with Touch ID or password"})`,
+        `Dry-run ready [${resolvedMode ?? "no way to place a call yet"}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
+        `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call in the computer's own sign-in window"})`,
+        ...(resolvedMode === null ? [`  Route:  ${NO_ROUTE_MESSAGE}`] : []),
         `  Voice:  ${options.voiceId || DEFAULT_VOICE_ID}`,
         `  Brain:  ${discovery.selected.label} (${discovery.selected.model})`,
         ...(sampleReply ? [`  Sample (${String(sampleReply.latencyMs)}ms): "${sampleReply.spoken}"`] : []),
       ],
     };
+  }
+
+  if (resolvedMode === null) {
+    return { ok: false, exitCode: 1, message: NO_ROUTE_MESSAGE };
   }
 
   const relayHub = connectToRelay(options.dataDir);
@@ -1110,8 +1121,48 @@ export async function runLiveCallCommand(
     };
   }
 
+  if (resolvedMode === "HandsFree") {
+    const phone = readPhone(options.dataDir);
+    if (phone === undefined) {
+      return { ok: false, exitCode: 1, message: NO_PHONE_MESSAGE };
+    }
+    const { prepared } = options;
+    const placed = await dialHandsFreeCall({
+      store,
+      voiceClient: createCliVoiceClient({ dataDir: options.dataDir }),
+      relayHub,
+      dataDir: options.dataDir,
+      phone,
+      toNumber: resolved.destination,
+      voiceId: options.voiceId || DEFAULT_VOICE_ID,
+      objective: options.objective,
+      approvals: (ctx.makeApprovalDesk ?? createApprovalDesk)(store),
+      picked: pickedVoice,
+      ...(prepared ? { unchanged: prepared.unchanged, claim: (placedAs: string) => claimPreparedCall(store, prepared, placedAs) } : {}),
+      ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
+      ...(options.llmModel ? { llmModel: options.llmModel } : {}),
+      onEvent: (line) => writeProgress(ctx, `${line}\n`),
+    });
+    if (!placed.ok) {
+      return { ok: false, exitCode: 1, message: placed.message };
+    }
+    return {
+      ok: true,
+      data: {
+        mode: "HandsFree",
+        callId: placed.callId,
+        destination: resolved.destination,
+        phone: phone.name,
+        turns: placed.turns,
+      },
+      lines: [
+        `Call through the paired phone ${placed.callId} ${placed.stoppedBy ? `stopped (${placed.stoppedBy}, ` : "finished ("}${String(placed.turns)} turns).`,
+      ],
+    };
+  }
+
   if (process.platform !== "darwin") {
-    return { ok: false, exitCode: 1, message: "Mac Continuity live calling requires macOS." };
+    return { ok: false, exitCode: 1, message: 'This call was prepared for a Mac and its iPhone (mode MacContinuity), which only a Mac can place. Prepare it again with "--mode HandsFree" for a paired phone, or "--mode Carrier" for a phone company.' };
   }
 
   const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;
@@ -1119,7 +1170,7 @@ export async function runLiveCallCommand(
     return {
       ok: false,
       exitCode: 1,
-      message: "Missing local voice venv or CoreAudio helpers. Run packages/voice/native/setup-voice-env.sh first.",
+      message: `Missing local voice venv or CoreAudio helpers. Run ${voiceSetupCommand()} first.`,
     };
   }
 

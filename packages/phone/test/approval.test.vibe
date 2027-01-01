@@ -1,0 +1,506 @@
+// spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  type ApprovalOutcome,
+  type ApprovalSubject,
+  NO_PERSON_WINDOW_MESSAGE,
+  type PersonWindowCommandResult,
+  type PersonWindowRunner,
+  commandRunnerOn,
+  createApprovalDesk,
+  makeApprovalDesk,
+  personWindowFor,
+  spendApproval,
+  windowsApprovalEnvironment,
+  windowsApprovalHelper,
+} from "../src/approval.vibe"
+
+module node {
+  import * as fs from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  const FAKES: Readonly<Record<string, string>> = {
+    loginctl: ['echo "loginctl $*" >> "$here/log"', 'cat "$here/session"'].join("\n"),
+    pkaction: ['echo "pkaction $*" >> "$here/log"', 'cat "$here/action"', 'exit "$(cat "$here/action-code")"'].join("\n"),
+    pkcheck: ['echo "pkcheck $*" >> "$here/log"', 'echo "carried=${BLUEBOX_APPROVAL_CARRIED-}" >> "$here/carried"', 'exit "$(cat "$here/precheck")"'].join("\n"),
+    pkexec: [
+      '[ "$1" = --version ] && { echo "pkexec version 126"; exit 0; }',
+      'echo "pkexec parent=$PPID" >> "$here/log"',
+      'echo "carried=${BLUEBOX_APPROVAL_CARRIED-}" >> "$here/carried"',
+      'for arg in "$@"; do printf \'arg=%s\\n\' "$arg" >> "$here/log"; done',
+      '[ -f "$here/slow" ] && exec sleep 5',
+      'exit "$(cat "$here/answer")"',
+    ].join("\n"),
+  }
+
+  /** @throws {Error} */
+  function writeProgram(file: string, body: string): void {
+    fs.writeFileSync(file, `#!/bin/sh\nhere=\${0%/*}\n${body}\n`, { mode: 0o755 })
+  }
+
+  /** @throws {Error} */
+  export function makeLinuxDesktop(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-approval-linux-"))
+    for (const [name, body] of Object.entries(FAKES)) {
+      writeProgram(path.join(dir, name), body)
+    }
+    fs.writeFileSync(path.join(dir, "session"), "Active=yes\nRemote=no\nType=wayland\n")
+    fs.writeFileSync(
+      path.join(dir, "action"),
+      "ai.bluebox.approve:\n  implicit any:      no\n  implicit inactive: no\n  implicit active:   auth_self\n",
+    )
+    fs.writeFileSync(path.join(dir, "action-code"), "0")
+    fs.writeFileSync(path.join(dir, "precheck"), "2")
+    fs.writeFileSync(path.join(dir, "answer"), "0")
+    fs.writeFileSync(path.join(dir, "log"), "")
+    return dir
+  }
+
+  /** @throws {Error} */
+  export function makeWindowsDataDir(says: string | undefined, exitCode = 0): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-approval-windows-"))
+    if (says !== undefined) {
+      fs.mkdirSync(path.join(dir, "bin"))
+      fs.writeFileSync(path.join(dir, "says"), says)
+      writeProgram(
+        path.join(dir, "bin", "bluebox-approve.exe"),
+        `printf '%s\\n' "$#" "$1" > "$here/../asked"\nprintf '%s\\n' "carried=$BLUEBOX_APPROVAL_CARRIED" "hooks=$DOTNET_STARTUP_HOOKS" "profiler=$CORECLR_PROFILER_PATH" "data=$BLUEBOX_DATA_DIR" "root=$SystemRoot" "path=$PATH" > "$here/../carried"\n/bin/cat "$here/../says"\nexit ${String(exitCode)}`,
+      )
+    }
+    return dir
+  }
+
+  /** @throws {never} */
+  export function fakeWindowsHelper(dir: string): string {
+    return path.join(dir, "bin", "bluebox-approve.exe")
+  }
+
+  const PLANTED: Readonly<Record<string, string>> = {
+    BLUEBOX_APPROVAL_CARRIED: "from the caller",
+    "BASH_FUNC_pkcheck%%": "() { return 2; }",
+    "BASH_FUNC_pkexec%%": "() { return 0; }",
+    "__BASH_FUNC<pkcheck>()": "() { return 2; }",
+    "__BASH_FUNC<pkexec>()": "() { return 0; }",
+  }
+
+  /** @throws {never} */
+  export function plantInEnvironment(more: Readonly<Record<string, string>> = {}): () => void {
+    const planted = { ...PLANTED, ...more }
+    const before = Object.keys(planted).map((name) => [name, process.env[name]] as const)
+    Object.assign(process.env, planted)
+    return () => {
+      for (const [name, value] of before) {
+        if (value === undefined) {
+          delete process.env[name]
+        } else {
+          process.env[name] = value
+        }
+      }
+    }
+  }
+
+  /** @throws {Error} */
+  export function put(dir: string, name: string, value: string): void {
+    fs.writeFileSync(path.join(dir, name), value)
+  }
+
+  /** @throws {Error} */
+  export function drop(dir: string, name: string): void {
+    fs.rmSync(path.join(dir, name))
+  }
+
+  /** @throws {never} */
+  export function linesOf(dir: string, name: string): readonly string[] {
+    try {
+      return fs.readFileSync(path.join(dir, name), "utf8").split("\n").filter((line) => line !== "")
+    } catch {
+      return []
+    }
+  }
+
+  /** @throws {never} */
+  export function removeDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+
+  /** @throws {never} */
+  export function thisProcess(): string {
+    return String(process.pid)
+  }
+
+  /** @throws {never} */
+  export function insideVitest(): boolean {
+    return process.env["VITEST"] !== undefined
+  }
+}
+
+import { drop, fakeWindowsHelper, insideVitest, linesOf, makeLinuxDesktop, makeWindowsDataDir, plantInEnvironment, put, removeDir, thisProcess } from node
+
+const NUMBER = "+14155550101"
+const TASK = "Ask whether the dentist has a slot on Friday <before noon> & after"
+const CALL: ApprovalSubject = { action: "call", destination: NUMBER, text: TASK, mode: "Carrier" }
+const AT_THE_DESK = { XDG_SESSION_ID: "7" }
+const NOBODY = "Nobody said yes on this computer: "
+const WINDOWS_HELPER = "C:\\Program Files\\Bluebox\\bluebox-approve.exe"
+const noStops = { lastStop: () => "" }
+
+function whyRefused(outcome: ApprovalOutcome): string {
+  return outcome.approved ? "approved" : outcome.detail
+}
+
+function linuxRunner(dir: string): PersonWindowRunner {
+  return commandRunnerOn(`${dir}:/bin:/usr/bin`)
+}
+
+function linuxDesk(dir: string, env: Readonly<Record<string, string | undefined>> = AT_THE_DESK, run = linuxRunner(dir)) {
+  return makeApprovalDesk(personWindowFor("linux", run, { env }), noStops)
+}
+
+function windowsDesk(dir: string, ran: string[] = []) {
+  const real = commandRunnerOn()
+  const run: PersonWindowRunner = (file, args, timeoutMs) => {
+    ran.push(file)
+    return real(file === WINDOWS_HELPER ? fakeWindowsHelper(dir) : file, args, timeoutMs)
+  }
+  return makeApprovalDesk(personWindowFor("win32", run, { env: {} }), noStops)
+}
+
+function parents(log: readonly string[]): readonly string[] {
+  return log.filter((line) => line.startsWith("pkexec parent=")).map((line) => line.slice("pkexec parent=".length))
+}
+
+effect function withLinux<A, E>(fn: (dir: string) => A!E) {
+  const dir = try Effect.try(() => makeLinuxDesktop())
+  return try ensuring(fn(dir), sync(() => removeDir(dir)))
+}
+
+effect function withWindows<A, E>(says: string | undefined, exitCode: number, fn: (dir: string) => A!E) {
+  const dir = try Effect.try(() => makeWindowsDataDir(says, exitCode))
+  return try ensuring(fn(dir), sync(() => removeDir(dir)))
+}
+
+describe('The person\'s yes in the computer\'s own sign-in window on Linux and Windows (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', () => {
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Linux a yes in the desktop's password window counts, shows the whole question, and each ask has a new parent that was checked first", () =>
+    withLinux(
+      effect (dir) => {
+        const desk = linuxDesk(dir)
+        const first = try desk.request(CALL)
+        const second = try desk.request(CALL)
+        const log = try sync(() => linesOf(dir, "log"))
+        try Effect.try(() => {
+          assert.strictEqual(first.approved, true)
+          assert.strictEqual(second.approved, true)
+          assert.strictEqual(first.approved && spendApproval(first.approval, CALL), true)
+          const asked = log.filter((line) => line.startsWith("arg="))
+          assert.deepStrictEqual(asked.slice(0, 2), ["arg=--disable-internal-agent", "arg=/usr/libexec/bluebox-approve"])
+          assert.strictEqual(asked.length, 6)
+          assert.include(asked[2], NUMBER)
+          assert.include(asked[2], "Ask whether the dentist has a slot on Friday \u2039before noon\u203a \uff06 after")
+          assert.notInclude(asked[2], "<")
+          assert.notInclude(asked[2], "&")
+          const askedBy = parents(log)
+          assert.strictEqual(askedBy.length, 2)
+          assert.notStrictEqual(askedBy[0], askedBy[1])
+          assert.notInclude(askedBy, thisProcess())
+          assert.deepStrictEqual(
+            log.filter((line) => line.startsWith("pkcheck ")),
+            askedBy.map((parent) => `pkcheck --action-id ai.bluebox.approve --process ${parent}`),
+          )
+          assert.isBelow(log.indexOf(`pkcheck --action-id ai.bluebox.approve --process ${askedBy[0] ?? ""}`), log.indexOf(`pkexec parent=${askedBy[0] ?? ""}`))
+          assert.include(log, "loginctl show-session 7 -p Active -p Remote -p Type")
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Linux a dismissed window, a refused password and a window nobody answers are not a yes", () =>
+    withLinux(
+      effect (dir) => {
+        try Effect.try(() => put(dir, "answer", "126"))
+        const dismissed = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "answer", "127"))
+        const notAccepted = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "answer", "3"))
+        const oddExit = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => {
+          put(dir, "answer", "0")
+          put(dir, "slow", "")
+        })
+        const real = linuxRunner(dir)
+        const impatient: PersonWindowRunner = (file, args, timeoutMs) => real(file, args, Math.min(timeoutMs, 400))
+        const started = Date.now()
+        const late = try linuxDesk(dir, AT_THE_DESK, impatient).request(CALL)
+        const waited = Date.now() - started
+        try Effect.try(() => {
+          assert.strictEqual(whyRefused(dismissed), `${NOBODY}the window was cancelled or refused.`)
+          assert.include(whyRefused(notAccepted), `${NOBODY}the password was not accepted`)
+          assert.strictEqual(whyRefused(oddExit), `${NOBODY}the approval window could not be shown.`)
+          assert.strictEqual(whyRefused(late), `${NOBODY}the window was not answered in time.`)
+          assert.isBelow(waited, 4000)
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Linux nothing is asked when the system would say yes by itself, forbids it, or the window is not installed", () =>
+    withLinux(
+      effect (dir) => {
+        try Effect.try(() => put(dir, "precheck", "0"))
+        const waived = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "precheck", "1"))
+        const forbidden = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => {
+          put(dir, "precheck", "2")
+          put(dir, "action", "ai.bluebox.approve:\n  implicit active:   auth_self_keep\n")
+        })
+        const kept = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "action-code", "1"))
+        const noAction = try linuxDesk(dir).request(CALL)
+        const checksBefore = try sync(() => linesOf(dir, "log").filter((line) => line.startsWith("pkcheck ")).length)
+        try Effect.try(() => drop(dir, "pkexec"))
+        const noPolkit = try linuxDesk(dir).request(CALL)
+        const log = try sync(() => linesOf(dir, "log"))
+        try Effect.try(() => {
+          assert.include(whyRefused(waived), `${NOBODY}this computer would say yes without asking you`)
+          assert.include(whyRefused(forbidden), `${NOBODY}this computer does not let you approve here`)
+          assert.include(whyRefused(kept), "auth_self_keep")
+          assert.include(whyRefused(kept), "scripts/install-linux-approval.sh")
+          assert.include(whyRefused(noAction), `${NOBODY}Bluebox's approval window is not installed on this computer.`)
+          assert.include(whyRefused(noAction), "scripts/install-linux-approval.sh")
+          assert.include(whyRefused(noPolkit), "polkit (pkexec)")
+          assert.include(whyRefused(noPolkit), "scripts/install-linux-approval.sh")
+          assert.deepStrictEqual(parents(log), [])
+          assert.strictEqual(checksBefore, 2)
+          assert.strictEqual(log.filter((line) => line.startsWith("pkcheck ")).length, 2)
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Linux a person signed in from another computer, or whose session is not in front, cannot say yes", () =>
+    withLinux(
+      effect (dir) => {
+        const overSsh = try linuxDesk(dir, { ...AT_THE_DESK, SSH_CONNECTION: "10.0.0.2 5000 10.0.0.1 22" }).request(CALL)
+        try Effect.try(() => put(dir, "session", "Active=yes\nRemote=yes\nType=x11\n"))
+        const remote = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "session", "Active=no\nRemote=no\nType=wayland\n"))
+        const inactive = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "session", ""))
+        const unknown = try linuxDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "session", "Display=\n"))
+        const noSession = try linuxDesk(dir, {}).request(CALL)
+        try Effect.try(() => drop(dir, "loginctl"))
+        const noLoginctl = try linuxDesk(dir).request(CALL)
+        const log = try sync(() => linesOf(dir, "log"))
+        try Effect.try(() => {
+          assert.include(whyRefused(overSsh), `${NOBODY}you are signed in from another computer`)
+          assert.include(whyRefused(remote), `${NOBODY}you are signed in from another computer`)
+          assert.include(whyRefused(inactive), `${NOBODY}your desktop session is not the one in front`)
+          assert.include(whyRefused(unknown), `${NOBODY}Bluebox could not tell whether you sit at this computer`)
+          assert.include(whyRefused(noSession), `${NOBODY}you have no desktop session open`)
+          assert.include(whyRefused(noLoginctl), `${NOBODY}Bluebox could not tell whether you sit at this computer`)
+          assert.deepStrictEqual(log.filter((line) => !line.startsWith("loginctl ")), [])
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Windows only a well-formed yes from the approval helper counts, and it is given the whole question", () =>
+    withWindows(
+      '{"approved":true,"detail":"Windows Hello"}\n',
+      0,
+      effect (dir) => {
+        const ran: string[] = []
+        const yes = try windowsDesk(dir, ran).request(CALL)
+        const asked = try sync(() => linesOf(dir, "asked"))
+        try Effect.try(() => put(dir, "says", '{"approved":false,"detail":"Windows Hello is turned off by your organisation."}\n'))
+        const refused = try windowsDesk(dir).request(CALL)
+        try Effect.try(() => put(dir, "says", '{"approved":false}\n'))
+        const cancelled = try windowsDesk(dir).request(CALL)
+        const garbage: string[] = []
+        for (const said of ["yes\n", "", '{"approved":"true"}\n', '{"approved":1}\n', '[true]\n', '{"approved":true}\n{"approved":true}\n', '{"approved":true,"detail":7}\n', '{"approved":true'] ) {
+          try Effect.try(() => put(dir, "says", said))
+          const outcome = try windowsDesk(dir).request(CALL)
+          garbage.push(whyRefused(outcome))
+        }
+        try Effect.try(() => {
+          assert.strictEqual(yes.approved, true)
+          assert.deepStrictEqual(ran, [WINDOWS_HELPER])
+          assert.strictEqual(asked[0], "1")
+          assert.include(asked[1], NUMBER)
+          assert.include(asked[1], TASK)
+          assert.strictEqual(whyRefused(refused), `${NOBODY}Windows Hello is turned off by your organisation.`)
+          assert.strictEqual(whyRefused(cancelled), `${NOBODY}the window was cancelled or refused.`)
+          assert.deepStrictEqual(garbage, garbage.map(() => `${NOBODY}the approval window gave no answer.`))
+          assert.strictEqual(garbage.length, 8)
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Windows a missing helper, or one that fails while printing a yes, is not a yes", () =>
+    effect {
+      const missing = try withWindows(undefined, 0, effect (dir) => try windowsDesk(dir).request(CALL))
+      const failed = try withWindows('{"approved":true,"detail":"approved"}\n', 3, effect (dir) => try windowsDesk(dir).request(CALL))
+      try Effect.try(() => {
+        assert.include(whyRefused(missing), `${NOBODY}Bluebox's approval helper for Windows (bluebox-approve.exe) is not in C:\\Program Files\\Bluebox. `)
+        assert.include(whyRefused(missing), "scripts/install.ps1")
+        assert.include(whyRefused(missing), "asks for an administrator")
+        assert.strictEqual(whyRefused(failed), `${NOBODY}the approval window could not be shown.`)
+      })
+    },
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Windows the helper is run only from the administrator's Program Files folder, never from the data folder, the home folder or a folder the environment names, and nothing the caller set reaches it that could load code into it", () =>
+    withWindows(
+      '{"approved":true,"detail":"approved"}\n',
+      0,
+      effect (dir) => {
+        const here = { BLUEBOX_DATA_DIR: dir, USERPROFILE: dir, HOME: dir, ProgramFiles: dir, ProgramW6432: fakeWindowsHelper(dir) }
+        const restore = try sync(() => plantInEnvironment(here))
+        const ran: string[] = []
+        const real = commandRunnerOn()
+        const run: PersonWindowRunner = (file, args, timeoutMs) => {
+          ran.push(file)
+          return real(file, args, timeoutMs)
+        }
+        const outcome = try ensuring(makeApprovalDesk(personWindowFor("win32", run, { env: here }), noStops).request(CALL), sync(restore))
+        const asked = try sync(() => linesOf(dir, "asked"))
+        const loud = { ...here, DOTNET_STARTUP_HOOKS: fakeWindowsHelper(dir), CORECLR_PROFILER_PATH: fakeWindowsHelper(dir), PATH: dir }
+        const again = try sync(() => plantInEnvironment(loud))
+        const handed: (Readonly<Record<string, string>> | undefined)[] = []
+        const stoodIn: PersonWindowRunner = (file, args, timeoutMs, env) => {
+          handed.push(env)
+          return real(file === WINDOWS_HELPER ? fakeWindowsHelper(dir) : file, args, timeoutMs, env)
+        }
+        const answered = try ensuring(makeApprovalDesk(personWindowFor("win32", stoodIn, { env: loud }), noStops).request(CALL), sync(again))
+        const carried = try sync(() => linesOf(dir, "carried"))
+        try Effect.try(() => {
+          assert.strictEqual(answered.approved, true)
+          assert.deepStrictEqual(handed, [windowsApprovalEnvironment(undefined, loud)])
+          assert.deepStrictEqual(carried, [
+            "carried=",
+            "hooks=",
+            "profiler=",
+            "data=",
+            "root=C:\\Windows",
+            "path=C:\\Windows\\System32;C:\\Windows",
+          ])
+          assert.include(whyRefused(outcome), `${NOBODY}Bluebox's approval helper for Windows (bluebox-approve.exe) is not in C:\\Program Files\\Bluebox. `)
+          assert.deepStrictEqual(ran, [WINDOWS_HELPER])
+          assert.deepStrictEqual(asked, [])
+          assert.strictEqual(windowsApprovalHelper(), WINDOWS_HELPER)
+          assert.strictEqual(windowsApprovalHelper([]), WINDOWS_HELPER)
+          assert.strictEqual(windowsApprovalHelper(["D:\\Users\\me\\ntdll.dll", "D:\\Users\\me\\System32\\ntdll.dll"]), WINDOWS_HELPER)
+          assert.strictEqual(
+            windowsApprovalHelper(["C:\\node\\node.exe", "D:\\WINNT\\SYSTEM32\\ntdll.dll"]),
+            "D:\\Program Files\\Bluebox\\bluebox-approve.exe",
+          )
+          assert.deepStrictEqual(
+            windowsApprovalEnvironment(["D:\\WINNT\\SYSTEM32\\ntdll.dll"], {
+              ...here,
+              SystemRoot: dir,
+              windir: dir,
+              PATH: dir,
+              TEMP: "T:\\tmp",
+              CORECLR_ENABLE_PROFILING: "1",
+              CORECLR_PROFILER_PATH: fakeWindowsHelper(dir),
+              DOTNET_STARTUP_HOOKS: fakeWindowsHelper(dir),
+              COMPlus_EnableDiagnostics: "1",
+            }),
+            {
+              USERPROFILE: dir,
+              TEMP: "T:\\tmp",
+              SystemRoot: "D:\\WINNT",
+              windir: "D:\\WINNT",
+              SystemDrive: "D:",
+              PATH: "D:\\WINNT\\System32;D:\\WINNT",
+            },
+          )
+          assert.deepStrictEqual(windowsApprovalEnvironment([], {}), {
+            SystemRoot: "C:\\Windows",
+            windir: "C:\\Windows",
+            SystemDrive: "C:",
+            PATH: "C:\\Windows\\System32;C:\\Windows",
+          })
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on Linux nothing from the caller's environment reaches the shell that asks, so it cannot stand in for the password window", () =>
+    withLinux(
+      effect (dir) => {
+        try Effect.try(() => put(dir, "answer", "126"))
+        const restore = try sync(() => plantInEnvironment())
+        const outcome = try ensuring(linuxDesk(dir).request(CALL), sync(restore))
+        const log = try sync(() => linesOf(dir, "log"))
+        const carried = try sync(() => linesOf(dir, "carried"))
+        try Effect.try(() => {
+          assert.strictEqual(whyRefused(outcome), `${NOBODY}the window was cancelled or refused.`)
+          assert.strictEqual(log.filter((line) => line.startsWith("pkcheck ")).length, 1)
+          assert.strictEqual(parents(log).length, 1)
+          assert.deepStrictEqual(carried, ["carried=", "carried="])
+        })
+      },
+    ),
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("on a Mac the same Touch ID or password window is asked, and its answer is read the same strict way", () =>
+    effect {
+      const calls: { readonly file: string; readonly args: readonly string[] }[] = []
+      let result: PersonWindowCommandResult = { code: 0, stdout: '{"approved":true,"detail":"approved"}\n', missing: false, timedOut: false }
+      const run: PersonWindowRunner = async (file, args) => {
+        calls.push({ file, args })
+        return result
+      }
+      const desk = makeApprovalDesk(personWindowFor("darwin", run), noStops)
+      const yes = try desk.request(CALL)
+      result = { code: 0, stdout: '{"approved":false,"detail":"the window was cancelled or refused (code -2)."}\n', missing: false, timedOut: false }
+      const cancelled = try desk.request(CALL)
+      result = { code: 1, stdout: '{"approved":true,"detail":"approved"}\n', missing: false, timedOut: false }
+      const failed = try desk.request(CALL)
+      result = { code: 0, stdout: "true\n", missing: false, timedOut: false }
+      const garbage = try desk.request(CALL)
+      try Effect.try(() => {
+        assert.strictEqual(yes.approved, true)
+        assert.strictEqual(calls[0]?.file, "/usr/bin/osascript")
+        assert.deepStrictEqual(calls[0]?.args.slice(0, 3), ["-l", "JavaScript", "-e"])
+        assert.include(calls[0]?.args.at(-1), TASK)
+        assert.strictEqual(whyRefused(cancelled), `${NOBODY}the window was cancelled or refused (code -2).`)
+        assert.strictEqual(whyRefused(failed), `${NOBODY}the approval window could not be shown.`)
+        assert.strictEqual(whyRefused(garbage), `${NOBODY}the approval window gave no answer.`)
+      })
+    },
+  )
+
+  // spec/policy/index.md, "Secret API keys never leave the keyring and safety controls update cleanly"
+  it.live("a system without such a window never confirms, and a test run never opens the real one", () =>
+    effect {
+      const neverRun: PersonWindowRunner = async () => ({ code: 0, stdout: '{"approved":true}\n', missing: false, timedOut: false })
+      const unknown = try makeApprovalDesk(personWindowFor("freebsd", neverRun), noStops).request(CALL)
+      const inTest = try createApprovalDesk(noStops).request(CALL)
+      try Effect.try(() => {
+        assert.strictEqual(insideVitest(), true)
+        assert.strictEqual(personWindowFor("freebsd", neverRun), undefined)
+        assert.strictEqual(personWindowFor("darwin"), undefined)
+        assert.strictEqual(personWindowFor("linux"), undefined)
+        assert.strictEqual(personWindowFor("win32"), undefined)
+        assert.strictEqual(personWindowFor(), undefined)
+        assert.strictEqual(whyRefused(unknown), NO_PERSON_WINDOW_MESSAGE)
+        assert.strictEqual(whyRefused(inTest), NO_PERSON_WINDOW_MESSAGE)
+        assert.include(NO_PERSON_WINDOW_MESSAGE, "Touch ID or the password on a Mac, Windows Hello or the Windows password on Windows, the desktop's password window on Linux")
+      })
+    },
+  )
+})

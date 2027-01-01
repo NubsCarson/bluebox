@@ -15,7 +15,7 @@ import {
   type UnsupportedPlatformError,
   describeFailure,
 } from "./errors.vibe"
-import { CARRIER_STILL_ON_THE_LINE, MAC_STILL_ON_THE_LINE } from "./stop.vibe"
+import { stillOnTheLine } from "./stop.vibe"
 import type { BlueboxStoreHandle, CallRecord } from "./store.vibe"
 import type { CallTransport, TransportCallContext, TransportDialResult } from "./transports.vibe"
 
@@ -180,10 +180,6 @@ function isLineClosedFailure(failure: {
   return failure._tag === "PhoneTransportError" && failure.operation === "restoreAudioRoute"
 }
 
-function stillOnTheLine(transport: CallTransport): string {
-  return transport.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE
-}
-
 export function defectAsFailure<A, E>(work: A!E): A!(E | StorageError) {
   return Effect.catchDefect(work, (defect) =>
     Effect.fail(
@@ -262,7 +258,7 @@ effect function closeUnplacedCall(
     return true
   }
   defectAsFailure(keepUnclosedCall(store, plan)) catch () => undefined
-  try store.markCallUnconfirmed(plan.callId, stillOnTheLine(transport))
+  try store.markCallUnconfirmed(plan.callId, stillOnTheLine(transport.mode))
   return false
 }
 
@@ -324,7 +320,7 @@ export effect function placeCall(input: {
     if (!armed) {
       endUnplacedCall(store, plan, outcome, wasStopped) catch () => undefined
     } else if (!(closeUnplacedCall(transport, context, plan, outcome, wasStopped) catch () => false)) {
-      throw new CallNotPlacedError({ callId, reason: "stopped", detail: stillOnTheLine(transport) })
+      throw new CallNotPlacedError({ callId, reason: "stopped", detail: stillOnTheLine(transport.mode) })
     }
     throw wasStopped ? stopped : err
   }

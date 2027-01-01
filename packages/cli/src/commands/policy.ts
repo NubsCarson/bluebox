@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const policyCommand = defineCommand({
   name: "policy",
-  summary: "Inspect calling safety posture, switch posture, engage the emergency kill switch, or clear it (turning on LiveAutonomous and clearing the kill switch ask a person with Touch ID or password)",
+  summary: "Inspect calling safety posture, switch posture, engage the emergency kill switch, or clear it (turning on LiveAutonomous and clearing the kill switch ask a person in the computer's own sign-in window)",
   usage: "bluebox policy <status|posture|kill|resume> [<LocalSafe|Supervised|LiveAutonomous>] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },

@@ -60,7 +60,7 @@ import {
 } from "@bluebox/voice";
 import { Effect } from "effect";
 import { forgetModel, readModel, saveOwnModel, signIn } from "./account.ts";
-import { inspectSetupStatus, missingForMacCall, openMacSystemSettingsPane } from "./commands/setup.ts";
+import { forgetSetupStatus, inspectSetupStatus, openMacSystemSettingsPane, pickCallRoute } from "./commands/setup.ts";
 import {
   GENERAL_CALL_TASK,
   createCliTransports,
@@ -69,6 +69,7 @@ import {
   recordDialWithoutYes,
   switchPosture,
 } from "./context.ts";
+import { forgetPhone, savePhone } from "./handsfree-phone.ts";
 import { nameCommand } from "./runner.ts";
 import { createSessionDesk, type SessionDesk, type SessionDeskOptions } from "./sessions.ts";
 
@@ -110,6 +111,7 @@ const VALID_CALL_MODES: ReadonlySet<Call.CallMode> = new Set([
   "Rehearsal",
   "MacContinuity",
   "Carrier",
+  "HandsFree",
 ]);
 const VALID_DAEMON_STATUSES: ReadonlySet<Voice.DaemonStatus> = new Set([
   "DaemonCold",
@@ -314,7 +316,9 @@ async function syncCallRowToStore(
             ? "mac-continuity"
             : session.mode === "Carrier"
               ? "carrier"
-              : "rehearsal"),
+              : session.mode === "HandsFree"
+                ? "handsfree"
+                : "rehearsal"),
         remoteCallId: existing?.remoteCallId ?? "",
         recordRequested: session.recordRequested,
         recordingConsent: session.recordingConsent,
@@ -448,8 +452,19 @@ async function buildLiveSnapshot(
     })),
   );
 
+  const sessionViews = desk.view();
+  const placedTurnLists = await Promise.all(
+    sessionViews
+      .map((view) => view.session.callId)
+      .filter((callId) => callId !== "")
+      .map(async (callId) => {
+        const placedAs = await placedCallId(store, callId);
+        return { callId, rows: placedAs === callId ? [] : await Effect.runPromise(store.listCallTurns(placedAs)) };
+      }),
+  );
+
   const transcripts: Record<string, readonly ConsoleTranscriptTurn[]> = {};
-  for (const { callId, rows } of turnLists) {
+  for (const { callId, rows } of [...turnLists, ...placedTurnLists]) {
     if (rows.length > 0) {
       transcripts[callId] = rows.map((row) => ({
         turnId: `turn-${String(row.turnId)}`,
@@ -490,7 +505,7 @@ async function buildLiveSnapshot(
     policy: { ...snap.policy, keyring: Policy.emptyKeyring },
     call: callState,
     pairing: { ...snap.pairing, vault: Pairing.emptyTokenVault },
-    sessions: desk.view(),
+    sessions: sessionViews,
     model: modelView(store.dataDir),
     metadata: {
       engines,
@@ -514,13 +529,22 @@ async function buildLiveSnapshot(
   };
 }
 
+// spec/core/session.md, "A session makes one call, and it is done only when that call is over"
+export async function placedCallId(store: BlueboxStoreHandle, callId: string): Promise<string> {
+  const record = await Effect.runPromise(store.getCallRecord(callId).pipe(Effect.catch(() => Effect.succeed(undefined))));
+  return record?.status === "CallEnded" && record.outcome.startsWith("placed as ") && record.remoteCallId !== ""
+    ? record.remoteCallId
+    : callId;
+}
+
 async function endCall(
   store: BlueboxStoreHandle,
   session: ConsoleSessionState,
   controls: CallControls,
-  callId: string,
+  askedCallId: string,
   how: { readonly kill?: true; readonly complete?: true },
 ): Promise<ActionOutcome> {
+  const callId = await placedCallId(store, askedCallId);
   const before = Call.findCall((await Effect.runPromise(store.callMachine.get())).calls, callId);
   if (before.callId !== "" && (Call.isTerminalCall(before.status) || (how.complete && before.status !== "CallLive"))) {
     return { ok: false, status: 409, error: "action_rejected", message: `Call ${callId} is not running.` };
@@ -690,7 +714,7 @@ async function handleCallAction(
           ok: false,
           status: 400,
           error: "invalid_mode",
-          message: "Use Rehearsal, MacContinuity, or Carrier.",
+          message: "Use Rehearsal, MacContinuity, Carrier, or HandsFree.",
         };
       }
       const destCheck = readBoundedString(payload, "destination", 64);
@@ -1024,9 +1048,53 @@ async function handleSessionAction(
     case "signOut":
       forgetModel(dataDir);
       return { ok: true };
+    case "usePhone":
+    case "forgetPhone":
+      return choosePhone(dataDir, action, payload);
     default:
       return undefined;
   }
+}
+
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"
+function choosePhone(
+  dataDir: string,
+  action: "usePhone" | "forgetPhone",
+  payload: Readonly<Record<string, unknown>> | undefined,
+): ActionOutcome {
+  if (action === "forgetPhone") {
+    forgetPhone(dataDir);
+    forgetSetupStatus(dataDir);
+    return { ok: true };
+  }
+  const { address, name, control, adbSerial, audioDevice } = payload ?? {};
+  const optional = (value: unknown) => value === undefined || typeof value === "string";
+  if (
+    typeof address !== "string" ||
+    typeof name !== "string" ||
+    (control !== "bluetooth" && control !== "adb") ||
+    !optional(adbSerial) ||
+    !optional(audioDevice)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_payload",
+      message: 'To choose a paired phone, give its address, its name and how it is controlled: "bluetooth" or "adb". Nothing was saved.',
+    };
+  }
+  const serial = typeof adbSerial === "string" ? adbSerial.trim() : "";
+  const device = typeof audioDevice === "string" ? audioDevice.trim() : "";
+  const refused = savePhone(dataDir, {
+    address: address.trim(),
+    name: name.trim(),
+    control,
+    ...(control === "adb" && serial !== "" ? { adbSerial: serial } : {}),
+    ...(device === "" ? {} : { audioDevice: device }),
+  });
+  if (refused !== "") return { ok: false, status: 400, error: "invalid_payload", message: refused };
+  forgetSetupStatus(dataDir);
+  return { ok: true };
 }
 
 async function handleAction(
@@ -1057,7 +1125,7 @@ export function createLiveConsoleApiHandler(options: {
   readonly transports?: Partial<Readonly<Record<Call.CallMode, CallTransport>>>;
   readonly getBaseUrl: () => string;
   readonly link?: { readonly view: () => OwnLinkView | null; readonly switchOff: () => Promise<string> };
-  readonly sessions?: Partial<Pick<SessionDeskOptions, "placeCall" | "searchContacts" | "missing">>;
+  readonly sessions?: Partial<Pick<SessionDeskOptions, "placeCall" | "searchContacts" | "route">>;
 }): (request: RawHttpRequest) => Promise<HttpResponseSpec | undefined> {
   const session: ConsoleSessionState = {
     counter: 0,
@@ -1090,9 +1158,9 @@ export function createLiveConsoleApiHandler(options: {
       (await Effect.runPromise(options.store.callMachine.get())).calls.findLast(
         (call) => call.destination === destination && call.status === "CallPrepared",
       )?.callId ?? "",
-    turnsOf: (callId) => Effect.runPromise(options.store.listCallTurns(callId)),
+    turnsOf: async (callId) => Effect.runPromise(options.store.listCallTurns(await placedCallId(options.store, callId))),
     searchContacts: (query) => searchContacts(query),
-    missing: () => missingForMacCall(options.store.dataDir, options.voiceClient),
+    route: () => pickCallRoute(options.store.dataDir, options.voiceClient),
     ...options.sessions,
   });
 

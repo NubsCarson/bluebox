@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const allowlistCommand = defineCommand({
   name: "allowlist",
-  summary: "List, add (a person confirms each number with Touch ID or password), or remove E.164 numbers on the outbound dial allowlist",
+  summary: "List, add (a person confirms each number in the computer's own sign-in window), or remove E.164 numbers on the outbound dial allowlist",
   usage: "bluebox allowlist <list|add|remove> [<number>] [--data-dir <dir>] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },

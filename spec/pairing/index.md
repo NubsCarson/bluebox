@@ -1,6 +1,6 @@
 # Human-Confirmed Agent Pairing & Token Lifecycle
 
-Bluebox pairs external agents and MCP clients via a single-use human-approved device pairing flow. Agents may initiate pairing sessions but can never self-approve them; only explicit human confirmation, in the Control Panel or in the computer's own Touch ID or password window, moves a session to `PairApproved`, and both show everything the agent may do then, collecting an approved session issues a single token whose raw secret stays sealed in `SecretTokenVault` while only its public `tokenId` and `tokenHash` enter public state, terminal pairing and token statuses never revert, and active tokens always remain unexpired relative to the monotonic clock.
+Bluebox pairs external agents and MCP clients via a single-use human-approved device pairing flow. Agents may initiate pairing sessions but can never self-approve them; only explicit human confirmation, in the Control Panel or in the computer's own sign-in window (Touch ID or the password on a Mac, Windows Hello or the Windows password on Windows, the desktop's password window on Linux), moves a session to `PairApproved`, and both show everything the agent may do then, collecting an approved session issues a single token whose raw secret stays sealed in `SecretTokenVault` while only its public `tokenId` and `tokenHash` enter public state, terminal pairing and token statuses never revert, and active tokens always remain unexpired relative to the monotonic clock.
 
 ## Story: Pair agents through single-use human confirmation without leaking raw tokens
 

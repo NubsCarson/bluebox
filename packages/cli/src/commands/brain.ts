@@ -365,7 +365,7 @@ export const brainCommand = defineCommand({
       if (!portCheck.ok) {
         return { ok: false, exitCode: 2, message: portCheck.message };
       }
-      const [{ inspectVoiceEnvironment }, { resolveDataDir, waitForShutdownSignal }, { Duration, Effect }] =
+      const [{ inspectVoiceEnvironment, voiceSetupCommand }, { resolveDataDir, waitForShutdownSignal }, { Duration, Effect }] =
         await Promise.all([import("@bluebox/voice"), import("../context.ts"), import("effect")]);
       const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
       const env = inspectVoiceEnvironment(dataDir);
@@ -374,7 +374,7 @@ export const brainCommand = defineCommand({
         return {
           ok: false,
           exitCode: 1,
-          message: `Bluebox Python venv missing at ${pythonBin}. Run packages/voice/native/setup-voice-env.sh first.`,
+          message: `Bluebox Python venv missing at ${pythonBin}. Run ${voiceSetupCommand()} first.`,
         };
       }
       const model = flags.model ?? DEFAULT_LOCAL_MLX_MODEL;

@@ -2,7 +2,7 @@ import { defineCommand } from "../runner.ts";
 
 export const pairCommand = defineCommand({
   name: "pair",
-  summary: "Manage agent pairing sessions (a person approves each one with Touch ID or password) and revocable capability tokens",
+  summary: "Manage agent pairing sessions (a person approves each one in the computer's own sign-in window) and revocable capability tokens",
   usage: "bluebox pair <start|approve|tokens|revoke> [<id>] [--data-dir <dir>] [--client <name>] [--collect] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },

@@ -24,7 +24,7 @@ export interface McpToolDefinition {
   readonly inputSchema: Record<string, unknown>
 }
 
-const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "Carrier"] as const
+const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "Carrier", "HandsFree"] as const
 const VOICE_ACCESS_ENUM = ["VoicePublic", "VoicePrivate"] as const
 const VOICE_FORMAT_ENUM = ["wav", "raw", "mp3"] as const
 
@@ -131,7 +131,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "call_dial",
-    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the 'pnpm bluebox call live' command on this Mac can place the call so far. Under Supervised that command shows the whole objective in the Mac's own Touch ID or password window, so keep it under 300 characters. Under LiveAutonomous it calls a saved number without a window.",
+    description: "Start a prepared rehearsal. For a real phone line it checks the safety policy and then answers that only the 'pnpm bluebox call live' command on this computer can place the call so far. Under Supervised that command shows the whole objective in the computer's own sign-in window (Touch ID or the password on a Mac, Windows Hello or the Windows password on Windows, the desktop's password window on Linux), so keep it under 300 characters. Under LiveAutonomous it calls a saved number without a window.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

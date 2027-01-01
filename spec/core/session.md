@@ -4,11 +4,11 @@ A session is one conversation between a person and Bluebox's own agent about one
 
 ## Story: Tell Bluebox whom to call, say yes, and get the answer
 
-> As a person with Bluebox on my Mac, I want to say in my own words whom to call and what for, see the number and the task before anything is dialed, and read what was said when the call is over, so that I never make the call myself and nothing is called that I did not say yes to.
+> As a person with Bluebox on my computer, I want to say in my own words whom to call and what for, see the number and the task before anything is dialed, and read what was said when the call is over, so that I never make the call myself and nothing is called that I did not say yes to.
 
 ### Nothing is called until the person says yes to exactly the number and task shown
 
-The agent proposes a number and a task, and may replace its proposal while the person keeps talking. `confirm` carries the number and the task the person saw, and counts only when they are the ones proposed right now: a yes to an older proposal starts nothing. A proposal always has a number and a task. The call a session starts has the number and the task of that yes, and they never change afterwards. The Mac's own Touch ID or password window still decides whether a real call goes out, as for every other call.
+The agent proposes a number and a task, and may replace its proposal while the person keeps talking. `confirm` carries the number and the task the person saw, and counts only when they are the ones proposed right now: a yes to an older proposal starts nothing. A proposal always has a number and a task. The call a session starts has the number and the task of that yes, and they never change afterwards. The computer's own sign-in window (Touch ID or the password on a Mac, Windows Hello or the Windows password on Windows, the desktop's password window on Linux) still decides whether a real call goes out, as for every other call. The call goes out one way, chosen in one order: through the paired phone the person chose; when none is chosen, through a phone company account that is set up; when there is none, through the iPhone on a Mac; otherwise the session says that this computer cannot place a call yet and calls nobody.
 
 ```quint
 type SessionStatus = SessionTalking | SessionProposed | SessionCalling | SessionDone

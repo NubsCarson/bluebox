@@ -22,6 +22,8 @@ if [ "$(cat "$data/state/app-helpers" 2>/dev/null || true)" != "$build" ]; then
   ln -sfn "$data/BlueboxListener.app/Contents/MacOS/bluebox-audio-tap" "$data/bin/bluebox-audio-tap"
   rm -f "$data/bin/bluebox-audio-route"
   ditto "$helpers/bluebox-audio-route" "$data/bin/bluebox-audio-route"
+  rm -f "$data/bin/bluebox-handsfree"
+  ditto "$helpers/bluebox-handsfree" "$data/bin/bluebox-handsfree"
   echo "$build" >"$data/state/app-helpers"
 fi
 

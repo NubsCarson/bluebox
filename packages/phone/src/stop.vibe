@@ -25,6 +25,7 @@ export const STILL_ON_THE_LINE = "STILL ON THE LINE"
 export const MAY_STILL_BE_ON_THE_LINE = "MAY STILL BE ON THE LINE"
 export const MAC_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: Bluebox stopped talking but could not hang up. End the call in the Phone window or on the iPhone now, and close the Call banner if it is still on the screen. Your microphone stays disconnected until the line is closed.`
 export const CARRIER_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off, but the phone company has not confirmed the hang-up. Check the other phone or your carrier's page.`
+export const HANDSFREE_STILL_ON_THE_LINE = `${STILL_ON_THE_LINE}: the voice is off, but the paired phone has not confirmed the hang-up. End the call on the phone itself now.`
 export const CANNOT_HANG_UP_MESSAGE =
   "Bluebox will not start a call it cannot end. Let BlueboxHelper press End for you first: run \"pnpm bluebox setup --open accessibility\" and switch BlueboxHelper on."
 export const HELPER_VERSION = 2
@@ -68,7 +69,15 @@ export function describeStrandedCall(record: CallRecord): string {
   const why = record.outcome.startsWith(STILL_ON_THE_LINE)
     ? "the hang-up was never confirmed"
     : "the program that ran this call is gone, so Bluebox cannot hang up"
-  return `${MAY_STILL_BE_ON_THE_LINE}: ${why}. Check the call with ${record.destination} on the phone or your carrier's page. Once it is over, clear it with: pnpm bluebox call hangup ${record.callId} --confirm`
+  return `${MAY_STILL_BE_ON_THE_LINE}: ${why}. ${record.mode === "HandsFree" ? `End the call with ${record.destination} on the phone itself.` : `Check the call with ${record.destination} on the phone or your carrier's page.`} Once it is over, clear it with: pnpm bluebox call hangup ${record.callId} --confirm`
+}
+
+export function stillOnTheLine(mode: Call.CallMode | undefined): string {
+  return mode === "MacContinuity"
+    ? MAC_STILL_ON_THE_LINE
+    : mode === "HandsFree"
+      ? HANDSFREE_STILL_ON_THE_LINE
+      : CARRIER_STILL_ON_THE_LINE
 }
 
 export function wasJustDialed(dialedAt: number): boolean {
@@ -100,7 +109,7 @@ export effect function askOwnerToStop(
   const running = try store.getCallRecord(callId)
   return {
     state: "still-running",
-    detail: running?.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
+    detail: stillOnTheLine(running?.mode),
   }
 }
 

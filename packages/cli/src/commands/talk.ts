@@ -207,7 +207,7 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
   const inputDevice = options.inputFlag?.trim() || "system-default";
   const outputDevice = options.outputFlag?.trim() || "system-default";
 
-  const [{ inspectVoiceEnvironment }, { resolveDataDir }] = await Promise.all([
+  const [{ barePythonCommand, inspectVoiceEnvironment }, { resolveDataDir }] = await Promise.all([
     import("@bluebox/voice"),
     import("../context.ts"),
   ]);
@@ -219,7 +219,7 @@ async function runSingleTurnVoiceMode(options: SingleTurnOptions, ctx: CliContex
       ? envPythonOverride
       : fs.existsSync(env.venvPython)
         ? env.venvPython
-        : "python3";
+        : barePythonCommand();
   const siblingScript = path.join(path.dirname(env.duplexScript), "bluebox_voice_turn.py");
   const fallbackScript = path.resolve(ctx.rootDir, "packages/voice/native/bluebox_voice_turn.py");
   const turnScript = fs.existsSync(siblingScript) ? siblingScript : fallbackScript;
@@ -433,7 +433,7 @@ async function runContinuousVoiceMode(options: ContinuousTalkOptions, ctx: CliCo
     };
   }
 
-  const [{ inspectVoiceEnvironment }, { resolveDataDir }, { Duration, Effect }] = await Promise.all([
+  const [{ inspectVoiceEnvironment, voiceSetupCommand }, { resolveDataDir }, { Duration, Effect }] = await Promise.all([
     import("@bluebox/voice"),
     import("../context.ts"),
     import("effect"),
@@ -445,7 +445,7 @@ async function runContinuousVoiceMode(options: ContinuousTalkOptions, ctx: CliCo
     return {
       ok: false,
       exitCode: 1,
-      message: "Missing local voice venv. Run packages/voice/native/setup-voice-env.sh first.",
+      message: `Missing local voice venv. Run ${voiceSetupCommand()} first.`,
     };
   }
 

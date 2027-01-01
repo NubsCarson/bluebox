@@ -301,7 +301,7 @@ export const serveCommand = defineCommand({
       { DEFAULT_VOICE_ID, tryParseJsonRecord },
       { captureBlueboxMcpLayer, jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer },
       { createApprovalDesk, createChatRelayHub },
-      { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
+      { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler, voiceSetupCommand },
       { Effect, Fiber },
       { createLiveCallBrain },
       { createLiveConsoleApiHandler, loadConsoleKey, refuseStranger },
@@ -399,7 +399,7 @@ export const serveCommand = defineCommand({
           if (failure === "") {
             watchFiber = Effect.runFork(supervisor.keepRunning((line) => logLine(`${line}\n`)));
           } else {
-            logLine(`Voice is off: ${failure}\n  Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh. Then start this command again. Everything else works.\n`);
+            logLine(`Voice is off: ${failure}\n  Run the install line again, or from the source: ${voiceSetupCommand()}. Then start this command again. Everything else works.\n`);
           }
         }
 

@@ -82,6 +82,14 @@ iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/Bluebox.icns"
 cp "$CACHE/node/bin/node" "$CACHE/uv/uv" "$APP/Contents/Helpers/"
 swiftc -O "$NATIVE/bluebox-audio-route.swift" -o "$APP/Contents/Helpers/bluebox-audio-route"
 sign "$APP/Contents/Helpers/uv" "$APP/Contents/Helpers/bluebox-audio-route"
+rm -f "$OUT/handsfree.plist" "$OUT/handsfree.entitlements"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string dev.bluebox.handsfree" -c "Add :CFBundleInfoDictionaryVersion string 6.0" \
+  -c "Add :CFBundleName string Bluebox" -c "Add :CFBundleShortVersionString string $VERSION" -c "Add :CFBundleVersion string $BUILD" \
+  -c "Add :NSBluetoothAlwaysUsageDescription string Bluebox places and ends calls on your phone over Bluetooth." \
+  -c "Add :NSMicrophoneUsageDescription string Bluebox hears the phone call through the sound device that carries it." "$OUT/handsfree.plist" >/dev/null
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.device.audio-input bool true" "$OUT/handsfree.entitlements" >/dev/null
+swiftc -O "$NATIVE/bluebox-handsfree.swift" -o "$APP/Contents/Helpers/bluebox-handsfree" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/handsfree.plist"
+sign --entitlements "$OUT/handsfree.entitlements" "$APP/Contents/Helpers/bluebox-handsfree"
 small_app BlueboxHelper bluebox-phone-ui dev.bluebox.helper "$(sed -n 's/^private let helperVersion = \([0-9]*\)$/\1/p' "$NATIVE/bluebox-phone-ui.swift")" ""
 small_app BlueboxListener bluebox-audio-tap dev.bluebox.listener "$BUILD" "Bluebox listens to your phone calls, so that the AI can answer. It hears only the call."
 

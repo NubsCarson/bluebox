@@ -127,3 +127,14 @@ export type ConsoleActionRequest =
   | { readonly action: "signIn"; readonly payload: { readonly code: string } }
   | { readonly action: "useOwnModel"; readonly payload: { readonly url: string; readonly key: string; readonly model: string } }
   | { readonly action: "signOut" }
+  | {
+      readonly action: "usePhone"
+      readonly payload: {
+        readonly address: string
+        readonly name: string
+        readonly control: "bluetooth" | "adb"
+        readonly adbSerial?: string
+        readonly audioDevice?: string
+      }
+    }
+  | { readonly action: "forgetPhone" }

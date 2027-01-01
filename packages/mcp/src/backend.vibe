@@ -655,7 +655,7 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
       }
       throw new McpToolError({
         code: "HUMAN_CONFIRMATION_REQUIRED",
-        message: `A person has to approve this call on the Mac itself. ${decision.detail}`,
+        message: `A person has to approve this call on this computer itself. ${decision.detail}`,
         details: { posture: decision.policy.posture, callId, telUri: `tel:${plan.destination}` },
       })
     }

@@ -3,13 +3,13 @@ import { defineCommand, parsePortFlag } from "../runner.ts";
 export const callCommand = defineCommand({
   name: "call",
   summary: "Rehearse, prepare, dial, live-stream, inspect, hang up, or emergency-kill Bluebox phone calls",
-  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--json]",
+  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier|HandsFree] [--llm-url <url>] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     voice: { kind: "string", short: "v", description: "Voice ID (default af_heart)" },
-    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier" },
+    mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier | HandsFree (a paired phone that has this computer as its hands-free unit)" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare). For live: a prepared call, whose number, task, voice and kind are used" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
@@ -25,16 +25,16 @@ export const callCommand = defineCommand({
     output: { kind: "string", description: "Virtual mic device (default BlackHole 2ch)" },
     "dry-run": { kind: "boolean", description: "Verify contact, policy, and brain latency without dialing" },
     "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
-    confirm: { kind: "boolean", description: "For hangup: you closed the phone line by hand. Bluebox still presses End first, and when it cannot see the line itself it asks you with Touch ID or password" },
+    confirm: { kind: "boolean", description: "For hangup: you closed the phone line by hand. Bluebox still presses End first, and when it cannot see the line itself it asks you in the computer's own sign-in window" },
   },
   run: async ({ flags, positionals }, ctx) => {
     const sub = positionals[0] ?? "status";
     if (sub === "live") {
-      if (flags.mode !== undefined && flags.mode !== "Carrier" && flags.mode !== "MacContinuity") {
+      if (flags.mode !== undefined && flags.mode !== "Carrier" && flags.mode !== "MacContinuity" && flags.mode !== "HandsFree") {
         return {
           ok: false,
           exitCode: 2,
-          message: `Invalid --mode "${flags.mode}" for "call live". Use MacContinuity or Carrier.`,
+          message: `Invalid --mode "${flags.mode}" for "call live". Use MacContinuity, Carrier, or HandsFree.`,
         };
       }
       if (flags["sip-port"] !== undefined) {
@@ -140,8 +140,8 @@ export const callCommand = defineCommand({
           return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call prepare --to <number> --objective <text>" };
         }
         const modeRaw = flags.mode ?? "MacContinuity";
-        if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "Carrier") {
-          return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}". Use Rehearsal, MacContinuity, or Carrier.` };
+        if (modeRaw !== "Rehearsal" && modeRaw !== "MacContinuity" && modeRaw !== "Carrier" && modeRaw !== "HandsFree") {
+          return { ok: false, exitCode: 2, message: `Invalid mode "${modeRaw}". Use Rehearsal, MacContinuity, Carrier, or HandsFree.` };
         }
         const result = await Effect.runPromise(
           orchestrator.prepareCall({
@@ -192,7 +192,7 @@ export const callCommand = defineCommand({
           return { ok: false, exitCode: 1, message: prepared.message };
         }
         const modeChoice =
-          flags.mode === "Carrier" || flags.mode === "MacContinuity" ? flags.mode : undefined;
+          flags.mode === "Carrier" || flags.mode === "MacContinuity" || flags.mode === "HandsFree" ? flags.mode : undefined;
         const sipPortRes = flags["sip-port"]
           ? parsePortFlag(flags["sip-port"], 5060, { allowZero: false, flagName: "--sip-port" })
           : undefined;

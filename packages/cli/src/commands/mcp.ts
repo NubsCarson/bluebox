@@ -8,6 +8,10 @@ function clientEntry(ctx: CliContext, dataDir: string) {
     return { type: "http", url: "http://127.0.0.1:4290/mcp" };
   }
   const serve = ["mcp", "--stdio", ...(dataDir === path.join(os.homedir(), ".bluebox") ? [] : ["--data-dir", dataDir])];
+  const [node, main] = [process.env.BLUEBOX_MCP_NODE?.trim() ?? "", process.env.BLUEBOX_MCP_MAIN?.trim() ?? ""];
+  if (node !== "" && main !== "") {
+    return { command: node, args: [main, ...serve] };
+  }
   return installed === ""
     ? { command: process.execPath, args: [path.join(ctx.rootDir, "packages/cli/src/main.ts"), ...serve] }
     : { command: installed.replace(/^~(?=\/)/, os.homedir()), args: serve };
@@ -24,7 +28,7 @@ export const mcpCommand = defineCommand({
     stdio: { kind: "boolean", description: "Run MCP over stdin/stdout (default mode when --describe is not set)" },
     describe: { kind: "boolean", description: "Print MCP server descriptor and 14-tool catalog without starting stdio loop" },
     settings: { kind: "boolean", description: "Print the MCP settings for this computer, ready to paste into any MCP client" },
-    "human-confirmed": { kind: "boolean", description: "Has no effect any more: no flag can say yes for a person. The safety posture decides whether a real call asks with Touch ID or password on this Mac" },
+    "human-confirmed": { kind: "boolean", description: "Has no effect any more: no flag can say yes for a person. The safety posture decides whether a real call asks in the computer's own sign-in window" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT voice backend" },
   },
   run: async ({ flags }, ctx) => {

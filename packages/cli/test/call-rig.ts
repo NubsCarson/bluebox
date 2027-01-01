@@ -84,14 +84,15 @@ export function person(answer: boolean) {
   return { questions, ask };
 }
 
-export async function cli(argv: readonly string[], askPerson?: PersonPrompt) {
+export function cli(argv: readonly string[], askPerson?: PersonPrompt) {
   let out = "";
   const write = (text: string) => {
     out += text;
   };
+  const seen = () => out;
   const options = { argv, commands, rootDir: REPO_ROOT, cwd: REPO_ROOT, io: { writeOut: write, writeErr: write } };
-  const code = await (askPerson ? runCliAsTestPerson(options, askPerson) : runCli(options));
-  return { code, out, seen: () => out };
+  const done = (askPerson ? runCliAsTestPerson(options, askPerson) : runCli(options)).then((code) => ({ code, out, seen }));
+  return Object.assign(done, { seen });
 }
 
 export async function withDataDir<A>(fn: (dir: string) => Promise<A>, posture: "LocalSafe" | "Supervised" = "Supervised"): Promise<A> {

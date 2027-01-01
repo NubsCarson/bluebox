@@ -35,6 +35,8 @@
   <string>Bluebox looks up the contacts you search for, and asks for your yes before a call.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Bluebox listens to your phone calls, so that the AI can answer. It hears only the call.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Bluebox places and ends calls on your phone over Bluetooth.</string>
   <key>NSContactsUsageDescription</key>
   <string>Bluebox looks up the contacts you search for. It only reads them.</string>
   <key>NSHighResolutionCapable</key>

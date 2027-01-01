@@ -68,6 +68,42 @@ fi
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 
+# Calls through a paired phone need their own small program on every Mac, with or without the voices of Apple Silicon.
+if [[ "$OS_NAME" == "Darwin" && -z "${BLUEBOX_HELPERS_DIR:-}" ]]; then
+  if command -v swiftc >/dev/null 2>&1; then
+    printf '[bluebox] Compiling the program for calls through a paired phone into %s...\n' "$BIN_DIR"
+    mkdir -p "$BIN_DIR"
+    HANDSFREE_PLIST="$BIN_DIR/bluebox-handsfree.plist"
+    cat >"$HANDSFREE_PLIST" <<'HANDSFREE'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.bluebox.handsfree</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Bluebox</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Bluebox places and ends calls on your phone over Bluetooth.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Bluebox hears the phone call through the sound device that carries it.</string>
+</dict>
+</plist>
+HANDSFREE
+    rm -f "$BIN_DIR/bluebox-handsfree"
+    swiftc -O "$SCRIPT_DIR/bluebox-handsfree.swift" -o "$BIN_DIR/bluebox-handsfree" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HANDSFREE_PLIST"
+    rm -f "$HANDSFREE_PLIST"
+    chmod 700 "$BIN_DIR/bluebox-handsfree"
+    sign_app "$BIN_DIR/bluebox-handsfree"
+  else
+    printf "[bluebox] swiftc was not found, so calls through a paired phone are not set up. Run: xcode-select --install, then run this script again.\n"
+  fi
+fi
+
 if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
   printf '[bluebox] Apple Silicon detected — installing MLX + Phonon-2 STT stack...\n'
   uv pip install --python "$PYTHON_BIN" --no-deps "fermion-research==0.2.15"

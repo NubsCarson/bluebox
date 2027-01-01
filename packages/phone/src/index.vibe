@@ -25,9 +25,13 @@ export {
   type PersonApproval,
   type PersonPrompt,
   type StopLog,
+  LINUX_APPROVAL_ACTION,
+  LINUX_APPROVAL_HELPER,
   createApprovalDesk,
+  linuxApprovalInstallHint,
   spendApproval,
   takeApprovalToDial,
+  windowsApprovalHelper,
 } from "./approval.vibe"
 
 export { createTestApprovalDesk } from "./testing.vibe"
@@ -56,6 +60,7 @@ export {
 export {
   CARRIER_STILL_ON_THE_LINE,
   type CallStopSignal,
+  HANDSFREE_STILL_ON_THE_LINE,
   HELPER_TOO_OLD_MESSAGE,
   HELPER_VERSION,
   MAC_STILL_ON_THE_LINE,
@@ -115,6 +120,8 @@ export {
   type CallTransport,
   type CarrierTransport,
   type CarrierTransportOptions,
+  type HandsFreeTransport,
+  type HandsFreeTransportOptions,
   type MacAudioDevice,
   type MacCommandRunner,
   type MacContinuityTransport,
@@ -131,6 +138,7 @@ export {
   appendSilenceTailWav,
   createCarrierTransport,
   createDeterministicVoiceBridge,
+  createHandsFreeTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   createVoiceClientBridge,

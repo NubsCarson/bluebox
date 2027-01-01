@@ -8,6 +8,7 @@ import {
 import {
   askToDial,
   createCarrierTransport,
+  createHandsFreeTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   createVoiceClientBridge,
@@ -90,6 +91,7 @@ export function createCliTransports(
       phoneUi: (args) => runBlueboxHelper(dataDir, args),
     }),
     Carrier: createCarrierTransport({ voiceBridge }),
+    HandsFree: createHandsFreeTransport({ voiceBridge }),
   };
 }
 

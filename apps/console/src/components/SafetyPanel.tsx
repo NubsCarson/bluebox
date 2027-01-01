@@ -18,7 +18,7 @@ const POSTURE_OPTIONS: readonly {
   {
     posture: "Supervised",
     label: "Supervised",
-    summary: "Allowlisted numbers only. You approve each call with Touch ID or your Mac password.",
+    summary: "Allowlisted numbers only. You approve each call in your computer's own sign-in window.",
     tone: "bg-warn",
   },
   {
@@ -257,7 +257,7 @@ export function SafetyPanel({
               </span>
               <span className="text-xs text-muted-foreground">
                 {snapshot.policy.killSwitch
-                  ? "All live dialing is hard-blocked until you clear it with Touch ID or your password."
+                  ? "All live dialing is hard-blocked until you clear it in your computer's own sign-in window."
                   : "Blocks new calls, stops the voice and hangs up every running call."}
               </span>
             </div>

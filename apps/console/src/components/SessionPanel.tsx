@@ -2,6 +2,7 @@
 import { Sessions, formatPhoneDisplay, type ConsoleSessionView, type ConsoleSnapshot } from "@bluebox/core";
 import { Alert, Button, Card, CardTitle, Input, cn } from "@repo/ui";
 import { useState, type FormEvent } from "react";
+import { ownWindowWords } from "../ownWindow.ts";
 import type { ConsoleActions } from "../useConsole.ts";
 
 function statusLabel(status: Sessions.SessionStatus): string {
@@ -135,7 +136,7 @@ function SessionView({
           </p>
           <p>{session.proposed.task}</p>
           <p className="text-xs text-muted-foreground">
-            Nothing is dialed until you say yes here, and then in your Mac&apos;s own Touch ID or password window.
+            Nothing is dialed until you say yes here, and then in {ownWindowWords()}.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

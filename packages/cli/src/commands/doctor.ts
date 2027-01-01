@@ -4,7 +4,7 @@ import path from "node:path";
 import type { VoiceDaemonHealth } from "@bluebox/voice";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
-import { readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
+import { inspectSetupStatus, readCommand, resolvePhoneUiBin, runBlueboxHelper } from "./setup.ts";
 
 async function checkPhoneUiHelper(dataDir: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
@@ -103,7 +103,7 @@ export const doctorCommand = defineCommand({
   run: async ({ flags }, ctx) => {
     const [
       { BLUEBOX_VERSION },
-      { inspectVoiceEnvironment },
+      { inspectVoiceEnvironment, voiceSetupCommand },
       { describeElizaBridge },
       { createCliVoiceClient, resolveDataDir },
       { Effect },
@@ -123,13 +123,20 @@ export const doctorCommand = defineCommand({
     const venvPython = process.env.BLUEBOX_VOICE_PYTHON ?? envReport.venvPython;
     const venvExists = fs.existsSync(venvPython);
 
-    const [pyMods, blackHole, phoneUi, brainDiscovery, voiceHealth] = await Promise.all([
+    const voiceClient = createCliVoiceClient({ dataDir });
+    const [pyMods, blackHole, phoneUi, brainDiscovery, voiceHealth, setup] = await Promise.all([
       checkPythonModules(venvPython, ["paradee", "kokoro_onnx", "fermion"]),
       checkBlackHole(envReport.audioRouteBin),
       checkPhoneUiHelper(dataDir),
       discoverLiveBrain({ timeoutMs: 400 }),
-      Effect.runPromise(createCliVoiceClient({ dataDir }).health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
+      Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
+      inspectSetupStatus(dataDir, voiceClient, { bypassCache: true }),
     ]);
+    const phoneRow = (id: string, label: string, optional: boolean) => {
+      const item = setup.items.find((each) => each.id === id);
+      return item === undefined ? [] : [{ id, label, ok: item.status === "ready", optional, detail: item.detail }];
+    };
+    const throughPhone = setup.route.mode === "HandsFree";
 
     const paradeeReady = pyMods.paradee === true;
     const kokoroInstalled = pyMods.kokoro_onnx === true;
@@ -160,7 +167,7 @@ export const doctorCommand = defineCommand({
         optional: true,
         detail: envReport.workerProblem
           ? `${venvPython} — the voice worker last stopped with: ${envReport.workerProblem}`
-          : venvExists ? venvPython : `Missing (${venvPython}) — run packages/voice/native/setup-voice-env.sh`,
+          : venvExists ? venvPython : `Missing (${venvPython}) — run ${voiceSetupCommand()}`,
       },
       {
         id: "paradee-8m",
@@ -213,6 +220,11 @@ export const doctorCommand = defineCommand({
         optional: true,
         detail: phoneUi.detail,
       },
+      ...phoneRow("phone-bridge", "Paired Phone Connection", !throughPhone),
+      ...phoneRow("phone-bluetooth", "Bluetooth Adapter", !throughPhone),
+      ...phoneRow("phone-saved", "Phone Bluebox Calls Through", !throughPhone),
+      ...phoneRow("phone-adb", "Control of the Android Phone (adb)", !throughPhone),
+      ...phoneRow("phone-approval", "Window for Your Yes", setup.route.mode === null),
       {
         id: "brain",
         label: "Conversational Call Brain",
@@ -240,7 +252,8 @@ export const doctorCommand = defineCommand({
     const requiredOk = checks.filter((c) => !c.optional).every((c) => c.ok);
     const data = { version: BLUEBOX_VERSION, dataDir, requiredOk, checks, brain: brainDiscovery, environment: envReport };
     if (!requiredOk) {
-      return { ok: false, message: "One or more required prerequisites failed", data };
+      const failed = checks.filter((c) => !c.optional && !c.ok).map((c) => `${c.label}: ${c.detail}`);
+      return { ok: false, message: `One or more required prerequisites failed. ${failed.join(" ")}`, data };
     }
     return {
       ok: true,

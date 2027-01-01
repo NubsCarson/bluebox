@@ -3,25 +3,25 @@
   "specs": {
     "spec/call/index.md": {
       "@document": [
-        "8828324c84c2"
+        "7e8a901abfec"
       ],
       "## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease": [
         "ea7418671037"
       ],
       "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
-        "2f436ee4ce26",
-        "fb924584f114"
+        "009837717219",
+        "ba4406fc331b"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
         "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "1e82dffa576c",
-        "c8fbce248764",
-        "30561654e714"
+        "c7fd6ed792ad",
+        "80d52a269ae1",
+        "90deb98002fa"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / No call on a real line lasts longer than 30 minutes, whichever way it was placed": [
-        "2873d4516d25",
+        "cc852ad5dab3",
         "1f31f5d2c2f0"
       ]
     },
@@ -156,7 +156,7 @@
         "6d511b322649"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "56cb3432b810",
+        "0feb0d67e135",
         "b2ee697713ee"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
@@ -170,7 +170,7 @@
     },
     "spec/pairing/index.md": {
       "@document": [
-        "2374227f06db"
+        "f62e30d19bbf"
       ],
       "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
         "1181816457ba"
@@ -188,9 +188,9 @@
         "bcd3d721370d"
       ],
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
-        "16a49c2d3b22",
+        "b70ea13b0894",
         "4836e90230e4",
-        "03f841ffb53c"
+        "79b2dd5095db"
       ]
     },
     "spec/core/link.md": {
@@ -254,10 +254,10 @@
         "6fab185a0eee"
       ],
       "## Story: Tell Bluebox whom to call, say yes, and get the answer": [
-        "4a43bc6cfaff"
+        "f79f92189ae4"
       ],
       "Story: Tell Bluebox whom to call, say yes, and get the answer / Nothing is called until the person says yes to exactly the number and task shown": [
-        "1479fa0f1b01",
+        "ab12c6e55cc4",
         "3dcbf99c2bae"
       ],
       "Story: Tell Bluebox whom to call, say yes, and get the answer / A session makes one call, and it is done only when that call is over": [

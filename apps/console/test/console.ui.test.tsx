@@ -239,6 +239,9 @@ const SETUP_REPORT = {
   blackHoleReady: true,
   carrierSipReady: false,
   carrierStreamsReady: false,
+  route: { mode: "MacContinuity", missing: [] },
+  phones: [],
+  savedPhone: null,
   items: [
     {
       id: "voice-local",
@@ -582,5 +585,11 @@ describe('the Control Panel on a real Bluebox server (spec/policy/index.md, "Sto
     await type(container, "Call task", "Ask when the shop opens");
     await press(container, "Prepare MacContinuity");
     await sees(container, "Task: Ask when the shop opens");
+
+    await press(container, "Paired phone (hands-free)");
+    await type(container, "Call destination", "(415) 555-0124");
+    await type(container, "Call task", "Ask for the address of the shop");
+    await press(container, "Prepare HandsFree");
+    await sees(container, "Task: Ask for the address of the shop");
   });
 });

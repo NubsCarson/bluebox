@@ -780,13 +780,27 @@ export interface CarrierTransportOptions {
 }
 
 export type CarrierTransport = CallTransport
+export type HandsFreeTransportOptions = CarrierTransportOptions
+export type HandsFreeTransport = CallTransport
 
 export function createCarrierTransport(options?: CarrierTransportOptions): CarrierTransport {
+  return createLineTransport("Carrier", "carrier", options)
+}
+
+export function createHandsFreeTransport(options?: HandsFreeTransportOptions): HandsFreeTransport {
+  return createLineTransport("HandsFree", "handsfree", options)
+}
+
+function createLineTransport(
+  mode: "Carrier" | "HandsFree",
+  name: "carrier" | "handsfree",
+  options: CarrierTransportOptions | undefined,
+): CallTransport {
   const voiceBridge = options?.voiceBridge ?? createDeterministicVoiceBridge()
 
   return {
-    mode: "Carrier",
-    name: "carrier",
+    mode,
+    name,
     ...(options?.onDial === undefined ? { unavailableReason: NOBODY_WOULD_TALK_MESSAGE } : {}),
     effect arm(context) {
       if (options?.onArm !== undefined) {
@@ -795,7 +809,7 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
           try: () => Promise.resolve(handler(context)),
           catch: (cause) =>
             new PhoneTransportError({
-              transport: "carrier",
+              transport: name,
               operation: "arm",
               detail: scrubSecrets(toErrorMessage(cause)).text,
             }),
@@ -803,7 +817,7 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
       }
       if (options?.onDial === undefined) {
         throw new PhoneTransportError({
-          transport: "carrier",
+          transport: name,
           operation: "arm",
           detail: NOBODY_WOULD_TALK_MESSAGE,
         })
@@ -814,25 +828,25 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
       const normalized = normalizePhoneNumber(context.destination)
       if (normalized === undefined) {
         throw new PhoneTransportError({
-          transport: "carrier",
+          transport: name,
           operation: "dial",
           detail: `Invalid E.164 destination: ${context.destination}`,
         })
       }
       if (options?.onDial === undefined) {
         throw new PhoneTransportError({
-          transport: "carrier",
+          transport: name,
           operation: "dial",
           detail: NOBODY_WOULD_TALK_MESSAGE,
         })
       }
-      try requireApprovalToDial("carrier", "Carrier", { ...context, destination: normalized })
+      try requireApprovalToDial(name, mode, { ...context, destination: normalized })
       const dialHandler = options.onDial
       return try tryPromise({
         try: () => Promise.resolve(dialHandler({ ...context, destination: normalized })),
         catch: (cause) =>
           new PhoneTransportError({
-            transport: "carrier",
+            transport: name,
             operation: "dial",
             detail: scrubSecrets(toErrorMessage(cause)).text,
           }),
@@ -848,7 +862,7 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
       return { audio, byteLength: audio.byteLength }
     },
     effect sendDtmf(_context, digits) {
-      return try encodeDtmfWav("carrier", digits, 16000)
+      return try encodeDtmfWav(name, digits, 16000)
     },
     effect hangup(context) {
       if (options?.onHangup !== undefined) {
@@ -857,7 +871,7 @@ export function createCarrierTransport(options?: CarrierTransportOptions): Carri
           try: () => Promise.resolve(hangupHandler(context)),
           catch: (cause) =>
             new PhoneTransportError({
-              transport: "carrier",
+              transport: name,
               operation: "hangup",
               detail: scrubSecrets(toErrorMessage(cause)).text,
             }),

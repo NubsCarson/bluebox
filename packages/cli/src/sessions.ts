@@ -13,6 +13,9 @@ import {
   type ConsoleSessionView,
 } from "@bluebox/core";
 import { readModel, type SavedModel } from "./account.ts";
+import type { CallRoute } from "./commands/setup.ts";
+
+type RouteMode = NonNullable<CallRoute["mode"]>;
 
 const MAX_SESSIONS = 50;
 const MAX_ROUNDS = 6;
@@ -122,8 +125,8 @@ export interface SessionDeskOptions {
   readonly preparedCallFor: (destination: string) => Promise<string>;
   readonly turnsOf: (callId: string) => Promise<readonly { readonly speaker: string; readonly text: string }[]>;
   readonly searchContacts: (query: string) => Promise<unknown>;
-  readonly placeCall?: (callId: string, onProgress: (line: string) => void) => Promise<CallOutcome>;
-  readonly missing?: () => Promise<readonly string[]>;
+  readonly placeCall?: (callId: string, onProgress: (line: string) => void, mode: RouteMode) => Promise<CallOutcome>;
+  readonly route: () => Promise<CallRoute>;
 }
 
 export interface SessionDesk {
@@ -147,11 +150,21 @@ interface Entry {
 }
 
 export function placeCallWithBluebox(dataDir: string): NonNullable<SessionDeskOptions["placeCall"]> {
-  return (callId, onProgress) =>
+  return (callId, onProgress, mode) =>
     new Promise((resolve) => {
       const child = spawn(
         process.execPath,
-        [path.join(import.meta.dirname, "main.ts"), "call", "live", "--id", callId, "--auto-ui", "--json", "--data-dir", dataDir],
+        [
+          path.join(import.meta.dirname, "main.ts"),
+          "call",
+          "live",
+          "--id",
+          callId,
+          ...(mode === "MacContinuity" ? ["--auto-ui"] : []),
+          "--json",
+          "--data-dir",
+          dataDir,
+        ],
         { stdio: ["ignore", "pipe", "pipe"] },
       );
       let out = "";
@@ -258,24 +271,30 @@ export function createSessionDesk(options: SessionDeskOptions): SessionDesk {
   };
 
   const call = async (entry: Entry, destination: string, task: string) => {
-    const missing = (await options.missing?.()) ?? [];
-    if (missing.length > 0) throw new Error(`Nothing was called. ${missing.join(" ")}`);
+    const { mode, missing } = await options.route();
+    if (mode === null || missing.length > 0) {
+      throw new Error(`Nothing was called. ${missing.join(" ") || "This computer has no way to place a call yet."}`);
+    }
     if ((await options.posture()) === "LocalSafe") {
       const refused = await options.act("setPosture", { nextPosture: "Supervised" });
       if (refused !== "") throw new Error(refused);
     }
     const notAllowed = await options.act("addAllowlistNumber", { destination });
     if (notAllowed !== "") throw new Error(notAllowed);
-    const notPrepared = await options.act("prepareCall", { mode: "MacContinuity", destination, objective: task });
+    const notPrepared = await options.act("prepareCall", { mode, destination, objective: task });
     if (notPrepared !== "") throw new Error(notPrepared);
     const callId = await options.preparedCallFor(destination);
     if (!send(entry, { type: "confirm", destination, task, callId })) {
       throw new Error("The proposal changed while you were asked. Nothing was called. Look at it again.");
     }
     entry.working = `Calling ${formatPhoneDisplay(destination)}`;
-    const outcome = await placeCall(callId, (line) => {
-      entry.working = line;
-    });
+    const outcome = await placeCall(
+      callId,
+      (line) => {
+        entry.working = line;
+      },
+      mode,
+    );
     send(entry, { type: "finish" });
     if (!outcome.ok) entry.notice = `${outcome.detail} Start a new call to try again.`;
     await report(entry, outcome);
@@ -329,7 +348,7 @@ export function createSessionDesk(options: SessionDeskOptions): SessionDesk {
       if (!Sessions.canConfirm(entry.session, destination, task, "call")) {
         return "This is not what Bluebox proposes now. Nothing was called. Look at the proposal again.";
       }
-      background(entry, "Waiting for your yes in the Mac's own window", () => call(entry, destination, task));
+      background(entry, `Waiting for your yes in ${process.platform === "darwin" ? "the Mac's own window" : "your computer's own sign-in window"}`, () => call(entry, destination, task));
       return "";
     },
     idle: async () => {

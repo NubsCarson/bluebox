@@ -1,5 +1,5 @@
-import { isRecord } from "@bluebox/core";
-import { Alert, cn, focusRing } from "@repo/ui";
+import { isRecord, type ConsoleActionRequest } from "@bluebox/core";
+import { Alert, Input, cn, focusRing } from "@repo/ui";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { consoleHeaders } from "../consoleKey.ts";
 import { withTimeout } from "../timeout.ts";
@@ -9,11 +9,34 @@ type SetupSettingsPane = "accessibility" | "contacts" | "microphone" | "audio" |
 
 interface SetupCheckItem {
   readonly id: string;
-  readonly layer: "phone-carrier" | "phone-mac" | "voice" | "brain";
+  readonly layer: "phone-carrier" | "phone-mac" | "phone-paired" | "voice" | "brain";
   readonly label: string;
   readonly status: "ready" | "optional" | "action_needed";
   readonly detail: string;
   readonly settingsPane?: SetupSettingsPane;
+  readonly phone?: string;
+}
+
+type PhoneControl = "bluetooth" | "adb";
+type PhoneRequest = Extract<ConsoleActionRequest, { readonly action: "usePhone" | "forgetPhone" }>;
+
+interface PairedPhone {
+  readonly address: string;
+  readonly name: string;
+  readonly connected: boolean;
+}
+
+interface SavedPhone {
+  readonly address: string;
+  readonly name: string;
+  readonly control: PhoneControl;
+  readonly adbSerial?: string;
+  readonly audioDevice?: string;
+}
+
+interface CallRoute {
+  readonly mode: "HandsFree" | "MacContinuity" | "Carrier" | null;
+  readonly missing: readonly string[];
 }
 
 interface SetupReport {
@@ -24,6 +47,9 @@ interface SetupReport {
   readonly blackHoleReady: boolean;
   readonly carrierSipReady: boolean;
   readonly carrierStreamsReady: boolean;
+  readonly route: CallRoute;
+  readonly phones: readonly PairedPhone[];
+  readonly savedPhone: SavedPhone | null;
   readonly items: readonly SetupCheckItem[];
 }
 
@@ -33,9 +59,15 @@ interface SetupStoreState {
   readonly error: string;
 }
 
-const VALID_LAYERS = new Set<string>(["phone-carrier", "phone-mac", "voice", "brain"]);
+const VALID_LAYERS = new Set<string>(["phone-carrier", "phone-mac", "phone-paired", "voice", "brain"]);
 const VALID_STATUSES = new Set<string>(["ready", "optional", "action_needed"]);
 const VALID_PANES = new Set<string>(["accessibility", "contacts", "microphone", "audio", "reveal-helper"]);
+const VALID_ROUTES = new Set<unknown>(["HandsFree", "MacContinuity", "Carrier", null]);
+const ROUTE_WORDS: Readonly<Record<NonNullable<CallRoute["mode"]>, string>> = {
+  HandsFree: "Calls from this computer go out through your paired phone.",
+  MacContinuity: "Calls from this Mac go out through your iPhone.",
+  Carrier: "Calls from this computer go out through your phone company account.",
+};
 const SETUP_TIMEOUT_MS = 10_000;
 const INITIAL_SETUP_STATE: SetupStoreState = { loading: true, report: null, error: "" };
 
@@ -55,7 +87,35 @@ function isSetupCheckItem(value: unknown): value is SetupCheckItem {
   if (value.settingsPane !== undefined && (typeof value.settingsPane !== "string" || !VALID_PANES.has(value.settingsPane))) {
     return false;
   }
-  return true;
+  return value.phone === undefined || typeof value.phone === "string";
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isPairedPhone(value: unknown): value is PairedPhone {
+  return isRecord(value) && typeof value.address === "string" && typeof value.name === "string" && typeof value.connected === "boolean";
+}
+
+function isSavedPhone(value: unknown): value is SavedPhone {
+  return (
+    isRecord(value) &&
+    typeof value.address === "string" &&
+    typeof value.name === "string" &&
+    (value.control === "bluetooth" || value.control === "adb") &&
+    isOptionalString(value.adbSerial) &&
+    isOptionalString(value.audioDevice)
+  );
+}
+
+function isCallRoute(value: unknown): value is CallRoute {
+  return (
+    isRecord(value) &&
+    VALID_ROUTES.has(value.mode) &&
+    Array.isArray(value.missing) &&
+    value.missing.every((sentence) => typeof sentence === "string")
+  );
 }
 
 function isSetupReport(value: unknown): value is SetupReport {
@@ -68,6 +128,10 @@ function isSetupReport(value: unknown): value is SetupReport {
     typeof value.blackHoleReady === "boolean" &&
     typeof value.carrierSipReady === "boolean" &&
     typeof value.carrierStreamsReady === "boolean" &&
+    isCallRoute(value.route) &&
+    Array.isArray(value.phones) &&
+    value.phones.every(isPairedPhone) &&
+    (value.savedPhone === null || isSavedPhone(value.savedPhone)) &&
     Array.isArray(value.items) &&
     value.items.every(isSetupCheckItem)
   );
@@ -307,6 +371,81 @@ function AccessibilityGuideDialog({
   );
 }
 
+function PhoneChoice({
+  phone,
+  saved,
+  busy,
+  onUse,
+}: {
+  readonly phone: PairedPhone;
+  readonly saved: SavedPhone | null;
+  readonly busy: boolean;
+  readonly onUse: (request: PhoneRequest) => void;
+}) {
+  const mine = saved?.address === phone.address ? saved : null;
+  const [control, setControl] = useState<PhoneControl>(mine?.control ?? "bluetooth");
+  const [adbSerial, setAdbSerial] = useState(mine?.adbSerial ?? "");
+  const [audioDevice, setAudioDevice] = useState(mine?.audioDevice ?? "");
+  const shown = phone.name === "" ? phone.address : phone.name;
+
+  return (
+    <form
+      aria-label={`Call through ${shown}`}
+      data-story='spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"'
+      className="flex w-full flex-wrap items-end gap-2 border-t border-border pt-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onUse({
+          action: "usePhone",
+          payload: {
+            address: phone.address,
+            name: phone.name,
+            control,
+            ...(control === "adb" && adbSerial.trim() !== "" ? { adbSerial: adbSerial.trim() } : {}),
+            ...(audioDevice.trim() === "" ? {} : { audioDevice: audioDevice.trim() }),
+          },
+        });
+      }}
+    >
+      <label className="flex flex-col gap-0.5">
+        <span className="text-muted-foreground">How Bluebox dials and hangs up</span>
+        <select
+          aria-label={`How Bluebox dials and hangs up on ${shown}`}
+          value={control}
+          onChange={(event) => setControl(event.target.value === "adb" ? "adb" : "bluetooth")}
+          className={cn("border border-border bg-card px-1.5 py-1", focusRing)}
+        >
+          <option value="bluetooth">Over Bluetooth (iPhone or Android)</option>
+          <option value="adb">Over a cable with the Android tool adb (Android only)</option>
+        </select>
+      </label>
+      {control === "adb" ? (
+        <label className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Serial number that adb shows (only with several phones)</span>
+          <Input
+            aria-label={`Serial number that adb shows for ${shown}`}
+            value={adbSerial}
+            onChange={(event) => setAdbSerial(event.target.value)}
+            className="text-xs"
+          />
+        </label>
+      ) : null}
+      <label className="flex flex-col gap-0.5">
+        <span className="text-muted-foreground">Sound device of the call (leave empty to let Bluebox find it)</span>
+        <Input
+          aria-label={`Sound device for ${shown}`}
+          value={audioDevice}
+          onChange={(event) => setAudioDevice(event.target.value)}
+          className="text-xs"
+        />
+      </label>
+      <button type="submit" data-sys="btn" disabled={busy} aria-label={`${mine === null ? "Use this phone" : "Save these choices"}: ${shown}`} className={cn("btn shrink-0", focusRing)}>
+        {mine === null ? "Use this phone" : "Save these choices"}
+      </button>
+    </form>
+  );
+}
+
 export function SetupPanel() {
   const { loading, report, error } = useSyncExternalStore(subscribeSetup, getSetupSnapshot, getSetupSnapshot);
   const [notice, setNotice] = useState("");
@@ -344,6 +483,35 @@ export function SetupPanel() {
     }
   };
 
+  const choosePhone = async (request: PhoneRequest) => {
+    setBusyPane("phone");
+    setNotice("");
+    const controller = new AbortController();
+    try {
+      const res = await fetch("/api/console/action", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...consoleHeaders() },
+        body: JSON.stringify(request),
+        signal: withTimeout(controller.signal, SETUP_TIMEOUT_MS) ?? null,
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as unknown;
+        setNotice(extractErrorMessage(payload, `The phone was not changed (HTTP ${String(res.status)}).`));
+        return;
+      }
+      setNotice(
+        request.action === "usePhone"
+          ? `Calls now go out through ${request.payload.name === "" ? request.payload.address : request.payload.name}.`
+          : "The paired phone is forgotten. Bluebox no longer calls through it.",
+      );
+      await fetchSetupReport();
+    } catch {
+      setNotice("The phone was not changed: the Control Panel did not answer.");
+    } finally {
+      setBusyPane("");
+    }
+  };
+
   const openAccessibilityGuide = () => {
     const dlg = dialogRef.current;
     if (dlg === null) return;
@@ -369,7 +537,8 @@ export function SetupPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Local voice needs zero permissions. Carrier SIP needs none either. Calls from this Mac need the toggles below, so Bluebox can also hang up for you.
+          Local voice needs zero permissions. Carrier SIP needs none either. A paired phone needs Bluetooth and your choice below. Calls through an
+          iPhone and this Mac need the toggles below, so Bluebox can also hang up for you.
         </p>
         <button
           type="button"
@@ -395,6 +564,16 @@ export function SetupPanel() {
         </div>
       ) : report !== null ? (
         <div className="flex flex-col gap-2.5">
+          <section aria-label="How calls go out" data-story='spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"' className="border border-border bg-secondary px-3.5 py-2.5 text-xs text-foreground">
+            <p className="font-bold">{report.route.mode === null ? "This computer cannot place a call yet." : ROUTE_WORDS[report.route.mode]}</p>
+            {report.route.missing.length === 0 ? null : (
+              <ul aria-label="Still needed before a call" className="mt-1 flex list-disc flex-col gap-0.5 pl-4">
+                {report.route.missing.map((sentence) => (
+                  <li key={sentence}>{sentence}</li>
+                ))}
+              </ul>
+            )}
+          </section>
           {report.items.map((item) => (
             <div
               key={item.id}
@@ -439,7 +618,29 @@ export function SetupPanel() {
                 >
                   {busyPane === item.settingsPane ? "Opening…" : "Open Settings"}
                 </button>
+              ) : item.id === "phone-saved" && report.savedPhone !== null ? (
+                <button
+                  type="button"
+                  data-sys="btn"
+                  data-story='spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"'
+                  disabled={busyPane === "phone"}
+                  onClick={() => void choosePhone({ action: "forgetPhone" })}
+                  className={cn("btn shrink-0", focusRing)}
+                >
+                  Forget this phone
+                </button>
               ) : null}
+              {report.phones
+                .filter((phone) => phone.address === item.phone)
+                .map((phone) => (
+                  <PhoneChoice
+                    key={phone.address}
+                    phone={phone}
+                    saved={report.savedPhone}
+                    busy={busyPane === "phone"}
+                    onUse={(request) => void choosePhone(request)}
+                  />
+                ))}
             </div>
           ))}
         </div>
