@@ -2,7 +2,7 @@
 
 Bluebox Core composes the four formally verified domain models—[Voice](../voice/), [Policy](../policy/), [Call](../call/), and [Pairing](../pairing/)—and owns the generated core adapters mirrored into `packages/core/gen/`.
 
-It also holds what the Mac program, the website and the hosted service share: [Plans and prices](./plans.md) and [Links](./link.md).
+It also holds what the Mac program, the website and the hosted service share: [Plans and prices](./plans.md), [Links](./link.md) and [Call sessions](./session.md).
 
 ## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems
 
@@ -10,7 +10,7 @@ It also holds what the Mac program, the website and the hosted service share: [P
 
 ### Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally
 
-Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). Live outbound modes (`MacContinuity` and `Carrier`) are permitted if and only if `Policy::liveDialPermitted` allows them, while `Rehearsal` never requires live outbound policy authorization beyond a non-empty destination. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable.
+Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). Live outbound modes (`MacContinuity`, `Carrier` and `HandsFree`) are permitted if and only if `Policy::liveDialPermitted` allows them, while `Rehearsal` never requires live outbound policy authorization beyond a non-empty destination. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable.
 
 ```quint
 import voice as V from "../voice"

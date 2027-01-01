@@ -10,6 +10,7 @@ interface Offer {
   readonly signupsOpen: boolean;
   readonly items: readonly { readonly item: string; readonly offered: boolean }[];
   readonly prices: readonly { readonly meter: string; readonly open: boolean }[];
+  readonly tokenPrices?: readonly { readonly kind: string; readonly open: boolean }[];
 }
 
 interface Choices {
@@ -122,6 +123,8 @@ describe("Publishing the service", () => {
     const open = { ...CLOSED, signupsOpen: true };
     await expect(rehearse(ME, { offers: [undefined, open] }).publish()).rejects.toThrow("These opened by themselves: sign-ups.");
     expect(await rehearse(ME, { offers: [open, open] }).publish()).toBe(true);
+    const thinking = { ...CLOSED, tokenPrices: [{ kind: "TokensRead", open: true }] };
+    await expect(rehearse(ME, { offers: [CLOSED, thinking] }).publish()).rejects.toThrow("These opened by themselves: hosted thinking, TokensRead.");
     const silent = rehearse(ME, { offers: [undefined, undefined] });
     expect(await silent.publish()).toBe(true);
     expect(silent.said.at(-1)).toContain("does not answer yet");

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Bluebox</string>
+  <key>CFBundleExecutable</key>
+  <string>Bluebox</string>
+  <key>CFBundleIconFile</key>
+  <string>Bluebox</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.bluebox.app</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Bluebox</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__BUILD__</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.4</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Bluebox looks up the contacts you search for, and asks for your yes before a call.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Bluebox listens to your phone calls, so that the AI can answer. It hears only the call.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Bluebox places and ends calls on your phone over Bluetooth.</string>
+  <key>NSContactsUsageDescription</key>
+  <string>Bluebox looks up the contacts you search for. It only reads them.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>MIT License</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Bluebox hears you when you talk to it, and when you copy your own voice.</string>
+</dict>
+</plist>

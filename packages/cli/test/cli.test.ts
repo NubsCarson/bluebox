@@ -8,7 +8,15 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { AI_DISCLOSURE_LINE, CARTESIA_API_KEY_SECRET_ID, Call, base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import { executeMcpToolAsCallResult, makeBlueboxRuntimeMcpLayer } from "@bluebox/mcp";
-import { HELPER_VERSION, createChatRelayHub, createMacContinuityTransport, type BlueboxStoreHandle } from "@bluebox/phone";
+import {
+  HELPER_VERSION,
+  LINUX_APPROVAL_HELPER,
+  createChatRelayHub,
+  createMacContinuityTransport,
+  linuxApprovalInstallHint,
+  windowsApprovalHelper,
+  type BlueboxStoreHandle,
+} from "@bluebox/phone";
 import { Effect } from "effect";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
@@ -19,6 +27,9 @@ import {
   loadConsoleKey,
   withBlueboxStore,
 } from "../src/index.ts";
+import { APPLE_CHIP_SOUND_MESSAGE, chooseRouteMode, inspectApprovalWindow, soundAdviceFor } from "../src/commands/setup.ts";
+import { ADB_MISSING_MESSAGE } from "../src/adb-phone.ts";
+import { bridgeInstallHint, readPhone, savePhone } from "../src/handsfree-phone.ts";
 import { REPO_ROOT, invokeCli, knock, startModel, withServe, withTmpDir } from "./harness.ts";
 
 const model = await startModel();
@@ -913,6 +924,11 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
       expect(running["voice-local"]).toMatchObject({ status: "ready", detail: "Loaded and answering: test-synth, test-stt." });
       expect(running["call-brain"]).toMatchObject({ status: "ready", detail: expect.stringContaining("tiny") as string });
       expect(running["carrier-sip"]?.status).toBe("optional");
+      if (process.platform === "darwin") {
+        expect(["ready", "action_needed"]).toContain(running["mac-blackhole"]?.status);
+        expect(["ready", "action_needed"]).toContain(running["mac-accessibility"]?.status);
+        expect(running["mac-iphone"]?.detail).toContain("Calls on Other Devices");
+      }
 
       vi.stubEnv("BLUEBOX_TELEPHONY_SECRET", "x");
       vi.stubEnv("TELNYX_API_KEY", "");
@@ -932,6 +948,313 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
     });
   });
 
+  test('setup lists the paired phones, a chosen phone becomes the way calls go out, and doctor fails when that phone cannot work (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+    await withTmpDir(async (dir) => {
+      await withBlueboxStore(dir, async (store) => {
+        const PIXEL = { address: "AA:BB:CC:DD:EE:FF", name: "Pixel 9", connected: true };
+        const IPHONE = { address: "11:22:33:44:55:66", name: "iPhone", connected: false };
+        const bridge = path.join(dir, "bridge.mjs");
+        const bridgeSays = (answer: unknown) =>
+          fs.writeFileSync(bridge, `if (process.argv[2] !== "list") process.exit(9);\nprocess.stdout.write(${JSON.stringify(`${JSON.stringify(answer)}\n`)});\n`);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] });
+        vi.stubEnv("BLUEBOX_HANDSFREE_BRIDGE", bridge);
+        const adb = path.join(dir, "adb");
+        const adbSays = (devices: string) => fs.writeFileSync(adb, `#!/bin/sh\nprintf 'List of devices attached\\n${devices}'\n`, { mode: 0o755 });
+        vi.stubEnv("BLUEBOX_ADB", adb);
+        for (const carrier of ["BLUEBOX_SIP_HOST", "BLUEBOX_SIP_USER", "TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"]) vi.stubEnv(carrier, "");
+
+        interface Item {
+          readonly id: string;
+          readonly status: string;
+          readonly detail: string;
+          readonly phone?: string;
+        }
+        const setup = async () => {
+          const { json } = await invokeCli(["setup", "--data-dir", dir, "--json"]);
+          const data = json?.data as {
+            readonly route: { readonly mode: string | null; readonly missing: readonly string[] };
+            readonly phones: readonly unknown[];
+            readonly savedPhone: unknown;
+            readonly sounds: unknown;
+            readonly soundAdvice: string;
+            readonly items: readonly Item[];
+          };
+          return { ...data, item: Object.fromEntries(data.items.map((item) => [item.id, item])) };
+        };
+        const doctor = async () => {
+          const told = await invokeCli(["doctor", "--data-dir", dir, "--json"]);
+          const answer = JSON.parse(told.stdout === "" ? told.stderr : told.stdout) as {
+            readonly data: { readonly requiredOk: boolean; readonly checks: readonly { readonly id: string; readonly ok: boolean; readonly optional?: boolean; readonly detail: string }[] };
+          };
+          const rows = Object.fromEntries(answer.data.checks.map((check) => [check.id, check]));
+          const failed = answer.data.checks.filter((check) => check.optional !== true && !check.ok).map((check) => check.id);
+          return { code: told.code, rows, failed, said: told.stdout + told.stderr };
+        };
+        const post = await consoleActions(store);
+        const onMac = process.platform === "darwin";
+        const still = async (...sentences: readonly unknown[]) => {
+          const report = await setup();
+          const window = report.item["phone-approval"];
+          expect(report.route.missing).toEqual([...sentences, ...(window?.status === "action_needed" ? [window.detail] : [])]);
+          return report;
+        };
+
+        const before = await setup();
+        expect(before.route.mode).toBe(onMac ? "MacContinuity" : null);
+        expect(before.phones).toEqual([PIXEL, IPHONE]);
+        expect(before.savedPhone).toBeNull();
+        expect(before.item["phone-bridge"]?.status).toBe("ready");
+        expect(before.item["phone-bluetooth"]).toMatchObject({ status: "ready", detail: "Bluetooth is on. Paired phones found: 2." });
+        expect(before.item[`phone-paired:${PIXEL.address}`]).toMatchObject({ status: "optional", phone: PIXEL.address, detail: "Paired with this computer and connected." });
+        expect(before.item[`phone-paired:${IPHONE.address}`]).toMatchObject({ status: "optional", detail: "Paired with this computer and not connected right now." });
+        expect(before.item["phone-saved"]).toMatchObject({ status: "optional", detail: expect.stringContaining("No paired phone is chosen") as string });
+        if (onMac) expect(before.item["mac-accessibility"]?.status).toBe("action_needed");
+        else expect(before.route.missing.join(" ")).toContain("Pair a phone with this computer and choose it in the Setup tab, or set up a phone company");
+        const fresh = await doctor();
+        expect(fresh.rows["phone-saved"]).toMatchObject({ ok: false, optional: true });
+        expect(fresh.failed.filter((id) => id.startsWith("phone-") && id !== "phone-approval")).toEqual([]);
+
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "bluetooth" })).status).toBe(200);
+        const chosen = await still();
+        expect(chosen.route.mode).toBe("HandsFree");
+        expect(chosen.savedPhone).toEqual({ address: PIXEL.address, name: PIXEL.name, control: "bluetooth" });
+        expect(chosen.item[`phone-paired:${PIXEL.address}`]).toMatchObject({ status: "ready", detail: expect.stringContaining("Bluebox calls through this phone.") as string });
+        expect(chosen.item["phone-saved"]).toMatchObject({ status: "ready", detail: expect.stringContaining("Pixel 9 is chosen and connected") as string });
+        expect(chosen.item["phone-adb"]).toBeUndefined();
+        if (onMac) {
+          expect(chosen.item["mac-accessibility"]).toMatchObject({ status: "optional", detail: expect.stringContaining("Not needed while Bluebox calls through your paired phone.") as string });
+          expect(["ready", "optional"]).toContain(chosen.item["mac-blackhole"]?.status);
+        }
+        const works = await doctor();
+        expect(works.failed.filter((id) => id !== "phone-approval")).toEqual([]);
+        expect(works.rows["phone-saved"]).toMatchObject({ ok: true, optional: false });
+        expect(works.rows["phone-bluetooth"]).toMatchObject({ ok: true, optional: false });
+        if (onMac) expect(works.code).toBe(0);
+
+        bridgeSays({ adapter: "off", phones: [], problems: [] });
+        expect((await still("Bluetooth is turned off on this computer. Turn it on.")).route.mode).toBe("HandsFree");
+        const off = await doctor();
+        expect(off.code).not.toBe(0);
+        expect(off.failed).toEqual(expect.arrayContaining(["phone-bluetooth", "phone-saved"]));
+        expect(off.said).toContain("Bluetooth is turned off on this computer.");
+        const OFF_SAID = "Bluetooth is off. Turn it on in the computer's settings.";
+        bridgeSays({ adapter: "off", phones: [], problems: [OFF_SAID] });
+        expect((await still(OFF_SAID)).item["phone-bluetooth"]).toMatchObject({ status: "action_needed", detail: OFF_SAID });
+
+        const ASIDE = "iPhone is paired, but this computer has not yet seen that it can make calls.";
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE] });
+        const aside = await still();
+        expect(aside.item["phone-bluetooth"]).toMatchObject({ status: "ready", detail: ASIDE });
+        expect((await doctor()).failed.filter((id) => id !== "phone-approval")).toEqual([]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE], blocks: [] });
+        expect((await still()).item["phone-bluetooth"]?.status).toBe("ready");
+
+        const STOPS = "Placing calls over Bluetooth needs Developer Mode. With an Android phone you can use adb control, which needs neither.";
+        const stopped = { adapter: "on", phones: [PIXEL, IPHONE], problems: [ASIDE, STOPS], blocks: [{ message: STOPS, control: "bluetooth" }] };
+        bridgeSays(stopped);
+        const blocked = await still(STOPS);
+        expect(blocked.route.mode).toBe("HandsFree");
+        expect(blocked.item["phone-bluetooth"]).toMatchObject({ status: "action_needed", detail: `${ASIDE} ${STOPS}` });
+        const refused = await doctor();
+        expect(refused.code).not.toBe(0);
+        expect(refused.failed).toContain("phone-bluetooth");
+        expect(refused.said).toContain(STOPS);
+
+        bridgeSays({ adapter: "on", phones: [IPHONE], problems: ["The iPhone is out of reach."] });
+        const gone = await still(
+          "The iPhone is out of reach.",
+          "Pixel 9 is not among the phones paired with this computer. Pair it again in the computer's Bluetooth settings, then choose it in the Setup tab.",
+        );
+        expect(gone.route.mode).toBe("HandsFree");
+        expect(gone.item["phone-saved"]?.status).toBe("action_needed");
+
+        fs.rmSync(bridge);
+        const noBridge = await still(expect.stringContaining("is not installed on this computer"));
+        expect(noBridge.route.missing[0]).toContain(bridgeInstallHint());
+        expect(noBridge.item["phone-bridge"]).toMatchObject({ status: "action_needed", detail: expect.stringContaining(bridgeInstallHint()) as string });
+        expect(bridgeInstallHint("win32")).toContain("winget install Microsoft.DotNet.SDK.8");
+        expect(bridgeInstallHint("win32")).toContain("scripts\\install.ps1");
+        expect(bridgeInstallHint("darwin")).toContain("xcode-select --install");
+        expect(bridgeInstallHint("linux")).toContain("python3");
+        expect((await doctor()).failed).toContain("phone-bridge");
+
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] });
+        adbSays("SER123\\tunauthorized\\n");
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "Pixel 9" })).status).toBe(200);
+        const locked = await still(expect.stringContaining("has not allowed this computer to control it"));
+        expect(locked.savedPhone).toEqual({ address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "Pixel 9" });
+        expect(locked.item["phone-adb"]?.status).toBe("action_needed");
+        expect((await doctor()).failed).toContain("phone-adb");
+        adbSays("OTHER9\\tdevice\\n");
+        await still(expect.stringContaining("is not plugged in"));
+        adbSays("OTHER9\\tdevice\\nSER123\\tdevice\\n");
+        const unlistedSounds = await still();
+        expect(unlistedSounds.route.mode).toBe("HandsFree");
+        expect(unlistedSounds.sounds).toBeNull();
+        expect(unlistedSounds.soundAdvice).toBe(soundAdviceFor());
+        expect(unlistedSounds.item["phone-saved"]?.detail).not.toContain(APPLE_CHIP_SOUND_MESSAGE);
+
+        bridgeSays(stopped);
+        const cabled = await still();
+        expect(cabled.item["phone-bluetooth"]).toMatchObject({ status: "ready", detail: `${ASIDE} ${STOPS}` });
+        expect((await doctor()).failed.filter((id) => id !== "phone-approval")).toEqual([]);
+        bridgeSays({ ...stopped, blocks: [{ message: STOPS, control: "adb" }] });
+        expect((await still(STOPS)).item["phone-bluetooth"]?.status).toBe("action_needed");
+
+        const USB = { id: "AppleUSBAudioEngine:1", name: "USB Audio Device", input: true, output: true };
+        const SPEAKERS = { id: "BuiltInSpeakerDevice", name: "MacBook Pro Speakers", input: false, output: true };
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [USB, SPEAKERS] });
+        const unplugged = await still('The sound device "Pixel 9" is not among the sound devices this computer has for a call right now, so a call would have no sound. Plug it in, or choose another sound device of the call in the Setup tab.');
+        expect(unplugged.sounds).toEqual([USB, SPEAKERS]);
+        expect(unplugged.item["phone-saved"]).toMatchObject({ status: "action_needed", detail: expect.stringContaining('The sound device "Pixel 9" is not among the sound devices') as string });
+        expect((await doctor()).failed).toContain("phone-saved");
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [] });
+        const nothingToChoose = await still(expect.stringContaining('The sound device "Pixel 9" is not among the sound devices'));
+        expect(nothingToChoose.sounds).toEqual([]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [], sounds: [USB, SPEAKERS] });
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: USB.id })).status).toBe(200);
+        expect((await still()).item["phone-saved"]?.status).toBe("ready");
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "usb audio" })).status).toBe(200);
+        expect((await still()).item["phone-saved"]?.status).toBe("ready");
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123" })).status).toBe(200);
+        const found = await still();
+        expect(found.item["phone-saved"]?.detail.includes(APPLE_CHIP_SOUND_MESSAGE)).toBe(soundAdviceFor() !== "");
+        expect(soundAdviceFor("darwin", "arm64")).toBe(APPLE_CHIP_SOUND_MESSAGE);
+        expect(APPLE_CHIP_SOUND_MESSAGE).toContain("USB sound adapter");
+        expect([soundAdviceFor("darwin", "x64"), soundAdviceFor("linux", "arm64"), soundAdviceFor("win32", "arm64")]).toEqual(["", "", ""]);
+        bridgeSays({ adapter: "on", phones: [PIXEL, IPHONE], problems: [] });
+        expect((await post("usePhone", { address: PIXEL.address, name: PIXEL.name, control: "adb", adbSerial: "SER123", audioDevice: "Pixel 9" })).status).toBe(200);
+        vi.stubEnv("BLUEBOX_ADB", path.join(dir, "no-adb"));
+        const noAdb = await still(ADB_MISSING_MESSAGE);
+        expect(noAdb.item["phone-adb"]).toMatchObject({ status: "action_needed", detail: expect.stringContaining("set BLUEBOX_ADB to the adb program") as string });
+
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+        vi.stubEnv("BLUEBOX_ADB", adb);
+        await still(expect.stringContaining("The voices are not running yet."));
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+
+        // spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+        vi.stubEnv("BLUEBOX_SIP_HOST", "sip.example.test");
+        vi.stubEnv("BLUEBOX_SIP_USER", "sam");
+        const both = await still();
+        expect(both.route.mode).toBe("HandsFree");
+        expect(both.item["carrier-sip"]?.status).toBe("ready");
+        vi.stubEnv("BLUEBOX_SIP_HOST", "");
+        vi.stubEnv("BLUEBOX_SIP_USER", "");
+
+        expect((await post("forgetPhone", {})).status).toBe(200);
+        expect(readPhone(dir)).toBeUndefined();
+        const after = await setup();
+        expect(after.route.mode).toBe(onMac ? "MacContinuity" : null);
+        expect(after.savedPhone).toBeNull();
+        expect(after.item["phone-saved"]?.status).toBe("optional");
+        if (onMac) expect(after.item["mac-accessibility"]?.status).toBe("action_needed");
+        expect((await doctor()).failed.filter((id) => id !== "phone-approval")).toEqual([]);
+
+        vi.stubEnv("BLUEBOX_SIP_HOST", "sip.example.test");
+        vi.stubEnv("BLUEBOX_SIP_USER", "sam");
+        const company = await still();
+        expect(company.route.mode).toBe("Carrier");
+        if (onMac) expect(company.item["mac-accessibility"]?.status).not.toBe("action_needed");
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "0");
+        expect((await still("The voices are not running yet. On a first start they take a few minutes to download.")).route.mode).toBe("Carrier");
+        vi.stubEnv("BLUEBOX_VOICE_TEST_SYNTH", "1");
+        vi.stubEnv("BLUEBOX_SIP_USER", "");
+        expect((await setup()).route.mode).toBe(onMac ? "MacContinuity" : null);
+        vi.stubEnv("BLUEBOX_SIP_HOST", "");
+        expect(chooseRouteMode({ savedPhone: true, sipHost: "sip.example.test", sipUser: "sam", platform: "darwin" })).toBe("HandsFree");
+        expect(chooseRouteMode({ savedPhone: false, sipHost: "sip.example.test", sipUser: "sam", platform: "darwin" })).toBe("Carrier");
+        expect(chooseRouteMode({ savedPhone: false, sipHost: "sip.example.test", sipUser: " ", platform: "darwin" })).toBe("MacContinuity");
+        expect(chooseRouteMode({ savedPhone: false, sipHost: undefined, sipUser: undefined, platform: "linux" })).toBeNull();
+        expect(chooseRouteMode({ savedPhone: false, sipHost: undefined, sipUser: undefined, platform: "win32" })).toBeNull();
+        expect(await inspectApprovalWindow("darwin")).toBeUndefined();
+        const script = path.join(REPO_ROOT, "scripts", "install-linux-approval.sh");
+        expect(linuxApprovalInstallHint()).toBe(`Run sh ${script} once, yourself: it asks for an administrator's password and installs the approval window's two files.`);
+        expect(linuxApprovalInstallHint(undefined)).toContain(`sh ${script}`);
+        if (!fs.existsSync(LINUX_APPROVAL_HELPER)) {
+          expect(await inspectApprovalWindow("linux")).toEqual({
+            ok: false,
+            detail: `The window in which you say yes to a real call is not installed, so Bluebox places no real call. ${linuxApprovalInstallHint()}`,
+          });
+        }
+        const helper = windowsApprovalHelper();
+        expect(helper).toMatch(/^[A-Za-z]:\\Program Files\\Bluebox\\bluebox-approve\.exe$/u);
+        expect(helper).not.toContain(dir);
+        expect(await inspectApprovalWindow("win32")).toEqual(
+          fs.existsSync(helper)
+            ? { ok: true, detail: expect.stringContaining("Windows Hello") as string }
+            : { ok: false, detail: expect.stringContaining(`is not installed (${helper}), so Bluebox places no real call.`) as string },
+        );
+      });
+    });
+  }, 60_000);
+
+  test('a paired phone is chosen and forgotten only from the Control Panel, and only with an address, a name and a way to control it (spec/policy/index.md, "Story: Isolate provider secrets and govern outbound dialing safety postures")', async () => {
+    await withTmpDir(async (dir) => {
+      await withBlueboxStore(dir, async (store) => {
+        const handler = createLiveConsoleApiHandler({
+          store,
+          voiceClient: createCliVoiceClient({ dataDir: dir, testMode: true }),
+          relayHub: await Effect.runPromise(createChatRelayHub()),
+          getBaseUrl: () => "http://127.0.0.1:4290",
+        });
+        const key = loadConsoleKey(dir);
+        const PIXEL = { address: "AA:BB:CC:DD:EE:FF", name: "Pixel 9", control: "bluetooth" } as const;
+        const send = async (headers: Record<string, string>, action: string, payload: unknown) => {
+          const res = await handler({
+            method: "POST",
+            url: "/api/console/action",
+            pathname: "/api/console/action",
+            searchParams: {},
+            headers,
+            rawBody: JSON.stringify({ action, payload }),
+            incoming: {} as never,
+            response: {} as never,
+          });
+          return { status: res?.status, body: String(res?.body) };
+        };
+        const panel = { host: "127.0.0.1:4290", "x-bluebox-console": key };
+        const outsiders: readonly (readonly [number, Record<string, string>])[] = [
+          [401, { host: "127.0.0.1:4290" }],
+          [401, { host: "127.0.0.1:4290", "x-bluebox-console": "guessed" }],
+          [403, { ...panel, origin: "https://evil.example" }],
+          [403, { ...panel, "sec-fetch-site": "cross-site" }],
+          [403, { ...panel, host: "bluebox.example.com" }],
+        ];
+
+        for (const [status, headers] of outsiders) {
+          expect((await send(headers, "usePhone", PIXEL)).status).toBe(status);
+          expect(readPhone(dir)).toBeUndefined();
+        }
+        for (const wrong of [
+          {},
+          { ...PIXEL, address: 7 },
+          { ...PIXEL, name: undefined },
+          { ...PIXEL, control: "wifi" },
+          { ...PIXEL, address: "--phone" },
+          { ...PIXEL, control: "adb", adbSerial: "-s other" },
+          { ...PIXEL, audioDevice: 5 },
+        ]) {
+          const refused = await send(panel, "usePhone", wrong);
+          expect(refused.status).toBe(400);
+          expect(refused.body).toContain("Nothing was saved.");
+          expect(readPhone(dir)).toBeUndefined();
+        }
+
+        expect((await send(panel, "usePhone", { ...PIXEL, adbSerial: "SER123", audioDevice: " " })).status).toBe(200);
+        expect(readPhone(dir)).toEqual(PIXEL);
+        for (const [status, headers] of outsiders) {
+          expect((await send(headers, "forgetPhone", {})).status).toBe(status);
+          expect(readPhone(dir)).toEqual(PIXEL);
+        }
+        expect(savePhone(dir, { ...PIXEL, control: "adb" })).toBe("");
+        expect((await send(panel, "forgetPhone", {})).status).toBe(200);
+        expect(readPhone(dir)).toBeUndefined();
+        expect(fs.existsSync(path.join(dir, "phone.json"))).toBe(false);
+      });
+    });
+  });
+
   test('a real call that nobody could talk on is not dialed and never shown as live, a rehearsal is (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     await withTmpDir(async (dir) => {
       await withBlueboxStore(dir, async (store) => {
@@ -946,6 +1269,9 @@ describe('results say what really happened (spec/policy/index.md, "Story: Evalua
           ["MacContinuity", (id: string) => post("approveAndDial", { callId: id })],
           ["Carrier", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--data-dir", dir])).stderr })],
           ["Carrier", async (id: string) => ({ body: JSON.stringify(await callTool(store, "call_dial", { callId: id })) })],
+          ["HandsFree", (id: string) => post("approveAndDial", { callId: id })],
+          ["HandsFree", async (id: string) => ({ body: (await invokeCli(["call", "dial", id, "--data-dir", dir])).stderr })],
+          ["HandsFree", async (id: string) => ({ body: JSON.stringify(await callTool(store, "call_dial", { callId: id })) })],
         ] as const) {
           const callId = `real-${String(Math.random()).slice(2)}`;
           await invokeCli(["call", "prepare", "--to", "+14155550101", "--mode", mode, "--id", callId, "--data-dir", dir]);
@@ -1295,6 +1621,17 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
 
       vi.stubEnv("BLUEBOX_COMMAND", "~/.local/bin/bluebox");
       expect(await settings()).toEqual({ command: path.join(os.homedir(), ".local/bin/bluebox"), args: ["mcp", "--stdio", "--data-dir", dir] });
+      vi.stubEnv("BLUEBOX_COMMAND", "bluebox");
+      vi.stubEnv("BLUEBOX_MCP_NODE", "C:\\Users\\Ada\\.local\\share\\bluebox\\node\\node.exe");
+      vi.stubEnv("BLUEBOX_MCP_MAIN", "C:\\Users\\Ada\\.local\\share\\bluebox\\current\\packages\\cli\\src\\main.ts");
+      expect(await settings()).toEqual({
+        command: "C:\\Users\\Ada\\.local\\share\\bluebox\\node\\node.exe",
+        args: ["C:\\Users\\Ada\\.local\\share\\bluebox\\current\\packages\\cli\\src\\main.ts", "mcp", "--stdio", "--data-dir", dir],
+      });
+      const wrapper = fs.readFileSync(path.join(REPO_ROOT, "scripts/install.ps1"), "utf8");
+      for (const name of ["BLUEBOX_MCP_NODE", "BLUEBOX_MCP_MAIN"]) expect(wrapper).toContain(`set \`"${name}=`);
+      vi.stubEnv("BLUEBOX_MCP_NODE", "");
+      vi.stubEnv("BLUEBOX_MCP_MAIN", "");
       vi.stubEnv("BLUEBOX_COMMAND", "docker compose exec bluebox bluebox");
       expect((await settings()).url).toBe("http://127.0.0.1:4290/mcp");
       vi.unstubAllEnvs();

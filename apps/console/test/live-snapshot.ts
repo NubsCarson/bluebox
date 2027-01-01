@@ -10,6 +10,8 @@ export const LIVE_SNAPSHOT: ConsoleSnapshot = {
   policy: Policy.initial,
   call: Call.initial,
   pairing: Pairing.initial,
+  sessions: [],
+  model: null,
   metadata: {
     engines: [],
     transcripts: {},

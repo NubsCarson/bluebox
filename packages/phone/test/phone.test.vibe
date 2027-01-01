@@ -6,6 +6,7 @@ import {
   type CallBrain,
   CallBrainError,
   type ChatRelayHub,
+  HANDSFREE_STILL_ON_THE_LINE,
   LATEST_SCHEMA_VERSION,
   type MacCommandRunner,
   NOBODY_WOULD_TALK_MESSAGE,
@@ -18,6 +19,7 @@ import {
   createChatRelayHub,
   createDeterministicVoiceBridge,
   createElizaRuntimeBrain,
+  createHandsFreeTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   createTestApprovalDesk,
@@ -797,7 +799,7 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
                 MacContinuity: createMacContinuityTransport({ platformOverride: "darwin", runner: fakeMacRunner }),
               },
             })
-            for (const mode of ["MacContinuity", "Carrier"] as const) {
+            for (const mode of ["MacContinuity", "Carrier", "HandsFree"] as const) {
               const callId = `deaf-${mode}`
               try deafOrchestrator.prepareCall({ callId, idempotencyKey: callId, destination: "+14155550101", mode })
               const refused =
@@ -864,7 +866,41 @@ describe('Policy safety postures, kill switch, MacContinuity, and Carrier transp
               complete: true,
             })
 
+            let phoneHungUp = false
+            const pairedPhoneOrchestrator = createCallOrchestrator({
+              store,
+              approvals: personSaysYes,
+              transports: {
+                HandsFree: createHandsFreeTransport({
+                  onDial: async () => ({ connected: true, remoteCallId: "handsfree_call_1" }),
+                  onHangup: async () => ({ hangupConfirmed: phoneHungUp, leaseReleased: false }),
+                }),
+              },
+            })
+            const pairedPrep = try pairedPhoneOrchestrator.prepareCall({
+              callId: "paired-phone-1",
+              idempotencyKey: "idem-paired-phone-1",
+              destination: "+14155550101",
+              mode: "HandsFree",
+            })
+            const pairedDial = try pairedPhoneOrchestrator.dialCall({ callId: pairedPrep.session.callId })
+            const pairedLease = try store.readAudioRouteLease()
+            const pairedStillOn =
+              pairedPhoneOrchestrator.hangupCall({ callId: "paired-phone-1", complete: true }) catch (err) =>
+                err._tag === "HangupRequiredError" ? err.detail : err._tag
+            const pairedWhileOn = Call.findCall((try store.callMachine.get()).calls, "paired-phone-1")
+            phoneHungUp = true
+            const pairedDone = try pairedPhoneOrchestrator.hangupCall({ callId: "paired-phone-1", complete: true })
+
             try Effect.try(() => {
+              assert.strictEqual(pairedDial.dialResult.remoteCallId, "handsfree_call_1")
+              assert.strictEqual(pairedDial.record.transport, "handsfree")
+              assert.strictEqual(pairedLease, undefined)
+              assert.strictEqual(pairedStillOn, HANDSFREE_STILL_ON_THE_LINE)
+              assert.strictEqual(HANDSFREE_STILL_ON_THE_LINE.includes("End the call on the phone itself"), true)
+              assert.strictEqual(pairedWhileOn.status, "CallLive")
+              assert.strictEqual(pairedWhileOn.audioRouteLeased, false)
+              assert.strictEqual(pairedDone.session.status, "CallCompleted")
               assert.strictEqual(dialed.dialResult.telUri, "tel:+14155550101")
               assert.strictEqual(unconfirmedHangup, "HangupRequiredError")
               assert.strictEqual(wrongClaim, "HangupRequiredError")

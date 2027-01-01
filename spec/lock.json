@@ -3,25 +3,25 @@
   "specs": {
     "spec/call/index.md": {
       "@document": [
-        "8828324c84c2"
+        "7e8a901abfec"
       ],
       "## Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease": [
         "ea7418671037"
       ],
       "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease / Calls are uniquely indexed and at most one MacContinuity call holds the audio route lease": [
-        "2f436ee4ce26",
-        "fb924584f114"
+        "009837717219",
+        "ba4406fc331b"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
         "e47011ae62fe"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "1e82dffa576c",
-        "c8fbce248764",
-        "30561654e714"
+        "c7fd6ed792ad",
+        "80d52a269ae1",
+        "90deb98002fa"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / No call on a real line lasts longer than 30 minutes, whichever way it was placed": [
-        "2873d4516d25",
+        "cc852ad5dab3",
         "1f31f5d2c2f0"
       ]
     },
@@ -37,7 +37,7 @@
         "2ccb71aa09e1"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "5598946faee5",
+        "3f6c854252a4",
         "08f52c9319a9",
         "2d8c3ec157cb"
       ]
@@ -50,13 +50,13 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "053b18560d00",
-        "c492749536d6"
+        "cc812ea67749",
+        "b715d7a702fe"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "6c5581f634e0",
+        "1116c8fb06d1",
         "6a4bc3d2ae8d",
-        "7d332f6ca2ba"
+        "a4962d79b356"
       ]
     },
     "spec/cloud/index.md": {
@@ -156,7 +156,7 @@
         "6d511b322649"
       ],
       "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "56cb3432b810",
+        "0feb0d67e135",
         "b2ee697713ee"
       ],
       "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
@@ -170,7 +170,7 @@
     },
     "spec/pairing/index.md": {
       "@document": [
-        "2374227f06db"
+        "f62e30d19bbf"
       ],
       "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
         "1181816457ba"
@@ -182,15 +182,15 @@
     },
     "spec/core/index.md": {
       "@document": [
-        "34278b2a8e56"
+        "44b2c82994c9"
       ],
       "## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems": [
         "bcd3d721370d"
       ],
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
-        "16a49c2d3b22",
+        "b70ea13b0894",
         "4836e90230e4",
-        "03f841ffb53c"
+        "79b2dd5095db"
       ]
     },
     "spec/core/link.md": {
@@ -231,17 +231,39 @@
         "a92883d59fc2"
       ],
       "Story: See what hosting costs / Each use is priced in whole units, above what it costs to buy": [
-        "a9263e5a6744",
-        "aae80ddfe5e4"
+        "a65c8e095185",
+        "87ba2c4df910"
+      ],
+      "Story: See what hosting costs / Thinking sets aside the most a request can cost, and charges the tokens it used": [
+        "38e879fa0522",
+        "36a8efe91304",
+        "a02983778173"
       ],
       "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on": [
-        "c5c1b09423e9",
-        "f70315658ae8",
+        "3230e01e6f40",
+        "55a29694d468",
         "5839d0ceb3a7"
       ],
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
         "1105236f2d6c",
         "be7313bc4cb5"
+      ]
+    },
+    "spec/core/session.md": {
+      "@document": [
+        "6fab185a0eee"
+      ],
+      "## Story: Tell Bluebox whom to call, say yes, and get the answer": [
+        "f79f92189ae4"
+      ],
+      "Story: Tell Bluebox whom to call, say yes, and get the answer / Nothing is called until the person says yes to exactly the number and task shown": [
+        "ab12c6e55cc4",
+        "3dcbf99c2bae"
+      ],
+      "Story: Tell Bluebox whom to call, say yes, and get the answer / A session makes one call, and it is done only when that call is over": [
+        "8f90e03038f1",
+        "0adf3ab02a4a",
+        "ca25cc547df5"
       ]
     },
     "spec/index.md": {

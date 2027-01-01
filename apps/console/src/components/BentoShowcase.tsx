@@ -17,7 +17,7 @@ const POSTURE_MODES: readonly {
   {
     id: "Supervised",
     label: "Supervised",
-    summary: "Allowlisted numbers only. You approve each call with Touch ID or your Mac password.",
+    summary: "Allowlisted numbers only. You approve each call in your computer's own sign-in window.",
   },
   {
     id: "LiveAutonomous",

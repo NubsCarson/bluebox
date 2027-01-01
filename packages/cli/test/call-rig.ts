@@ -84,14 +84,15 @@ export function person(answer: boolean) {
   return { questions, ask };
 }
 
-export async function cli(argv: readonly string[], askPerson?: PersonPrompt) {
+export function cli(argv: readonly string[], askPerson?: PersonPrompt) {
   let out = "";
   const write = (text: string) => {
     out += text;
   };
+  const seen = () => out;
   const options = { argv, commands, rootDir: REPO_ROOT, cwd: REPO_ROOT, io: { writeOut: write, writeErr: write } };
-  const code = await (askPerson ? runCliAsTestPerson(options, askPerson) : runCli(options));
-  return { code, out, seen: () => out };
+  const done = (askPerson ? runCliAsTestPerson(options, askPerson) : runCli(options)).then((code) => ({ code, out, seen }));
+  return Object.assign(done, { seen });
 }
 
 export async function withDataDir<A>(fn: (dir: string) => Promise<A>, posture: "LocalSafe" | "Supervised" = "Supervised"): Promise<A> {
@@ -236,7 +237,11 @@ export async function latestCall(store: BlueboxStoreHandle) {
   return (await Effect.runPromise(store.listCalls(1)))[0];
 }
 
-export async function consoleFor(store: BlueboxStoreHandle, ask?: PersonPrompt) {
+export async function consoleFor(
+  store: BlueboxStoreHandle,
+  ask?: PersonPrompt,
+  sessions?: Parameters<typeof createLiveConsoleApiHandler>[0]["sessions"],
+) {
   const voiceClient = createCliVoiceClient({ dataDir: store.dataDir, testMode: true });
   const api = createLiveConsoleApiHandler({
     store,
@@ -245,6 +250,7 @@ export async function consoleFor(store: BlueboxStoreHandle, ask?: PersonPrompt) 
     ...(ask ? { approvals: createTestApprovalDesk(ask, store) } : {}),
     transports: createCliTransports(store.dataDir, voiceClient),
     getBaseUrl: () => "http://127.0.0.1:4290",
+    ...(sessions ? { sessions } : {}),
   });
   return async (action?: string, payload?: Record<string, unknown>) => {
     const response = await api(consoleRequest(store.dataDir, action, payload));

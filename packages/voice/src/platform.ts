@@ -68,9 +68,28 @@ export function currentPlatform(): { readonly os: string; readonly arch: string 
 }
 
 /** @throws {never} */
-export function resolveDataDir(input?: string, cwd = process.cwd()): string {
+export function resolveDataDir(
+  input?: string,
+  cwd = process.cwd(),
+  platform: string = process.platform,
+  home = os.homedir(),
+): string {
   const raw = input?.trim() || process.env.BLUEBOX_DATA_DIR?.trim() || "~/.bluebox"
-  return path.resolve(cwd, raw.replace(/^~(?=$|\/)/, () => os.homedir()))
+  const paths = platform === "win32" ? path.win32 : path.posix
+  const tilde = platform === "win32" ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/
+  return paths.resolve(cwd, raw.replace(tilde, () => home))
+}
+
+/** @throws {never} */
+export function venvPythonPath(venvDir: string, platform: string = process.platform): string {
+  return platform === "win32"
+    ? path.win32.join(venvDir, "Scripts", "python.exe")
+    : path.posix.join(venvDir, "bin", "python")
+}
+
+/** @throws {never} */
+export function barePythonCommand(platform: string = process.platform): string {
+  return platform === "win32" ? "python" : "python3"
 }
 
 export function readTextIfExists(filePath: string): string | undefined {
@@ -110,6 +129,30 @@ export function resolveNativeFile(filename: string): string {
 }
 
 /** @throws {never} */
+export function resolveBlueboxFile(...segments: readonly string[]): string | undefined {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url))
+  for (const up of ["../../..", "../../../.."]) {
+    const root = path.resolve(currentDir, up)
+    if (!fs.existsSync(path.join(root, ...segments))) continue
+    const current = path.join(path.dirname(root), "current")
+    try {
+      if (fs.realpathSync(current) === fs.realpathSync(root)) return path.join(current, ...segments)
+    } catch {
+      return path.join(root, ...segments)
+    }
+    return path.join(root, ...segments)
+  }
+  return undefined
+}
+
+/** @throws {never} */
+export function voiceSetupCommand(platform: string = process.platform): string {
+  return platform === "win32"
+    ? "powershell -ExecutionPolicy Bypass -File packages\\voice\\native\\setup-voice-env.ps1"
+    : "bash packages/voice/native/setup-voice-env.sh"
+}
+
+/** @throws {never} */
 export function pathExists(targetPath: string): boolean {
   try {
     return fs.existsSync(targetPath)
@@ -129,14 +172,49 @@ export function isExecutableFile(targetPath: string): boolean {
   }
 }
 
+export interface CommandProbe {
+  readonly platform?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly isExecutable?: (candidate: string) => boolean
+}
+
+const WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+
+function envValue(env: Readonly<Record<string, string | undefined>>, name: string, platform: string): string | undefined {
+  if (platform !== "win32") return env[name]
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name)
+  return key === undefined ? undefined : env[key]
+}
+
 /** @throws {never} */
-export function probeCommandOnPath(command: string): string | undefined {
-  const pathEnv = process.env.PATH ?? ""
-  for (const dir of pathEnv.split(path.delimiter)) {
+export function commandFileNames(
+  command: string,
+  platform: string = process.platform,
+  pathExt: string | undefined = undefined,
+): readonly string[] {
+  if (platform !== "win32") return [command]
+  const extensions = (pathExt?.trim() || WINDOWS_PATHEXT)
+    .split(";")
+    .map((extension) => extension.trim())
+    .filter((extension) => extension.startsWith("."))
+  const named = extensions.some((extension) => command.toLowerCase().endsWith(extension.toLowerCase()))
+  return named ? [command] : extensions.map((extension) => `${command}${extension}`)
+}
+
+/** @throws {never} */
+export function probeCommandOnPath(command: string, probe: CommandProbe = {}): string | undefined {
+  const platform = probe.platform ?? process.platform
+  const env = probe.env ?? process.env
+  const isExecutable = probe.isExecutable ?? isExecutableFile
+  const paths = platform === "win32" ? path.win32 : path.posix
+  const names = commandFileNames(command, platform, envValue(env, "PATHEXT", platform))
+  for (const dir of (envValue(env, "PATH", platform) ?? "").split(paths.delimiter)) {
     if (!dir) continue
-    const candidate = path.join(dir, command)
-    if (isExecutableFile(candidate)) {
-      return candidate
+    for (const name of names) {
+      const candidate = paths.join(dir, name)
+      if (isExecutable(candidate)) {
+        return candidate
+      }
     }
   }
   return undefined

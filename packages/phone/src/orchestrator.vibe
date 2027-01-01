@@ -39,12 +39,12 @@ import {
 } from "./errors.vibe"
 import { MICROPHONE_NOT_BACK } from "./microphone.vibe"
 import {
-  CARRIER_STILL_ON_THE_LINE,
   MAC_STILL_ON_THE_LINE,
   askOwnerToStop,
   describeStrandedCall,
   ownerWaitEndsAt,
   sessionFromRecord,
+  stillOnTheLine,
 } from "./stop.vibe"
 import { type BlueboxStoreHandle, type CallRecord, type CallTurnRecord, openBlueboxStore } from "./store.vibe"
 import {
@@ -53,6 +53,7 @@ import {
   type TransportDialResult,
   type TransportHangupResult,
   createCarrierTransport,
+  createHandsFreeTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   joinWavClips,
@@ -559,7 +560,7 @@ effect function runHangupCall(
   if (!hangupResult.hangupConfirmed) {
     throw new HangupRequiredError({
       callId: input.callId,
-      detail: transport.mode === "MacContinuity" ? MAC_STILL_ON_THE_LINE : CARRIER_STILL_ON_THE_LINE,
+      detail: stillOnTheLine(transport.mode),
     })
   }
   if (!CoreSpec.recordingAllowed(session.recordRequested, session.recordingConsent)) {
@@ -786,6 +787,7 @@ export function createCallOrchestrator(options: CallOrchestratorOptions): CallOr
       Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport(),
       MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport(),
       Carrier: options.transports?.Carrier ?? createCarrierTransport(),
+      HandsFree: options.transports?.HandsFree ?? createHandsFreeTransport(),
     },
   }
 

@@ -946,6 +946,18 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
           const endedRow = try store.getCallRecord("call-rt-1")
           try Effect.try(() => assert.strictEqual(endedRow?.status, "CallEnded"))
 
+          for (const [mode, transport] of [["HandsFree", "handsfree"], ["Carrier", "carrier"], ["Rehearsal", "rehearsal"]] as const) {
+            try executeMcpTool(ctx, "call_prepare", {
+              callId: `call-rt-${transport}`,
+              idempotencyKey: `idem-rt-${transport}`,
+              destination: "+14155550199",
+              objective: "The record names the way this call goes out",
+              mode,
+            })
+            const preparedRow = try store.getCallRecord(`call-rt-${transport}`)
+            try Effect.try(() => assert.strictEqual(preparedRow?.transport, transport))
+          }
+
           failNextDial = true
           try executeMcpTool(ctx, "call_prepare", {
             callId: "call-rt-rollback",

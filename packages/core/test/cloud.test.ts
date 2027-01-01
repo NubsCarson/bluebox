@@ -4,6 +4,7 @@ import {
   CLOUD_ITEMS,
   CLOUD_KEY_STARTS,
   CLOUD_REFUSALS,
+  CLOUD_TOKEN_KINDS,
   LINK_SCOPES,
   Links,
   Plans,
@@ -29,7 +30,26 @@ describe("What the Mac program, the website and the hosted service agree on", ()
     expect(formatMicros(-15_000_000)).toBe("-$15.00");
   });
 
-  test("keeps Scale and the $100 top-up off sale, and sells use only while speech is open", () => {
+  test("prices thinking by the token, rounds each kind up to a millionth, and never charges more than was set aside", () => {
+    expect(CLOUD_TOKEN_KINDS.map((kind) => [kind, formatMicros(Plans.tokenChargeMicros(kind, 1_000_000))])).toEqual([
+      ["TokensRead", "$0.40"],
+      ["TokensWritten", "$3.00"],
+    ]);
+    expect([0, 1, 2, 3, 1_000].map((tokens) => Plans.tokenChargeMicros("TokensRead", tokens))).toEqual([0, 1, 1, 2, 400]);
+    expect(Plans.thinkingPriceMicros(1_200, 80)).toBe(720);
+    expect(Plans.thinkingHoldMicros(2_000, 1_024)).toBe(800 + 3_072);
+    expect(Plans.thinkingChargeMicros(2_000, 1_024, 1_200, 80)).toBe(720);
+    expect(Plans.thinkingChargeMicros(100, 5, 50_000, 80)).toBe(Plans.thinkingHoldMicros(100, 5));
+    expect(formatMicros(Plans.thinkingHoldMicros(Plans.thinkingRequestBytes, Plans.thinkingAnswerTokens))).toBe("$0.037888");
+    expect([Plans.thinkingFits(1, 1), Plans.thinkingFits(64_001, 1), Plans.thinkingFits(1, 4_097), Plans.thinkingFits(0, 1)]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  test("keeps Scale and the $100 top-up off sale, and sells money for use only while something paid by use is open", () => {
     const offered = (links: boolean, speech: boolean) =>
       CLOUD_ITEMS.filter((item) => Plans.isOffered(item, true, links, speech));
     expect(offered(false, false)).toEqual([]);

@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
 import type { LinkStatus, Permission } from "../gen/core__link.ts"
-import type { Item, Meter } from "../gen/core__plans.ts"
+import type { Item, Meter, TokenKind } from "../gen/core__plans.ts"
 
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
@@ -8,6 +8,7 @@ export * as Plans from "../gen/core__plans.effect.vibe"
 export const CLOUD_ADDRESS = "https://cloud.blueboxphone.com"
 export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
+export const CLOUD_TOKEN_KINDS: readonly TokenKind[] = ["TokensRead", "TokensWritten"]
 
 export const CLOUD_VOICES = [
   "asteria",
@@ -118,6 +119,7 @@ export interface OfferView {
     readonly offered: boolean
   }[]
   readonly prices: readonly { readonly meter: Meter; readonly unitPriceMicros: number; readonly open: boolean }[]
+  readonly tokenPrices?: readonly { readonly kind: TokenKind; readonly thousandPriceMicros: number; readonly open: boolean }[]
 }
 
 export interface KeyView {
@@ -163,6 +165,7 @@ export interface AccountView {
 }
 
 export type WalletLineKind = "payment" | "hold" | "finish" | "release" | "setting"
+export type WalletLineMeter = Meter | "Tokens"
 
 export interface WalletView {
   readonly left: number
@@ -182,7 +185,7 @@ export interface WalletView {
   readonly lines: readonly {
     readonly at: number
     readonly kind: WalletLineKind
-    readonly meter: Meter | null
+    readonly meter: WalletLineMeter | null
     readonly units: number
     readonly amount: number
     readonly projectId: string | null
@@ -195,6 +198,7 @@ export interface DeskView {
   readonly linksOpen: boolean
   readonly speakingOpen: boolean
   readonly listeningOpen: boolean
+  readonly thinkingOpen?: boolean
   readonly dayTotal: number
   readonly dayLimit: number
   readonly accounts: number
@@ -227,7 +231,7 @@ export interface OwnLinkView {
   readonly allowed: readonly Permission[]
 }
 
-export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen"
+export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen" | "thinkingOpen"
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
@@ -315,6 +319,60 @@ export interface OwnerCalls {
 }
 
 export interface CloudCalls extends OpenCalls, PersonCalls, OwnerCalls {}
+
+export interface AppKeyCalls {
+  readonly "POST /api/cloud/keys/code": {
+    readonly asks: { readonly projectId?: string; readonly name?: string }
+    readonly gives: { readonly code: string; readonly expiresAt: number }
+  }
+  readonly "POST /api/cloud/keys/claim": { readonly asks: { readonly code: string }; readonly gives: { readonly key: string } }
+}
+
+export interface ChatMessage {
+  readonly role: "system" | "user" | "assistant" | "tool"
+  readonly content: string | null
+  readonly tool_calls?: readonly ChatToolCall[]
+  readonly tool_call_id?: string
+}
+
+export interface ChatToolCall {
+  readonly id: string
+  readonly type: "function"
+  readonly function: { readonly name: string; readonly arguments: string }
+}
+
+export interface ChatTool {
+  readonly type: "function"
+  readonly function: { readonly name: string; readonly description?: string; readonly parameters?: unknown }
+}
+
+export interface ChatRequest {
+  readonly model?: string
+  readonly messages: readonly ChatMessage[]
+  readonly max_tokens?: number
+  readonly temperature?: number
+  readonly tools?: readonly ChatTool[]
+  readonly tool_choice?: "auto" | "none"
+}
+
+export interface ChatAnswer {
+  readonly id: string
+  readonly object: "chat.completion"
+  readonly created: number
+  readonly model: string
+  readonly choices: readonly [
+    {
+      readonly index: 0
+      readonly message: {
+        readonly role: "assistant"
+        readonly content: string | null
+        readonly tool_calls?: readonly ChatToolCall[]
+      }
+      readonly finish_reason: "stop" | "length" | "tool_calls"
+    },
+  ]
+  readonly usage: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
+}
 
 export type LinkMessage =
   | { readonly type: "hello"; readonly version: string; readonly allowed: readonly Permission[] }

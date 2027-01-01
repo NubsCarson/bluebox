@@ -37,7 +37,7 @@ import {
   type PhoneUi,
   type RouteHelper,
 } from "@bluebox/phone";
-import { inspectVoiceEnvironment } from "@bluebox/voice";
+import { inspectVoiceEnvironment, voiceSetupCommand } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import {
   chosenBrainUrl,
@@ -63,7 +63,12 @@ import {
 } from "../context.ts";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { askConnectedAgent, connectToRelay, type CallerRelay } from "../relay.ts";
+import { NO_BRIDGE_PROGRAM_MESSAGE, NO_PHONE_MESSAGE, dialHandsFreeCall } from "../handsfree.ts";
+import { bridgeCommand, readPhone } from "../handsfree-phone.ts";
 import { dialSipCall } from "../sip-client.ts";
+import { NO_ROUTE_MESSAGE, chooseRouteMode } from "./setup.ts";
+
+export type LiveCallMode = Exclude<Call.CallMode, "Rehearsal">;
 
 export interface LiveCallCliOptions {
   readonly to: string;
@@ -71,7 +76,7 @@ export interface LiveCallCliOptions {
   readonly objective: string;
   readonly blueboxUrl: string;
   readonly dataDir: string;
-  readonly mode?: "MacContinuity" | "Carrier";
+  readonly mode?: LiveCallMode;
   readonly sipHost?: string;
   readonly sipPort?: number;
   readonly sipUser?: string;
@@ -148,7 +153,7 @@ export function takePreparedCall(
   | {
       readonly ok: true;
       readonly options: Pick<LiveCallCliOptions, "to" | "voiceId" | "objective" | "prepared"> & {
-        readonly mode: "MacContinuity" | "Carrier";
+        readonly mode: LiveCallMode;
       };
     }
   | { readonly ok: false; readonly message: string } {
@@ -197,7 +202,7 @@ function claimPreparedCall(store: BlueboxStoreHandle, { callId }: PreparedPlan, 
       const record = yield* store.getCallRecord(callId);
       const now = Date.now();
       if (record !== undefined) {
-        yield* store.upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, updatedAt: now, endedAt: now });
+        yield* store.upsertCallRecord({ ...record, status: "CallEnded", outcome: `placed as ${placedAs}`, remoteCallId: placedAs, updatedAt: now, endedAt: now });
       }
       return true;
     }).pipe(Effect.catch(() => Effect.succeed(false))),
@@ -812,7 +817,7 @@ async function runLiveDuplexSession(params: {
     let queuedUtterance = "";
     let failure = "";
     let disclosure: "waiting" | "playing" | "played" = requireDisclosure ? "waiting" : "played";
-    void openWhenQuiet(route, () => shuttingDown || turnCount() > 0, () => {
+    void openWhenQuiet(route, () => shuttingDown || goodbye.isSaid() || turnCount() > 0, () => {
       if (requireDisclosure) disclosure = "playing";
       speak(requireDisclosure ? AI_DISCLOSURE_LINE : FIRST_HELLO, true);
     });
@@ -896,7 +901,7 @@ async function runLiveDuplexSession(params: {
           writeProgress(ctx, `[CALLER] (${String(evt.sttLatencyMs ?? 0)}ms ${evt.engine ?? "stt"}) ${heard}\n`);
           recordTurn("TurnCaller", heard);
 
-          if (disclosure === "waiting") {
+          if (disclosure === "waiting" && !goodbye.isSaid()) {
             disclosure = "playing";
             speak(AI_DISCLOSURE_LINE);
           }
@@ -950,6 +955,29 @@ async function runLiveDuplexSession(params: {
   }
 }
 
+const NO_SIP_MESSAGE =
+  "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).";
+const MAC_ONLY_MESSAGE =
+  'This call was prepared for a Mac and its iPhone (mode MacContinuity), which only a Mac can place. Prepare it again with "--mode HandsFree" for a paired phone, or "--mode Carrier" for a phone company.';
+export const DRY_RUN_NO_CALL = "policy and model are ready, but NO REAL CALL COULD GO OUT from this computer yet";
+
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+export function whyNoCallCouldGoOut(
+  mode: LiveCallMode | null,
+  dataDir: string,
+  sipHost: string | undefined,
+  sipUser: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (mode === null) return NO_ROUTE_MESSAGE;
+  if (mode === "HandsFree") {
+    if (readPhone(dataDir) === undefined) return NO_PHONE_MESSAGE;
+    return bridgeCommand(dataDir) === undefined ? NO_BRIDGE_PROGRAM_MESSAGE : undefined;
+  }
+  if (mode === "Carrier") return !sipHost || !sipUser ? NO_SIP_MESSAGE : undefined;
+  return platform === "darwin" ? undefined : MAC_ONLY_MESSAGE;
+}
+
 export async function runLiveCallCommand(
   store: BlueboxStoreHandle,
   options: LiveCallCliOptions,
@@ -972,7 +1000,8 @@ export async function runLiveCallCommand(
   const sipUser = options.sipUser ?? process.env.BLUEBOX_SIP_USER ?? "";
   const sipPassword = options.sipPassword ?? process.env.BLUEBOX_SIP_PASSWORD ?? "";
   const sipFrom = options.sipFrom ?? process.env.BLUEBOX_SIP_FROM ?? sipUser;
-  const resolvedMode: "MacContinuity" | "Carrier" = options.mode ?? (sipHost ? "Carrier" : "MacContinuity");
+  const resolvedMode =
+    options.mode ?? chooseRouteMode({ savedPhone: readPhone(options.dataDir) !== undefined, sipHost, sipUser });
 
   const policy = await Effect.runPromise(store.policyMachine.get());
   const allowed = Policy.liveDialPermitted(
@@ -1014,6 +1043,8 @@ export async function runLiveCallCommand(
   const phoneUiBin = resolvePhoneUiBin(options.dataDir);
 
   if (options.dryRun) {
+    const routeProblem = whyNoCallCouldGoOut(resolvedMode, options.dataDir, sipHost, sipUser);
+    const target = resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination;
     let sampleReply: { readonly spoken: string; readonly endCall: boolean; readonly latencyMs: number } | undefined;
     if (discovery.selected.kind !== "chat-relay") {
       sampleReply = await generateBrainReply(discovery.selected, systemPrompt, [
@@ -1025,6 +1056,7 @@ export async function runLiveCallCommand(
       data: {
         dryRun: true,
         mode: resolvedMode,
+        routeProblem: routeProblem ?? null,
         sipConfigured: Boolean(sipHost && sipUser),
         destination: resolved.destination,
         matchedContact: resolved.matchedContact ?? null,
@@ -1037,13 +1069,20 @@ export async function runLiveCallCommand(
         sampleReply: sampleReply ?? null,
       },
       lines: [
-        `Dry-run ready [${resolvedMode}] -> ${resolved.matchedContact ? `${resolved.matchedContact} (${resolved.destination})` : resolved.destination}`,
-        `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call with Touch ID or password"})`,
+        routeProblem === undefined
+          ? `Dry-run ready [${resolvedMode ?? "no route"}] -> ${target}`
+          : `Dry-run: ${DRY_RUN_NO_CALL} [${resolvedMode ?? "no route"}] -> ${target}`,
+        `  Policy: ${policy.posture} (${asksNobody ? "goes out without asking, the number is saved" : "allowed once a person approves this call in the computer's own sign-in window"})`,
+        ...(routeProblem === undefined ? [] : [`  Route:  ${routeProblem}`]),
         `  Voice:  ${options.voiceId || DEFAULT_VOICE_ID}`,
         `  Brain:  ${discovery.selected.label} (${discovery.selected.model})`,
         ...(sampleReply ? [`  Sample (${String(sampleReply.latencyMs)}ms): "${sampleReply.spoken}"`] : []),
       ],
     };
+  }
+
+  if (resolvedMode === null) {
+    return { ok: false, exitCode: 1, message: NO_ROUTE_MESSAGE };
   }
 
   const relayHub = connectToRelay(options.dataDir);
@@ -1061,11 +1100,7 @@ export async function runLiveCallCommand(
 
   if (resolvedMode === "Carrier") {
     if (!sipHost || !sipUser) {
-      return {
-        ok: false,
-        exitCode: 2,
-        message: "Carrier SIP mode requires --sip-host / BLUEBOX_SIP_HOST and --sip-user / BLUEBOX_SIP_USER (and BLUEBOX_SIP_PASSWORD).",
-      };
+      return { ok: false, exitCode: 2, message: NO_SIP_MESSAGE };
     }
     const { prepared } = options;
     const voiceClient = createCliVoiceClient({ dataDir: options.dataDir });
@@ -1110,8 +1145,48 @@ export async function runLiveCallCommand(
     };
   }
 
+  if (resolvedMode === "HandsFree") {
+    const phone = readPhone(options.dataDir);
+    if (phone === undefined) {
+      return { ok: false, exitCode: 1, message: NO_PHONE_MESSAGE };
+    }
+    const { prepared } = options;
+    const placed = await dialHandsFreeCall({
+      store,
+      voiceClient: createCliVoiceClient({ dataDir: options.dataDir }),
+      relayHub,
+      dataDir: options.dataDir,
+      phone,
+      toNumber: resolved.destination,
+      voiceId: options.voiceId || DEFAULT_VOICE_ID,
+      objective: options.objective,
+      approvals: (ctx.makeApprovalDesk ?? createApprovalDesk)(store),
+      picked: pickedVoice,
+      ...(prepared ? { unchanged: prepared.unchanged, claim: (placedAs: string) => claimPreparedCall(store, prepared, placedAs) } : {}),
+      ...(options.llmUrl ? { llmUrl: options.llmUrl } : {}),
+      ...(options.llmModel ? { llmModel: options.llmModel } : {}),
+      onEvent: (line) => writeProgress(ctx, `${line}\n`),
+    });
+    if (!placed.ok) {
+      return { ok: false, exitCode: 1, message: placed.message };
+    }
+    return {
+      ok: true,
+      data: {
+        mode: "HandsFree",
+        callId: placed.callId,
+        destination: resolved.destination,
+        phone: phone.name,
+        turns: placed.turns,
+      },
+      lines: [
+        `Call through the paired phone ${placed.callId} ${placed.stoppedBy ? `stopped (${placed.stoppedBy}, ` : "finished ("}${String(placed.turns)} turns).`,
+      ],
+    };
+  }
+
   if (process.platform !== "darwin") {
-    return { ok: false, exitCode: 1, message: "Mac Continuity live calling requires macOS." };
+    return { ok: false, exitCode: 1, message: MAC_ONLY_MESSAGE };
   }
 
   const pythonBin = process.env.BLUEBOX_VOICE_PYTHON ?? env.venvPython;
@@ -1119,7 +1194,7 @@ export async function runLiveCallCommand(
     return {
       ok: false,
       exitCode: 1,
-      message: "Missing local voice venv or CoreAudio helpers. Run packages/voice/native/setup-voice-env.sh first.",
+      message: `Missing local voice venv or CoreAudio helpers. Run ${voiceSetupCommand()} first.`,
     };
   }
 

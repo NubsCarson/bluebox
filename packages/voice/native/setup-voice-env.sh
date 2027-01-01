@@ -56,7 +56,7 @@ uv pip install --python "$PYTHON_BIN" \
 
 printf '[bluebox] Installing Paradee-8M-v1.3 (ONNX int8 TTS + word timestamps + misaki en_core_web_sm)...\n'
 uv pip install --python "$PYTHON_BIN" \
-  "git+https://github.com/sahilmahendrakar/paradee.git@2de547e45da92840a636c499eb0782e988be1e47" \
+  "paradee @ https://github.com/sahilmahendrakar/paradee/archive/2de547e45da92840a636c499eb0782e988be1e47.tar.gz" \
   "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
 KOKORO_DIR="${BLUEBOX_KOKORO_DIR:-$DATA_DIR/models/kokoro}"
@@ -67,6 +67,42 @@ fi
 
 OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
+
+# Calls through a paired phone need their own small program on every Mac, with or without the voices of Apple Silicon.
+if [[ "$OS_NAME" == "Darwin" && -z "${BLUEBOX_HELPERS_DIR:-}" ]]; then
+  if command -v swiftc >/dev/null 2>&1; then
+    printf '[bluebox] Compiling the program for calls through a paired phone into %s...\n' "$BIN_DIR"
+    mkdir -p "$BIN_DIR"
+    HANDSFREE_PLIST="$BIN_DIR/bluebox-handsfree.plist"
+    cat >"$HANDSFREE_PLIST" <<'HANDSFREE'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.bluebox.handsfree</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Bluebox</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Bluebox places and ends calls on your phone over Bluetooth.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Bluebox hears the phone call through the sound device that carries it.</string>
+</dict>
+</plist>
+HANDSFREE
+    rm -f "$BIN_DIR/bluebox-handsfree"
+    swiftc -O "$SCRIPT_DIR/bluebox-handsfree.swift" -o "$BIN_DIR/bluebox-handsfree" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HANDSFREE_PLIST"
+    rm -f "$HANDSFREE_PLIST"
+    chmod 700 "$BIN_DIR/bluebox-handsfree"
+    sign_app "$BIN_DIR/bluebox-handsfree"
+  else
+    printf "[bluebox] swiftc was not found, so calls through a paired phone are not set up. Run: xcode-select --install, then run this script again.\n"
+  fi
+fi
 
 if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
   printf '[bluebox] Apple Silicon detected — installing MLX + Phonon-2 STT stack...\n'
@@ -80,7 +116,10 @@ if [[ "$OS_NAME" == "Darwin" && "$ARCH_NAME" == "arm64" ]]; then
     "zstandard>=0.23.0" \
     "huggingface-hub>=0.25.0"
 
-  if command -v swiftc >/dev/null 2>&1; then
+  # Bluebox.app brings its helpers built and signed (BLUEBOX_HELPERS_DIR) and puts them in place itself.
+  if [[ -n "${BLUEBOX_HELPERS_DIR:-}" ]]; then
+    printf '[bluebox] Using the helpers of Bluebox.app in %s.\n' "$BLUEBOX_HELPERS_DIR"
+  elif command -v swiftc >/dev/null 2>&1; then
     printf '[bluebox] Compiling native CoreAudio & BlueboxHelper.app AX helpers into %s...\n' "$BIN_DIR"
     # The listener is a small app of its own: macOS asks once, in its name, whether it may hear the call.
     LISTENER_APP="$DATA_DIR/BlueboxListener.app"

@@ -17,6 +17,7 @@ const CALL_MODES: readonly { readonly mode: Call.CallMode; readonly label: strin
   { mode: "Rehearsal", label: "Rehearsal" },
   { mode: "Carrier", label: "Carrier (SIP / Streams)" },
   { mode: "MacContinuity", label: "Mac Continuity" },
+  { mode: "HandsFree", label: "Paired phone (hands-free)" },
 ];
 
 function callStatusTone(status: Call.CallStatus): string {

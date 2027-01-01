@@ -17,6 +17,24 @@ export interface PersonAnswer {
 
 export type PersonPrompt = (question: string) => Promise<PersonAnswer>
 
+export interface PersonWindowCommandResult {
+  readonly code: number | undefined
+  readonly stdout: string
+  readonly missing: boolean
+  readonly timedOut: boolean
+}
+
+export type PersonWindowRunner = (
+  file: string,
+  args: readonly string[],
+  timeoutMs: number,
+  env?: Readonly<Record<string, string>>,
+) => Promise<PersonWindowCommandResult>
+
+export interface PersonWindowPlace {
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
 export interface PersonApproval {
   readonly subject: ApprovalSubject
 }
@@ -47,7 +65,7 @@ interface ApprovalEntry {
 
 export const APPROVAL_TTL_MS = 30_000
 export const NO_PERSON_WINDOW_MESSAGE =
-  "Real calls, calls without asking, new allowlist numbers, turning the stop switch off and pairing from the command line are not possible here: they need a person's yes in the Mac's own Touch ID or password window, and this system does not have one. Rehearsals still work."
+  "Real calls, calls without asking, new allowlist numbers, turning the stop switch off and pairing from the command line are not possible here: they need a person's yes in the computer's own sign-in window (Touch ID or the password on a Mac, Windows Hello or the Windows password on Windows, the desktop's password window on Linux), and this system does not have one. Rehearsals still work."
 export const STOPPED_BEFORE_DIAL_MESSAGE =
   "Stop was pressed after this was asked, so the answer does not count any more. Nothing was called."
 export const NOT_APPROVED_MESSAGE =
@@ -196,7 +214,7 @@ export function makeApprovalDesk(
           windowOpen = false
         })) catch (err) => ({ approved: false, detail: toErrorMessage(err) })
       if (answer.approved !== true) {
-        return { approved: false as const, detail: `Nobody said yes on this Mac: ${answer.detail}` }
+        return { approved: false as const, detail: `Nobody said yes on this computer: ${answer.detail}` }
       }
       if (stops.lastStop() !== askedAfterStop) {
         return { approved: false as const, detail: STOPPED_BEFORE_DIAL_MESSAGE }
@@ -208,10 +226,26 @@ export function makeApprovalDesk(
 
 module node {
   import { type Policy } from "@bluebox/core"
+  import { resolveBlueboxFile } from "@bluebox/voice"
   import { Effect } from "effect"
   import { execFile } from "node:child_process"
+  import * as os from "node:os"
+  import * as path from "node:path"
+  import type {
+    PersonAnswer,
+    PersonPrompt,
+    PersonWindowPlace,
+    PersonWindowRunner,
+  } from "./approval.vibe"
 
   const PERSON_WINDOW_SECONDS = 45
+  const PERSON_WINDOW_MS = PERSON_WINDOW_SECONDS * 1000
+  const HELPER_GRACE_MS = 10_000
+  const QUICK_CHECK_MS = 5000
+  const NOT_SHOWN = "the approval window could not be shown."
+  const NO_ANSWER = "the approval window gave no answer."
+  const NOT_IN_TIME = "the window was not answered in time."
+  const CANCELLED = "the window was cancelled or refused."
   const PERSON_WINDOW_SCRIPT = [
     "ObjC.import('Foundation');",
     "ObjC.import('LocalAuthentication');",
@@ -239,27 +273,320 @@ module node {
     "}",
   ].join("\n")
 
+  const LINUX_TRUSTED_PATH = "/run/wrappers/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  export const LINUX_APPROVAL_ACTION = "ai.bluebox.approve"
+  export const LINUX_APPROVAL_HELPER = "/usr/libexec/bluebox-approve"
+  const LINUX_ACTION = LINUX_APPROVAL_ACTION
+  const LINUX_HELPER = LINUX_APPROVAL_HELPER
+  const LINUX_SCRIPT = ["scripts", "install-linux-approval.sh"] as const
+
   /** @throws {never} */
-  export function askInMacWindow(question: string): Promise<{ readonly approved: boolean; readonly detail: string }> {
-    return new Promise((resolve) => {
-      execFile(
+  export function linuxApprovalInstallHint(script: string | undefined = resolveBlueboxFile(...LINUX_SCRIPT)): string {
+    const run = script === undefined ? `${LINUX_SCRIPT.join("/")} from the Bluebox folder` : `sh ${script}`
+    return `Run ${run} once, yourself: it asks for an administrator's password and installs the approval window's two files.`
+  }
+
+  const LINUX_INSTALL_HINT = linuxApprovalInstallHint()
+  const LINUX_ASK_SCRIPT = [
+    'pkcheck --action-id "$1" --process "$$" >/dev/null 2>&1',
+    "checked=$?",
+    'echo "precheck=$checked"',
+    '[ "$checked" -eq 2 ] || exit 0',
+    "asked=",
+    "trap 'kill \"$asked\" 2>/dev/null; exit 124' TERM INT HUP",
+    'pkexec --disable-internal-agent "$2" "$3" >/dev/null 2>&1 &',
+    "asked=$!",
+    'wait "$asked"',
+    'echo "pkexec=$?"',
+    "exit 0",
+  ].join("\n")
+  const WINDOWS_HELPER = "bluebox-approve.exe"
+  const WINDOWS_FOLDER = "C:\\Windows"
+  const WINDOWS_CORE = /^[A-Za-z]:\\[^\\]+\\System32\\ntdll\.dll$/i
+  const WINDOWS_CARRIED = ["USERPROFILE", "USERNAME", "USERDOMAIN", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP"]
+  const WINDOWS_INSTALL_HINT =
+    "Run Bluebox's installer for Windows (scripts/install.ps1) once, yourself: it asks for an administrator and puts the helper where only an administrator can change it."
+
+  /** @throws {never} */
+  function loadedByThisProgram(): readonly string[] {
+    if (process.platform !== "win32") {
+      return []
+    }
+    const report = process.report
+    const withNetwork: unknown = Reflect.get(report, "excludeNetwork")
+    Reflect.set(report, "excludeNetwork", true)
+    try {
+      const loaded: unknown = Reflect.get(report.getReport(), "sharedObjects")
+      return Array.isArray(loaded) ? loaded.filter((file): file is string => typeof file === "string") : []
+    } catch {
+      return []
+    } finally {
+      Reflect.set(report, "excludeNetwork", withNetwork)
+    }
+  }
+
+  /** @throws {never} */
+  function windowsFolder(loaded: readonly string[]): string {
+    const core = loaded.find((file) => WINDOWS_CORE.test(file))
+    return core === undefined ? WINDOWS_FOLDER : path.win32.dirname(path.win32.dirname(core))
+  }
+
+  /** @throws {never} */
+  export function windowsApprovalHelper(loaded: readonly string[] = loadedByThisProgram()): string {
+    return path.win32.join(path.win32.parse(windowsFolder(loaded)).root, "Program Files", "Bluebox", WINDOWS_HELPER)
+  }
+
+  /** @throws {never} */
+  export function windowsApprovalEnvironment(
+    loaded: readonly string[] = loadedByThisProgram(),
+    env: Readonly<Record<string, string | undefined>> = process.env,
+  ): Readonly<Record<string, string>> {
+    const folder = windowsFolder(loaded)
+    const carried = WINDOWS_CARRIED.flatMap((name) => {
+      const value = env[name]
+      return value === undefined || value === "" ? [] : [[name, value] as const]
+    })
+    return {
+      ...Object.fromEntries(carried),
+      SystemRoot: folder,
+      windir: folder,
+      SystemDrive: path.win32.parse(folder).root.slice(0, 2),
+      PATH: `${path.win32.join(folder, "System32")};${folder}`,
+    }
+  }
+
+  /** @throws {never} */
+  function no(detail: string): PersonAnswer {
+    return { approved: false, detail }
+  }
+
+  /** @throws {never} */
+  function parseWindowAnswer(stdout: string): PersonAnswer | undefined {
+    const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== "")
+    if (lines.length !== 1) {
+      return undefined
+    }
+    try {
+      const parsed: unknown = JSON.parse(lines[0] ?? "")
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return undefined
+      }
+      const approved: unknown = Reflect.get(parsed, "approved")
+      const detail: unknown = Reflect.get(parsed, "detail")
+      if (typeof approved !== "boolean" || (detail !== undefined && typeof detail !== "string")) {
+        return undefined
+      }
+      return { approved, detail: detail ?? "" }
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {never} */
+  function settings(stdout: string): ReadonlyMap<string, string> {
+    const found = new Map<string, string>()
+    for (const line of stdout.split(/\r?\n/)) {
+      const at = line.indexOf("=")
+      if (at > 0) {
+        found.set(line.slice(0, at).trim(), line.slice(at + 1).trim())
+      }
+    }
+    return found
+  }
+
+  /** @throws {never} */
+  function commandRunnerWith(env: Readonly<Record<string, string | undefined>>): PersonWindowRunner {
+    return (file, args, timeoutMs, only) =>
+      new Promise((resolve) => {
+        execFile(
+          file,
+          [...args],
+          {
+            encoding: "utf8",
+            timeout: timeoutMs,
+            env: only ?? env,
+          },
+          (err, stdout) => {
+            if (err === null) {
+              resolve({ code: 0, stdout, missing: false, timedOut: false })
+              return
+            }
+            resolve({
+              code: typeof err.code === "number" ? err.code : undefined,
+              stdout,
+              missing: err.code === "ENOENT",
+              timedOut: err.killed === true,
+            })
+          },
+        )
+      })
+  }
+
+  /** @throws {never} */
+  export function commandRunnerOn(searchPath?: string): PersonWindowRunner {
+    return commandRunnerWith(searchPath === undefined ? process.env : { PATH: searchPath })
+  }
+
+  /** @throws {never} */
+  function macWindow(run: PersonWindowRunner): PersonPrompt {
+    return async (question) => {
+      const result = await run(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", PERSON_WINDOW_SCRIPT, "--", question],
-        { encoding: "utf8", timeout: (PERSON_WINDOW_SECONDS + 10) * 1000 },
-        (err, stdout) => {
-          if (err !== null) {
-            resolve({ approved: false, detail: "the approval window could not be shown." })
-            return
-          }
-          try {
-            const parsed = JSON.parse(stdout) as { readonly approved?: unknown; readonly detail?: unknown }
-            resolve({ approved: parsed.approved === true, detail: String(parsed.detail ?? "") })
-          } catch {
-            resolve({ approved: false, detail: "the approval window gave no answer." })
-          }
-        },
+        PERSON_WINDOW_MS + HELPER_GRACE_MS,
       )
-    })
+      if (result.code !== 0) {
+        return no(NOT_SHOWN)
+      }
+      return parseWindowAnswer(result.stdout) ?? no(NO_ANSWER)
+    }
+  }
+
+  /** @throws {never} */
+  async function whyNotAtThisLinuxDesktop(
+    run: PersonWindowRunner,
+    env: Readonly<Record<string, string | undefined>>,
+  ): Promise<string | undefined> {
+    const remote =
+      "you are signed in from another computer. The yes has to be given at this computer's own screen and keyboard."
+    if ((env["SSH_CONNECTION"] ?? "") !== "" || (env["SSH_TTY"] ?? "") !== "") {
+      return remote
+    }
+    const cannotTell = "Bluebox could not tell whether you sit at this computer (loginctl gave no answer)."
+    let session = (env["XDG_SESSION_ID"] ?? "").trim()
+    if (session === "") {
+      const user = await run("loginctl", ["show-user", String(os.userInfo().uid), "-p", "Display"], QUICK_CHECK_MS)
+      session = user.code === 0 ? (settings(user.stdout).get("Display") ?? "") : ""
+      if (session === "") {
+        return user.missing || user.code === undefined
+          ? cannotTell
+          : "you have no desktop session open at this computer's own screen."
+      }
+    }
+    const shown = await run("loginctl", ["show-session", session, "-p", "Active", "-p", "Remote", "-p", "Type"], QUICK_CHECK_MS)
+    if (shown.code !== 0) {
+      return cannotTell
+    }
+    const found = settings(shown.stdout)
+    if (found.get("Remote") === "yes") {
+      return remote
+    }
+    if (found.get("Remote") !== "no") {
+      return cannotTell
+    }
+    if (found.get("Active") !== "yes") {
+      return "your desktop session is not the one in front right now. Switch to it and start again."
+    }
+    return undefined
+  }
+
+  /** @throws {never} */
+  async function whyLinuxWindowIsNotInstalled(run: PersonWindowRunner): Promise<string | undefined> {
+    const pkexec = await run("pkexec", ["--version"], QUICK_CHECK_MS)
+    if (pkexec.missing) {
+      return `this computer has no polkit (pkexec), which shows the desktop's password window. Install polkit first. ${LINUX_INSTALL_HINT}`
+    }
+    const action = await run("pkaction", ["--verbose", "--action-id", LINUX_ACTION], QUICK_CHECK_MS)
+    if (action.code !== 0) {
+      return `Bluebox's approval window is not installed on this computer. ${LINUX_INSTALL_HINT}`
+    }
+    const active = /implicit active:\s*(\S+)/.exec(action.stdout)?.[1]
+    if (active !== undefined && active !== "auth_self" && active !== "auth_admin") {
+      return `Bluebox's approval window is set up so that it would not ask for your password every time (${active}). ${LINUX_INSTALL_HINT}`
+    }
+    return undefined
+  }
+
+  /** @throws {never} */
+  function linuxWindow(run: PersonWindowRunner, env: Readonly<Record<string, string | undefined>>): PersonPrompt {
+    return async (question) => {
+      const away = await whyNotAtThisLinuxDesktop(run, env)
+      if (away !== undefined) {
+        return no(away)
+      }
+      const notInstalled = await whyLinuxWindowIsNotInstalled(run)
+      if (notInstalled !== undefined) {
+        return no(notInstalled)
+      }
+      const plain = question.replaceAll("<", "\u2039").replaceAll(">", "\u203a").replaceAll("&", "\uff06")
+      const asked = await run("/bin/sh", ["-c", LINUX_ASK_SCRIPT, "bluebox-approve", LINUX_ACTION, LINUX_HELPER, plain], PERSON_WINDOW_MS)
+      const said = settings(asked.stdout)
+      const precheck = said.get("precheck")
+      const answer = said.get("pkexec")
+      if (precheck === "0") {
+        return no("this computer would say yes without asking you, so no yes given here can count. Its polkit rules allow the action without a password.")
+      }
+      if (precheck !== undefined && precheck !== "2") {
+        return no("this computer does not let you approve here: you are not at its own screen, or its administrator forbids it.")
+      }
+      if (asked.timedOut) {
+        return no(NOT_IN_TIME)
+      }
+      if (precheck !== "2" || asked.code !== 0) {
+        return no(NOT_SHOWN)
+      }
+      if (answer === "0") {
+        return { approved: true, detail: "approved" }
+      }
+      if (answer === "126") {
+        return no(CANCELLED)
+      }
+      if (answer === "127") {
+        return no(`the password was not accepted, or the desktop has no password window to show (it needs a polkit authentication agent and Bluebox's helper). ${LINUX_INSTALL_HINT}`)
+      }
+      return no(NOT_SHOWN)
+    }
+  }
+
+  /** @throws {never} */
+  function windowsWindow(run: PersonWindowRunner | undefined, env: Readonly<Record<string, string | undefined>>): PersonPrompt {
+    const loaded = loadedByThisProgram()
+    const helper = windowsApprovalHelper(loaded)
+    const carried = windowsApprovalEnvironment(loaded, env)
+    const start = run ?? commandRunnerWith(carried)
+    return async (question) => {
+      const result = await start(helper, [question], PERSON_WINDOW_MS + HELPER_GRACE_MS, carried)
+      if (result.missing) {
+        return no(
+          `Bluebox's approval helper for Windows (${WINDOWS_HELPER}) is not in ${path.win32.dirname(helper)}. ${WINDOWS_INSTALL_HINT} It shows the Windows Hello or Windows password window.`,
+        )
+      }
+      if (result.timedOut) {
+        return no(NOT_IN_TIME)
+      }
+      if (result.code !== 0) {
+        return no(NOT_SHOWN)
+      }
+      const answer = parseWindowAnswer(result.stdout)
+      if (answer === undefined) {
+        return no(NO_ANSWER)
+      }
+      if (answer.approved) {
+        return { approved: true, detail: "approved" }
+      }
+      return no(answer.detail === "" ? CANCELLED : answer.detail)
+    }
+  }
+
+  /** @throws {never} */
+  export function personWindowFor(
+    platform: string = process.platform,
+    run?: PersonWindowRunner,
+    place: PersonWindowPlace = {},
+  ): PersonPrompt | undefined {
+    if (run === undefined && process.env["VITEST"] !== undefined) {
+      return undefined
+    }
+    if (platform === "darwin") {
+      return macWindow(run ?? commandRunnerOn())
+    }
+    if (platform === "linux") {
+      return linuxWindow(run ?? commandRunnerOn(LINUX_TRUSTED_PATH), place.env ?? process.env)
+    }
+    if (platform === "win32") {
+      return windowsWindow(run, place.env ?? process.env)
+    }
+    return undefined
   }
 
   /** @throws {never} */
@@ -270,15 +597,29 @@ module node {
       return undefined
     }
   }
-
-  /** @throws {never} */
-  export function hasMacWindow(): boolean {
-    return process.platform === "darwin" && process.env["VITEST"] === undefined
-  }
 }
 
-import { askInMacWindow, hasMacWindow, policyNow } from node
+import {
+  LINUX_APPROVAL_ACTION,
+  LINUX_APPROVAL_HELPER,
+  commandRunnerOn,
+  linuxApprovalInstallHint,
+  personWindowFor,
+  policyNow,
+  windowsApprovalEnvironment,
+  windowsApprovalHelper,
+} from node
+
+export {
+  LINUX_APPROVAL_ACTION,
+  LINUX_APPROVAL_HELPER,
+  commandRunnerOn,
+  linuxApprovalInstallHint,
+  personWindowFor,
+  windowsApprovalEnvironment,
+  windowsApprovalHelper,
+}
 
 export function createApprovalDesk(stops: StopLog): ApprovalDesk {
-  return makeApprovalDesk(hasMacWindow() ? askInMacWindow : undefined, stops)
+  return makeApprovalDesk(personWindowFor(), stops)
 }

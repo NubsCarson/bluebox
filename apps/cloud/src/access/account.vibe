@@ -7,7 +7,7 @@ import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { dropLink, viewLinks } from "../links/links.vibe"
 import { markOf } from "./marks.vibe"
-import { newId, newSecret } from "./secrets.ts"
+import { newConnectCode, newId, newSecret, readConnectCode } from "./secrets.ts"
 
 const NAME_LETTERS = 80
 const PASSKEYS_PER_ACCOUNT = 10
@@ -118,6 +118,62 @@ export effect function addKey(db: D1Database, projectId: string, name: string, n
   return key
 }
 
+export effect function newKeyCode(
+  db: D1Database,
+  accountId: string,
+  wanted: string | undefined,
+  name: string,
+  now: number,
+): { readonly code: string; readonly expiresAt: number }!Refused {
+  const project = try one<{ readonly id: string; readonly keys: number }>(
+    db,
+    `SELECT id, (SELECT COUNT(*) FROM api_keys WHERE project_id = projects.id AND removed_at IS NULL) AS keys
+     FROM projects WHERE account_id = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY rowid LIMIT 1`,
+    accountId,
+    wanted ?? null,
+  )
+  if (project === null) {
+    throw new Refused({ code: "NOT_FOUND" })
+  }
+  if (project.keys >= CLOUD_LIMITS.keysPerProject) {
+    throw new Refused({
+      code: "BAD_REQUEST",
+      why: `This project has ${CLOUD_LIMITS.keysPerProject} keys, and that is the most. Remove one first.`,
+    })
+  }
+  const code = newConnectCode()
+  const expiresAt = now + CLOUD_LIMITS.connectCodeSeconds
+  try together(db, [
+    sql(
+      db,
+      `INSERT INTO key_codes (code_hash, project_id, name, expires_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (project_id) DO UPDATE SET
+         code_hash = excluded.code_hash, name = excluded.name, expires_at = excluded.expires_at`,
+      sha256Hex(code),
+      project.id,
+      name,
+      expiresAt,
+    ),
+  ])
+  return { code, expiresAt }
+}
+
+export effect function claimKey(db: D1Database, raw: string, now: number): string!Refused {
+  const taken = try one<{ readonly projectId: string; readonly name: string }>(
+    db,
+    `DELETE FROM key_codes WHERE code_hash = ?1 AND expires_at > ?2 AND EXISTS (
+       SELECT 1 FROM projects JOIN accounts ON accounts.id = projects.account_id
+       WHERE projects.id = key_codes.project_id AND accounts.closed_at IS NULL)
+     RETURNING project_id AS projectId, name`,
+    sha256Hex(readConnectCode(raw) ?? ""),
+    now,
+  )
+  if (taken === null) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  return try addKey(db, taken.projectId, taken.name, now)
+}
+
 export effect function removeOwn(
   db: D1Database,
   what: "api_keys" | "passkeys",
@@ -185,6 +241,7 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
     ),
     sql(db, "DELETE FROM sessions WHERE account_id = ?", accountId),
     sql(db, "DELETE FROM passkey_challenges WHERE account_id = ?", accountId),
+    sql(db, `DELETE FROM key_codes WHERE project_id ${inAccount}`, accountId),
     sql(db, "UPDATE passkeys SET removed_at = ?, name = '', public_key = '' WHERE account_id = ?", now, accountId),
     sql(db, `UPDATE api_keys SET removed_at = ?, name = '' WHERE project_id ${inAccount}`, now, accountId),
     sql(db, "UPDATE projects SET name = '' WHERE account_id = ?", accountId),

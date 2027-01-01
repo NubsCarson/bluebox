@@ -112,6 +112,11 @@ describe("Console browser", () => {
       blackHoleReady: true,
       carrierSipReady: false,
       carrierStreamsReady: false,
+      route: { mode: "MacContinuity", missing: [] },
+      phones: [],
+      savedPhone: null,
+      sounds: null,
+      soundAdvice: "",
       items: [
         {
           id: "voice-local",

@@ -89,6 +89,22 @@ get_voices() {
   BLUEBOX_COMMAND=$BIN_DIR/bluebox bash "$app/packages/voice/native/setup-voice-env.sh"
 }
 
+linux_notes() {
+  if [ ! -x /usr/libexec/bluebox-approve ]; then
+    say ""
+    say "Before a real call Bluebox asks for your yes in the desktop's password window. Until that window is installed, Bluebox refuses every real call from this computer."
+    say "Install it once, yourself (it asks for an administrator's password):"
+    say "  sh $HOME_DIR/current/scripts/install-linux-approval.sh"
+  fi
+  missing=
+  for tool in python3 bluetoothctl busctl pw-dump pw-record pw-play pkexec; do
+    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+  done
+  if [ -n "$missing" ]; then
+    say "Calls through a paired phone also need these programs, which were not found:$missing"
+  fi
+}
+
 main() {
   command -v curl >/dev/null 2>&1 || stop "it needs curl"
   check_voices
@@ -141,6 +157,7 @@ END
   say "Then open the Control Panel with:"
   say "  $BIN_DIR/bluebox console"
   if [ -n "$before" ]; then say "This was an update. If Bluebox is running, stop it and start it again."; fi
+  if [ "$(uname -s)" = Linux ]; then linux_notes; fi
   case ":$given_path:" in
     *":$BIN_DIR:"*) ;;
     *) say "To write only bluebox, add this line to your ~/.zshrc or ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

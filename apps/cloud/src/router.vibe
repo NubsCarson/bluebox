@@ -1,18 +1,18 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
-import type { OpenCalls, PersonCalls } from "@bluebox/core"
 import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
 import type { Env } from "./env.vibe"
-import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
+import type { Open, OpenHandlers, Personal, PersonHandlers } from "./handlers.vibe"
 import { MAX_JSON_BYTES, json, readBytes, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
 import { linkOpenCalls, linkPersonCalls, linkRoutes } from "./links/calls.vibe"
 import { moneyOpenCalls, moneyOwnerCalls, moneyPersonCalls, moneyRoutes } from "./money/calls.vibe"
 import { requestWith } from "./reply.ts"
 import { cameFromOurPages, readPerson } from "./session.vibe"
 import { speechRoutes } from "./speech/calls.vibe"
+import { thinkingRoutes } from "./thinking/calls.vibe"
 
-const openCalls: OpenHandlers<keyof OpenCalls> = { ...moneyOpenCalls, ...accessOpenCalls, ...linkOpenCalls }
+const openCalls: OpenHandlers<keyof Open> = { ...moneyOpenCalls, ...accessOpenCalls, ...linkOpenCalls }
 
-const personCalls: PersonHandlers<keyof PersonCalls> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls }
+const personCalls: PersonHandlers<keyof Personal> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls }
 
 function answerWith(reply: Reply<unknown>): Response {
   return json(200, reply.gives, reply.cookie === undefined ? {} : { "set-cookie": reply.cookie })
@@ -55,6 +55,7 @@ const routes: readonly PlainRoute[] = [
   ...moneyRoutes,
   ...linkRoutes,
   ...speechRoutes,
+  ...thinkingRoutes,
   ...Object.entries(openCalls).map(([name, run]): PlainRoute => ({
     ...split(name),
     run: (asked) => asAnyone(asked, run),

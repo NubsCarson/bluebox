@@ -23,6 +23,7 @@ import {
   askOwnerToStop,
   createApprovalDesk,
   createCarrierTransport,
+  createHandsFreeTransport,
   createMacContinuityTransport,
   createRehearsalTransport,
   createAbsentBrain,
@@ -67,6 +68,13 @@ function computeAudioDurationMs(
   return Math.max(100, Math.round(fallbackLatencyMs))
 }
 
+const TRANSPORT_OF: Readonly<Record<Call.CallMode, string>> = {
+  Rehearsal: "rehearsal",
+  MacContinuity: "mac-continuity",
+  Carrier: "carrier",
+  HandsFree: "handsfree",
+}
+
 effect function upsertStoreCallRecord(
   store: BlueboxStoreHandle,
   callId: string,
@@ -91,7 +99,7 @@ effect function upsertStoreCallRecord(
     status: session.callId !== "" ? session.status : (existing?.status ?? "CallPrepared"),
     objective: overrides.objective ?? existing?.objective ?? "",
     systemPrompt: existing?.systemPrompt ?? "",
-    transport: overrides.transport ?? existing?.transport ?? (session.mode === "MacContinuity" ? "mac-continuity" : "rehearsal"),
+    transport: overrides.transport ?? existing?.transport ?? TRANSPORT_OF[session.mode],
     remoteCallId: overrides.remoteCallId ?? existing?.remoteCallId ?? "",
     recordRequested: session.callId !== "" ? session.recordRequested : (existing?.recordRequested ?? false),
     recordingConsent: session.callId !== "" ? session.recordingConsent : (existing?.recordingConsent ?? "ConsentNone"),
@@ -256,6 +264,7 @@ export effect function makeStoreBlueboxBackend(
     Rehearsal: options.transports?.Rehearsal ?? createRehearsalTransport({ voiceBridge }),
     MacContinuity: options.transports?.MacContinuity ?? createMacContinuityTransport({ voiceBridge }),
     Carrier: options.transports?.Carrier ?? createCarrierTransport({ voiceBridge }),
+    HandsFree: options.transports?.HandsFree ?? createHandsFreeTransport({ voiceBridge }),
   }
 
   return {

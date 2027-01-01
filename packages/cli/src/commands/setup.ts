@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { VoiceClient } from "@bluebox/voice";
+import { ADB_MISSING_MESSAGE, adbProgram } from "../adb-phone.ts";
+import { bridgeCommand, bridgeInstallHint, listPhones, readPhone, type PairedPhone, type PhoneList, type SavedPhone, type SoundDevice } from "../handsfree-phone.ts";
 import { defineCommand } from "../runner.ts";
 import { discoverLiveBrain } from "./brain.ts";
 
@@ -17,11 +19,17 @@ export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<Exclude<SetupSettingsPan
 
 export interface SetupCheckItem {
   readonly id: string;
-  readonly layer: "phone-carrier" | "phone-mac" | "voice" | "brain";
+  readonly layer: "phone-carrier" | "phone-mac" | "phone-paired" | "voice" | "brain";
   readonly label: string;
   readonly status: "ready" | "optional" | "action_needed";
   readonly detail: string;
   readonly settingsPane?: SetupSettingsPane;
+  readonly phone?: string;
+}
+
+export interface CallRoute {
+  readonly mode: "HandsFree" | "MacContinuity" | "Carrier" | null;
+  readonly missing: readonly string[];
 }
 
 export interface SetupStatusReport {
@@ -32,9 +40,19 @@ export interface SetupStatusReport {
   readonly blackHoleReady: boolean;
   readonly carrierSipReady: boolean;
   readonly carrierStreamsReady: boolean;
+  readonly route: CallRoute;
+  readonly phones: readonly PairedPhone[];
+  readonly savedPhone: SavedPhone | null;
+  readonly sounds: readonly SoundDevice[] | null;
+  readonly soundAdvice: string;
   readonly items: readonly SetupCheckItem[];
 }
 
+export const NO_ROUTE_MESSAGE =
+  "This computer has no way to place a call yet. Pair a phone with this computer and choose it in the Setup tab, or set up a phone company with BLUEBOX_SIP_HOST, BLUEBOX_SIP_USER and BLUEBOX_SIP_PASSWORD.";
+export const APPLE_CHIP_SOUND_MESSAGE =
+  "On a Mac with an Apple chip the sound of a call does not arrive over Bluetooth: Bluebox would dial, hear nothing and hang up. Plug in a USB sound adapter that is cabled to the phone's headset jack, and choose it as the sound device of the call.";
+const VOICES_OFF_MESSAGE = "The voices are not running yet. On a first start they take a few minutes to download.";
 const STREAM_SECRETS = ["TWILIO_AUTH_TOKEN", "TELNYX_PUBLIC_KEY", "BLUEBOX_TELEPHONY_SECRET"];
 const SETUP_CACHE_TTL_MS = 4_000;
 const setupReportCache = new Map<string, { readonly report: SetupStatusReport; readonly expiresAt: number }>();
@@ -139,8 +157,110 @@ export function openMacSystemSettingsPane(
   return { ok: true, detail: `Opened macOS System Settings (${url}).` };
 }
 
+interface Finding {
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"
+async function inspectAdb(phone: SavedPhone): Promise<Finding> {
+  const adb = adbProgram();
+  const listed = await readCommand(adb.command, [...adb.args, "devices"]);
+  if (listed === undefined) {
+    return { ok: false, detail: ADB_MISSING_MESSAGE };
+  }
+  const devices = listed
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/u))
+    .filter((parts) => parts.length >= 2);
+  const wanted = phone.adbSerial === undefined ? devices : devices.filter(([serial]) => serial === phone.adbSerial);
+  if (wanted.some(([, state]) => state === "device")) {
+    return phone.adbSerial === undefined && wanted.filter(([, state]) => state === "device").length > 1
+      ? { ok: false, detail: "More than one Android phone is plugged in. Choose this phone again in Setup and give its serial number, as adb shows it." }
+      : { ok: true, detail: "The phone is plugged in and lets this computer control it." };
+  }
+  if (wanted.some(([, state]) => state === "unauthorized")) {
+    return { ok: false, detail: "The phone has not allowed this computer to control it. Unlock the phone and allow USB debugging in the window it shows." };
+  }
+  return { ok: false, detail: "The phone is not plugged in, or USB debugging is off on it. Plug it in with a cable and turn on USB debugging." };
+}
+
+export async function inspectApprovalWindow(platform: string = process.platform): Promise<Finding | undefined> {
+  const { LINUX_APPROVAL_ACTION, LINUX_APPROVAL_HELPER, linuxApprovalInstallHint, windowsApprovalHelper } = await import("@bluebox/phone");
+  if (platform === "linux") {
+    const known = (await readCommand("pkaction", ["--action-id", LINUX_APPROVAL_ACTION])) !== undefined;
+    return known && fs.existsSync(LINUX_APPROVAL_HELPER)
+      ? { ok: true, detail: "This computer asks for your password in its own window before a real call." }
+      : {
+          ok: false,
+          detail: `The window in which you say yes to a real call is not installed, so Bluebox places no real call. ${linuxApprovalInstallHint()}`,
+        };
+  }
+  if (platform === "win32") {
+    const helper = windowsApprovalHelper();
+    return fs.existsSync(helper)
+      ? { ok: true, detail: "This computer asks for Windows Hello or your password in its own window before a real call." }
+      : {
+          ok: false,
+          detail: `The window in which you say yes to a real call is not installed (${helper}), so Bluebox places no real call. Run the Bluebox installer for Windows again (scripts/install.ps1); it asks for an administrator once, and puts the window's program where only an administrator can change it.`,
+        };
+  }
+  return undefined;
+}
+
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+export function chooseRouteMode(has: {
+  readonly savedPhone: boolean;
+  readonly sipHost: string | undefined;
+  readonly sipUser: string | undefined;
+  readonly platform?: string;
+}): CallRoute["mode"] {
+  if (has.savedPhone) return "HandsFree";
+  if ((has.sipHost ?? "").trim() !== "" && (has.sipUser ?? "").trim() !== "") return "Carrier";
+  return (has.platform ?? process.platform) === "darwin" ? "MacContinuity" : null;
+}
+
+// spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease"
+export function soundAdviceFor(platform: string = process.platform, chip: string = process.arch): string {
+  return platform === "darwin" && chip === "arm64" ? APPLE_CHIP_SOUND_MESSAGE : "";
+}
+
+function stopsFor(saved: SavedPhone, list: PhoneList): readonly string[] {
+  return (list.blocks ?? []).filter((block) => block.control === saved.control).map((block) => block.message);
+}
+
+function listedSounds(list: PhoneList): readonly SoundDevice[] | null {
+  return list.sounds ?? null;
+}
+
+function soundDeviceMissing(saved: SavedPhone, sounds: readonly SoundDevice[] | null): readonly string[] {
+  const wanted = saved.audioDevice;
+  if (wanted === undefined || sounds === null) return [];
+  const found = sounds.some((sound) => sound.id === wanted || sound.name.toLowerCase().includes(wanted.toLowerCase()));
+  return found
+    ? []
+    : [`The sound device "${wanted}" is not among the sound devices this computer has for a call right now, so a call would have no sound. Plug it in, or choose another sound device of the call in the Setup tab.`];
+}
+
+function missingForPairedPhone(saved: SavedPhone, list: PhoneList, voices: boolean, adb: Finding | undefined): readonly string[] {
+  const shown = saved.name === "" ? saved.address : saved.name;
+  const listed = list.adapter === "on" && list.phones.some((phone) => phone.address === saved.address);
+  return [
+    ...(list.adapter === "off" && list.problems.length === 0 ? ["Bluetooth is turned off on this computer. Turn it on."] : []),
+    ...(list.adapter === "missing" && list.problems.length === 0 ? ["This computer has no Bluetooth."] : []),
+    ...(listed ? stopsFor(saved, list) : list.problems),
+    ...soundDeviceMissing(saved, listedSounds(list)),
+    ...(list.adapter === "on" && !listed
+      ? [`${shown} is not among the phones paired with this computer. Pair it again in the computer's Bluetooth settings, then choose it in the Setup tab.`]
+      : []),
+    ...(voices ? [] : [VOICES_OFF_MESSAGE]),
+    ...(adb === undefined || adb.ok ? [] : [adb.detail]),
+  ];
+}
+
 async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
-  const [{ inspectVoiceEnvironment }, { HELPER_TOO_OLD_MESSAGE, isHelperTooOld }, { Effect }] = await Promise.all([
+  const [{ inspectVoiceEnvironment, voiceSetupCommand }, { HELPER_TOO_OLD_MESSAGE, isHelperTooOld }, { Effect }] = await Promise.all([
     import("@bluebox/voice"),
     import("@bluebox/phone"),
     import("effect"),
@@ -150,7 +270,8 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const helperBin = resolvePhoneUiBin(dataDir);
   const helperAppExists = fs.existsSync(helperAppPath) || fs.existsSync(helperBin);
 
-  const [helperParsed, routeListOut, brain, voiceHealth] = await Promise.all([
+  const savedPhone = readPhone(dataDir);
+  const [helperParsed, routeListOut, brain, voiceHealth, phoneList, adb, approvalWindow] = await Promise.all([
     process.platform === "darwin" && helperAppExists
       ? runBlueboxHelper(dataDir, ["doctor"])
       : Promise.resolve(undefined),
@@ -159,6 +280,9 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
       : Promise.resolve(undefined),
     discoverLiveBrain({ timeoutMs: 400 }),
     Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
+    listPhones(dataDir),
+    savedPhone?.control === "adb" ? inspectAdb(savedPhone) : Promise.resolve(undefined),
+    inspectApprovalWindow(),
   ]);
 
   const helperTooOld = helperParsed !== undefined && isHelperTooOld(helperParsed);
@@ -178,6 +302,113 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
   const modelRunning =
     brain.selected.kind !== "chat-relay" && brain.probes.some((probe) => probe.kind === brain.selected.kind && probe.reachable);
 
+  const voices = readyEngines.length > 0;
+  const mode = chooseRouteMode({ savedPhone: savedPhone !== undefined, sipHost, sipUser });
+  const needed =
+    mode === "HandsFree" && savedPhone !== undefined
+      ? missingForPairedPhone(savedPhone, phoneList, voices, adb)
+      : mode === "Carrier"
+        ? voices
+          ? []
+          : [VOICES_OFF_MESSAGE]
+        : mode === "MacContinuity"
+          ? [
+              ...(helperAppExists ? [] : ["Bluebox's helper for the Phone window is not installed. Start Bluebox again to install it."]),
+              ...(blackHoleReady
+                ? []
+                : ['BlackHole 2ch is not installed, and Bluebox speaks into the call through it. Install it from existential.audio/blackhole or with "brew install blackhole-2ch".']),
+              ...(!helperAppExists || accessibilityTrusted
+                ? []
+                : ["BlueboxHelper may not press the Phone window's buttons yet. Open the Setup tab and turn it on under Accessibility."]),
+              ...(voices ? [] : [VOICES_OFF_MESSAGE]),
+            ]
+          : [NO_ROUTE_MESSAGE];
+  const route: CallRoute = {
+    mode,
+    missing: mode !== null && approvalWindow?.ok === false ? [...needed, approvalWindow.detail] : needed,
+  };
+
+  const macCallsWanted = route.mode === "MacContinuity" && !carrierStreamsReady;
+  const phoneWanted = route.mode === "HandsFree";
+  const bridgeInstalled = bridgeCommand(dataDir) !== undefined;
+  const savedListed = savedPhone === undefined ? undefined : phoneList.phones.find((phone) => phone.address === savedPhone.address);
+  const savedShown = savedPhone === undefined ? "" : savedPhone.name === "" ? savedPhone.address : savedPhone.name;
+  const savedStops = savedPhone === undefined || savedListed === undefined ? [] : stopsFor(savedPhone, phoneList);
+  const soundGone = savedPhone === undefined ? [] : soundDeviceMissing(savedPhone, listedSounds(phoneList));
+  const soundAdvice = soundAdviceFor();
+  const phoneItems: SetupCheckItem[] = [
+    {
+      id: "phone-bridge",
+      layer: "phone-paired",
+      label: "Paired Phone Connection",
+      status: bridgeInstalled ? "ready" : phoneWanted ? "action_needed" : "optional",
+      detail: bridgeInstalled
+        ? "Installed. Bluebox can place calls through a phone that is paired with this computer, on the phone's own SIM."
+        : `Not installed. With it, Bluebox places calls through a phone that is paired with this computer, on the phone's own SIM. ${bridgeInstallHint()}`,
+    },
+    {
+      id: "phone-bluetooth",
+      layer: "phone-paired",
+      label: "Bluetooth on This Computer",
+      status:
+        phoneList.adapter === "on" && (savedListed === undefined ? phoneList.problems.length === 0 : savedStops.length === 0)
+          ? "ready"
+          : phoneWanted
+            ? "action_needed"
+            : "optional",
+      detail:
+        phoneList.problems.join(" ") ||
+        (phoneList.adapter === "on"
+          ? `Bluetooth is on. ${phoneList.phones.length === 0 ? "No paired phone was found. Pair your phone in the computer's Bluetooth settings, then press Refresh." : `Paired phones found: ${String(phoneList.phones.length)}.`}`
+          : phoneList.adapter === "off"
+            ? "Bluetooth is turned off on this computer. Turn it on."
+            : "This computer has no Bluetooth."),
+    },
+    ...phoneList.phones.map(
+      (phone): SetupCheckItem => ({
+        id: `phone-paired:${phone.address}`,
+        layer: "phone-paired",
+        label: phone.name === "" ? phone.address : phone.name,
+        status: phone.address === savedPhone?.address && phone.connected ? "ready" : "optional",
+        detail: `Paired with this computer and ${phone.connected ? "connected" : "not connected right now"}.${phone.address === savedPhone?.address ? " Bluebox calls through this phone." : ""}`,
+        phone: phone.address,
+      }),
+    ),
+    {
+      id: "phone-saved",
+      layer: "phone-paired",
+      label: "Phone Bluebox Calls Through",
+      status: savedPhone === undefined ? "optional" : savedListed === undefined || soundGone.length > 0 ? "action_needed" : "ready",
+      detail:
+        savedPhone === undefined
+          ? "No paired phone is chosen. Choose one of the paired phones, and calls go out through it."
+          : savedListed === undefined
+            ? `${savedShown} is chosen, but it is not among the phones paired with this computer right now.`
+            : `${savedShown} is chosen${savedListed.connected ? " and connected" : ". It is not connected right now; Bluebox connects to it when a call starts"}. Bluebox ${savedPhone.control === "adb" ? "dials and hangs up through the Android tool adb, and the sound goes over Bluetooth" : "dials, talks and hangs up over Bluetooth"}.${[...soundGone, ...(savedPhone.audioDevice === undefined && soundAdvice !== "" ? [soundAdvice] : [])].map((sentence) => ` ${sentence}`).join("")}`,
+    },
+    ...(adb === undefined
+      ? []
+      : [
+          {
+            id: "phone-adb",
+            layer: "phone-paired" as const,
+            label: "Control of the Android Phone (adb)",
+            status: adb.ok ? ("ready" as const) : ("action_needed" as const),
+            detail: adb.detail,
+          },
+        ]),
+    ...(approvalWindow === undefined
+      ? []
+      : [
+          {
+            id: "phone-approval",
+            layer: "phone-paired" as const,
+            label: "Window for Your Yes",
+            status: approvalWindow.ok ? ("ready" as const) : route.mode === null ? ("optional" as const) : ("action_needed" as const),
+            detail: approvalWindow.detail,
+          },
+        ]),
+  ];
   const items: SetupCheckItem[] = [
     {
       id: "voice-local",
@@ -189,7 +420,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
           ? `Loaded and answering: ${readyEngines.join(", ")}.`
           : venvReady
             ? 'Installed, but no engine is running. Start it with "pnpm bluebox serve --spawn-voice".'
-            : "Run packages/voice/native/setup-voice-env.sh to install local voice models.",
+            : `Run ${voiceSetupCommand()} to install local voice models.`,
     },
     {
       id: "carrier-sip",
@@ -208,24 +439,25 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
         ].join(" ") ||
         "Optional: set BLUEBOX_SIP_HOST/USER/PASSWORD (Telnyx, Twilio SIP, VoIP.ms, SignalWire) for phone calls. For Media Streams set TWILIO_AUTH_TOKEN for Twilio, or TELNYX_PUBLIC_KEY and TELNYX_API_KEY for Telnyx. Bluebox needs the token or the API key to hang up.",
     },
+    ...phoneItems,
     {
       id: "mac-blackhole",
       layer: "phone-mac",
       label: "Mac Continuity Audio (BlackHole 2ch)",
-      status: process.platform !== "darwin" ? "optional" : blackHoleReady ? "ready" : "optional",
+      status: blackHoleReady ? "ready" : macCallsWanted ? "action_needed" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
           : blackHoleReady
             ? "BlackHole 2ch virtual audio detected."
-            : "Optional (for free iPhone Continuity): brew install blackhole-2ch.",
+            : `${phoneWanted ? "Not needed while Bluebox calls through your paired phone. For" : "Needed for"} calls through your iPhone and this Mac: Bluebox speaks into the call through it. Install BlackHole 2ch from existential.audio/blackhole, or with "brew install blackhole-2ch".`,
       ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
     },
     {
       id: "mac-accessibility",
       layer: "phone-mac",
       label: "BlueboxHelper.app Accessibility (Presses End for You)",
-      status: helperTooOld ? "action_needed" : accessibilityTrusted ? "ready" : "optional",
+      status: accessibilityTrusted ? "ready" : helperTooOld || macCallsWanted ? "action_needed" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
@@ -233,8 +465,18 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
             ? HELPER_TOO_OLD_MESSAGE
             : accessibilityTrusted
               ? "Accessibility granted — NotificationCenter 'Click to Call' & 'End' auto-press enabled."
-              : "Needed for calls from this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.",
+              : `${phoneWanted ? "Not needed while Bluebox calls through your paired phone. For" : "Needed for"} calls through your iPhone and this Mac: without it Bluebox cannot hang up, so it will not start a call. Toggle BlueboxHelper ON in Accessibility.`,
       ...(process.platform === "darwin" ? { settingsPane: "accessibility" as const } : {}),
+    },
+    {
+      id: "mac-iphone",
+      layer: "phone-mac",
+      label: "iPhone Calls on This Mac",
+      status: "optional",
+      detail:
+        process.platform !== "darwin"
+          ? "macOS only"
+          : "Bluebox cannot see this from here. On the iPhone, open Settings, Apps, Phone, Calls on Other Devices, and turn this Mac on. Both must use the same Apple Account, and FaceTime must be signed in on the Mac.",
     },
     {
       id: "mac-contacts",
@@ -263,8 +505,23 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     blackHoleReady,
     carrierSipReady,
     carrierStreamsReady,
+    route,
+    phones: phoneList.phones,
+    savedPhone: savedPhone ?? null,
+    sounds: listedSounds(phoneList),
+    soundAdvice,
     items,
   };
+}
+
+// spec/core/session.md, "Story: Tell Bluebox whom to call, say yes, and get the answer"
+export async function pickCallRoute(dataDir: string, voiceClient: VoiceClient): Promise<CallRoute> {
+  return (await inspectSetupStatus(dataDir, voiceClient, { bypassCache: true })).route;
+}
+
+export function forgetSetupStatus(dataDir: string): void {
+  setupReportCache.delete(dataDir);
+  setupInFlight.delete(dataDir);
 }
 
 export async function inspectSetupStatus(
@@ -285,11 +542,13 @@ export async function inspectSetupStatus(
   }
   const task = computeSetupStatus(dataDir, voiceClient)
     .then((report) => {
-      setupReportCache.set(dataDir, { report, expiresAt: Date.now() + SETUP_CACHE_TTL_MS });
+      if (setupInFlight.get(dataDir) === task) {
+        setupReportCache.set(dataDir, { report, expiresAt: Date.now() + SETUP_CACHE_TTL_MS });
+      }
       return report;
     })
     .finally(() => {
-      setupInFlight.delete(dataDir);
+      if (setupInFlight.get(dataDir) === task) setupInFlight.delete(dataDir);
     });
   setupInFlight.set(dataDir, task);
   return task;

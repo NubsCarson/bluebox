@@ -1,10 +1,12 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Pay first, then use"
-import { CLOUD_VOICES } from "@bluebox/core";
+import { CLOUD_VOICES, Plans, type ChatAnswer, type DeskSwitch } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
+import { addKey } from "../src/access/account.vibe";
 import { readWallet, recordPayment } from "../src/money/wallet.vibe";
+import { THINKING_MODEL } from "../src/speech/model.ts";
 import { readWav, secondsOf, writeWav } from "../src/speech/wav.vibe";
-import { OWNER_EMAIL, run, startCloud, type RunningCloud } from "./cloud.ts";
+import { OWNER_EMAIL, addAccount, run, startCloud, type RunningCloud } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { startSpeech, type FakeSpeech } from "./fake-speech.ts";
 import { Visitor } from "./people.ts";
@@ -14,16 +16,19 @@ const PAID = 10_000_000;
 let cloud: RunningCloud;
 let mail: FakeMail;
 let speech: FakeSpeech;
+let owner: Visitor;
 let accountId = "";
+let projectId = "";
 let key = "";
 
 beforeAll(async () => {
   [mail, speech] = await Promise.all([startMail(), startSpeech()]);
   cloud = await startCloud({ CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com", CLOUD_SPEECH_API: speech.url });
-  const owner = new Visitor(cloud);
+  owner = new Visitor(cloud);
   const account = await owner.enter(mail, OWNER_EMAIL);
   accountId = account.id;
-  key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "Robot" }, { id: account.projects[0]?.id ?? "" })).body.key;
+  projectId = account.projects[0]?.id ?? "";
+  key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "Robot" }, { id: projectId })).body.key;
 }, 60_000);
 
 afterAll(async () => {
@@ -273,6 +278,234 @@ describe("Hosted speech", () => {
       const rows = JSON.stringify((await cloud.env.DB.prepare(`SELECT * FROM ${table}`).all()).results);
       expect(rows, table).not.toContain(secret);
       expect(rows, table).not.toContain("Hello from the file");
+    }
+  });
+});
+
+interface Thought extends Answer {
+  readonly json: ChatAnswer;
+  readonly message: string;
+  readonly bytes: number;
+}
+
+async function think(ask: Readonly<Record<string, unknown>> | string, token = key): Promise<Thought> {
+  const body = typeof ask === "string" ? ask : JSON.stringify({ model: "gpt-4o-mini", ...ask });
+  const answer = await read(
+    await cloud.fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body,
+    }),
+  );
+  const json = JSON.parse(answer.body.toString("utf8")) as ChatAnswer & { readonly message?: string };
+  return { ...answer, json, message: json.message ?? "", bytes: Buffer.byteLength(body) };
+}
+
+const TASK = { role: "system", content: `You are calling a dentist to move an appointment. ${"Be brief and polite. ".repeat(100)}` };
+const HELLO = { role: "user", content: "Hello, this is the dentist." };
+const HANG_UP = { type: "function", function: { name: "hang_up", description: "End the call", parameters: { type: "object", properties: { reason: { type: "string" } } } } };
+const SILENT = "The language model did not answer. Nothing was charged.";
+
+const turn = (name: DeskSwitch, on: boolean) => owner.ask("POST /api/cloud/desk/switch", { name, on });
+
+describe("Hosted thinking", () => {
+  // spec/cloud/desk.md, "Story: Stop everything with one switch"
+  test("is off until the owner switches it on by itself, and needs a key and paid money", async () => {
+    const models = async (token = key) => read(await cloud.fetch("/v1/models", { headers: { authorization: `Bearer ${token}` } }));
+    const asked = speech.asked.length;
+    expect((await speak("Hello")).status).toBe(200);
+    expect((await think({ messages: [HELLO] })).error).toBe("NOT_OPEN");
+    expect((await models()).error).toBe("NOT_OPEN");
+    expect((await turn("thinkingOpen", true)).body).toMatchObject({ thinkingOpen: true, speakingOpen: true, listeningOpen: true, linksOpen: false });
+    expect((await think({ messages: [HELLO] }, "bbx_key_wrong")).error).toBe("SIGN_IN");
+    expect((await models("bbx_key_wrong")).error).toBe("SIGN_IN");
+    expect(JSON.parse((await models()).body.toString("utf8"))).toEqual({
+      object: "list",
+      data: [{ id: THINKING_MODEL, object: "model", created: 0, owned_by: "bluebox" }],
+    });
+
+    await addAccount(cloud.env, "acc_poor", "poor@example.com");
+    await cloud.env.DB.prepare("INSERT INTO projects (id, account_id, name, created_at) VALUES ('prj_poor', 'acc_poor', 'Poor', 1)").run();
+    const poor = await run(addKey(cloud.env.DB, "prj_poor", "Poor", 1));
+    expect((await think({ messages: [HELLO] }, poor)).error).toBe("NO_MONEY");
+    expect(speech.asked).toHaveLength(asked + 1);
+  });
+
+  test("answers the way OpenAI does, and charges the tokens the model counted, to the millionth", async () => {
+    speech.count(1_200, 80);
+    const before = await moneyLeft();
+    const said = await think({ messages: [TASK, HELLO], temperature: 0.2 });
+    expect(said).toMatchObject({ status: 200, type: "application/json; charset=utf-8" });
+    expect(said.json).toMatchObject({
+      object: "chat.completion",
+      model: THINKING_MODEL,
+      choices: [{ index: 0, message: { role: "assistant", content: "Hello from the model." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1_200, completion_tokens: 80, total_tokens: 1_280 },
+    });
+    expect(said.json.id).toMatch(/^chatcmpl_[0-9a-f]{24}$/);
+    expect(said.json.choices[0].message.tool_calls).toBeUndefined();
+    expect(before - (await moneyLeft())).toBe(480 + 240);
+    expect(speech.asked.at(-1)).toEqual({
+      model: THINKING_MODEL,
+      input: { messages: [TASK, HELLO], max_tokens: 1_024, temperature: 0.2 },
+    });
+    const line = await cloud.env.DB.prepare("SELECT kind, amount, units, service, meter, unspent FROM wallet_lines ORDER BY seq DESC").first();
+    expect(line).toEqual({
+      kind: "finish",
+      amount: 720,
+      units: 1_280,
+      service: "Thinking",
+      meter: "Tokens",
+      unspent: Plans.thinkingHoldMicros(said.bytes, 1_024) - 720,
+    });
+    const held = await cloud.env.DB.prepare("SELECT amount, units, service, meter FROM wallet_lines WHERE kind = 'hold' ORDER BY seq DESC").first();
+    expect(held).toEqual({ amount: Plans.thinkingHoldMicros(said.bytes, 1_024), units: said.bytes + 1_024, service: "Thinking", meter: "Tokens" });
+  });
+
+  test("passes tools to the model and hands its tool calls back, with what was said before", async () => {
+    speech.count(900, 12);
+    const before = await moneyLeft();
+    const earlier = { id: "call_1", type: "function", function: { name: "look_up", arguments: '{"day":"Monday"}' } };
+    const messages = [
+      TASK,
+      { role: "user", content: [{ type: "text", text: "Is Monday " }, { type: "text", text: "free?" }] },
+      { role: "assistant", content: null, tool_calls: [earlier] },
+      { role: "tool", tool_call_id: "call_1", content: "Monday is free." },
+      { role: "user", content: "Thank you, goodbye." },
+    ];
+    const called = await think({ messages, tools: [HANG_UP], tool_choice: "auto", max_tokens: 200 });
+    expect(called.status).toBe(200);
+    const [{ message, finish_reason: reason }] = called.json.choices;
+    expect(reason).toBe("tool_calls");
+    expect(message.content).toBeNull();
+    expect(message.tool_calls).toMatchObject([{ type: "function", function: { name: "hang_up", arguments: '{"reason":"done"}' } }]);
+    expect(message.tool_calls?.[0]?.id).toMatch(/^call_[0-9a-f]{24}$/);
+    expect(speech.asked.at(-1)?.input).toEqual({
+      messages: [
+        TASK,
+        { role: "user", content: "Is Monday free?" },
+        { role: "assistant", content: '[{"name":"look_up","arguments":"{\\"day\\":\\"Monday\\"}"}]' },
+        { role: "tool", content: "Monday is free." },
+        { role: "user", content: "Thank you, goodbye." },
+      ],
+      max_tokens: 200,
+      tools: [HANG_UP],
+    });
+    expect(before - (await moneyLeft())).toBe(360 + 36);
+
+    const plain = await think({ messages: [TASK, HELLO], tools: [HANG_UP], tool_choice: "none" });
+    expect(plain.json.choices[0]).toMatchObject({ message: { content: "Hello from the model." }, finish_reason: "stop" });
+    expect(speech.asked.at(-1)?.input).not.toHaveProperty("tools");
+  });
+
+  test("never charges more than was set aside, however many tokens the model counts", async () => {
+    speech.count(50_000, 80);
+    const before = await moneyLeft();
+    const short = await think({ messages: [HELLO], max_tokens: 5 });
+    expect(short.json.choices[0].finish_reason).toBe("length");
+    const setAside = Plans.thinkingHoldMicros(short.bytes, 5);
+    expect(setAside).toBeLessThan(100);
+    expect(before - (await moneyLeft())).toBe(setAside);
+    expect((await run(readWallet(cloud.env.DB, accountId))).holds).toEqual([]);
+  });
+
+  test("costs nothing when the model fails, says nothing, counts nothing, or the request is wrong", async () => {
+    speech.count(1_200, 80);
+    const before = await moneyLeft();
+    for (const mood of ["refuses", "says nothing"] as const) {
+      speech.feel(mood);
+      expect(await think({ messages: [HELLO] }), mood).toMatchObject({ status: 502, error: "PROVIDER_FAILED", message: SILENT });
+    }
+    speech.feel("well");
+    speech.count(0, 0);
+    expect(await think({ messages: [HELLO] })).toMatchObject({ status: 502, error: "PROVIDER_FAILED", message: SILENT });
+    speech.count(1_200, 80);
+    const asked = speech.asked.length;
+    const long = "a".repeat(Plans.thinkingRequestBytes);
+    for (const [ask, error, words] of [
+      ["not json", "BAD_REQUEST", "Send the request as JSON, the way the OpenAI chat completions API takes it."],
+      [{ messages: [HELLO], stream: true }, "BAD_REQUEST", 'Streaming does not work here. Leave out "stream".'],
+      [{ messages: [HELLO], n: 2 }, "BAD_REQUEST", 'Only one answer comes back. Leave out "n".'],
+      [{}, "BAD_REQUEST", 'Put the conversation in "messages". Each one needs a "role" (system, user, assistant or tool) and a "content" of text.'],
+      [{ messages: [] }, "BAD_REQUEST", ""],
+      [{ messages: [{ role: "robot", content: "Hello" }] }, "BAD_REQUEST", ""],
+      [{ messages: [{ role: "user", content: null }] }, "BAD_REQUEST", ""],
+      [{ messages: [{ role: "user", content: [{ type: "image_url", image_url: "x" }] }] }, "BAD_REQUEST", ""],
+      [{ messages: [HELLO], max_tokens: 0 }, "BAD_REQUEST", '"max_tokens" is a whole number, 1 or more.'],
+      [{ messages: [HELLO], max_tokens: 4_097 }, "TOO_LARGE", '"max_tokens" is 4097. The most in one request is 4096.'],
+      [{ messages: [HELLO], temperature: 3 }, "BAD_REQUEST", '"temperature" is a number from 0 to 2.'],
+      [{ messages: [HELLO], tools: [{ type: "search" }] }, "BAD_REQUEST", 'Each of "tools" needs "type": "function" and a "function" with a "name".'],
+      [{ messages: [HELLO], tool_choice: "required" }, "BAD_REQUEST", '"tool_choice" can be "auto" or "none".'],
+      [{ messages: [{ role: "user", content: long }] }, "TOO_LARGE", "This request is too long. The most is 64000 bytes."],
+    ] as const) {
+      const answer = await think(ask);
+      expect(answer.error, JSON.stringify(ask).slice(0, 80)).toBe(error);
+      if (words !== "") expect(answer.message).toBe(words);
+    }
+    expect((await think({ messages: [HELLO], max_tokens: 4_096 })).status).toBe(200);
+    expect(speech.asked).toHaveLength(asked + 1);
+    expect(before - (await moneyLeft())).toBe(480 + 240);
+    expect((await run(readWallet(cloud.env.DB, accountId))).holds).toEqual([]);
+  });
+
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches"
+  test("stops on the very next request when the owner closes it or stops everything, and speech goes on", async () => {
+    const asked = speech.asked.length;
+    await turn("thinkingOpen", false);
+    expect((await think({ messages: [HELLO] })).error).toBe("NOT_OPEN");
+    expect((await speak("Hello")).status).toBe(200);
+    await turn("thinkingOpen", true);
+    await turn("stopped", true);
+    expect([(await think({ messages: [HELLO] })).error, (await think({ messages: [HELLO] }, "bbx_key_wrong")).error]).toEqual(["STOPPED", "STOPPED"]);
+    expect((await turn("stopped", false)).body).toMatchObject({ stopped: false, thinkingOpen: true });
+    expect(speech.asked).toHaveLength(asked + 1);
+    expect((await think({ messages: [HELLO] })).status).toBe(200);
+  });
+
+  // spec/cloud/money.md, "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once"
+  test("stays inside the owner's limit for the day, and starts no more after 100 failed jobs", async () => {
+    const db = cloud.env.DB;
+    const before = await moneyLeft();
+    await db.prepare("UPDATE desk SET day_limit = day_total + 10").run();
+    expect((await think({ messages: [TASK, HELLO] })).error).toBe("HOUSE_LIMIT");
+    await db.prepare("UPDATE desk SET day_limit = 50000000").run();
+    await db.prepare("DELETE FROM tries WHERE what LIKE 'job-failed:%'").run();
+    speech.feel("says nothing");
+    const failed = [];
+    for (let job = 0; job < 100; job += 1) failed.push((await think({ messages: [HELLO] })).error);
+    expect(new Set(failed)).toEqual(new Set(["PROVIDER_FAILED"]));
+    speech.feel("well");
+    expect(await think({ messages: [HELLO] })).toMatchObject({ status: 429, error: "TOO_OFTEN" });
+    expect(await moneyLeft()).toBe(before);
+    await db.prepare("UPDATE tries SET window = window - 86400 WHERE what LIKE 'job-failed:%'").run();
+    expect((await think({ messages: [HELLO] })).status).toBe(200);
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+  test("works for a program that got its key with a code, until the person removes that key", async () => {
+    const { code } = (await owner.ask("POST /api/cloud/keys/code", { name: "Bluebox for Mac" })).body;
+    const claimed = await cloud.fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code }) });
+    const { key: appKey } = (await claimed.json()) as { readonly key: string };
+    const before = await moneyLeft();
+    expect((await think({ messages: [HELLO] }, appKey)).json.choices[0].message.content).toBe("Hello from the model.");
+    expect(before - (await moneyLeft())).toBe(480 + 240);
+    const keys = (await owner.ask("GET /api/cloud/account")).body.projects[0]?.keys ?? [];
+    const mine = keys.find((each) => each.name === "Bluebox for Mac");
+    expect(mine).toMatchObject({ lastFour: appKey.slice(-4) });
+    expect(mine?.usedAt).toBeGreaterThan(0);
+    await owner.ask("DELETE /api/cloud/keys/:id", undefined, { id: mine?.id ?? "" });
+    expect((await think({ messages: [HELLO] }, appKey)).error).toBe("SIGN_IN");
+    expect((await think({ messages: [HELLO] })).status).toBe(200);
+  });
+
+  test("writes no words into its database or logs", async () => {
+    const secret = "marmalade elephant";
+    expect((await think({ messages: [{ role: "user", content: secret }] })).status).toBe(200);
+    expect(JSON.stringify(cloud.server.getLogs())).not.toContain(secret);
+    for (const table of ["wallet_lines", "wallets", "api_keys", "attention"]) {
+      const rows = JSON.stringify((await cloud.env.DB.prepare(`SELECT * FROM ${table}`).all()).results);
+      expect(rows, table).not.toContain(secret);
+      expect(rows, table).not.toContain("Hello from the model");
     }
   });
 });

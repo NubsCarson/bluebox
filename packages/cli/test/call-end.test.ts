@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AI_DISCLOSURE_LINE, base64UrlEncode, sha256Bytes } from "@bluebox/core";
+import { base64UrlEncode, sha256Bytes } from "@bluebox/core";
 import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
@@ -30,11 +30,10 @@ import {
 } from "./call-rig.ts";
 import { knock, pause, withServe } from "./harness.ts";
 
-const onMac = describe.skipIf(process.platform !== "darwin");
 const VIRTUAL = "BlackHole 2ch";
 const killAll = (mac: FakeMac) => cli(["call", "kill-all", "--data-dir", mac.dir]);
 
-onMac('a Mac call is over only when its End button was seen and is gone (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
+describe.skipIf(process.platform !== "darwin")('a Mac call is over only when its End button was seen and is gone (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
   for (const [name, autoUi, clickAfterMs, endAfterMs] of [
     ["the person presses Call, End shows 3 s later", false, 700, 3000],
     ["the person presses Call, End shows 4.5 s later", false, 700, 4500],
@@ -131,7 +130,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
     return turns.filter(({ speaker }) => speaker === "TurnAgent").map(({ text }) => text);
   };
 
-  onMac("on the Mac", () => {
+  describe.skipIf(process.platform !== "darwin")("on the Mac", () => {
     test('a Mac call goes on for its whole time, then says why it ends and hangs up (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {
@@ -155,14 +154,39 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
       );
     }, 60_000);
 
+    test('once the goodbye of a Mac call that is too long has begun, the sentence that an AI speaks is not started any more (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
+      await withClock((sinceStart) =>
+        withFakeMac(async (mac) => {
+          mac.set("banner", "yes");
+          const call = mac.startCall(person(true).ask);
+          await mac.live();
+          await until(mac.bannerShown, 15_000);
+          sinceStart(30 * 60 + 20);
+          await until(() => call.seen().includes("This call has lasted 30 minutes"), 15_000);
+          mac.set("caller-says", "Hello who is this");
+          expect((await call).out).toContain("This call has lasted 30 minutes");
+          expect(spokenOn(mac)).toEqual([]);
+          await withBlueboxStore(mac.dir, async (store) => {
+            expect(await agentTexts(store)).toEqual([]);
+            expect(await latestCall(store)).toMatchObject({ outcome: TOO_LONG_OUTCOME });
+          });
+        }),
+      );
+    }, 60_000);
+
     test('a Mac call that is too long counts as over only once End was pressed, and somebody who never spoke hears no goodbye (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', async () => {
       await withClock((sinceStart) =>
         withFakeMac(async (mac) => {
           mac.set("end-fails", "yes");
+          mac.set("banner", "yes");
           const call = mac.startCall(person(true).ask);
           await mac.live();
+          await until(mac.bannerShown, 15_000);
           sinceStart(30 * 60 + 20);
+          await until(() => call.seen().includes("This call has lasted 30 minutes"), 15_000);
+          mac.personPressesCall(0);
           await until(() => mac.steps().includes("end failed"), 15_000);
+          await until(() => call.seen().includes("STILL ON THE LINE"), 15_000);
           await pause(1500);
           expect(mac.onCall()).toBe(true);
           expect(mac.microphone()).toBe(VIRTUAL);
@@ -172,7 +196,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
           mac.set("end-fails", undefined);
           expect((await call).out).toContain("STILL ON THE LINE");
           expect(mac.onCall()).toBe(false);
-          expect(spokenOn(mac)).toEqual([AI_DISCLOSURE_LINE]);
+          expect(spokenOn(mac)).toEqual([]);
           expect(mac.steps().slice(-2)).toEqual(["end pressed", "mic Room Mic"]);
         }),
       );
@@ -226,7 +250,7 @@ describe('no call on a real line lasts longer than 30 minutes, whichever way it 
   }, 60_000);
 });
 
-onMac('the microphone that comes back is a real one (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
+describe.skipIf(process.platform !== "darwin")('the microphone that comes back is a real one (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
   for (const [gone, back, code] of [
     ["Room Mic", "Laptop Mic", 0],
     ["Speakers", "Room Mic", 0],
@@ -322,12 +346,12 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
   const agentPrepares = (dir: string, input: Record<string, unknown>) =>
     withBlueboxStore(dir, async (store) => (await mcpFor(store, person(false).ask))("call_prepare", { destination: NUMBER, objective: "Book a table for two", ...input }));
 
-  onMac("on the Mac", () => {
+  describe.skipIf(process.platform !== "darwin")("on the Mac", () => {
     test('call live --id takes number, task, voice and kind from the prepared call and shows them in the window (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
       await withFakeMac(async (mac) => {
         await agentPrepares(mac.dir, { callId: "m1", voiceId: "am_puck", mode: "MacContinuity" });
         const live = (...extra: readonly string[]) => ["call", "live", "--id", "m1", "--data-dir", mac.dir, ...extra];
-        for (const extra of [["--to", "+14155550199"], ["--objective", "Say something else"], ["--voice", "af_heart"], ["--mode", "Carrier"]]) {
+        for (const extra of [["--to", "+14155550199"], ["--objective", "Say something else"], ["--voice", "af_heart"], ["--mode", "Carrier"], ["--mode", "HandsFree"]]) {
           expect(await cli(live(...extra), person(true).ask)).toMatchObject({ code: 2, out: expect.stringContaining("Leave out") as string });
         }
         const asked = person(true);
@@ -375,7 +399,7 @@ describe('a prepared call is placed exactly as it was prepared (spec/policy/inde
     );
   }, 60_000);
 
-  onMac("on the Mac without a prepared call", () => {
+  describe.skipIf(process.platform !== "darwin")("on the Mac without a prepared call", () => {
     test('the window shows a voice that is not the usual one (spec/policy/index.md, "Story: Evaluate outbound dial attempts and record an immutable audit trail")', async () => {
       await withFakeMac(async (mac) => {
         const asked = person(false);
