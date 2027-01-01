@@ -462,7 +462,7 @@ export effect function startOutboundCall(
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  const callerKey = mailboxOf(person.email)
+  const callerKey = person.email.includes("@") ? mailboxOf(person.email) : person.accountId
   try mayRing(env.DB, callerKey, dialed.number, now, false)
 
   const maxSeconds = Math.max(MIN_CALL_SECONDS, Math.min(DEFAULT_MAX_CALL_SECONDS, Math.floor(input.maxSeconds ?? DEFAULT_MAX_CALL_SECONDS)))
