@@ -175,7 +175,7 @@ test('whoever talks into the sentence about 911 hears it whole the next time, an
       },
       onFailed: () => undefined,
     });
-    maker.begin({ hello: "", history: [{ role: "user", content: "He's lying there!" }], brokenOff: { heard: ["If this is an emergency, please hang\u2026"], rest: "up and call 911 right now." } }, ["He's lying there!"], undefined);
+    maker.begin({ hello: "", history: [{ role: "user", content: "He's lying there!" }], brokenOff: { heard: ["If this is an emergency, please hang\u2026"], rest: "up and call 911 right now." }, wasAskedForTheRest: false }, ["He's lying there!"], undefined);
   });
   expect(said).toEqual([FIRST_911, AT_ONCE]);
 });
