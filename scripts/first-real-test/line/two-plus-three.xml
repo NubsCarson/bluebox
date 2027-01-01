@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Pause length="1" />
+  <Say>This is a test line. This call is recorded.</Say>
+  <Start>
+    <Recording channels="dual" track="both" />
+  </Start>
+  <Say>Hello, who is this?</Say>
+  <Pause length="12" />
+  <Say>Okay. What is two plus three?</Say>
+  <Pause length="12" />
+  <Say>Thank you. Goodbye.</Say>
+  <Pause length="6" />
+  <Hangup />
+</Response>
