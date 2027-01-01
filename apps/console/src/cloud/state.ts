@@ -59,8 +59,8 @@ export function useWork(): Work {
   const [problem, setProblem] = useState("");
 
   const attempt: Work["attempt"] = (job) => {
+    setProblem("");
     start(async () => {
-      setProblem("");
       setProblem(await job());
     });
   };
@@ -72,7 +72,10 @@ export function useWork(): Work {
     run: (name, sending, then) => {
       attempt(async () => {
         const reply = await callCloud(name, sending);
-        if (!reply.ok) return reply.refusal.message;
+        if (!reply.ok) {
+          if (reply.refusal.error === "SIGN_IN") account.set({ ok: false, refusal: reply.refusal });
+          return reply.refusal.message;
+        }
         then(reply.gives);
         return "";
       });

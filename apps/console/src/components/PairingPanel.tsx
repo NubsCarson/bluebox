@@ -97,7 +97,7 @@ export function PairingPanel({
                         {pairingStatusLabel(session.status)} · expires T+{session.expiresAt}
                       </span>
                       {rights.length > 0 ? (
-                        <span className="text-xs text-foreground">If you approve, it may: {rights.join("; ").toLowerCase()}.</span>
+                        <span className="text-xs text-foreground">If you connect it, it may: {rights.join("; ").toLowerCase()}.</span>
                       ) : null}
                     </div>
 
@@ -108,7 +108,7 @@ export function PairingPanel({
                           variant="primary"
                           onClick={() => actions.approvePairing(session.sessionId)}
                         >
-                          Approve
+                          Connect
                         </Button>
                       ) : null}
                       {canCollect ? (

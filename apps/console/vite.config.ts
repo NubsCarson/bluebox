@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import vibelang from "vibelang-vite";
 import { defineConfig, type Connect, type Plugin } from "vite";
+import type * as homeStandInModule from "./test/home-stand-in.ts";
 import type * as standInModule from "./test/stand-in.ts";
 
 const SKILL_FILE = path.resolve(import.meta.dirname, "../../skills/bluebox/SKILL.md");
@@ -53,19 +54,9 @@ function serveBlueboxSkill(): Plugin {
   };
 }
 
-const COPIED_IN = ["@sakun/system.css", "tailwindcss", "vibestack"];
+const COPIED_IN = ["tailwindcss", "vibestack"];
 const LICENSE_FILE = /^(?:licen[cs]e|notice|copying|third[-_]party)/i;
-const FONTS_AND_LOGOS = `Fonts in these pages
-  ChiKareGo2 and FindersKeepers by Giles Booth, Creative Commons Attribution
-    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3780
-    https://www.pentacom.jp/pentacom/bitfontmaker2/gallery/?id=3809
-  Monaco by Jamie Place, Creative Commons Attribution Share Alike 3.0
-    https://fontstruct.com/fontstructions/show/753435
-    https://creativecommons.org/licenses/by-sa/3.0/
-  ChicagoFLF by Robin Casady, public domain
-  The fonts come unchanged from @sakun/system.css.
-
-The names and logos of other products belong to their owners.`;
+const LOGOS = "The names and logos of other products belong to their owners.";
 
 function packageFolder(moduleId: string): string | undefined {
   const file = moduleId.replace(/^\0/, "").split("?")[0] ?? "";
@@ -94,7 +85,7 @@ function shipLicenses(): Plugin {
       ]);
       const own = fs.readFileSync(path.resolve(import.meta.dirname, "../../LICENSE"), "utf8").trim();
       const others = [...folders].map(describePackage).sort();
-      const source = [`Bluebox\n\n${own}`, FONTS_AND_LOGOS, ...others].join(`\n\n${"-".repeat(72)}\n\n`);
+      const source = [`Bluebox\n\n${own}`, LOGOS, ...others].join(`\n\n${"-".repeat(72)}\n\n`);
       this.emitFile({ type: "asset", fileName: "licenses.txt", source: `${source}\n` });
     },
   };
@@ -122,15 +113,44 @@ function serveStandInCloud(): Plugin {
         }
         const method = req.method ?? "GET";
         const body = method === "GET" ? undefined : new Uint8Array(await buffer(req));
-        const headers = { "x-bluebox": String(req.headers["x-bluebox"] ?? "") };
+        const headers = { "x-bluebox": String(req.headers["x-bluebox"] ?? ""), "content-type": String(req.headers["content-type"] ?? "") };
         const answer = await standIn.answer(new Request(url, { method, headers, body }));
         if (answer === undefined) {
           next();
           return;
         }
         res.statusCode = answer.status;
-        res.setHeader("content-type", "application/json");
-        res.end(await answer.text());
+        res.setHeader("content-type", answer.headers.get("content-type") ?? "application/json");
+        for await (const part of answer.body ?? []) res.write(part);
+        res.end();
+      });
+    },
+  };
+}
+
+function serveStandInHome(): Plugin {
+  return {
+    name: "bluebox-stand-in-home",
+    apply: "serve",
+    async configureServer(server) {
+      const { HomeStandIn, sceneOf } = (await server.ssrLoadModule("/test/home-stand-in.ts")) as typeof homeStandInModule;
+      let home = new HomeStandIn();
+      home.playsAlong = true;
+      server.middlewares.use(async (req, res, next) => {
+        const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+        const scene = sceneOf(url.pathname);
+        if (scene !== undefined) {
+          home = scene;
+          res.writeHead(302, { location: "/" }).end();
+          return;
+        }
+        const method = req.method ?? "GET";
+        const answer = await home.answer(new Request(url, { method, ...(method === "POST" || method === "DELETE" ? { body: new Uint8Array(await buffer(req)) } : {}) }));
+        if (answer === undefined) {
+          next();
+          return;
+        }
+        res.writeHead(answer.status, { "content-type": "application/json" }).end(await answer.text());
       });
     },
   };
@@ -138,7 +158,7 @@ function serveStandInCloud(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   plugins: [
-    ...(mode === "stand-in" ? [serveStandInCloud()] : []),
+    ...(mode === "stand-in" ? [serveStandInCloud()] : mode === "stand-in-home" ? [serveStandInHome()] : []),
     serveBlueboxSkill(),
     shipLicenses(),
     vibelang(),
