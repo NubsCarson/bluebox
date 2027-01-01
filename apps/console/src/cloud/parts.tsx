@@ -38,7 +38,10 @@ export function PressButton({
   label,
   onPress,
   children,
+  ...story
 }: {
+  readonly "data-story"?: string;
+  readonly "data-quint"?: string;
   readonly busy?: boolean;
   readonly strong?: boolean;
   readonly submit?: boolean;
@@ -54,6 +57,7 @@ export function PressButton({
       value={answer}
       aria-label={label}
       aria-busy={busy || undefined}
+      {...story}
       disabled={busy}
       data-sys="btn"
       onClick={onPress}

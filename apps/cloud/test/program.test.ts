@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { left } from "../gen/cloud__money.ts";
 import { readWallet, recordPayment } from "../src/money/wallet.vibe";
 import { SESSION_COOKIE } from "../src/session.vibe";
+import { writeWav } from "../src/speech/wav.vibe";
 import { OWNER_EMAIL, run } from "./cloud.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { Line, startPhone, until, type FakePhone } from "./fake-phone.ts";
@@ -162,7 +163,12 @@ test("A program's key starts no hosted call, and thinks on while its person is i
   expect(await dayTotal()).toBe(LONGEST_CALL + THOUGHT);
 
   const seconds = Plans.freeCallSeconds + 60;
-  const atOnce = await Promise.all([line.end("completed", seconds), think(key).then(({ status }) => status), think(key).then(({ status }) => status)]);
+  const thinkWhenFree = () =>
+    until(async () => {
+      const answer = await think(key);
+      return codeIn(answer) === "BUSY" ? undefined : answer.status;
+    }, "A free place for one more job");
+  const atOnce = await Promise.all([line.end("completed", seconds), thinkWhenFree(), thinkWhenFree()]);
   expect(atOnce).toEqual([204, 200, 200]);
   expect(await line.end("completed", seconds)).toBe(204);
   const charged = Plans.callChargeMicros(seconds, Plans.freeCallSeconds);
@@ -220,6 +226,11 @@ test("The customer's own day limit counts a call and thinking together, and what
   expect(await lastLine().end("completed", 60)).toBe(204);
   const call = Plans.callChargeMicros(60, 0);
   expect((await who.ask("GET /api/cloud/wallet")).body).toMatchObject({ usedToday: call + THOUGHT, held: 0, left: PAID - call - THOUGHT });
+  // spec/cloud/money.md, "Story: Pay first, then use / Each charge says what it was for and counts it in its own unit"
+  expect((await who.ask("GET /api/cloud/wallet")).body.lines.filter(({ kind }) => kind === "finish").map(({ meter, units, amount }) => [meter, units, amount])).toEqual([
+    ["CallSeconds", 60, call],
+    ["Tokens", READ + WRITTEN, THOUGHT],
+  ]);
   expect((await think(key)).status).toBe(200);
   expect((await start(who)).error).toBe("DAY_LIMIT");
   expect(await dayTotal()).toBe(call + 2 * THOUGHT);
@@ -252,3 +263,79 @@ test("A code traded after signing out on every device gives nothing, and at that
   await who.ask("DELETE /api/cloud/keys/:id", undefined, { id: (await keysOf(who))[0]?.id ?? "" });
   expect(codeIn(await think(key))).toBe("SIGN_IN");
 }, 60_000);
+
+// spec/cloud/money.md, "Story: Pay first, then use / A call that cost nothing is listed as a call, never as a job that did not finish"
+test("The list of charges tells a free call, an unanswered call, a paid call, speaking, listening, thinking, a failed job and a refund apart", async () => {
+  const { who, id } = await enter("list@example.com");
+  await pay(id);
+  const key = await programOf(who);
+  await cloud.env.DB.prepare("UPDATE desk SET speaking_open = 1, listening_open = 1").run();
+  const call = async (status: string, seconds: number) => {
+    expect((await start(who)).error).toBe("");
+    expect(await lastLine().end(status, seconds)).toBe(204);
+  };
+  await call("completed", Plans.freeCallSeconds - 30);
+  await call("no-answer", 0);
+  await call("completed", 90);
+  const spoken = await fetch(`${cloud.address}/v1/audio/speech`, { method: "POST", headers: withKey(key), body: JSON.stringify({ input: "Hello" }) });
+  expect(spoken.status).toBe(200);
+  const form = new FormData();
+  const sound = writeWav({ rate: 8_000, channels: 1, samples: new Uint8Array(2 * 8_000 * 2) });
+  form.append("file", new Blob([new Uint8Array(sound)]), "a.wav");
+  expect((await fetch(`${cloud.address}/v1/audio/transcriptions`, { method: "POST", headers: withKey(key), body: form })).status).toBe(200);
+  expect((await think(key)).status).toBe(200);
+  speech.feel("refuses");
+  expect(codeIn(await think(key))).toBe("PROVIDER_FAILED");
+  await run(recordPayment(cloud.env.DB, id, { id: `pi_${id}`, item: "TopUp10", charged: 1000, returned: 250, disputed: false, readAt: 2 }, Math.floor(Date.now() / 1000)));
+
+  const { lines } = (await who.ask("GET /api/cloud/wallet")).body;
+  expect(lines.filter(({ kind }) => kind !== "hold").map(({ kind, meter, units, amount }) => [kind, meter, units, amount])).toEqual([
+    ["payment", null, 0, -2_500_000],
+    ["release", null, 0, 0],
+    ["finish", "Tokens", READ + WRITTEN, THOUGHT],
+    ["finish", "HeardSeconds", 2, Plans.chargeMicros("HeardSeconds", 2)],
+    ["finish", "SpokenLetters", 5, Plans.chargeMicros("SpokenLetters", 5)],
+    ["finish", "CallSeconds", 60, Plans.callChargeMicros(60, 0)],
+    ["release", "CallSeconds", 0, 0],
+    ["release", "CallSeconds", 0, 0],
+    ["payment", null, 0, PAID],
+  ]);
+}, 30_000);
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / One code for a program waits at a time, and the page shows no other"
+test("One person has one waiting code over all projects, and neither another person, a program's key nor an old sign-in can make or see one", async () => {
+  const { who } = await enter("one.code@example.com");
+  const stranger = (await enter("one.stranger@example.com")).who;
+  const both = (await who.ask("POST /api/cloud/projects", { name: "Second" })).body.projects.map(({ id }) => id);
+  const ask = (projectId: string | undefined, by = who) => by.ask("POST /api/cloud/keys/code", { name: "Mac", ...(projectId === undefined ? {} : { projectId }) });
+  const waiting = async (by: Visitor) => (await by.ask("GET /api/cloud/account")).body.projects.map(({ keyCodeEndsAt }) => keyCodeEndsAt);
+
+  const theirs = (await ask(undefined, stranger)).body;
+  const first = (await ask(both[0])).body;
+  const second = (await ask(both[1])).body;
+  expect(second.account.projects.map(({ keyCodeEndsAt }) => keyCodeEndsAt)).toEqual([null, second.expiresAt]);
+  expect((await claim(first.code)).error).toBe("NOT_ALLOWED");
+
+  for (const projectId of both) expect((await ask(projectId, stranger)).error).toBe("NOT_FOUND");
+  expect(await waiting(stranger)).toEqual([theirs.expiresAt]);
+  expect(await waiting(who)).toEqual([null, second.expiresAt]);
+  const { key = "" } = await claim(second.code);
+  expect(key).toMatch(/^bbx_key_/);
+  expect(await waiting(who)).toEqual([null, null]);
+  expect((await keysOf(stranger)).length).toBe(0);
+  for (const headers of [withKey(key), { cookie: `${SESSION_COOKIE}=${key}` }]) {
+    expect((await post("/api/cloud/keys/code", "{}", { ...headers, origin: cloud.address, "x-bluebox": "1" })).body.error).toBe("SIGN_IN");
+  }
+
+  const aged = (seconds: number) =>
+    cloud.env.DB.prepare("UPDATE sessions SET created_at = ? WHERE account_id = (SELECT id FROM accounts WHERE email = 'one.code@example.com')")
+      .bind(Math.floor(Date.now() / 1000) - seconds)
+      .run();
+  await aged(3_500);
+  const last = (await ask(both[0])).body;
+  await aged(3_600);
+  expect((await ask(both[1])).error).toBe("SIGN_IN_AGAIN");
+  expect(await waiting(who)).toEqual([last.expiresAt, null]);
+  expect((await claim(last.code)).key).toMatch(/^bbx_key_/);
+  expect((await claim(theirs.code)).key).toMatch(/^bbx_key_/);
+}, 30_000);

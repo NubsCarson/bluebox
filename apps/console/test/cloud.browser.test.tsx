@@ -55,6 +55,10 @@ function open(path: string): void {
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const link = (name: string) => page.getByRole("link", { name, exact: true });
+const bindingOf = (found: { readonly element: () => Element }) => {
+  const bound = found.element().closest("[data-quint]");
+  return [bound?.getAttribute("data-story"), bound?.getAttribute("data-quint")];
+};
 const words = (text: string) => page.getByText(text, { exact: false });
 
 function mix(color: string, behind: readonly number[]): readonly number[] {
@@ -445,6 +449,91 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     expect(standIn.wallet.stopped).toBe(false);
   });
 
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+  test("a person makes a code for a program, sees it once until it is used, and takes the program's key away", async () => {
+    const story = 'spec/cloud/access.md, "Story: Open an account and keep my keys to myself"';
+    const claim = (code: string) => fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code }) });
+    const keys = page.getByRole("region", { name: "Keys in My first project" }).first();
+    standIn.enter("ann@example.com");
+    open("/account");
+    const make = button("Make a sign-in code");
+    await expect.element(make).toBeVisible();
+    expect(bindingOf(make)).toEqual([story, "mayDoAccountWork"]);
+    expect(page.getByText(/^PROGR-/).elements()).toHaveLength(0);
+    await page.getByLabelText("Name of the program").fill("Bluebox on my Mac");
+    await make.click();
+    const first = page.getByText("PROGR-AM231", { exact: true });
+    await expect.element(first).toBeVisible();
+    expect(bindingOf(first)).toEqual([story, "pageShowsCode"]);
+    await expect.element(words("It works once, for 10 minutes, until Dec")).toBeVisible();
+    await expect.element(button("Copy the sign-in code")).toBeVisible();
+    await expect.element(page.getByLabelText("Name of the program")).toHaveValue("");
+    await looksRight();
+
+    await page.getByLabelText("Name of the program").fill("Bluebox on my Mac");
+    await make.click();
+    const second = page.getByText("PROGR-AM232", { exact: true });
+    await expect.element(second).toBeVisible();
+    expect(first.elements()).toHaveLength(0);
+    expect((await claim("PROGR-AM231")).status).toBe(403);
+    expect(standIn.signedIn?.projects[0]?.keys).toEqual([]);
+
+    expect((await claim("PROGR-AM232")).status).toBe(200);
+    await expect.element(keys.getByText("Bluebox on my Mac", { exact: true }), { timeout: 10_000 }).toBeVisible();
+    await expect.element(words("ends in 9f27, never used")).toBeVisible();
+    expect(second.elements()).toHaveLength(0);
+    expect((await claim("PROGR-AM232")).status).toBe(403);
+    await looksRight();
+    const remove = button("Remove the key Bluebox on my Mac");
+    expect(bindingOf(remove)).toEqual([story, "removeKey"]);
+    await remove.click();
+    await button("Yes, remove it").click();
+    await vi.waitFor(() => expect(standIn.signedIn?.projects[0]?.keys).toEqual([]));
+    await vi.waitFor(() => expect(remove.elements()).toHaveLength(0));
+  });
+
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches"
+  test("the owner opens and closes hosted thinking, but not while a part is missing", async () => {
+    const story = 'spec/cloud/desk.md, "Story: Stop everything with one switch"';
+    const models = "the speech models (publish again with --speech)";
+    standIn.enter(OWNER);
+    standIn.desk.missing = [{ name: "thinkingOpen", parts: [models] }];
+    open("/desk");
+    const row = page.getByRole("region", { name: "Switches" }).getByRole("listitem").filter({ hasText: "Thinking" });
+    await expect.element(row).toMatchTextContent(/^Thinking: closed/);
+    await expect.element(row.getByText("for $0.40 a million tokens read and $3 a million written", { exact: false })).toBeVisible();
+    await expect.element(row.getByText(`Missing: ${models}`, { exact: false })).toBeVisible();
+    const openIt = button("Open thinking");
+    expect(bindingOf(openIt)).toEqual([story, "openService"]);
+    await openIt.click();
+    await expect.element(page.getByRole("alert").filter({ hasText: "This cannot work yet." })).toHaveTextContent(`This cannot work yet. Missing: ${models}.`);
+    expect(standIn.desk.thinkingOpen).toBe(false);
+    await expect.element(row).toMatchTextContent(/^Thinking: closed/);
+    await looksRight();
+
+    standIn.desk.missing = [];
+    open("/desk");
+    await openIt.click();
+    const closeIt = button("Close thinking");
+    await expect.element(closeIt).toBeVisible();
+    await expect.element(row).toMatchTextContent(/^Thinking: openThe/);
+    expect(bindingOf(closeIt)).toEqual([story, "closeService"]);
+    expect(standIn.desk).toMatchObject({ thinkingOpen: true, speakingOpen: true, listeningOpen: false, callsOpen: true });
+    await looksRight();
+
+    await button("Stop everything").click();
+    await expect.element(words("Everything is stopped.")).toBeVisible();
+    await expect.element(closeIt).toBeVisible();
+    expect(standIn.desk).toMatchObject({ stopped: true, thinkingOpen: true });
+    await button("Let work go on").click();
+    await expect.element(button("Stop everything")).toBeVisible();
+    await closeIt.click();
+    await expect.element(openIt).toBeVisible();
+    expect(standIn.desk).toMatchObject({ thinkingOpen: false, speakingOpen: true, callsOpen: true });
+    open("/desk");
+    await expect.element(row).toMatchTextContent(/^Thinking: closed/);
+  });
+
   test("the owner stops everything, closes what is for sale, clears a note and holds one account", async () => {
     standIn.enter(OWNER);
     standIn.desk.attention = [
@@ -600,7 +689,8 @@ describe("When something goes wrong", () => {
     await expect.element(words("A new passkey needs a sign-in from the last hour.")).toBeVisible();
     await expect.element(words("A new link needs a sign-in from the last hour.")).toBeVisible();
     await expect.element(words("Deleting the account needs a sign-in from the last hour.")).toBeVisible();
-    for (const label of ["Name of the key", "Name of the computer"]) expect(page.getByLabelText(label).elements()).toHaveLength(0);
+    await expect.element(words("A sign-in code for a program needs a sign-in from the last hour.")).toBeVisible();
+    for (const label of ["Name of the key", "Name of the computer", "Name of the program"]) expect(page.getByLabelText(label).elements()).toHaveLength(0);
     expect(button("Delete account").elements()).toHaveLength(0);
     await link("Sign in again").first().click();
     await signIn("ann@example.com");
@@ -609,6 +699,62 @@ describe("When something goes wrong", () => {
     await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
     expect(standIn.signedIn).toBeNull();
     expect(standIn.seen).toContain("DELETE /api/cloud/sessions/all");
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+  test("a sign-in that grew old on an open page makes no code, and signing out everywhere ends the code that waits", async () => {
+    standIn.enter("ann@example.com");
+    open("/account");
+    await page.getByLabelText("Name of the program").fill("Bluebox on my Mac");
+    standIn.signedIn = { ...standIn.enter("ann@example.com"), mayAddKeys: false };
+    await button("Make a sign-in code").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Sign in again first. This needs a sign-in from the last hour.");
+    expect(page.getByText(/^PROGR-/).elements()).toHaveLength(0);
+    await expect.element(page.getByLabelText("Name of the program")).toHaveValue("Bluebox on my Mac");
+
+    standIn.enter("ann@example.com");
+    await button("Make a sign-in code").click();
+    await expect.element(page.getByText("PROGR-AM231", { exact: true })).toBeVisible();
+    standIn.signedIn = null;
+    await expect.element(words("Sign in first"), { timeout: 10_000 }).toBeVisible();
+    expect(page.getByText(/^PROGR-/).elements()).toHaveLength(0);
+    expect((await fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code: "PROGR-AM231" }) })).status).toBe(403);
+  });
+
+  // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / One code for a program waits at a time, and the page shows no other"
+  test("a code goes from the page when another page makes a newer one, and a used code never comes back", async () => {
+    const elsewhere = async (projectId: string) => {
+      const response = await fetch("/api/cloud/keys/code", { method: "POST", headers: { "x-bluebox": "1" }, body: JSON.stringify({ projectId, name: "Other" }) });
+      return ((await response.json()) as { readonly code: string }).code;
+    };
+    const claim = async (code: string) => (await fetch("/api/cloud/keys/claim", { method: "POST", body: JSON.stringify({ code }) })).status;
+    const shown = () => page.getByText(/^PROGR-/).elements().map((found) => found.textContent);
+    const person = standIn.enter("ann@example.com");
+    standIn.signedIn = { ...person, projects: [...person.projects, { id: "prj_2", name: "Second", keys: [], keyCodeEndsAt: null, links: [] }] };
+    open("/account");
+    const make = async (name: string) => {
+      const programs = page.getByRole("region", { name: `Programs in ${name}` });
+      await programs.getByLabelText("Name of the program").fill("Mac");
+      await programs.getByRole("button", { name: "Make a sign-in code" }).click();
+    };
+    await make("My first project");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM231"]));
+    await make("Second");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM232"]));
+    expect(await claim("PROGR-AM231")).toBe(403);
+
+    const newer = await elsewhere("prj_2");
+    await vi.waitFor(() => expect(shown()).toEqual([]), { timeout: 10_000 });
+    expect(await claim("PROGR-AM232")).toBe(403);
+    expect(await claim(newer)).toBe(200);
+    await expect.element(page.getByText("Other", { exact: true }), { timeout: 10_000 }).toBeVisible();
+
+    await make("My first project");
+    await vi.waitFor(() => expect(shown()).toEqual(["PROGR-AM234"]));
+    expect(await claim("PROGR-AM234")).toBe(200);
+    await elsewhere("prj_1");
+    await expect.element(page.getByText("Mac", { exact: true }), { timeout: 10_000 }).toBeVisible();
+    expect(shown()).toEqual([]);
   });
 
   test("an old sign-in can refuse an agent, and signs in again to allow it and comes back to the question", async () => {
@@ -667,6 +813,7 @@ describe("When something goes wrong", () => {
     await looksRight();
   });
 
+  // spec/cloud/money.md, "Story: Pay first, then use / Each charge says what it was for and counts it in its own unit"
   test("each finished charge is shown once in words and exact dollars, and money set aside is not called a charge", async () => {
     const line = { at: 1_798_000_000, meter: null, units: 0, amount: 0, projectId: null } as const;
     standIn.enter("ann@example.com");
@@ -679,6 +826,11 @@ describe("When something goes wrong", () => {
         { ...line, kind: "setting" },
         { ...line, kind: "release" },
         { ...line, kind: "finish", meter: "SpokenLetters", units: 1_234, amount: 37_020 },
+        { ...line, kind: "finish", meter: "HeardSeconds", units: 61, amount: 6_100 },
+        { ...line, kind: "finish", meter: "CallSeconds", units: 180, amount: 270_000 },
+        { ...line, kind: "finish", meter: "CallSeconds", units: 1, amount: 1_500 },
+        { ...line, kind: "release", meter: "CallSeconds" },
+        { ...line, kind: "finish", meter: "Tokens", units: 1_280, amount: 720 },
         { ...line, kind: "payment", amount: -5_000_000 },
         { ...line, kind: "payment", amount: 10_000_000 },
       ],
@@ -689,9 +841,16 @@ describe("When something goes wrong", () => {
     expect(charges.map((item) => [item.firstChild?.firstChild?.textContent, item.lastChild?.textContent])).toEqual([
       ["A job did not finish. Nothing was charged", "$0.00"],
       ["Speaking, 1,234 letters", "-$0.03702"],
+      ["Listening, 61 seconds", "-$0.0061"],
+      ["Calling, 180 paid seconds", "-$0.27"],
+      ["Calling, 1 paid second", "-$0.0015"],
+      ["Calling, 0 paid seconds", "$0.00"],
+      ["Thinking, 1,280 tokens read and written", "-$0.00072"],
       ["Money taken back out", "-$5.00"],
       ["Money added", "$10.00"],
     ]);
+    expect(bindingOf(page.getByRole("region", { name: "Charges" }).getByRole("listitem").filter({ hasText: "Thinking" }))).toEqual(['spec/cloud/money.md, "Story: Pay first, then use"', "chargeName"]);
+    await looksRight();
   });
 
   test("a limit is read in exact cents, and one that is too high is refused", async () => {

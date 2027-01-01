@@ -332,3 +332,25 @@ pure val eval_witness_sometimesAKeyIsRemoved = (
   ("removeKey", "key-1")
 )
 ```
+
+### One code for a program waits at a time, and the page shows no other
+
+A person can have several projects, but only one code for a program waits over all of them. A new code ends the one before it, in whichever project and on whichever page it was made. The page shows a code only to the page that made it, and only while that very code still works. So a page that stays open never shows a code that was used or replaced, also when a newer code is waiting.
+
+```quint
+pure val codesMadeValues = Set(0, 1, 2, 3)
+pure val codeNumberValues = Set(0, 1, 2, 3)
+
+pure def newestCodeWorks(codesMade: int, codeNumber: int, usedBefore: bool): bool =
+  codeNumber > 0 and codeNumber == codesMade and not(usedBefore)
+
+pure def pageShowsCode(codesMade: int, codeNumber: int, usedBefore: bool, madeOnThisPage: bool): bool =
+  madeOnThisPage and newestCodeWorks(codesMade, codeNumber, usedBefore)
+
+pure def lawANewCodeEndsTheOneBefore(codesMade: int, codeNumber: int, usedBefore: bool): bool =
+  codeNumber < codesMade implies not(newestCodeWorks(codesMade, codeNumber, usedBefore))
+
+pure def lawThePageShowsOnlyACodeThatWorks(codesMade: int, codeNumber: int, usedBefore: bool, madeOnThisPage: bool): bool =
+  pageShowsCode(codesMade, codeNumber, usedBefore, madeOnThisPage) implies
+    newestCodeWorks(codesMade, codeNumber, usedBefore)
+```

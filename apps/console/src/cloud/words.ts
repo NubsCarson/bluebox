@@ -65,18 +65,20 @@ export function usedWords(usedAt: number | null): string {
   return usedAt === null ? "never used" : `last used ${dayWords(usedAt)}`;
 }
 
-function unitWords(line: WalletLine): string {
-  return line.meter === "SpokenLetters"
-    ? `Speaking, ${counted(line.units, "letter")}`
-    : `Listening, ${counted(line.units, "second")}`;
-}
+// spec/cloud/money.md, "Story: Pay first, then use / Each charge says what it was for and counts it in its own unit"; spec/cloud/money.md, "Story: Pay first, then use / A call that cost nothing is listed as a call, never as a job that did not finish"
+const CHARGED_FOR: Readonly<Record<NonNullable<WalletLine["meter"]>, (units: number) => string>> = {
+  SpokenLetters: (units) => `Speaking, ${counted(units, "letter")}`,
+  HeardSeconds: (units) => `Listening, ${counted(units, "second")}`,
+  CallSeconds: (units) => `Calling, ${counted(units, "paid second")}`,
+  Tokens: (units) => `Thinking, ${counted(units, "token")} read and written`,
+};
 
 export function chargeWords(line: WalletLine): { readonly what: string; readonly amount: string } | undefined {
   if (line.kind === "payment") {
     return { what: line.amount < 0 ? "Money taken back out" : "Money added", amount: formatMicros(line.amount) };
   }
-  if (line.kind === "finish") {
-    return { what: unitWords(line), amount: formatMicros(-line.amount) };
+  if (line.kind === "finish" || (line.kind === "release" && line.meter !== null)) {
+    return { what: line.meter === null ? "Work" : CHARGED_FOR[line.meter](line.units), amount: formatMicros(-line.amount) };
   }
   return line.kind === "release" ? { what: "A job did not finish. Nothing was charged", amount: formatMicros(0) } : undefined;
 }

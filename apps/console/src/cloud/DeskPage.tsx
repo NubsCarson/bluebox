@@ -1,5 +1,5 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { DeskSwitch, DeskView } from "@bluebox/core";
+import { Plans, type DeskSwitch, type DeskView } from "@bluebox/core";
 import { Alert, Field, Input } from "@repo/ui";
 import { useState } from "react";
 import { SystemWindow } from "../components/shared.tsx";
@@ -9,12 +9,20 @@ import { AmountForm, AskForm, Loaded, Page, PageTitle, PressButton, Problem, Sig
 import { desk, showDesk, useWork } from "./state.ts";
 import { dollars, momentWords } from "./words.ts";
 
+const MILLION_READ = dollars(Plans.tokenChargeMicros("TokensRead", 1_000_000));
+const MILLION_WRITTEN = dollars(Plans.tokenChargeMicros("TokensWritten", 1_000_000));
+
 const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
   { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account. While calls are open too, visitors can try a copy of their own voice" },
   { name: "linksOpen", what: "Links", means: "Links carry requests, and Link plans can be sold" },
   { name: "speakingOpen", what: "Speaking", means: "Hosted speech turns text into sound" },
   { name: "listeningOpen", what: "Listening", means: "Hosted speech turns sound into text" },
   { name: "callsOpen", what: "Calls", means: "Bluebox makes phone calls for customers, and voices can be copied" },
+  {
+    name: "thinkingOpen",
+    what: "Thinking",
+    means: `The hosted language model answers customers' programs, for ${MILLION_READ} a million tokens read and ${MILLION_WRITTEN} a million written`,
+  },
 ];
 
 function SwitchesWindow({ view }: { readonly view: DeskView }) {
@@ -50,9 +58,19 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
               <span className="block text-muted-foreground">{means}</span>
               {missing(name) === "" ? null : <span className="block break-words">Missing: {missing(name)}</span>}
             </span>
-            <PressButton busy={work.busy} onPress={() => flip(name, !view[name])}>
-              {view[name] ? "Close" : "Open"} {what.toLowerCase()}
-            </PressButton>
+            {name === "signupsOpen" ? (
+              <PressButton data-story='spec/cloud/desk.md, "Story: Stop everything with one switch"' data-quint="setSignups" busy={work.busy} onPress={() => flip(name, !view[name])}>
+                {view[name] ? "Close" : "Open"} {what.toLowerCase()}
+              </PressButton>
+            ) : view[name] ? (
+              <PressButton data-story='spec/cloud/desk.md, "Story: Stop everything with one switch"' data-quint="closeService" busy={work.busy} onPress={() => flip(name, false)}>
+                Close {what.toLowerCase()}
+              </PressButton>
+            ) : (
+              <PressButton data-story='spec/cloud/desk.md, "Story: Stop everything with one switch"' data-quint="openService" busy={work.busy} onPress={() => flip(name, true)}>
+                Open {what.toLowerCase()}
+              </PressButton>
+            )}
           </li>
         ))}
       </ul>

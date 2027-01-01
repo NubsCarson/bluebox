@@ -490,6 +490,9 @@ describe("A person's keys", () => {
     expect(asked.body.expiresAt - Math.floor(Date.now() / 1000)).toBeGreaterThan(590);
     expect(asked.body.expiresAt - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(600);
     expect(JSON.stringify((await db.prepare("SELECT * FROM key_codes").all()).results)).not.toContain(asked.body.code);
+    expect(asked.body.account.projects).toMatchObject([{ keyCodeEndsAt: asked.body.expiresAt, keys: [] }]);
+    expect(JSON.stringify((await gus.ask("GET /api/cloud/account")).body)).not.toContain(asked.body.code);
+    expect((await hal.ask("GET /api/cloud/account")).body.projects).toMatchObject([{ keyCodeEndsAt: null }]);
     expect((await claim("AAAAA-AAAAA")).error).toBe("NOT_ALLOWED");
     expect((await claim("")).error).toBe("BAD_REQUEST");
     const both = await Promise.all([claim(asked.body.code), claim(asked.body.code.toLowerCase().replace("-", ""))]);
@@ -498,7 +501,9 @@ describe("A person's keys", () => {
     expect(key).toMatch(/^bbx_key_[A-Za-z0-9_-]{43}$/);
     expect((await claim(asked.body.code)).error).toBe("NOT_ALLOWED");
 
-    const listed = (await gus.ask("GET /api/cloud/account")).body.projects[0]?.keys ?? [];
+    const used = (await gus.ask("GET /api/cloud/account")).body.projects[0];
+    expect(used?.keyCodeEndsAt).toBeNull();
+    const listed = used?.keys ?? [];
     expect(listed).toMatchObject([{ name: "Bluebox app", lastFour: key.slice(-4), usedAt: null }]);
     const stored = JSON.stringify((await db.prepare("SELECT * FROM api_keys").all()).results);
     expect(stored).toContain(sha256Hex(key));
@@ -508,6 +513,7 @@ describe("A person's keys", () => {
 
     const late = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac" })).body.code;
     await db.prepare("UPDATE key_codes SET expires_at = 1").run();
+    expect((await gus.ask("GET /api/cloud/account")).body.projects[0]?.keyCodeEndsAt).toBeNull();
     expect((await claim(late)).error).toBe("NOT_ALLOWED");
     const first = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac", projectId: project })).body.code;
     const second = (await gus.ask("POST /api/cloud/keys/code", { name: "My Mac" })).body.code;

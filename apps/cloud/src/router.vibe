@@ -3,7 +3,8 @@ import { accessOpenCalls, accessPersonCalls } from "./access/calls.vibe"
 import { callPersonCalls, callRoutes } from "./calls/calls.vibe"
 import { demoRoutes } from "./calls/demo.vibe"
 import type { Env } from "./env.vibe"
-import type { Open, OpenHandlers, Personal, PersonHandlers } from "./handlers.vibe"
+import type { OpenCalls, PersonCalls } from "@bluebox/core"
+import type { OpenHandlers, PersonHandlers } from "./handlers.vibe"
 import { MAX_JSON_BYTES, json, readBytes, refusal, Refused, type Asked, type Person, type PlainRoute, type Reply } from "./http.vibe"
 import { linkOpenCalls, linkPersonCalls, linkRoutes } from "./links/calls.vibe"
 import { moneyOpenCalls, moneyOwnerCalls, moneyPersonCalls, moneyRoutes } from "./money/calls.vibe"
@@ -12,9 +13,9 @@ import { cameFromOurPages, readPerson } from "./session.vibe"
 import { speechRoutes } from "./speech/calls.vibe"
 import { thinkingRoutes } from "./thinking/calls.vibe"
 
-const openCalls: OpenHandlers<keyof Open> = { ...moneyOpenCalls, ...accessOpenCalls, ...linkOpenCalls }
+const openCalls: OpenHandlers<keyof OpenCalls> = { ...moneyOpenCalls, ...accessOpenCalls, ...linkOpenCalls }
 
-const personCalls: PersonHandlers<keyof Personal> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls, ...callPersonCalls }
+const personCalls: PersonHandlers<keyof PersonCalls> = { ...moneyPersonCalls, ...accessPersonCalls, ...linkPersonCalls, ...callPersonCalls }
 
 function answerWith(reply: Reply<unknown>): Response {
   const response = json(200, reply.gives)

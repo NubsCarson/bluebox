@@ -259,7 +259,7 @@ export effect function release(
   }))
 }
 
-// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Every call counts in the owner's day, free or not, and an unanswered one gives all of it back"
+// spec/core/plans.md, "Story: Call as myself with fifteen minutes free / Every call counts in the owner's day, free or not, and an unanswered one gives all of it back"; spec/cloud/money.md, "Story: Pay first, then use / A call that cost nothing is listed as a call, never as a job that did not finish"
 export effect function releaseCall(
   db: D1Database,
   held: Held,
@@ -277,6 +277,7 @@ export effect function releaseCall(
       holdId: held.holdId,
       unspent: Math.max(0, held.amount - billedToUs),
       service: held.service,
+      meter: held.meter,
     }),
     also,
   }))

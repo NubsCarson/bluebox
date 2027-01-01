@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { DeskSwitch, OfferView } from "@bluebox/core";
 import { linksAllowed } from "../src/money/gate.vibe";
 import { finish, hold, type Job } from "../src/money/wallet.vibe";
-import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
+import { OWNER_EMAIL, PUBLIC_URL, codeOf, run } from "./cloud.ts";
 import { openShop, sessionOf, tellAll, visitor, wallet, type Shop, type Visitor } from "./shop.ts";
 
 let shop: Shop;
@@ -200,7 +200,12 @@ describe("The owner's desk", () => {
       const asks = { name: "stopped", on: true, micros: 0, email: "ann@example.com", frozen: true, id: "mail-1" };
       expect(await cat.refusal(call, asks)).toBe("NOT_FOUND");
     }
-    expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({ stopped: false, dayLimit: 50_000_000 });
+    for (const on of [true, false]) {
+      expect(await cat.refusal("POST /api/cloud/desk/switch", { name: "thinkingOpen", on })).toBe("NOT_FOUND");
+    }
+    const nobody = { method: "POST", headers: { origin: PUBLIC_URL, "x-bluebox": "1" }, body: JSON.stringify({ name: "thinkingOpen", on: true }) };
+    expect((await shop.cloud.fetch("/api/cloud/desk/switch", nobody)).status).toBe(401);
+    expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({ stopped: false, thinkingOpen: false, dayLimit: 50_000_000 });
   });
 });
 

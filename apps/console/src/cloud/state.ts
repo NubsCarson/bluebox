@@ -20,7 +20,7 @@ export function showAccount(gives: AccountView): void {
 
 function aCodeWaits(): boolean {
   const reply = account.get();
-  return reply?.ok === true && reply.gives.projects.some(({ links }) => links.some(({ codeWaiting }) => codeWaiting));
+  return reply?.ok === true && reply.gives.projects.some(({ links, keyCodeEndsAt }) => keyCodeEndsAt !== null || links.some(({ codeWaiting }) => codeWaiting));
 }
 
 const lookForTheComputer = Effect.gen(function* () {
@@ -29,7 +29,8 @@ const lookForTheComputer = Effect.gen(function* () {
     yield* Effect.sleep("3 seconds");
     const before = account.get();
     const reply = yield* Effect.promise((signal) => callCloud("GET /api/cloud/account", { signal }));
-    if (reply.ok && account.get() === before) showAccount(reply.gives);
+    if (!reply.ok && reply.refusal.error === "SIGN_IN") account.set(reply);
+    else if (reply.ok && account.get() === before) showAccount(reply.gives);
     looks = reply.ok && aCodeWaits() ? LOOKS_AFTER_A_CODE_IS_USED : looks - 1;
   }
 });
