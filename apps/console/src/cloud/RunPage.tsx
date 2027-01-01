@@ -1,26 +1,22 @@
 // spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
 import type { ReactNode } from "react";
 import { CONSOLE_LINE, INSTALL_LINE, START_LINE } from "../commands.ts";
-import { SystemWindow } from "../components/shared.tsx";
-import { Command, Page, PageTitle } from "./parts.tsx";
+import { Panel } from "../components/shared.tsx";
+import { Command, Lead, Page, PageTitle } from "./parts.tsx";
 
 const SCRIPT_TO_READ = "https://github.com/NubsCarson/bluebox/blob/main/scripts/install.sh";
 
 function Way({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
-    <SystemWindow title={title} ariaLabel={title} paneClassName="flex flex-col items-start gap-4 p-5 sm:p-7">
-      {children}
-    </SystemWindow>
+    <Panel title={title}>{children}</Panel>
   );
 }
 
 export default function RunPage() {
   return (
-    <Page>
-      <SystemWindow title="Run it yourself" ariaLabel="Run it yourself" paneClassName="flex flex-col gap-4 p-5 sm:p-7">
-        <PageTitle>Run it yourself, for free</PageTitle>
-        <p>You get all of Bluebox. It needs no account and does not call us. Pick one of these two.</p>
-      </SystemWindow>
+    <Page at="/run">
+      <PageTitle>Run it yourself</PageTitle>
+      <Lead>This is the open Bluebox on your own computer. It needs no account and does not call us. Pick one of these two.</Lead>
 
       <Way title="On your Mac or Linux computer">
         <p>Best on a Mac with an Apple chip. Real calls need a Mac. On Linux you get voices and practice calls.</p>
@@ -52,7 +48,7 @@ export default function RunPage() {
         <p>The first start builds it and downloads the voices, so it takes a while. This then prints the link to the Control Panel:</p>
         <Command name="Link to the Control Panel" text="docker compose exec bluebox bluebox console" />
         <div>
-          <h2 className="font-bold">What the container cannot do</h2>
+          <h3 className="font-semibold">What the container cannot do</h3>
           <ul className="list-disc pl-5">
             <li>Real calls, through your iPhone or through a phone company. They need a Mac</li>
             <li>The voices and listening that need an Apple chip, and copying a voice</li>

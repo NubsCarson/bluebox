@@ -11,7 +11,7 @@ import { startMail, type FakeMail } from "./fake-mail.ts";
 import { FakeStripe, type StripeMessage } from "./fake-stripe.ts";
 import { FakeComputer, StubbornComputer, startOpenCloud, type OpenCloud } from "./home.ts";
 import { Visitor } from "./people.ts";
-import { sessionOf } from "./shop.ts";
+import { NOBODY_SPEAKS, sessionOf } from "./shop.ts";
 
 const BACK = "http://127.0.0.1:9/back";
 const USUAL = ["VoiceRead", "VoiceSpeak", "VoiceTranscribe", "CallRehearse"] as const;
@@ -37,7 +37,7 @@ beforeAll(async () => {
   stripe = new FakeStripe();
   await stripe.start();
   mail = await startMail();
-  cloud = await startOpenCloud({ ...stripe.vars(), CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
+  cloud = await startOpenCloud({ ...stripe.vars(), ...NOBODY_SPEAKS, CLOUD_MAIL_API: mail.url, CLOUD_MAIL_FROM: "codes@example.com" });
   owner = await enter(OWNER_EMAIL);
 }, 60_000);
 

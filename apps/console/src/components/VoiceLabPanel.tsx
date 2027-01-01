@@ -115,7 +115,7 @@ function VoiceCloneCard({
               setCloneAccess(event.target.value === "VoicePublic" ? "VoicePublic" : "VoicePrivate")
             }
             className={cn(
-              "h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground",
+              "h-11 w-full rounded-md border border-input bg-card px-3 font-mono text-xs text-foreground",
               focusRing,
             )}
           >

@@ -1,8 +1,13 @@
 export * as Call from "../gen/call.effect.vibe"
 export * as CoreSpec from "../gen/core.effect.vibe"
+export * as Hold from "../gen/call__hold.effect.vibe"
 export * as Pairing from "../gen/pairing.effect.vibe"
 export * as Policy from "../gen/policy.effect.vibe"
 export * as Voice from "../gen/voice.effect.vibe"
+export * as WishRules from "../gen/call__errand.effect.vibe"
+export * as TalkRules from "../gen/call__talk.effect.vibe"
+export * as QuickRules from "../gen/call__quick.effect.vibe"
+export * as HomeRules from "../gen/core__home.effect.vibe"
 
 export {
   AI_DISCLOSURE_LINE,
@@ -42,14 +47,17 @@ export {
 
 export {
   CLOUD_ADDRESS,
+  CLOUD_BRAIN_MODEL,
   CLOUD_ITEMS,
   CLOUD_KEY_STARTS,
   CLOUD_LIMITS,
   CLOUD_METERS,
   CLOUD_REFUSALS,
-  CLOUD_VOICES,
   LINK_SCOPES,
   PERMISSION_WORDS,
+  READY_VOICE_PREVIEW,
+  VOICE_PREVIEW,
+  VOICE_SCRIPT,
   Links,
   Plans,
   type AccountView,
@@ -68,6 +76,10 @@ export {
   type ProjectView,
   type RefusalBody,
   type RefusalCode,
+  type SpeakAsk,
+  type VoiceCheckWhy,
+  type VoiceView,
+  type VoicesView,
   type WalletLineKind,
   type WalletView,
   formatMicros,
@@ -76,9 +88,20 @@ export {
   rightsInWords,
 } from "./cloud.vibe"
 
+export type { FindAsk, FindView, FoundPlace } from "./find.vibe"
+export { MAC_PROOF, macWord } from "./mac.vibe"
+export { kindOfNumber } from "./numbers.vibe"
+export { saysNeverCallAgain } from "./never.vibe"
+export { howFarBehind, whereTheNextTurnBegins, type KeptSound } from "./kept-sound.vibe"
+export type { AppAnswer, AppCalls, ErrandPlace, ErrandView, PlaceToCall, PlaceToPick, SavedErrand, StartView, WishAsk, WishView } from "./wish.vibe"
+
+export { aiSentence, cleanCallerName } from "./console.vibe"
+
 export type {
   ConsoleActionRequest,
   ConsoleAuditEvent,
+  ConsoleCallEnd,
+  ConsoleCallNote,
   ConsoleEngineStatus,
   ConsoleSnapshot,
   ConsoleTranscriptTurn,

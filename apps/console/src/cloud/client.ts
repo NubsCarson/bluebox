@@ -1,9 +1,10 @@
-import type { AccountView, AskView, CloudCalls, DeskView, OfferView, RefusalCode, WalletView } from "@bluebox/core";
+import type { AccountView, AskView, CloudCalls, DeskView, OfferView, RefusalCode, VoiceCheckWhy, VoicesView, WalletView } from "@bluebox/core";
 import { withTimeout } from "../timeout.ts";
 
 export interface Refusal {
   readonly error: RefusalCode | "NO_ANSWER";
   readonly message: string;
+  readonly why?: VoiceCheckWhy;
 }
 
 export type Reply<T> = { readonly ok: true; readonly gives: T } | { readonly ok: false; readonly refusal: Refusal };
@@ -41,6 +42,7 @@ function has<T>(fields: Readonly<Partial<Record<keyof T & string, FieldKind>>>):
 const isAccount = has<AccountView>({ id: "string", email: "string", owner: "boolean", passkeys: "list", projects: "list" });
 const isWallet = has<WalletView>({ left: "number", stopped: "boolean", frozen: "boolean", plan: "record", lines: "list" });
 const isDesk = has<DeskView>({ stopped: "boolean", dayTotal: "number", dayLimit: "number", held: "list", attention: "list" });
+export const isVoices = has<VoicesView>({ voices: "list", allowed: "number", mayAdd: "boolean", maySpeak: "boolean" });
 const isUrl = has<{ readonly url: string }>({ url: "string" });
 const isCode = has<{ readonly code: string; readonly account: AccountView }>({ code: "string", account: "record" });
 const isNothing = (value: unknown): value is null => value === null;
@@ -52,6 +54,8 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "POST /api/cloud/passkeys/challenge": has<Gives<"POST /api/cloud/passkeys/challenge">>({ challenge: "string", rpId: "string" }),
   "POST /api/cloud/passkeys/sign-in": isAccount,
   "POST /api/cloud/links/claim": has<Gives<"POST /api/cloud/links/claim">>({ linkId: "string", key: "string", socket: "string" }),
+  "POST /api/cloud/keys/claim": has<Gives<"POST /api/cloud/keys/claim">>({ key: "string", email: "string" }),
+  "POST /api/cloud/keys/code": has<Gives<"POST /api/cloud/keys/code">>({ code: "string", expiresAt: "number" }),
   "GET /api/cloud/account": isAccount,
   "DELETE /api/cloud/account": isNothing,
   "DELETE /api/cloud/sessions": isNothing,
@@ -67,6 +71,9 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "DELETE /api/cloud/links/:id/agents/:agent": isAccount,
   "GET /api/cloud/asks/:id": has<AskView>({ id: "string", agentName: "string", returnsTo: "string", permissions: "list" }),
   "POST /api/cloud/asks/:id": has<Gives<"POST /api/cloud/asks/:id">>({ returnTo: "string" }),
+  "GET /api/cloud/voices": isVoices,
+  "POST /api/cloud/voices/sentence": has<Gives<"POST /api/cloud/voices/sentence">>({ sentenceId: "string", sentence: "string" }),
+  "DELETE /api/cloud/voices/:id": isVoices,
   "GET /api/cloud/wallet": isWallet,
   "POST /api/cloud/wallet/stopped": isWallet,
   "POST /api/cloud/wallet/day-limit": isWallet,
@@ -81,6 +88,10 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
 };
 
 const isRefusal = has<Refusal>({ error: "string", message: "string" });
+
+export function readRefusal(body: unknown): Refusal | undefined {
+  return isRefusal(body) ? body : undefined;
+}
 
 function noAnswer(method: string): Reply<never> {
   return {
@@ -112,7 +123,8 @@ export async function callCloud<K extends keyof CloudCalls>(name: K, sending: Se
     });
     const body = (await response.json()) as unknown;
     if (!response.ok) {
-      return isRefusal(body) ? { ok: false, refusal: body } : noAnswer(method);
+      const refusal = readRefusal(body);
+      return refusal === undefined ? noAnswer(method) : { ok: false, refusal };
     }
     return ANSWERS[name](body) ? { ok: true, gives: body } : noAnswer(method);
   } catch {

@@ -10,6 +10,8 @@ const root = path.resolve(import.meta.dirname, "..");
 
 export const PUBLIC_URL = "http://localhost:8787";
 export const OWNER_EMAIL = "owner@example.com";
+const COUNTED_SECONDS = 600;
+const ENOUGH_SECONDS = 20;
 
 interface WranglerFile {
   readonly name: string;
@@ -61,6 +63,11 @@ export async function signIn(
     .bind(sha256Hex(token), accountId, expiresAt)
     .run();
   return { cookie: `${SESSION_COOKIE}=${token}` };
+}
+
+export async function tenMinutesWithoutABreak(): Promise<void> {
+  const left = COUNTED_SECONDS - ((Date.now() / 1_000) % COUNTED_SECONDS);
+  if (left < ENOUGH_SECONDS) await Effect.runPromise(Effect.sleep((left + 1) * 1_000));
 }
 
 export function run<A>(work: Effect.Effect<A, { readonly code: string }>): Promise<A> {

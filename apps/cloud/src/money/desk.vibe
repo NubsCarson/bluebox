@@ -5,6 +5,7 @@ import { shareReturned } from "../../gen/cloud__money.ts"
 import { many } from "../db.vibe"
 import { supportEmail, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
+import { healthView } from "../watch/watch.vibe"
 import { paymentsAreTests } from "./stripe.vibe"
 import { isDoneByHand, settledForOwner, waitingForOwner, whatOwnerWasTold } from "./attention.vibe"
 import { readDesk } from "./gate.vibe"
@@ -126,5 +127,6 @@ export effect function deskView(env: Env, now: number): DeskView!! {
     testPayments: paymentsAreTests(env),
     supportEmail: supportEmail(env),
     attention: try waitingForOwner(db),
+    health: try healthView(env, now),
   }
 }

@@ -51,7 +51,7 @@ effect function walletView(db: D1Database, accountId: string, now: number): Wall
       db
         .prepare(
           `SELECT at, kind, meter, units, amount, project_id AS projectId FROM wallet_lines
-           WHERE account_id = ? AND NOT (kind = 'payment' AND amount = 0) ORDER BY seq DESC LIMIT ?`,
+           WHERE account_id = ? AND NOT (kind IN ('payment', 'finish') AND amount = 0) ORDER BY seq DESC LIMIT ?`,
         )
         .bind(accountId, MOST_LINES)
         .all<WalletView["lines"][number]>(),

@@ -11,8 +11,9 @@ export const NEVER_THROUGH_A_LINK = (Object.keys(PERMISSION_WORDS) as Permission
 
 export const ITEM_NAMES: Readonly<Record<Plans.Item, string>> = {
   Link: "Link",
-  Pro: "Pro",
-  Scale: "Scale",
+  Starter: "Starter",
+  Creator: "Creator",
+  Studio: "Studio",
   TopUp10: "Top-up $10",
   TopUp25: "Top-up $25",
   TopUp100: "Top-up $100",
@@ -26,13 +27,20 @@ export function priceOf(item: Plans.Item): string {
   return `${dollars(Plans.priceCents(item) * CENT)}${Plans.isMonthly(item) ? " a month" : ""}`;
 }
 
-export function whatYouGet(item: Plans.Item): string {
-  const links = Plans.linksIncluded(item);
+export function aboutMinutes(micros: number): string {
+  return `about ${counted(Plans.aboutMinutes(micros), "minute")}`;
+}
+
+export function whatYouGet(item: Plans.Item): readonly string[] {
+  const voices = Plans.voicesIncluded(item);
   const money = Plans.creditMicros(item);
+  const links = Plans.linksIncluded(item);
+  const minutes = `${aboutMinutes(money)} of speech${Plans.isMonthly(item) ? " each month" : ""}`;
   return [
-    ...(links > 0 ? [counted(links, "link")] : []),
-    ...(money > 0 ? [`${dollars(money)} to spend${Plans.isMonthly(item) ? " each month" : ""}`] : []),
-  ].join(" and ");
+    ...(voices > 0 ? [voices === 1 ? "Your own voice" : `Up to ${counted(voices, "voice")} of your own`] : []),
+    ...(money > 0 ? [`${minutes[0]?.toUpperCase() ?? ""}${minutes.slice(1)}`] : []),
+    ...(links > 0 ? [`${counted(links, "link")} to a Bluebox on your own computer`] : []),
+  ];
 }
 
 const COUNT = new Intl.NumberFormat("en");
@@ -41,7 +49,7 @@ export function counted(count: number, thing: string): string {
   return `${COUNT.format(count)} ${thing}${count === 1 ? "" : "s"}`;
 }
 
-export const SPEECH_LIMITS = `Up to ${counted(CLOUD_LIMITS.speechLetters, "letter")} in one request. Sound is WAV only, and a file can have up to ${String(CLOUD_LIMITS.speechFileBytes / 1_000_000)} MB.`;
+export const SPEECH_LIMITS = `Up to ${counted(CLOUD_LIMITS.speechLetters, "letter")} in one request. A sound file you send can have up to ${String(CLOUD_LIMITS.speechFileBytes / 1_000_000)} MB.`;
 
 export const DAY_LIMITS = "The highest limit is $25 a day, and $10 a day until seven days after your first payment.";
 
@@ -65,10 +73,15 @@ export function usedWords(usedAt: number | null): string {
   return usedAt === null ? "never used" : `last used ${dayWords(usedAt)}`;
 }
 
+const METER_WORDS: Readonly<Record<NonNullable<WalletLine["meter"]>, readonly [what: string, unit: string]>> = {
+  SpokenLetters: ["Speaking", "letter"],
+  HeardSeconds: ["Listening", "second"],
+  ThoughtTokens: ["Thinking", "token"],
+};
+
 function unitWords(line: WalletLine): string {
-  return line.meter === "SpokenLetters"
-    ? `Speaking, ${counted(line.units, "letter")}`
-    : `Listening, ${counted(line.units, "second")}`;
+  const [what, unit] = METER_WORDS[line.meter ?? "HeardSeconds"];
+  return `${what}, ${counted(line.units, unit)}`;
 }
 
 export function chargeWords(line: WalletLine): { readonly what: string; readonly amount: string } | undefined {

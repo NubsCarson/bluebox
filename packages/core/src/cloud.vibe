@@ -1,28 +1,14 @@
-// spec/core/plans.md, "Story: See what hosting costs"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
+// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/voices.md, "Story: Speak with my own copied voice"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
 import type { LinkStatus, Permission } from "../gen/core__link.ts"
 import type { Item, Meter } from "../gen/core__plans.ts"
 
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
-export const CLOUD_ADDRESS = "https://cloud.blueboxphone.com"
-export const CLOUD_ITEMS: readonly Item[] = ["Link", "Pro", "Scale", "TopUp10", "TopUp25", "TopUp100"]
-export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds"]
-
-export const CLOUD_VOICES = [
-  "asteria",
-  "luna",
-  "stella",
-  "athena",
-  "hera",
-  "orion",
-  "arcas",
-  "perseus",
-  "angus",
-  "orpheus",
-  "helios",
-  "zeus",
-] as const
+export const CLOUD_ADDRESS = "https://blueboxphone.com"
+export const CLOUD_ITEMS: readonly Item[] = ["Link", "Starter", "Creator", "Studio", "TopUp10", "TopUp25", "TopUp100"]
+export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "ThoughtTokens"]
+export const CLOUD_BRAIN_MODEL = "bluebox-brain"
 
 export const CLOUD_LIMITS = {
   signInCodeSeconds: 600,
@@ -32,6 +18,14 @@ export const CLOUD_LIMITS = {
   keysPerProject: 20,
   speechLetters: 2_000,
   speechFileBytes: 10_000_000,
+  speechSampleRate: 24_000,
+  speechSeconds: 55,
+  questionTokens: 16_000,
+  answerTokens: 800,
+  voiceSentenceSeconds: 900,
+  voiceClipLeastSeconds: 8,
+  voiceClipMostSeconds: 90,
+  voiceNameLetters: 40,
   linkMessageBytes: 8_000_000,
   linkRequestsAtOnce: 8,
   linkAnswerSeconds: 55,
@@ -59,7 +53,7 @@ export const PERMISSION_WORDS: Readonly<Record<Permission, string>> = {
   CallPrepare: "Prepare calls, without dialing them, and see how those calls end",
   CallRelay: "Hear, answer and end a call that is already running",
   PolicyRead: "Read your safety settings and the numbers in them",
-  CallDial: "Dial a call",
+  CallDial: "Call people for you, without asking you again",
   VoiceClone: "Copy a voice",
   ContactsRead: "Read your contacts",
 }
@@ -86,7 +80,7 @@ export const CLOUD_REFUSALS = {
   DAY_LIMIT: { status: 429, message: "Your limit for today is reached. It starts again at midnight UTC." },
   HOUSE_LIMIT: { status: 503, message: "The service has reached its limit for today. Nothing was charged." },
   LINK_LIMIT: { status: 429, message: "This link has reached its limit for the month. Nothing extra is charged." },
-  BUSY: { status: 429, message: "Two jobs are already running. Wait for one to finish." },
+  BUSY: { status: 429, message: "Four jobs are already running. Wait for one to finish." },
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
@@ -94,14 +88,45 @@ export const CLOUD_REFUSALS = {
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
   PROVIDER_FAILED: { status: 502, message: "The speech service did not answer. Nothing was charged." },
+  VOICE_CHECK: { status: 422, message: "We could not hear the sentence. Read it again, a little slower." },
   STRIPE_SILENT: { status: 502, message: "Stripe did not answer. Try again in a minute." },
 } as const
+
+export const VOICE_PREVIEW = "Hi, it's me. I never said this out loud. I just typed it."
+export const READY_VOICE_PREVIEW = "Hi, I'm an AI voice. I can speak for you on the phone, and this is how I sound."
+
+export const VOICE_SCRIPT: readonly string[] = [
+  "Today I am trying something new. In a moment a computer will talk with my voice, which is a little funny and a little strange.",
+  "I like slow mornings, warm bread and long walks by the water. When a friend calls, I say: hello, how are you? What are we doing this weekend?",
+  "Well, that was easy. Thank you for listening!",
+]
+
+export type VoiceCheckWhy = "short" | "long" | "quiet"
 
 export type RefusalCode = keyof typeof CLOUD_REFUSALS
 
 export interface RefusalBody {
   readonly error: RefusalCode
   readonly message: string
+  readonly why?: VoiceCheckWhy
+}
+
+export interface VoiceView {
+  readonly id: string
+  readonly name: string
+  readonly createdAt: number
+}
+
+export interface VoicesView {
+  readonly voices: readonly VoiceView[]
+  readonly allowed: number
+  readonly mayAdd: boolean
+  readonly maySpeak: boolean
+}
+
+export interface SpeakAsk {
+  readonly text: string
+  readonly voiceId: string
 }
 
 export interface OfferView {
@@ -210,6 +235,13 @@ export interface DeskView {
     readonly what: string
     readonly doneByHand: boolean
   }[]
+  readonly health: {
+    readonly awake: boolean
+    readonly lookedAt: number
+    readonly backupAt: number
+    readonly parts: readonly { readonly name: "Voice" | "Ears" | "Brain" | "Buying"; readonly worked: number; readonly failed: number }[]
+    readonly missing: readonly { readonly door: string; readonly names: readonly string[] }[]
+  }
 }
 
 export interface AskView {
@@ -253,6 +285,10 @@ export interface OpenCalls {
     readonly asks: { readonly code: string }
     readonly gives: { readonly linkId: string; readonly key: string; readonly socket: string }
   }
+  readonly "POST /api/cloud/keys/claim": {
+    readonly asks: { readonly code: string; readonly secret: string }
+    readonly gives: { readonly key: string; readonly email: string }
+  }
 }
 
 export interface PersonCalls {
@@ -277,6 +313,10 @@ export interface PersonCalls {
     readonly gives: { readonly key: string; readonly account: AccountView }
   }
   readonly "DELETE /api/cloud/keys/:id": { readonly asks: null; readonly gives: AccountView }
+  readonly "POST /api/cloud/keys/code": {
+    readonly asks: { readonly proof: string; readonly projectId?: string; readonly name?: string }
+    readonly gives: { readonly code: string; readonly expiresAt: number }
+  }
   readonly "POST /api/cloud/projects/:id/links": {
     readonly asks: { readonly name: string }
     readonly gives: { readonly code: string; readonly account: AccountView }
@@ -292,6 +332,12 @@ export interface PersonCalls {
     readonly asks: { readonly allow: boolean }
     readonly gives: { readonly returnTo: string }
   }
+  readonly "GET /api/cloud/voices": { readonly asks: null; readonly gives: VoicesView }
+  readonly "POST /api/cloud/voices/sentence": {
+    readonly asks: null
+    readonly gives: { readonly sentenceId: string; readonly sentence: string }
+  }
+  readonly "DELETE /api/cloud/voices/:id": { readonly asks: null; readonly gives: VoicesView }
   readonly "GET /api/cloud/wallet": { readonly asks: null; readonly gives: WalletView }
   readonly "POST /api/cloud/wallet/stopped": { readonly asks: { readonly stopped: boolean }; readonly gives: WalletView }
   readonly "POST /api/cloud/wallet/day-limit": { readonly asks: { readonly micros: number }; readonly gives: WalletView }

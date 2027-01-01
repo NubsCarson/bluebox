@@ -1,7 +1,8 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { sha256Hex } from "@bluebox/core";
 import type { Driver, Options } from "../../gen/cloud__access.conformance.ts";
 import type { KeyKind } from "../../gen/cloud__access.ts";
-import { addKey, removeOwn } from "../../src/access/account.vibe";
+import { addKey, claimKey, newKeyCode, removeOwn } from "../../src/access/account.vibe";
 import { addPasskey, newChallenge } from "../../src/access/passkeys.vibe";
 import { askCode, tryCode } from "../../src/access/sign-in.vibe";
 import type { Asked } from "../../src/http.vibe";
@@ -48,11 +49,21 @@ async function accountOf(email: string) {
     .first<{ readonly id: string; readonly project: string }>();
 }
 
+async function newestKey(): Promise<string> {
+  return (await db.prepare("SELECT id FROM api_keys ORDER BY rowid DESC").first<{ readonly id: string }>())?.id ?? "";
+}
+
 async function makeKey(kind: KeyKind, accountId: string, project: string): Promise<string> {
   switch (kind) {
     case "ApiKey": {
       await run(addKey(db, project, "key", clock));
-      return (await db.prepare("SELECT id FROM api_keys ORDER BY rowid DESC").first<{ readonly id: string }>())?.id ?? "";
+      return newestKey();
+    }
+    case "MacKey": {
+      const secret = `secret-${String(keys.size)}`;
+      const { code } = await run(newKeyCode(db, accountId, undefined, "My Mac", sha256Hex(secret), clock));
+      await run(claimKey(db, code, secret, clock));
+      return newestKey();
     }
     case "Passkey": {
       const device = newDevice();
@@ -64,8 +75,12 @@ async function makeKey(kind: KeyKind, accountId: string, project: string): Promi
       return device.id;
     }
     case "BoxKey": {
+      const others = "UPDATE links SET removed_at = ? WHERE removed_at IS ?";
+      await db.prepare(others).bind(-1, null).run();
       const code = await run(addLink(cloud.env, accountId, project, "link", clock));
-      return (await run(linkOpenCalls["POST /api/cloud/links/claim"](asking({ code })))).gives.linkId;
+      const { linkId } = (await run(linkOpenCalls["POST /api/cloud/links/claim"](asking({ code })))).gives;
+      await db.prepare(others).bind(null, -1).run();
+      return linkId;
     }
   }
 }
@@ -73,10 +88,17 @@ async function makeKey(kind: KeyKind, accountId: string, project: string): Promi
 async function isLive({ id, kind }: Made): Promise<boolean> {
   const live = {
     ApiKey: "SELECT 1 FROM api_keys WHERE id = ? AND removed_at IS NULL",
+    MacKey: "SELECT 1 FROM api_keys WHERE id = ? AND removed_at IS NULL",
     Passkey: "SELECT 1 FROM passkeys WHERE id = ? AND removed_at IS NULL",
     BoxKey: "SELECT 1 FROM links WHERE id = ? AND key_hash IS NOT NULL AND removed_at IS NULL",
   }[kind];
   return (await db.prepare(live).bind(id).first()) !== null;
+}
+
+async function kindOf({ id, kind }: Made): Promise<KeyKind> {
+  const row = await db.prepare("SELECT own_mac AS ownMac FROM api_keys WHERE id = ?").bind(id).first<{ readonly ownMac: number }>();
+  if (row === null) return kind;
+  return row.ownMac === 1 ? "MacKey" : "ApiKey";
 }
 
 export const driver: Driver = {
@@ -85,7 +107,7 @@ export const driver: Driver = {
     codes.clear();
     keys.clear();
     await db.batch(
-      ["sessions", "api_keys", "links", "passkeys", "passkey_challenges", "projects", "plans", "accounts", "sign_in_codes", "tries", "desk"]
+      ["sessions", "key_codes", "api_keys", "links", "passkeys", "passkey_challenges", "projects", "plans", "accounts", "sign_in_codes", "tries", "desk"]
         .map((table) => db.prepare(`DELETE FROM ${table}`))
         .concat(db.prepare("INSERT INTO desk (id, links_open) VALUES (1, 1)")),
     );
@@ -128,7 +150,7 @@ export const driver: Driver = {
         const account = await accountOf(event.account);
         if (event.keyId === "" || keys.has(event.keyId) || account === null) return "refused";
         await db
-          .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, 'Scale', ?1, 4000000000, 1) ON CONFLICT DO NOTHING")
+          .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, 'Studio', ?1, 4000000000, 1) ON CONFLICT DO NOTHING")
           .bind(account.id)
           .run();
         const id = await makeKey(event.kind, account.id, account.project);
@@ -142,7 +164,7 @@ export const driver: Driver = {
           await run(dropLink(cloud.env, made.id, clock));
           return "accepted";
         }
-        const table = made.kind === "ApiKey" ? "api_keys" : "passkeys";
+        const table = made.kind === "Passkey" ? "passkeys" : "api_keys";
         return (await codeOf(removeOwn(db, table, made.id, made.accountId, clock))) === "done" ? "accepted" : "refused";
       }
     }
@@ -162,7 +184,7 @@ export const driver: Driver = {
     const seenKeys = await Promise.all(
       [...keys].map(async ([name, made]) => {
         const account = accounts.find((each) => each.id === made.accountId)?.email ?? "";
-        return [name, { kind: made.kind, account, live: await isLive(made) }] as const;
+        return [name, { kind: await kindOf(made), account, live: await isLive(made) }] as const;
       }),
     );
     return {

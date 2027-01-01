@@ -1,12 +1,16 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import { hasBrain } from "../brain/brain-service.ts"
 import { supportEmail, type Env } from "../env.vibe"
+import { hasVoiceService } from "../speech/voice-service.ts"
 import { Refused, type Person } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
 import { deskState, readDesk, type DeskRow } from "./gate.vibe"
 import { mayBuy } from "../../gen/cloud__money.ts"
+import { thinkingIsOpen } from "../../gen/cloud__brain.ts"
 import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
+import { voicesAreOpen } from "../../gen/cloud__voices.ts"
 import { one, sql, together } from "../db.vibe"
 import { hasEnded, listPriceInStripe, priceOnSale } from "./payments.vibe"
 import { pathPart } from "./platform.ts"
@@ -17,20 +21,25 @@ import { lookAgain } from "./webhook.vibe"
 const MOST_ORDERS = 10
 const ORDER_SECONDS = 600
 
+function speakingWorks(env: Env, desk: DeskRow): boolean {
+  return voicesAreOpen(desk.stopped, desk.speakingOpen) && hasVoiceService(env)
+}
+
 function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
   return Plans.isOffered(
     item,
     stripeReady(env) && priceOnSale(env, item) !== "",
     desk.linksOpen && !desk.stopped,
-    (desk.speakingOpen || desk.listeningOpen) && !desk.stopped,
+    speakingWorks(env, desk),
   )
 }
 
 export effect function offer(env: Env): OfferView!! {
   const desk = try readDesk(env.DB)
   const open: Readonly<Record<Plans.Meter, boolean>> = {
-    SpokenLetters: desk.speakingOpen && !desk.stopped,
+    SpokenLetters: speakingWorks(env, desk),
     HeardSeconds: desk.listeningOpen && !desk.stopped,
+    ThoughtTokens: thinkingIsOpen(speakingWorks(env, desk), hasBrain(env)),
   }
   return {
     signupsOpen: newPeopleMayEnter(deskState(desk)) && !paymentsAreTests(env),

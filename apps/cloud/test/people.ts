@@ -54,6 +54,20 @@ export class Visitor {
     };
   }
 
+  async send(
+    path: string,
+    body: string | Uint8Array,
+    headers: Readonly<Record<string, string>> = {},
+    signal?: AbortSignal,
+  ): Promise<Awaited<ReturnType<RunningCloud["fetch"]>>> {
+    return this.#cloud.fetch(path, {
+      method: "POST",
+      headers: { origin: this.#origin, "x-bluebox": "1", "cf-connecting-ip": this.#address, cookie: this.cookie, ...headers },
+      body,
+      ...(signal === undefined ? {} : { signal }),
+    });
+  }
+
   async enter(mail: FakeMail, email: string): Promise<AccountView> {
     const { codeId } = (await this.ask("POST /api/cloud/codes", { email })).body;
     const answer = await this.ask("POST /api/cloud/sessions", { codeId, code: await mail.codeFor(email) });

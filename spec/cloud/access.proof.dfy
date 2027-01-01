@@ -13,6 +13,7 @@ lemma askCode_ensures(s: Access, codeId: string, email: string)
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> alwaysEveryKeyBelongsToAnAccount(askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAUsedOrDeadCodeStaysThatWay(s, askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "askCode", askCode(s, codeId, email)))
+  ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, askCode(s, codeId, email)))
   ensures (inv(s) ==> canAskCode(s, codeId, email) ==> stepAKeyNeverChangesHandsOrComesBack(s, askCode(s, codeId, email)))
 {
   if inv(s) && canAskCode(s, codeId, email) {
@@ -30,6 +31,7 @@ lemma tryCode_ensures(s: Access, codeId: string, right: bool)
   ensures (inv(s) ==> canTryCode(s, codeId) ==> alwaysEveryKeyBelongsToAnAccount(tryCode(s, codeId, right)))
   ensures (inv(s) ==> canTryCode(s, codeId) ==> stepAUsedOrDeadCodeStaysThatWay(s, tryCode(s, codeId, right)))
   ensures (inv(s) ==> canTryCode(s, codeId) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "tryCode", tryCode(s, codeId, right)))
+  ensures (inv(s) ==> canTryCode(s, codeId) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, tryCode(s, codeId, right)))
   ensures (inv(s) ==> canTryCode(s, codeId) ==> stepAKeyNeverChangesHandsOrComesBack(s, tryCode(s, codeId, right)))
 {
   if inv(s) && canTryCode(s, codeId) {
@@ -47,6 +49,7 @@ lemma makeKey_ensures(s: Access, keyId: string, kind: KeyKind, account: string)
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> alwaysEveryKeyBelongsToAnAccount(makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAUsedOrDeadCodeStaysThatWay(s, makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAnAccountOpensOnlyWithACodeAndOpenSignups(s, "makeKey", makeKey(s, keyId, kind, account)))
+  ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepACopiedKeyNeverBecomesTheOwnMac(s, makeKey(s, keyId, kind, account)))
   ensures (inv(s) ==> canMakeKey(s, keyId, account) ==> stepAKeyNeverChangesHandsOrComesBack(s, makeKey(s, keyId, kind, account)))
 {
   if inv(s) && canMakeKey(s, keyId, account) {

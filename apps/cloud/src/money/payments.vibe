@@ -57,8 +57,9 @@ interface PlanRow {
 function priceIds(env: Env, item: Plans.Item): readonly string[] {
   const settings: Readonly<Record<Plans.Item, string | undefined>> = {
     Link: env.STRIPE_PRICE_LINK_MONTHLY,
-    Pro: env.STRIPE_PRICE_PRO_MONTHLY,
-    Scale: env.STRIPE_PRICE_SCALE_MONTHLY,
+    Starter: env.STRIPE_PRICE_STARTER_MONTHLY,
+    Creator: env.STRIPE_PRICE_CREATOR_MONTHLY,
+    Studio: env.STRIPE_PRICE_STUDIO_MONTHLY,
     TopUp10: env.STRIPE_PRICE_TOPUP_10,
     TopUp25: env.STRIPE_PRICE_TOPUP_25,
     TopUp100: env.STRIPE_PRICE_TOPUP_100,

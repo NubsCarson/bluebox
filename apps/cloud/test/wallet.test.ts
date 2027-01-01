@@ -40,13 +40,13 @@ describe("A wallet in a real local database", () => {
     expect(await moneyLeft("acc_exact")).toBe(10_000_000);
 
     const sentence = await run(hold(db, speak("acc_exact", 100), NOON));
-    expect(sentence.amount).toBe(3_000);
+    expect(sentence.amount).toBe(10_000);
     await run(finish(db, sentence, 99, NOON));
     expect(await codeOf(finish(db, sentence, 99, NOON))).toBe("BAD_REQUEST");
 
     const failed = await run(hold(db, speak("acc_exact", 2_000), NOON));
     await run(release(db, failed, NOON));
-    expect(await moneyLeft("acc_exact")).toBe(10_000_000 - 2_970);
+    expect(await moneyLeft("acc_exact")).toBe(10_000_000 - 9_900);
   });
 
   test("gives a job left open for ten minutes back once, and charges nothing for it afterwards", async () => {
@@ -56,20 +56,20 @@ describe("A wallet in a real local database", () => {
     const lost = await run(hold(db, speak("acc_lost", 1_000), NOON));
     const running = await run(hold(db, speak("acc_lost", 1_000), NOON + 300));
     await run(tidyMoney(cloud.env, NOON + 599));
-    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 60_000);
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 200_000);
     const [first, second] = [tidyMoney(cloud.env, NOON + 600), tidyMoney(cloud.env, NOON + 600)];
     await Promise.all([run(first), run(second)]);
-    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 30_000);
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 100_000);
     expect(await codeOf(finish(db, lost, 1_000, NOON + 601))).toBe("BAD_REQUEST");
     await run(finish(db, running, 1_000, NOON + 601));
     await run(tidyMoney(cloud.env, NOON + 9_000));
-    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 30_000);
+    expect(await moneyLeft("acc_lost")).toBe(10_000_000 - 100_000);
     const ended = await db
       .prepare("SELECT kind, amount FROM wallet_lines WHERE account_id = 'acc_lost' AND kind IN ('finish', 'release') ORDER BY hold_id")
       .all();
     expect(ended.results).toEqual([
       { kind: "release", amount: 0 },
-      { kind: "finish", amount: 30_000 },
+      { kind: "finish", amount: 100_000 },
     ]);
   });
 
@@ -78,7 +78,7 @@ describe("A wallet in a real local database", () => {
     await addAccount(cloud.env, "acc_rush", "rush@example.com");
     await run(recordPayment(db, "acc_rush", paid({ id: "pi_rush" }), NOON));
     const answers = await Promise.all(
-      Array.from({ length: 20 }, () => codeOf(hold(db, speak("acc_rush", 300_000), NOON))),
+      Array.from({ length: 20 }, () => codeOf(hold(db, speak("acc_rush", 90_000), NOON))),
     );
     expect(answers.filter((answer) => answer === "done")).toHaveLength(1);
     expect(await moneyLeft("acc_rush")).toBe(1_000_000);
@@ -88,12 +88,12 @@ describe("A wallet in a real local database", () => {
     const db = cloud.env.DB;
     await addAccount(cloud.env, "acc_back", "back@example.com");
     await addAccount(cloud.env, "acc_none", "none@example.com");
-    const pro = paid({ id: "pi_back", item: "Pro", charged: 2000 });
-    await run(recordPayment(db, "acc_back", { ...pro, returned: 1000, readAt: 5 }, NOON));
-    expect(await moneyLeft("acc_back")).toBe(10_000_000);
+    const pro = paid({ id: "pi_back", item: "Creator", charged: 1900 });
+    await run(recordPayment(db, "acc_back", { ...pro, returned: 950, readAt: 5 }, NOON));
+    expect(await moneyLeft("acc_back")).toBe(9_500_000);
     expect(await codeOf(recordPayment(db, "acc_back", { ...pro, returned: 500, readAt: 4 }, NOON))).toBe("BAD_REQUEST");
-    expect(await moneyLeft("acc_back")).toBe(10_000_000);
-    await run(recordPayment(db, "acc_back", { ...pro, returned: 1000, disputed: true, readAt: 6 }, NOON));
+    expect(await moneyLeft("acc_back")).toBe(9_500_000);
+    await run(recordPayment(db, "acc_back", { ...pro, returned: 950, disputed: true, readAt: 6 }, NOON));
     expect(await moneyLeft("acc_back")).toBe(0);
     expect(await codeOf(hold(db, speak("acc_back", 10), NOON))).toBe("FROZEN");
     expect(await codeOf(hold(db, speak("acc_none", 10), NOON))).toBe("NO_MONEY");
@@ -108,7 +108,7 @@ describe("A wallet in a real local database", () => {
     expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("STOPPED");
     await db.prepare("UPDATE desk SET stopped = 0, speaking_open = 0").run();
     expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("NOT_OPEN");
-    await db.prepare("UPDATE desk SET speaking_open = 1, day_limit = 1000").run();
+    await db.prepare("UPDATE desk SET speaking_open = 1, day_limit = 3400").run();
     expect(await codeOf(hold(db, speak("acc_stop", 100), day))).toBe("HOUSE_LIMIT");
 
     const last = await run(hold(db, speak("acc_stop", 30), day));
@@ -118,7 +118,7 @@ describe("A wallet in a real local database", () => {
     expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("HOUSE_LIMIT");
     const before = await moneyLeft("acc_stop");
     await run(release(db, failed, day));
-    expect((await moneyLeft("acc_stop")) - before).toBe(300);
+    expect((await moneyLeft("acc_stop")) - before).toBe(1_000);
     expect(await codeOf(hold(db, speak("acc_stop", 10), day))).toBe("HOUSE_LIMIT");
     expect(await codeOf(hold(db, speak("acc_stop", 10), day + 86_400))).toBe("done");
   });
@@ -130,12 +130,12 @@ describe("A wallet in a real local database", () => {
     await db.prepare("UPDATE desk SET links_open = 1, stopped = 0").run();
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("NO_PLAN");
     await db
-      .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES ('acc_link', 'Pro', 'sub_1', ?, 1)")
+      .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES ('acc_link', 'Studio', 'sub_1', ?, 1)")
       .bind(NOON)
       .run();
     expect(await run(linksAllowed(cloud.env, "acc_link", NOON))).toBe(1);
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON + 3 * 86_400))).toBe("NO_PLAN");
-    await run(recordPayment(db, "acc_link", paid({ id: "pi_link", item: "Pro", charged: 2000, disputed: true }), NOON));
+    await run(recordPayment(db, "acc_link", paid({ id: "pi_link", item: "Studio", charged: 3900, disputed: true }), NOON));
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("FROZEN");
     await db.prepare("UPDATE desk SET stopped = 1").run();
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("STOPPED");

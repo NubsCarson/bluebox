@@ -15,30 +15,4 @@ export default [
     commented: {},
     scheduled: {},
   }),
-  {
-    files: ["apps/console/src/**/*.tsx"],
-    rules: {
-      "better-tailwindcss/no-unknown-classes": [
-        "error",
-        {
-          ignore: [
-            "window",
-            "title-bar",
-            "close",
-            "resize",
-            "title",
-            "separator",
-            "details-bar",
-            "window-pane",
-            "btn",
-            "btn-default",
-            "standard-dialog",
-            "modal-dialog",
-            "outer-border",
-            "inner-border",
-          ],
-        },
-      ],
-    },
-  },
 ];

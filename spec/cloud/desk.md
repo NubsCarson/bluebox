@@ -8,7 +8,7 @@ One desk for the whole service, used only by its owner. A new installation start
 
 ### Everything starts closed, and stopping refuses all new work without touching the other switches
 
-`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
+`stop` refuses the very next job of every customer and hangs up the computers that are connected through links. `resume` lets the services that were open before continue, and opens nothing that was closed. Sign-ups, links, speaking and listening each open separately. Copying a voice and thinking have no switch of their own: both are open exactly while speaking is. While everything is stopped nobody new can open an account, and only people who already have one get a sign-in code. The owner page also lists what needs a person. The owner clears a note when it is taken care of. A note about something that is still open, like a dispute, stays until that is over.
 
 ```quint
 type Service = Links | Speaking | Listening
@@ -28,12 +28,12 @@ pure val initial: Desk = {
   open: Set(),
   day: 0,
   dayTotal: 0,
-  dayLimit: 50000000
+  dayLimit: 200000000
 }
 
-pure val amountValues = Set(-1, 0, 3000, 25000000, 50000000)
+pure val amountValues = Set(-1, 0, 3000, 25000000, 200000000)
 pure val dayValues = Set(0, 1, 2)
-pure val limitValues = Set(-1, 0, 50000000, 100000000)
+pure val limitValues = Set(-1, 0, 100000000, 200000000)
 
 pure def totalOn(d: Desk, day: int): int =
   if (day == d.day) d.dayTotal else 0
@@ -69,12 +69,12 @@ pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): boo
 
 ### Work starts only in an open service and inside the day's limit for all customers together
 
-The limit starts at $50 a day for the whole service. The owner can change it. Work that failed costs the customer nothing, but it still counts in the day, because the company behind the voices may bill it. Only a job that used less than was set aside gives the rest back to the day. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
+The limit starts at $200 a day for the whole service. The owner can change it. Work that failed costs the customer nothing, but it still counts in the day, because the computers behind it did the work. Only a job that used less than was set aside gives the rest back to the day, and one that found the voice service full gives all of it back. A link has no price for use, so it never counts in the day. It works while links are open and nothing is stopped. The owner of the service has one link without a plan, so somebody who runs it only for himself needs no shop.
 
 ```quint
 pure def linksMayWork(d: Desk): bool = not(d.stopped) and d.open.contains(Links)
 
-pure val planLinksValues = Set(0, 1, 5)
+pure val planLinksValues = Set(0, 1)
 
 pure def linksFor(isOwner: bool, planLinks: int): int =
   if (isOwner and planLinks < 1) 1 else planLinks
@@ -122,7 +122,7 @@ pure def sometimesAnOpenServiceIsStopped(d: Desk): bool =
 
 pure val eval_witness_sometimesTheDayIsFull = (
   ("openService", Speaking),
-  ("start", Speaking, 50000000, 1)
+  ("start", Speaking, 200000000, 1)
 )
 
 pure val eval_witness_sometimesAnOpenServiceIsStopped = (

@@ -20,7 +20,7 @@ type SignInCode = {
   expiresAt: int
 }
 
-type KeyKind = ApiKey | Passkey | BoxKey
+type KeyKind = ApiKey | MacKey | Passkey | BoxKey
 
 type KeyRecord = {
   kind: KeyKind,
@@ -161,7 +161,7 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. Making a key or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A person's own Mac gets its key without anybody copying one. The program on the Mac keeps a secret and shows our page only the hash of it. The signed-in person says on the page that this is their Mac, and the page hands a short code of ten letters and digits, which belongs to this hash, back to the program on the same Mac. The page never shows the code. The program trades the code and its secret for a new key and says whose account it is. When this account has no plan yet, the same page goes on to the plans. Without the secret the code is worth nothing. It works once, for ten minutes, and a new code, signing out everywhere or closing the account ends it. That key stands in the list like the others and can be removed at once. It is the only kind of key that counts as the person's own Mac, which may also [look after their voices](./voices.md). A key that was shown on a page to be copied never becomes one. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. With a key a program can also read how much money is left, which plan with calls is open and until when it is paid. Only the person's own Mac also reads the email address of the account. Reading that changes nothing and costs nothing.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =
@@ -195,6 +195,13 @@ pure def keyOpens(s: Access, keyId: str, kind: KeyKind, account: str): bool = {
   s.keyIds.contains(keyId) and key.live and key.kind == kind and key.account == account
 }
 
+pure def isOwnMac(s: Access, keyId: str, account: str): bool = keyOpens(s, keyId, MacKey, account)
+
+pure def stepACopiedKeyNeverBecomesTheOwnMac(before: Access, after: Access): bool =
+  before.keyIds.forall(id =>
+    isOwnMac(after, id, keyOf(after, id).account) implies isOwnMac(before, id, keyOf(after, id).account)
+  )
+
 pure def alwaysEveryKeyBelongsToAnAccount(s: Access): bool =
   s.keyIds.forall(id => id != "" and s.accounts.contains(keyOf(s, id).account))
 
@@ -208,6 +215,14 @@ pure def stepAKeyNeverChangesHandsOrComesBack(before: Access, after: Access): bo
 
 pure def sometimesAKeyIsRemoved(s: Access): bool =
   s.keyIds.exists(id => not(keyOf(s, id).live))
+
+pure def sometimesAMacIsConnected(s: Access): bool = s.keyIds.exists(id => isOwnMac(s, id, ownerEmail))
+
+pure val eval_witness_sometimesAMacIsConnected = (
+  ("askCode", "code-1", "owner@example.com"),
+  ("tryCode", "code-1", true),
+  ("makeKey", "key-1", MacKey, "owner@example.com")
+)
 
 pure val eval_witness_sometimesAKeyIsRemoved = (
   ("askCode", "code-1", "owner@example.com"),

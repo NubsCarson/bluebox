@@ -1,0 +1,94 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed"
+import type { D1Database } from "@cloudflare/workers-types"
+import { Plans, sha256Hex, type VoiceView } from "@bluebox/core"
+import { left } from "../../gen/cloud__money.ts"
+import { maySpeakAnything } from "../../gen/cloud__voices.ts"
+import { KEY_HOLDER, noteUse, type KnownKey } from "../access/account.vibe"
+import { failedTooOften } from "../access/tries.vibe"
+import { allAtOnce, sql } from "../db.vibe"
+import { Refused, afterwards, type Asked } from "../http.vibe"
+import type { Copy } from "../speech/speak.vibe"
+import { deskFrom, mustWork, planFrom, type DeskRow, type PlanRow } from "./gate.vibe"
+import { walletFrom, type Job, type KnownWallet, type WalletRow } from "./wallet.vibe"
+
+export interface Payer extends Pick<Job, "accountId" | "projectId"> {
+  readonly known?: KnownWallet
+}
+
+export interface Standing extends Required<Payer> {
+  readonly plan: PlanRow
+  readonly voices: readonly (VoiceView & Copy)[]
+  readonly failedTooOften: boolean
+}
+
+const ACCOUNT_OF_KEY = "(SELECT account_id FROM api_keys JOIN projects ON projects.id = project_id WHERE hash = ?)"
+const TOO_MANY_FAILED =
+  "100 of your jobs failed today, so no more are started. Nothing was charged for them. It starts again at midnight UTC."
+const NO_SUCH_KEY = "This key does not work. Send it as: Authorization: Bearer <your key>"
+
+effect function look(db: D1Database, account: string, value: string, now: number) {
+  const [desks, wallets, plans, voices, failures, keys] = try allAtOnce(db, [
+    sql(db, "SELECT * FROM desk WHERE id = 1"),
+    sql(db, `SELECT state, seq FROM wallets WHERE account_id = ${account}`, value),
+    sql(db, `SELECT item, paid_until AS paidUntil, ending FROM plans WHERE account_id = ${account}`, value),
+    sql(
+      db,
+      `SELECT id, name, created_at AS createdAt, provider_voice_id AS providerId, language FROM voices
+       WHERE account_id = ${account} AND removed_at IS NULL ORDER BY created_at DESC, rowid DESC`,
+      value,
+    ),
+    failedTooOften(db, account, value, now),
+    sql(db, KEY_HOLDER, value),
+  ])
+  return {
+    desk: deskFrom(desks?.[0] as Parameters<typeof deskFrom>[0]),
+    key: keys?.[0] as KnownKey | undefined,
+    standing: effect (payer: Pick<Job, "accountId" | "projectId">): Standing!! => ({
+      accountId: payer.accountId,
+      projectId: payer.projectId,
+      known: try walletFrom((wallets?.[0] ?? null) as WalletRow | null, payer.accountId),
+      plan: planFrom((plans?.[0] ?? null) as Parameters<typeof planFrom>[0], now),
+      voices: (voices ?? []) as Standing["voices"],
+      failedTooOften: failures?.length === 1,
+    }),
+  }
+}
+
+export effect function standingOfPerson(
+  db: D1Database,
+  accountId: string,
+  open: (desk: DeskRow) => void!Refused,
+  now: number,
+): Standing!Refused {
+  const { desk, standing } = try look(db, "?", accountId, now)
+  try open(desk)
+  return try standing({ accountId, projectId: null })
+}
+
+export effect function standingOfKey(asked: Asked, key: string, open: (desk: DeskRow) => void!Refused): Standing!Refused {
+  const { env, now } = asked
+  const found = try look(env.DB, ACCOUNT_OF_KEY, sha256Hex(key), now)
+  try open(found.desk)
+  if (found.key === undefined) {
+    throw new Refused({ code: "SIGN_IN", why: NO_SUCH_KEY })
+  }
+  afterwards(asked, noteUse(env.DB, found.key, now))
+  return try found.standing(found.key)
+}
+
+export effect function mayWork(standing: Standing): void!Refused {
+  if (standing.failedTooOften) {
+    throw new Refused({ code: "TOO_OFTEN", why: TOO_MANY_FAILED })
+  }
+}
+
+// spec/cloud/voices.md, "Story: Speak with my own copied voice / Before paying a person has one voice and one fixed sentence, and a plan with money opens the rest"
+export effect function mayType(standing: Standing): void!Refused {
+  const { item, open } = standing.plan
+  const wallet = try mustWork(standing.known.wallet)
+  const included = item === null ? 0 : Plans.voicesIncluded(item)
+  if (!maySpeakAnything(open, included, left(wallet))) {
+    throw new Refused({ code: open && included > 0 ? "NO_MONEY" : "NO_PLAN" })
+  }
+  try mayWork(standing)
+}

@@ -1,362 +1,54 @@
 @import "@repo/design-system/theme.css";
-@import "@sakun/system.css" layer(components);
 @import "@repo/ui/styles.css";
 
 body {
-  background:
-    linear-gradient(90deg, var(--card) 21px, transparent 1%) 50%,
-    linear-gradient(var(--card) 21px, transparent 1%) 50%,
-    var(--foreground);
-  background-attachment: fixed;
-  background-size: 22px 22px;
-  color: var(--foreground);
-  font-family: "Chicago_12", "Geneva_9", sans-serif;
   font-variant-numeric: tabular-nums;
-}
-
-[data-sys="menubar"] {
-  border-bottom: 2px solid var(--foreground);
-  background-color: var(--card);
-  font-family: "Chicago_12", Chicago, sans-serif;
-}
-
-[data-sys="window"] {
-  margin: 0;
-  min-width: 0;
-  border: 2px solid var(--foreground);
-  background-color: var(--card);
-  box-shadow: 3px 3px 0 var(--foreground);
-}
-
-[data-sys="window"] .title-bar {
-  height: 1.85rem;
-  margin: 0.15rem 0.15rem 0;
-  padding: 0.25rem 0.2rem;
-  background-image: linear-gradient(var(--foreground) 50%, transparent 50%);
-}
-
-[data-sys="window"] .title-bar .title {
-  font-family: "Chicago_12", Chicago, sans-serif;
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.2;
-  background: var(--card);
-  color: var(--foreground);
-}
-
-[data-sys="window"] .window-pane {
-  height: auto;
-  overflow-y: visible;
-  font-family: "Geneva_9", "Chicago_12", sans-serif;
-  font-size: 1rem;
-  letter-spacing: 0;
-}
-
-[data-sys="window"] .title-bar .resize {
-  border-color: var(--foreground);
-  background-color: var(--card);
-  background-image:
-    linear-gradient(var(--foreground) 0%, var(--foreground) 100%),
-    linear-gradient(to bottom, var(--foreground) 0%, var(--foreground) 100%);
-}
-
-[data-sys="window"] .separator,
-[data-sys="window"] .details-bar,
-.standard-dialog,
-.modal-dialog,
-.modal-dialog .inner-border {
-  border-color: var(--foreground);
-}
-
-.standard-dialog,
-.modal-dialog {
-  background-color: var(--card);
-  color: var(--foreground);
-}
-
-a {
-  color: inherit;
-}
-
-[data-sys="chicago"] {
-  font-family: Chicago, "Chicago_12", sans-serif;
-}
-
-[data-sys="chicago-12"] {
-  font-family: "Chicago_12", Chicago, sans-serif;
-}
-
-[data-sys="monaco"],
-[data-sys="monaco"] code {
-  font-family: "SF Mono", Menlo, Monaco, ui-monospace, monospace;
-}
-
-[data-sys="btn"] {
-  font-family: "Chicago_12", Chicago, sans-serif;
-  font-size: 0.95rem;
-  line-height: 1.2;
-  padding: 0.2rem 0.85rem;
-}
-
-[data-sys="btn"].btn {
-  background-color: var(--card);
-  color: var(--foreground);
-}
-
-[data-sys="btn"].btn:active {
-  background-color: var(--foreground);
-  color: var(--card);
-}
-
-[data-sys="btn"].btn:disabled {
-  color: var(--muted-foreground);
-  cursor: progress;
+  line-height: 1.55;
+  overflow-wrap: break-word;
 }
 
 @media (prefers-color-scheme: dark) {
   html {
-    scrollbar-color: var(--muted-foreground) var(--card);
-  }
-
-  .btn {
-    border-image-source: url("./icons/button-dark.svg");
-  }
-
-  .btn-default {
-    border-image-source: url("./icons/button-default-dark.svg");
+    scrollbar-color: var(--muted-foreground) var(--background);
   }
 }
 
-[data-sys="words"] .window-pane,
-.window-pane [data-sys="words"] {
-  font-size: 1.45rem;
-  line-height: 1.2;
+[data-look="article"] {
+  h2 {
+    margin-top: 1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  ul {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-left: 1.25rem;
+    list-style: disc;
+  }
 }
 
-[data-sys="words"] .window-pane h1 {
-  background: none;
+@layer base {
+  main :is(h1, h2, h3, p, dt, dd, summary) {
+    max-width: 100%;
+  }
 }
 
-[data-sys="words"] form {
-  font: inherit;
-}
-
-[data-sys="words"] .window-pane strong,
-[data-sys="words"] .window-pane .font-bold:not([data-sys="chicago"]) {
-  font-family: "Chicago_12", Chicago, sans-serif;
-  font-size: 1.15rem;
-  font-weight: 400;
-}
-
-[data-sys="words"] .window-pane code {
-  font-size: 0.9rem;
-}
-
-[data-sys="words"] :is([role="alert"], [role="status"]) {
-  font-size: inherit;
-}
-
-[data-sys="words"] a:not(.btn) {
+main :is(p, li, figcaption) a:not([class]) {
+  color: var(--info);
   text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-[data-sys="article"] h2 {
-  margin-top: 0.75rem;
-  font-family: "Chicago_12", Chicago, sans-serif;
-  font-size: 1.35rem;
-  font-weight: 700;
-}
-
-[data-sys="article"] ul {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding-left: 1.25rem;
-  list-style: disc;
-}
-
-[data-sys="btn-active"] {
-  background-color: var(--foreground);
-  color: var(--card);
-}
-
-[data-sys="menu-pop"] {
-  margin: 0;
-  padding: 2px 0;
-  min-width: 12.5rem;
-  border: 2px solid var(--foreground);
-  background-color: var(--card);
-  box-shadow: 2px 2px 0 var(--foreground);
-  font-family: "Chicago_12", Chicago, sans-serif;
-}
-
-[data-sys="menu-pop"]:popover-open {
-  display: block;
-}
-
-@supports not selector(:popover-open) {
-  [data-sys="menu-pop"]:not([data-open="true"]) {
-    display: none;
-  }
-
-  [data-sys="menu-pop"][data-open="true"] {
-    display: block;
-  }
-}
-
-@supports (position-area: block-end) {
-  [data-sys="menu-pop"] {
-    position: fixed;
-    inset: auto;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-inline, flip-block;
-    margin-top: 2px;
-  }
-}
-
-@supports not (position-area: block-end) {
-  [data-sys="menu-pop"] {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-  }
-}
-
-[data-sys="menu-item"]:hover,
-[data-sys="menu-item"]:focus-visible,
-[role="menubar"] > [role="menuitem"]:hover,
-[role="menubar"] > [role="menuitem"]:focus-visible,
-[role="menubar"] > [role="menuitem"][aria-expanded="true"] {
-  background-color: var(--foreground);
-  color: var(--card);
-  outline: none;
-}
-
-[data-sys="hw-frame"] {
-  border: 2px solid var(--foreground);
-  box-shadow: 2px 2px 0 var(--foreground);
-}
-
-[data-sys="pixelated"] {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-}
-
-[data-sys="photo-key"] {
-  border: 1.5px solid transparent;
-  background-color: transparent;
-}
-
-[data-sys="photo-key"]:hover {
-  border-color: var(--card);
-  background-color: color-mix(in oklch, var(--info) 20%, transparent);
-}
-
-[data-sys="photo-key"]:focus-visible {
-  outline: 2px solid var(--foreground);
-  outline-offset: 1px;
-  background-color: color-mix(in oklch, var(--info) 25%, transparent);
-}
-
-[data-sys="photo-key"][data-active="true"],
-[data-sys="photo-key"]:active {
-  border-color: var(--card);
-  background-color: color-mix(in oklch, var(--info) 45%, transparent);
-}
-
-[data-sys="desktop-icon"]:hover [data-sys="desktop-label"],
-[data-sys="desktop-icon"]:focus-visible [data-sys="desktop-label"] {
-  background-color: var(--foreground);
-  color: var(--card);
-}
-
-dialog[data-sys="about-dialog"],
-dialog[data-sys="setup-dialog"] {
+dialog[data-look="guide"] {
   margin: auto;
-  padding: 0;
-  width: min(92vw, 30rem);
-  border: 0;
-  background: transparent;
-}
-
-dialog[data-sys="about-dialog"]:modal,
-dialog[data-sys="setup-dialog"]:modal {
+  width: min(92vw, 34rem);
   overscroll-behavior: contain;
-}
 
-dialog[data-sys="about-dialog"]::backdrop,
-dialog[data-sys="setup-dialog"]::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background-color: color-mix(in oklch, var(--foreground) 35%, transparent);
-}
-
-@keyframes bbx-guide-arrow {
-  0%,
-  100% {
-    transform: translateX(0);
+  &::backdrop {
+    background-color: color-mix(in oklch, var(--foreground) 35%, transparent);
   }
-
-  50% {
-    transform: translateX(10px);
-  }
-}
-
-@keyframes bbx-guide-knob {
-  0%,
-  35% {
-    transform: translateX(0);
-  }
-
-  55%,
-  95% {
-    transform: translateX(18px);
-  }
-
-  100% {
-    transform: translateX(0);
-  }
-}
-
-[data-sys="guide-arrow"] {
-  display: inline-block;
-  transform: translateX(6px);
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: bbx-guide-arrow 1.6s ease-in-out infinite;
-  }
-}
-
-[data-sys="guide-knob"] {
-  display: block;
-  transform: translateX(18px);
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: bbx-guide-knob 2.4s ease-in-out infinite;
-  }
-}
-
-[data-motion="paused"] [data-sys="guide-arrow"],
-[data-motion="paused"] [data-sys="guide-knob"] {
-  animation-play-state: paused;
-}
-
-input,
-select,
-textarea {
-  font-family: Monaco, ui-monospace, monospace;
-}
-
-[data-sys="words"] input {
-  height: 2.5rem;
-  border-width: 2px;
-  font-family: "SF Mono", Menlo, ui-monospace, monospace;
-  font-size: 1rem;
-}
-
-[data-sys="words"] input:focus-visible {
-  background-color: var(--card);
-  color: var(--foreground);
 }
 
 @keyframes bbx-copy-hold {

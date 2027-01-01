@@ -2,7 +2,7 @@
 import type { DeskSwitch, DeskView } from "@bluebox/core";
 import { Alert, Input } from "@repo/ui";
 import { useState } from "react";
-import { SystemWindow } from "../components/shared.tsx";
+import { Panel } from "../components/shared.tsx";
 import { callCloud } from "./client.ts";
 import { fieldText } from "./forms.ts";
 import { AmountForm, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
@@ -12,8 +12,8 @@ import { dollars, momentWords } from "./words.ts";
 const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
   { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account" },
   { name: "linksOpen", what: "Links", means: "Links carry requests, and Link plans can be sold" },
-  { name: "speakingOpen", what: "Speaking", means: "Hosted speech turns text into sound" },
-  { name: "listeningOpen", what: "Listening", means: "Hosted speech turns sound into text" },
+  { name: "speakingOpen", what: "Speaking", means: "People can copy their voice, type and buy plans" },
+  { name: "listeningOpen", what: "Listening", means: "Keys can turn sound into text" },
 ];
 
 function SwitchesWindow({ view }: { readonly view: DeskView }) {
@@ -21,7 +21,7 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
   const flip = (name: DeskSwitch, on: boolean) =>
     work.run("POST /api/cloud/desk/switch", { asks: { name, on } }, showDesk);
   return (
-    <SystemWindow title="Switches" ariaLabel="Switches" paneClassName="flex flex-col gap-4 p-5 sm:p-7">
+    <Panel title="Switches">
       {view.stopped ? <Alert variant="warn">Everything is stopped. No customer can start new work.</Alert> : null}
       {view.testPayments ? (
         <Alert variant="info">Payments are tests. Only you can buy, and sign-ups stay closed until Stripe&apos;s live key is in.</Alert>
@@ -38,7 +38,7 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
         {DOORS.map(({ name, what, means }) => (
           <li key={name} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
             <span>
-              <span className="font-bold">{what}</span>: {view[name] ? "open" : "closed"}
+              <span className="font-semibold">{what}</span>: {view[name] ? "open" : "closed"}
               <span className="block text-muted-foreground">{means}</span>
             </span>
             <PressButton busy={work.busy} onPress={() => flip(name, !view[name])}>
@@ -48,7 +48,51 @@ function SwitchesWindow({ view }: { readonly view: DeskView }) {
         ))}
       </ul>
       <Problem message={work.problem} />
-    </SystemWindow>
+    </Panel>
+  );
+}
+
+// spec/cloud/watch.md, "Story: Know when something is wrong without looking"
+function HealthWindow({ health }: { readonly health: DeskView["health"] }) {
+  const facts: readonly (readonly [string, string])[] = [
+    ["Last look at itself", health.lookedAt === 0 ? "not yet" : momentWords(health.lookedAt)],
+    ["Last backup", health.backupAt === 0 ? "none yet" : momentWords(health.backupAt)],
+    ...health.parts.map(({ name, worked, failed }): readonly [string, string] => [
+      `${name}, last 24 hours`,
+      `${worked.toLocaleString("en-US")} worked, ${failed.toLocaleString("en-US")} failed`,
+    ]),
+  ];
+  return (
+    <div data-story='spec/cloud/watch.md, "Story: Know when something is wrong without looking"'>
+      <Panel title="How it runs">
+        {health.awake ? null : (
+          <Alert variant="warn">
+            The service has not looked at itself for a while. In the first five minutes after publishing that is normal. Later it means that its timer
+            stands still.
+          </Alert>
+        )}
+        <dl className="flex flex-col gap-1">
+          {facts.map(([what, words]) => (
+            <div key={what} className="flex flex-wrap justify-between gap-x-4">
+              <dt>{what}</dt>
+              <dd>{words}</dd>
+            </div>
+          ))}
+        </dl>
+        {health.missing.length === 0 ? null : (
+          <div>
+            <p>Not set up yet:</p>
+            <ul aria-label="Still missing">
+              {health.missing.map(({ door, names }) => (
+                <li key={door} className="break-words border-t border-border py-2">
+                  <span className="font-semibold">{door}</span>: {names.join(", ")}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Panel>
+    </div>
   );
 }
 
@@ -61,7 +105,7 @@ function MoneyWindow({ view }: { readonly view: DeskView }) {
     ["Used", dollars(view.used)],
   ];
   return (
-    <SystemWindow title="All customers" ariaLabel="All customers" paneClassName="flex flex-col gap-4 p-5 sm:p-7">
+    <Panel title="All customers">
       <dl className="flex flex-col gap-1">
         {facts.map(([what, amount]) => (
           <div key={what} className="flex flex-wrap justify-between gap-x-4">
@@ -75,7 +119,7 @@ function MoneyWindow({ view }: { readonly view: DeskView }) {
         set={(micros) => callCloud("POST /api/cloud/desk/day-limit", { asks: { micros } })}
         show={showDesk}
       />
-    </SystemWindow>
+    </Panel>
   );
 }
 
@@ -90,7 +134,7 @@ function HoldWindow({ view }: { readonly view: DeskView }) {
     });
   };
   return (
-    <SystemWindow title="Accounts on hold" ariaLabel="Accounts on hold" paneClassName="flex flex-col gap-3 p-5 sm:p-7">
+    <Panel title="Accounts on hold">
       <p>Putting an account on hold refuses its next job. It keeps its money.</p>
       <form aria-label="Hold one account" action={(fields) => hold(fieldText(fields, "email"), true)} className="flex flex-col gap-1.5">
         <label htmlFor="hold-email">Email of the account</label>
@@ -118,14 +162,14 @@ function HoldWindow({ view }: { readonly view: DeskView }) {
           </li>
         ))}
       </ul>
-    </SystemWindow>
+    </Panel>
   );
 }
 
 function AttentionWindow({ view }: { readonly view: DeskView }) {
   const work = useWork();
   return (
-    <SystemWindow title="Needs you" ariaLabel="Needs you" paneClassName="p-5 sm:p-7">
+    <Panel title="Needs you">
       {view.attention.length === 0 ? <p>Nothing needs you.</p> : null}
       <ul>
         {view.attention.map(({ id, at, what, doneByHand }) => (
@@ -153,7 +197,7 @@ function AttentionWindow({ view }: { readonly view: DeskView }) {
         ))}
       </ul>
       <Problem message={work.problem} />
-    </SystemWindow>
+    </Panel>
   );
 }
 
@@ -172,6 +216,7 @@ export default function DeskPage() {
                 <PageTitle>Owner page</PageTitle>
                 <SwitchesWindow view={view} />
                 <AttentionWindow view={view} />
+                <HealthWindow health={view.health} />
                 <MoneyWindow view={view} />
                 <HoldWindow view={view} />
               </section>

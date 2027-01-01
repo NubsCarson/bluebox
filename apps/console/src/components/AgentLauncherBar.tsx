@@ -7,9 +7,9 @@ import codexIcon from "agent-deeplinks/icons/codex.svg";
 import cursorIcon from "agent-deeplinks/icons/cursor.svg";
 import grokBotIcon from "agent-deeplinks/icons/grok-bot.svg";
 import openclawIcon from "agent-deeplinks/icons/openclaw.svg";
-import { cn, focusRing } from "@repo/ui";
+import { Button, cn } from "@repo/ui";
 import { CopyButton } from "./CopyButton.tsx";
-import { SystemWindow } from "./shared.tsx";
+import { Panel } from "./shared.tsx";
 
 const LAUNCHER_TARGETS: readonly {
   readonly id: AgentId;
@@ -30,14 +30,9 @@ const LAUNCHER_TARGETS: readonly {
   { id: "hermes", label: "Hermes", platform: "desktop", mode: "hermes-skill" },
 ];
 
-const LAUNCHER_BTN_CLASS = cn(
-  "btn inline-flex items-center justify-center gap-2 text-foreground no-underline",
-  focusRing,
-);
-
 function HermesMark() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-3.75 shrink-0">
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-4 shrink-0">
       <path
         d="M8 2v12M5 4.5C6.2 3.3 9.8 3.3 11 4.5M3.5 6.5c1.6-.9 3-.6 4.5.3 1.5-.9 2.9-1.2 4.5-.3M5.5 10c1-.8 4-.8 5 0"
         stroke="currentColor"
@@ -55,29 +50,14 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
   const prompt = `Read ${skillUrl} and follow it.`;
 
   return (
-    <SystemWindow
-      id="top"
-      title="bluebox"
-      ariaLabel="Bluebox welcome and agent launcher"
-      paneClassName="flex flex-col items-center gap-6 px-5 py-7 text-center sm:px-10 sm:py-9"
-    >
-      <div className="flex flex-col items-center gap-2">
-        <h1 data-sys="chicago" className="text-balance text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
-          Own your <span className="bg-info px-2.5 py-0.5 text-card">voice.</span>
-        </h1>
-        <p className="max-w-lg text-base text-foreground">
-          Local voice and Mac phone for every AI agent.
-        </p>
-      </div>
-
-      <div className="flex w-full max-w-2xl items-center justify-between gap-3 border-2 border-border bg-card px-3.5 py-2">
-        <code data-sys="monaco" className="min-w-0 flex-1 truncate text-left text-xs text-foreground sm:text-sm">
-          $ {prompt}
-        </code>
+    <Panel id="agents" title="Connect your AI app">
+      <p>Give your AI app these words. It reads the guide and sets itself up with a Bluebox on your own computer.</p>
+      <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted py-2 pr-2 pl-3.5">
+        <code className="min-w-0 flex-1 basis-36 font-mono text-sm break-words">{prompt}</code>
         <CopyButton text={prompt} variant="primary" ariaLabel="Copy SKILL.md prompt" />
       </div>
-
-      <div className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-3">
+      <p>Or open it with the words already typed:</p>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2.5 sm:grid-cols-3">
         {LAUNCHER_TARGETS.map((target) => {
           const href =
             target.mode === "hermes-skill"
@@ -87,41 +67,19 @@ export function AgentLauncherBar({ nodeOrigin }: { readonly nodeOrigin: string }
           if (href === undefined) return null;
 
           return (
-            <a
-              key={target.id}
-              href={href}
-              data-sys="btn"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Launch ${target.label} with bluebox skill`}
-              className={LAUNCHER_BTN_CLASS}
-            >
-              {target.iconSrc !== undefined ? (
-                <img src={target.iconSrc} alt="" width={15} height={15} decoding="async" className={cn("shrink-0", target.inkOnly && "dark:invert")} />
-              ) : (
-                <HermesMark />
-              )}
-              <span className="truncate">{target.label}</span>
-            </a>
+            <Button key={target.id} asChild variant="outline" className="px-2.5">
+              <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Launch ${target.label} with bluebox skill`}>
+                {target.iconSrc !== undefined ? (
+                  <img src={target.iconSrc} alt="" width={16} height={16} decoding="async" className={cn("shrink-0", target.inkOnly && "dark:invert")} />
+                ) : (
+                  <HermesMark />
+                )}
+                <span>{target.label}</span>
+              </a>
+            </Button>
           );
         })}
       </div>
-
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>MIT</span>
-        <span>·</span>
-        <a href="https://vibestack.fun" target="_blank" rel="noopener noreferrer">
-          Vibestack
-        </a>
-        <span>·</span>
-        <a href="https://vibelang.sh" target="_blank" rel="noopener noreferrer">
-          VibeLang
-        </a>
-        <span>·</span>
-        <a href="https://github.com/NubsCarson/bluebox#formal-verification" target="_blank" rel="noopener noreferrer">
-          Rules proved in Dafny
-        </a>
-      </div>
-    </SystemWindow>
+    </Panel>
   );
 }

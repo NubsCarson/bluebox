@@ -1,13 +1,15 @@
-// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
+// spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"; spec/console/index.md, "Story: Make my own voice in the browser"; spec/console/index.md, "Story: Type words and hear them in my voice"; spec/cloud/voices.md, "Story: Speak with my own copied voice"
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {} from "@vitest/browser-playwright";
-import type { OwnLinkView } from "@bluebox/core";
 import { cdp, page } from "vitest/browser";
+import { CLOUD_LIMITS, type OwnLinkView } from "@bluebox/core";
 import "../src/main.css";
 import { App } from "../src/App.tsx";
+import { forgetRecording } from "../src/voice/recorder.ts";
 import { LIVE_SNAPSHOT } from "./live-snapshot.ts";
-import { NEW_KEY, OWNER, RIGHT_CODE, SUPPORT, StandIn } from "./stand-in.ts";
+import { useLetters } from "./looks.ts";
+import { NEW_KEY, OWNER, RIGHT_CODE, SUPPORT, StandIn, testRecording } from "./stand-in.ts";
 
 const SIZES = [
   { width: 375, height: 812, scheme: "light" },
@@ -35,7 +37,7 @@ function open(path: string): void {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  root.render(<App initialPath={path} nodeOrigin={window.location.origin} />);
+  root.render(<App initialPath={path} />);
 }
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -89,6 +91,30 @@ async function signIn(email: string): Promise<void> {
   await button("Sign in").click();
 }
 
+const realFetch = globalThis.fetch;
+
+async function saved(file: HTMLAnchorElement): Promise<Blob> {
+  return await (await realFetch(file.href)).blob();
+}
+
+async function chooseRecording(seconds: number): Promise<void> {
+  await page.getByText("I want to record with another app").click();
+  await page.getByLabelText(/^Read the same text out loud/).upload(testRecording(seconds));
+}
+
+async function copyMyVoice(): Promise<void> {
+  await chooseRecording(9);
+  await page.getByRole("button", { name: /^Play my recording/ }).click();
+  await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+  await button("Make my voice").click();
+}
+
+function customer(item: "Starter" | "Creator"): void {
+  standIn.enter("ann@example.com");
+  const plan = { item, paidUntil: 1_800_000_000, ending: false, open: true } as const;
+  standIn.wallet = { ...standIn.wallet, left: item === "Starter" ? 9_000_000 : 19_000_000, plan };
+}
+
 beforeEach(() => {
   standIn = new StandIn(window.location.origin);
   left = [];
@@ -110,6 +136,7 @@ beforeEach(() => {
 afterEach(async () => {
   navigation.removeEventListener("navigate", onNavigate);
   close();
+  forgetRecording();
   vi.restoreAllMocks();
   await cdp().send("Emulation.setEmulatedMedia", { features: [] });
 });
@@ -121,23 +148,24 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     expect(matchMedia("(prefers-color-scheme: dark)").matches).toBe(scheme === "dark");
   });
 
-  test("a new person sees the price, signs up, pays once and sees the plan", async () => {
-    open("/prices");
-    await expect.element(link("Get Link")).toBeVisible();
+  test("a new person hears their own voice, then pays once, types and saves the sound", async () => {
+    open("/");
+    await expect.element(words("From $9 a month. You hear your voice before you pay.")).toBeVisible();
+    await looksRight();
+    await page.getByRole("link", { name: "Pricing" }).last().click();
+    for (const price of ["$9", "$19", "$39", "About 90 minutes of speech each month", "About 190 minutes", "About 390 minutes"]) {
+      await expect.element(page.getByText(price, { exact: false }).first()).toBeVisible();
+    }
+    await page.getByText("Are there limits?").click();
     await expect.element(words("The highest limit is $25 a day, and $10 a day until seven days after your first payment.")).toBeVisible();
-    await expect.element(words("All customers together can use $50 a day.")).toBeVisible();
-    await expect.element(words("It makes no real phone calls")).toBeVisible();
-    await expect.element(words("It does not copy voices")).toBeVisible();
-    await expect.element(words("only while your computer is awake")).toBeVisible();
+    await expect.element(words("All customers together can use $200 a day.")).toBeVisible();
+    expect(page.getByRole("button", { name: /^Pay / }).elements()).toHaveLength(0);
     await looksRight();
 
-    await link("Get Link").click();
-    await expect.element(link("Sign in")).toBeVisible();
+    await link("Make my voice first").first().click();
+    await expect.element(words("Where should we save your voice?")).toBeVisible();
     await looksRight();
-    await link("Sign in").click();
-
     await page.getByLabelText("Your email").fill("ann@example.com");
-    await looksRight();
     await button("Send code").click();
     await expect.element(words("a code is on its way")).toBeVisible();
     await page.getByLabelText("Code from the email").fill("AAAA-AAAA");
@@ -149,17 +177,57 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await page.getByLabelText("Code from the email").fill(" abcd-2345 ");
     await button("Sign in").click();
 
-    await expect.element(button("Pay for Link at Stripe")).toBeVisible();
-    expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(1);
+    await expect.element(words("My words are apple, river, seven.")).toBeVisible();
+    await expect.element(button("Start recording")).toBeVisible();
     await looksRight();
-    await button("Pay for Link at Stripe").click();
-    await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session=cs_"));
+    await chooseRecording(9);
+    await expect.element(words("Does this sound like you?")).toBeVisible();
+    await expect.element(button("Make my voice")).toBeDisabled();
+    await looksRight();
+    await page.getByRole("button", { name: /^Play my recording/ }).click();
+    await expect.element(words("Then tick the box above.")).toBeVisible();
+    await expect.element(button("Make my voice")).toBeDisabled();
+    expect(standIn.copies).toHaveLength(0);
+    await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+    await button("Make my voice").click();
 
-    open("/billing?session=cs_1");
-    await expect.element(words("Thank you.")).toBeVisible();
+    await expect.element(words("Here you are.")).toBeVisible();
+    expect(standIn.copies.map(({ name, agree }) => [name, agree])).toEqual([["My voice", "yes"]]);
+    expect(link("Sounds like me. Go on").elements()).toHaveLength(0);
+    await looksRight();
+    await button("Hear yourself").click();
+    await link("Sounds like me. Go on").click();
+
+    await expect.element(words("Keep your voice")).toBeVisible();
+    await looksRight();
+    await button("Pay $9 and start").click();
+    await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session=cs_"));
+    open(`/billing${new URL(left.at(-1) ?? "").search}`);
+    await expect.element(words("You're in.")).toBeVisible();
     await expect.element(words("Then it renews.")).toBeVisible();
     await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
     await looksRight();
+
+    await link("Type something").click();
+    await expect.element(words("About 90 minutes left")).toBeVisible();
+    await expect.element(button("Speak it")).toBeDisabled();
+    await looksRight();
+    await page.getByLabelText("Your words").fill("Happy birthday, Grandma!");
+    await button("Speak it").click();
+    const save = link("Save the sound file");
+    await expect.element(save).toHaveAttribute("download", "bluebox-happy-birthday-grandma.wav");
+    expect(standIn.spoken).toEqual([{ text: "Happy birthday, Grandma!", voiceId: standIn.voices[0]?.id }]);
+    await looksRight();
+    const file = await (await saved(save.element() as HTMLAnchorElement)).arrayBuffer();
+    expect(new TextDecoder("latin1").decode(file.slice(0, 200))).toMatch(/^RIFF.{4}WAVEfmt .*LIST.*AI-made speech.*data/s);
+
+    open("/voice");
+    await button("Delete My voice").click();
+    await expect.element(words("we can't bring it back")).toBeVisible();
+    await looksRight();
+    await button("Yes, delete it").click();
+    await expect.element(words("My words are apple, river, seven.")).toBeVisible();
+    expect(standIn.voices).toEqual([]);
   });
 
   test("a customer adds money, makes a link and a key, approves an agent, takes both away and stops", async () => {
@@ -178,6 +246,8 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
 
     open("/account");
     await expect.element(words("Money added")).toBeVisible();
+    await looksRight();
+    await link("Keys and links").click();
     await page.getByLabelText("Name of the computer").fill("Desk Mac");
     await button("Make a link").click();
     const command = words(`~/.local/bin/bluebox connect BLUE-2600 --cloud ${window.location.origin}`);
@@ -197,14 +267,16 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("Let Travel helper use Desk Mac?")).toBeVisible();
     await expect.element(words("agent.example")).toBeVisible();
     await expect.element(words("Prepare calls, without dialing them, and see how those calls end, but only if you also allowed that")).toBeVisible();
-    for (const never of ["Dial a call", "Copy a voice", "Read your contacts"]) {
-      await expect.element(page.getByText(never, { exact: true })).toBeVisible();
+    const rights = page.getByRole("region", { name: "Allow an agent" }).getByRole("list");
+    for (const never of ["Call people for you, without asking you again", "Copy a voice", "Read your contacts"]) {
+      await expect.element(rights.nth(1).getByText(never, { exact: true })).toBeVisible();
+      expect(rights.nth(0).getByText(never).elements()).toHaveLength(0);
     }
     await looksRight();
     await button("Allow").click();
     await vi.waitFor(() => expect(left.at(-1)).toBe("https://agent.example/done?code=1"));
 
-    open("/account");
+    open("/keys");
     await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
     await button("Remove the agent Travel helper").click();
     await looksRight();
@@ -220,11 +292,11 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await button("Make a key").click();
     await expect.element(page.getByText(NEW_KEY, { exact: true })).toBeVisible();
     await expect.element(words(`curl ${window.location.origin}/v1/audio/speech -H "Authorization: Bearer YOUR_KEY"`)).toBeVisible();
-    await expect.element(words("Voices: asteria, luna, stella,")).toBeVisible();
-    await expect.element(words("Up to 2,000 letters in one request. Sound is WAV only, and a file can have up to 10 MB.")).toBeVisible();
+    await expect.element(words("Without voice your newest voice speaks.")).toBeVisible();
+    await expect.element(words("Up to 2,000 letters in one request. A sound file you send can have up to 10 MB.")).toBeVisible();
     await expect.element(words("we cannot show it again")).toBeVisible();
     await looksRight();
-    open("/account");
+    open("/keys");
     await expect.element(words("ends in 9f27, never used")).toBeVisible();
     expect(page.getByText(NEW_KEY, { exact: true }).elements()).toHaveLength(0);
     await button("Remove the key Laptop").click();
@@ -234,6 +306,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await button("Yes, remove it").click();
     await vi.waitFor(() => expect(page.getByText("Desk Mac", { exact: true }).elements()).toHaveLength(0));
 
+    open("/billing");
     await button("Stop all work").click();
     await expect.element(words("You stopped all work.")).toBeVisible();
     await looksRight();
@@ -286,15 +359,16 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(words("No account is on hold.")).toBeVisible();
     expect(standIn.wallet.frozen).toBe(false);
 
-    open("/prices");
+    open("/plans");
     await expect.element(words("Nothing is for sale right now.")).toBeVisible();
     expect(page.getByRole("link", { name: /^Get / }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: /^Pay / }).elements()).toHaveLength(0);
     open("/billing");
     await expect.element(words("Nothing is for sale right now.")).toBeVisible();
     expect(page.getByRole("button", { name: /at Stripe$/ }).elements()).toHaveLength(0);
   });
 
-  test.each(["/", "/run", "/terms", "/privacy", "/console"])("%s can be read", async (path) => {
+  test.each(["/", "/plans", "/developers", "/run", "/terms", "/privacy", "/console", "/sign-in"])("%s can be read", async (path) => {
     open(path);
     await looksRight();
   });
@@ -371,7 +445,7 @@ describe("When something goes wrong", () => {
       await expect.element(words("Work is stopped for everybody right now.")).toBeVisible();
       standIn.desk.stopped = false;
       open(address);
-      await expect.element(words(address === "/account" ? "Left to spend" : "You have no plan.")).toBeVisible();
+      await expect.element(words("You have no plan.")).toBeVisible();
       expect(words("Work is stopped for everybody").elements()).toHaveLength(0);
     }
   });
@@ -382,7 +456,7 @@ describe("When something goes wrong", () => {
     for (const width of [320, 360, 390, 1280]) {
       await page.viewport(width, 844);
       open("/account");
-      const [left, used] = [page.getByText("$24.93937", { exact: true }), page.getByText("$0.06063 of $10", { exact: true })];
+      const [left, used] = [page.getByText("$24.93937", { exact: true }), page.getByText("$0.06063", { exact: true })];
       await expect.element(left).toBeVisible();
       const drawn = (element: Element) => {
         const range = document.createRange();
@@ -397,12 +471,14 @@ describe("When something goes wrong", () => {
   test("an old sign-in is told to sign in again before it makes a key or adds a passkey", async () => {
     standIn.signedIn = { ...standIn.enter("ann@example.com"), mayAddKeys: false };
     open("/account");
-    await expect.element(words("A new key needs a sign-in from the last hour.")).toBeVisible();
     await expect.element(words("A new passkey needs a sign-in from the last hour.")).toBeVisible();
+    open("/keys");
+    await expect.element(words("A new key needs a sign-in from the last hour.")).toBeVisible();
     expect(page.getByLabelText("Name of the key").elements()).toHaveLength(0);
-    await link("Sign in again").first().click();
+    await link("Sign in again").click();
     await signIn("ann@example.com");
     await expect.element(page.getByLabelText("Name of the key")).toBeVisible();
+    open("/account");
     await button("Sign out on every device").click();
     await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
     expect(standIn.signedIn).toBeNull();
@@ -415,12 +491,12 @@ describe("When something goes wrong", () => {
     await button("Pay for Link at Stripe").click();
     await vi.waitFor(() => expect(left).toHaveLength(1));
     standIn.pay("cs_1");
-    open("/account");
+    open("/keys");
     await page.getByLabelText("Name of the computer").fill("Desk Mac");
     await button("Make a link").click();
     await expect.element(words("BLUE-2600")).toBeVisible();
     standIn.connectComputer();
-    open("/account");
+    open("/keys");
     await button("Move the link Desk Mac to another computer").click();
     await expect.element(words("The computer connected now stops as soon as the new one connects.")).toBeVisible();
     expect(standIn.seen).not.toContain("POST /api/cloud/links/lnk_2/code");
@@ -454,17 +530,17 @@ describe("When something goes wrong", () => {
         { ...line, kind: "hold", meter: "SpokenLetters", units: 2_000, amount: 60_000 },
         { ...line, kind: "setting" },
         { ...line, kind: "release" },
-        { ...line, kind: "finish", meter: "SpokenLetters", units: 1_234, amount: 37_020 },
+        { ...line, kind: "finish", meter: "SpokenLetters", units: 1_234, amount: 123_400 },
         { ...line, kind: "payment", amount: -5_000_000 },
         { ...line, kind: "payment", amount: 10_000_000 },
       ],
     };
     open("/account");
     await expect.element(words("$0.06 is set aside for work that is running now.")).toBeVisible();
-    const charges = page.getByRole("region", { name: "Charges" }).getByRole("listitem").elements();
+    const charges = page.getByRole("region", { name: "Payments" }).getByRole("listitem").elements();
     expect(charges.map((item) => [item.firstChild?.firstChild?.textContent, item.lastChild?.textContent])).toEqual([
       ["A job did not finish. Nothing was charged", "$0.00"],
-      ["Speaking, 1,234 letters", "-$0.03702"],
+      ["Speaking, 1,234 letters", "-$0.1234"],
       ["Money taken back out", "-$5.00"],
       ["Money added", "$10.00"],
     ]);
@@ -491,7 +567,7 @@ describe("When something goes wrong", () => {
       standIn.signedIn = null;
       open(`/sign-in?next=${encodeURIComponent(next)}`);
       await signIn("ann@example.com");
-      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/account`));
+      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/create`));
     }
   });
 
@@ -514,6 +590,237 @@ describe("When something goes wrong", () => {
   });
 });
 
+describe("Making and using a voice", () => {
+  beforeEach(() => page.viewport(390, 844));
+
+  test("the microphone is on only while it records, and a sign-in that ran out keeps the recording", async () => {
+    const context = new AudioContext();
+    const tone = context.createOscillator();
+    const target = context.createMediaStreamDestination();
+    tone.connect(target);
+    tone.start();
+    const [track] = target.stream.getAudioTracks();
+    const ask = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(target.stream);
+    standIn.enter("ann@example.com");
+    open("/voice");
+    await expect.element(button("Start recording")).toBeVisible();
+    expect(ask).not.toHaveBeenCalled();
+    await button("Start recording").click();
+    await expect.element(page.getByText("0:09", { exact: true }), { timeout: 15_000 }).toBeVisible();
+    expect(track?.readyState).toBe("live");
+    await looksRight();
+    await button("Stop").click();
+    await expect.element(words("Does this sound like you?")).toBeVisible();
+    expect(track?.readyState).toBe("ended");
+    await expect.element(page.getByRole("button", { name: /^Play my recording \(0:(?:09|1\d)\)$/ })).toBeVisible();
+    await context.close();
+
+    await page.getByRole("button", { name: /^Play my recording/ }).click();
+    await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+    standIn.signedIn = null;
+    await button("Make my voice").click();
+    await expect.element(words("Your recording is still here. You don't need to read it again.")).toBeVisible();
+    await signIn("ann@example.com");
+    await expect.element(words("Does this sound like you?")).toBeVisible();
+    await page.getByRole("button", { name: /^Play my recording/ }).click();
+    await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+    await button("Make my voice").click();
+    await expect.element(words("Here you are.")).toBeVisible();
+    expect(ask).toHaveBeenCalledTimes(1);
+    const [copy] = standIn.copies;
+    const wav = new DataView(copy?.file ?? new ArrayBuffer(44));
+    expect([wav.getUint16(20, true), wav.getUint16(22, true), wav.getUint32(24, true), wav.getUint16(34, true)]).toEqual([1, 1, CLOUD_LIMITS.speechSampleRate, 16]);
+    expect(wav.byteLength).toBeGreaterThan(CLOUD_LIMITS.voiceClipLeastSeconds * CLOUD_LIMITS.speechSampleRate * 2);
+  });
+
+  test("a microphone that starts late is waited for, and the clock counts only what was recorded", async () => {
+    const context = new AudioContext();
+    await context.suspend();
+    const tone = context.createOscillator();
+    const target = context.createMediaStreamDestination();
+    tone.connect(target);
+    tone.start();
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(target.stream);
+    standIn.enter("ann@example.com");
+    open("/voice");
+    await button("Start recording").click();
+    await expect.element(words("One moment. Your microphone is starting.")).toBeVisible();
+    const since = performance.now();
+    await vi.waitFor(() => expect(performance.now() - since).toBeGreaterThan(2_500), { timeout: 5_000 });
+    expect(words("Start reading.").elements()).toHaveLength(0);
+    await expect.element(page.getByText("0:00", { exact: true })).toBeVisible();
+    await looksRight();
+    await context.resume();
+    await expect.element(words("We are listening. Start reading.")).toBeVisible();
+    await expect.element(page.getByText("0:01", { exact: true })).toBeVisible();
+    await button("Start over").click();
+    await context.close();
+  });
+
+  test.each([
+    { letters: "wide", size: "100%", widths: [320, 360, 375, 412], high: 66 },
+    { letters: "usual", size: "130%", widths: [375, 412], high: 85 },
+  ] as const)("the first row stays one row with $letters letters at $size", async ({ letters, size, widths, high }) => {
+    const back = await useLetters(letters);
+    document.documentElement.style.fontSize = size;
+    const found: string[] = [];
+    try {
+      for (const email of ["", "ann@example.com", OWNER]) {
+        standIn = new StandIn(window.location.origin);
+        if (email !== "") standIn.enter(email);
+        open("/plans");
+        await expect.element(page.getByRole("link", { name: email === "" ? "Sign in" : "Account", exact: true })).toBeVisible();
+        for (const width of widths) {
+          await page.viewport(width, 812);
+          const header = document.querySelector("header");
+          const cut = Array.from(header?.querySelectorAll("nav a") ?? []).filter((each) => each.checkVisibility() && each.getBoundingClientRect().right > width);
+          if (header === null || header.offsetHeight > high || cut.length > 0) found.push(`${email} at ${String(width)}: ${String(header?.offsetHeight)}`);
+        }
+      }
+      expect(found).toEqual([]);
+    } finally {
+      document.documentElement.style.fontSize = "";
+      back();
+    }
+  });
+
+  test.each([
+    ["NotAllowedError", "Your browser is blocking the microphone."],
+    ["NotFoundError", "We can't find a microphone."],
+    ["NotReadableError", "Another app is using your microphone."],
+  ])("a microphone that gives %s says what to do next", async (name, says) => {
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockRejectedValue(new DOMException("no", name));
+    standIn.enter("ann@example.com");
+    open("/voice");
+    await button("Start recording").click();
+    await expect.element(words(says)).toBeVisible();
+    await expect.element(button("Try again")).toBeEnabled();
+    await looksRight();
+  });
+
+  test("a recording that is too short or not a sound never leaves the browser", async () => {
+    standIn.enter("ann@example.com");
+    open("/voice");
+    await chooseRecording(4);
+    await expect.element(words("That was too short.")).toBeVisible();
+    await button("Record again").click();
+    await page.getByText("I want to record with another app").click();
+    await page.getByLabelText(/^Read the same text out loud/).upload(new File(["not a sound"], "me.wav", { type: "audio/wav" }));
+    await expect.element(words("We can't open this recording.")).toBeVisible();
+    expect(standIn.copies).toHaveLength(0);
+  });
+
+  test("a sentence that was not heard is read again, and an old sentence is replaced by a new one", async () => {
+    standIn.enter("ann@example.com");
+    standIn.nextCopy = { refused: "VOICE_CHECK" };
+    open("/voice");
+    await copyMyVoice();
+    await expect.element(words("We could not hear the sentence. Read it again, a little slower.")).toBeVisible();
+    await looksRight();
+    await button("Record again").click();
+    standIn.nextCopy = { refused: "VOICE_CHECK", check: "quiet" };
+    await copyMyVoice();
+    await expect.element(words("We could hardly hear you.")).toBeVisible();
+    await button("Record again").click();
+    standIn.nextCopy = { refused: "NOT_FOUND", why: "This sentence cannot be used any more. Ask for a new one and record again." };
+    const sentences = () => standIn.seen.filter((seen) => seen === "POST /api/cloud/voices/sentence").length;
+    await copyMyVoice();
+    await expect.element(words("This sentence cannot be used any more.")).toBeVisible();
+    expect(sentences()).toBe(1);
+    await button("Record again").click();
+    await vi.waitFor(() => expect(sentences()).toBe(2));
+    await copyMyVoice();
+    await expect.element(words("Here you are.")).toBeVisible();
+    expect(new Set(standIn.copies.map(({ sentenceId }) => sentenceId)).size).toBe(2);
+  });
+
+  test("recording again before paying replaces the one voice, and only after the new recording is agreed to", async () => {
+    standIn.enter("ann@example.com");
+    const before = standIn.addVoice();
+    open("/voice");
+    await button("Not quite, record again").click();
+    await chooseRecording(9);
+    await page.getByRole("button", { name: /^Play my recording/ }).click();
+    await expect.element(words("The new voice takes the place of My voice.")).toBeVisible();
+    expect(standIn.voices).toEqual([before]);
+    await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+    await button("Make my voice").click();
+    await expect.element(words("Here you are.")).toBeVisible();
+    expect(standIn.voices).toHaveLength(1);
+    expect(standIn.voices[0]?.id).not.toBe(before.id);
+  });
+
+  test("a plan with more voices lets a person add one with a name and choose it when typing", async () => {
+    customer("Creator");
+    standIn.addVoice();
+    open("/voice");
+    await button("Add another voice").click();
+    await chooseRecording(9);
+    await page.getByRole("button", { name: /^Play my recording/ }).click();
+    await page.getByLabelText("Name of this voice").fill("Radio voice");
+    await page.getByLabelText(/^This is my own voice, I am 18 or older/).click();
+    await button("Make my voice").click();
+    await expect.element(page.getByRole("heading", { name: "Radio voice" })).toBeVisible();
+    const old = standIn.voices.find(({ name }) => name === "My voice");
+    open("/create");
+    await page.getByLabelText("Voice", { exact: true }).selectOptions("My voice");
+    await page.getByLabelText("Your words").fill("Hello");
+    await button("Speak it").click();
+    await expect.element(link("Save the sound file")).toBeVisible();
+    expect(standIn.spoken).toEqual([{ text: "Hello", voiceId: old?.id }]);
+  });
+
+  test("a text that is too long is not sent, and a sound that fails says what was charged", async () => {
+    customer("Starter");
+    standIn.addVoice();
+    open("/create");
+    const box = page.getByLabelText("Your words");
+    await box.fill("a".repeat(2_001));
+    await expect.element(words("That's a bit long. Keep it under 2,000 letters. You have 2,001.")).toBeVisible();
+    await expect.element(button("Speak it")).toBeDisabled();
+    await box.fill("Hello there");
+    standIn.nextSound = { refused: "PROVIDER_FAILED" };
+    await button("Speak it").click();
+    await expect.element(words("That didn't work. Nothing was charged. Try again.")).toBeVisible();
+    standIn.nextSound = "breaks";
+    await button("Speak it").click();
+    await expect.element(words("The sound broke off. If that was our fault, nothing was charged.")).toBeVisible();
+    expect(link("Save the sound file").elements()).toHaveLength(0);
+    await expect.element(words("About 90 minutes left")).toBeVisible();
+    await button("Speak it").click();
+    await expect.element(link("Save the sound file")).toBeVisible();
+    expect(standIn.wallet.left).toBe(9_000_000 - 1_100);
+  });
+
+  test("without a voice, a plan or minutes the typing page shows the one next step", async () => {
+    standIn.enter("ann@example.com");
+    open("/create");
+    await expect.element(words("First, make your voice")).toBeVisible();
+    await looksRight();
+    standIn.addVoice();
+    open("/create");
+    await expect.element(link("See the plans")).toHaveAttribute("href", "/plans");
+    customer("Starter");
+    standIn.wallet = { ...standIn.wallet, left: 0 };
+    open("/create");
+    await expect.element(words("You've used all your minutes")).toBeVisible();
+    await expect.element(link("Get more now")).toHaveAttribute("href", "/plans#more");
+    await looksRight();
+    open("/plans");
+    await button("Add $10").click();
+    await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session="));
+    expect(page.getByRole("button", { name: /^Pay / }).elements()).toHaveLength(0);
+  });
+
+  test("copying that is closed says so, and offers no recording", async () => {
+    standIn.enter("ann@example.com");
+    standIn.sentenceRefused = { refused: "NOT_OPEN" };
+    open("/voice");
+    await expect.element(words("This is not open yet.")).toBeVisible();
+    expect(button("Start recording").elements()).toHaveLength(0);
+  });
+});
+
 describe("Passkeys", () => {
   test("a device adds one, signs in with it and takes it away", async () => {
     await page.viewport(1280, 900);
@@ -531,16 +838,17 @@ describe("Passkeys", () => {
     try {
       standIn.enter("ann@example.com");
       open("/account");
-      await page.getByLabelText("Name of the passkey").fill("This laptop");
-      await button("Add a passkey").click();
+      await page.getByLabelText("Name of this device").fill("This laptop");
+      await button("Switch it on").click();
       await expect.element(button("Remove the passkey This laptop")).toBeVisible();
       await button("Sign out").click();
       await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
       expect(standIn.signedIn).toBeNull();
 
       open("/sign-in");
-      await button("Sign in with a passkey").click();
-      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/account`));
+      await button("Use my face or fingerprint").click();
+      await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/create`));
+      open("/account");
       await expect.element(words("Signed in as ann@example.com")).toBeVisible();
       await button("Remove the passkey This laptop").click();
       await button("Yes, remove it").click();
@@ -598,14 +906,16 @@ describe("On a person's own computer", () => {
       return Promise.resolve(Response.json({ service: "bluebox", link }));
     });
     vi.stubEnv("VITE_BLUEBOX_HOSTED_URL", "https://cloud.example.com");
-    open("/prices");
-    await expect.element(words("It sells nothing, and it never calls us unless you link it.")).toBeVisible();
+    open("/plans");
+    await expect.element(words("It sells nothing, and it calls us only when you link it or give it your key for calls.")).toBeVisible();
     link = { address: "https://cloud.example.com/mcp/lnk_1", connected: true, allowed: ["VoiceRead"] };
-    open("/prices");
+    open("/plans");
     await expect.element(words("It is linked to the hosted service, because you set that up.")).toBeVisible();
     expect(page.getByRole("link", { name: /^Get |hosted service/ }).elements()).toHaveLength(0);
-    open("/account");
-    await expect.element(words("There are no accounts here")).toBeVisible();
+    for (const address of ["/account", "/voice", "/create", "/keys"]) {
+      open(address);
+      await expect.element(words("There are no accounts here")).toBeVisible();
+    }
     expect(new Set(asked)).toEqual(new Set(["/health", "/api/console/snapshot"]));
     vi.unstubAllEnvs();
   });

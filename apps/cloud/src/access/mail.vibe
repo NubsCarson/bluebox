@@ -8,9 +8,23 @@ export function mailWorks(env: Env): boolean {
   return env.CLOUD_MAIL_FROM !== "" && (standInAddress(env.CLOUD_MAIL_API) !== undefined || env.MAIL !== undefined)
 }
 
+export effect function sendMail(
+  env: Env,
+  letter: { readonly to: string; readonly subject: string; readonly text: string },
+): boolean!! {
+  const mail = { from: env.CLOUD_MAIL_FROM, ...letter }
+  const standIn = standInAddress(env.CLOUD_MAIL_API)
+  return tryPromise(async () => {
+    if (standIn === undefined) {
+      await env.MAIL?.send(mail)
+      return true
+    }
+    return (await postJson(standIn, mail)).ok
+  }) catch () => false
+}
+
 export effect function sendCode(env: Env, to: string, code: string, now: number): void!! {
-  const mail = {
-    from: env.CLOUD_MAIL_FROM,
+  const sent = try sendMail(env, {
     to,
     subject: "Your Bluebox code",
     text: [
@@ -19,16 +33,7 @@ export effect function sendCode(env: Env, to: string, code: string, now: number)
       `Type it on ${new URL(env.CLOUD_PUBLIC_URL).host}. It works once, for ten minutes.`,
       "If you did not ask for it, do nothing. Never give this code to anybody.",
     ].join("\n"),
-  }
-  const standIn = standInAddress(env.CLOUD_MAIL_API)
-  const sent =
-    tryPromise(async () => {
-      if (standIn === undefined) {
-        await env.MAIL?.send(mail)
-        return true
-      }
-      return (await postJson(standIn, mail)).ok
-    }) catch () => false
+  })
   if (!sent) {
     try tellOwner(
       env.DB,

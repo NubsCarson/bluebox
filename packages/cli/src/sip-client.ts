@@ -26,6 +26,8 @@ import {
   ensureLiveCallRecord,
   watchCallStop,
 } from "./context.ts";
+import { NO_NAME_MESSAGE, readCallerName, sayOnlyWhoItIs } from "./first-words.ts";
+import type { HostedCall } from "./hosted-call.ts";
 import { createPhoneConversation, type PhoneConversation } from "./phone-line.ts";
 import type { CallerRelay } from "./relay.ts";
 
@@ -59,6 +61,9 @@ export interface SipDigestInput {
 export interface SipCallOptions {
   readonly store: BlueboxStoreHandle;
   readonly voiceClient: VoiceClient;
+  readonly hosted?: HostedCall;
+  readonly callerName?: string;
+  readonly onPlaced?: (callId: string) => void;
   readonly relayHub?: CallerRelay;
   readonly sipHost: string;
   readonly picked?: readonly string[];
@@ -71,7 +76,9 @@ export interface SipCallOptions {
   readonly toNumber: string;
   readonly voiceId?: string;
   readonly objective?: string;
+  readonly holdMinutes?: number;
   readonly approvals: ApprovalDesk;
+  readonly startedAfterStop?: string;
   readonly llmUrl?: string;
   readonly llmModel?: string;
   readonly answerTimeoutMs?: number;
@@ -419,6 +426,7 @@ interface SipDialogContext {
   authTried: boolean;
   byeAuthTried: boolean;
   failureMessage?: string;
+  outcome?: string;
 }
 
 function makeSignal(): { readonly promise: Promise<void>; readonly resolve: () => void } {
@@ -722,6 +730,7 @@ function attachSipRtpPipeline(params: {
   readonly rtpSock: dgram.Socket;
   readonly voiceId: string;
   readonly objective: string;
+  readonly callerName: string;
   readonly getRemoteMedia: () => { readonly host: string; readonly port: number } | undefined;
   readonly hangUp: (reason: string) => void;
 }): PhoneConversation {
@@ -730,6 +739,7 @@ function attachSipRtpPipeline(params: {
   let rtpSeq = crypto.randomInt(0, 65535);
   let rtpTs = crypto.randomInt(0, 0x7fffffff);
   let speaking = false;
+  let wasQuiet = true;
 
   const sendFrame = async (frame: Uint8Array, marker: boolean) => {
     const remoteMedia = getRemoteMedia();
@@ -746,19 +756,27 @@ function attachSipRtpPipeline(params: {
       if (speaking) {
         await Effect.runPromise(Effect.sleep(Duration.millis(20)));
       } else {
+        wasQuiet = true;
         await sendFrame(SILENT_FRAME, false);
       }
     }
   };
 
+  const { hosted } = options;
   const conversation = createPhoneConversation({
     store: options.store,
     voiceClient: options.voiceClient,
+    ...(hosted ? { openHosted: () => Promise.resolve(hosted) } : {}),
+    first: hosted?.first ?? sayOnlyWhoItIs(params.callerName),
     relayHub: options.relayHub,
     call: { callId: dialog.sipCallId, voiceId: params.voiceId, objective: params.objective },
     brain: {
       ...(options.llmUrl ? { explicitUrl: options.llmUrl } : {}),
       ...(options.llmModel ? { explicitModel: options.llmModel } : {}),
+    },
+    ...(options.holdMinutes === undefined ? {} : { holdMinutes: options.holdMinutes }),
+    onOutcome: (outcome) => {
+      dialog.outcome = outcome;
     },
     isOpen: () => !dialog.ended,
     onTurn: (speaker, text) => dialog.log(`[${speaker === "TurnAgent" ? "AI" : "CALLER"}] ${text}`),
@@ -772,7 +790,9 @@ function attachSipRtpPipeline(params: {
       speaking = true;
       try {
         for (let off = 0; off < ulaw.length && !dialog.ended; off += 160) {
-          await sendFrame(ulaw.subarray(off, off + 160), off === 0);
+          const startsTalking = wasQuiet;
+          wasQuiet = false;
+          await sendFrame(ulaw.subarray(off, off + 160), startsTalking);
         }
       } finally {
         speaking = false;
@@ -800,12 +820,13 @@ function describeSipCall(
   destination: string,
   text: string,
 ): ApprovalSubject {
-  const brainUrl = chosenBrainUrl(options.llmUrl);
+  const brainUrl = options.hosted === undefined ? chosenBrainUrl(options.llmUrl) : undefined;
   return {
     action: "call",
     destination,
     text,
     mode: "Carrier",
+    ...(options.startedAfterStop === undefined ? {} : { startedAfterStop: options.startedAfterStop }),
     picked: [
       ...(brainUrl === undefined ? [] : [`language model ${brainUrl}`]),
       ...(options.picked ?? []),
@@ -837,6 +858,8 @@ export async function dialSipCall(
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
 
+  const callerName = options.callerName ?? readCallerName(options.store.dataDir);
+  if (callerName === "") return { ok: false, message: NO_NAME_MESSAGE };
   const objective = options.objective ?? GENERAL_CALL_TASK;
   const decision = await approveLiveDial(
     options.store,
@@ -845,7 +868,7 @@ export async function dialSipCall(
     options.unchanged,
   );
   if (!decision.allowed) {
-    return { ok: false, message: `SIP dial to ${normalized} blocked by policy: ${decision.reason}` };
+    return { ok: false, message: decision.detail };
   }
 
   let resolvedSipIp: string;
@@ -1008,6 +1031,7 @@ export async function dialSipCall(
       rtpSock,
       voiceId,
       objective,
+      callerName,
       getRemoteMedia: () => remoteMedia,
       hangUp,
     });
@@ -1035,6 +1059,7 @@ export async function dialSipCall(
         log(`[bluebox] Dialing SIP ${normalized} via ${sipHost}:${String(sipPort)}...`);
         invitedAt = Date.now();
         sendSip(initialInvite);
+        options.onPlaced?.(sipCallId);
       } else {
         dialog.failureMessage = mayDial ? "This prepared call was used already. Prepare it again to call again." : NOT_APPROVED_MESSAGE;
         closeSipLine(dialog);
@@ -1061,7 +1086,7 @@ export async function dialSipCall(
         ...callRecord,
         status: dialog.failureMessage ? "CallFailed" : stoppedBy !== "" ? "CallKilled" : "CallCompleted",
         turnCount: voice.turnCount(),
-        outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : overOutcome),
+        outcome: dialog.failureMessage ?? (stoppedBy !== "" ? `stopped: ${stoppedBy}` : (dialog.outcome ?? overOutcome)),
         unconfirmed,
       });
     }

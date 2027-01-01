@@ -1,0 +1,17 @@
+// spec/cloud/voices.md, "Story: Speak with my own copied voice"
+import { CLOUD_LIMITS } from "@bluebox/core"
+import { Refused } from "../http.vibe"
+
+export effect function readText(value: unknown, field: string): string!Refused {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Refused({ code: "BAD_REQUEST", why: `Put the text to speak in "${field}".` })
+  }
+  const letters = Array.from(value).length
+  if (letters > CLOUD_LIMITS.speechLetters) {
+    throw new Refused({
+      code: "TOO_LARGE",
+      why: `This text has ${letters} letters. The most in one request is ${CLOUD_LIMITS.speechLetters}.`,
+    })
+  }
+  return value
+}

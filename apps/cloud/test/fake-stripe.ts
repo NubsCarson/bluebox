@@ -7,8 +7,9 @@ export const FAKE_WEBHOOK_SECRET = "fake-webhook-secret";
 
 export const FAKE_PRICES = {
   STRIPE_PRICE_LINK_MONTHLY: "price_link",
-  STRIPE_PRICE_PRO_MONTHLY: "price_pro",
-  STRIPE_PRICE_SCALE_MONTHLY: "price_scale",
+  STRIPE_PRICE_STARTER_MONTHLY: "price_starter",
+  STRIPE_PRICE_CREATOR_MONTHLY: "price_creator",
+  STRIPE_PRICE_STUDIO_MONTHLY: "price_studio",
   STRIPE_PRICE_TOPUP_10: "price_topup10",
   STRIPE_PRICE_TOPUP_25: "price_topup25",
 } as const;
@@ -125,8 +126,9 @@ export class FakeStripe {
 
   constructor() {
     this.addPrice("price_link", 500, true);
-    this.addPrice("price_pro", 2000, true);
-    this.addPrice("price_scale", 6000, true);
+    this.addPrice("price_starter", 900, true);
+    this.addPrice("price_creator", 1900, true);
+    this.addPrice("price_studio", 3900, true);
     this.addPrice("price_topup10", 1000, false);
     this.addPrice("price_topup25", 2500, false);
     this.addPrice("price_elsewhere", 2000, false);

@@ -1,0 +1,11 @@
+{
+  "fill" : { "automatic-gradient" : "srgb:0.10000,0.38000,0.92000,1.00000" },
+  "groups" : [
+    {
+      "layers" : [ { "image-name" : "1-keys.svg", "name" : "1-keys" } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.4 },
+      "translucency" : { "enabled" : true, "value" : 0.25 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

@@ -1,7 +1,9 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
-import type { D1Database } from "@cloudflare/workers-types"
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
-import { one } from "../db.vibe"
+import { findsADay, houseFindsADay, wishesADay } from "../../gen/cloud__find.ts"
+import { checksADay, copiesADay, houseCopiesADay, previewsADay } from "../../gen/cloud__voices.ts"
+import { one, sql, together } from "../db.vibe"
 import { Refused, type Asked } from "../http.vibe"
 
 const TEN_MINUTES = 600
@@ -25,15 +27,29 @@ const MOST_TRIES = {
   "new-way-in": { seconds: HOUR, most: 60 },
   "wallet-change": { seconds: TEN_MINUTES, most: 30 },
   "job-failed": { seconds: DAY, most: 100 },
+  "voice-sentence": { seconds: TEN_MINUTES, most: 30 },
+  "voice-check": { seconds: DAY, most: checksADay },
+  "voice-copy": { seconds: DAY, most: copiesADay },
+  "voice-copy-house": { seconds: DAY, most: houseCopiesADay },
+  "voice-preview": { seconds: DAY, most: previewsADay },
+  "wish-day": { seconds: DAY, most: wishesADay },
+  "find-day": { seconds: DAY, most: findsADay },
+  "find-house": { seconds: DAY, most: houseFindsADay },
   "letters-new-day": { seconds: DAY, most: 200 },
   "letters-day": { seconds: DAY, most: 1_000 },
 } as const
 
 type Kind = keyof typeof MOST_TRIES
 
-function counterOf(kind: Kind, who: string, now: number): readonly [string, number] {
+const FAILED: Kind = "job-failed"
+
+function windowOf(kind: Kind, now: number): number {
   const { seconds } = MOST_TRIES[kind]
-  return [`${kind}:${sha256Hex(who)}`, Math.floor(now / seconds) * seconds]
+  return Math.floor(now / seconds) * seconds
+}
+
+function counterOf(kind: Kind, who: string, now: number): readonly [string, number] {
+  return [`${kind}:${kind === FAILED ? who : sha256Hex(who)}`, windowOf(kind, now)]
 }
 
 export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
@@ -47,14 +63,22 @@ export effect function hasRoom(db: D1Database, kind: Kind, who: string, now: num
   return counted !== null
 }
 
-export effect function isUsedUp(db: D1Database, kind: Kind, who: string, now: number): boolean!! {
-  const full = try one(
+export effect function giveBack(db: D1Database, kind: Kind, who: string, now: number): void!! {
+  const counter = counterOf(kind, who, now)
+  try together(db, [
+    sql(db, "DELETE FROM tries WHERE what = ? AND window = ? AND count = 1", ...counter),
+    sql(db, "UPDATE tries SET count = count - 1 WHERE what = ? AND window = ? AND count > 1", ...counter),
+  ])
+}
+
+export function failedTooOften(db: D1Database, account: string, value: string, now: number): D1PreparedStatement {
+  return sql(
     db,
-    "SELECT 1 FROM tries WHERE what = ? AND window = ? AND count >= ?",
-    ...counterOf(kind, who, now),
-    MOST_TRIES[kind].most,
+    `SELECT 1 FROM tries WHERE what = '${FAILED}:' || ${account} AND window = ? AND count >= ?`,
+    value,
+    windowOf(FAILED, now),
+    MOST_TRIES[FAILED].most,
   )
-  return full !== null
 }
 
 export effect function countTry(asked: Asked, kind: Kind, who = visitor(asked)): void!Refused {

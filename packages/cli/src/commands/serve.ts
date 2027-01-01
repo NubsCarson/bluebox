@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { HttpResponseSpec, RawHttpRequest } from "@bluebox/mcp";
+import type { ChatRelayHub } from "@bluebox/phone";
 import type { VoiceClient } from "@bluebox/voice";
-import { defineCommand, parsePortFlag } from "../runner.ts";
+import { LOCAL_FLAG, defineCommand, parsePortFlag, refuseLocalFlags } from "../runner.ts";
 
 function contentTypeForPath(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -175,6 +176,7 @@ async function runServeSmokeVerification(params: {
   readonly cartesiaVersion: string;
   readonly defaultVoiceId: string;
   readonly consoleKey: string;
+  readonly checksSpeech: boolean;
 }) {
   const healthRes = await fetch(`${params.url}/health`);
   const skillRes = await fetch(`${params.url}/SKILL.md`);
@@ -195,7 +197,9 @@ async function runServeSmokeVerification(params: {
     headers: { "content-type": "application/json", "X-Bluebox-Console": params.consoleKey },
     body: JSON.stringify({ action: "setRequireDisclosure", payload: { required: requireDisclosure } }),
   });
-  const ttsRes = await fetch(`${params.url}/tts/bytes`, {
+  const ttsRes = !params.checksSpeech
+    ? await fetch(`${params.url}/voice/health`)
+    : await fetch(`${params.url}/tts/bytes`, {
     method: "POST",
     headers: { "content-type": "application/json", "Cartesia-Version": params.cartesiaVersion },
     body: JSON.stringify({
@@ -217,7 +221,7 @@ async function runServeSmokeVerification(params: {
     actionForbiddenRes.status === 401 &&
     actionOkRes.ok &&
     ttsRes.ok &&
-    ttsBytes.byteLength > 44;
+    (!params.checksSpeech || ttsBytes.byteLength > 44);
 
   const smokeData = {
     url: params.url,
@@ -260,22 +264,67 @@ function validateIssuerUrl(raw: string | undefined): { readonly ok: true; readon
   return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
 }
 
+async function answerRelay(relayHub: ChatRelayHub, request: RawHttpRequest): Promise<HttpResponseSpec> {
+  const [{ tryParseJsonRecord }, { jsonResponse }, { Effect }] = await Promise.all([import("@bluebox/core"), import("@bluebox/mcp"), import("effect")]);
+  const { status, body, headers } = await Effect.runPromise(
+    relayHub.handleHttpRequest({
+      method: request.method,
+      path: request.pathname,
+      headers: request.headers,
+      query: request.searchParams,
+      body: request.rawBody.trim().length > 0 ? tryParseJsonRecord(request.rawBody) : undefined,
+    }),
+  );
+  return jsonResponse(status, body, { ...headers, "x-content-type-options": "nosniff" });
+}
+
+async function makeVoiceWarmup() {
+  const { Effect } = await import("effect");
+  return (probeClient: VoiceClient, machineClient: VoiceClient) =>
+    Effect.gen(function* () {
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const health = yield* probeClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)));
+        if (health !== undefined && health.status !== "warming") {
+          break;
+        }
+        yield* Effect.sleep("250 millis");
+      }
+      yield* machineClient.syncMachine().pipe(Effect.catch(() => Effect.void));
+    });
+}
+
+function describeDoors(url: string, publicUrl: string, hasStreaming: boolean): readonly string[] {
+  return [
+    `Bluebox daemon listening on ${url}`,
+    `  Landing Page:   ${url}/`,
+    '  Control Panel:  run "pnpm bluebox console" on this computer',
+    `  Voice API:      ${url}/tts/bytes${hasStreaming ? " (WS: /tts/websocket, /stt/websocket)" : ""}`,
+    `  MCP OAuth 2.1:  ${url}/mcp`,
+    `  Agent Skill:    ${url}/SKILL.md`,
+    `  Chat Relay:     ${url}/api/relay/{caller,next,reply}`,
+    `  Telephony WS:   ${publicUrl}/api/telephony/{twiml,texml,stream}`,
+  ];
+}
+
 export const serveCommand = defineCommand({
   name: "serve",
-  summary: "Start the unified Bluebox daemon (Cartesia/OpenAI Voice API, Live Chat-Relay, OAuth 2.1 HTTP MCP, Console Airgap API, /SKILL.md, and Console SPA)",
-  usage: "bluebox serve [--host 127.0.0.1] [--port 4290] [--voice-port 4291] [--data-dir ~/.bluebox] [--issuer <url>] [--spawn-voice] [--test-voice] [--console-dir <dir>] [--smoke] [--json]",
+  summary: "Start Bluebox on this computer: the door for your agents, the Control Panel and the bridge to your own phone line. Voice, ears and brain are hosted",
+  usage: "bluebox serve [--host 127.0.0.1] [--port 4290] [--data-dir ~/.bluebox] [--issuer <url>] [--test-voice] [--console-dir <dir>] [--smoke] [--local [--spawn-voice] [--voice-port 4291]] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory (default ~/.bluebox)" },
     host: { kind: "string", description: "Bind host (default 127.0.0.1)" },
     port: { kind: "string", short: "p", description: "Main HTTP/WS port (default 4290; 0 for ephemeral)" },
-    "voice-port": { kind: "string", description: "Warm local voice daemon port (default 4291)" },
+    "voice-port": { kind: "string", description: "Port of the voices on this computer (default 4291, with --local)" },
     issuer: { kind: "string", description: "Public OAuth issuer URL (e.g. Tailscale/Cloudflare Tunnel URL)" },
-    "spawn-voice": { kind: "boolean", description: "Start the local Python voice worker, and start it again when it stops (up to 5 times in a row)" },
+    local: LOCAL_FLAG,
+    "spawn-voice": { kind: "boolean", description: "Start the voices on this computer, and start them again when they stop, up to 5 times in a row (with --local)" },
     "test-voice": { kind: "boolean", description: "Use deterministic in-process WAV/STT engine (for offline dev/tests, without the streaming WebSockets)" },
     "console-dir": { kind: "string", description: "Static directory for built apps/console/dist" },
     smoke: { kind: "boolean", description: "Start server, verify /health, /SKILL.md, /tts/bytes, Console API, and /mcp, then shut down cleanly" },
   },
   run: async ({ flags }, ctx) => {
+    const refused = flags.local ? undefined : refuseLocalFlags(flags, ["spawn-voice", "voice-port"]);
+    if (refused !== undefined) return refused;
     const portCheck = parsePortFlag(flags.port, 4290, { allowZero: true, flagName: "--port" });
     if (!portCheck.ok) {
       return { ok: false, exitCode: 2, message: portCheck.message };
@@ -298,13 +347,19 @@ export const serveCommand = defineCommand({
     }
 
     const [
-      { DEFAULT_VOICE_ID, tryParseJsonRecord },
-      { captureBlueboxMcpLayer, jsonResponse, makeBlueboxRuntimeMcpLayer, startHttpMcpServer },
-      { createApprovalDesk, createChatRelayHub },
+      { DEFAULT_VOICE_ID },
+      { captureBlueboxMcpLayer, makeBlueboxRuntimeMcpLayer, startHttpMcpServer },
+      { createApprovalDesk, createCallOrchestrator, createChatRelayHub },
       { CARTESIA_DEFAULT_VERSION, createVoiceDaemonSupervisor, createVoiceHttpHandler },
       { Effect, Fiber },
       { createLiveCallBrain },
       { createLiveConsoleApiHandler, loadConsoleKey, refuseStranger },
+      { onlyIfTheBrainAnswers, openHostedCall },
+      { whyNoKey },
+      { createAiApps },
+      { createErrands },
+      { clientEntry },
+      { createHomeCalls },
       { describeSwitchOff, keepLinked, switchOffLink },
       { publishRelay },
       { createTelephonyStreamHandler },
@@ -317,24 +372,19 @@ export const serveCommand = defineCommand({
       import("effect"),
       import("./brain.ts"),
       import("../console-api.ts"),
+      import("../hosted-call.ts"),
+      import("../hosted.ts"),
+      import("../ai-apps.ts"),
+      import("../errand.ts"),
+      import("./mcp.ts"),
+      import("../home-calls.ts"),
       import("../link-client.ts"),
       import("../relay.ts"),
       import("../telephony-streams.ts"),
       import("../context.ts"),
     ]);
 
-    const waitForVoiceWarmup = (probeClient: VoiceClient, machineClient: VoiceClient) =>
-      Effect.gen(function* () {
-        for (let attempt = 0; attempt < 120; attempt++) {
-          const health = yield* probeClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)));
-          if (health !== undefined && health.status !== "warming") {
-            break;
-          }
-          yield* Effect.sleep("250 millis");
-        }
-        yield* machineClient.syncMachine().pipe(Effect.catch(() => Effect.void));
-      });
-
+    const waitForVoiceWarmup = await makeVoiceWarmup();
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
     const host = flags.host ?? "127.0.0.1";
     const port = portCheck.value;
@@ -360,6 +410,7 @@ export const serveCommand = defineCommand({
       let watchFiber: typeof warmupFiber;
       let running: { readonly url: string; readonly port: number; readonly close: () => Promise<void> } | undefined;
       let telephonyClose: (() => Promise<void>) | undefined;
+      let home: ReturnType<typeof createHomeCalls> | undefined;
       let link: ReturnType<typeof keepLinked> | undefined;
       let withdrawRelay: (() => void) | undefined;
       let shutdownCompleted = false;
@@ -367,6 +418,7 @@ export const serveCommand = defineCommand({
       const shutdown = async () => {
         if (shutdownCompleted) return;
         shutdownCompleted = true;
+        await home?.close();
         await link?.close();
         withdrawRelay?.();
         for (const fiber of [watchFiber, warmupFiber]) {
@@ -398,7 +450,7 @@ export const serveCommand = defineCommand({
           if (failure === "") {
             watchFiber = Effect.runFork(supervisor.keepRunning((line) => logLine(`${line}\n`)));
           } else {
-            logLine(`Voice is off: ${failure}\n  Run the install line again, or from the source: bash packages/voice/native/setup-voice-env.sh. Then start this command again. Everything else works.\n`);
+            logLine(`Voice is off: ${failure}\n  Install it with: bash packages/voice/native/setup-voice-env.sh --local. Then start this command again. Everything else works.\n`);
           }
         }
 
@@ -407,6 +459,7 @@ export const serveCommand = defineCommand({
           voiceHost: "127.0.0.1",
           voicePort,
           testMode: flags["test-voice"],
+          local: flags.local,
           machine: store.voiceMachine,
         });
         const voiceClientForMcp = createCliVoiceClient({
@@ -414,6 +467,7 @@ export const serveCommand = defineCommand({
           voiceHost: "127.0.0.1",
           voicePort,
           testMode: flags["test-voice"],
+          local: flags.local,
         });
 
         const voiceHttpHandler = createVoiceHttpHandler({
@@ -424,18 +478,25 @@ export const serveCommand = defineCommand({
         const relayHub = await Effect.runPromise(createChatRelayHub());
         const approvals = (ctx.makeApprovalDesk ?? createApprovalDesk)(store);
         const transports = createCliTransports(dataDir, voiceClientForMcp);
+        home = createHomeCalls({ store, approvals, ctx, say: logLine });
+        const errands = createErrands({ store, home, approvals, orchestrator: createCallOrchestrator({ store, relayHub, approvals, transports }) });
         const mcpLayer = makeBlueboxRuntimeMcpLayer({
+          appCalls: errands.forApps,
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
-          brain: await createLiveCallBrain(),
+          brain: await createLiveCallBrain({ dataDir, local: flags.local }),
           approvals,
           transports,
         });
 
         let boundUrl = `http://${host}:${String(port)}`;
         const getPublicBaseUrl = () => publicIssuer ?? boundUrl;
+        const entry = clientEntry(ctx, dataDir);
         const consoleApiHandler = createLiveConsoleApiHandler({
+          home,
+          errands,
+          ...(entry.command === undefined ? {} : { apps: createAiApps({ entry, skill: skillFilePath }) }),
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
@@ -451,6 +512,7 @@ export const serveCommand = defineCommand({
           store,
           voiceClient: voiceClientForMcp,
           relayHub,
+          ...(voiceClientForMcp.mode === "cloud" ? { openHosted: (voiceId, first, goodbyes) => openHostedCall({ dataDir, voiceId, callerName: first.callerName, begin: (service) => onlyIfTheBrainAnswers(service, first), goodbyes }) } : {}),
           getBaseUrl: getPublicBaseUrl,
           onEvent: (line) => logLine(`${line}\n`),
         });
@@ -473,22 +535,7 @@ export const serveCommand = defineCommand({
                 if (telephonyResp !== undefined) {
                   return telephonyResp;
                 }
-                if (request.pathname.startsWith("/api/relay/")) {
-                  const body = request.rawBody.trim().length > 0 ? tryParseJsonRecord(request.rawBody) : undefined;
-                  const relayResp = await Effect.runPromise(
-                    relayHub.handleHttpRequest({
-                      method: request.method,
-                      path: request.pathname,
-                      headers: request.headers,
-                      query: request.searchParams,
-                      body,
-                    }),
-                  );
-                  return jsonResponse(relayResp.status, relayResp.body, {
-                    ...relayResp.headers,
-                    "x-content-type-options": "nosniff",
-                  });
-                }
+                if (request.pathname.startsWith("/api/relay/")) return answerRelay(relayHub, request);
                 const consoleResp = await consoleApiHandler(request);
                 if (consoleResp !== undefined) {
                   return consoleResp;
@@ -506,28 +553,23 @@ export const serveCommand = defineCommand({
           if (supervisor) {
             await Effect.runPromise(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
           }
-          const smokeResult = await runServeSmokeVerification({
+          return await runServeSmokeVerification({
             url: running.url,
             port: running.port,
             cartesiaVersion: CARTESIA_DEFAULT_VERSION,
             defaultVoiceId: DEFAULT_VOICE_ID,
             consoleKey: loadConsoleKey(dataDir),
+            checksSpeech: voiceClientForHttp.mode !== "cloud",
           });
-          return smokeResult;
         }
 
         if (supervisor) {
           warmupFiber = Effect.runFork(waitForVoiceWarmup(voiceClientForMcp, voiceClientForHttp));
         }
 
-        logLine(`Bluebox daemon listening on ${running.url}\n`);
-        logLine(`  Landing Page:   ${running.url}/\n`);
-        logLine(`  Control Panel:  run "pnpm bluebox console" on this computer\n`);
-        logLine(`  Cartesia Voice: ${running.url}/tts/bytes${voiceClientForHttp.mode === "daemon" ? " (WS: /tts/websocket, /stt/websocket)" : ""}\n`);
-        logLine(`  MCP OAuth 2.1:  ${running.url}/mcp\n`);
-        logLine(`  Agent Skill:    ${running.url}/SKILL.md\n`);
-        logLine(`  Chat Relay:     ${running.url}/api/relay/{caller,next,reply}\n`);
-        logLine(`  Telephony WS:   ${getPublicBaseUrl()}/api/telephony/{twiml,texml,stream}\n`);
+        for (const line of describeDoors(running.url, getPublicBaseUrl(), voiceClientForHttp.mode === "daemon")) logLine(`${line}\n`);
+        const missing = voiceClientForHttp.mode === "cloud" ? whyNoKey(dataDir) : "";
+        if (missing !== "") logLine(`${missing}\n`);
         link = keepLinked({
           dataDir,
           tools: await Effect.runPromise(Effect.provide(captureBlueboxMcpLayer(), mcpLayer)),

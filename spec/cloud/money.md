@@ -34,7 +34,7 @@ type Wallet = {
   frozen: bool
 }
 
-pure val jobsAtOnce = 2
+pure val jobsAtOnce = 4
 pure val highestDayLimit = 25000000
 pure val firstWeekDayLimit = 10000000
 
@@ -57,7 +57,7 @@ pure val refundedValues = Set(0, 5000000, 20000000)
 pure val asOfValues = Set(1, 2, 3)
 pure val dayValues = Set(0, 1, 7, 8)
 pure val amountValues = Set(0, 3000, 5000000, 10000000, 20000000)
-pure val holdIdValues = Set(1, 2, 3)
+pure val holdIdValues = Set(1, 2, 3, 4, 5)
 pure val chargeValues = Set(0, 3000, 5000000, 10000000)
 pure val limitValues = Set(-1, 0, 5000000, 25000000, 25000001)
 pure val chargedValues = Set(0, 1000, 2000)
@@ -172,7 +172,9 @@ pure val eval_witness_sometimesUsedMoneyThatWasRefundedIsOwed = (
 
 ### Money is set aside before the work and charged once, only when the work succeeds
 
-The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. Each job has its own number that is never used again, so it is charged at most once. Two jobs may run at the same time.
+The highest price of a job is set aside first. A job the wallet cannot cover is refused before any work starts. When the work succeeds the real price is charged, never more than was set aside. When it fails, or the service stops halfway, all of it goes back. Each job has its own number that is never used again, so it is charged at most once. Four jobs may run at the same time, because one call listens, thinks and speaks at once.
+
+Sound that is sent while it is still being made follows the same rule. The money is set aside first, and the answer starts only when the first sound is there. When no sound comes, everything goes back and the answer says so. The job is charged once, when the last sound has left the voice service, also when the listener has gone by then. Sound that breaks off before its end is not charged at all. Words that come from [the brain](./brain.md) follow the same rule.
 
 ```quint
 pure def dayTotalOn(w: Wallet, day: int): int =
@@ -234,6 +236,19 @@ pure def release(w: Wallet, holdId: int): Wallet = {
   }
 }
 
+type SoundEnd = NoRoom | NoSound | BrokeOff | WholeSound
+
+pure val priceValues = Set(0, 100, 200000)
+
+pure def soundCharge(end: SoundEnd, listenerStayed: bool, price: int): int =
+  if (end == WholeSound) price else 0
+
+pure def lawSoundThatDidNotEndIsNotCharged(end: SoundEnd, listenerStayed: bool, price: int): bool =
+  end != WholeSound implies soundCharge(end, listenerStayed, price) == 0
+
+pure def lawLeavingEarlyChangesNoCharge(end: SoundEnd, price: int): bool =
+  soundCharge(end, true, price) == soundCharge(end, false, price)
+
 pure def alwaysNobodySpendsMoreThanWasPaid(w: Wallet): bool =
   w.used >= 0 and w.used + heldNow(w.holds) <= paidIn(w.payments)
 
@@ -266,8 +281,8 @@ pure def stepOnlyFinishedWorkIsCharged(before: Wallet, via: str, after: Wallet):
 pure def sometimesAllMoneyIsUsed(w: Wallet): bool =
   w.payments.length() == 1 and left(w) == 0 and w.used > 0 and w.holds.length() == 0
 
-pure def sometimesTwoJobsRunAtOnce(w: Wallet): bool =
-  w.holds.length() == 2
+pure def sometimesFourJobsRunAtOnce(w: Wallet): bool =
+  w.holds.length() == 4
 
 pure val eval_witness_sometimesAllMoneyIsUsed = (
   ("recordPayment", "pi_1", 10000000, 0, false, 1, 0),
@@ -275,11 +290,50 @@ pure val eval_witness_sometimesAllMoneyIsUsed = (
   ("finish", 1, 10000000)
 )
 
-pure val eval_witness_sometimesTwoJobsRunAtOnce = (
+pure val eval_witness_sometimesFourJobsRunAtOnce = (
   ("recordPayment", "pi_1", 10000000, 0, false, 1, 0),
+  ("hold", 3000, 0),
+  ("hold", 3000, 0),
   ("hold", 3000, 0),
   ("hold", 3000, 0)
 )
+```
+
+### A full voice service is asked again for a few seconds, and then it costs nobody anything
+
+The voice service makes only so many sounds at once. When it is full, the job waits a quarter of a second and asks again, and each wait is twice as long as the one before. Eight seconds after the first try it stops asking and says in plain words that the voices are busy. That job is not charged, does not count as a failed job, and gives everything back to the day of all customers, because no computer worked for it. Everything else that ends without a whole sound counts as failed.
+
+```quint
+pure val firstWaitMillis = 250
+pure val mostWaitMillis = 8000
+
+pure val lastWaitValues = Set(0, 250, 500, 4000)
+pure val triedForValues = Set(0, 1, 250, 750, 3750, 7750, 7999, 8000, 60000)
+
+pure def nextWaitMillis(lastWait: int, triedFor: int): int = {
+  val wait = if (lastWait < firstWaitMillis) firstWaitMillis else lastWait * 2
+  val rest = mostWaitMillis - triedFor
+  if (rest <= 0) 0
+  else if (wait > rest) rest
+  else wait
+}
+
+pure def countsAsFailed(end: SoundEnd): bool = end == NoSound or end == BrokeOff
+
+pure def lawNobodyWaitsLongerThanEightSeconds(lastWait: int, triedFor: int): bool =
+  triedFor >= 0 implies (
+    nextWaitMillis(lastWait, triedFor) >= 0 and
+    (nextWaitMillis(lastWait, triedFor) > 0 implies triedFor + nextWaitMillis(lastWait, triedFor) <= mostWaitMillis)
+  )
+
+pure def lawEachWaitIsLongerUntilTheTimeIsUp(lastWait: int, triedFor: int): bool =
+  lastWait >= 0 implies (
+    nextWaitMillis(lastWait, triedFor) > lastWait or
+    triedFor + nextWaitMillis(lastWait, triedFor) >= mostWaitMillis
+  )
+
+pure def lawAFullServiceCostsNothing(listenerStayed: bool, price: int): bool =
+  soundCharge(NoRoom, listenerStayed, price) == 0 and not(countsAsFailed(NoRoom))
 ```
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
@@ -352,12 +406,12 @@ pure def lawAPersonWhoOwesNothingIsForgotten(closedDay: int, today: int): bool =
 Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner, until the owner says it is taken care of. What a payment bought is decided once and never again. What a plan is, is kept from the order that opened it. So a price that is taken out of the settings or replaced is no longer sold, and a person who already has that plan keeps getting what they pay for.
 
 ```quint
-pure val listPriceValues = Set(0, 500, 2000)
-pure val unitCentsValues = Set(0, 200, 500, 2000)
+pure val listPriceValues = Set(0, 500, 1900)
+pure val unitCentsValues = Set(0, 190, 500, 1900)
 pure val countValues = Set(0, 1, 2)
 pure val discountValues = Set(0, 500)
-pure val totalValues = Set(0, 2000, 2400)
-pure val receivedValues = Set(0, 1500, 2000, 2400)
+pure val totalValues = Set(0, 1900, 2280)
+pure val receivedValues = Set(0, 1500, 1900, 2280)
 
 pure def isWholePrice(
   listPrice: int,
@@ -374,9 +428,9 @@ pure def isWholePrice(
   total > 0 and
   received >= total
 
-pure val rememberedValues = Set("", "Pro", "Link")
-pure val soldNowValues = Set("", "Pro", "Link")
-pure val soldLaterValues = Set("", "Pro", "Link")
+pure val rememberedValues = Set("", "Creator", "Link")
+pure val soldNowValues = Set("", "Creator", "Link")
+pure val soldLaterValues = Set("", "Creator", "Link")
 
 pure def boughtAs(remembered: str, soldNow: str): str =
   if (remembered != "") remembered else soldNow
