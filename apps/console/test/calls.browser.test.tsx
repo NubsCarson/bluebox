@@ -398,7 +398,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     home.running = false;
     open("/calls");
     await expect.element(title("Calls from your own phone")).toBeVisible();
-    for (const said of ["It says that it is an AI before anything else.", "It calls when you press Go, and only then.", "hang up at any time", "About 7 cents a minute", "$9 is about 120 minutes of calls.", "For now it works only with an iPhone and a Mac with an Apple chip."]) {
+    for (const said of ["It says first for whom it calls: ", "It calls when you press Go, and only then.", "hang up at any time", "About 7 cents a minute", "$9.99 is about 140 minutes of calls.", "For now it works only with an iPhone and a Mac with an Apple chip."]) {
       await expect.element(words(said).first()).toBeVisible();
     }
     await expect.element(link("Download Bluebox")).toHaveAttribute("href", "https://blueboxphone.com/Bluebox.dmg");
@@ -426,7 +426,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await expect.element(button("Make my key")).toBeVisible();
     expect(page.getByText(NEW_KEY, { exact: true }).elements()).toHaveLength(0);
 
-    for (const [path, says] of [["/", "It can call for you, too"], ["/plans", "$9 is about 120 minutes of calls, or about 90 minutes of typed speech."], ["/call", "This website can't call for you."], ["/set-up", "This website can't call for you."]] as const) {
+    for (const [path, says] of [["/", "It can call for you, too"], ["/plans", "$9.99 is about 140 minutes of calls, or about 99 minutes of typed speech."], ["/call", "This website can't call for you."], ["/set-up", "This website can't call for you."]] as const) {
       open(path);
       await expect.element(words(says)).toBeVisible();
       await looksRight();
@@ -663,6 +663,21 @@ describe("Go is the yes", () => {
     expect([asked("wish"), asked("go"), home.calls]).toEqual([1, 0, []]);
   });
 
+  test("a place that was only guessed says so and is called only when the person picks it, also when it is the only one", async () => {
+    home.ready();
+    open("/");
+    await write("gas leak repair", "How soon can you come?");
+    await expect.element(title("Is this the one?")).toBeVisible();
+    await expect.element(words("Not sure this fits.")).toBeVisible();
+    await looksRight();
+    await wait(800);
+    expect([asked("go"), home.calls]).toEqual([0, []]);
+    await press(button("No, somebody else"));
+    await write("Luigi's in Brentwood", TABLE_FOR_4);
+    await expect.element(title("Which one?")).toBeVisible();
+    expect(page.getByText("Not sure this fits.").elements()).toHaveLength(0);
+  });
+
   test("the name it calls for can be changed where it is shown, and nobody is called meanwhile", async () => {
     home.ready();
     open("/");
@@ -733,7 +748,7 @@ describe("Go is the yes", () => {
     home.ready().iPhoneNear = false;
     open("/");
     await write("Mom", DINNER);
-    await expect.element(words("Your Mac can't reach your iPhone, so nobody was called."), AFTER_THE_COUNT).toBeVisible();
+    await expect.element(words("Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi. Nobody was called."), AFTER_THE_COUNT).toBeVisible();
     await expect.element(link("What to try")).toHaveAttribute("href", "/call/help");
     await expect.element(what()).toHaveValue(DINNER);
     expect(home.calls).toEqual([]);
@@ -901,12 +916,36 @@ describe("While Bluebox calls and after it", () => {
     await expect.element(page.getByText("Talking", { exact: true })).toBeVisible();
   });
 
+  // spec/core/plans.md, "Story: See what hosting costs / A quiet hint comes when about 15 minutes of calls are left"
+  test.each([
+    [1_050_000, ""],
+    [700_000, "You have about 10 minutes of calls left."],
+    [0, "You have less than a minute of calls left."],
+  ])("with %i left, the hint comes only after the call and below the answer", async (left, says) => {
+    home.ready();
+    open("/");
+    await callMom();
+    home.left = left;
+    home.say("TurnCaller", "Pizza, please.");
+    await expect.element(words("Pizza, please.")).toBeVisible();
+    expect(link("Add more").elements()).toHaveLength(0);
+    home.end("TheyHungUp", { ending: "GotIt", answer: "They want pizza.", proof: "Pizza, please." });
+    await expect.element(title("They want pizza.")).toBeVisible();
+    if (says === "") {
+      expect(link("Add more").elements()).toHaveLength(0);
+      return;
+    }
+    await expect.element(words(says)).toBeVisible();
+    await expect.element(link("Add more")).toHaveAttribute("href", "https://blueboxphone.com/plans#more");
+    await looksRight();
+  });
+
   // spec/console/calls.md, "Story: Call somebody from my own phone / The first call is free, and its price stands only below the answer"
   test.each([
-    [{ wasUsed: true, triesLeft: 0 }, "That was your free call. From $9 a month.", 1],
+    [{ wasUsed: true, triesLeft: 0 }, "That was your free call. $9.99 a month.", 1],
     [{ wasUsed: false, triesLeft: 2 }, "That did not use up your free call. You have 2 tries left.", 0],
     [{ wasUsed: false, triesLeft: 1 }, "You have 1 try left.", 0],
-    [{ wasUsed: false, triesLeft: 0 }, "Your three free tries are used. From $9 a month.", 1],
+    [{ wasUsed: false, triesLeft: 0 }, "Your three free tries are used. $9.99 a month.", 1],
   ])("the first call is free, and only below the answer stands what comes next (%o)", async (free, says, links) => {
     home.ready();
     home.left = 0;
@@ -921,15 +960,15 @@ describe("While Bluebox calls and after it", () => {
     await expect.element(title("They want pizza.")).toBeVisible();
     await expect.element(words(says)).toBeVisible();
     expect(title("They want pizza.").element().compareDocumentPosition(words(says).element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(link("See the plans").elements()).toHaveLength(links);
+    expect(link("See the price").elements()).toHaveLength(links);
     await looksRight();
   });
 
   test.each([
-    ["FREE_LIMIT", "UsedUpForToday", "Free calls are used up for today", "Try tomorrow, or start for $9."],
-    ["FREE_BUSY", "TooManyAtOnce", "Many free calls are running right now", "Try again in ten minutes, or start for $9."],
-    ["NO_PLAN", "ItIsUsedUp", "Your free call is used", "Calls go on from $9 a month. Your wish waits here."],
-    ["NO_PLAN", "NoFreeCalls", "You need a plan to call", "Pick one in your account, then come back here."],
+    ["FREE_LIMIT", "UsedUpForToday", "Free calls are used up for today", "Try tomorrow, or start for $9.99."],
+    ["FREE_BUSY", "TooManyAtOnce", "Many free calls are running right now", "Try again in ten minutes, or start for $9.99."],
+    ["NO_PLAN", "ItIsUsedUp", "Your free call is used", "Calls go on for $9.99 a month. Your wish waits here."],
+    ["NO_PLAN", "NoFreeCalls", "You need a plan to call", "Get it in your account, then come back here."],
   ] as const)("without a free call the page says why, and the wish stays (%s, %s)", async (problem, answer, says, more) => {
     home.ready();
     Object.assign(home, { left: 0, problem, freeCall: { answer, triesLeft: 0 } });

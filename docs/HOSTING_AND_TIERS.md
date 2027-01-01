@@ -34,15 +34,18 @@ The code is open (MIT), also the code of the hosted service. Anybody may run the
 
 ## 2. What it costs
 
-**Your first call is free. Then from $9 a month.** The free call lasts at most three minutes and speaks with a ready voice. It needs no card. Each email address and each Mac gets one. When it reached nobody it is still there, for three tries at most. All free calls together cost us at most $10 a day, until the owner changes that. The rules are in [`spec/cloud/free.md`](../spec/cloud/free.md). There is no free plan. Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md), and `bluebox billing plans` prints them without going online.
+**Your first call is free. Then $9.99 a month.** The free call lasts at most three minutes and speaks with a ready voice. It needs no card. Each email address and each Mac gets one. When it reached nobody it is still there, for three tries at most. All free calls together cost us at most $10 a day, until the owner changes that. The rules are in [`spec/cloud/free.md`](../spec/cloud/free.md). There is one plan and no free one. Prices are written once, in [`spec/core/plans.md`](../spec/core/plans.md), and `bluebox billing plans` prints them without going online.
 
-| Plan | Price | Voices | If you only type | If you only call |
-| --- | ---: | ---: | --- | --- |
-| Starter | $9 a month | 1 | about 90 minutes | about 128 minutes |
-| Creator | $19 a month | 3 | about 190 minutes | about 271 minutes |
-| Studio | $39 a month | 10 | about 390 minutes | about 557 minutes |
+| | Price | If you only call | If you only type |
+| --- | ---: | --- | --- |
+| Bluebox | $9.99 a month | about 140 minutes | about 99 minutes |
+| Add more | $10 once | about 140 minutes | about 100 minutes |
+| Add more | $25 once | about 350 minutes | about 250 minutes |
+| Add more | $100 once | about 1,420 minutes | about 1,000 minutes |
 
-Each plan gives its whole price as money to spend. What is not spent stays and never expires. A top-up adds $10 or $25. Only somebody with an open plan that has a voice can buy one.
+The plan opens everything: calls, all ready voices, one copied voice, and one link for online agents while links are open. It gives its whole price as money to spend. What is not spent stays and never expires. Only somebody with the open plan can add more.
+
+**What it costs us.** When all of the $9.99 is called away, that is about 154 minutes, and they cost us at most $5.10 (3.3 cents a minute, with the highest prices we accept). Stripe takes about 66 cents of a card in the United States. So at least $4.20 stay. When all of it is spent on listening to files, which is the dearest case for us, $1.80 stay.
 
 | Use | Price |
 | --- | ---: |
@@ -52,9 +55,7 @@ Each plan gives its whole price as money to spend. What is not spent stays and n
 
 **A call minute costs about 7 cents.** In a usual minute Bluebox says six short answers (4 cents), listens all the time (1.1 cents) and thinks (1.4 cents). The pages round that up. A call in which Bluebox talks all the time costs about 13 cents a minute. The phone line is the person's own, so we charge nothing for it.
 
-**Before paying**, a person has the free call, and can copy one voice and hear it say one fixed sentence. Typing, saving a sound, more calls and everything else with a key need a plan with money left.
-
-Two things have a price and are not offered: the $100 top-up, and Link. Link is $5 a month for one web address through which online agents reach the Bluebox on a person's own computer. It can be sold when the owner opens links.
+**Before paying**, a person has the free call, and can copy one voice and hear it say one fixed sentence. Typing, saving a sound, more calls and everything else with a key need the plan, with money left.
 
 ---
 
@@ -68,8 +69,10 @@ These rules are written in [`spec/`](../spec) and proved by `pnpm check`.
 - **The free call ends politely.** Our service counts the three minutes, not the Mac. Then Bluebox says goodbye and hangs up. Somebody with bad will can still get more than one: three short calls with a changed program, or a new one with a new address and a fresh folder. That is why each free call and each day has a limit in money, and why one network gets at most a fifth of the free calls of a day. When the internet breaks and the Mac cannot say at once that nobody was reached, it says so later, and the free call is there again.
 - **Only what arrived costs something.** The highest price is set aside, the real price is charged when the work is done, and the rest goes back. When a sound breaks off, only the parts that were heard are paid. Who leaves in the middle pays for the parts that were already being made. A draft that a call throws away is free. When an answer of the brain breaks off, the question and the words that were sent are paid. A sound or an answer of which nothing arrived is free.
 - **Each payment counts once**, also when Stripe tells us twice, late or in the wrong order.
+- **Keep going when I run out.** A switch for somebody with the plan, off at the start. It adds $10 when about 15 minutes of calls are left, up to a limit for the month that starts at $30. One at a time, a letter each time, and a card that says no switches it off. The rules are in [`spec/cloud/keep.md`](../spec/cloud/keep.md).
+- **One order, one letter.** However often somebody presses, there is one order for the plan. Each payment is answered with one letter from Bluebox. A card that says no at the renewal is told at once.
 - **Refunds and disputes take the money back out.** An open dispute stops new work. A full refund or a lost dispute also ends the plan at Stripe at once. A part refund ends it with the month that was paid, so nobody is charged again after getting money back.
-- **Limits.** $25 a day for each account, and $10 a day until seven days after its first payment. The person can choose less. Four jobs at the same time, because one call listens, thinks and speaks at once. $200 a day for all customers together, until the owner changes it. Free calls are not in it, they have their own $10 a day. Work that fails costs the customer nothing, and only what it cost us stays in those limits. A program that drops a lot of work waits for 15 minutes, then longer, but never in the middle of a call and never because of our own failures.
+- **Limits.** $25 a day for each account, and $20 a day until seven days after its first payment, so the plan and one top-up can be used on one day. The person can choose less. Four jobs at the same time, because one call listens, thinks and speaks at once. $200 a day for all customers together, until the owner changes it. Free calls are not in it, they have their own $10 a day. Work that fails costs the customer nothing, and only what it cost us stays in those limits. A program that drops a lot of work waits for 15 minutes, then longer, but never in the middle of a call and never because of our own failures.
 
 **Voices**
 
@@ -220,10 +223,11 @@ A Worker route is a rule in front of an address. Publishing sets one, `blueboxph
     ```
 
     [This script](../scripts/setup-stripe.mjs) makes what is missing in Stripe, hands the two secrets to Cloudflare and prints the price ids. Run it again and it changes nothing. Stripe shows the secret of a webhook only once: if you lost it, delete the webhook in Stripe and run the script again.
-13. **You:** add the price ids as variables of the Worker: `STRIPE_PRICE_STARTER_MONTHLY`, `STRIPE_PRICE_CREATOR_MONTHLY`, `STRIPE_PRICE_STUDIO_MONTHLY`, `STRIPE_PRICE_TOPUP_10` and `STRIPE_PRICE_TOPUP_25`. Leave one out and that thing is not sold. Leave out `STRIPE_PRICE_LINK_MONTHLY` while links stay closed. The prices in Stripe must be the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy. To change an id later, write the new one first and keep the old one after a comma.
+    The payment page, the letter and the card bill say Bluebox. What Stripe itself sends or shows (its receipt, the invoice, the page for the card and for cancelling) has the name and the support address of the Stripe account. In the account that Bluebox shares today that is another name and a private address. So give Bluebox an account of its own at Stripe before the first stranger pays: in the dashboard, the name at the top left, "New account". It takes a few minutes. Name it Bluebox, and use the support address of Bluebox.
+13. **You:** add the price ids as variables of the Worker: `STRIPE_PRICE_BLUEBOX_MONTHLY`, `STRIPE_PRICE_TOPUP_10`, `STRIPE_PRICE_TOPUP_25` and `STRIPE_PRICE_TOPUP_100`. Leave one out and that thing is not sold. The prices in Stripe must be the same as in [`spec/core/plans.md`](../spec/core/plans.md), or nobody can buy. To change an id later, write the new one first and keep the old one after a comma.
 14. **You:** open speaking and listening on `/desk`. While a test key is in, only you can buy, and sign-ups cannot open. Buy with a test card, copy your voice, type, and call somebody who agreed to it. Measure how long the first sound takes. Delete the voice, and look at Cartesia if it is gone there too.
 15. **You:** change to real payments. Delete all test voices. Delete the test database with `npx wrangler d1 delete bluebox-cloud`. That cannot be undone, so do it only while no real customer exists. Do the steps 6, 7 and 12 again, with `--live` and the live key in step 12, and put in the new price ids.
-16. **You:** buy Starter with your own card, use it, and give the money back in Stripe. The service then ends the plan there by itself. Look if it did.
+16. **You:** buy the plan with your own card, use it, and give the money back in Stripe. The service then ends the plan there by itself. Look if it did.
 17. **You:** on `/desk`, choose a low daily limit for the first week. Then open speaking, listening and free calls, and let the first people in with "Invite" or from the line. While "Free calls" is closed, the pages show only the price. Open sign-ups for everybody last.
 18. Change the texts that say the service is not open: "Start" and "Hosting" in the [README](../README.md), and [`SKILL.md`](../skills/bluebox/SKILL.md).
 

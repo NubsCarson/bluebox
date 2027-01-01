@@ -161,7 +161,7 @@ describe("The line", () => {
     await expect.poll(() => lettersTo("gone@example.com").length).toBe(1);
     expect(lettersTo("nobody@example.com")).toHaveLength(0);
     const old = linkIn("gone@example.com");
-    expect((await stranger().ask("POST /api/cloud/line/link", { email: "g.one+1@example.com" })).body).toMatchObject({ error: "TOO_OFTEN", message: expect.stringContaining("once a day") as string });
+    expect((await stranger().ask("POST /api/cloud/line/link", { email: "gone+1@example.com" })).body).toMatchObject({ error: "TOO_OFTEN", message: expect.stringContaining("once a day") as string });
     await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE 'line-link:%'").run();
     await asks.ask("POST /api/cloud/line/link", { email: "gone@example.com" });
     await expect.poll(() => lettersTo("gone@example.com").length).toBe(2);

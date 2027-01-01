@@ -10,7 +10,7 @@ It also holds what the Mac program, the website and the hosted service share: [P
 
 ### Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally
 
-Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). A call on a real line (`MacContinuity` and `Carrier`) goes out if and only if `Policy::callGoesOut` lets it, while a `Rehearsal` calls nobody and needs nothing. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. The longest [wait on hold](../call/hold.md) always leaves time to talk before the longest call is over. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable. When a [wish](../call/errand.md) was stopped, it calls nobody else, whatever the last call brought. On a real line the AI sentence is what Bluebox [says first](../call/talk.md), whatever the setting for practice calls says. When a call goes quiet, Bluebox [asks whether they are still there](../call/quick.md) long before whoever talks next would count as a new person.
+Only `MacContinuity` calls require the CoreAudio route lease. Local streaming synthesis is provided by `EngineParadee`, `EngineKokoro`, and `EngineFluidAudio` (never `EngineCartesiaCloud`). A call on a real line (`MacContinuity` and `Carrier`) goes out if and only if `Policy::callGoesOut` lets it, while a `Rehearsal` calls nobody and needs nothing. Recording persistence requires both `recordRequested == true` and `ConsentGranted`. The longest [wait on hold](../call/hold.md) always leaves time to talk before the longest call is over. Only `TokenActive` pairing tokens with `expiresAt > clock` are usable. When a [wish](../call/errand.md) was stopped, it calls nobody else, whatever the last call brought. On a real line the sentence that says for whom it calls is what Bluebox [says first](../call/talk.md), whatever the setting for practice calls says. When a call goes quiet, Bluebox [asks whether they are still there](../call/quick.md) long before whoever talks next would count as a new person.
 
 ```quint
 import voice as V from "../voice"
@@ -60,10 +60,10 @@ pure def lawAStopEndsTheWholeWish(gotIt: bool, wantsTheBest: bool, placesLeft: i
   not(wishGoesOn(true, gotIt, wantsTheBest, placesLeft))
 
 pure def mayBeSaidFirst(mode: C::CallMode, isSwitchedOn: bool, words: T::SaidFirst): bool =
-  words == T::TheAiSentence or not(C::saysItIsAnAi(mode, isSwitchedOn))
+  words == T::TheFirstSentence or not(C::saysTheFirstSentence(mode, isSwitchedOn))
 
-pure def lawOnARealLineTheAiSentenceIsFirst(mode: C::CallMode, isSwitchedOn: bool, words: T::SaidFirst): bool =
-  (mode != C::Rehearsal and mayBeSaidFirst(mode, isSwitchedOn, words)) implies words == T::TheAiSentence
+pure def lawOnARealLineItSaysFirstForWhomItCalls(mode: C::CallMode, isSwitchedOn: bool, words: T::SaidFirst): bool =
+  (mode != C::Rehearsal and mayBeSaidFirst(mode, isSwitchedOn, words)) implies words == T::TheFirstSentence
 
 pure def lawTheyAreAskedBeforeTheyCountAsNew(owesAnAnswer: bool): bool =
   Q::quietMove(false, false, owesAnAnswer, false, H::quietSecondsOfANewPerson * 1000) != Q::KeepQuiet and

@@ -22,6 +22,7 @@ const COLUMNS = {
   basic: "basic_category",
   kinds: "taxonomy.hierarchy.list.element",
   phones: "phones.list.element",
+  websites: "websites.list.element",
   streets: "addresses.list.element.freeform",
   towns: "addresses.list.element.locality",
   states: "addresses.list.element.region",

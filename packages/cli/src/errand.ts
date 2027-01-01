@@ -37,7 +37,6 @@ const GOES_ON: ReadonlySet<ConsoleCallEnd> = new Set<ConsoleCallEnd>(["TheyHungU
 const CLOSED_WORDS = "Bluebox was closed before the answer was there.";
 const WHEN_NOTHING_WAS_WRITTEN: Readonly<Partial<Record<ConsoleCallEnd, string>>> = {
   YouHungUp: "You hung up.",
-  NoPhone: "Your Mac could not reach your iPhone.",
   NoMoney: "The money ran out.",
   FreeCallOver: "The three free minutes were over.",
   NoAnswer: "Nobody picked up.",
@@ -156,7 +155,7 @@ export function whatCameOut(
   return {
     end,
     ending: note?.ending ?? (end === "NoAnswer" || end === "NobodyCame" ? "NobodyPickedUp" : "NobodyCouldSay"),
-    answer: note?.answer == null ? (WHEN_NOTHING_WAS_WRITTEN[end] ?? SHORT_ANSWER) : withDates(note.answer, note.startedAt),
+    answer: note?.answer == null ? (end === "NoPhone" ? record.outcome : (WHEN_NOTHING_WAS_WRITTEN[end] ?? SHORT_ANSWER)) : withDates(note.answer, note.startedAt),
     proof: note?.proof ?? null,
   };
 }

@@ -8,20 +8,21 @@ lemma AddOneStr(xs: seq<string>, v: string)
   }
 }
 
-lemma copyVoice_ensures(s: Voices, voiceId: string, sentenceId: string, account: string, allowed: int, heard: bool, agreed: bool, replacedId: string)
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> alwaysEveryVoiceHasItsOwnReadSentence(copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> alwaysALostCopyIsNoVoice(copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAUsedSentenceStaysUsed(s, copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceStartsOnlyWithAFreshSentence(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepALostCopyIsKeptInMindUntilItIsGone(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepALostCopyChangesNoVoice(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceNeverChangesHandsOrComesBack(s, copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceIsGoneOnlyAfterItWasRemoved(s, copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepNoVoiceEndsByItselfInTheFirstWeek(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
+lemma copyVoice_ensures(s: Voices, voiceId: string, sentenceId: string, account: string, heard: bool, agreed: bool, replacedId: string)
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysEveryVoiceHasItsOwnReadSentence(copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysAnAccountHasOneCopiedVoice(copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysALostCopyIsNoVoice(copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAUsedSentenceStaysUsed(s, copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceStartsOnlyWithAFreshSentence(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepALostCopyIsKeptInMindUntilItIsGone(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepALostCopyChangesNoVoice(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceNeverChangesHandsOrComesBack(s, copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceIsGoneOnlyAfterItWasRemoved(s, copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepNoVoiceEndsByItselfInTheFirstWeek(s, "copyVoice", copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
 {
-  if inv(s) && canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) {
-    var after := copyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId);
+  if inv(s) && canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId) {
+    var after := copyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId);
     assert after.voiceIds == s.voiceIds + ProofLib.Filter((set_x: string) => !((set_x in s.voiceIds)), [voiceId]);
     AddOneStr(s.voiceIds, voiceId);
     forall id | id in after.voiceIds
@@ -34,20 +35,21 @@ lemma copyVoice_ensures(s: Voices, voiceId: string, sentenceId: string, account:
   }
 }
 
-lemma loseCopy_ensures(s: Voices, voiceId: string, sentenceId: string, account: string, allowed: int, heard: bool, agreed: bool, replacedId: string)
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> alwaysEveryVoiceHasItsOwnReadSentence(loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> alwaysALostCopyIsNoVoice(loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAUsedSentenceStaysUsed(s, loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceStartsOnlyWithAFreshSentence(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepALostCopyIsKeptInMindUntilItIsGone(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepALostCopyChangesNoVoice(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceNeverChangesHandsOrComesBack(s, loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepAVoiceIsGoneOnlyAfterItWasRemoved(s, loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
-  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) ==> stepNoVoiceEndsByItselfInTheFirstWeek(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)))
+lemma loseCopy_ensures(s: Voices, voiceId: string, sentenceId: string, account: string, heard: bool, agreed: bool, replacedId: string)
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysEveryVoiceHasItsOwnReadSentence(loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysAnAccountHasOneCopiedVoice(loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> alwaysALostCopyIsNoVoice(loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAUsedSentenceStaysUsed(s, loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceStartsOnlyWithAFreshSentence(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepALostCopyIsKeptInMindUntilItIsGone(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepALostCopyChangesNoVoice(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceNeverChangesHandsOrComesBack(s, loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepAVoiceIsGoneOnlyAfterItWasRemoved(s, loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
+  ensures (inv(s) ==> canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) ==> stepNoVoiceEndsByItselfInTheFirstWeek(s, "loseCopy", loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId)))
 {
-  if inv(s) && canLoseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId) {
-    var after := loseCopy(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId);
+  if inv(s) && canLoseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId) {
+    var after := loseCopy(s, voiceId, sentenceId, account, heard, agreed, replacedId);
     assert after.lost == s.lost + ProofLib.Filter((set_x: string) => !((set_x in s.lost)), [voiceId]);
     AddOneStr(s.lost, voiceId);
   }
@@ -55,6 +57,7 @@ lemma loseCopy_ensures(s: Voices, voiceId: string, sentenceId: string, account: 
 
 lemma forgetLostCopy_ensures(s: Voices, voiceId: string)
   ensures (inv(s) ==> canForgetLostCopy(s, voiceId) ==> alwaysEveryVoiceHasItsOwnReadSentence(forgetLostCopy(s, voiceId)))
+  ensures (inv(s) ==> canForgetLostCopy(s, voiceId) ==> alwaysAnAccountHasOneCopiedVoice(forgetLostCopy(s, voiceId)))
   ensures (inv(s) ==> canForgetLostCopy(s, voiceId) ==> alwaysALostCopyIsNoVoice(forgetLostCopy(s, voiceId)))
   ensures (inv(s) ==> canForgetLostCopy(s, voiceId) ==> stepAUsedSentenceStaysUsed(s, forgetLostCopy(s, voiceId)))
   ensures (inv(s) ==> canForgetLostCopy(s, voiceId) ==> stepAVoiceStartsOnlyWithAFreshSentence(s, "forgetLostCopy", forgetLostCopy(s, voiceId)))

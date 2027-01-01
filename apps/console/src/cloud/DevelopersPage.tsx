@@ -6,7 +6,6 @@ import { Panel } from "../components/shared.tsx";
 import { surroundings } from "../place.ts";
 import { useResource } from "../resource.ts";
 import { CodeExamples } from "./KeyHelp.tsx";
-import { LinkOffer } from "./LinkOffer.tsx";
 import { Command, Lead, LinkButton, Page, PageTitle } from "./parts.tsx";
 import { SPEECH_API_SHOWN } from "./words.ts";
 
@@ -55,7 +54,7 @@ export default function DevelopersPage() {
       </Panel>
 
       <Panel title="When it calls">
-        <p>Only a Bluebox on your own Mac can call somebody. It says first that it is an AI.</p>
+        <p>Only a Bluebox on your own Mac can call somebody. It says first for whom it calls. If they ask, it says it&apos;s an AI.</p>
         <dl className="flex flex-col gap-3">
           {CALL_SAFETY.map(({ name, means }) => (
             <div key={name}>
@@ -65,8 +64,6 @@ export default function DevelopersPage() {
           ))}
         </dl>
       </Panel>
-
-      <LinkOffer />
 
       <Panel title="Open source" ariaLabel="Open source">
         <p>Bluebox {BLUEBOX_VERSION}, MIT license. Its rules are written down and proved.</p>

@@ -1,4 +1,5 @@
 import type { WebSocket as Socket } from "@cloudflare/workers-types";
+import { howFarBehind, whereTheNextTurnBegins } from "@bluebox/core";
 import { Duration, Effect } from "effect";
 import { earsRate, earsTrouble, isTriedAgain, keptMillis, mostAwayMillis, nextTryMillis, tells, type Told } from "../../gen/cloud__ears.ts";
 import type { Env } from "../env.vibe";
@@ -79,6 +80,7 @@ export function openLiveLine(
   let kept: Uint8Array[] = [];
   let sent = 0;
   let sentWhenMaybeOver: number | undefined;
+  let earsAreBehind = 0;
   let ears: Ears | undefined;
   let working = Promise.resolve();
   let isWorking = false;
@@ -137,12 +139,16 @@ export function openLiveLine(
     if (told === "WordsSoFar" && (words === "" || words === lastWords)) return;
     lastWords = says === "TurnOver" ? "" : words;
     hasDraft = told === "Draft" || (hasDraft && told === "WordsSoFar");
-    if (says === "TheyStarted") isInTurn = true;
+    const sound = { pieces: kept, bytesAMilli: pieceBytes / PIECE_MS };
+    if (says === "TheyStarted") {
+      isInTurn = true;
+      earsAreBehind = howFarBehind(sound, sent);
+    }
     if (says === "MaybeOver") sentWhenMaybeOver = sent;
     if (says === "TheyGoOn") sentWhenMaybeOver = undefined;
     if (says === "TurnOver") {
       isInTurn = false;
-      const old = sentWhenMaybeOver ?? sent;
+      const old = whereTheNextTurnBegins(sound, sentWhenMaybeOver ?? sent, earsAreBehind);
       sentWhenMaybeOver = undefined;
       kept = kept.slice(old);
       sent -= old;

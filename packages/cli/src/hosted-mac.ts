@@ -7,6 +7,13 @@ const BYTES_A_MESSAGE = 9_600;
 const MOST_EARLY_ASKS = 2;
 const QUICK_FAILURE_MS = 1_000;
 
+const HOW_IT_BEGINS: Readonly<Record<WhenToBegin, Readonly<Record<string, true>>>> = {
+  now: {},
+  "only-if-quiet": { onlyIfQuiet: true },
+  "wait-for-quiet": { waitForQuiet: true },
+  "into-the-silence": { onlyIfQuiet: true, intoTheSilence: true },
+};
+
 export interface BridgeEvent {
   readonly type?: string;
   readonly id?: string;
@@ -76,7 +83,7 @@ export function createBridgeVoice<Mark = undefined>(options: {
     speak: (text, when = "now") => {
       count += 1;
       const id = String(count);
-      send({ type: "speak", id, text, rate: SOUND_RATE, ...(when === "only-if-quiet" ? { onlyIfQuiet: true } : when === "wait-for-quiet" ? { waitForQuiet: true } : {}) });
+      send({ type: "speak", id, text, rate: SOUND_RATE, ...HOW_IT_BEGINS[when] });
       void hosted
         .say(text, (pcm) => {
           for (let at = 0; at < pcm.byteLength; at += BYTES_A_MESSAGE) {

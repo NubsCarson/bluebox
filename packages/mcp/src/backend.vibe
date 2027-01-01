@@ -625,10 +625,10 @@ effect function askBluebox<A>(ask: (calls: AppCalls) => Promise<AppAnswer<A>>): 
 
 effect function handlePlaceFind(ctx: McpCallContext, input: Record<string, unknown>) {
   try requireScope(ctx, "call:prepare")
-  const { answer, places, which } = try askBluebox((calls) =>
+  const { answer, places, which, says } = try askBluebox((calls) =>
     calls.find({ words: String(input.words ?? ""), ...(typeof input.place === "string" ? { place: input.place } : {}) }),
   )
-  return { answer, places, which }
+  return { answer, places, which, ...(says === undefined ? {} : { says }) }
 }
 
 function readWish(input: Record<string, unknown>): WishAsk | undefined {

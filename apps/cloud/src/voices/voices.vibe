@@ -15,7 +15,6 @@ import {
   shortestClipMillis,
   trialKeptSeconds,
   usedClipMillis,
-  voicesAllowed,
   voicesAreOpen,
 } from "../../gen/cloud__voices.ts"
 import { readName } from "../access/account.vibe"
@@ -57,8 +56,7 @@ const OLD_SENTENCE = "This sentence cannot be used any more. Ask for a new one a
 const TOO_SHORT = `This recording is too short. Read all of the text. It takes at least ${shortestClipMillis / 1000} seconds.`
 const TOO_LONG = `This recording is too long. The most is ${longestClipMillis / 1000} seconds.`
 const TOO_QUIET = "This recording is too quiet. Come closer to the microphone and read it again."
-const NO_ROOM_YET = "One voice fits before you have a plan. Remove it first, or pick a plan with more voices."
-const NO_ROOM = "Your plan has no room for another voice. Remove one first, or pick a plan with more voices."
+const NO_ROOM = "One copied voice fits. Record it again to change it, or remove it first."
 const TWO_VOICES = "Parts of this recording do not sound like the person who says the new words. Please read all of it yourself, in one go, in a quiet place."
 const NOT_CHECKED: readonly RefusalCode[] = ["PROVIDER_FAILED", "BUSY"]
 const READY_VOICE_INSTEAD = "Or take a ready voice, it can speak for you right now."
@@ -95,27 +93,23 @@ export effect function listVoices(db: D1Database, accountId: string): readonly V
   )
 }
 
-effect function roomFor(db: D1Database, accountId: string, now: number) {
-  const { item, open } = try readPlan(db, accountId, now)
-  const included = item === null ? 0 : Plans.voicesIncluded(item)
-  return { open, included, allowed: voicesAllowed(open, included) }
-}
+const COPIED_VOICES_AT_ONCE = 1
 
 export effect function viewVoices(env: Env, accountId: string, now: number): VoicesView!! {
   const { DB: db } = env
   const { stopped, speakingOpen } = try readDesk(db)
   const works = voicesAreOpen(stopped, speakingOpen) && hasVoiceService(env)
   const voices = try listVoices(db, accountId)
-  const { open, included, allowed } = try roomFor(db, accountId, now)
+  const { item, open } = try readPlan(db, accountId, now)
   const gone = try goneVoices(db)
   const ready = readyVoices(env).flatMap(({ id, name, line }) => (gone.has(id) ? [] : [{ id, name, line }]))
   return {
     voices,
     ready,
     speaksUnasked: speaksUnasked(voices, ready),
-    allowed,
-    mayAdd: works && hasModels(env) && voices.length < allowed,
-    maySpeak: works && maySpeakAnything(open, included, left(try readWallet(db, accountId))),
+    allowed: COPIED_VOICES_AT_ONCE,
+    mayAdd: works && hasModels(env) && voices.length === 0,
+    maySpeak: works && maySpeakAnything(open, item === null ? 0 : Plans.voicesIncluded(item), left(try readWallet(db, accountId))),
   }
 }
 
@@ -240,7 +234,6 @@ interface NewVoice {
   readonly sentenceId: string
   readonly sentence: string
   readonly name: string
-  readonly allowed: number
   readonly replaces: string
 }
 
@@ -254,8 +247,8 @@ effect function save(env: Env, voice: NewVoice, id: string, providerId: string, 
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8
        WHERE EXISTS (SELECT 1 FROM voice_sentences WHERE id = ?6 AND account_id = ?2 AND used_at IS NULL)
          AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND closed_at IS NULL)
-         AND (EXISTS (SELECT 1 FROM voices WHERE id = ?10 AND account_id = ?2 AND removed_at IS NULL)
-           OR (SELECT COUNT(*) FROM voices WHERE account_id = ?2 AND removed_at IS NULL) < ?9)`,
+         AND (EXISTS (SELECT 1 FROM voices WHERE id = ?9 AND account_id = ?2 AND removed_at IS NULL)
+           OR NOT EXISTS (SELECT 1 FROM voices WHERE account_id = ?2 AND removed_at IS NULL))`,
       id,
       voice.accountId,
       voice.name,
@@ -264,7 +257,6 @@ effect function save(env: Env, voice: NewVoice, id: string, providerId: string, 
       voice.sentenceId,
       voice.sentence,
       now,
-      voice.allowed,
       voice.replaces,
     ),
     sql(
@@ -337,17 +329,14 @@ export effect function copyVoice(asked: Pick<Asked, "env" | "now" | "later">, ac
   if (known === null) {
     throw new Refused({ code: "NOT_FOUND", why: OLD_SENTENCE })
   }
-  const { open, included, allowed } = try roomFor(db, accountId, now)
   const voices = try listVoices(db, accountId)
-  if (!voices.some((voice) => voice.id === replaces) && voices.length >= allowed) {
-    throw open && included > 0
-      ? new Refused({ code: "NOT_ALLOWED", why: NO_ROOM })
-      : new Refused({ code: "NO_PLAN", why: NO_ROOM_YET })
+  if (voices.length > 0 && !voices.some((voice) => voice.id === replaces)) {
+    throw new Refused({ code: "NOT_ALLOWED", why: NO_ROOM })
   }
   if (!(try hasRoom(db, "voice-check", accountId, now))) {
     throw new Refused({ code: "TOO_OFTEN", why: CHECKED_ENOUGH })
   }
-  const voice = { accountId, sentenceId, sentence: known.sentence, name, allowed, replaces }
+  const voice = { accountId, sentenceId, sentence: known.sentence, name, replaces }
   const checked = effect {
     const clip = try readPart(env, known.sentence, known.words.split(" "), sound)
     try evenIfTheyLeave(asked.later, copy(env, voice, clip, now))

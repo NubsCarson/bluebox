@@ -303,7 +303,7 @@ onMac('Bluebox presses Call only while nobody has stopped it, and an agent canno
     }, 60_000);
   }
 
-  test('opens the call as an AI when it stays quiet after somebody picked up, and says that only once (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
+  test('opens the call when it stays quiet after somebody picked up, and says that only once (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
     for (const callerSays of [undefined, "Hello who is this"]) {
       await withFakeMac(async (mac) => {
         if (callerSays !== undefined) mac.set("caller-says", callerSays);

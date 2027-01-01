@@ -16,8 +16,9 @@ const CALL = ["dentist-office", "dentist-monday", "dentist-nine-forty", "dentist
 export async function pretendCall({ say, report, program, meter, room, result, door }) {
   const { note, check, checkTimes } = report;
   say("\n4. One whole call, without a phone: our film dentist talks, Bluebox answers");
-  const { askInOneBreath, GENERAL_QUESTION, openHostedCall } = program.call;
-  const { answerWhetherItIsAnAi, callPrompt } = program.words;
+  const { askInOneBreath, openHostedCall } = program.call;
+  const { GENERAL_QUESTION, callPrompt } = program.words;
+  const { theTruthFor } = program.truth;
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-first-test-"));
   const before = meter.now();
   const line = [];
@@ -71,24 +72,24 @@ export async function pretendCall({ say, report, program, meter, room, result, d
         itSays(opening, first.words);
         continue;
       }
-      const itIsAnAi = answerWhetherItIsAnAi(first, heard);
-      const speaking = itIsAnAi === "" ? [] : [speak(itIsAnAi)];
+      const truth = theTruthFor(first, heard);
+      const speaking = truth === "" ? [] : [speak(truth)];
       const reply = await hosted.answer(callPrompt(first, TASK), history.slice(-12), (sentence) => speaking.push(speak(sentence)));
       await Promise.all(speaking);
       if (firstAt !== undefined) {
         gaps.push(firstAt - startedAt);
-        itSays(new Uint8Array(Buffer.concat(parts)), `${itIsAnAi} ${reply.spoken}`.trim(), firstAt - startedAt);
+        itSays(new Uint8Array(Buffer.concat(parts)), `${truth} ${reply.spoken}`.trim(), firstAt - startedAt);
       }
       if (reply.endCall) break;
     }
     const talked = meter.since(before);
     if (gaps.length < LEAST_ANSWERS) throw new Problem(`Bluebox answered only ${String(gaps.length)} times and then stopped talking. Read the talk above and tell the builder.`);
 
-    check("Call", "Its first words say that it is an AI and for whom it calls", `"${first.words}"`, `"${program.core.aiSentence(CALLER)} ..."`, first.words.startsWith(program.core.aiSentence(CALLER)));
+    check("Call", "Its first words say for whom it calls", `"${first.words}"`, `"${program.core.firstSentence(CALLER)} ..."`, first.words.startsWith(program.core.firstSentence(CALLER)));
     check("Call", "It wrote a real question for this task", first.asks && !first.words.endsWith(GENERAL_QUESTION) ? "yes" : "no, only a general one", "yes", first.asks && !first.words.endsWith(GENERAL_QUESTION));
     const across = await hosted.hear(room.forTheEars(room.overThePhone(opening, rate)));
     const understood = wordsOf(across);
-    check("Call", "The AI sentence can be understood on a telephone line", `"${across}"`, `with the words AI and ${CALLER}`, understood.includes("ai") && understood.includes(CALLER.toLowerCase()));
+    check("Call", "The first sentence can be understood on a telephone line", `"${across}"`, `with the words calling and ${CALLER}`, understood.includes("calling") && understood.includes(CALLER.toLowerCase()));
     checkTimes("Call", "Time from their last word to its first sound", gaps, LIMITS.gap);
     note(`On the Mac ${String(PAUSE_BEFORE_ANSWER_MS)} ms come on top, until it is sure that they have finished.`);
 

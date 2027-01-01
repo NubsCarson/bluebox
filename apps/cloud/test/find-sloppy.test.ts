@@ -14,7 +14,7 @@ import { SLOPPY, type Sloppy } from "./sloppy-searches.ts";
 const FEWEST_SEARCHES = 200;
 const FIRST_SHARE = 0.97;
 const AMONG_FIVE_SHARE = 0.99;
-const ANSWERS: Readonly<Record<FindView["answer"], string>> = { NeedsTown: "town?", WhichTown: "which", UnknownTown: "unknown", NothingFound: "nothing", PlacesFound: "places" };
+const ANSWERS: Readonly<Record<FindView["answer"], string>> = { NeedsTown: "town?", WhichTown: "which", UnknownTown: "unknown", NothingFound: "nothing", PlacesFound: "places", AskTheCompany: "company" };
 
 let cloud: RunningCloud;
 

@@ -53,11 +53,12 @@ const NEW_WALLET: WalletView = {
   held: 0,
   usedToday: 0,
   dayLimit: 25_000_000,
-  dayLimitToday: 10_000_000,
+  dayLimitToday: 20_000_000,
   stopped: false,
   frozen: false,
   disputed: false,
-  plan: { item: null, paidUntil: 0, ending: false, open: false },
+  plan: { item: null, paidUntil: 0, ending: false, open: false, cardSaidNo: false },
+  keepGoing: { isOn: false, limit: 30_000_000, addedThisMonth: 0, problem: null },
   freeCall: { answer: "ItIsThere", triesLeft: 3 },
   lines: [],
 };
@@ -176,7 +177,7 @@ export class StandIn {
   }
 
   offer(): OfferView {
-    const { linksOpen, speakingOpen, listeningOpen, freeOpen, stopped, dayLimit, supportEmail } = this.desk;
+    const { speakingOpen, listeningOpen, freeOpen, stopped, dayLimit, supportEmail } = this.desk;
     return {
       signupsOpen: this.signupsOpen,
       mailGoesTo: this.mailGoesTo,
@@ -190,7 +191,7 @@ export class StandIn {
         creditMicros: Plans.creditMicros(item),
         links: Plans.linksIncluded(item),
         monthly: Plans.isMonthly(item),
-        offered: Plans.isOffered(item, true, linksOpen, speakingOpen),
+        offered: Plans.isOffered(true, speakingOpen),
       })),
       prices: CLOUD_METERS.map((meter) => ({
         meter,
@@ -202,11 +203,10 @@ export class StandIn {
 
   viewVoices(): VoicesView {
     const { plan, left } = this.wallet;
-    const included = plan.open && plan.item !== null ? Plans.voicesIncluded(plan.item) : 0;
-    const allowed = Math.max(1, included);
+    const allowed = Plans.voicesIncluded("Bluebox");
     const { speakingOpen, stopped } = this.desk;
     const works = speakingOpen && !stopped;
-    return { voices: this.voices, ready: this.ready, speaksUnasked: this.voices[0]?.id ?? this.ready[0]?.id ?? null, allowed, mayAdd: works && this.voices.length < allowed, maySpeak: works && included > 0 && left > 0 };
+    return { voices: this.voices, ready: this.ready, speaksUnasked: this.voices[0]?.id ?? this.ready[0]?.id ?? null, allowed, mayAdd: works && this.voices.length < allowed, maySpeak: works && plan.open && left > 0 };
   }
 
   addVoice(name = "My voice"): VoiceView {
@@ -229,7 +229,7 @@ export class StandIn {
     if (nextCopy !== null) return nextCopy;
     if (field("sentenceId") === "" || field("sentenceId") !== this.#newestSentence) return refuse("NOT_FOUND", "This sentence cannot be used any more. Ask for a new one and record again.");
     const others = this.voices.filter(({ id }) => id !== field("replaces"));
-    if (others.length === this.voices.length && !this.viewVoices().mayAdd) return refuse("NO_PLAN", "One voice fits before you have a plan. Remove it first, or pick a plan with more voices.");
+    if (others.length === this.voices.length && !this.viewVoices().mayAdd) return refuse("NOT_ALLOWED", "One copied voice fits. Record it again to change it, or remove it first.");
     this.#newestSentence = "";
     this.voices = others;
     this.addVoice(field("name"));
@@ -343,11 +343,9 @@ export class StandIn {
     this.wallet = {
       ...this.wallet,
       left: this.wallet.left + credit,
-      plan: Plans.isMonthly(item) ? { item, paidUntil: NOW + 30 * DAY, ending: false, open: true } : this.wallet.plan,
+      plan: Plans.isMonthly(item) ? { item, paidUntil: NOW + 30 * DAY, ending: false, open: true, cardSaidNo: false } : this.wallet.plan,
       lines: [
-        ...(credit > 0
-          ? [{ at: NOW, kind: "payment" as const, meter: null, units: 0, amount: credit, projectId: null }]
-          : []),
+        { at: NOW, kind: "payment" as const, meter: null, units: 0, amount: credit, projectId: null },
         ...this.wallet.lines,
       ],
     };
@@ -493,11 +491,15 @@ export class StandIn {
     "GET /api/cloud/wallet": () => this.wallet,
     "POST /api/cloud/wallet/stopped": ({ stopped }) => (this.wallet = { ...this.wallet, stopped }),
     "POST /api/cloud/wallet/day-limit": ({ micros }) =>
-      micros > 25_000_000 ? refuse("BAD_REQUEST") : (this.wallet = { ...this.wallet, dayLimit: micros, dayLimitToday: Math.min(micros, 10_000_000) }),
+      micros > 25_000_000 ? refuse("BAD_REQUEST") : (this.wallet = { ...this.wallet, dayLimit: micros, dayLimitToday: Math.min(micros, 20_000_000) }),
+    "POST /api/cloud/wallet/keep-going": ({ on, limit }) =>
+      on && (limit < 10_000_000 || limit > 200_000_000)
+        ? refuse("BAD_REQUEST")
+        : (this.wallet = { ...this.wallet, keepGoing: { ...this.wallet.keepGoing, isOn: on, limit: on ? limit : this.wallet.keepGoing.limit, problem: null } }),
     "POST /api/cloud/checkout": ({ item }) => {
       if (!this.offer().items.some((entry) => entry.item === item && entry.offered)) return refuse("NOT_OPEN");
       const { plan } = this.wallet;
-      if (!Plans.isMonthly(item) && !(plan.open && plan.item !== null && Plans.voicesIncluded(plan.item) > 0)) return refuse("NO_PLAN");
+      if (!Plans.isMonthly(item) && !plan.open) return refuse("NO_PLAN");
       const session = this.#id("cs");
       this.#paid.set(session, item);
       return { url: `${this.origin}/stand-in/stripe?session=${session}` };

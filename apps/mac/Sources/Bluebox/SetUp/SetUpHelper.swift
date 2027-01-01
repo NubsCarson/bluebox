@@ -3,170 +3,9 @@ import AppKit
 import BlueboxKit
 import SwiftUI
 
-struct SetUpHelperView: View {
-    let help: SetUpHelp
-    let side: SetUpPlace.Side
-    let listName: String
-    var offersOtherWay = false
-    var press: (SetUpPress) -> Void = { _ in }
-    var dropped: (Bool) -> Void = { _ in }
-    @Environment(\.setUpIsStill) private var isStill
-    @Environment(\.setUpDrawn) private var isDrawn
-
-    var body: some View {
-        let words = SetUpHelpWords.of(help, offersOtherWay: offersOtherWay, listName: listName)
-        Group { if help == .allow { pill(words) } else { card(words) } }.environment(\.colorScheme, .dark)
-    }
-
-    private func pill(_ words: SetUpHelpWords) -> some View {
-        HStack(spacing: 9) {
-            SetUpMoving { now in Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(SetUpInk.blue).offset(y: isStill ? 0 : 2 - 4 * SetUpLoop.breath(now)) }
-            Text(words.head).setUpSmall(15, .semibold).foregroundStyle(SetUpInk.text)
-        }
-        .padding(.horizontal, 18)
-        .frame(height: 40)
-        .setUpGlass(20, dark: true)
-        .fixedSize()
-        .setUpMark("helper pill")
-    }
-
-    private func card(_ words: SetUpHelpWords) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                if help == .done || help == .back { SetUpRoundTick(side: 30, share: 1) }
-                Text(words.head).setUpHeadline(20).foregroundStyle(SetUpInk.text).fixedSize(horizontal: false, vertical: true).setUpMark("helper head")
-                Spacer(minLength: 0)
-            }
-            sketch.padding(.top, hasSketch ? 14 : 0)
-            if !words.lines.isEmpty {
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(Array(words.lines.enumerated()), id: \.offset) { at, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 11) {
-                            Text("\(at + 1)").setUpSmall(13, .semibold).monospacedDigit().foregroundStyle(SetUpInk.blue).frame(width: 12)
-                            Text(line).setUpSmall(14.5, .medium).foregroundStyle(SetUpInk.text).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .setUpMark("helper \(line)")
-                    }
-                }
-                .padding(.top, 15)
-            }
-            if let small = words.small { Text(small).setUpSmall(13.5).foregroundStyle(SetUpInk.soft).fixedSize(horizontal: false, vertical: true).setUpMark("helper small").padding(.top, 13) }
-            if let button = words.button {
-                Button(button.words) { press(button.press) }.buttonStyle(SetUpQuietKey(isStrong: true)).setUpMark("helper button", .button).padding(.top, 13)
-            }
-        }
-        .padding(18)
-        .frame(width: SetUpPlace.width, alignment: .topLeading)
-        .setUpGlass(22, dark: true)
-    }
-
-    private var hasSketch: Bool { [.pull, .almost, .dropped, .flip, .hearing, .phone].contains(help) }
-
-    @ViewBuilder private var sketch: some View {
-        switch help {
-        case .pull, .almost: grip
-        case .dropped:
-            HStack(spacing: 22) {
-                Image(systemName: "touchid").font(.system(size: 40)).foregroundStyle(SetUpInk.blue)
-                Image(systemName: "keyboard").font(.system(size: 30)).foregroundStyle(SetUpInk.soft)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 76)
-            .background(plate)
-        case .flip, .hearing: SetUpMoving { now in row(now, box: false) }
-        case .phone: SetUpMoving { now in row(now, box: true) }
-        default: EmptyView()
-        }
-    }
-
-    private var plate: some View { RoundedRectangle(cornerRadius: 15, style: .continuous).fill(.white.opacity(0.09)) }
-
-    private var grip: some View {
-        SetUpMoving { now in
-            HStack(spacing: 14) {
-                if side == .right { arrow("chevron.left", now, back: true) }
-                if side == .below { arrow("chevron.up", now, back: true) }
-                SetUpSign(side: 46).scaleEffect(isStill ? 1 : 1 + 0.045 * SetUpLoop.breath(now, 2))
-                Text("Bluebox").setUpSmall(16, .semibold).foregroundStyle(SetUpInk.text)
-                Spacer(minLength: 0)
-                if side == .left { arrow("chevron.right", now, back: false) }
-            }
-            .padding(.horizontal, 16)
-        }
-        .frame(height: 76)
-        .background(plate)
-        .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 4])) }
-        .overlay { if !isDrawn { SetUpGrip(dropped: dropped) } }
-        .setUpMark("helper grip", .picture)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Bluebox")
-        .accessibilityAction { press(.withoutPulling) }
-    }
-
-    private func arrow(_ name: String, _ now: Double, back: Bool) -> some View {
-        HStack(spacing: name == "chevron.up" ? 0 : 1) {
-            ForEach(0..<(name == "chevron.up" ? 1 : 3), id: \.self) { at in
-                let place = back ? 2 - Double(at) : Double(at)
-                Image(systemName: name).font(.system(size: 15, weight: .bold)).foregroundStyle(SetUpInk.blue).opacity(isStill ? 0.8 : 0.25 + 0.75 * SetUpLoop.breath(now - place * 0.18, 1.3))
-            }
-        }
-    }
-
-    private func row(_ now: Double, box: Bool) -> some View {
-        let loop = SetUpLoop.at(now, every: 2.8, isStill: isStill, showing: 2)
-        let on = SetUpMotion.between(loop, 0.9, 1.15) - SetUpMotion.between(loop, 2.5, 2.75)
-        return HStack(spacing: 12) {
-            if box {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on > 0.4 ? AnyShapeStyle(SetUpInk.blue) : AnyShapeStyle(SetUpInk.strongFill)).frame(width: 22, height: 22)
-                    .overlay { SetUpTick(share: on).stroke(SetUpInk.onBlue, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)).padding(5) }
-                SetUpBone(width: 132, height: 9)
-            } else {
-                SetUpSign(side: 28)
-                SetUpBone(width: 76, height: 9)
-            }
-            Spacer(minLength: 0)
-            if !box { SetUpSwitch(on: on, high: 24) }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 58)
-        .background(plate)
-    }
-}
-
-// MARK: Pulling the app out of the window
-
-struct SetUpGrip: NSViewRepresentable {
-    let dropped: (Bool) -> Void
-
-    func makeNSView(context _: Context) -> SetUpGripView { SetUpGripView() }
-    func updateNSView(_ view: SetUpGripView, context _: Context) { view.dropped = dropped }
-}
-
-final class SetUpGripView: NSView, NSDraggingSource {
-    var dropped: (Bool) -> Void = { _ in }
-
-    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func mouseDown(with _: NSEvent) {}
-
-    override func mouseDragged(with event: NSEvent) {
-        let side = 64.0
-        let point = convert(event.locationInWindow, from: nil)
-        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
-        item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side), contents: NSApp.applicationIconImage)
-        let pull = beginDraggingSession(with: [item], event: event, source: self)
-        pull.animatesToStartingPositionsOnCancelOrFail = true
-    }
-
-    func draggingSession(_: NSDraggingSession, sourceOperationMaskFor _: NSDraggingContext) -> NSDragOperation { [.copy, .link, .generic] }
-
-    func draggingSession(_: NSDraggingSession, endedAt _: NSPoint, operation: NSDragOperation) { dropped(!operation.isEmpty) }
-}
-
-// MARK: The window beside the list
-
 final class SetUpPanel: NSPanel {
+    var onEscape: () -> Void = {}
+
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         level = .floating
@@ -181,8 +20,9 @@ final class SetUpPanel: NSPanel {
         appearance = NSAppearance(named: .darkAqua)
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func cancelOperation(_: Any?) { onEscape() }
 }
 
 private final class SetUpPanelHost: NSHostingView<AnyView> {
@@ -191,25 +31,33 @@ private final class SetUpPanelHost: NSHostingView<AnyView> {
 
 @MainActor
 final class SetUpHelperDesk {
+    static let room = 28.0
+
     private let desk: SetUpDesk
     private let panel = SetUpPanel()
     private let host = SetUpPanelHost(rootView: AnyView(EmptyView()))
+    private let flight = SetUpFlight()
     private var shown: Shown?
     private var place: SetUpPlace?
-    private var lastList: CGRect?
+    private var lastFrame: CGRect?
+    private var movedAt = 0.0
+    private var icon = CGRect.zero
+    private var height = 0.0
     private var watching: Task<Void, Never>?
-    private let strength: Double
+    private let isHidden: Bool
 
     private struct Shown: Equatable {
-        let help: SetUpHelp
-        let side: SetUpPlace.Side
-        let offersOtherWay: Bool
+        var tour: SetUpTour
+        var place: SetUpPlace
+        var hidesTheIcon: Bool
     }
 
+    private struct Target { let frame: CGRect? }
+
     init(_ desk: SetUpDesk, isHidden: Bool = false) {
-        self.desk = desk
-        strength = isHidden ? 0 : 1
+        (self.desk, self.isHidden) = (desk, isHidden)
         panel.contentView = host
+        panel.onEscape = { [desk] in desk.press(.later) }
     }
 
     func watch() {
@@ -218,7 +66,7 @@ final class SetUpHelperDesk {
             while !Task.isCancelled {
                 guard let self else { return }
                 follow()
-                try? await Task.sleep(for: .milliseconds(shown == nil ? 250 : 83))
+                try? await Task.sleep(for: .milliseconds(shown == nil ? 100 : 66))
             }
         }
     }
@@ -229,58 +77,87 @@ final class SetUpHelperDesk {
         hide()
     }
 
+    // MARK: Beside the other window
+
     private func follow() {
-        guard let help = desk.tour.help, desk.doors.mayShowHelper, let screens = Screens(), let target = target(for: help) else { return hide() }
-        let screen = screens.around(target.frame)
-        let offers = NSWorkspace.shared.isVoiceOverEnabled || desk.tour.offersOtherWay(at: Date.now.timeIntervalSinceReferenceDate)
-        let offersNow = offers && (help == .pull || help == .almost)
-        draw(Shown(help: help, side: shown?.side ?? .right, offersOtherWay: offersNow))
-        let next = help == .allow ? target.frame.flatMap { SetUpPlace.under($0, on: screen, size: host.fittingSize) } : SetUpPlace.beside(target.frame, on: screen, size: host.fittingSize)
-        guard let next else { return hide() }
-        draw(Shown(help: help, side: next.side, offersOtherWay: offersNow))
-        move(to: next, height: screens.height)
+        let tour = desk.tour
+        guard let help = tour.card, desk.doors.mayShow(help), let screens = Screens(), let target = target(for: help) else { return hide() }
+        let now = SetUpDesk.now
+        if let lastFrame, let frame = target.frame, frame != lastFrame, help != .done { movedAt = now }
+        lastFrame = target.frame
+        if now - movedAt < 0.25 { return fade(to: 0, 0.09) }
+        let screen = target.frame == nil && help == .back ? screens.withTheMouse : screens.around(target.frame)
+        let scale = desk.scale
+        height = cardHeight(tour, side: place?.side ?? .right, scale: scale)
+        let size = CGSize(width: SetUpCard.width(scale), height: height)
+        let next = help == .back ? SetUpPlace.corner(of: screen, size: size) : help.isBesideAQuestion ? SetUpPlace.near(target.frame, on: screen, size: size) : SetUpPlace.beside(target.frame, on: screen, size: size)
+        let isNew = shown == nil
+        if isNew, help == .pull, let from = desk.iconOnTheScreen?(), !isStill { flight.prepare(from: from, isHidden: isHidden) }
+        draw(Shown(tour: tour, place: next, hidesTheIcon: flight.isInTheAir))
+        put(next, height: screens.height)
+        if isNew, flight.isInTheAir { flight.go { [weak self] in self?.iconOnTheScreen } landed: { [weak self] in self?.follow() } }
     }
 
-    private struct Target { let frame: CGRect? }
-
     private func target(for help: SetUpHelp) -> Target? {
-        if help == .allow { return desk.doors.questionFrame().map { Target(frame: $0) } }
-        if help == .back || help == .done { return Target(frame: desk.doors.listFrame() ?? lastList) }
-        guard let frame = desk.doors.listFrame() else { return nil }
-        lastList = frame
-        return Target(frame: frame)
+        if help == .back { return Target(frame: nil) }
+        if help.isBesideAQuestion { return desk.doors.questionFrame().map { Target(frame: $0) } ?? (help == .asked ? desk.doors.listFrame().map { Target(frame: $0) } : Target(frame: nil)) }
+        return desk.doors.listFrame().map { Target(frame: $0) } ?? (help == .done ? Target(frame: lastFrame) : nil)
+    }
+
+    private func cardHeight(_ tour: SetUpTour, side: SetUpPlace.Side, scale: Double) -> Double {
+        if let shown, shown.tour.card == tour.card, shown.tour.helpSince == tour.helpSince, height > 0, SetUpDesk.now - tour.helpSince > 1 { return height }
+        let still = SetUpCard(tour: tour, side: side).environment(\.setUpStill, true).environment(\.setUpNow, SetUpDesk.now).environment(\.setUpDrawn, true).environment(\.setUpScale, scale)
+        return NSHostingView(rootView: still).fittingSize.height
     }
 
     private func draw(_ next: Shown) {
         guard next != shown else { return }
         shown = next
-        let view = SetUpHelperView(help: next.help, side: next.side, listName: desk.tour.way.listName, offersOtherWay: next.offersOtherWay, press: { [desk] in desk.press($0) }, dropped: { [desk] in desk.hear(.dropped(onTheNames: $0)) })
-        host.rootView = AnyView(view)
+        let stage = SetUpStage(
+            tour: next.tour, place: next.place, hidesTheIcon: next.hidesTheIcon, press: { [desk] in desk.press($0) },
+            dropped: { [weak self] in self?.dropped(at: $0, wasTaken: $1) }, iconMoved: { [weak self] in self?.icon = $0 }
+        )
+        host.rootView = AnyView(stage.environment(\.setUpScale, desk.scale).padding(Self.room).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
     }
 
-    private func move(to next: SetUpPlace, height: Double) {
-        let frame = SetUpPlace.flipped(next.frame, height: height)
-        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private func dropped(at point: CGPoint, wasTaken: Bool) {
+        guard let height = NSScreen.screens.first?.frame.height else { return }
+        desk.hear(.dropped(SetUpNews.Drop(at: CGPoint(x: point.x, y: height - point.y), wasTaken: wasTaken, window: desk.doors.listFrame())))
+    }
+
+    private var iconOnTheScreen: CGRect? {
+        icon == .zero ? nil : CGRect(x: panel.frame.minX + icon.minX, y: panel.frame.maxY - icon.maxY, width: icon.width, height: icon.height)
+    }
+
+    private func put(_ next: SetUpPlace, height screenHeight: Double) {
+        let whole = next.withTie
+        let isGrowing = SetUpDesk.now - desk.tour.helpSince < SetUpSpring.snappy.length + 0.1
+        let high = max(whole.height, isGrowing ? panel.frame.height - 2 * Self.room : 0, SetUpTie.high)
+        let frame = SetUpPlace.flipped(CGRect(x: whole.minX, y: whole.minY, width: whole.width, height: high).insetBy(dx: -Self.room, dy: -Self.room), height: screenHeight)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        place = next
         if !panel.isVisible {
-            panel.setFrame(frame, display: true)
             panel.alphaValue = 0
             panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = isStill ? 0 : 0.18; panel.animator().alphaValue = strength }
-        } else if next != place {
-            NSAnimationContext.runAnimationGroup { change in
-                change.duration = isStill ? 0 : 0.14
-                change.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(frame, display: true)
-            }
         }
-        place = next
+        fade(to: 1, 0.2)
+    }
+
+    private var isStill: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var wanted = 0.0
+
+    private func fade(to share: Double, _ seconds: Double) {
+        guard share != wanted else { return }
+        wanted = share
+        NSAnimationContext.runAnimationGroup { $0.duration = isStill ? 0 : seconds; panel.animator().alphaValue = isHidden ? 0 : share }
     }
 
     private func hide() {
         guard shown != nil else { return }
-        (shown, place) = (nil, nil)
+        (shown, place, lastFrame, icon, wanted) = (nil, nil, nil, .zero, 0)
+        flight.stop()
         NSAnimationContext.runAnimationGroup { change in
-            change.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
+            change.duration = isStill ? 0 : 0.16
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in MainActor.assumeIsolated { if self?.shown == nil { self?.panel.orderOut(nil) } } }
     }
@@ -289,12 +166,16 @@ final class SetUpHelperDesk {
         let height: Double
         let all: [CGRect]
         let main: CGRect
+        let withTheMouse: CGRect
 
         @MainActor init?() {
             guard let first = NSScreen.screens.first else { return nil }
-            height = first.frame.height
-            all = NSScreen.screens.map { [height] in SetUpPlace.flipped($0.visibleFrame, height: height) }
+            let height = first.frame.height
+            self.height = height
+            all = NSScreen.screens.map { SetUpPlace.flipped($0.visibleFrame, height: height) }
             main = SetUpPlace.flipped((NSScreen.main ?? first).visibleFrame, height: height)
+            let mouse = NSEvent.mouseLocation
+            withTheMouse = SetUpPlace.flipped((NSScreen.screens.first { $0.frame.contains(mouse) } ?? first).visibleFrame, height: height)
         }
 
         func around(_ frame: CGRect?) -> CGRect {
@@ -306,4 +187,64 @@ final class SetUpHelperDesk {
 
 private extension CGSize {
     var area: Double { width * height }
+}
+
+// MARK: The icon flies from the big window into the small one
+
+@MainActor
+final class SetUpFlight {
+    private let panel = SetUpPanel()
+    private let picture = NSImageView()
+    private var task: Task<Void, Never>?
+    private var from = CGRect.zero
+    private(set) var isInTheAir = false
+
+    init() {
+        panel.level = .statusBar
+        panel.ignoresMouseEvents = true
+        picture.imageScaling = .scaleProportionallyUpOrDown
+        panel.contentView = picture
+    }
+
+    static func share(_ time: Double) -> Double { SetUpSpring.snappy.value(after: time) }
+
+    static func between(_ from: CGRect, _ to: CGRect, _ time: Double) -> CGRect {
+        let share = share(time)
+        let side = from.width + (to.width - from.width) * share
+        let lift = 46 * sin(.pi * min(1, max(0, share)))
+        return CGRect(x: from.midX + (to.midX - from.midX) * share - side / 2, y: from.midY + (to.midY - from.midY) * share - side / 2 + lift, width: side, height: side)
+    }
+
+    func prepare(from: CGRect, isHidden: Bool) {
+        stop()
+        (self.from, isInTheAir) = (from, true)
+        picture.image = SetUpAppIcon.image
+        move(to: from)
+        panel.alphaValue = isHidden ? 0 : 1
+        panel.orderFrontRegardless()
+    }
+
+    func go(to: @escaping () -> CGRect?, landed: @escaping () -> Void) {
+        task = Task { [weak self] in
+            let start = SetUpDesk.now
+            while !Task.isCancelled, SetUpDesk.now - start < SetUpSpring.snappy.length * 0.8 {
+                guard let self else { return }
+                if let to = to() { move(to: Self.between(from, to, SetUpDesk.now - start)) }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            self?.stop()
+            landed()
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        (task, isInTheAir) = (nil, false)
+        panel.orderOut(nil)
+    }
+
+    private func move(to frame: CGRect) {
+        let side = frame.width / SetUpAppIcon.filled
+        panel.setFrame(CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side), display: true)
+    }
 }

@@ -95,11 +95,11 @@ describe("Hosted speech", () => {
     await cloud.env.DB.prepare("UPDATE desk SET speaking_open = 1, listening_open = 1").run();
     expect((await speak("Hello", {}, "bbx_key_wrong")).error).toBe("SIGN_IN");
     expect((await speak("Hello")).error).toBe("NO_PLAN");
-    await givePlan(cloud, accountId, "Link");
+    await givePlan(cloud, accountId, 1);
     expect((await speak("Hello")).error).toBe("NO_PLAN");
     const whatIsLeft = async (withKey = key) => (await cloud.fetch("/v1/left", { headers: { authorization: `Bearer ${withKey}` } })).json();
     expect(await whatIsLeft()).toEqual({ left_micros: 0, plan: null, paid_until: null, ending: false, email: null, free_call: null });
-    await givePlan(cloud, accountId, "Starter");
+    await givePlan(cloud, accountId);
     expect((await speak("Hello")).error).toBe("NO_MONEY");
     expect(speech.asked).toHaveLength(0);
     await run(
@@ -111,7 +111,7 @@ describe("Hosted speech", () => {
       ),
     );
     expect(await moneyLeft()).toBe(PAID);
-    expect(await whatIsLeft()).toEqual({ left_micros: PAID, plan: "Starter", paid_until: 4_000_000_000, ending: false, email: null, free_call: null });
+    expect(await whatIsLeft()).toEqual({ left_micros: PAID, plan: "Bluebox", paid_until: 4_000_000_000, ending: false, email: null, free_call: null });
     expect(await whatIsLeft("bbx_key_wrong")).toMatchObject({ error: "SIGN_IN" });
     expect((await cloud.fetch("/v1/left", { method: "POST", headers: { authorization: `Bearer ${key}` } })).status).toBe(404);
     expect(await moneyLeft()).toBe(PAID);

@@ -1,4 +1,4 @@
-import type { Plans, RefusalBody, VoicesView } from "@bluebox/core";
+import type { RefusalBody, VoicesView } from "@bluebox/core";
 import { recordPayment } from "../src/money/wallet.vibe";
 import { say, type Format } from "../src/speech/speak.vibe";
 import { writeWav } from "../src/speech/wav.vibe";
@@ -60,10 +60,10 @@ export async function wasted(cloud: RunningCloud, accountId: string): Promise<nu
   return row?.today ?? 0;
 }
 
-export async function makeVoice(who: Visitor, speech: FakeSpeech, name = "Me"): Promise<string> {
+export async function makeVoice(who: Visitor, speech: FakeSpeech, name = "Me", replaces = ""): Promise<string> {
   const { sentenceId, sentence, page } = (await who.ask("POST /api/cloud/voices/sentence")).body;
   speech.hear([sentence, ...page].join(" "));
-  const { view, refused } = await sendCopy(who, { sentenceId, name });
+  const { view, refused } = await sendCopy(who, { sentenceId, name, replaces });
   speech.hear("Hello from the file.");
   const made = view.voices?.find((voice) => voice.name === name);
   if (made === undefined) throw new Error(`No voice was made: ${JSON.stringify(refused)}`);
@@ -85,12 +85,12 @@ export async function sayDirectly(
   return run(say(asked, { accountId, projectId: null }, [voice], text, format));
 }
 
-export async function givePlan(cloud: RunningCloud, accountId: string, item: Plans.Item, paidUntil = 4_000_000_000): Promise<void> {
+export async function givePlan(cloud: RunningCloud, accountId: string, paidUntil = 4_000_000_000): Promise<void> {
   await cloud.env.DB.prepare(
-    `INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, ?2, 'sub_' || ?1, ?3, 1)
-     ON CONFLICT (account_id) DO UPDATE SET item = excluded.item, paid_until = excluded.paid_until`,
+    `INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, 'Bluebox', 'sub_' || ?1, ?2, 1)
+     ON CONFLICT (account_id) DO UPDATE SET paid_until = excluded.paid_until`,
   )
-    .bind(accountId, item, paidUntil)
+    .bind(accountId, paidUntil)
     .run();
 }
 

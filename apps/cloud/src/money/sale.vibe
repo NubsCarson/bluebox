@@ -1,6 +1,6 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, type OfferView } from "@bluebox/core"
+import { CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, type OfferView } from "@bluebox/core"
 import { mailGoesTo } from "../access/sign-in.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import { supportEmail, type Env } from "../env.vibe"
@@ -14,6 +14,7 @@ import { freeCallsMayStart, newPeopleMayEnter } from "../../gen/cloud__desk.ts"
 import { voicesAreOpen } from "../../gen/cloud__voices.ts"
 import { one, sql, together } from "../db.vibe"
 import { hasEnded, listPriceInStripe, priceOnSale } from "./payments.vibe"
+import { closeOrders, openOrders } from "./orders.vibe"
 import { pathPart } from "./platform.ts"
 import { CheckoutSession, Named, PortalPage, Subscription, askStripe, listStripe, paymentsAreTests, stripeReady } from "./stripe.vibe"
 import { readWallet } from "./wallet.vibe"
@@ -23,19 +24,17 @@ const MOST_ORDERS = 10
 const ORDER_SECONDS = 600
 const SHORTEST_ORDER_AT_STRIPE_SECONDS = 1_800
 const CLOCK_SLACK_SECONDS = 120
-const PLAN_FIRST = "Minutes can be added only to an open plan with a voice. Pick a plan first."
+const SHOP_NAME = "Bluebox"
+const ON_THE_CARD_BILL = "BLUEBOX"
+const EACH_MONTH = `You let ${SHOP_NAME} charge your card ${PLAN_PRICE} each month until you cancel. You can cancel any time in your account.`
+const PLAN_FIRST = "Minutes can be added only to an open plan. Get the plan first."
 
 function speakingWorks(env: Env, desk: DeskRow): boolean {
   return voicesAreOpen(desk.stopped, desk.speakingOpen) && hasVoiceService(env)
 }
 
-function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
-  return Plans.isOffered(
-    item,
-    stripeReady(env) && priceOnSale(env, item) !== "",
-    desk.linksOpen && !desk.stopped,
-    speakingWorks(env, desk),
-  )
+export function onSale(env: Env, desk: DeskRow, item: Plans.Item): boolean {
+  return Plans.isOffered(stripeReady(env) && priceOnSale(env, item) !== "", speakingWorks(env, desk))
 }
 
 export effect function offer(asked: Pick<Asked, "env" | "now" | "request">): OfferView!! {
@@ -86,7 +85,13 @@ effect function customerOf(env: Env, person: Person): string!Refused {
     Named,
     "POST",
     "/v1/customers",
-    { email: person.email, "metadata[account]": person.accountId },
+    {
+      email: person.email,
+      "metadata[account]": person.accountId,
+      "invoice_settings[custom_fields][0][name]": "Sold by",
+      "invoice_settings[custom_fields][0][value]": SHOP_NAME,
+      "invoice_settings[footer]": `You bought this from ${SHOP_NAME}, ${env.CLOUD_PUBLIC_URL}`,
+    },
     `customer-${person.accountId}`,
   )
   try orDie(
@@ -104,10 +109,15 @@ effect function plansOf(env: Env, customer: string): readonly Subscription[]!Ref
   return found.filter((subscription) => !hasEnded(subscription))
 }
 
-effect function closeOpenOrders(env: Env, customer: string): void!Refused {
-  for (const session of try listStripe(env, CheckoutSession, "/v1/checkout/sessions", { customer, status: "open" })) {
-    try askStripe(env, Named, "POST", `/v1/checkout/sessions/${pathPart(session.id)}/expire`)
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that / However often somebody presses, there is one order for the plan"
+effect function theOneOrder(env: Env, customer: string, made: CheckoutSession): (CheckoutSession | null)!Refused {
+  const [newest = made, ...others] = try openOrders(env, customer)
+  try closeOrders(env, others)
+  if ((try plansOf(env, customer)).length > 0) {
+    try closeOrders(env, [newest])
+    return null
   }
+  return newest
 }
 
 effect function portalSettings(env: Env): string!Refused {
@@ -125,6 +135,7 @@ effect function portalSettings(env: Env): string!Refused {
     "POST",
     "/v1/billing_portal/configurations",
     {
+      "business_profile[headline]": `${SHOP_NAME}: your plan, your card and your bills`,
       "features[customer_update][enabled]": "true",
       "features[customer_update][allowed_updates][0]": "address",
       "features[customer_update][allowed_updates][1]": "name",
@@ -134,7 +145,7 @@ effect function portalSettings(env: Env): string!Refused {
       "features[subscription_cancel][enabled]": "true",
       "features[subscription_cancel][mode]": "at_period_end",
     },
-    "portal-1",
+    "portal-2",
   )
   try orDie(
     tryPromise(() => env.DB.prepare("UPDATE stripe_state SET portal_id = ? WHERE id = 1").bind(made.id).run()),
@@ -172,7 +183,7 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     throw new Refused({ code: "FROZEN" })
   }
   const plan = try readPlan(env.DB, person.accountId, now)
-  if (!mayBuyNow(Plans.isMonthly(item), plan.open, plan.item === null ? 0 : Plans.voicesIncluded(plan.item))) {
+  if (!mayBuyNow(Plans.isMonthly(item), plan.open)) {
     throw new Refused({ code: "NO_PLAN", why: PLAN_FIRST })
   }
   const recent = try orDie(
@@ -197,30 +208,43 @@ export effect function buy(env: Env, person: Person, wanted: unknown, now: numbe
     if ((try plansOf(env, customer)).length > 0) {
       return try openPortal(env, customer)
     }
-    try closeOpenOrders(env, customer)
   }
-  const session = try askStripe(env, CheckoutSession, "POST", "/v1/checkout/sessions", {
+  const made = try askStripe(env, CheckoutSession, "POST", "/v1/checkout/sessions", {
     mode: monthly ? "subscription" : "payment",
     customer,
     client_reference_id: person.accountId,
     "line_items[0][price]": priceOnSale(env, item),
     "line_items[0][quantity]": "1",
     success_url: `${env.CLOUD_PUBLIC_URL}/billing?session={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${env.CLOUD_PUBLIC_URL}${item === "Link" ? "/billing?item=Link" : "/plans"}`,
-    ...(monthly ? {} : { expires_at: String(now + SHORTEST_ORDER_AT_STRIPE_SECONDS + CLOCK_SLACK_SECONDS) }),
+    cancel_url: `${env.CLOUD_PUBLIC_URL}/plans`,
+    "branding_settings[display_name]": SHOP_NAME,
+    ...(monthly
+      ? {
+          "consent_collection[payment_method_reuse_agreement][position]": "hidden",
+          "custom_text[submit][message]": EACH_MONTH,
+        }
+      : {
+          expires_at: String(now + SHORTEST_ORDER_AT_STRIPE_SECONDS + CLOCK_SLACK_SECONDS),
+          "payment_intent_data[statement_descriptor_suffix]": ON_THE_CARD_BILL,
+          "payment_intent_data[description]": `${SHOP_NAME}, $${Plans.priceCents(item) / 100} to spend`,
+        }),
     ...(env.STRIPE_MANAGED_PAYMENTS === "yes" ? { "managed_payments[enabled]": "true" } : {}),
   })
   try orDie(
     tryPromise(() =>
       env.DB.prepare("INSERT INTO orders (session_id, account_id, item, created_at) VALUES (?, ?, ?, ?)")
-        .bind(session.id, person.accountId, item, now)
+        .bind(made.id, person.accountId, item, now)
         .run(),
     ),
   )
-  if (session.url === null) {
+  const order = monthly ? try theOneOrder(env, customer, made) : made
+  if (order === null) {
+    return try openPortal(env, customer)
+  }
+  if (order.url === null) {
     throw new Refused({ code: "STRIPE_SILENT" })
   }
-  return session.url
+  return order.url
 }
 
 export effect function hasArrived(db: D1Database, person: Person, sessionId: string): boolean!Refused {
@@ -253,11 +277,12 @@ export effect function arrived(env: Env, sessionId: string, now: number): void!R
 }
 
 export effect function closeMoney(env: Env, accountId: string, now: number): void!Refused {
+  try together(env.DB, [sql(env.DB, "UPDATE keep_going SET is_on = 0, seq = seq + 1 WHERE account_id = ?", accountId)])
   const customer = try readCustomer(env, accountId)
   if (customer === null) {
     return
   }
-  try closeOpenOrders(env, customer)
+  try closeOrders(env, try openOrders(env, customer))
   for (const subscription of try plansOf(env, customer)) {
     try askStripe(env, Named, "DELETE", `/v1/subscriptions/${pathPart(subscription.id)}`)
   }

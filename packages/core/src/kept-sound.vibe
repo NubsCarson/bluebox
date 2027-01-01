@@ -1,0 +1,65 @@
+// spec/cloud/ears.md, "Story: Be heard right and at once / A line that breaks comes back, and no word is lost"
+const PAUSE_MILLIS = 240
+const ALWAYS_KEPT_MILLIS = 320
+const MOST_BEHIND_MILLIS = 3_000
+const QUIET_SHARE = 0.1
+const SAMPLE_BYTES = 2
+
+export interface KeptSound {
+  readonly pieces: readonly Uint8Array[]
+  readonly bytesAMilli: number
+}
+
+function loudnessOf(piece: Uint8Array): number {
+  const view = new DataView(piece.buffer, piece.byteOffset, piece.byteLength)
+  const count = Math.floor(piece.byteLength / SAMPLE_BYTES)
+  let sum = 0
+  for (let at = 0; at < count; at += 1) {
+    sum += view.getInt16(at * SAMPLE_BYTES, true) ** 2
+  }
+  return count === 0 ? 0 : Math.sqrt(sum / count)
+}
+
+function whichAreLoud(pieces: readonly Uint8Array[]): readonly boolean[] {
+  const loudness = pieces.map(loudnessOf)
+  const least = loudness.reduce((most, one) => Math.max(most, one), 0) * QUIET_SHARE
+  return loudness.map((one) => one > least)
+}
+
+export function howFarBehind({ pieces, bytesAMilli }: KeptSound, played: number): number {
+  const first = whichAreLoud(pieces.slice(0, played)).indexOf(true)
+  const behind = pieces.slice(Math.max(0, first), played).reduce((sum, { byteLength }) => sum + byteLength, 0) / bytesAMilli
+  return first < 0 ? 0 : Math.min(MOST_BEHIND_MILLIS, behind)
+}
+
+export function whereTheNextTurnBegins({ pieces, bytesAMilli }: KeptSound, played: number, behindMillis: number): number {
+  const back = (millis: number): number => {
+    let left = millis * bytesAMilli
+    let at = played
+    while (at > 0 && left > 0) {
+      at -= 1
+      left -= pieces[at]?.byteLength ?? 0
+    }
+    return at
+  }
+  const isLoud = whichAreLoud(pieces.slice(0, played))
+  const pauses: { readonly from: number; readonly longEnoughAt: number; to: number }[] = []
+  let from = 0
+  let quietMillis = 0
+  for (let at = Math.max(0, isLoud.indexOf(true)); at < played; at += 1) {
+    const before = quietMillis
+    if (before === 0) {
+      from = at
+    }
+    quietMillis = isLoud[at] === true ? 0 : before + (pieces[at]?.byteLength ?? 0) / bytesAMilli
+    const last = pauses.at(-1)
+    if (before < PAUSE_MILLIS && quietMillis >= PAUSE_MILLIS) {
+      pauses.push({ from, longEnoughAt: at, to: at })
+    } else if (last !== undefined && quietMillis >= PAUSE_MILLIS) {
+      last.to = at
+    }
+  }
+  const latest = back(ALWAYS_KEPT_MILLIS)
+  const pause = pauses.find(({ to }) => to >= back(behindMillis + ALWAYS_KEPT_MILLIS)) ?? pauses.at(-1)
+  return pause === undefined ? latest : Math.max(pause.from, Math.min(pause.longEnoughAt, latest))
+}

@@ -15,6 +15,9 @@ public struct Wish: Codable, Equatable, Sendable {
     }
 
     public var isEmpty: Bool { bare == Wish() }
+
+    /// Who and what in the one line of the bar.
+    public var sentence: String { bare.who.isEmpty ? what : bare.what.isEmpty ? who : "\(who.prefix(1).uppercased())\(who.dropFirst()): \(what)" }
 }
 
 public struct Place: Equatable, Identifiable, Sendable {
@@ -33,7 +36,7 @@ public struct Place: Equatable, Identifiable, Sendable {
     public var id: String { "\(number) \(name)" }
 }
 
-/// All that a person sees before the one yes: whom it calls, what it asks and what it says first.
+/// All that stands on the screen from Go on: whom it calls, what it asks and what it says first.
 public struct Check: Equatable, Sendable {
     public let wishId: String
     public let places: [Place]
@@ -41,8 +44,14 @@ public struct Check: Equatable, Sendable {
     public let says: String
     public let mayTell: [String]
     public let calledFor: String
+    /// Not only until the first yes: the person wants the best one.
+    public let asksAll: Bool
 
     public var who: String { inOneLine(places.map(\.name)) }
+
+    public init(wishId: String, places: [Place], task: String, says: String, mayTell: [String] = [], calledFor: String = "", asksAll: Bool = false) {
+        (self.wishId, self.places, self.task, self.says, self.mayTell, self.calledFor, self.asksAll) = (wishId, places, task, says, mayTell, calledFor, asksAll)
+    }
 }
 
 public struct Choice: Equatable, Sendable {
@@ -60,6 +69,18 @@ public struct Question: Equatable, Sendable {
     public let wishId: String
     public let words: String
     public let kind: Kind
+    /// What to look for on the web when the place is not in the list.
+    public let lookUp: String?
+
+    public init(wishId: String, words: String, kind: Kind, lookUp: String? = nil) {
+        (self.wishId, self.words, self.kind, self.lookUp) = (wishId, words, kind, lookUp)
+    }
+
+    public var page: URL? {
+        guard let lookUp, var parts = URLComponents(string: "https://www.google.com/search") else { return nil }
+        parts.queryItems = [URLQueryItem(name: "q", value: lookUp)]
+        return parts.url
+    }
 }
 
 public struct Refusal: Equatable, Sendable {
@@ -96,17 +117,18 @@ public func readWishAnswer(_ data: Data) throws -> WishAnswer {
             task: answer.text("task"),
             says: answer.text("says"),
             mayTell: answer.texts("mayTell"),
-            calledFor: answer.text("calledFor")
+            calledFor: answer.text("calledFor"),
+            asksAll: answer.isTrue("asksAll")
         )
         try isThere(wishId, check.task, check.says)
-        // spec/console/calls.md: no call hides that it is an AI.
-        guard check.says.range(of: #"\bAI\b"#, options: .regularExpression) != nil else { throw NotUnderstood() }
+        // spec/console/calls.md, "Story: Call somebody from my own phone": the first sentence says for whom it calls.
+        guard check.says.range(of: #"\bcalling for \S"#, options: .regularExpression) != nil else { throw NotUnderstood() }
         return .ready(check)
     case "choose":
         try isThere(wishId)
         return try .choose(Choice(wishId: wishId, found: places("found")))
     case "ask":
-        let question = Question(wishId: wishId, words: answer.text("question"), kind: Question.Kind(rawValue: answer.text("kind")) ?? .text)
+        let question = Question(wishId: wishId, words: answer.text("question"), kind: Question.Kind(rawValue: answer.text("kind")) ?? .text, lookUp: answer.textIfAny("lookUp"))
         try isThere(wishId, question.words)
         return .ask(question)
     case "no":

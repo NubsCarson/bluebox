@@ -58,14 +58,14 @@ A real call from your own iPhone:
 ~/.local/bin/bluebox call live --to +14155550101 --objective "Ask when the shop opens" --for "Dave" --auto-ui
 ```
 
-The other side hears at once: "Hi, I'm an AI, calling for Dave. When do you open?" You give the name once. When the call is over, Bluebox tells you in one sentence what came out.
+The other side hears at once: "Hi, I'm calling for Dave. When do you open?" You give the name once. When the call is over, Bluebox tells you in one sentence what came out.
 
 ## What Runs Where
 
 | | On your computer | Hosted by us |
 | --- | --- | --- |
 | What it does | The sound in and out, dialing, hanging up, your safety settings, your saved numbers, the door for your agents | The voice (a ready one, or your own, copied with your consent), the ears and the brain |
-| Costs | Nothing. MIT licensed | Your first call is free. Then from $9 a month (planned), only for what was spoken, heard and thought |
+| Costs | Nothing. MIT licensed | Your first call is free. Then $9.99 a month (planned), all of it money for what is spoken, heard and thought |
 | Account | None | An email address and a key |
 
 **Real calls need a Mac, and somebody who starts them.** That is you, or an AI app that you connected once. Nothing else is asked: no list of allowed numbers, no yes for each call. Bluebox still never calls emergency numbers, numbers that cost extra, or somebody who said never to call again. Stop ends everything at once, and the next call works again right away. If you want to be asked before each call, switch it on: `bluebox policy ask on` ([what connected apps can and cannot do](#who-can-start-a-call)). After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
@@ -304,7 +304,7 @@ BLUEBOX_SIP_HOST=sip.telnyx.com BLUEBOX_SIP_USER=... BLUEBOX_SIP_PASSWORD=... \
 
 - **Direct pure-Node SIP/RTP:** RFC 3261 Digest auth + UDP G.711 μ-law RTP directly into Bluebox and the hosted voice, ears and brain (made for Telnyx SIP, Twilio Elastic SIP, VoIP.ms, SignalWire, BulkVS, LiveKit SIP and Asterisk, no tunnel needed). It is tested against a local SIP peer and has not been tried with a real carrier yet.
 - **Your agent on the line:** keep `bluebox serve` running and let your agent wait in `call_relay_poll`. It then hears the caller and its replies are spoken, over `stdio` MCP as well as `/mcp`. Without a waiting agent the hosted brain answers.
-- **AI disclosure:** on every real call Bluebox itself says first that it is an AI and for whom it calls. No setting switches that off, and "Require AI voice disclosure" counts for practice calls only. Asked later whether it is a robot, it says yes. A sentence of the brain that says otherwise, or that asks whether recording is okay, is never spoken.
+- **Who it is:** on every real call Bluebox itself says first for whom it calls. Whoever asks whether it is an AI, a robot or a recording hears the truth at once: "Yes, I'm an AI, calling for Dave." No setting switches that off. A sentence of the brain that says otherwise, or that speaks of recording by itself, is never spoken. "Require AI voice disclosure" counts for practice calls only.
 - **Bidirectional Media Streams:** need a public address (`serve --issuer`) and one of `TWILIO_AUTH_TOKEN`, `TELNYX_PUBLIC_KEY` or `BLUEBOX_TELEPHONY_SECRET`, so that nobody else can start one. To hang up, Bluebox also needs `TELNYX_API_KEY` for Telnyx and `TWILIO_AUTH_TOKEN` for Twilio. Without the right one it may only be able to switch the voice off, and then it says `STILL ON THE LINE`. `POST /api/telephony/twiml`, `POST /api/telephony/texml`, and `WS /api/telephony/stream` connect Twilio and Telnyx Media Streams directly to Bluebox, which speaks, hears and thinks with the hosted service or lets your connected agent answer.
 
 ### Mac Phone Continuity, CoreAudio Duplex & `BlueboxHelper.app`
@@ -333,7 +333,7 @@ For real outbound calls on macOS via iPhone Continuity (no extra carrier fees):
 - **Never:** emergency numbers, numbers that cost extra, and people who said in a call that they never want to be called again. Only you can take somebody off that list.
 - **If you want to be asked:** `bluebox policy ask on`, or the switch in the Control Panel. Then the Mac's own Touch ID or password window shows the number and the whole task before each call, and only a person can switch it off again.
 - **What this cannot do:** It is not a wall against other programs on your computer. Any program that runs as you, for example a script written by an agent with a terminal, can use Bluebox's commands, change its files, or use your phone app directly. Give a terminal only to agents you trust with your phone.
-- **Stop really hangs up:** The stop button, `bluebox policy stop` and `bluebox call kill-all` cut the voice, hang up and end everything that was planned, on SIP, Twilio streams (with `TWILIO_AUTH_TOKEN`), Telnyx streams (with `TELNYX_API_KEY`) and Mac calls. The next call works at once, there is nothing to unlock. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. An agent cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
+- **Stop really hangs up:** The stop button, `bluebox policy stop` and `bluebox call kill-all` cut the voice, hang up and end everything that was planned, on SIP, Twilio streams (with `TWILIO_AUTH_TOKEN`), Telnyx streams (with `TELNYX_API_KEY`) and Mac calls. The next call works at once, there is nothing to unlock. A Mac call counts as over only when Bluebox saw its End button and the button is gone, or when it closed a Call banner that nobody pressed. If it cannot tell, or a hang-up fails, Bluebox says `STILL ON THE LINE`, keeps your microphone away from the call and tries again, until you say that the call is over. A call that may still be on the line, because the hang-up was never confirmed or its program was killed, stays listed as `MAY STILL BE ON THE LINE` until you check it and clear it with `bluebox call hangup <id> --confirm`. A connected AI app cannot clear it for you. A call also ends by itself after 30 minutes, whichever way it was placed: Bluebox says why, hangs up, and only then counts it as over in the same way. Only one Mac call runs at a time for your Mac user, and your real microphone comes back only after the line is closed (`needsHangup` guard). If that microphone is gone by then, the Mac gets its built-in one, never the virtual one.
 - **Explicit Consent for Voice Cloning:** `voice_clone` requires `speakerConsent: true`. Calls are not recorded. The proved rules already say that a recording would need a request and a given consent.
 - **No Self-Approval, No Leaked Secrets:** Pairing and OAuth 2.1 PKCE consent show a code that a person approves in the Control Panel or with `pnpm bluebox pair approve <code>`, which opens the same Touch ID or password window with the agent's name and everything it may do. The Control Panel shows the same list. An agent from outside can never delete a voice; the consent page cannot approve itself, and it opens only on this computer. Bluebox stores only SHA-256 token hashes (`0o600`), and keeps sealed provider keys out of snapshots, transcripts, and tool outputs (`scrubSecrets`).
 
@@ -373,6 +373,7 @@ The rules about safety, consent, money and links are written in `spec/` and prov
 | [`spec/core/plans.md`](spec/core/plans.md) | 15 | Each price is above what it costs. Nothing is sold while it is switched off |
 | [`spec/core/link.md`](spec/core/link.md) | 87 | Dialing, copying a voice and reading contacts never pass a link, and an agent on it never sees your own calls |
 | [`spec/cloud/money.md`](spec/cloud/money.md) | 129 | Nobody spends more than they paid. Each payment counts once |
+| [`spec/cloud/keep.md`](spec/cloud/keep.md) | 0 | Money is added by itself only after the person switched it on, one step at a time, and never above the limit of the month |
 | [`spec/cloud/free.md`](spec/cloud/free.md) | 66 | One free call for each person and each Mac, at most three minutes, and never more than the money set aside for it |
 | [`spec/cloud/voices.md`](spec/cloud/voices.md) | 124 | Nobody speaks with somebody else's voice. A removed voice stays removed |
 | [`spec/cloud/brain.md`](spec/cloud/brain.md) | 15 | An answer never costs more than was set aside. Words that were sent are paid, and an answer without a word costs nothing |
@@ -462,7 +463,7 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 ## Hosting
 
-The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain. Your first call is free. Then from $9 a month (planned). **It is not open, and nothing is for sale.** It makes no phone calls itself: a call goes out over your own phone line, from your own computer.
+The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain. Your first call is free. Then $9.99 a month (planned). **It is not open, and nothing is for sale.** It makes no phone calls itself: a call goes out over your own phone line, from your own computer.
 
 You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
 

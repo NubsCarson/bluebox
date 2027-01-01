@@ -78,7 +78,6 @@ pure val noVoice: CopiedVoice = { account: "", sentenceId: "", createdAt: 0, sta
 pure val sentenceIdValues = Set("sentence-1", "sentence-2")
 pure val voiceIdValues = Set("voice-1", "voice-2")
 pure val accountValues = Set("ann", "ben")
-pure val allowedValues = Set(1, 3)
 pure val nextClockValues = Set(1, 2, 900, 901, 604801, 2593000)
 pure val clipMillisValues = Set(0, 7999, 8000, 90000, 90001)
 pure val heardWordsValues = Set(0, 9, 10, 17, 18, 25)
@@ -100,8 +99,8 @@ pure def voiceOf(s: Voices, voiceId: str): CopiedVoice = s.voices.getOr(voiceId,
 pure def isLive(s: Voices, voiceId: str): bool =
   s.voiceIds.contains(voiceId) and voiceOf(s, voiceId).status == VoiceLive
 
-pure def liveVoices(s: Voices, account: str): int =
-  s.voiceIds.filter(id => isLive(s, id) and voiceOf(s, id).account == account).size()
+pure def hasAVoice(s: Voices, account: str): bool =
+  s.voiceIds.exists(id => isLive(s, id) and voiceOf(s, id).account == account)
 
 pure def clipFits(clipMillis: int): bool =
   clipMillis >= shortestClipMillis and clipMillis <= longestClipMillis
@@ -186,7 +185,6 @@ pure def canCopyVoice(
   voiceId: str,
   sentenceId: str,
   account: str,
-  allowed: int,
   heard: bool,
   agreed: bool,
   replacedId: str
@@ -202,7 +200,7 @@ pure def canCopyVoice(
   s.newest.getOr(account, "") == sentenceId and
   heard and
   agreed and
-  (takesThePlaceOf(s, replacedId, account) or liveVoices(s, account) < allowed)
+  (takesThePlaceOf(s, replacedId, account) or not(hasAVoice(s, account)))
 }
 
 pure def copyVoice(
@@ -210,7 +208,6 @@ pure def copyVoice(
   voiceId: str,
   sentenceId: str,
   account: str,
-  allowed: int,
   heard: bool,
   agreed: bool,
   replacedId: str
@@ -263,22 +260,21 @@ pure def stepAVoiceStartsOnlyWithAFreshSentence(before: Voices, via: str, after:
     )
   )
 
+pure def alwaysAnAccountHasOneCopiedVoice(s: Voices): bool =
+  s.voiceIds.forall(id =>
+    s.voiceIds.forall(other =>
+      (isLive(s, id) and isLive(s, other) and voiceOf(s, id).account == voiceOf(s, other).account) implies id == other
+    )
+  )
+
 pure def sometimesASentenceRunsOut(s: Voices): bool =
   s.sentenceIds.exists(id => not(sentenceOf(s, id).used) and sentenceOf(s, id).expiresAt <= s.clock)
-
-pure def sometimesAPersonHasTwoVoices(s: Voices): bool = liveVoices(s, "ann") == 2
 
 pure val eval_witness_sometimesASentenceRunsOut = (
   ("askSentence", "sentence-1", "ann"),
   ("advanceClock", 901)
 )
 
-pure val eval_witness_sometimesAPersonHasTwoVoices = (
-  ("askSentence", "sentence-1", "ann"),
-  ("copyVoice", "voice-1", "sentence-1", "ann", 1, true, true, ""),
-  ("askSentence", "sentence-2", "ann"),
-  ("copyVoice", "voice-2", "sentence-2", "ann", 3, true, true, "")
-)
 ```
 
 ### Only the part that was really read is copied
@@ -348,7 +344,7 @@ pure def lawAMuchHigherVoiceIsSomebodyElse(soundApart: int): bool =
 
 ### A new recording takes the place of the old voice in one step
 
-"Record again" sends the new recording with the name of the voice that it replaces. The old voice works until the new one is there, and then both change in the same moment. When the sentence is not heard, a limit is reached or the voice service fails, the old voice stays as it was. Such an exchange needs no free place, so it also works before paying and after a change to a smaller plan. The old copy is then removed like every other one.
+"Record again" sends the new recording with the name of the voice that it replaces. The old voice works until the new one is there, and then both change in the same moment. When the sentence is not heard, a limit is reached or the voice service fails, the old voice stays as it was. Such an exchange needs no free place, so it also works before paying. The old copy is then removed like every other one.
 
 ```quint
 pure def stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(before: Voices, via: str, after: Voices): bool =
@@ -356,13 +352,13 @@ pure def stepTheOldVoiceGoesOnlyWhenTheNewOneIsThere(before: Voices, via: str, a
     after.voiceIds.exists(id => not(before.voiceIds.contains(id)) and isLive(after, id))
 
 pure def sometimesANewVoiceTookThePlace(s: Voices): bool =
-  s.voiceIds.exists(id => voiceOf(s, id).status == VoiceRemoved) and liveVoices(s, "ann") == 1
+  s.voiceIds.exists(id => voiceOf(s, id).status == VoiceRemoved) and hasAVoice(s, "ann")
 
 pure val eval_witness_sometimesANewVoiceTookThePlace = (
   ("askSentence", "sentence-1", "ann"),
-  ("copyVoice", "voice-1", "sentence-1", "ann", 1, true, true, ""),
+  ("copyVoice", "voice-1", "sentence-1", "ann", true, true, ""),
   ("askSentence", "sentence-2", "ann"),
-  ("copyVoice", "voice-2", "sentence-2", "ann", 1, true, true, "voice-1")
+  ("copyVoice", "voice-2", "sentence-2", "ann", true, true, "voice-1")
 )
 ```
 
@@ -376,18 +372,16 @@ pure def canLoseCopy(
   voiceId: str,
   sentenceId: str,
   account: str,
-  allowed: int,
   heard: bool,
   agreed: bool,
   replacedId: str
-): bool = canCopyVoice(s, voiceId, sentenceId, account, allowed, heard, agreed, replacedId)
+): bool = canCopyVoice(s, voiceId, sentenceId, account, heard, agreed, replacedId)
 
 pure def loseCopy(
   s: Voices,
   voiceId: str,
   sentenceId: str,
   account: str,
-  allowed: int,
   heard: bool,
   agreed: bool,
   replacedId: str
@@ -413,7 +407,7 @@ pure def sometimesACopyIsLost(s: Voices): bool = s.lost.size() > 0
 
 pure val eval_witness_sometimesACopyIsLost = (
   ("askSentence", "sentence-1", "ann"),
-  ("loseCopy", "voice-1", "sentence-1", "ann", 1, true, true, "")
+  ("loseCopy", "voice-1", "sentence-1", "ann", true, true, "")
 )
 ```
 
@@ -456,7 +450,7 @@ pure def sometimesARemovedVoiceIsGone(s: Voices): bool =
 
 pure val eval_witness_sometimesARemovedVoiceIsGone = (
   ("askSentence", "sentence-1", "ann"),
-  ("copyVoice", "voice-1", "sentence-1", "ann", 1, true, true, ""),
+  ("copyVoice", "voice-1", "sentence-1", "ann", true, true, ""),
   ("removeVoice", "voice-1", "ann"),
   ("confirmGone", "voice-1")
 )
@@ -481,7 +475,7 @@ pure def lawTheOwnerTouchesNoVoiceOfAnAccountThatIsNotOnHold(s: Voices, voiceId:
 
 ### Before paying a person has one voice and one fixed sentence, and a plan with money opens the rest
 
-Before paying, the own voice can say only this: "Hi, it's me. I never said this out loud. I just typed it." It costs the person nothing. Typing, saving a sound and using a key need an open plan that includes a voice, and money in the wallet. Only the one [free call](./free.md) needs neither, and it speaks with a ready voice. An open plan says how many voices fit. Without one, one voice fits. Voices that no longer fit after a change of plan stay, and no new one can be added. A `Link` plan includes no voice, so it opens no typing.
+Before paying, the own voice can say only this: "Hi, it's me. I never said this out loud. I just typed it." It costs the person nothing. Typing, saving a sound and using a key need the open plan, and money in the wallet. Only the one [free call](./free.md) needs neither, and it speaks with a ready voice. One copied voice fits, with the plan and without it. Somebody who wants another one records again, and the new one takes the place of the old.
 
 Copying and speaking are open while the owner has speaking switched on and nothing is stopped. An account can make 3 copies, send 10 recordings to be checked and play the fixed sentence 10 times a day. All accounts together can make 300 copies a day.
 
@@ -491,11 +485,8 @@ pure val checksADay = 10
 pure val previewsADay = 10
 pure val houseCopiesADay = 300
 
-pure val includedValues = Set(0, 1, 3, 10)
+pure val includedValues = Set(0, 1)
 pure val moneyLeftValues = Set(-1, 0, 100)
-
-pure def voicesAllowed(hasOpenPlan: bool, included: int): int =
-  if (hasOpenPlan and included > 1) included else 1
 
 pure def voicesAreOpen(stopped: bool, speakingOpen: bool): bool = not(stopped) and speakingOpen
 
@@ -504,9 +495,6 @@ pure def maySpeakAnything(hasOpenPlan: bool, included: int, moneyLeft: int): boo
 
 pure def maySay(isFixedSentence: bool, hasOpenPlan: bool, included: int, moneyLeft: int): bool =
   isFixedSentence or maySpeakAnything(hasOpenPlan, included, moneyLeft)
-
-pure def lawBeforePayingOneVoiceFits(included: int): bool =
-  voicesAllowed(false, included) == 1
 
 pure def lawNobodyTypesWithoutAPlan(included: int, moneyLeft: int): bool =
   not(maySay(false, false, included, moneyLeft))
@@ -520,7 +508,7 @@ pure def lawAStoppedServiceCopiesNothing(speakingOpen: bool): bool =
 
 ### Ready voices speak from the first day, without any copy
 
-Nobody has to copy a voice before the first call. A short list of ready voices is there for everybody: women and men, American and British. They are public voices of the voice service. So nobody reads a sentence for them, they belong to no account, they take none of the places of a plan, and nobody can rename, replace or remove them. An open plan that includes a voice, and money in the wallet, open them for calls and for typing, exactly like an own voice and for the same price. Without a plan they also speak in the one [free call](./free.md), and an own voice does not. Before that, a signed-in person can play one fixed sentence with each of them, in which the voice says that it is an AI. Each of these samples is made once. The service keeps it and plays the same sound to everybody after that, so it costs nothing and does not count to the 10 times a day.
+Nobody has to copy a voice before the first call. A short list of ready voices is there for everybody: women and men, American and British. They are public voices of the voice service. So nobody reads a sentence for them, they belong to no account, they do not take the place of the copied voice, and nobody can rename, replace or remove them. The open plan, and money in the wallet, open them for calls and for typing, exactly like an own voice and for the same price. Without a plan they also speak in the one [free call](./free.md), and an own voice does not. Before that, a signed-in person can play one fixed sentence with each of them, in which the voice says that it is an AI. Each of these samples is made once. The service keeps it and plays the same sound to everybody after that, so it costs nothing and does not count to the 10 times a day.
 
 The answer that lists the own voices lists the ready ones too, with a name and one line about each, and says which voice speaks when nobody picked one. That is the newest own voice, and without one the first ready voice. So a new account speaks at once.
 
@@ -531,7 +519,7 @@ type Speaker = TheNewestOwnVoice | TheFirstReadyVoice | NobodySpeaks
 
 pure val readyVoiceIds = ["ready_skylar", "ready_daniel", "ready_jacqueline", "ready_gemma", "ready_archie"]
 
-pure val ownVoicesValues = Set(0, 1, 10)
+pure val ownVoicesValues = Set(0, 1)
 pure val readyVoicesValues = Set(0, 5)
 
 pure def mayUseVoice(isReady: bool, isOwn: bool, hasOpenPlan: bool, included: int, moneyLeft: int, inFreeCall: bool): bool =
@@ -633,7 +621,7 @@ pure def stepNoVoiceEndsByItselfInTheFirstWeek(before: Voices, via: str, after: 
 
 A voice is made, renamed and removed by the signed-in person on our pages, or by Bluebox on their own Mac. The service knows that Mac by the [key that it got with a short code](./access.md), which a person agreed to who had signed in within the last hour. A key that was copied from a page, for an agent or another program, can list the voices and speak with them, and nothing more. The key of a link and the key of an agent over a link open none of this, whatever was allowed to that agent. The list of voices says of each one whether it is a ready or an own one.
 
-Everything else stays the same, whoever asks: the fresh sentence with its three words, the yes, the limits of a day, the places of the plan, one account for one voice and the final end of a removed voice. The Mac never says yes for the person. Before a recording leaves the Mac, the Mac's own window asks for a fingerprint or the password and says what that means: I am 18 or older, and this is my own voice. A page, an agent or a program over a link cannot answer that window. Without a yes nothing is sent. The recording itself is never written to the disk of the Mac.
+Everything else stays the same, whoever asks: the fresh sentence with its three words, the yes, the limits of a day, the one place for a copied voice, one account for one voice and the final end of a removed voice. The Mac never says yes for the person. Before a recording leaves the Mac, the Mac's own window asks for a fingerprint or the password and says what that means: I am 18 or older, and this is my own voice. A page, an agent or a program over a link cannot answer that window. Without a yes nothing is sent. The recording itself is never written to the disk of the Mac.
 
 This has a limit. The key lies in a file on the Mac that only this person can read. A program that runs as this person and takes the key from there gets around the window, but not around the sentence, the limits of a day and the one account. Removing the key ends that at once.
 

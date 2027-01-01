@@ -35,7 +35,7 @@ beforeAll(async () => {
   const account = await owner.enter(mail, OWNER_EMAIL);
   accountId = account.id;
   key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "My phone" }, { id: account.projects[0]?.id ?? "" })).body.key;
-  await givePlan(cloud, accountId, "Creator");
+  await givePlan(cloud, accountId);
   await giveMoney(cloud, accountId);
 }, 60_000);
 
@@ -66,7 +66,7 @@ describe("Hosted speech with the voices of Cartesia", () => {
     const kept = await makeVoice(owner, speech, "Kept");
     const [mine = ""] = cartesia.voices.keys();
     cartesia.feel("loses the answer");
-    await expect(makeVoice(owner, speech, "Lost")).rejects.toThrow("PROVIDER_FAILED");
+    await expect(makeVoice(owner, speech, "Lost", kept)).rejects.toThrow("PROVIDER_FAILED");
     expect(cartesia.voices.size).toBe(2);
     cartesia.feel("refuses");
     await run(tidyVoices(cloud.env, now() + 700));
@@ -211,7 +211,7 @@ describe("Hosted speech with the voices of Cartesia", () => {
     cartesia.feel("is full");
     const leave = new AbortController();
     const waiting = sayDirectly(cloud, accountId, voiceId, "pcm", "Hello", leave.signal);
-    await expect.poll(cartesia.turnedAway).toBeGreaterThan(away);
+    await expect.poll(cartesia.turnedAway, { interval: 5 }).toBeGreaterThan(away);
     leave.abort();
     await expect(waiting).rejects.toMatchObject({ code: "PROVIDER_FAILED" });
     await expect.poll(openHolds, { timeout: 2_000 }).toBe(0);

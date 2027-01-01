@@ -247,10 +247,10 @@ onMac('the microphone that comes back is a real one (spec/call/index.md, "Story:
         expect([stopped.code, done.code]).toEqual([code, code]);
         if (code === 1) {
           for (const { out } of [stopped, done]) expect(out).toContain("YOUR MICROPHONE IS NOT BACK");
-          const asked = person(true);
-          const next = await mac.startCall(asked.ask);
-          expect(next).toMatchObject({ code: 1, out: expect.stringContaining("Choose your own microphone") as string });
-          expect(asked.questions).toEqual([]);
+          mac.set("no-phone", "yes");
+          const next = await mac.startCall(person(true).ask);
+          expect(next.out).toContain("Your Mac could not reach your iPhone, so nobody was called.");
+          expect(next.out).not.toMatch(/YOUR MICROPHONE IS NOT BACK|Choose your own microphone/);
         }
       });
     }, 60_000);

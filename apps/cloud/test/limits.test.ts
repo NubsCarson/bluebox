@@ -91,7 +91,7 @@ async function newLinked(name: string): Promise<Linked> {
   const who = await enter(`${name}@example.com`);
   const account = (await who.ask("GET /api/cloud/account")).body;
   const project = account.projects[0]?.id ?? "";
-  const payment = await buy(who, "Link");
+  const payment = await buy(who, "Bluebox");
   const { key } = (await who.ask("POST /api/cloud/projects/:id/keys", { name: "Robot" }, { id: project })).body;
   const { linkId, address, code } = await makeLink(who, project);
   const claimed = await claim(code);
@@ -125,7 +125,7 @@ describe("A connected computer", () => {
     ["Stop everything", "STOPPED", () => flip("stopped", true)],
     ["closed links", "NOT_OPEN", () => flip("linksOpen", false)],
     ["a hold", "FROZEN", ({ who: _ }: Linked, email: string) => owner.ask("POST /api/cloud/desk/freeze", { email, frozen: true })],
-    ["a refund", "NO_PLAN", ({ payment }: Linked) => tell(stripe.refund(payment, 500))],
+    ["a refund", "NO_PLAN", ({ payment }: Linked) => tell(stripe.refund(payment, 999))],
     ["a dispute", "FROZEN", ({ payment }: Linked) => tell(stripe.dispute(payment))],
   ] as const)("is hung up by %s, and nobody else is", async (what, refusal, cut) => {
     const name = what.replaceAll(" ", "-").toLowerCase();
@@ -490,6 +490,31 @@ describe("A person who deletes an account and comes back", () => {
     await leave(free);
     expect(await mark(id)).toBeNull();
     expect(await frozen(await back("never-paid@example.com"))).toBe(false);
+  }, 30_000);
+
+  test("is held under another spelling of the same mailbox too, in every open account, and nobody else is", async () => {
+    const early = await enter("ma.x+early@gmail.com");
+    const neighbour = await enter("ma.x@mail.example");
+    const max = await enter("max@gmail.com");
+    const namesake = await enter("max@mail.example");
+    for (const email of ["max@gmail.com", "max@mail.example"]) await owner.ask("POST /api/cloud/desk/freeze", { email, frozen: true });
+    expect([await frozen(early), await frozen(neighbour)]).toEqual([false, false]);
+    await leave(max);
+    await leave(namesake);
+    expect([await frozen(early), await frozen(neighbour)]).toEqual([true, false]);
+    expect(await frozen(await back("maxine@gmail.com"))).toBe(false);
+  }, 30_000);
+
+  test("is no way around a hold either while the first account is still open", async () => {
+    const lee = await enter("lee@example.com");
+    const before = await enter("lee+before@example.com");
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "lee@example.com", frozen: true });
+    const second = await back("lee+2@example.com");
+    const { id } = (await second.ask("GET /api/cloud/account")).body;
+    expect([await frozen(lee), await frozen(second), await frozen(before)]).toEqual([true, true, false]);
+    expect(await notes()).toContain(`${id}:back`);
+    await owner.ask("POST /api/cloud/desk/freeze", { email: "lee+2@example.com", frozen: false });
+    expect(await frozen(await back("lee+2@example.com"))).toBe(false);
   }, 30_000);
 
   test("is forgotten after 180 days, unless there is still a hold", async () => {

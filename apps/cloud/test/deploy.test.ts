@@ -53,7 +53,7 @@ const base = JSON.parse(fs.readFileSync(path.join(root, "apps/cloud/wrangler.jso
 
 const CLOSED: Offer = {
   signupsOpen: false,
-  items: [{ item: "Link", offered: false }],
+  items: [{ item: "Bluebox", offered: false }],
   prices: [{ meter: "SpokenLetters", open: false }],
 };
 const OWNER = "owner@example.com";

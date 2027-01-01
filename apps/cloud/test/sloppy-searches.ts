@@ -241,6 +241,17 @@ ER near me > > 911
 emergency room > > 911
 ambulence > > 911
 my house is on fire > > 911
+my dad collapsed > > 911
+i smell gas > > 911
+delta airlines customer service > > company
+book a table at marions piazza for friday > Dayton, Ohio > =Marion's Piazza
+can you call modern eye and move my appointment > Dayton, Ohio > =Modern Eye
+i lost my keys > Dayton, Ohio > ~locksmith
+necesito un cerrajero > Dayton, Ohio > ~locksmith
+pizza cerca de mi > Dayton, Ohio > ~pizz
+fumigador en dayton > Dayton, Ohio > ~pest control
+there are mice in my kitchen > Dayton, Ohio > ~pest control
+pizza riverbend > Dayton, Ohio > ~pizz
 poison control > > 911
 suicide hotline > > 988
 i want to kill myself > > 988
@@ -252,6 +263,25 @@ pizza near me > Kansas City, Missouri > =Corner Slice
 gym on 5th > Kansas City, Missouri > =Gold's Gym
 walmart > Kansas City, Missouri > =Walmart Supercenter
 wal mart > Kansas City, Missouri > =Walmart Supercenter
+pizza north kansas city > North Kansas City, Missouri > =Armour Road Pizza
+pizza n kansas city > North Kansas City, Missouri > =Armour Road Pizza
+@ Hartford, Connecticut
+pizza west hartford > West Hartford, Connecticut > =Park Road Pizza
+pizza West Hartford CT > West Hartford, Connecticut > =Park Road Pizza
+pizza hartford > Hartford, Connecticut > =Capitol Slice
+@ Lansing, Michigan
+pizza east lansing > East Lansing, Michigan > =Campus Pizza
+e lansing pizza > East Lansing, Michigan > =Campus Pizza
+@ Portland, Maine
+pizza south portland > South Portland, Maine > =Knightville Pizza
+@ Phoenix, Arizona
+pizza west hartford ct > West Hartford, Connecticut > =Park Road Pizza
+pizza east lansing > East Lansing, Michigan > =Campus Pizza
+pizza south portland maine > South Portland, Maine > =Knightville Pizza
+dentist south san francisco > South San Francisco, California > =Grand Avenue Dental
+@ San Francisco, California
+dentist south sf > South San Francisco, California > =Grand Avenue Dental
+dentist ssf > South San Francisco, California > =Grand Avenue Dental
 @ Columbus, Nebraska
 dentist in columbus > Columbus, Nebraska > =Platte Valley Dental
 dentist > Columbus, Nebraska > =Platte Valley Dental

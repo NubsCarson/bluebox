@@ -1,12 +1,12 @@
 // spec/console/calls.md, "Story: Call somebody from my own phone"
-import { aiSentence } from "@bluebox/core";
+import { firstSentence } from "@bluebox/core";
 import { Button, cn, focusRing, type ButtonProps } from "@repo/ui";
 import type { PointerEvent, ReactNode, SyntheticEvent } from "react";
 import { pressOnANewScreen } from "../../gen/console__calls.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import type { Turn } from "./home-api.ts";
 
-export const SAID_FIRST = `“${aiSentence("Ann")}”`;
+export const SAID_FIRST = `“${firstSentence("Ann")}”`;
 
 function beginAtTheTop(screen: HTMLElement | null): void {
   if (screen === null) return;

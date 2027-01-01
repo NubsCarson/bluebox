@@ -1,11 +1,12 @@
 import { concatPcm16, decodeMulaw, encodeMulaw, resamplePcm16 } from "@bluebox/voice";
-import { onlyTrueText } from "../src/first-words.ts";
+import { openWith, openingAfter } from "../src/first-words.ts";
 import { keyTones } from "../src/hold/keys.ts";
 import { createHoldKeeper, type HoldKeeper } from "../src/hold/keeper.ts";
+import { onlyTrueText } from "../src/the-truth.ts";
 import { createPretendEars } from "./hold-ears.ts";
 import { RATE, chance } from "./hold-sounds.ts";
 
-export const FIRST_WORDS = "Hi, I'm an AI, calling for Dave.";
+export const FIRST_WORDS = "Hi, I'm calling for Dave.";
 
 const STEP_MS = 20;
 const STEP = (RATE * STEP_MS) / 1000;
@@ -123,6 +124,9 @@ export interface PretendCall {
   readonly ears?: (words: string) => string;
   readonly hearsLive?: boolean;
   readonly liveEarsBreakAtMs?: number;
+  readonly earsEndTurns?: boolean;
+  readonly earsAreLateMs?: number;
+  readonly wordsAreLateMs?: number;
   readonly otherSide: (line: OtherSide) => Promise<void>;
 }
 
@@ -200,7 +204,7 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
   };
 
   let heardStepsBehind = 0;
-  const live = createPretendEars({ step: () => step, parts: () => all, change: call.ears });
+  const live = createPretendEars({ step: () => step, parts: () => all, change: call.ears, endTurns: call.earsEndTurns ?? true, lateSteps: (call.earsAreLateMs ?? 0) / STEP_MS, wordsLateSteps: (call.wordsAreLateMs ?? 0) / STEP_MS });
   const keeper = createHoldKeeper({
     now,
     ...(call.hearsLive === false ? {} : { listen: live.listen }),
@@ -219,8 +223,8 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
       say(heard === "" ? "opening" : "greeting", FIRST_WORDS, 0);
       say("errand", call.errand, 0);
     },
-    introduce: () => {
-      say("introduction", `${FIRST_WORDS} ${call.errand}`, 0);
+    introduce: (machineSaid) => {
+      say("introduction", openingAfter(openWith("Dave", call.errand), machineSaid), 0);
     },
     answer: (words) => {
       void after(BRAIN_MS).then(() => {

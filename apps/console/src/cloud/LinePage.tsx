@@ -6,7 +6,7 @@ import type { PageProps } from "../pages.ts";
 import { takesNewPeople } from "../place.ts";
 import { fieldText } from "./forms.ts";
 import { GetInLine } from "./GetInLine.tsx";
-import { HostedOnly, Lead, LinkButton, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
+import { AskForm, HostedOnly, Lead, LinkButton, Page, PageTitle, PressButton, Problem } from "./parts.tsx";
 import { useWork } from "./state.ts";
 
 const LEAVES = /^#leave(?:=([A-Za-z0-9_-]{16,200}))?$/;
@@ -22,9 +22,9 @@ function AskForTheLink() {
     );
   }
   return (
-    <form
+    <AskForm
       aria-label="Get the link that takes my address away"
-      action={(fields) => {
+      onAsk={(fields) => {
         const email = fieldText(fields, "email");
         work.run("POST /api/cloud/line/link", { asks: { email } }, () => setAsked(email));
       }}
@@ -41,7 +41,7 @@ function AskForTheLink() {
       </div>
       <p className="text-sm text-muted-foreground">Only somebody who can read your mail can take your address away.</p>
       <Problem message={work.problem} />
-    </form>
+    </AskForm>
   );
 }
 

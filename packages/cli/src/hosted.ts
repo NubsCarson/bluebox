@@ -74,6 +74,7 @@ export interface Ask {
   readonly route: string;
   readonly body?: Uint8Array | string;
   readonly type?: string;
+  readonly signal?: AbortSignal;
 }
 
 export interface HostedEngines {
@@ -83,9 +84,9 @@ export interface HostedEngines {
   readonly voices: () => Promise<readonly HostedVoiceEntry[]>;
   readonly money: () => Promise<HostedMoney | undefined>;
   readonly find: (asks: FindAsk) => Promise<Readonly<Record<string, unknown>>>;
-  readonly speak: (text: string, voiceId: string, onSound: (pcm: Uint8Array) => void) => Promise<void>;
+  readonly speak: (text: string, voiceId: string, onSound: (pcm: Uint8Array) => void, signal?: AbortSignal) => Promise<void>;
   readonly hear: (wav: Uint8Array, language?: string) => Promise<string>;
-  readonly think: (messages: readonly ChatMessage[], mostTokens: number, onText: (text: string) => void, temperature?: number) => Promise<void>;
+  readonly think: (messages: readonly ChatMessage[], mostTokens: number, onText: (text: string) => void, temperature?: number, signal?: AbortSignal) => Promise<void>;
   readonly close: () => void;
 }
 
@@ -274,7 +275,7 @@ export function connectHosted(access: HostedAccess, mostWaitMs: () => number = (
         {
           method: ask.method,
           agent: lines,
-          signal: closing.signal,
+          signal: ask.signal === undefined ? closing.signal : AbortSignal.any([closing.signal, ask.signal]),
           timeout: waitMs,
           headers: {
             ...signsOf(access),
@@ -359,9 +360,10 @@ export function connectHosted(access: HostedAccess, mostWaitMs: () => number = (
       }
     },
     find: (asks) => readAll({ method: "POST", route: "/v1/find", type: "application/json", body: JSON.stringify(asks) }),
-    speak: (text, voiceId, onSound) =>
+    speak: (text, voiceId, onSound, signal) =>
       reading(
         {
+          ...(signal === undefined ? {} : { signal }),
           method: "POST",
           route: "/tts/bytes",
           type: "application/json",
@@ -394,9 +396,10 @@ export function connectHosted(access: HostedAccess, mostWaitMs: () => number = (
       });
       return typeof text === "string" ? text.trim() : "";
     },
-    think: (messages, mostTokens, onText, temperature = 0.7) =>
+    think: (messages, mostTokens, onText, temperature = 0.7, signal) =>
       reading(
         {
+          ...(signal === undefined ? {} : { signal }),
           method: "POST",
           route: "/v1/chat/completions",
           type: "application/json",

@@ -48,6 +48,7 @@ from bluebox_client import (
 
 DEFAULT_BLUEBOX_URL = os.environ.get("BLUEBOX_URL", "http://127.0.0.1:4290")
 DEFAULT_OUTPUT_DEVICE = "BlackHole 2ch"
+OWN_MICROPHONE = "Bluebox Sound"
 DEFAULT_TAP_PROCESSES = "Phone,FaceTime,avconferenced,callservicesd"
 DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_TAIL_MS = 150.0
@@ -165,11 +166,18 @@ def _adapt_channels(mono: np.ndarray, channels: int) -> np.ndarray:
 
 
 def _far_end_player(device: str) -> Path | None:
-    """The tool that plays into the second end of BlackHole, which macOS does not turn down during a call."""
+    """The tool that plays into the second end of the virtual microphone, which macOS does not turn down during a call."""
     route = _default_tap_bin().with_name("bluebox-audio-route")
-    if not device.startswith("BlackHole") or not route.exists():
+    if not device.startswith((OWN_MICROPHONE, "BlackHole")) or not route.exists():
         return None
     return route if subprocess.run([str(route), "--far-end", device], capture_output=True, timeout=5).returncode == 0 else None
+
+
+def _resolve_output(device: str) -> tuple[int, dict[str, Any]]:
+    """The Bluebox sound is only a microphone. What it says goes into its second end, which no list of devices shows."""
+    if device.strip() == OWN_MICROPHONE and _far_end_player(OWN_MICROPHONE) is not None:
+        return -1, {"name": OWN_MICROPHONE, "max_output_channels": 2}
+    return resolve_device(device, need_output=True)
 
 
 def _play_far_end(route: Path, device: str, samples: np.ndarray, sample_rate: int, stop_event: threading.Event | None) -> None:
@@ -256,7 +264,7 @@ def play_audio_samples(
     tail_ms: float = DEFAULT_TAIL_MS,
     stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
-    out_idx, out_info = resolve_device(output_device, need_output=True)
+    out_idx, out_info = _resolve_output(output_device)
     normalized = normalize_telephony_audio(samples_mono)
     resampled = resample_f32(normalized, src_rate, sample_rate)
     padded = append_silence_tail(resampled, sample_rate, tail_ms=tail_ms)
@@ -517,7 +525,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
     )
 
     # Validate output device eagerly so failures happen immediately at startup
-    out_idx, out_info = resolve_device(args.output_device, need_output=True)
+    out_idx, out_info = _resolve_output(args.output_device)
     out_channels = min(2, max(1, int(out_info.get("max_output_channels", 1))))
     if args.monitor_device:
         resolve_device(args.monitor_device, need_output=True)
@@ -670,25 +678,27 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         )
 
     speaker: Any = None
+    far_end: Any = None
     line_sound: Any = None
     early_frames = max(1, int(round(EARLY_PAUSE_MS / float(frame_ms))))
     if args.bridge:
-        from bluebox_bridge import BridgeSpeaker, DevicePlace, FarEndPlace, Listener, SharedPlace, WithMonitor
+        from bluebox_bridge import BridgeSpeaker, DevicePlace, FarEndPlace, FarEndPlayers, Listener, SharedPlace, StopOrHush, WithMonitor
 
-        far_end = None if shared_duplex_device else _far_end_player(str(out_info.get("name", "")))
+        route = None if shared_duplex_device else _far_end_player(str(out_info.get("name", "")))
+        far_end = None if route is None else FarEndPlayers(route, str(out_info["name"]), args.sample_rate)
 
-        def open_place() -> Any:
+        def open_place(stop: StopOrHush) -> Any:
             place: Any = (
-                SharedPlace(shared_tx_queue, out_channels, stop_event)
+                SharedPlace(shared_tx_queue, out_channels, stop)
                 if shared_duplex_device
-                else FarEndPlace(far_end, str(out_info["name"]), args.sample_rate, stop_event)
+                else FarEndPlace(far_end.take(), args.sample_rate, stop)
                 if far_end is not None
-                else DevicePlace(out_idx, out_info, args.sample_rate, stop_event)
+                else DevicePlace(out_idx, out_info, args.sample_rate, stop)
             )
             if not args.monitor_device:
                 return place
             mon_idx, mon_info = resolve_device(args.monitor_device, need_output=True)
-            return place if mon_idx == out_idx else WithMonitor(place, lambda: DevicePlace(mon_idx, mon_info, args.sample_rate, stop_event))
+            return place if mon_idx == out_idx else WithMonitor(place, lambda: DevicePlace(mon_idx, mon_info, args.sample_rate, stop))
 
         def mark_speaking(is_speaking: bool) -> None:
             if not drain_while_speaking:
@@ -745,7 +755,7 @@ def cmd_duplex(args: argparse.Namespace) -> int:
                 if ctype == "stop":
                     stop_event.set()
                     break
-                if speaker is not None and ctype in {"speak", "sound", "said", "drop"}:
+                if speaker is not None and ctype in {"speak", "sound", "said", "drop", "hush"}:
                     speaker.take(cmd)
                 elif ctype == "speak":
                     text = str(cmd.get("text", ""))
@@ -970,6 +980,8 @@ def cmd_duplex(args: argparse.Namespace) -> int:
         stop_event.set()
         if speaker is not None:
             speaker.close()
+        if far_end is not None:
+            far_end.close()
         if in_stream is not None:
             try:
                 in_stream.stop()

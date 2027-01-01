@@ -35,6 +35,15 @@ public struct CalledPlace: Equatable, Sendable {
     public var who: String { name.isEmpty ? number : name }
 }
 
+// spec/mac/index.md, "Story: Get this Mac ready without Terminal / The first call is free, and nobody is asked for a plan before it"
+/// What the one free call came to. Only a call that reached somebody uses it up.
+public struct FreeCall: Equatable, Sendable {
+    public let wasUsed: Bool
+    public let triesLeft: Int
+
+    public init(wasUsed: Bool, triesLeft: Int) { (self.wasUsed, self.triesLeft) = (wasUsed, triesLeft) }
+}
+
 /// One yes, one errand, one answer, whether one place was called or five.
 public struct Errand: Equatable, Identifiable, Sendable {
     public let id: String
@@ -45,8 +54,10 @@ public struct Errand: Equatable, Identifiable, Sendable {
     public let answer: String?
     public let proof: String?
     public let isWritingAnswer: Bool
+    /// Nil when a plan paid.
+    public let free: FreeCall?
 
-    public init(id: String, startedAt: Date, task: String, places: [CalledPlace], ending: Ending? = nil, answer: String? = nil, proof: String? = nil, isWritingAnswer: Bool = false) {
+    public init(id: String, startedAt: Date, task: String, places: [CalledPlace], ending: Ending? = nil, answer: String? = nil, proof: String? = nil, isWritingAnswer: Bool = false, free: FreeCall? = nil) {
         self.id = id
         self.startedAt = startedAt
         self.task = task
@@ -55,6 +66,7 @@ public struct Errand: Equatable, Identifiable, Sendable {
         self.answer = answer
         self.proof = proof
         self.isWritingAnswer = isWritingAnswer
+        self.free = free
     }
 
     public var who: String { inOneLine(places.map(\.who)) }
@@ -101,6 +113,7 @@ public enum CallEnd: String, Sendable {
     case saidGoodbye = "SaidGoodbye"
     case tooLong = "TooLong"
     case noMoney = "NoMoney"
+    case freeCallOver = "FreeCallOver"
     case noAnswer = "NoAnswer"
     case noPhone = "NoPhone"
     case nobodyCame = "NobodyCame"
@@ -115,8 +128,25 @@ public struct Seen: Equatable, Sendable {
     public var nowOnTheLine: [String: String] = [:]
     public var startedAt: [String: Date] = [:]
     public var ends: [String: CallEnd] = [:]
+    /// Whom the calls are made for.
+    public var callerName = ""
+    /// The address book, sorted by name.
+    public var numbers: [SavedNumber] = []
+    public var asksFirst = false
 
     public init() {}
+}
+
+public struct SavedNumber: Equatable, Identifiable, Sendable {
+    public let number: String
+    public let name: String
+
+    public init(number: String, name: String) {
+        self.number = number
+        self.name = name
+    }
+
+    public var id: String { number }
 }
 
 private let speakers: [String: Said.Speaker] = ["TurnAgent": .bluebox, "TurnCaller": .them]
@@ -135,6 +165,12 @@ public func readSeen(_ data: Data) throws -> Seen {
     for callId in lines.names { seen.nowOnTheLine[callId] = lines.textIfAny(callId) }
     for callId in notes.names { seen.startedAt[callId] = notes.inside(callId).time("startedAt") }
     for callId in ends.names { seen.ends[callId] = CallEnd(rawValue: ends.text(callId)) }
+    seen.callerName = metadata.text("callerName")
+    let (names, policy) = try (metadata.inside("names"), Fields(data).inside("policy"))
+    seen.numbers = Set(policy.texts("addressBook") + names.names)
+        .map { SavedNumber(number: $0, name: names.text($0)) }
+        .sorted { $0.name.isEmpty == $1.name.isEmpty ? $0.name.localizedStandardCompare($1.name) == .orderedAscending || $0.name == $1.name && $0.number < $1.number : $1.name.isEmpty }
+    seen.asksFirst = policy.isTrue("asksFirst")
     return seen
 }
 
@@ -158,7 +194,8 @@ private func readErrand(_ row: Fields) -> Errand? {
         ending: Ending(rawValue: row.text("ending")),
         answer: row.textIfAny("answer"),
         proof: row.textIfAny("proof"),
-        isWritingAnswer: row.isTrue("isWritingAnswer")
+        isWritingAnswer: row.isTrue("isWritingAnswer"),
+        free: row.names.contains("free") ? row.inside("free").number("triesLeft").map { FreeCall(wasUsed: row.inside("free").isTrue("wasUsed"), triesLeft: Int($0)) } : nil
     )
 }
 

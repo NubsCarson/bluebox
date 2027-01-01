@@ -8,13 +8,14 @@ import { viewFree } from "../free/calls.vibe"
 import { json, type Asked, type PlainRoute, type Refused } from "../http.vibe"
 import { keyOf } from "../speech/calls.vibe"
 import { mustWork } from "./gate.vibe"
+import { goOn } from "./keep.vibe"
 import { standingOfKey } from "./standing.vibe"
 
 const OWN_MAC = "SELECT email FROM api_keys JOIN accounts ON accounts.id = ?2 WHERE hash = ?1 AND own_mac = 1"
 
 effect function whatIsLeft(asked: Asked): Response!Refused {
   const key = keyOf(asked.request)
-  const { accountId, known, plan } = try standingOfKey(asked, key, effect () => undefined)
+  const { accountId, known, plan } = try goOn(asked, try standingOfKey(asked, key, effect () => undefined))
   const wallet = try mustWork(known.wallet)
   const mayCall = plan.open && plan.item !== null && Plans.voicesIncluded(plan.item) > 0
   const print = macIn(asked.request)

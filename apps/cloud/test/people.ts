@@ -1,4 +1,5 @@
 import { CLOUD_WORDS_VERSION, type AccountView, type CloudCalls } from "@bluebox/core";
+import { KNOWN_COOKIE } from "../src/access/known-browser.vibe";
 import { SESSION_COOKIE } from "../src/session.vibe";
 import { PUBLIC_URL, type RunningCloud } from "./cloud.ts";
 import type { FakeMail } from "./fake-mail.ts";
@@ -14,6 +15,7 @@ export interface Answer<Body> {
 
 export class Visitor {
   cookie = "";
+  known = "";
   readonly #cloud: RunningCloud;
   readonly #address: string;
   readonly #origin: string;
@@ -39,18 +41,21 @@ export class Visitor {
           origin: this.#origin,
           "x-bluebox": "1",
           "cf-connecting-ip": this.#address,
-          cookie: this.cookie,
+          cookie: [this.cookie, this.known].filter((each) => each !== "").join("; "),
           ...headers,
         },
         ...(asks === undefined ? {} : { body: JSON.stringify(asks) }),
       },
     );
     const body = (await response.json()) as Gives<K> & { readonly error?: string };
+    const cookies = response.headers.getSetCookie();
+    const known = cookies.find((each) => each.startsWith(`${KNOWN_COOKIE}=`));
+    if (known !== undefined) this.known = known.includes("Max-Age=0") ? "" : (known.split(";")[0] ?? "");
     return {
       status: response.status,
       body,
       error: (body as { readonly error?: string } | null)?.error ?? "",
-      cookie: response.headers.get("set-cookie") ?? "",
+      cookie: cookies.find((each) => each.startsWith(`${SESSION_COOKIE}=`)) ?? "",
     };
   }
 

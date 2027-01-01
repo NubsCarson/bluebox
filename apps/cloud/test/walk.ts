@@ -193,15 +193,15 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.follow("Sounds like me. Go on");
   await ann.sees("Keep your voice");
   await ann.shoot("plans");
-  await ann.buy("Pay $9 and start");
+  await ann.buy("Pay $9.99 and start");
   await ann.sees("You're in.");
   await ann.shoot("billing-paid");
-  say("ann: signed in, read the sentence, heard her own voice before paying, and bought Starter; every Stripe message came twice at once and counted once");
+  say("ann: signed in, read the sentence, heard her own voice before paying, and bought the plan; every Stripe message came twice at once and counted once");
 
   await ann.follow("Type something");
   await ann.write("Your words", `${"Happy birthday, Grandma! ".repeat(40).trim()}!`);
   await ann.press("Speak it");
-  await ann.sees("Listen and save", "About 89 minutes left");
+  await ann.sees("Listen and save", "About 98 minutes left");
   await ann.shoot("create");
   const download = ann.page.waitForEvent("download");
   await ann.follow("Save the sound file");
@@ -210,7 +210,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
 
   await ann.open("/billing?item=TopUp10");
   await ann.buy("Pay $10");
-  await ann.sees("Left to spend: $18.90");
+  await ann.sees("Left to spend: $19.89");
   await ann.open("/keys");
   await ann.write("Name of the project", "Reception");
   await ann.press("Make a project");
@@ -230,7 +230,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   };
   assert.match(await speak("a".repeat(1_000)), /bytes of sound came back/);
   await ann.open("/account");
-  await ann.sees("Speaking, 1,000 letters", "$18.80");
+  await ann.sees("Speaking, 1,000 letters", "$19.79");
   await ann.shoot("account");
   await ann.open("/billing");
   await ann.write("New limit in dollars", "0.25");
@@ -239,7 +239,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   assert.match(await speak("b".repeat(700)), /Refused with 429: Your limit for today is reached/);
   assert.match(await speak("c".repeat(400)), /bytes of sound came back/);
   await ann.open("/billing");
-  await ann.sees("Left to spend: $18.76", "$0.24 is used");
+  await ann.sees("Left to spend: $19.75", "$0.24 is used");
   await ann.shoot("billing-limit");
   say("speech: 1,000 letters cost $0.10 with a key too, and the daily limit refused the next job before it ran");
 
@@ -254,7 +254,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ann.shoot("account-call");
   say("call: the program for home heard, thought and spoke once with the same key, and each of the three was charged");
 
-  for (const amount of [1_000, 900]) {
+  for (const amount of [1_000, 999]) {
     const id = town.stripe.all("payment_intent").find((payment) => payment.amount === amount)?.id ?? "";
     await outside.goto(OUTSIDE);
     await outside.getByRole("button", { name: `Refund ${id}`, exact: true }).click();
@@ -272,10 +272,10 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   assert.equal(town.speech.voices.size, 0);
   say("voice: deleted here and at the voice service");
 
-  await ben.open("/sign-in?next=/billing?item=Link");
+  await ben.open("/sign-in?next=/billing");
   await ben.signIn("ben@example.com");
   await ben.sees("You have no plan.");
-  await ben.buy("Pay $5");
+  await ben.buy("Pay $9.99");
   await ben.sees("Then it renews.");
   await ben.open("/keys");
   const links = ben.page.getByRole("region", { name: /^Links in/ }).first();
@@ -301,7 +301,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   assert.doesNotMatch((await ben.page.getByText("Tools: ").textContent()) ?? "", /call_dial|voice_clone|contacts/);
   say("link: a pretend computer connected, ben let one agent in, it spoke, and dialing was refused");
 
-  const link = town.stripe.all("payment_intent").find((payment) => payment.amount === 500)?.id ?? "";
+  const link = town.stripe.all("payment_intent").find((payment) => payment.amount === 999)?.id ?? "";
   await world.goto(OUTSIDE);
   await world.getByRole("button", { name: `Dispute ${link}`, exact: true }).click();
   await world.getByRole("button", { name: "Let it work again" }).click();
@@ -310,7 +310,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await ben.sees("A payment is disputed at your bank.", "Its payment was given back or is disputed.");
   await ben.shoot("billing-disputed");
   await owner.open("/desk");
-  await owner.sees("is disputed. The account is on hold until you lift it.");
+  await owner.sees("is disputed. The account cannot start new work.");
   await owner.sees("ben@example.com");
   await owner.press("Stop everything");
   await owner.sees("Everything is stopped.");
@@ -332,7 +332,7 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await world.goto(OUTSIDE);
   await world.getByRole("button", { name: "Let it work again" }).click();
   await world.getByText("refused with 404").first().waitFor();
-  const linkPlan = town.stripe.all("subscription").find((plan) => plan.price === "price_link");
+  const linkPlan = town.stripe.all("subscription").find((plan) => plan.price === "price_bluebox");
   assert.equal(linkPlan?.status, "canceled");
   await owner.open("/desk");
   await owner.sees("Accounts");
@@ -346,8 +346,8 @@ async function walk(town: Town, browser: Browser, troubles: string[]): Promise<v
   await owner.sees("Somebody deleted an account that was on hold or owed money");
   await owner.press("Take ben@example.com off hold");
   await owner.sees("ben@example.com is not on hold now.");
-  await ben.open("/billing?item=Link");
-  await ben.button("Pay $5").waitFor();
+  await ben.open("/billing");
+  await ben.button("Pay $9.99").waitFor();
   say("back: the same email starts on hold until the owner lifts it");
 }
 

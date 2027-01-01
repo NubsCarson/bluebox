@@ -341,7 +341,7 @@ function CheckStep({
 function MakeVoice({
   view,
   replaces,
-  name = replaces?.name ?? (view.voices.length === 0 ? "My voice" : `My voice ${String(view.voices.length + 1)}`),
+  name = replaces?.name ?? "My voice",
   onName,
   onDone,
   onBack,
@@ -458,7 +458,7 @@ function HearStep({ voice, onAgain }: { readonly voice: VoiceView; readonly onAg
         <Problem message={problem} />
         {step === "PayStep" ? (
           <LinkButton href="/plans" strong size="lg">
-            {heardIt ? "Sounds like me. Go on" : "See the plans"}
+            {heardIt ? "Sounds like me. Go on" : "See the price"}
           </LinkButton>
         ) : null}
         <PressButton quiet onPress={onAgain}>
@@ -487,10 +487,10 @@ function DeleteVoice({ voice, action }: { readonly voice: VoiceView; readonly ac
   );
 }
 
-function VoiceRow({ voice, onAgain }: { readonly voice: VoiceView; readonly onAgain: () => void }) {
+function MyVoice({ voice, onAgain }: { readonly voice: VoiceView; readonly onAgain: () => void }) {
   const { hear, problem } = useHear(voice);
   return (
-    <li className="flex flex-col gap-3 border-t border-border pt-5 first:border-t-0 first:pt-0">
+    <Panel ariaLabel="Your voice">
       <div>
         <h2 className="text-xl font-semibold break-words">{voice.name}</h2>
         <p className="text-muted-foreground">Made on {dayWords(voice.createdAt)}</p>
@@ -501,65 +501,41 @@ function VoiceRow({ voice, onAgain }: { readonly voice: VoiceView; readonly onAg
         <DeleteVoice voice={voice} action="Delete" />
       </div>
       <Problem message={problem} />
-    </li>
-  );
-}
-
-function YourVoices({ view, onAgain, onMore }: { readonly view: VoicesView; readonly onAgain: (voice: VoiceView) => void; readonly onMore: () => void }) {
-  return (
-    <Panel ariaLabel="Your voices">
-      <ul className="flex flex-col gap-5">
-        {view.voices.map((voice) => (
-          <VoiceRow key={voice.id} voice={voice} onAgain={() => onAgain(voice)} />
-        ))}
-      </ul>
-      {view.mayAdd ? (
-        <div className="border-t border-border pt-5">
-          <PressButton onPress={onMore}>Add another voice</PressButton>
-        </div>
-      ) : null}
     </Panel>
   );
 }
 
-type Making = { readonly replaces: VoiceView | null; readonly name?: string } | null;
+type Making = { readonly name?: string } | null;
 
 function WithVoices({ view, making, setMaking }: { readonly view: VoicesView; readonly making: Making; readonly setMaking: (next: Making) => void }) {
   const waiting = useStore(recording).at === "ready";
-  const [newest] = view.voices;
-  if (newest === undefined || making !== null || waiting) {
-    const chosen = view.voices.find(({ id }) => id === making?.replaces?.id);
+  const [voice] = view.voices;
+  if (voice === undefined || making !== null || waiting) {
     return (
       <MakeVoice
         view={view}
-        replaces={chosen ?? (view.mayAdd ? null : (newest ?? null))}
+        replaces={voice ?? null}
         name={making?.name}
-        onName={(name) => setMaking({ replaces: making?.replaces ?? null, name })}
+        onName={(name) => setMaking({ name })}
         onDone={() => setMaking(null)}
-        onBack={newest === undefined ? null : () => setMaking(null)}
+        onBack={voice === undefined ? null : () => setMaking(null)}
       />
     );
   }
-  if (nextStep(true, true, view.maySpeak, false) === "TypeStep") {
-    return (
-      <>
-        <StepTitle>{view.voices.length === 1 ? "Your voice" : "Your voices"}</StepTitle>
-        <Lead>Only you can use {view.voices.length === 1 ? "it" : "them"}.</Lead>
-        <LinkButton href="/create" strong size="lg">
-          Type something
-        </LinkButton>
-        <YourVoices view={view} onAgain={(voice) => setMaking({ replaces: voice })} onMore={() => setMaking({ replaces: null })} />
-      </>
-    );
-  }
-  const others = view.voices.filter(({ id }) => id !== newest.id);
-  return (
+  const again = () => setMaking({});
+  return nextStep(true, true, view.maySpeak, false) === "TypeStep" ? (
     <>
-      <HearStep key={newest.id} voice={newest} onAgain={() => setMaking({ replaces: newest })} />
-      <DeleteVoice voice={newest} action={others.length === 0 ? "Delete my voice" : `Delete ${newest.name}`} />
-      {others.length === 0 ? null : (
-        <YourVoices view={{ ...view, voices: others }} onAgain={(voice) => setMaking({ replaces: voice })} onMore={() => setMaking({ replaces: null })} />
-      )}
+      <StepTitle>Your voice</StepTitle>
+      <Lead>Only you can use it.</Lead>
+      <LinkButton href="/create" strong size="lg">
+        Type something
+      </LinkButton>
+      <MyVoice voice={voice} onAgain={again} />
+    </>
+  ) : (
+    <>
+      <HearStep key={voice.id} voice={voice} onAgain={again} />
+      <DeleteVoice voice={voice} action="Delete my voice" />
     </>
   );
 }

@@ -166,7 +166,7 @@ export const driver: Driver = {
         const account = await accountOf(event.account);
         if (event.keyId === "" || keys.has(event.keyId) || account === null) return "refused";
         await db
-          .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, 'Studio', ?1, 4000000000, 1) ON CONFLICT DO NOTHING")
+          .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?1, 'Bluebox', ?1, 4000000000, 1) ON CONFLICT DO NOTHING")
           .bind(account.id)
           .run();
         const id = await makeKey(event.kind, account.id, account.project);

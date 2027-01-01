@@ -5,6 +5,7 @@ import { aboutCallMinutes } from "../src/calls/minutes.ts";
 import {
   answerWords,
   goDoes,
+  isAboutTheIPhone,
   linesOf,
   linesWithTheOffer,
   nameToSave,
@@ -17,6 +18,7 @@ import {
   whatIsWrongWith,
   whenWords,
   whoWords,
+  whyNotStarted,
   type ReadyWish,
 } from "../src/calls/words.ts";
 import { startRealServer, type RealServer } from "./real-server.ts";
@@ -111,10 +113,10 @@ describe("The words of the call page", () => {
     for (const odd of [undefined, null, 0, -1, "10", Number.NaN]) expect(readWish({ ...wish, secondsToStop: odd })).toMatchObject({ there: "", secondsToStop: 3 });
   });
 
-  test("Go starts only the wish on the screen, with one to five places and a first sentence that says it is an AI", () => {
+  test("Go starts only the wish on the screen, with one to five places and a first sentence that says for whom it calls", () => {
     const place = { name: "Mom", number: NUMBER, street: "" };
     const lines = { who: "Mom", what: TASK };
-    const wish: ReadyWish = { state: "ready", wishId: "wish-1", places: [place], task: TASK, says: "Hi, I'm an AI, calling for Rose.", mayTell: [], calledFor: "Rose", asksAll: false, there: "It is noon there.", secondsToStop: 3 };
+    const wish: ReadyWish = { state: "ready", wishId: "wish-1", places: [place], task: TASK, says: "Hi, I'm calling for Rose.", mayTell: [], calledFor: "Rose", asksAll: false, there: "It is noon there.", secondsToStop: 3 };
     expect(goDoes(wish, lines, lines, false, false)).toBe("CountsDownAndCalls");
     expect(goDoes(wish, lines, lines, false, true)).toBe("AsksThePerson");
     expect(goDoes({ ...wish, places: Array.from({ length: 5 }, () => place) }, lines, lines, false, false)).toBe("CountsDownAndCalls");
@@ -155,6 +157,21 @@ describe("The words of the call page", () => {
       title: "Nobody picked up",
       more: "Nobody picked up at 4 places. This is not a no.",
     });
+    const one = [{ name: "Dentist", number: NUMBER, state: "done", callId: "call-1", ending: "NobodyPickedUp", answer: "" }] as const;
+    for (const said of ["Left a message, nobody picked up", "The mailbox takes no message, nobody picked up"]) {
+      expect(answerWords({ ...errand, places: one, ending: "NobodyPickedUp", answer: `${said}.`, proof: "" }, ended("NoAnswer"))).toMatchObject({ word: null, title: said, again: "small" });
+    }
+    expect(answerWords({ ...errand, places: one, ending: "NobodyPickedUp", answer: "Nobody picked up.", proof: "" }, ended("NoAnswer"))).toMatchObject({ title: "Nobody picked up", again: "big" });
+    for (const [said, title, more] of [
+      ["Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi.", "Your Mac can't reach your iPhone", "Bring it close, and put both on the same Wi-Fi."],
+      ["Your iPhone is busy with another call. End that one first.", "Your iPhone is busy with another call", "End that one first."],
+      ["", "Your Mac can't reach your iPhone", "Bring it close, and put both on the same Wi-Fi."],
+    ] as const) {
+      expect(answerWords({ ...errand, ending: "NobodyCouldSay", answer: said, proof: "" }, ended("NoPhone"))).toMatchObject({ word: null, title, more, again: "big" });
+      const places = [{ name: "Ann", number: NUMBER, state: "done", callId: "call-1", ending: "NobodyCouldSay", answer: said }, { name: "Dave", number: NUMBER, state: "skipped", callId: "", ending: null, answer: "" }] as const;
+      expect(answerWords({ ...errand, places, ending: "NobodyCouldSay", answer: "1 could not say, 1 was not called.", proof: "" }, ended("NoPhone"))).toMatchObject({ title, more });
+    }
+    expect(["no_phone", "wifi_off", "calls_from_iphone_off", "audio_lease_busy"].map((error) => isAboutTheIPhone(whyNotStarted(error)))).toEqual([true, true, true, false]);
     expect(answerWords({ ...errand, ending: null, answer: "", proof: "" }, undefined).title).toBe("Nobody was called");
     expect(placeWords({ name: "Mom", number: NUMBER, state: "skipped", callId: "", ending: null, answer: "" })).toBe("Not called");
   });
@@ -193,12 +210,12 @@ describe("The words of the call page", () => {
     expect(whenWords(new Date(2026, 11, 29, 9, 5).getTime(), now)).toMatch(/^Yesterday, 9:05\sAM$/);
     expect(whenWords(new Date(2026, 11, 3, 9, 5).getTime(), now)).toMatch(/^Dec 3, 9:05\sAM$/);
     expect(whenWords(null, now)).toBe("");
-    expect([9_000_000, 10_000_000, 1_000_000, 70_000, 0].map(aboutCallMinutes)).toEqual([
-      "about 120 minutes of calls",
+    expect([9_990_000, 10_000_000, 1_000_000, 70_000, 0].map(aboutCallMinutes)).toEqual([
+      "about 140 minutes of calls",
       "about 140 minutes of calls",
       "about 14 minutes of calls",
       "about 1 minute of calls",
-      "about 0 minutes of calls",
+      "less than a minute of calls",
     ]);
   });
 });

@@ -10,128 +10,115 @@ struct SetUpBrowserPicture: View {
     @Environment(\.setUpIsStill) private var isStill
 
     var body: some View {
-        if picture == .browserAsks { asks } else { story }
+        switch picture {
+        case .browserAsks: asks
+        case .plans: page { plans }
+        case .noInternet: noInternet
+        default: page { story }
+        }
     }
 
     private var asks: some View {
-        let comes = word == nil && !isDone ? 0 : 1.0
-        return SetUpPane(width: 440, height: 168, radius: 34) {
-            HStack(spacing: 28) {
-                SetUpSign(side: 84)
-                ZStack(alignment: .leading) {
-                    SetUpBone(width: 190, height: 16).opacity(1 - comes).opacity(isStill ? 1 : 0.5 + 0.5 * SetUpLoop.breath(time))
-                    letters(52).minimumScaleFactor(0.6).opacity(comes)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 40)
-            .frame(width: 440, height: 168)
+        VStack(spacing: 34) {
+            SetUpAppIcon(side: 112)
+            Text(word ?? " ").setUpSmall(64, .bold).kerning(6).foregroundStyle(SetUpInk.text).lineLimit(1).minimumScaleFactor(0.6)
         }
-        .frame(width: 520, height: 420)
+        .padding(.horizontal, 40)
+        .frame(width: SetUpLayout.canvas.width, height: SetUpLayout.canvas.height)
     }
+
+    private var noInternet: some View {
+        Image(systemName: "wifi.slash")
+            .font(.system(size: 104, weight: .medium))
+            .foregroundStyle(SetUpInk.faint)
+            .opacity(isStill ? 1 : 0.55 + 0.45 * SetUpLoop.breath(time, 2.6))
+            .frame(width: SetUpLayout.canvas.width, height: SetUpLayout.canvas.height)
+    }
+
+    private func page(@ViewBuilder _ content: () -> some View) -> some View {
+        SetUpAt(x: 40, y: 40) {
+            SetUpPane(width: 480, height: 460) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 18) {
+                        SetUpDots()
+                        Text("blueboxphone.com").setUpSmall(16.5, .medium).foregroundStyle(SetUpInk.paneSoft).frame(maxWidth: .infinity).frame(height: 32).background { Capsule().fill(SetUpInk.paneFill) }
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(height: 58)
+                    Rectangle().fill(SetUpInk.hair).frame(height: 1)
+                    content().frame(width: 400, height: 357)
+                }
+            }
+        }
+    }
+
+    // MARK: Email, code, yes
 
     private var story: some View {
-        let loop = clock
-        let atWord = SetUpMotion.between(loop, 2.4, 2.8)
-        let atPlans = SetUpMotion.between(loop, 5.6, 6)
-        let isLost = picture == .noInternet && !isDone
-        let same = isLost ? 0 : SetUpMotion.between(loop, 3, 3.8)
-        return ZStack(alignment: .topLeading) {
-            SetUpWire(from: CGPoint(x: 150, y: 282), to: CGPoint(x: 280, y: 364), on: same)
-            SetUpAt(x: 6, y: 4) {
-                SetUpPane(width: 372, height: 280) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 14) {
-                            SetUpDots()
-                            Text("blueboxphone.com").setUpSmall(12.5, .medium).foregroundStyle(SetUpInk.paneSoft).frame(maxWidth: .infinity).frame(height: 24).background { Capsule().fill(SetUpInk.paneFill) }
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        Rectangle().fill(SetUpInk.hair).frame(height: 1)
-                        ZStack {
-                            if isLost {
-                                VStack(spacing: 14) { SetUpBone(width: 150); SetUpBone(width: 210); SetUpBone(width: 120) }.opacity(0.5 + 0.5 * SetUpLoop.breath(time, 2.2))
-                            } else {
-                                signIn(loop).opacity(1 - atWord)
-                                question(loop).opacity(atWord - atPlans)
-                                plans(loop).opacity(atPlans)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
+        let loop = isDone ? 9 : SetUpLoop.at(time, every: 11, isStill: isStill, showing: 1.9)
+        let (toCode, toYes) = (SetUpMotion.between(loop, 2.5, 2.9), SetUpMotion.between(loop, 6, 6.4))
+        return ZStack {
+            form("Your email", typed(loop, "ann@example.com", from: 0.5, isMono: false), "Send code", press(loop, 2.1)).opacity(1 - toCode)
+            form("Code from the email", typed(loop, "K7QM-29XD", from: 3.5, isMono: true), "Sign in", press(loop, 5.5)).opacity(toCode - toYes)
+            yes(press(loop, 8.4), isDone ? 1 : SetUpMotion.between(loop, 8.7, 9.1)).opacity(toYes)
+        }
+    }
+
+    private func press(_ loop: Double, _ at: Double) -> Double { SetUpMotion.between(loop, at, at + 0.15) - SetUpMotion.between(loop, at + 0.25, at + 0.4) }
+
+    private func typed(_ loop: Double, _ words: String, from: Double, isMono: Bool) -> some View {
+        Text(words.prefix(Int(max(0, loop - from) / 0.085)))
+            .font(.system(size: 21, weight: .medium, design: isMono ? .monospaced : .default))
+            .foregroundStyle(SetUpInk.text)
+            .lineLimit(1)
+    }
+
+    private func form(_ label: String, _ typed: some View, _ button: String, _ press: Double) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(label).setUpSmall(20, .semibold).foregroundStyle(SetUpInk.text)
+            typed.padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58, alignment: .leading)
+                .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SetUpInk.paneFill) }
+                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SetUpInk.blue.opacity(0.8), lineWidth: 2) }
+            Text(button).setUpSmall(18, .semibold).foregroundStyle(SetUpInk.onMain).frame(maxWidth: .infinity).frame(height: 52).background { Capsule().fill(SetUpInk.main) }.scaleEffect(1 - 0.05 * press)
+        }
+        .padding(.bottom, 26)
+    }
+
+    private func yes(_ press: Double, _ done: Double) -> some View {
+        VStack(spacing: 24) {
+            Text("Is this your Mac?").setUpSmall(24, .semibold).foregroundStyle(SetUpInk.text)
+            SetUpBone(width: 190, height: 30)
+            ZStack {
+                Text("Yes, this is my Mac").setUpSmall(18, .semibold).foregroundStyle(SetUpInk.onBlue).frame(width: 260, height: 54).background { Capsule().fill(SetUpInk.blue) }.scaleEffect(1 - 0.05 * press).opacity(1 - done)
+                SetUpRoundTick(side: 54, share: done)
             }
-            SetUpAt(x: 280, y: 316) {
-                SetUpPane(width: 234, height: 96, radius: 22) {
-                    HStack(spacing: 15) {
-                        SetUpSign(side: 44)
-                        ZStack(alignment: .leading) {
-                            SetUpBone(width: 96, height: 10).opacity(1 - same)
-                            letters(26).opacity(same)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 22)
-                    .frame(height: 96)
-                }
-            }
-            .opacity(isLost ? 0.6 : 1)
         }
-        .frame(width: 520, height: 420, alignment: .topLeading)
+        .padding(.bottom, 26)
     }
 
-    private var clock: Double {
-        if isDone { return 8 }
-        return switch picture {
-        case .plans: 6 + SetUpLoop.at(time, every: 3.2, isStill: isStill, showing: 2)
-        default: SetUpLoop.at(time, every: 9.4, isStill: isStill, showing: 5)
-        }
-    }
+    // MARK: Plans
 
-    private func letters(_ size: Double) -> some View {
-        Text(word ?? "RIVER").setUpSmall(size, .bold).kerning(size * 0.1).foregroundStyle(SetUpInk.text).lineLimit(1).fixedSize()
-    }
-
-    private func signIn(_ loop: Double) -> some View {
-        let typed = "ann@example.com".prefix(Int(max(0, loop - 0.3) / 0.075))
-        let press = SetUpMotion.between(loop, 1.7, 1.85) - SetUpMotion.between(loop, 1.95, 2.1)
-        return VStack(alignment: .leading, spacing: 13) {
-            Text("Sign in").setUpSmall(20, .semibold).foregroundStyle(SetUpInk.text)
-            Text(typed.isEmpty ? " " : String(typed)).setUpSmall(14).foregroundStyle(SetUpInk.text).padding(.horizontal, 12).frame(width: 260, height: 36, alignment: .leading).background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(SetUpInk.paneFill) }
-            Text("Go on").setUpSmall(13.5, .semibold).foregroundStyle(SetUpInk.onMain).padding(.horizontal, 17).frame(height: 33).background { Capsule().fill(SetUpInk.main) }.scaleEffect(1 - 0.06 * press)
-        }
-    }
-
-    private func question(_ loop: Double) -> some View {
-        let press = SetUpMotion.between(loop, 4.9, 5.05) - SetUpMotion.between(loop, 5.2, 5.35)
-        let glow = SetUpMotion.between(loop, 3.9, 4.6) - SetUpMotion.between(loop, 5.1, 5.4)
-        return VStack(spacing: 13) {
-            Text("Is this your Mac?").setUpSmall(16, .medium).foregroundStyle(SetUpInk.paneSoft)
-            letters(38)
-            SetUpKeyPicture(words: "Yes, this is my Mac", isBlue: true, glow: glow).frame(width: 178).scaleEffect(1 - 0.06 * press).padding(.top, 5)
-        }
-    }
-
-    private func plans(_ loop: Double) -> some View {
-        let pick = SetUpMotion.between(loop, 6.7, 7)
-        return VStack(spacing: 7) {
-            ForEach(Array([("Starter", SetUpWords.price), ("Creator", "$19"), ("Studio", "$39")].enumerated()), id: \.offset) { at, plan in
-                HStack {
+    private var plans: some View {
+        let loop = SetUpLoop.at(time, every: 4.4, isStill: isStill, showing: 2)
+        let pick = isDone ? 1 : SetUpMotion.between(loop, 1, 1.3) - SetUpMotion.between(loop, 4, 4.3)
+        return VStack(spacing: 14) {
+            ForEach(Array(["Bluebox"].enumerated()), id: \.offset) { at, name in
+                HStack(spacing: 16) {
                     ZStack {
-                        Circle().strokeBorder(SetUpInk.faint, lineWidth: 1.5).opacity(at == 0 ? 1 - pick : 1)
-                        SetUpRoundTick(side: 20, share: at == 0 ? pick : 0)
+                        Circle().strokeBorder(SetUpInk.faint, lineWidth: 2).opacity(at == 0 ? 1 - pick : 1)
+                        SetUpRoundTick(side: 28, share: at == 0 ? pick : 0)
                     }
-                    .frame(width: 20, height: 20)
-                    Text(plan.0).setUpSmall(15, .medium).foregroundStyle(SetUpInk.text).padding(.leading, 6)
+                    .frame(width: 28, height: 28)
+                    Text(name).setUpSmall(21, .semibold).foregroundStyle(SetUpInk.text)
                     Spacer()
-                    Text(plan.1).setUpSmall(15, .semibold).monospacedDigit().foregroundStyle(SetUpInk.text)
-                    Text("a month").setUpSmall(12.5).foregroundStyle(SetUpInk.paneSoft)
+                    SetUpBone(width: 76, height: 12)
                 }
-                .padding(.horizontal, 15)
-                .frame(width: 318, height: 52)
-                .background { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(SetUpInk.paneFill) }
-                .overlay { if at == 0 { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(SetUpInk.blue, lineWidth: 2).opacity(pick) } }
+                .padding(.horizontal, 22)
+                .frame(height: 86)
+                .background { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(SetUpInk.paneFill) }
+                .overlay { if at == 0 { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(SetUpInk.blue, lineWidth: 2.5).opacity(pick) } }
             }
         }
+        .frame(width: 416)
     }
 }

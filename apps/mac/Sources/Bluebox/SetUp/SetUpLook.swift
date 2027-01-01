@@ -30,12 +30,13 @@ struct SetUpInk: ShapeStyle {
     static let restingLine = SetUpInk(.black.opacity(0.13), .white.opacity(0.13))
     static let bar = SetUpInk(hex(0xFAFAFC, 0.94), hex(0x222329, 0.92))
     static let barRim = SetUpInk(.black.opacity(0.1), .white.opacity(0.16))
-    static let pane = SetUpInk(.white, hex(0x1A1B20))
+    static let pane = SetUpInk(.white, hex(0x1E1F25))
     static let paneRim = SetUpInk(.black.opacity(0.12), .white.opacity(0.13))
-    static let paneFill = SetUpInk(hex(0xF1F1F4), hex(0x27282F))
+    static let paneFill = SetUpInk(hex(0xEFEFF3), hex(0x2B2C34))
     static let paneSoft = SetUpInk(hex(0x0C0C10, 0.6), .white.opacity(0.6))
     static let bone = SetUpInk(.black.opacity(0.1), .white.opacity(0.12))
-    static let red = SetUpInk(hex(0xC22A1A), hex(0xFF7A6C))
+    static let plate = SetUpInk(hex(0xF1F1F4), hex(0x131418))
+    static let green = SetUpInk(hex(0x34C759), hex(0x30D158))
     static let shadow = SetUpInk(.black.opacity(0.13), .black.opacity(0.5))
     static let helper = SetUpInk(hex(0x1B1C21), hex(0x1B1C21))
 }
@@ -98,6 +99,15 @@ private struct SetUpType: ViewModifier {
     }
 }
 
+enum SetUpRich {
+    static func text(_ words: String, weight: Font.Weight = .semibold) -> Text {
+        SetUpWords.parts(words).reduce(Text(verbatim: "")) { all, part in
+            let one = Text(verbatim: part.words)
+            return all + (part.isOnAScreen ? one.fontWeight(weight).foregroundStyle(SetUpInk.text) : one)
+        }
+    }
+}
+
 extension View {
     func setUpHeadline(_ size: Double) -> some View { modifier(SetUpType(size: size, weight: .semibold, width: Font.Width(0.12), grows: false)).lineSpacing(-0.09 * size) }
     func setUpText(_ size: Double, _ weight: Font.Weight = .regular) -> some View { modifier(SetUpType(size: size, weight: weight, width: .standard, grows: true)) }
@@ -138,6 +148,7 @@ private struct SetUpGlass: ViewModifier {
 struct SetUpMainKey: ButtonStyle {
     var tick = 0.0
     var isBlue = false
+    var isQuiet = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.setUpScale) private var scale
 
@@ -148,12 +159,12 @@ struct SetUpMainKey: ButtonStyle {
                 .setUpText(15, .semibold)
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(isBlue ? SetUpInk.onBlue : SetUpInk.onMain)
+                .foregroundStyle(isQuiet ? SetUpInk.text : isBlue ? SetUpInk.onBlue : SetUpInk.onMain)
                 .padding(.horizontal, 22)
                 .opacity(max(0, 1 - tick * 2.2))
         }
         .background {
-            Capsule().fill(isBlue ? SetUpInk.blue : SetUpInk.main).opacity(1 - tick)
+            Capsule().fill(isQuiet ? SetUpInk.fill : isBlue ? SetUpInk.blue : SetUpInk.main).opacity(1 - tick)
             Capsule().fill(SetUpInk.blue).opacity(tick)
         }
         .overlay { SetUpTick(share: (tick - 0.45) / 0.5).stroke(SetUpInk.onBlue, style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 17) }
@@ -162,6 +173,7 @@ struct SetUpMainKey: ButtonStyle {
         .contentShape(Capsule())
         .contentShape(.focusEffect, Capsule())
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
+        .animation(.easeOut(duration: 0.3), value: isQuiet)
     }
 }
 
@@ -229,6 +241,22 @@ struct SetUpSign: View {
                     }
                 }
             }
+            .accessibilityHidden(true)
+    }
+}
+
+struct SetUpAppIcon: View {
+    let side: Double
+
+    static let filled = 0.805
+    static var image: NSImage { NSApplication.shared.applicationIconImage }
+
+    var body: some View {
+        Image(nsImage: SetUpAppIcon.image)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: side / SetUpAppIcon.filled, height: side / SetUpAppIcon.filled)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 }

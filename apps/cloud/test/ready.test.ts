@@ -71,7 +71,7 @@ describe("Ready voices", () => {
     expect(first).toMatchObject({ voices: [], allowed: 1, mayAdd: true, maySpeak: false, speaksUnasked: "ready_skylar" });
     expect(first.ready[0]).toEqual({ id: "ready_skylar", name: "Skylar", line: "Warm and friendly, an American woman" });
     expect(JSON.stringify(first)).not.toContain(SKYLAR);
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     const own = await makeVoice(who, speech);
     expect(await view(who)).toMatchObject({ voices: [{ id: own }], allowed: 1, mayAdd: false, speaksUnasked: own });
   });
@@ -79,7 +79,7 @@ describe("Ready voices", () => {
   test("say what a paying person types, without any copy and for the same price", async () => {
     const { who, id } = await enter("ben");
     expect((await type(who, "ready_skylar")).status).toBe(402);
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     expect((await type(who, "ready_skylar")).status).toBe(402);
     await giveMoney(cloud, id);
     expect((await view(who)).maySpeak).toBe(true);
@@ -94,7 +94,7 @@ describe("Ready voices", () => {
 
   test("speak with a key too, so the first call needs no copied voice", async () => {
     const { who, id, projectId } = await enter("eva");
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     await giveMoney(cloud, id);
     const { key } = (await who.ask("POST /api/cloud/projects/:id/keys", { name: "My Mac" }, { id: projectId })).body;
     const headers = { authorization: `Bearer ${key}` };
@@ -139,7 +139,7 @@ describe("Ready voices", () => {
   // spec/cloud/voices.md, "Story: Speak with my own copied voice / A ready voice that is gone is replaced by the next one"
   test("step in for one that Cartesia took away, the owner gets one note, and it comes back by itself", async () => {
     const { who, id, projectId } = await enter("greta");
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     await giveMoney(cloud, id);
     const { key } = (await who.ask("POST /api/cloud/projects/:id/keys", { name: "Mac" }, { id: projectId })).body;
     const say = () => cloud.fetch("/v1/audio/speech", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ input: "Hello" }) });
@@ -173,7 +173,7 @@ describe("Ready voices", () => {
 
   test("say plainly that nobody can speak when all of them are gone", async () => {
     const { who, id } = await enter("hedy");
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     await giveMoney(cloud, id);
     for (const { at } of READY_VOICES) cartesia.taken.add(at.cartesia ?? "");
     const before = await moneyLeft(id);

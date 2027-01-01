@@ -52,7 +52,15 @@ export function readCommand(
   });
 }
 
+// spec/mac/index.md, "Story: Get this Mac ready without Terminal / The app brings its own parts and keeps the yes that a person gave"
+function phoneUiOfTheApp(): string | undefined {
+  const own = process.env.BLUEBOX_PHONE_UI ?? "";
+  return own !== "" && fs.existsSync(own) ? own : undefined;
+}
+
 export function resolvePhoneUiBin(dataDir: string): string {
+  const own = phoneUiOfTheApp();
+  if (own !== undefined) return own;
   const appExec = path.join(dataDir, "BlueboxHelper.app", "Contents", "MacOS", "bluebox-phone-ui");
   if (fs.existsSync(appExec)) return appExec;
   return path.join(dataDir, "bin", "bluebox-phone-ui");
@@ -67,7 +75,7 @@ export async function runBlueboxHelper(
   const binPath = resolvePhoneUiBin(dataDir);
   if (!fs.existsSync(binPath)) return undefined;
 
-  if (fs.existsSync(appBundle)) {
+  if (phoneUiOfTheApp() === undefined && fs.existsSync(appBundle)) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bluebox-helper-"));
     try {
       fs.chmodSync(tmpDir, 0o700);
@@ -140,7 +148,7 @@ export function openMacSystemSettingsPane(
 }
 
 async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Promise<SetupStatusReport> {
-  const [{ inspectVoiceEnvironment }, { HELPER_TOO_OLD_MESSAGE, isHelperTooOld }, { Effect }] = await Promise.all([
+  const [{ inspectVoiceEnvironment }, { HELPER_TOO_OLD_MESSAGE, VIRTUAL_MICROPHONES, isHelperTooOld }, { Effect }] = await Promise.all([
     import("@bluebox/voice"),
     import("@bluebox/phone"),
     import("effect"),
@@ -164,7 +172,8 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
 
   const helperTooOld = helperParsed !== undefined && isHelperTooOld(helperParsed);
   const accessibilityTrusted = !helperTooOld && Boolean(helperParsed?.trusted);
-  const blackHoleReady = Boolean(routeListOut && /blackhole/i.test(routeListOut));
+  const soundPart = VIRTUAL_MICROPHONES.find((name) => routeListOut?.includes(`"${name}"`));
+  const blackHoleReady = soundPart !== undefined;
   const sipHost = process.env.BLUEBOX_SIP_HOST?.trim() ?? "";
   const sipUser = process.env.BLUEBOX_SIP_USER?.trim() ?? "";
   const carrierSipReady = sipHost !== "" && sipUser !== "";
@@ -250,14 +259,14 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
     {
       id: "mac-blackhole",
       layer: "phone-mac",
-      label: "Mac Continuity Audio (BlackHole 2ch)",
+      label: "Mac Continuity Audio (Bluebox Sound or BlackHole 2ch)",
       status: process.platform !== "darwin" ? "optional" : blackHoleReady ? "ready" : "optional",
       detail:
         process.platform !== "darwin"
           ? "macOS only"
-          : blackHoleReady
-            ? "BlackHole 2ch virtual audio detected."
-            : "Optional (for free iPhone Continuity): brew install blackhole-2ch.",
+          : soundPart === undefined
+            ? "Optional (for free iPhone Continuity): brew install blackhole-2ch."
+            : `${soundPart} detected.`,
       ...(process.platform === "darwin" ? { settingsPane: "audio" as const } : {}),
     },
     {

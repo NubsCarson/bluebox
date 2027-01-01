@@ -1,9 +1,10 @@
 // spec/call/hold.md, "Story: Wait on hold and get through a menu"
 import { Call } from "@bluebox/core";
 import { Duration, Effect } from "effect";
-import { afterYesItIsAnAi, onlyTrueText, taskAlone, type FirstWords } from "../first-words.ts";
+import { taskAlone, type FirstWords } from "../first-words.ts";
 import type { HostedCall } from "../hosted-call.ts";
 import { thinkWhole, type HostedEngines } from "../hosted.ts";
+import { afterTheTruth, onlyTrueText } from "../the-truth.ts";
 import { withKeyTones, withoutMarks } from "./keys.ts";
 import type { Listen } from "./ears.ts";
 import { createHoldKeeper, type HoldHost, type HoldKeeper } from "./keeper.ts";
@@ -51,7 +52,7 @@ export function onlyWords(sentence: string): string {
 }
 
 export function promptAfter(prompt: string, justSaid: string, isSomebodyNew: boolean): string {
-  return [prompt, afterYesItIsAnAi(justSaid), isSomebodyNew ? SOMEBODY_NEW : ""].filter(Boolean).join("\n");
+  return [prompt, afterTheTruth(justSaid), isSomebodyNew ? SOMEBODY_NEW : ""].filter(Boolean).join("\n");
 }
 
 export function talkWhileTheyListen(mayTalk: () => boolean, speak: (words: string) => void) {

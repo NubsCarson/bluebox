@@ -2,7 +2,7 @@
 import { Checkbox, Input, cn, focusRing } from "@repo/ui";
 import { useId, useState, type ReactNode } from "react";
 import { fieldText } from "../cloud/forms.ts";
-import { PressButton, Problem } from "../cloud/parts.tsx";
+import { AskForm, PressButton, Problem } from "../cloud/parts.tsx";
 import { useWork } from "../cloud/state.ts";
 import { changeMyName, tell, useHome } from "./home.ts";
 import { HomePlace } from "./HomeFrame.tsx";
@@ -62,8 +62,8 @@ function MyName({ callsFor }: { readonly callsFor: string }) {
   }
   return (
     <li className="border-t border-border px-6 py-5 first:border-t-0 sm:px-8">
-      <form
-        action={(fields) => {
+      <AskForm
+        onAsk={(fields) => {
           const name = fieldText(fields, "name");
           work.attempt(async () => {
             const problem = await changeMyName(name);
@@ -83,7 +83,7 @@ function MyName({ callsFor }: { readonly callsFor: string }) {
           </PressButton>
         </div>
         <Problem message={work.problem} />
-      </form>
+      </AskForm>
     </li>
   );
 }

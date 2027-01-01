@@ -102,7 +102,7 @@ async function pay(accountId: string): Promise<void> {
   const facts = { id: `pi_${accountId}`, item: "TopUp10", charged: 1000, returned: 0, disputed: false, readAt: 1 } as const;
   await run(recordPayment(cloud.env.DB, accountId, facts, Math.floor(Date.now() / 1000)));
   await cloud.env.DB.prepare(
-    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, 'Studio', ?, 4000000000, 1)",
+    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, 'Bluebox', ?, 4000000000, 1)",
   )
     .bind(accountId, `sub_${accountId}`)
     .run();

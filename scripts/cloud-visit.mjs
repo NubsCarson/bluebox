@@ -183,7 +183,7 @@ function strangerChecks(ask, { at, email, readCode }) {
       "The wallet opens, and the shop leads to Stripe or says that nothing is for sale. Nothing is paid",
       async () => {
         done(await call("GET", "/api/cloud/wallet"), "The wallet");
-        const bought = await call("POST", "/api/cloud/checkout", { item: "Starter" });
+        const bought = await call("POST", "/api/cloud/checkout", { item: "Bluebox" });
         if (bought.status === 200) must(new URL(bought.body.url).protocol === "https:" || new URL(at).protocol === "http:", "The way to pay is not safe");
         else must(NOT_FOR_SALE.includes(bought.body?.error), `Buying was refused with ${bought.body?.error}`);
       },

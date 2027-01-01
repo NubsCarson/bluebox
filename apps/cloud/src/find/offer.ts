@@ -21,7 +21,7 @@ export interface Candidate {
 export function offeredNumber({ phone, name, kind }: Pick<Candidate, "phone" | "name" | "kind">): string | undefined {
   const number = normalizePhoneNumber(phone) ?? "";
   const [, area = "0", exchange = "0"] = AMERICAN.exec(number) ?? [];
-  return mayBeOffered(Number(area), Number(exchange), isForEmergencies(name) || isForEmergencies(kind)) ? number : undefined;
+  return mayBeOffered(Number(area), Number(exchange), isForEmergencies(name, kind)) ? number : undefined;
 }
 
 // spec/cloud/find.md, "Story: Find a business's number / Up to five places are shown, the exact name first, then the surest and then the nearest, and equal names are marked"

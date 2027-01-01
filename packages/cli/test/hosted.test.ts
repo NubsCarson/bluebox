@@ -210,7 +210,7 @@ sys.stdout.write(seen.decode())`;
 });
 
 onMac('a call over my own phone uses the hosted voice, ears and brain (spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely")', () => {
-  test('it says first that it is an AI, answers sentence by sentence and never gives the key away (spec/voice/index.md, "Story: Speak, listen and think with my own Bluebox key")', async () => {
+  test('it says first for whom it calls, answers sentence by sentence and never gives the key away (spec/voice/index.md, "Story: Speak, listen and think with my own Bluebox key")', async () => {
     await withFakeMac(async (mac) => {
       mac.cloud.reply = () => "We open at nine. Shall I book a table? Thank you, goodbye. [END_CALL]";
       const calling = mac.startCall(person(true).ask, "--objective", "Book a table");
@@ -413,7 +413,7 @@ describe('the answer starts soon after the last word (spec/voice/index.md, "Stor
             if (message.type === "said") said += 1;
             if (said === 3) done.resolve({ ms, whole: performance.now() - lastWordAt });
           },
-          onHeard: ({ text }) => void call.answer("Be brief.", [{ role: "user", content: text }], (sentence) => voice.speak(sentence)).catch(done.reject),
+          onHeard: ({ text }) => void call.answer("Be brief.", [{ role: "user", content: text }], (sentence) => voice.speak(sentence), "").catch(done.reject),
           onTrouble: done.reject,
           onFirstSound: () => undefined,
         });

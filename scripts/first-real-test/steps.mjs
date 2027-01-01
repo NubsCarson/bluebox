@@ -118,7 +118,7 @@ export function createSteps({ terminal, program, providers, meter, room, result 
     for (const ready of READY_VOICES) {
       const found = await guarded("cartesia", `Looking for ${ready.name}`, () => providers.findVoice(ready.id));
       if (found === undefined || found.status === "archived") throw new Problem(`The ready voice ${ready.name} is not there any more. Tell the builder to pick another one.`);
-      const text = `${program.core.aiSentence(CALLER)} Could ${CALLER} get a cleaning next week?`;
+      const text = `${program.core.firstSentence(CALLER)} Could ${CALLER} get a cleaning next week?`;
       const { pcm } = await guarded("cartesia", `Speaking as ${ready.name}`, () => providers.speak(`cartesia:${ready.id}`, text));
       keepSound(`${ready.name} (${ready.about})`, text, pcm);
     }

@@ -1,8 +1,9 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { OfferView, WalletView } from "@bluebox/core";
+import { Plans, type OfferView, type WalletView } from "@bluebox/core";
 import { Alert } from "@repo/ui";
 import { PressButton, Problem } from "./parts.tsx";
 import { showWallet, useWork } from "./state.ts";
+import { dayWords } from "./words.ts";
 
 function Paused() {
   const work = useWork();
@@ -26,6 +27,11 @@ export function WalletNotices({ money, offer }: { readonly money: WalletView; re
         <Alert variant="warn">Work is stopped for everybody right now. Nothing is charged, and your money stays.</Alert>
       ) : null}
       {money.stopped ? <Paused /> : null}
+      {money.plan.cardSaidNo && money.plan.open ? (
+        <Alert variant="warn">
+          Your card said no for the next month. Put in another one until {dayWords(money.plan.paidUntil + Plans.graceSeconds)}, and nothing stops.
+        </Alert>
+      ) : null}
       {money.disputed ? (
         <Alert variant="destructive">
           A payment is disputed at your bank. Its money is out of your balance and no work runs until that is settled.

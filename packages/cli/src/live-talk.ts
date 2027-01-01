@@ -1,14 +1,14 @@
 // spec/call/quick.md, "Story: Answer at once, and only when they are done"
 import { QuickRules, toErrorMessage } from "@bluebox/core";
 import { isOnlyAHello } from "./hold/words.ts";
-import { createAnswerMaker, forget, type Answer, type LiveAsk, type TalkTurn } from "./live-answers.ts";
+import { createAnswerMaker, forget, theirTurn, type Answer, type LiveAsk, type TalkTurn, type Thought } from "./live-answers.ts";
+import { brokenOffAgain, mayBecomeAMhm, restOf, soundsDone, type BrokenOff } from "./live-going-on.ts";
 import { createTheirVoice } from "./live-loudness.ts";
 import { createQuiet } from "./live-quiet.ts";
 import { createSpeaker, makeSpeech, type Mouth, type MouthEvent, type Speech } from "./live-speaker.ts";
-import { endsWithAQuestion, hasWords, isFarewell, isOnlyAMhm, isPartOf, isSame, saysBye, whatTheySaid } from "./live-words.ts";
+import { endsWithAQuestion, hasWords, isFarewell, isOnlyAMhm, isPartOf, isSame, saysBye } from "./live-words.ts";
 
 const MOST_DRAFTS_A_TURN = 3;
-const QUICK_FAILURE_MS = 1500;
 const VOICE_IS_ON_MS = 160;
 const LONGEST_NOISE_MS = 1600;
 const NOISE_IS_OVER_MS = 900;
@@ -22,13 +22,13 @@ export type ShortLines = Readonly<Record<"moment" | "stillThere" | "isItSettled"
 
 export interface LiveTalkHost {
   readonly now: () => number;
-  readonly opening: { readonly words: string; readonly answersThem: boolean };
+  readonly opening: { readonly after: (heard: string) => string; readonly answersThem: boolean };
   readonly lines: ShortLines;
   readonly lineRate: number;
   readonly voiceRate: number;
   readonly makesDrafts: () => boolean;
   readonly mouth: Mouth;
-  readonly think: (ask: LiveAsk) => Promise<{ readonly endCall: boolean }>;
+  readonly think: (ask: LiveAsk) => Promise<Thought>;
   readonly fetchSound: (words: string, onSound: (pcm: Uint8Array) => void, signal: AbortSignal) => Promise<void>;
   readonly theySaid: (words: string) => void;
   readonly weSaid: (words: string) => void;
@@ -39,7 +39,7 @@ export interface LiveTalkHost {
 }
 
 export interface LiveTalk {
-  readonly open: (heard: string) => void;
+  readonly open: (heard: string, askedByAMachine?: string) => void;
   readonly began: () => void;
   readonly words: (words: string) => void;
   readonly draft: (words: string) => void;
@@ -60,6 +60,8 @@ export interface LiveTalk {
   readonly close: () => void;
 }
 
+type TheirWords = Parameters<typeof QuickRules.letsThemThrough>[0];
+
 interface CutOff {
   readonly answer: Answer;
   readonly speech: Speech<Answer> | undefined;
@@ -74,7 +76,9 @@ interface State {
   answer: Answer | undefined;
   saying: Answer | undefined;
   cutOff: CutOff | undefined;
-  nod: { readonly words: string; readonly over: Speech<Answer> | undefined } | undefined;
+  brokenOff: BrokenOff | undefined;
+  wordsSoFar: TheirWords;
+  nod: { readonly words: string; readonly over: Speech<Answer> | undefined; readonly at: number } | undefined;
   sayFirst: string;
   isOnHold: boolean;
   isClosed: boolean;
@@ -84,6 +88,7 @@ interface State {
   drafts: number;
   stopsForNothing: number;
   releasedAt: number;
+  sayingSince: number;
   earsSpokeAt: number;
 }
 
@@ -101,6 +106,8 @@ function newState(at: number): State {
     answer: undefined,
     saying: undefined,
     cutOff: undefined,
+    brokenOff: undefined,
+    wordsSoFar: "NoWordsYet",
     nod: undefined,
     sayFirst: "",
     isOnHold: false,
@@ -111,6 +118,7 @@ function newState(at: number): State {
     drafts: 0,
     stopsForNothing: 0,
     releasedAt: at,
+    sayingSince: at,
     earsSpokeAt: at,
   };
 }
@@ -178,7 +186,7 @@ function createOurSide(host: LiveTalkHost, is: State) {
   const answerBegins = (mine: Answer, words: string): boolean => {
     if (mine !== is.saying) {
       if (!move({ type: is.turns.isCutOff ? "goOn" : "sayTheAnswer" })) return false;
-      Object.assign(is, { saying: mine, unanswered: [], sayFirst: "", hasFailed: false });
+      Object.assign(is, { saying: mine, sayingSince: now(), unanswered: [], sayFirst: "", hasFailed: false });
       quiet.answerBegins();
     }
     if (saysBye(words)) move({ type: "sayGoodbye" });
@@ -189,7 +197,8 @@ function createOurSide(host: LiveTalkHost, is: State) {
     if (answer !== undefined) return answerBegins(answer, words);
     if (kind === "last") return move({ type: "sayTheLastWords" });
     if (kind === "line") return move({ type: "sayAShortLine" });
-    const { answersThem } = host.opening;
+    const isLeftOpen = ![words, host.opening.after("")].includes(host.opening.after(is.unanswered.join(" ")));
+    const answersThem = host.opening.answersThem && !isLeftOpen;
     if (!QuickRules.canStartTheOpening(is.turns, answersThem)) return false;
     if (answersThem) {
       throwTheAnswerAway();
@@ -202,14 +211,15 @@ function createOurSide(host: LiveTalkHost, is: State) {
     if (mine.isDropped || !mine.isMade || mine.guess !== undefined || mine.speeches.some(({ state }) => state !== "over")) return;
     if (is.answer === mine) is.answer = undefined;
     if (is.saying === mine) {
-      is.saying = undefined;
+      Object.assign(is, { saying: undefined, brokenOff: undefined });
       move({ type: "fallSilent" });
     }
     if (mine.speeches.length === 0) {
       is.unanswered = [];
       move({ type: "throwTheDraftAway" });
     }
-    wrote(mine.said.splice(0).join(" "), true);
+    const words = mine.said.splice(0).join(" ");
+    wrote(words, words !== lines.sayAgain);
     host.answered();
     if (mine.endCall) quiet.saidGoodbye();
   };
@@ -263,6 +273,10 @@ function createOurSide(host: LiveTalkHost, is: State) {
     isDone,
     cannotBeSaid: (speech, cause) => {
       const mine = speech.answer;
+      if (speech.kind === "opening" && speech.words !== host.opening.after("")) {
+        speaker.addFirst(makeSpeech<Answer>("opening", host.opening.after("")));
+        return;
+      }
       if (mine === undefined) {
         if (speech.kind !== "line") hangUp();
         return;
@@ -276,19 +290,20 @@ function createOurSide(host: LiveTalkHost, is: State) {
   const maker = createAnswerMaker({
     ...host,
     onSentence: (mine, speech) => {
+      if (mine.speeches.length === 1) tell("first-words", speech.words);
       if (mine.guess === undefined) speaker.add(speech);
       else if (mine.speeches.length === 1) speaker.fetch(speech);
     },
     onMade: conclude,
     onFailed: (mine, cause) => {
       if (mine === is.saying) {
-        maker.finish(mine, false);
+        maker.finish(mine, { endCall: false, mayBeQuiet: true });
         return;
       }
       drop(mine);
       move({ type: "throwTheDraftAway" });
       if (mine.guess !== undefined) return;
-      if (is.hasFailed || now() - mine.startedAt >= QUICK_FAILURE_MS) {
+      if (is.hasFailed) {
         trouble(cause);
         return;
       }
@@ -302,7 +317,7 @@ function createOurSide(host: LiveTalkHost, is: State) {
     if (is.answer !== undefined || is.unanswered.length === 0 || is.isOnHold || openingAnswers || quiet.isLeaving() || isOver()) return;
     if (!move({ type: "prepareAnAnswer" })) return;
     is.releasedAt = now();
-    is.answer = maker.begin({ hello: is.sayFirst, history: is.history }, is.unanswered, undefined);
+    is.answer = maker.begin({ hello: is.sayFirst, history: is.history, brokenOff: is.brokenOff }, is.unanswered, undefined);
   };
 
   const makeADraft = (words: string) => {
@@ -310,7 +325,7 @@ function createOurSide(host: LiveTalkHost, is: State) {
     if (is.drafts >= MOST_DRAFTS_A_TURN || !move({ type: "makeADraft" })) return;
     is.drafts += 1;
     tell("draft", words);
-    is.answer = maker.begin({ hello: is.sayFirst, history: withTurn(is.history, "user", words) }, is.unanswered, words);
+    is.answer = maker.begin({ hello: is.sayFirst, history: withTurn(is.history, "user", words), brokenOff: is.brokenOff }, is.unanswered, words);
   };
 
   const useTheDraft = (mine: Answer) => {
@@ -334,7 +349,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
   const answerPlaysFor = () => (is.saying === undefined || is.saying.said.length > 0 || is.hasGoneOn ? Number.POSITIVE_INFINITY : now() - (speaker.sounding()?.soundsSince ?? Number.NEGATIVE_INFINITY));
 
   const letThemThrough = () => {
-    const theyWereNotDone = QuickRules.theyWereNotDone(true, answerPlaysFor());
+    const theyWereNotDone = QuickRules.hasAnsweredNothingYet(answerPlaysFor());
     if (quiet.isLeaving() || !move({ type: "letThemThrough" })) return;
     const speech = speaker.sounding();
     const mine = is.saying;
@@ -350,9 +365,9 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     const isAllowed = is.turns.mouth !== "SaysGoodbye" && is.stopsForNothing < STOPS_FOR_NOTHING;
     const speech = speaker.sounding();
     if (speech === undefined || !isAllowed) return;
-    const voicedMs = Math.floor(Math.min(voice.voicedMs(), now() - speech.soundsSince));
+    const voicedMs = Math.floor(Math.min(voice.voicedMs(), now() - (speech.answer === undefined ? speech.soundsSince : is.sayingSince)));
     const theyBeginAgain = is.turns.theyTalk || voice.voicedMs() >= VOICE_IS_ON_MS;
-    if (QuickRules.letsThemThrough("NoWordsYet", voicedMs, theyBeginAgain, answerPlaysFor())) letThemThrough();
+    if (QuickRules.letsThemThrough(is.wordsSoFar, voicedMs, theyBeginAgain, soundsDone(is.saying?.heard.at(-1) ?? ""), answerPlaysFor())) letThemThrough();
   };
 
   const goOn = () => {
@@ -368,12 +383,15 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
 
   const giveUpTheOldAnswer = () => {
     if (is.cutOff === undefined) return;
-    const { answer, partHeard, theyWereNotDone } = is.cutOff;
+    const { answer, speech, partHeard, theyWereNotDone } = is.cutOff;
+    const heard = [...answer.said, partHeard].filter(Boolean).join(" ");
+    const notSaid = answer.speeches.filter(({ state }) => state === "waits").map((one) => (one === speech ? restOf(one.words, partHeard) : one.words));
+    is.brokenOff = brokenOffAgain(is.brokenOff, heard, theyWereNotDone ? "" : notSaid.join(" "));
     is.cutOff = undefined;
     is.stopsForNothing = 0;
     drop(answer);
     if (theyWereNotDone) is.unanswered = [...answer.heard, ...is.unanswered];
-    wrote([...answer.said, partHeard].filter(Boolean).join(" "), !theyWereNotDone);
+    wrote(heard, !theyWereNotDone);
   };
 
   const isEcho = (words: string): boolean => {
@@ -392,6 +410,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     is.earsSpokeAt = now();
     if (!move({ type: "theyBegin" })) return;
     is.drafts = 0;
+    is.wordsSoFar = "NoWordsYet";
     const isTooLate = ({ kind, state }: Speech<Answer>) => kind === "line" && state === "waits";
     if (speaker.line().some(isTooLate)) quiet.wasNotSaid();
     speaker.remove(isTooLate);
@@ -400,6 +419,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
 
   const nothing = () => {
     is.earsSpokeAt = now();
+    is.wordsSoFar = "NoWordsYet";
     if (is.answer?.guess !== undefined) throwTheAnswerAway();
     move({ type: "itWasOnlyASound" });
     goOn();
@@ -411,11 +431,12 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     began();
     const draft = is.answer?.guess !== undefined && isSame(is.answer.guess, words) ? is.answer : undefined;
     if (draft === undefined) throwTheAnswerAway();
+    const turn = theirTurn(words, is.history);
     is.history = withTurn(is.history, "user", words);
     is.unanswered = [...is.unanswered, words];
+    is.wordsSoFar = "NoWordsYet";
     is.hasFailed = false;
     is.hasGoneOn = false;
-    const turn = whatTheySaid(words);
     quiet.theyAreDone(turn);
     move({ type: "theyAreDone", isTheSame: draft !== undefined, settlesIt: QuickRules.settlesIt(turn) });
     tell(draft === undefined ? "done" : "done-with-a-draft", words);
@@ -437,7 +458,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     }
     quiet.takesGoodbyeBack();
     if (isNoTurn(words)) {
-      is.nod = { words, over: saidOver() };
+      is.nod = { words, over: saidOver(), at: now() };
       nothing();
       return;
     }
@@ -448,7 +469,9 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
 
   const hearWords = (words: string): boolean => {
     began();
-    if (!hasWords(words) || isEcho(words) || isOver() || quiet.isLeaving() || isNoTurn(words)) return false;
+    if (!hasWords(words) || isEcho(words) || isOver() || quiet.isLeaving()) return false;
+    is.wordsSoFar = isNoTurn(words) ? "OnlyAMhm" : "RealWords";
+    if (is.wordsSoFar === "OnlyAMhm") return false;
     letThemThrough();
     giveUpTheOldAnswer();
     if (is.answer?.guess === undefined) throwTheAnswerAway();
@@ -462,10 +485,10 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     makeADraft(words);
   };
 
-  const open = (heard: string) => {
+  const open = (heard: string, askedByAMachine = "") => {
     if (hasWords(heard)) said(heard);
     if (is.turns.opening !== "OpeningWaits" || isOver() || speaker.line().some(({ kind }) => kind === "opening")) return;
-    speaker.addFirst(makeSpeech<Answer>("opening", host.opening.words));
+    speaker.addFirst(makeSpeech<Answer>("opening", host.opening.after([...is.unanswered, askedByAMachine].join(" "))));
   };
 
   const hold = () => {
@@ -483,8 +506,8 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     const { nod } = is;
     if (nod?.over === undefined || nod.over.state !== "over") return;
     is.nod = undefined;
-    const wasTheLast = is.saying === undefined && nod.over.answer?.speeches.at(-1) === nod.over;
-    if (wasTheLast && endsWithAQuestion(nod.over.words) && !quiet.hasSaidGoodbye() && !is.turns.theyTalk) takeTurn(nod.words);
+    const wasAtItsEnd = is.saying === undefined && nod.over.answer?.speeches.at(-1) === nod.over && now() - nod.at <= QuickRules.nodAnswersWithinMillis;
+    if (wasAtItsEnd && endsWithAQuestion(nod.over.words) && !quiet.hasSaidGoodbye() && !is.turns.theyTalk) takeTurn(nod.words);
   };
 
   const lookAtTheSilence = (theyTalk: boolean) => {
@@ -506,7 +529,9 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
   return {
     open,
     began,
-    words: hearWords,
+    words: (words) => {
+      if (saidOver() === undefined || !mayBecomeAMhm(words)) hearWords(words);
+    },
     draft,
     draftOff: () => {
       is.earsSpokeAt = now();
@@ -524,7 +549,7 @@ export function createLiveTalk(host: LiveTalkHost): LiveTalk {
     },
     hold,
     somebodyNew: (heard, sayFirst) => {
-      is.isOnHold = false;
+      Object.assign(is, { isOnHold: false, brokenOff: undefined });
       quiet.somebodyNew();
       if (is.turns.opening !== "OpeningIsOver") {
         open(heard);

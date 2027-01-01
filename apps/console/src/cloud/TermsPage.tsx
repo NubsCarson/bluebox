@@ -1,11 +1,10 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/voices.md, "Story: Speak with my own copied voice"
 import { Links, Plans } from "@bluebox/core";
 import { Draft } from "./Draft.tsx";
-import { DAY_LIMITS, ITEM_NAMES, aboutMinutes, counted, priceOf } from "./words.ts";
+import { aboutCallMinutes } from "../calls/minutes.ts";
+import { DAY_LIMITS, aboutMinutes, counted, dollars, priceOf } from "./words.ts";
 
-const SOLD = (["Starter", "Creator", "Studio"] as const).map(
-  (item) => `${ITEM_NAMES[item]} costs ${priceOf(item)} and gives ${aboutMinutes(Plans.creditMicros(item))} of speech.`,
-);
+const MONEY = Plans.creditMicros("Bluebox");
 
 export default function TermsPage() {
   return (
@@ -36,24 +35,32 @@ export default function TermsPage() {
           Your first call is free: one call of at most 3 minutes, once for each person and once for each Mac, as long as the free calls of that day last. You need
           no card, and it never turns into a plan by itself. When it reached nobody, you can try it again, three times at most.
         </li>
-        {SOLD.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-        <li>A minute is about 1,000 letters. We count letters, not minutes. In a call, listening and answering are paid from the same money.</li>
+        <li>
+          There is one plan. It costs {priceOf("Bluebox")} and gives {dollars(MONEY)} to spend each month. That is {aboutCallMinutes(MONEY)}, or {aboutMinutes(MONEY)} of
+          typed speech.
+        </li>
+        <li>We count letters, seconds and pieces of words, not minutes. What each of them costs is in your account. Who needs more adds $10, $25 or $100.</li>
         <li>After the free call you pay first and use after. When your money is used up, work stops. We do not send a bill for more.</li>
+        <li>
+          You can switch on &quot;Keep going when I run out&quot;. Then we charge the card of your plan $10 when less than about 15 minutes of calls are left, and never
+          more in a calendar month than the limit you chose. You get a letter each time. It is off until you switch it on, and you can switch it off at any time.
+        </li>
         <li>A plan renews each month until you cancel. Cancel in your account. It then works until the paid month ends.</li>
         <li>
-          Link costs {priceOf("Link")}, when it is for sale. It carries {counted(Links.requestsPerMonth, "request")} and{" "}
+          The plan has one link for online agents, when links are open. It carries {counted(Links.requestsPerMonth, "request")} and{" "}
           {counted(Links.minutesPerMonth, "minute")} in use a month. Then it pauses.
         </li>
         <li>{DAY_LIMITS} Only a few jobs can run at the same time.</li>
         <li>All customers together have a limit for each day too. When it is reached, new work waits until midnight UTC.</li>
-        <li>Money you added to spend does not expire. Speaking needs an open plan, so without one your money waits until you have a plan again.</li>
+        <li>Money you added to spend does not expire. Calls and speaking need the open plan, so without it your money waits until you have the plan again.</li>
         <li>
           Work that fails is not charged. If a sound breaks off, only the parts you heard are charged. If you close the page while it plays, the parts that were
           already being made are charged, too. In a call, an answer that had begun is charged.
         </li>
-        <li>[Refunds: to be decided and written with a lawyer.]</li>
+        <li>
+          Within 7 days after your first payment you get back what you did not use. Write to us for that. [The exact words, and the rights of people in other
+          countries: to be written by a lawyer.]
+        </li>
       </ul>
 
       <h2>What you may not do</h2>

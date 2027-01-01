@@ -3,8 +3,10 @@ import path from "node:path";
 import { normalizePhoneNumber } from "@bluebox/core";
 import { tollFreeAreas } from "../../gen/cloud__find.ts";
 import { isFromAnotherState } from "../../src/find/area-codes.ts";
+import { isADoubtfulHelpline } from "../../src/find/companies.ts";
 import { offeredNumber } from "../../src/find/offer.ts";
 import { tokensOf } from "../../src/find/words.ts";
+import { isOnlyAPerson } from "./people.mjs";
 
 const TABLES = fs.readFileSync(path.join(import.meta.dirname, "../0001_places.sql"), "utf8");
 export const STATE_NAMES = new Map([...TABLES.matchAll(/\('([A-Z]{2})', '([^']+)'\)/g)].map(([, code, name]) => [code, name]));
@@ -18,6 +20,9 @@ const MACHINE = /\bATM\b/;
 const TRIED_OUT = /\bnewloc\b|\bfor testing$|\bdo not use\b|^test(?:[\s_-]*(?:\d|location|store|business|listing|place|page|post|apple|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/i;
 const MADE_UP = /\bfazbears?\b|\b(?:krusty krab|krusty burger|chum bucket|bikini bottom|hogwarts|dunder mifflin|umbrella corporation|wayne enterprises|stark industries|batcave|diagon alley|mos eisley)\b/;
 const SOMEBODYS_HOME = /^(?:my|our) (?:own )?(?:house|home|bed|bedroom|room|apartment|crib|couch|car|desk|office)$|(?<!adult) (?:family|moms|dads|grandmas|grandpas) (?:home|house|crib)$/;
+const SAYS_CLOSED =
+  /^(?:(?:now|is|permanently|temporarily) )*closed$|^\W*closed\s*(?:[-–—:(*/]|$)|[-–—:(*/|]\s*(?:is |now |permanently |temporarily |currently |business is )*closed\b|\b(?:store|shop|location|office|branch|restaurant|business) (?:is |now |has |permanently |temporarily )*closed\b|\bclosed\s*[-–—:(]|(?<!\bnever |\brarely |\bseldom |\bnot )\bclosed\W*$|\bclosed (?:until|effective|since|as of|down|permanently|temporarily)\b|\b(?:has|have|we'?ve|we) (?:now )?moved\b|\bmoved to\b|\bout of business\b|\bno longer (?:open|in business)\b/i;
+const NOT_ALL_OF_IT = /\bwhile\b[^)]*\bclosed\b/i;
 const LONGEST_NAME = 80;
 const LONG_NAME = 60;
 const LONGEST_STREET = 80;
@@ -83,12 +88,13 @@ export function suppliersOf(sources) {
   return new Set(sources.filter((source) => !SIGNALS.test(source))).size;
 }
 
-export function isClosed(status) {
-  return /closed/.test(status ?? "");
+export function isClosed(status, name = "") {
+  return /closed/.test(status ?? "") || (SAYS_CLOSED.test(tidy(name).replaceAll("’", "'")) && !NOT_ALL_OF_IT.test(name));
 }
 
-export function numberOf(phones, name, kind, state) {
-  const offered = phones.map((phone) => offeredNumber({ phone: phone ?? "", name, kind })).filter((phone) => phone !== undefined);
+export function numberOf(phones, names, kind, state) {
+  const mayBeOffered = (phone) => names.every((name) => offeredNumber({ phone, name, kind }) !== undefined);
+  const offered = phones.map((phone) => normalizePhoneNumber(phone ?? "") ?? "").filter(mayBeOffered);
   return offered.find((phone) => !isTollFree(phone) && belongsTo(phone, state)) ?? offered.find((phone) => belongsTo(phone, state)) ?? offered[0];
 }
 
@@ -96,12 +102,37 @@ export function hasNumber(phones) {
   return phones.some((phone) => normalizePhoneNumber(phone ?? "") !== undefined);
 }
 
-export function notABusiness(name, basic, isMarkedOpen) {
+export function isAHelplineOfSomebodyElse(name, phone, state, websites) {
+  return isADoubtfulHelpline(name, isTollFree(phone) || !belongsTo(phone, state), websites.filter((website) => website !== null));
+}
+
+export function notABusiness(name, basic, isMarkedOpen, kind = "") {
   const say = tokensOf(name).join(" ");
+  if (isOnlyAPerson(name, kind)) return "only the name of a person";
   if (basic === "atm" || MACHINE.test(name)) return "a cash machine";
   if (TRIED_OUT.test(name)) return "a test entry";
   if (MADE_UP.test(say) || (!isMarkedOpen && SOMEBODYS_HOME.test(say))) return "a joke or a home";
   return undefined;
+}
+
+const TRADE_OF_FARMS = /\b(?:locksmith|garage door|towing service|addiction|drug treatment)\b/;
+const SAID_AS_A_TRADE = /\b(?:lock ?smiths?|garage doors?|tow(?:ing)?|(?:drug|alcohol|opioid) (?:re ?hab|detox)|detox)\b/;
+const WORDS_OF_THE_TRADE = new Set(
+  "a an the and of in at for near me my locksmith locksmiths lock locks key keys safe car auto automotive house home garage door doors gate gates opener openers spring springs overhead repair repairs install installation replacement service services tow towing truck roadside assistance recovery drug drugs alcohol opioid substance abuse rehab rehabs rehabilitation treatment addiction detox center centers clinic help hotline 24 7 hour hours emergency fast quick cheap best affordable local mobile city town county north south east west new usa us inc llc co company pro pros expert experts solution solutions specialist specialists team guys".split(
+    " ",
+  ),
+);
+
+export function isTradeOfFarms(name, kind) {
+  return TRADE_OF_FARMS.test(kind) || SAID_AS_A_TRADE.test(tokensOf(name).join(" "));
+}
+
+export function mostSharedWord(entries) {
+  const names = new Set(entries.map(({ name }) => tokensOf(name).join(" ")));
+  const towns = new Set(entries.flatMap(({ town }) => tokensOf(town)));
+  const sharing = new Map();
+  for (const name of names) for (const word of new Set(name.split(" "))) if (!WORDS_OF_THE_TRADE.has(word) && !towns.has(word)) sharing.set(word, (sharing.get(word) ?? 0) + 1);
+  return { names: names.size, sharing: Math.max(0, ...sharing.values()) };
 }
 
 const METERS_A_DEGREE = 111_320;

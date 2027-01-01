@@ -6,7 +6,7 @@ export interface Word {
 const OTHER_LETTERS: Readonly<Record<string, string>> = { ø: "o", đ: "d", ð: "d", ł: "l", ß: "ss", æ: "ae", œ: "oe", ı: "i", þ: "th" };
 const LETTER = /[\p{L}\p{N}]/u;
 const ONE_WAY: ReadonlyMap<string, string> = new Map(
-  `saint st,street st,fort ft,mount mt,avenue ave,av ave,road rd,boulevard blvd,square sq,centre center,ctr center,highway hwy,parkway pkwy,heights hts,spgs springs,theatre theater,
+  `saint st,street st,fort ft,mount mt,avenue ave,av ave,road rd,boulevard blvd,square sq,centre center,ctr center,highway hwy,parkway pkwy,heights hts,spgs springs,theatre theater,barbecue bbq,barbeque bbq,barbque bbq,
 one 1,two 2,three 3,four 4,five 5,six 6,seven 7,eight 8,nine 9,ten 10,eleven 11,twelve 12,
 first 1st,second 2nd,third 3rd,fourth 4th,fifth 5th,sixth 6th,seventh 7th,eighth 8th,ninth 9th,tenth 10th`
     .split(",")
@@ -18,6 +18,7 @@ first 1st,second 2nd,third 3rd,fourth 4th,fifth 5th,sixth 6th,seventh 7th,eighth
 const NOT_SAID: ReadonlySet<string> = new Set(["the", "and", "of", "n"]);
 const LONGEST_SPELLED = 30;
 const LONG = 8;
+const LONG_FOR_TWO = 7;
 const SHORTEST_LONG_FORM = 5;
 
 /** @throws {never} */
@@ -48,6 +49,11 @@ export function tokensOf(text: string): readonly string[] {
 }
 
 /** @throws {never} */
+export function saysSomething(text: string): boolean {
+  return LETTER.test(plainLetters(text));
+}
+
+/** @throws {never} */
 function isInitial(word: string | undefined): boolean {
   return word !== undefined && /^\p{Script=Latin}$/u.test(word);
 }
@@ -56,6 +62,8 @@ function isInitial(word: string | undefined): boolean {
 /** @throws {never} */
 export function wordsOf(text: string): readonly Word[] {
   const joined = plainLetters(text)
+    .replace(/\bin[\s-]+(?:n|and|&)[\s-]+out\b/g, "innout")
+    .replace(/\bbar[\s-]+b[\s-]+(?:q|que|cue)\b/g, "bbq")
     .replace(/\s(?:and|n)\s/g, " & ")
     .replace(/(?<![\p{L}\p{N}])(\p{L}{1,2})\s?&\s?(\p{L}{1,2})(?![\p{L}\p{N}])/gu, "$1$2");
   const words: { key: string; isAfterComma: boolean }[] = [];
@@ -124,6 +132,35 @@ export function isOneSlipAway(typed: string, right: string): boolean {
   if (isOneLetterOff(typed, right)) return true;
   const [mine, theirs] = [withoutDoubles(typed), withoutDoubles(right)];
   return mine === theirs || (typed.length >= LONG && isOneLetterOff(mine, theirs));
+}
+
+/** @throws {never} */
+function slipsBetween(one: string, other: string): number {
+  let [older, last]: [readonly number[], readonly number[]] = [[], Array.from({ length: other.length + 1 }, (_, at) => at)];
+  for (let at = 1; at <= one.length; at += 1) {
+    const row = [at];
+    for (let to = 1; to <= other.length; to += 1) {
+      const isSwapped = at > 1 && to > 1 && one[at - 1] === other[to - 2] && one[at - 2] === other[to - 1];
+      const swapped = isSwapped ? (older[to - 2] ?? 0) + 1 : Infinity;
+      row.push(Math.min((last[to] ?? 0) + 1, (row[to - 1] ?? 0) + 1, (last[to - 1] ?? 0) + (one[at - 1] === other[to - 1] ? 0 : 1), swapped));
+    }
+    [older, last] = [last, row];
+  }
+  return last[other.length] ?? 0;
+}
+
+/** @throws {never} */
+export function isTwoSlipsAway(typed: string, right: string): boolean {
+  const [mine, theirs] = [withoutDoubles(typed), withoutDoubles(right)];
+  return Math.min(typed.length, right.length) >= LONG_FOR_TWO && typed[0] === right[0] && Math.abs(mine.length - theirs.length) <= 2 && slipsBetween(mine, theirs) <= 2;
+}
+
+/** @throws {never} */
+export function farSlipsOf(word: string): readonly string[] {
+  if (word.length < LONG_FOR_TWO || word.length > LONGEST_SPELLED) return [];
+  const letters = "abcdefghijklmnopqrstuvwxyz".split("");
+  const all = Array.from(word).flatMap((_, at) => letters.flatMap((letter) => [word.slice(0, at + 1) + letter + word.slice(at + 1), word.slice(0, at) + letter + word.slice(at + 1)]));
+  return [...new Set(all)];
 }
 
 /** @throws {never} */

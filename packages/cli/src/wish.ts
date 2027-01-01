@@ -4,12 +4,13 @@ import { Policy, WishRules, cleanCallerName, formatPhoneDisplay, kindOfNumber, n
 import { randomOpaqueToken } from "@bluebox/mcp";
 import { TOO_OFTEN, type WhyNotCalled } from "@bluebox/phone";
 import { findPlaces } from "./find.ts";
-import { hasOnlyNumbersOf, onlyTrueText, openWith, readCallerName, readQuestion, type FirstWords } from "./first-words.ts";
+import { GENERAL_QUESTION, hasOnlyNumbersOf, openWith, readCallerName, readQuestion, type FirstWords } from "./first-words.ts";
 import { readNames, type HomeAnswer } from "./home-calls.ts";
-import { GENERAL_QUESTION, askInOneBreath } from "./hosted-call.ts";
+import { askInOneBreath } from "./hosted-call.ts";
 import { HostedTrouble, connectHosted, needHostedAccess, thinkWhole, type HostedEngines } from "./hosted.ts";
 import { noTo, takeOutSecrets, taskAsTheBrainReadsIt, whyRefused, type No } from "./ordinary.ts";
 import { MOST_WHAT_LETTERS, MOST_WHO_LETTERS, cleanText } from "./saved.ts";
+import { mayStandInAWish } from "./the-truth.ts";
 
 const MOST_TASK_LETTERS = MOST_WHAT_LETTERS;
 const MOST_NAME_LETTERS = 60;
@@ -185,7 +186,7 @@ function readAnswer(answer: string, hidden: ReturnType<typeof hideNumbers>): { r
     written !== "" &&
     written.length <= MOST_TASK_LETTERS &&
     hasOnlyNumbersOf(written, showNumbers(who, numbers), own) &&
-    onlyTrueText({ callerName: "" }, written) === written &&
+    mayStandInAWish(written) &&
     whyRefused(written) === undefined;
   const task = isTrue ? written : own;
   return {
@@ -300,7 +301,7 @@ export function createWishDesk(options: {
         if (looked.error === "NOT_ALLOWED") return no(looked.message);
         return askNumber(draft, names, false);
       }
-      const { answer, places, which } = looked.gives;
+      const { answer, places, which, says = "" } = looked.gives;
       const town = (question: string, takes: Missing["takes"]): Missing => ({
         question,
         kind: "text",
@@ -310,13 +311,15 @@ export function createWishDesk(options: {
       if (answer === "NeedsTown") return town(`In which town should Bluebox look for ${name}?`, (area) => ({ ...draft, area, hasAsked: true }));
       if (answer === "UnknownTown") return town(`Bluebox does not know this town${place === "" ? "" : `: ${place}`}. Which town and state is it?`, (given) => ({ ...draft, town: given, hasAsked: true }));
       if (answer === "WhichTown") return town(`Which one is it: ${which.join(" or ")}?`, (given) => ({ ...draft, town: given, hasAsked: true }));
+      if (answer === "AskTheCompany") return { ...askNumber(draft, names, false), question: `${says} What is the phone number of ${name}?` };
       if (answer === "NothingFound") return askNumber(draft, names, false, names.length === 1 ? [name, place].filter((part) => part !== "").join(" in ") : "");
       const known = [...callIt, ...pickOne];
       const isNew = places
         .filter(({ phone }) => whyNotThisNumber(phone) === undefined && whyNotCalled(phone) === undefined && !known.some(({ number }) => number === phone))
-        .map((one) => ({ name: one.name.slice(0, MOST_NAME_LETTERS), number: one.phone, street: one.street || null, town: one.town || null }));
+        .map((one) => ({ name: one.name.slice(0, MOST_NAME_LETTERS), number: one.phone, street: one.street || null, town: one.town || null, ...(one.isGuess === true ? { isGuess: true } : {}) }));
       const withThisName = isNew.filter((one) => plain(one.name) === plain(name));
-      const next = WishRules.afterFinding(isNew.length, withThisName.length, reading.kind === "sort");
+      const isAGuess = places.some(({ isGuess = false }) => isGuess);
+      const next = WishRules.afterFinding(isNew.length, withThisName.length, reading.kind === "sort", isAGuess);
       if (next === "AskWhichOne") pickOne.push(...isNew.slice(0, each));
       else callIt.push(...(next === "CallThemAll" ? isNew.slice(0, each) : withThisName.length === 1 ? withThisName : isNew.slice(0, 1)));
     }

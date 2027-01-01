@@ -14,17 +14,21 @@ Makes Bluebox.app and a disk image from this repository.
   --python DIR    A Python 3.12 that can be moved, as uv installs it (default: ask uv).
   --id PREFIX     The start of the app's names for macOS (default: dev.bluebox). Another one keeps a trial build apart.
   --out DIR       Where the results go (default: apps/mac/build).
+  --updates       Put the updater Sparkle in. Swift gets it from GitHub. Only copies for other people need it.
+  --pretend       The app shows a made-up telephone and calls nobody, until it is started with --real.
 WORDS
 }
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../.." && pwd)
-identity=- as_built=no download=no node= python= id=dev.bluebox out=$here/build
+identity=- as_built=no download=no node= python= id=dev.bluebox out=$here/build pretends=false
 while [ $# -gt 0 ]; do
   case $1 in
     --sign) identity=$2; shift 2 ;;
     --as-built) as_built=yes; shift ;;
     --download) download=yes; shift ;;
+    --updates) export BLUEBOX_UPDATES=1; shift ;;
+    --pretend) pretends=true; shift ;;
     --node) node=$2; shift 2 ;;
     --python) python=$2; shift 2 ;;
     --id) id=$2; shift 2 ;;
@@ -102,7 +106,7 @@ put_python() {
 }
 
 fill() {
-  sed -e "s/@ID@/$id/" -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" -e "s/@HELPER@/$helper_version/" "$1" >"$2"
+  sed -e "s/@ID@/$id/" -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" -e "s/@HELPER@/$helper_version/" -e "s/@PRETENDS@/$pretends/" "$1" >"$2"
   plutil -lint -s "$2"
 }
 
@@ -143,6 +147,7 @@ sign_all() {
   find "$contents/Resources/python" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' one; do sign "$one"; done
   sign --entitlements "$sound" -i "$id.python" "$contents/Resources/python/bin/python3.12"
   sign --entitlements "$sound" -i "$id.route" "$contents/Helpers/bluebox-audio-route"
+  sign -i "$id.phone-ui" "$contents/Helpers/bluebox-phone-ui"
   sign --entitlements "$sound" "$contents/Helpers/BlueboxListener.app"
   sign "$contents/Helpers/BlueboxHelper.app"
   codesign --verify --strict "$contents/Helpers/node" || stop "this Node does not carry the signature of its makers"
@@ -170,15 +175,32 @@ swift build --package-path "$here" --scratch-path "$here/build/swift" -c release
 cp "$(swift build --package-path "$here" --scratch-path "$here/build/swift" -c release --triple "$arch-apple-macosx14.4" --show-bin-path)/Bluebox" "$app/Contents/MacOS/"
 fill "$here/bundle/Info.plist" "$app/Contents/Info.plist"
 
-swiftc "$here/bundle/icon/main.swift" "$here/Sources/Bluebox/Look.swift" -o "$work/icon"
+swiftc "$here/bundle/icon/main.swift" -o "$work/icon"
 "$work/icon" "$work/Bluebox.iconset"
 iconutil -c icns "$work/Bluebox.iconset" -o "$work/Bluebox.icns"
 cp "$work/Bluebox.icns" "$app/Contents/Resources/"
+mkdir "$work/glass-icon"
+xcrun actool "$here/bundle/Bluebox.icon" --compile "$work/glass-icon" --app-icon Bluebox --include-all-app-icons \
+  --platform macosx --target-device mac --minimum-deployment-target 14.4 --output-partial-info-plist "$work/icon.plist" >/dev/null
+cp "$work/glass-icon/Assets.car" "$app/Contents/Resources/"
+
+find "$here/build/swift" -path '*/Release/Bluebox-p.build/*' -name '*.swiftconstvalues' >"$work/consts.txt"
+find "$here/Sources/Bluebox" -name '*.swift' >"$work/sources.txt"
+xcrun appintentsmetadataprocessor --output "$app/Contents/Resources" --force \
+  --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" --module-name Bluebox \
+  --sdk-root "$(xcrun --show-sdk-path)" --xcode-version "$(xcodebuild -version | awk '/Build version/{print $3}')" \
+  --platform-family macOS --deployment-target 14.4 --target-triple "$arch-apple-macosx14.4" \
+  --source-file-list "$work/sources.txt" --swift-const-vals-list "$work/consts.txt" >/dev/null
+[ -s "$app/Contents/Resources/Metadata.appintents/extract.actionsdata" ] || stop "Spotlight would not find Bluebox"
 
 say "Building the helpers"
 make_part BlueboxListener bluebox-audio-tap Listener.plist bluebox-audio-tap.swift
 make_part BlueboxHelper bluebox-phone-ui Helper.plist bluebox-phone-ui.swift
 swiftc -O -target "$target" "$native/bluebox-audio-route.swift" -o "$app/Contents/Helpers/bluebox-audio-route"
+cp "$app/Contents/Helpers/BlueboxHelper.app/Contents/MacOS/bluebox-phone-ui" "$app/Contents/Helpers/bluebox-phone-ui"
+
+say "Adding the sound part"
+"$here/sound/build.sh" --sign "$identity" --out "$app/Contents/Resources" >/dev/null
 
 say "Putting the program in"
 cp "$node" "$app/Contents/Helpers/node"

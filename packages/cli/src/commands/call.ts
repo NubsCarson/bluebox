@@ -4,7 +4,7 @@ async function askForName(ctx: CliContext): Promise<string> {
   const { createInterface } = await import("node:readline/promises");
   const lines = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    ctx.io.writeErr('Your name, please. The other side hears it first: "Hi, I\'m an AI, calling for Dave."\n');
+    ctx.io.writeErr('Your name, please. The other side hears it first: "Hi, I\'m calling for Dave."\n');
     return await lines.question("Your name: ");
   } finally {
     lines.close();
@@ -20,7 +20,7 @@ export const callCommand = defineCommand({
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
     objective: { kind: "string", description: "Plain-English purpose of the call" },
     "hold-minutes": { kind: "string", description: "How long to wait on hold, 1 to 25 minutes (default 20)" },
-    for: { kind: "string", description: "For live: your name. The other side hears it first: \"Hi, I'm an AI, calling for Dave.\" Bluebox remembers it" },
+    for: { kind: "string", description: "For live: your name. The other side hears it first: \"Hi, I'm calling for Dave.\" Bluebox remembers it" },
     voice: { kind: "string", short: "v", description: "Id of one of your voices (default: your newest one)" },
     mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare). For live: a prepared call, whose number, task, voice and kind are used" },
@@ -35,7 +35,7 @@ export const callCommand = defineCommand({
     "bluebox-url": { kind: "string", description: "Address of the voices on this computer (default http://127.0.0.1:4290, with --local)" },
     monitor: { kind: "string", description: "Optional local monitor speaker device (omitted by default to keep calls silent and avoid AEC echo)" },
     "audible-tap": { kind: "boolean", description: "Keep tapped Phone/FaceTime audio audible on speakers instead of muting locally" },
-    output: { kind: "string", description: "Virtual mic device (default BlackHole 2ch)" },
+    output: { kind: "string", description: "Virtual mic device (default Bluebox Sound, else BlackHole 2ch)" },
     "dry-run": { kind: "boolean", description: "Try the number, the voice and the first words without calling anybody" },
     "auto-ui": { kind: "boolean", description: "Attempt non-activating AXPress via bluebox-phone-ui for Phone Call/End" },
     local: LOCAL_FLAG,
@@ -239,7 +239,7 @@ export const callCommand = defineCommand({
             autoUi: flags["auto-ui"] === true,
             audibleTap: flags["audible-tap"] === true,
             ...(flags.monitor ? { monitorDevice: flags.monitor } : {}),
-            outputDevice: flags.output ?? "BlackHole 2ch",
+            ...(flags.output === undefined ? {} : { outputDevice: flags.output }),
             ...(flags.for === undefined ? {} : { callerName: flags.for }),
             ...(process.stdin.isTTY && !ctx.json ? { askForName: () => askForName(ctx) } : {}),
             onPlaced: (callId) => {

@@ -1,7 +1,7 @@
 // spec/console/calls.md, "Story: Call somebody from my own phone"; spec/console/calls.md, "Story: Get Bluebox ready to call"
-import { CLOUD_ADDRESS, Policy, STARTS_AT, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, type FreeCallNote, type Plans } from "@bluebox/core";
+import { CLOUD_ADDRESS, PLAN_PRICE, Policy, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, type FreeCallNote, type Plans } from "@bluebox/core";
 import { afterHangingUp, answerWord, fitsOneWish, mostTaskLetters, quietLine, whatGoDoes, type AfterHangingUp, type AnswerWord, type GoDoes } from "../../gen/console__calls.ts";
-import { STARTS_FROM, counted } from "../cloud/words.ts";
+import { PLAN_COSTS, counted } from "../cloud/words.ts";
 import type { CallEnd, CalledPlace, Errand, Home, HomeCall, Person, Wish } from "./home-api.ts";
 
 export const SITE = new URL(CLOUD_ADDRESS).host;
@@ -120,7 +120,7 @@ export function namesNobody({ who, what }: Lines, people: readonly Person[]): bo
 
 export function goDoes({ places, says }: ReadyWish, madeFor: Lines, written: Lines, starting: boolean, asksFirst: boolean): GoDoes {
   const isWhatWasWritten = madeFor.who === written.who && madeFor.what === written.what;
-  return whatGoDoes(places.length, isWhatWasWritten, /\bAI\b/.test(says), starting, asksFirst);
+  return whatGoDoes(places.length, isWhatWasWritten, /\bcalling for \S/.test(says), starting, asksFirst);
 }
 
 const A_TIME = String.raw`(?:at|around|by|before|after) \d{1,2}(?::\d{2})?(?: ?[ap]\.?m\b\.?)?`;
@@ -207,7 +207,7 @@ const NO_ANSWER_BECAUSE: Readonly<Record<Exclude<CallEnd, "YouHungUp">, Because>
   FreeCallOver: { title: "The 3 free minutes were over", more: "Bluebox said goodbye and hung up.", again: "no" },
   NoAnswer: { title: "Nobody picked up", more: "This is not a no. Try again a little later.", again: "big" },
   NobodyCame: { title: "Nobody came to the phone", more: "Bluebox waited as long as it may, then it hung up.", again: "big" },
-  NoPhone: { title: "Your Mac can't reach your iPhone", more: "Nobody was called.", again: "big" },
+  NoPhone: { title: "Your Mac can't reach your iPhone", more: "Bring it close, and put both on the same Wi-Fi.", again: "big" },
   Failed: { title: "The call broke off", more: "The line is closed. You can try again.", again: "big" },
 };
 const BROKE_OFF: ReadonlySet<CallEnd> = new Set(["NoMoney", "FreeCallOver", "NoPhone", "Failed"]);
@@ -238,16 +238,23 @@ function wordsAfterHangingUp(errand: Errand, last: HomeCall): AnswerWords {
 }
 
 export function answerWords(errand: Errand, last: HomeCall | undefined): AnswerWords {
-  const { ending, answer, proof } = errand;
+  const { ending, answer, proof, places } = errand;
   const end = last?.end ?? null;
   const showsTheTalk = answer === "";
   if (last !== undefined && end === "YouHungUp") return wordsAfterHangingUp(errand, last);
   const word = ending === null ? null : answerWord(ending, proof !== "");
   const because = end === null || end === "YouHungUp" ? NOBODY_WAS_CALLED : NO_ANSWER_BECAUSE[end];
+  const aboutTheIPhone = end === "NoPhone" ? (places.findLast(({ state }) => state === "done")?.answer ?? answer) : "";
+  if (aboutTheIPhone.includes(". ")) {
+    const [title = "", ...whatHelps] = aboutTheIPhone.split(". ");
+    return { word: null, title, more: whatHelps.join(". "), again: "big", showsTheTalk };
+  }
   if (proof === "" && end !== null && BROKE_OFF.has(end)) return { word: null, ...because, showsTheTalk };
   if (word !== null && word !== ending) return { word, title: "It is not clear what came out", more: "Read below what they said.", again: "big", showsTheTalk: true };
   if (word === "NobodyPickedUp") {
-    const isSaidAlready = answer.replace(/\.$/, "") === ANSWER_WORDS[word];
+    const said = answer.replace(/\.$/, "");
+    const isSaidAlready = said === ANSWER_WORDS[word];
+    if (places.length === 1 && said !== "" && !isSaidAlready) return { word: null, title: said, more: "This is not a no.", again: "small", showsTheTalk };
     return { word: null, title: ANSWER_WORDS[word], more: answer === "" || isSaidAlready ? NO_ANSWER_BECAUSE.NoAnswer.more : answer, again: "big", showsTheTalk };
   }
   if (word !== null && answer !== "") return { word, title: answer, more: "", again: word === "GotIt" ? "no" : "big", showsTheTalk };
@@ -298,21 +305,21 @@ const ACCOUNT_TROUBLES: Readonly<Record<string, AccountTrouble>> = {
   },
   NO_PLAN: {
     title: "You need a plan to call",
-    words: "Pick one in your account, then come back here.",
+    words: "Get it in your account, then come back here.",
     still: "We still see no plan. After paying it can take a moment. Wait a little and press again.",
-    go: { name: "Pick a plan", href: `${CLOUD_ADDRESS}/plans` },
+    go: { name: "Get the plan", href: `${CLOUD_ADDRESS}/plans` },
   },
   FREE_LIMIT: {
     title: "Free calls are used up for today",
-    words: `Try tomorrow, or start for ${STARTS_AT}.`,
+    words: `Try tomorrow, or start for ${PLAN_PRICE}.`,
     still: "They are still used up. Try again tomorrow.",
-    go: { name: "See the plans", href: `${CLOUD_ADDRESS}/plans` },
+    go: { name: "See the price", href: `${CLOUD_ADDRESS}/plans` },
   },
   FREE_BUSY: {
     title: "Many free calls are running right now",
-    words: `Try again in ten minutes, or start for ${STARTS_AT}.`,
+    words: `Try again in ten minutes, or start for ${PLAN_PRICE}.`,
     still: "There are still many. Try again in a few minutes.",
-    go: { name: "See the plans", href: `${CLOUD_ADDRESS}/plans` },
+    go: { name: "See the price", href: `${CLOUD_ADDRESS}/plans` },
   },
   NO_VOICE,
   NOT_FOUND: NO_VOICE,
@@ -342,9 +349,9 @@ export function isAccountTrouble(code: string): boolean {
 
 const FREE_CALL_USED: AccountTrouble = {
   title: "Your free call is used",
-  words: `Calls go on ${STARTS_FROM.toLowerCase()}. Your wish waits here.`,
+  words: `Calls go on for ${PLAN_COSTS}. Your wish waits here.`,
   still: "We still see no plan. After paying it can take a moment. Wait a little and press again.",
-  go: { name: "Pick a plan", href: `${CLOUD_ADDRESS}/plans` },
+  go: { name: "Get the plan", href: `${CLOUD_ADDRESS}/plans` },
 };
 
 // spec/console/calls.md, "Story: Call somebody from my own phone / The first call is free, and its price stands only below the answer"
@@ -352,9 +359,9 @@ export function quietWords(free: FreeCallNote | null): string {
   const left = free?.triesLeft ?? 0;
   return {
     NoQuietLine: "",
-    ThatWasTheFreeCall: `That was your free call. ${STARTS_FROM}.`,
+    ThatWasTheFreeCall: `That was your free call. ${PLAN_COSTS}.`,
     TheFreeCallIsStillThere: `That did not use up your free call. You have ${String(left)} ${left === 1 ? "try" : "tries"} left.`,
-    TheTriesAreUsedUp: `Your three free tries are used. ${STARTS_FROM}.`,
+    TheTriesAreUsedUp: `Your three free tries are used. ${PLAN_COSTS}.`,
   }[quietLine(free !== null, free?.wasUsed === true, left)];
 }
 
@@ -366,7 +373,9 @@ export function accountTrouble(code: string, freeCall: Plans.FreeCallAnswer | nu
 const NOT_STARTED: Readonly<Record<string, string>> = {
   person_required: "No yes, so nobody was called. Everything is still here.",
   audio_lease_busy: "Your phone line is busy, so nobody was called. Another call is still on it. End that one first.",
-  no_phone: "Your Mac can't reach your iPhone, so nobody was called. Is it on, close to the Mac and on the same Wi-Fi?",
+  no_phone: "Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi. Nobody was called.",
+  wifi_off: "The Wi-Fi of this Mac is off. Turn it on, and put your iPhone on the same one. Nobody was called.",
+  calls_from_iphone_off: "This Mac is not set to call with your iPhone. Open the app Phone or FaceTime, then its Settings, and tick “Calls from iPhone”. Nobody was called.",
   cannot_hang_up: "Your Mac took back one OK, so nobody was called. Bluebox calls nobody when it can't hang up.",
   wish_changed: "This stood here for a while, so nobody was called. Press Go again.",
   stopped: "",
@@ -376,6 +385,10 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   no_name: "Nobody was called. Write your name first, so Bluebox can say who the call is for.",
   no_answer: "Bluebox did not answer, so we do not know if the call went out. Look at your iPhone before you try again.",
 };
+
+export function isAboutTheIPhone(problem: string): boolean {
+  return ["no_phone", "wifi_off", "calls_from_iphone_off"].some((error) => NOT_STARTED[error] === problem);
+}
 
 export function whyNotStarted(error: string): string {
   return NOT_STARTED[error] ?? "That did not work. Nobody was called.";

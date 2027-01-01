@@ -82,9 +82,11 @@ pure def lawTheWishComesBeforeTheWork(hasKey: bool, phoneReady: bool, accountRea
 
 The person writes who, and what for. Both may stand in one line, in either of the two. Who is a number, a name from the address book, or a business with its town. What has at most 1,000 letters. A number with too few digits is said at once, and stays in its line. The Return key makes a new line and never presses Go. The program on the Mac makes of the lines what Bluebox will do. When several places fit, the person picks one, and this press is part of Go. At most one question comes back, and a phone number is checked before it is sent. A business that was not found is said, with a way to look it up. What Bluebox does not do is said with the reason, and with what it can do instead, and the wish stays. This holds for a number that Bluebox called five times in the last day, too.
 
-No second question comes after Go. The page of the call opens at once: each place with its name and number, at most five, what Bluebox asks for, the first sentence it says, in which it says that it is an AI, and each private detail it may tell. It says what time it is at the other end, counts three seconds down, or ten when it is night there, and then calls exactly that. How long it waits is decided by the program, by the rule in [Policy](../policy/). The button to stop is there from the first moment to the last. Stop before the call means that nobody was called, and both lines are as they were, with the place that was picked, so it is not asked again. The next Go works at once.
+No second question comes after Go. The page of the call opens at once: each place with its name and number, at most five, what Bluebox asks for, the first sentence it says, in which it says for whom it calls, and each private detail it may tell. It says what time it is at the other end, counts three seconds down, or ten when it is night there, and then calls exactly that. How long it waits is decided by the program, by the rule in [Policy](../policy/). The button to stop is there from the first moment to the last. Stop before the call means that nobody was called, and both lines are as they were, with the place that was picked, so it is not asked again. The next Go works at once.
 
 A person who presses everything twice never picks something they did not see: a press on a new screen counts only after seven tenths of a second. A button that ends a call counts at once. Two presses never make two calls.
+
+When the person has to pick a place, each one stands there with its street, town and number. One that was [only guessed](../call/errand.md) says so: "Not sure this fits."
 
 A person who wants it can switch on "Ask me before each call" under "More". It is off from the start. Then the page shows the same things first, with a button that says yes, and the Mac asks for a fingerprint or the password.
 
@@ -104,29 +106,29 @@ pure val sinceShownValues = Set(0, 300, 699, 700)
 pure def fitsOneWish(taskLetters: int): bool =
   taskLetters >= 1 and taskLetters <= mostTaskLetters
 
-pure def whatGoDoes(places: int, isWhatWasWritten: bool, saysItIsAnAi: bool, starting: bool, asksFirst: bool): GoDoes =
-  if (starting or not(isWhatWasWritten) or not(saysItIsAnAi) or places <= 0 or places > mostPlaces) StartsNothing
+pure def whatGoDoes(places: int, isWhatWasWritten: bool, saysForWhom: bool, starting: bool, asksFirst: bool): GoDoes =
+  if (starting or not(isWhatWasWritten) or not(saysForWhom) or places <= 0 or places > mostPlaces) StartsNothing
   else if (asksFirst) AsksThePerson
   else CountsDownAndCalls
 
 pure def pressOnANewScreen(sinceShown: int, endsACall: bool): PressDoes =
   if (endsACall or sinceShown >= quietMilliseconds) CountsAsAPress else IsTooSoon
 
-pure def lawNobodyIsCalledWhoIsNotShown(places: int, isWhatWasWritten: bool, saysItIsAnAi: bool, starting: bool, asksFirst: bool): bool =
-  whatGoDoes(places, isWhatWasWritten, saysItIsAnAi, starting, asksFirst) != StartsNothing implies
+pure def lawNobodyIsCalledWhoIsNotShown(places: int, isWhatWasWritten: bool, saysForWhom: bool, starting: bool, asksFirst: bool): bool =
+  whatGoDoes(places, isWhatWasWritten, saysForWhom, starting, asksFirst) != StartsNothing implies
     (places >= 1 and places <= mostPlaces and isWhatWasWritten)
 
-pure def lawNoCallHidesThatItIsAnAi(places: int, isWhatWasWritten: bool, starting: bool, asksFirst: bool): bool =
+pure def lawNoCallHidesForWhomItIs(places: int, isWhatWasWritten: bool, starting: bool, asksFirst: bool): bool =
   whatGoDoes(places, isWhatWasWritten, false, starting, asksFirst) == StartsNothing
 
-pure def lawNothingIsAskedUnlessThePersonWantsIt(places: int, isWhatWasWritten: bool, saysItIsAnAi: bool, starting: bool): bool =
-  whatGoDoes(places, isWhatWasWritten, saysItIsAnAi, starting, false) != AsksThePerson
+pure def lawNothingIsAskedUnlessThePersonWantsIt(places: int, isWhatWasWritten: bool, saysForWhom: bool, starting: bool): bool =
+  whatGoDoes(places, isWhatWasWritten, saysForWhom, starting, false) != AsksThePerson
 
 pure def lawAWishThatIsTooLongIsNotSent(taskLetters: int): bool =
   (taskLetters <= 0 or taskLetters > mostTaskLetters) implies not(fitsOneWish(taskLetters))
 
-pure def lawTwoPressesNeverMakeTwoCalls(places: int, isWhatWasWritten: bool, saysItIsAnAi: bool, asksFirst: bool): bool =
-  whatGoDoes(places, isWhatWasWritten, saysItIsAnAi, true, asksFirst) == StartsNothing
+pure def lawTwoPressesNeverMakeTwoCalls(places: int, isWhatWasWritten: bool, saysForWhom: bool, asksFirst: bool): bool =
+  whatGoDoes(places, isWhatWasWritten, saysForWhom, true, asksFirst) == StartsNothing
 
 pure def lawASecondTapPicksNothing(sinceShown: int): bool =
   sinceShown < quietMilliseconds implies pressOnANewScreen(sinceShown, false) == IsTooSoon
@@ -172,7 +174,7 @@ pure def lawAWishIsOverOnlyAfterItsLastCall(isCalling: bool, waiting: int, isWri
 
 ### The answer is the headline, and a good one needs a sentence of the other side
 
-After a wish is over, the answer itself is the biggest thing on the page. Above it stands one of four words, always the same ones: Got it, They said no, Nobody could say, Nobody picked up. Below it stands the sentence of the other side that proves it, in their own words. Without such a sentence the page never says "Got it". What the person asked for stands with it, because an answer like "yes" says nothing a week later. While Bluebox still writes the answer down, the page says so. When there is no short answer, it says that and shows what was said. When a call could not be made at all, it says that nobody was called and what to look at. With several places the page shows one answer, one line for each place, and how many of them were called.
+After a wish is over, the answer itself is the biggest thing on the page. Above it stands one of four words, always the same ones: Got it, They said no, Nobody could say, Nobody picked up. Below it stands the sentence of the other side that proves it, in their own words. Without such a sentence the page never says "Got it". What the person asked for stands with it, because an answer like "yes" says nothing a week later. While Bluebox still writes the answer down, the page says so. When nobody picked up but Bluebox left a message, or the mailbox was full, the headline says exactly that, and calling again is only a small line. When there is no short answer, it says that and shows what was said. When a call could not be made at all, it says that nobody was called and what to look at. With several places the page shows one answer, one line for each place, and how many of them were called.
 
 A person who hangs up reads what came out, too, because the other side may have agreed already. When it did, the page says that, and that it stays agreed. When the other side said nothing, nothing was agreed. In every other case the page says that nobody can know, and shows every word. Calling again is then only a small line, so that nobody books twice by accident.
 
@@ -207,7 +209,7 @@ pure def lawNothingAgreedIsSaidOnlyWhenTheySaidNothing(theySpoke: bool, word: An
 
 ### The first call is free, and its price stands only below the answer
 
-Before the [free call](../cloud/free.md) the page says that it is free and lasts at most three minutes, and it asks for no plan. After the call the answer is the headline, as always. Below everything that belongs to it stands one quiet line: "That was your free call. From $9 a month." When nobody was reached, the line says that the free call is still there and how many tries are left. It is never a window of its own, and no button for a plan is bigger than the ones for the answer. When the free calls of the day are used up, the page says: "Free calls are used up for today. Try tomorrow, or start for $9." The wish stays.
+Before the [free call](../cloud/free.md) the page says that it is free and lasts at most three minutes, and it asks for no plan. After the call the answer is the headline, as always. Below everything that belongs to it stands one quiet line: "That was your free call. $9.99 a month." When nobody was reached, the line says that the free call is still there and how many tries are left. It is never a window of its own, and no button for a plan is bigger than the ones for the answer. When the free calls of the day are used up, the page says: "Free calls are used up for today. Try tomorrow, or start for $9." The wish stays.
 
 ```quint
 type QuietLine = NoQuietLine | ThatWasTheFreeCall | TheFreeCallIsStillThere | TheTriesAreUsedUp
@@ -294,7 +296,7 @@ pure def lawAPhoneThatCannotHangUpIsNotReady(mayHearAndSpeak: bool, iPhoneIsSet:
 
 ### What a call needs is said before anybody pays
 
-The pages say first that [the first call is free](../core/plans.md#the-first-call-is-free-and-after-it-a-plan-pays), and then what a plan costs. Calls need an iPhone and a Mac with an Apple chip. The first page and the price page say it before the first button that takes money, and say as well what works without them: typed words speak in any browser. The page about calls adds the version of macOS.
+The pages say first that [the first call is free](../core/plans.md#the-first-call-is-free-and-after-it-a-plan-pays), and then what the plan costs. Calls need an iPhone and a Mac with an Apple chip. The first page and the price page say it before the first button that takes money, and say as well what works without them: typed words speak in any browser. The page about calls adds the version of macOS.
 
 ### A call minute is hearing, thinking and speaking for one minute, and is never shown for less than it can cost
 
@@ -309,7 +311,7 @@ pure val microsInACent = 10000
 pure val letterMicrosValues = Set(0, 100)
 pure val secondMicrosValues = Set(0, 180)
 pure val tokenMicrosValues = Set(0, 2, 3)
-pure val moneyValues = Set(-1, 0, 69999, 70000, 1330000, 1400000, 9000000)
+pure val moneyValues = Set(-1, 0, 69999, 70000, 1330000, 1400000, 9990000)
 pure val minuteMicrosValues = Set(0, 70000)
 
 pure def callMinuteUse(letterMicros: int, secondMicros: int, tokenMicros: int): int =

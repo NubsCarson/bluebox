@@ -1,4 +1,5 @@
-import { isOneSlipAway, tokensOf } from "../../src/find/words.ts";
+import { keyOfATown } from "../../src/find/towns.ts";
+import { isOneSlipAway, saidAs, tokensOf } from "../../src/find/words.ts";
 import { STATE_NAMES, metersBetween, sightCalled, surroundingsIn } from "./rules.mjs";
 
 const TABLES = `
@@ -19,6 +20,7 @@ const SHARE_CLOSE = 0.7;
 const TOWN_CELLS = 20;
 const SIGHT_CELLS = 100;
 const SAME_AREA = 3_000;
+const DIRECTIONS = { N: "North", S: "South", E: "East", W: "West" };
 
 function densest(cells) {
   let best;
@@ -90,22 +92,31 @@ function withoutTypos(towns) {
   });
 }
 
+// spec/cloud/find.md, "Story: Find a business's number / The list is one month of Overture, and a broken or half loaded one never opens"
 function townsAndZips(db, put) {
   const cell = `CAST((lat + 90) * ${TOWN_CELLS} AS INTEGER) AS row, CAST((lon + 180) * ${TOWN_CELLS} AS INTEGER) AS column, count(*) AS amount, avg(lat) AS lat, avg(lon) AS lon`;
-  db.exec("DROP TABLE IF EXISTS town_cells; CREATE TABLE town_cells (say TEXT, town TEXT, state TEXT, row INTEGER, column INTEGER, amount INTEGER, lat REAL, lon REAL)");
-  const keep = db.prepare("INSERT INTO town_cells VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  db.exec("DROP TABLE IF EXISTS town_cells; CREATE TABLE town_cells (say TEXT, tight TEXT, town TEXT, state TEXT, row INTEGER, column INTEGER, amount INTEGER, lat REAL, lon REAL)");
+  const keep = db.prepare("INSERT INTO town_cells VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const cells = db.prepare(`SELECT town, state, ${cell} FROM found WHERE why_out IS NULL AND town <> '' GROUP BY town, state, row, column`).all();
-  for (const { town, state, row, column, amount, lat, lon } of cells) keep.run(tokensOf(town).join(" "), town, state, row, column, amount, lat, lon);
+  for (const { town, state, row, column, amount, lat, lon } of cells) keep.run(saidAs(town), keyOfATown(town, state), town, state, row, column, amount, lat, lon);
   const towns = new Map();
-  for (const rows of groups(db.prepare("SELECT * FROM town_cells ORDER BY say, state").iterate(), ({ say, state }) => `${say}|${state}`)) {
+  db.exec("DROP TABLE IF EXISTS other_ways; CREATE TABLE other_ways (town TEXT, state TEXT, name TEXT, PRIMARY KEY (town, state)) WITHOUT ROWID");
+  const isWritten = db.prepare("INSERT OR IGNORE INTO other_ways VALUES (?, ?, ?)");
+  for (const rows of groups(db.prepare("SELECT * FROM town_cells ORDER BY tight, state, say").iterate(), (row) => `${row.tight}|${row.state}`)) {
     const size = rows.reduce((sum, { amount }) => sum + amount, 0);
-    const [{ say, state }] = rows;
+    const [{ state }] = rows;
+    const name = mostCommon(rows, ({ town }) => town).replace(/^[NSEW]\.?(?= )/, (letter) => DIRECTIONS[letter[0]]);
+    const say = saidAs(name);
     if (size < FEWEST_IN_A_TOWN || isTheStateItself(say, state)) continue;
-    const name = mostCommon(rows, ({ town }) => town);
+    for (const { town, say: way } of rows) if (way !== say) isWritten.run(town, state, name);
     const { lat, lon } = middleOf(rows);
     towns.set(state, [...(towns.get(state) ?? []), { name, say, town: name, state, size, lat, lon }]);
   }
   for (const inState of towns.values()) for (const town of withoutTypos(inState)) put("town", town);
+  db.exec(`
+    UPDATE found SET town = (SELECT name FROM other_ways WHERE other_ways.town = found.town AND other_ways.state = found.state) WHERE (town, state) IN (SELECT town, state FROM other_ways);
+    UPDATE sights SET town = (SELECT name FROM other_ways WHERE other_ways.town = sights.town AND other_ways.state = sights.state) WHERE (town, state) IN (SELECT town, state FROM other_ways);
+  `);
   const zips = db.prepare(`SELECT zip, town, state, ${cell} FROM found WHERE why_out IS NULL AND zip <> '' AND town <> '' GROUP BY zip, town, state, row, column ORDER BY zip`);
   for (const rows of groups(zips.iterate(), ({ zip }) => zip)) {
     const size = rows.reduce((sum, { amount }) => sum + amount, 0);
@@ -186,8 +197,8 @@ export function findAreas(db) {
   townsAndZips(db, put);
   const { around, named } = sightsOf(db);
   const taken = new Set();
-  const towns = db.prepare("SELECT 1 FROM areas WHERE what = 'town' AND say = ? AND state = ?");
-  const isTown = ({ say, state }) => towns.get(say, state) !== undefined;
+  const towns = new Set(db.prepare("SELECT say, state FROM areas WHERE what = 'town'").all().map(({ say, state }) => `${say}|${state}`));
+  const isTown = ({ say, state }) => towns.has(`${saidAs(say)}|${state}`);
   for (const area of namedAfter(db, isTown)) {
     taken.add(`${area.say}|${area.town}|${area.state}`);
     put("neighborhood", { ...area, name: written(area.say), size: around(area) });

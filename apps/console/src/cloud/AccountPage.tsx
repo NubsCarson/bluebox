@@ -1,15 +1,17 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"
-import { Plans, type AccountView, type OfferView, type WalletView } from "@bluebox/core";
+import { type AccountView, type OfferView, type WalletView } from "@bluebox/core";
+import { aboutCallMinutes } from "../calls/minutes.ts";
 import { Panel } from "../components/shared.tsx";
 import { forgetWhatIsKeptHere } from "../keep.ts";
 import { useResource } from "../resource.ts";
 import { callCloud } from "./client.ts";
+import { LittleLeft } from "./KeepGoing.tsx";
 import { leaveTo } from "./leave.ts";
 import { AskTwice, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, SignInAgain, SignedIn } from "./parts.tsx";
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { showAccount, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { ITEM_NAMES, aboutMinutes, chargeWords, dayWords, dollars, momentWords, priceOf } from "./words.ts";
+import { ITEM_NAMES, asSentence, chargeWords, dayWords, dollars, momentWords, priceOf } from "./words.ts";
 
 function leaveForGood(): void {
   forgetWhatIsKeptHere();
@@ -35,7 +37,7 @@ function PlanWindow({ money, offer }: { readonly money: WalletView; readonly off
         <dl className="flex flex-col gap-1 rounded-lg bg-muted p-4">
           <dt className="text-muted-foreground">Left to use</dt>
           <dd>
-            <span className="block text-2xl font-semibold tracking-tight">{money.left > 0 ? `A${aboutMinutes(money.left).slice(1)}` : "Nothing"}</span>
+            <span className="block text-2xl font-semibold tracking-tight">{money.left > 0 ? asSentence(aboutCallMinutes(money.left)) : "Nothing"}</span>
             <span className="text-muted-foreground">
               That is <span>{dollars(money.left)}</span>. Today you used <span>{dollars(money.usedToday)}</span>.
             </span>
@@ -43,6 +45,9 @@ function PlanWindow({ money, offer }: { readonly money: WalletView; readonly off
         </dl>
         {money.held > 0 ? <p>{dollars(money.held)} is set aside for work that is running now.</p> : null}
         <WalletNotices money={money} offer={offer} />
+        <LittleLeft money={money}>
+          <a href="/plans#more">Add more</a>
+        </LittleLeft>
         <div className="flex flex-wrap gap-2">
           {open && item !== null ? (
             <PressButton
@@ -58,7 +63,7 @@ function PlanWindow({ money, offer }: { readonly money: WalletView; readonly off
             </PressButton>
           ) : null}
           <LinkButton href="/plans" strong={!open}>
-            {open && item !== null && Plans.voicesIncluded(item) > 0 ? "Get more minutes" : "See the plans"}
+            {open ? "Get more minutes" : "See the price"}
           </LinkButton>
           <LinkButton href="/billing">Limits and billing</LinkButton>
         </div>
@@ -147,13 +152,13 @@ function SignInWindow({ person }: { readonly person: AccountView }) {
               button="Switch it on"
               hint="My phone"
               busy={work.busy}
-              onName={(name) =>
+              onName={(name, form) =>
                 work.attempt(async () => {
                   const reply = await addPasskey(person, name);
                   if (!reply.ok) return reply.refusal.message;
                   showAccount(reply.gives);
                   return "";
-                })
+                }, form)
               }
             />
           )}

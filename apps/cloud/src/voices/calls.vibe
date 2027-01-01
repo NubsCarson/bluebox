@@ -7,6 +7,7 @@ import { one } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { KeeperHandlers } from "../handlers.vibe"
 import { MAX_JSON_BYTES, Refused, afterwards, json, readBytes, readFields, type Asked, type PlainRoute } from "../http.vibe"
+import { goOn } from "../money/keep.vibe"
 import { mayType, standingOfPerson } from "../money/standing.vibe"
 import { rawResponse, requestWith } from "../reply.ts"
 import { readPersonHere } from "../session.vibe"
@@ -129,7 +130,7 @@ effect function preview(asked: Asked): Response!Refused {
 effect function speak(asked: Asked): Response!Refused {
   const { person, body } = try personWith(asked, MAX_JSON_BYTES, readPersonHere)
   const fields = try readFields(requestWith(asked.request, body))
-  const payer = try standingOfPerson(asked.env.DB, person.accountId, (desk) => voicesOpenOn(asked.env, desk), asked.now)
+  const payer = try goOn(asked, try standingOfPerson(asked.env.DB, person.accountId, (desk) => voicesOpenOn(asked.env, desk), asked.now))
   try mayType(asked.env.DB, payer)
   const text = try readText(fields.text, "text")
   const { voiceId } = fields

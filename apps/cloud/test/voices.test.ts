@@ -99,7 +99,7 @@ describe("Copying a voice", () => {
     const kept = await cloud.env.DB.prepare("SELECT consent_sentence AS sentence, consent_at AS at FROM voices").first();
     expect(kept).toEqual({ sentence, at: expect.any(Number) as number });
 
-    await givePlan(cloud, id, "Creator");
+    await givePlan(cloud, id);
     expect((await sendCopy(who, { sentenceId })).refused.error).toBe("NOT_FOUND");
     const late = await sentenceFor(who);
     speech.hear(late.all);
@@ -159,22 +159,20 @@ describe("Copying a voice", () => {
 
   // spec/cloud/voices.md, "Story: Speak with my own copied voice / Before paying a person has one voice and one fixed sentence, and a plan with money opens the rest"
   test("makes three voices a day, checks ten recordings, gives a copy back that did not arrive, and gives 50 sentences", async () => {
-    const { who, id } = await enter("eli");
-    await givePlan(cloud, id, "Studio");
-    await makeVoice(who, speech, "One");
+    const { who } = await enter("eli");
+    const one = await makeVoice(who, speech, "One");
     speech.feel("loses the answer");
-    await expect(makeVoice(who, speech, "Lost")).rejects.toThrow("PROVIDER_FAILED");
+    await expect(makeVoice(who, speech, "Lost", one)).rejects.toThrow("PROVIDER_FAILED");
     speech.feel("well");
-    await makeVoice(who, speech, "Two");
-    await makeVoice(who, speech, "Three");
+    const three = await makeVoice(who, speech, "Three", await makeVoice(who, speech, "Two", one));
     const { sentenceId, all } = await sentenceFor(who);
     speech.hear(all);
-    expect((await sendCopy(who, { sentenceId })).refused).toMatchObject({ error: "TOO_OFTEN", message: expect.stringContaining("3 voices") as string });
-    expect((await view(who)).voices.map(({ name }) => name)).toEqual(["Three", "Two", "One"]);
+    expect((await sendCopy(who, { sentenceId, replaces: three })).refused).toMatchObject({ error: "TOO_OFTEN", message: expect.stringContaining("3 voices") as string });
+    expect((await view(who)).voices.map(({ name }) => name)).toEqual(["Three"]);
 
     speech.hear("nothing");
     const answers = [];
-    for (let turn = 0; turn < 7; turn += 1) answers.push((await sendCopy(who, { sentenceId })).refused.error);
+    for (let turn = 0; turn < 7; turn += 1) answers.push((await sendCopy(who, { sentenceId, replaces: three })).refused.error);
     expect(answers).toEqual([...Array.from({ length: 6 }, () => "VOICE_CHECK"), "TOO_OFTEN"]);
 
     const { who: full } = await enter("fay");
@@ -189,7 +187,7 @@ describe("Copying a voice", () => {
     expect((await full.ask("POST /api/cloud/voices/sentence")).error).toBe("TOO_OFTEN");
   });
 
-  test("lets only as many voices in as fit, also when two arrive at once, and keeps no copy that lost", async () => {
+  test("lets one voice in, with the plan and without, also when two arrive at once, and keeps no copy that lost", async () => {
     const { who, id } = await enter("gil");
     const [before, made] = [speech.voices.size, clones()];
     const letGo = Promise.withResolvers<undefined>();
@@ -209,11 +207,14 @@ describe("Copying a voice", () => {
 
     const third = await sentenceFor(who);
     speech.hear(third.all);
-    expect((await sendCopy(who, { sentenceId: third.sentenceId })).refused.error).toBe("NO_PLAN");
-    await givePlan(cloud, id, "Starter");
-    expect((await sendCopy(who, { sentenceId: third.sentenceId })).refused.error).toBe("NOT_ALLOWED");
-    await givePlan(cloud, id, "Creator");
-    expect(await sendCopy(who, { sentenceId: third.sentenceId })).toMatchObject({ status: 200, view: { allowed: 3, mayAdd: true } });
+    for (const gets of [() => undefined, () => givePlan(cloud, id)]) {
+      await gets();
+      expect((await sendCopy(who, { sentenceId: third.sentenceId })).refused).toMatchObject({
+        error: "NOT_ALLOWED",
+        message: "One copied voice fits. Record it again to change it, or remove it first.",
+      });
+      expect(await view(who)).toMatchObject({ allowed: 1, mayAdd: false });
+    }
   });
 
   test("finishes a copy that was begun, or leaves none, when the person goes away", async () => {
@@ -319,9 +320,9 @@ describe("The voices of an account on hold", () => {
     const owner = new Visitor(cloud, "198.51.100.250", cloud.address);
     await owner.enter(mail, OWNER_EMAIL);
     const { who, id } = await enter("uwe");
-    await givePlan(cloud, id, "Creator");
+    await givePlan(cloud, id);
     await giveMoney(cloud, id);
-    const [first, second] = [await makeVoice(who, speech, "One"), await makeVoice(who, speech, "Two")];
+    const voice = await makeVoice(who, speech, "One");
     const { who: bystander } = await enter("vic");
     const kept = await makeVoice(bystander, speech, "Kept");
     const there = speech.voices.size;
@@ -330,13 +331,13 @@ describe("The voices of an account on hold", () => {
     expect((await wipe("nobody@example.com")).error).toBe("NOT_FOUND");
     expect((await who.ask("POST /api/cloud/desk/voices", { email: "vic@example.com" })).error).toBe("NOT_FOUND");
     const held = (await owner.ask("POST /api/cloud/desk/freeze", { email: "uwe@example.com", frozen: true })).body.held;
-    expect(held).toContainEqual({ email: "uwe@example.com", voices: 2 });
+    expect(held).toContainEqual({ email: "uwe@example.com", voices: 1 });
     expect((await wipe(" Uwe@Example.com ")).body.held).toContainEqual({ email: "uwe@example.com", voices: 0 });
-    await expect.poll(() => speech.voices.size).toBe(there - 2);
+    await expect.poll(() => speech.voices.size).toBe(there - 1);
     expect((await who.ask("GET /api/cloud/voices")).body.voices).toEqual([]);
     expect((await who.ask("POST /api/cloud/voices/sentence")).error).toBe("FROZEN");
     await owner.ask("POST /api/cloud/desk/freeze", { email: "uwe@example.com", frozen: false });
-    for (const voice of [first, second]) expect((await who.send("/api/cloud/speak", JSON.stringify({ text: "Hello", voiceId: voice }))).status).toBe(404);
+    expect((await who.send("/api/cloud/speak", JSON.stringify({ text: "Hello", voiceId: voice }))).status).toBe(404);
     expect((await bystander.ask("GET /api/cloud/voices")).body.voices.map((voice) => voice.id)).toEqual([kept]);
   });
 });
@@ -378,7 +379,7 @@ describe("Recording again", () => {
     speech.hear("nothing");
     expect((await sendCopy(who, { sentenceId, replaces: old })).refused.error).toBe("VOICE_CHECK");
     speech.hear(all);
-    expect((await sendCopy(who, { sentenceId })).refused.error).toBe("NO_PLAN");
+    expect((await sendCopy(who, { sentenceId })).refused.error).toBe("NOT_ALLOWED");
     speech.feel("loses the answer");
     expect((await sendCopy(who, { sentenceId, replaces: old })).refused.error).toBe("PROVIDER_FAILED");
     speech.feel("well");
@@ -394,17 +395,16 @@ describe("Recording again", () => {
     await expect.poll(() => rowsOf(id)).toEqual([{ name: "Old", removed: 1, gone: 1 }, { name: "New", removed: 0, gone: 0 }]);
   });
 
-  test("works after a change to a smaller plan, and never touches somebody else's voice", async () => {
+  test("works with the plan, and never touches somebody else's voice", async () => {
     const { who, id } = await enter("vera");
-    await givePlan(cloud, id, "Creator");
-    const [one] = [await makeVoice(who, speech, "One"), await makeVoice(who, speech, "Two")];
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
+    const one = await makeVoice(who, speech, "One");
     const other = await enter("wim");
     const theirs = await makeVoice(other.who, speech, "Wim");
     const { sentenceId, all } = await sentenceFor(who);
     speech.hear(all);
     expect((await sendCopy(who, { sentenceId, replaces: theirs })).refused.error).toBe("NOT_ALLOWED");
-    expect((await sendCopy(who, { sentenceId, replaces: one, name: "Three" })).view.voices.map(({ name }) => name)).toEqual(["Three", "Two"]);
+    expect((await sendCopy(who, { sentenceId, replaces: one, name: "Two" })).view.voices.map(({ name }) => name)).toEqual(["Two"]);
     expect((await view(other.who)).voices).toMatchObject([{ id: theirs }]);
   });
 });
@@ -563,7 +563,7 @@ describe("Speaking with a copied voice", () => {
   test("streams what a paying person types and charges 100 millionths a letter once", async () => {
     const { who, id } = await enter("jan");
     const voice = await makeVoice(who, speech);
-    await givePlan(cloud, id, "Starter");
+    await givePlan(cloud, id);
     expect(await errorOf(await type(who, voice))).toBe("NO_MONEY");
     await giveMoney(cloud, id);
     expect(await view(who)).toMatchObject({ maySpeak: true });
@@ -591,7 +591,7 @@ describe("Speaking with a copied voice", () => {
     const thief = await enter("thief");
     const voice = await makeVoice(mia.who, speech);
     await makeVoice(thief.who, speech);
-    await givePlan(cloud, thief.id, "Creator");
+    await givePlan(cloud, thief.id);
     await giveMoney(cloud, thief.id);
     for (const attempt of [
       (id: string) => preview(thief.who, id),
@@ -662,19 +662,18 @@ describe("The end of a voice", () => {
 
   test("comes with the account, also when the voice service does not answer at first", async () => {
     const { who, id } = await enter("olga");
-    await givePlan(cloud, id, "Creator");
+    await givePlan(cloud, id);
     await makeVoice(who, speech, "One");
-    await makeVoice(who, speech, "Two");
     await sentenceFor(who);
     const held = speech.voices.size;
     speech.feel("refuses");
     expect((await who.ask("DELETE /api/cloud/account")).status).toBe(200);
-    expect(await rowsOf(id)).toEqual(Array.from({ length: 2 }, () => ({ name: "", removed: 1, gone: 0 })));
+    expect(await rowsOf(id)).toEqual([{ name: "", removed: 1, gone: 0 }]);
     const left = await cloud.env.DB.prepare("SELECT COUNT(*) AS left FROM voice_sentences WHERE account_id = ?").bind(id).first();
     expect(left).toEqual({ left: 0 });
     speech.feel("well");
     await run(tidyVoices(cloud.env, now()));
-    expect([speech.voices.size, (await rowsOf(id)).every(({ gone }) => gone === 1)]).toEqual([held - 2, true]);
+    expect([speech.voices.size, (await rowsOf(id)).every(({ gone }) => gone === 1)]).toEqual([held - 1, true]);
   });
 
   // spec/cloud/voices.md, "Story: Speak with my own copied voice / A voice stays seven days without a plan and thirty days after the last paid day"
@@ -683,7 +682,7 @@ describe("The end of a voice", () => {
     const paying = await enter("quin");
     const start = now();
     await makeVoice(trial.who, speech);
-    await givePlan(cloud, paying.id, "Starter", start + 20 * DAY);
+    await givePlan(cloud, paying.id, start + 20 * DAY);
     await makeVoice(paying.who, speech);
     const live = async ({ who }: typeof trial) => (await view(who)).voices.length;
     await run(tidyVoices(cloud.env, start + 7 * DAY - 60));

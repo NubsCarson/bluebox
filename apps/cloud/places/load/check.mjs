@@ -7,6 +7,8 @@ import { fewestInAState, fewestPlaces, leastSure, listMayOpen } from "../../gen/
 import { offeredNumber } from "../../src/find/offer.ts";
 import { lookInList } from "../../src/find/place-list.ts";
 import { saidAs } from "../../src/find/words.ts";
+import { isOnlyAPerson } from "./people.mjs";
+import { isClosed } from "./rules.mjs";
 
 const NOTICE = path.join(import.meta.dirname, "NOTICE");
 const MOST_BYTES = 9_000_000_000;
@@ -89,8 +91,14 @@ export async function inspect(db, list, before) {
   if (one("SELECT count(*) FROM areas") !== areas) wrong.push("Not all towns arrived.");
   if (one("SELECT count(*) FROM words") !== list.words) wrong.push("Not all words arrived.");
   if (one("SELECT count(*) FROM places WHERE sure < ?", leastSure) > 0) wrong.push("Places that are too doubtful are in the list.");
-  let notOffered = 0;
-  for (const place of db.prepare("SELECT name, kind, phone FROM places").iterate()) if (offeredNumber(place) !== place.phone) notOffered += 1;
+  let [notOffered, closed, people] = [0, 0, 0];
+  for (const place of db.prepare("SELECT name, kind, phone FROM places").iterate()) {
+    if (offeredNumber(place) !== place.phone) notOffered += 1;
+    if (isClosed("", place.name)) closed += 1;
+    if (isOnlyAPerson(place.name, place.kind)) people += 1;
+  }
+  if (closed > 0) wrong.push(`${closed} places say in their name that they are closed.`);
+  if (people > 0) wrong.push(`${people} entries are only the name of a person.`);
   if (notOffered > 0) wrong.push(`${notOffered} numbers may not be offered.`);
   const bytes = one("PRAGMA page_count") * one("PRAGMA page_size");
   if (bytes > MOST_BYTES) wrong.push(`The database has ${bytes} bytes. One at Cloudflare holds at most 10 GB.`);
@@ -117,6 +125,13 @@ export async function inspect(db, list, before) {
     if (places.length === 0) empty.push(`${wish} in ${town}`);
   }
   if (tries.length === 0 || empty.length > tries.length * (1 - FEWEST_WISHES_FOUND)) wrong.push(`Nothing is found for ${empty.slice(0, 5).join(", ")}.`);
+
+  const unclear = [];
+  for (const { name, stateName } of db.prepare("SELECT areas.name AS name, states.name AS stateName FROM areas JOIN states ON states.code = areas.state WHERE is_town = 1 AND areas.name GLOB '*[A-Za-z]*'").iterate()) {
+    const { near } = await findLike(db, "", "", `${name}, ${stateName}`);
+    if (near !== `${name}, ${stateName}`) unclear.push(`${name}, ${stateName}`);
+  }
+  if (unclear.length > 0) wrong.push(`${unclear.length} towns are not understood by their own name, like ${unclear.slice(0, 5).join("; ")}.`);
 
   if (list.region === null) {
     for (const place of MUST_KNOW) {

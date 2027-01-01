@@ -5,7 +5,7 @@ import { Duration, Effect } from "effect";
 import { createLineNote } from "./call-note.ts";
 import type { DiscoveredBrain } from "./commands/brain.ts";
 import { FREE_CALL_OVER_OUTCOME, recordCallTrouble } from "./context.ts";
-import { sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
+import { openingAfter, sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
 import { holdTheMacLine, isPassing, type MacHold } from "./hold/attach.ts";
 import { KEEPER_RATE, createLineReader, type LineEvent } from "./hold/line-sound.ts";
 import { hasWords, isSurelyRecorded, passesTheCallOn, whoSaid } from "./hold/words.ts";
@@ -14,13 +14,15 @@ import { createBridgeVoice, type BridgeEvent } from "./hosted-mac.ts";
 import { FREE_CALL_GOODBYE, whyItEnded } from "./free-call.ts";
 import { isLiveSpeech, startLiveCall } from "./live-call.ts";
 import type { LiveEars, LiveNews } from "./live-ears.ts";
+import { createTurnTimes } from "./live-times.ts";
 import { askConnectedAgent, type CallerRelay } from "./relay.ts";
 import type { CliContext } from "./runner.ts";
 
+const SHORTEST_HELLO_MS = 220;
 const PASSED_ON_AFTER_QUIET_MS = 4000;
-const LOOK_FOR_AN_AGENT_MS = 2000;
+const LOOK_FOR_AN_AGENT_MS = 1000;
 const SPEAKING_IS_OVER: ReadonlySet<string | undefined> = new Set(["spoke", "unsaid", "error"]);
-const OPENING_FAILED = "the AI sentence could not be spoken";
+const OPENING_FAILED = "the first sentence could not be spoken";
 
 export interface LiveConversation {
   readonly store: BlueboxStoreHandle;
@@ -55,6 +57,18 @@ function wordsBehind(taken: readonly string[], whole: string): string {
   return whole.split(/\s+/).filter(Boolean).slice(count).join(" ");
 }
 
+async function lookForAnAgent(call: LiveConversation, isOver: () => boolean, tell: (isThere: boolean) => void): Promise<void> {
+  while (!isOver() && !call.isOver()) {
+    tell((await Effect.runPromise(call.relayHub.activeAgentCount(call.callId).pipe(Effect.catch(() => Effect.succeed(0))))) > 0);
+    await Effect.runPromise(Effect.sleep(Duration.millis(LOOK_FOR_AN_AGENT_MS)));
+  }
+}
+
+function mayBeginAfter(event: LiveLineEvent, isPickedUp: boolean): boolean {
+  const isAHello = event.type === "utterance" && (event.audioMs ?? 0) >= SHORTEST_HELLO_MS && event.quietMs !== 0;
+  return isAHello && Call.firstMove(isPickedUp, false, true, 0) === "SayTheOpening";
+}
+
 export function holdLiveConversation(call: LiveConversation) {
   const { store, options, ctx, callId, first, hosted } = call;
   const { goodbye, recordTurn, speak } = call.speech;
@@ -70,8 +84,9 @@ export function holdLiveConversation(call: LiveConversation) {
   let taken: readonly string[] = [];
   let mayBePassedOnSince: number | undefined;
   let hasAnAgent = false;
-  let theyWait = false;
+  const times = createTurnTimes(() => performance.now());
   let pickedUpAt: number | undefined;
+  let lastWords: string | undefined;
 
   const progress = (text: string) => (ctx.json ? ctx.io.writeErr : ctx.io.writeOut)(`${text}\n`);
   const note = (text: string) => void Effect.runPromise(store.recordCallTurn({ callId, speaker: "TurnSystem", text })).catch(() => undefined);
@@ -90,49 +105,47 @@ export function holdLiveConversation(call: LiveConversation) {
     return next;
   };
 
+  const writeDown = (speaker: "TurnAgent" | "TurnCaller", words: string) => {
+    progress(`[${speaker === "TurnCaller" ? "CALLER" : "AI"}] ${words}`);
+    recordTurn(speaker, words);
+  };
+
   const talk = startLiveCall({
     hosted,
     first,
     task: taskAlone(options.objective),
     lineRate: KEEPER_RATE,
     send: call.send,
+    isOver: call.isOver,
     hasAnAgent: () => hasAnAgent,
     askAgent: async (heard) =>
       hasAnAgent ? askConnectedAgent({ relayHub: call.relayHub, brain: call.brain, callId, heard, objective: taskForAnAgent(first, options.objective) }) : undefined,
     theySaid: (words) => {
-      progress(`[CALLER] ${words}`);
-      recordTurn("TurnCaller", words);
+      writeDown("TurnCaller", words);
       turn = beginTurn();
-      theyWait = true;
+      times.theyWait();
     },
-    weSaid: (words) => {
-      progress(`[AI] ${words}`);
-      recordTurn("TurnAgent", words);
-    },
+    weSaid: (words) => writeDown("TurnAgent", words),
     wordsAfterTrouble,
     answered: () => turn.done(),
     hangUp: () => {
       if (!goodbye.isSaid()) goodbye.say();
     },
     tell: (what) => {
-      if (what !== "sounds" || !theyWait) return;
-      theyWait = false;
-      progress(`[bluebox] First sound ${String(talk.theirQuietMs())} ms after their last word`);
+      times.take(what);
+      const shown = what === "sounds" ? times.inWords(talk.theirQuietMs()) : "";
+      if (shown !== "") progress(`[bluebox] ${shown}`);
     },
   });
 
-  const lookForAnAgent = async (): Promise<void> => {
-    while (!talk.isOver() && !call.isOver()) {
-      hasAnAgent = (await Effect.runPromise(call.relayHub.activeAgentCount(callId).pipe(Effect.catch(() => Effect.succeed(0))))) > 0;
-      await Effect.runPromise(Effect.sleep(Duration.millis(LOOK_FOR_AN_AGENT_MS)));
-    }
-  };
-  void lookForAnAgent();
+  void lookForAnAgent(call, talk.isOver, (isThere) => {
+    hasAnAgent = isThere;
+  });
 
   const sayInstead = (words: string) => {
     const mayBeSaid = talk.isOpen();
     talk.close();
-    if (mayBeSaid && words !== "") speak(words);
+    if (mayBeSaid && words !== "") lastWords = speak(words);
   };
 
   const sayTheLastWords = (words: string) => {
@@ -171,7 +184,7 @@ export function holdLiveConversation(call: LiveConversation) {
     const forTheTalk = (tell: () => void) => {
       if (!isHeld) tell();
     };
-    const news: LiveNews & { readonly onWords: (words: string) => void } = {
+    ears = open(rate, {
       onBegan: () => {
         keeper.onBegan();
         forTheTalk(talk.began);
@@ -205,10 +218,8 @@ export function holdLiveConversation(call: LiveConversation) {
         talk.earsAreGone();
         keeper.onGone(trouble, notSaidYet);
       },
-    };
-    const opened = open(rate, news);
-    ears = opened;
-    return opened;
+    });
+    return ears;
   };
 
   const line: MacHold = holdTheMacLine({
@@ -228,10 +239,10 @@ export function holdLiveConversation(call: LiveConversation) {
       if (talk.isOpen()) somebodyIsThere(heard, sayOnlyWhoItIs(first.callerName).words);
       else talk.open(heard);
     },
-    introduce: () => {
+    introduce: (machineSaid) => {
       wasThere = true;
-      if (talk.isOpen()) speak(first.words);
-      else talk.open("");
+      if (talk.isOpen()) speak(openingAfter(first, machineSaid));
+      else talk.open("", machineSaid);
     },
     theyStopped: () => {
       isAccepted = true;
@@ -259,11 +270,12 @@ export function holdLiveConversation(call: LiveConversation) {
     else if (wasThere) hold();
   };
 
-  const bridge = createBridgeVoice({
+  const bridge = createBridgeVoice<"before-the-opening-was-over">({
     hosted: line.voice,
     send: call.send,
-    onHeard: ({ text }) => {
+    onHeard: ({ text, mark }) => {
       if (!hasWords(text)) talk.nothing();
+      else if (mark !== undefined && talk.isOpen()) writeDown("TurnCaller", text);
       else if (talk.isOpen()) talk.said(text);
       else talk.open(text);
     },
@@ -304,15 +316,20 @@ export function holdLiveConversation(call: LiveConversation) {
       watchTheHold();
       if (isLineSound) return;
       if (event.type === "pause" || event.type === "utterance") {
-        if (!line.isKept()) bridge.take(event);
+        if (line.isKept()) return;
+        if (!talk.isOpen() && mayBeginAfter(event, pickedUpAt !== undefined)) talk.open("");
+        bridge.take(event, first.asks && !talk.isOpen() ? "before-the-opening-was-over" : undefined);
         return;
       }
       if (!isLiveSpeech(event.id)) {
-        if (SPEAKING_IS_OVER.has(event.type)) goodbye.spoken();
+        const { type, id, text = "" } = event;
+        if (type === "sounding" && id === lastWords) recordTurn("TurnAgent", text);
+        if (type === "spoke") progress(`[AI] ${text}`);
+        if (SPEAKING_IS_OVER.has(type)) goodbye.spoken();
         return;
       }
       if (event.type === "error" && !talk.isOpen()) {
-        failure = `The AI sentence could not be spoken: ${event.detail ?? "unknown error"}`;
+        failure = `The first sentence could not be spoken: ${event.detail ?? "unknown error"}`;
         call.stopNow(OPENING_FAILED);
         return;
       }

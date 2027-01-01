@@ -7,6 +7,7 @@ const NOT_YET_SURE = 75;
 const MOST_KNOWN = 400;
 const HARDLY_DIFFERENT = 1;
 const NEW = 5;
+const NEW_WITHOUT_MUSIC = 2.5;
 const FAINTEST = 1e-7;
 
 type Look = readonly number[];
@@ -20,7 +21,7 @@ export function createUsualSound() {
   let waiting: readonly { readonly look: Look; readonly at: number }[] = [];
   let latest: readonly Look[] = [];
   let count = 0;
-  let newAt = -NEXT_LOOK;
+  let latestIs = 0;
   let wordsUntil = -LOOK * 2;
 
   const howNew = (look: Look): number => known.reduce((least, one) => Math.min(least, difference(look, one)), Number.POSITIVE_INFINITY);
@@ -38,7 +39,7 @@ export function createUsualSound() {
       latest = [...latest, Array.from(shape, (power) => 10 * Math.log10(Math.exp(power) + FAINTEST))].slice(-LOOK);
       if (count % NEXT_LOOK !== 0 || latest.length < LOOK) return;
       const look = Array.from(shape, (_, band) => latest.reduce((sum, one) => sum + (one[band] ?? 0), 0) / LOOK);
-      if (howNew(look) >= NEW) newAt = count;
+      latestIs = howNew(look);
       if (count >= wordsUntil + LOOK * 2) waiting = [...waiting, { look, at: count }];
       learn();
     },
@@ -46,6 +47,6 @@ export function createUsualSound() {
       waiting = [];
       wordsUntil = count;
     },
-    isNew: () => count - newAt < NEXT_LOOK,
+    isNew: (isWithoutMusic = false) => latestIs >= (isWithoutMusic ? NEW_WITHOUT_MUSIC : NEW),
   };
 }

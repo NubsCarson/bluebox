@@ -1,5 +1,5 @@
 // spec/cloud/ears.md, "Story: Be heard right and at once"
-import { CLOUD_REFUSALS, tryParseJsonRecord, type RefusalCode } from "@bluebox/core";
+import { CLOUD_REFUSALS, howFarBehind, tryParseJsonRecord, whereTheNextTurnBegins, type RefusalCode } from "@bluebox/core";
 import { WebSocket } from "ws";
 import { isSafeCloudAddress } from "./cloud-address.ts";
 import { HostedTrouble, NOT_SAFE_MESSAGE, signsOf, type HostedAccess } from "./hosted.ts";
@@ -20,6 +20,7 @@ export interface LiveWish {
 
 export interface LiveNews {
   readonly onBegan: () => void;
+  readonly onWords?: (words: string) => void;
   readonly onDraft: (words: string) => void;
   readonly onDraftOff: () => void;
   readonly onSaid: (words: string) => void;
@@ -58,7 +59,10 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
   let answeredAt = 0;
   let kept: Uint8Array[] = [];
   let keptWhenMaybeOver: number | undefined;
+  let keptWhenRested: number | undefined;
   let isInTurn = false;
+  let earsAreBehind = 0;
+  const keptSound = () => ({ pieces: kept, bytesAMilli: (rate * 2) / 1000 });
 
   const keep = (sound: Uint8Array) => {
     kept.push(sound);
@@ -67,12 +71,13 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
       tooMany -= first.byteLength;
       kept.shift();
       if (keptWhenMaybeOver !== undefined) keptWhenMaybeOver = Math.max(0, keptWhenMaybeOver - 1);
+      if (keptWhenRested !== undefined) keptWhenRested = Math.max(0, keptWhenRested - 1);
     }
   };
   const turnIsOver = () => {
     isInTurn = false;
-    kept = kept.slice(keptWhenMaybeOver ?? kept.length);
-    keptWhenMaybeOver = undefined;
+    kept = kept.slice(keptWhenRested ?? whereTheNextTurnBegins(keptSound(), keptWhenMaybeOver ?? kept.length, earsAreBehind));
+    [keptWhenMaybeOver, keptWhenRested] = [undefined, undefined];
   };
 
   // spec/cloud/ears.md, "Story: Be heard right and at once / A line that breaks comes back, and no word is lost"
@@ -89,8 +94,10 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
   const tell: Readonly<Record<string, (words: string, raw: string) => void>> = {
     began: () => {
       isInTurn = true;
+      earsAreBehind = howFarBehind(keptSound(), kept.length);
       news.onBegan();
     },
+    words: (words) => news.onWords?.(words),
     draft: (words) => {
       keptWhenMaybeOver = kept.length;
       news.onDraft(words);
@@ -167,6 +174,8 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
     },
     rest: () => {
       isResting = true;
+      if (isInTurn || howFarBehind(keptSound(), kept.length) > 0) keptWhenRested = kept.length;
+      else kept = [];
       if (!isOver && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "pause" }));
     },
     close: () => {

@@ -5,6 +5,10 @@ import {
   addressesADay,
   addressesANetworkADay,
   asksANetworkADay,
+  codesPerAsker,
+  codesPerAskerADay,
+  codesPerMailbox,
+  codesPerMailboxADay,
   lettersADay,
   lettersToNewPeopleADay,
   linkLettersADay,
@@ -21,8 +25,12 @@ const HOUR = 3_600
 const DAY = 86_400
 
 const MOST_TRIES = {
-  "code-email-hour": { seconds: HOUR, most: 5 },
-  "code-email-day": { seconds: DAY, most: 15 },
+  "code-asker-hour": { seconds: HOUR, most: codesPerAsker },
+  "code-asker-day": { seconds: DAY, most: codesPerAskerADay },
+  "code-email-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-email-day": { seconds: DAY, most: codesPerMailboxADay },
+  "code-own-hour": { seconds: HOUR, most: codesPerMailbox },
+  "code-own-day": { seconds: DAY, most: codesPerMailboxADay },
   "code-visitor": { seconds: HOUR, most: 20 },
   "code-network": { seconds: DAY, most: asksANetworkADay },
   "try-visitor": { seconds: HOUR, most: 60 },

@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/console/index.md, "Story: Choose between running Bluebox myself and paying for hosting"
-import { CLOUD_ITEMS, Plans } from "@bluebox/core";
+import { CLOUD_ITEMS, Plans, type WalletView } from "@bluebox/core";
 import { Button, cn, focusRing } from "@repo/ui";
 import type { ReactNode } from "react";
 import { firstVoice, linksToHosted, nextStep, sells } from "../../gen/console.ts";
@@ -11,18 +11,14 @@ import { useResource } from "../resource.ts";
 import { voices } from "../voice/calls.ts";
 import { callCloud } from "./client.ts";
 import { GetInLine } from "./GetInLine.tsx";
+import { LittleLeft, LittleRoomToday } from "./KeepGoing.tsx";
 import { leaveTo } from "./leave.ts";
 import { HostedLink, Lead, LinkButton, Page, PageTitle, Problem, showFromTheTop } from "./parts.tsx";
 import { useWork, wallet } from "./state.ts";
-import { DAY_LIMITS, ITEM_NAMES, STARTS_FROM, aboutMinutes, counted, dollars, firstCallWords, isFirstCallFree, newDayWords, priceOf, whatYouGet } from "./words.ts";
+import { CALL_MINUTE_PRICE, aboutCallMinutes } from "../calls/minutes.ts";
+import { DAY_LIMITS, ITEM_NAMES, PLAN_COSTS, counted, dollars, firstCallWords, isFirstCallFree, newDayWords, priceOf, whatYouGet } from "./words.ts";
 
-const VOICE_PLANS = CLOUD_ITEMS.filter((item) => Plans.voicesIncluded(item) > 0);
-const TOP_UPS = CLOUD_ITEMS.filter((item) => !Plans.isMonthly(item) && Plans.isOffered(item, true, true, true));
-const FOR_WHOM: Readonly<Partial<Record<Plans.Item, string>>> = {
-  Starter: "For messages, greetings and fun.",
-  Creator: "For videos, stories and lessons.",
-  Studio: "For long texts and many voices.",
-};
+const TOP_UPS = CLOUD_ITEMS.filter((item) => !Plans.isMonthly(item));
 
 function isForSale(here: Surroundings, item: Plans.Item): boolean {
   return sells(here.place, here.offer?.items.some((entry) => entry.item === item && entry.offered) ?? false);
@@ -58,18 +54,15 @@ function Check() {
   );
 }
 
-function PlanCard({ item, strong, action }: { readonly item: Plans.Item; readonly strong: boolean; readonly action: ReactNode }) {
+function PlanCard({ action }: { readonly action: ReactNode }) {
   return (
-    <li className={cn("flex flex-col gap-5 rounded-xl border bg-card p-[min(1.25rem,6.25vw)] shadow-sm sm:p-6", strong ? "border-primary" : "border-border")}>
-      <div>
-        <h2 className="text-xl font-semibold">{ITEM_NAMES[item]}</h2>
-        <p className="text-muted-foreground">{FOR_WHOM[item]}</p>
-      </div>
+    <div className="flex flex-col gap-5 rounded-xl border border-primary bg-card p-[min(1.25rem,6.25vw)] shadow-sm sm:p-6">
+      <h2 className="text-xl font-semibold">{ITEM_NAMES.Bluebox}</h2>
       <p>
-        <span className="text-4xl font-semibold tracking-tight">{dollars(Plans.creditMicros(item))}</span> <span className="text-muted-foreground">a month</span>
+        <span className="text-5xl font-semibold tracking-tight">{dollars(Plans.creditMicros("Bluebox"))}</span> <span className="text-muted-foreground">a month</span>
       </p>
       <ul className="flex flex-1 flex-col gap-2">
-        {[...whatYouGet(item), "Save every sound to your phone or computer"].map((line) => (
+        {[...whatYouGet("Bluebox"), "Everything Bluebox can do", "What you don't use stays yours"].map((line) => (
           <li key={line} className="flex gap-2.5">
             <Check />
             {line}
@@ -77,7 +70,7 @@ function PlanCard({ item, strong, action }: { readonly item: Plans.Item; readonl
         ))}
       </ul>
       {action}
-    </li>
+    </div>
   );
 }
 
@@ -98,10 +91,14 @@ const ABOUT_THE_FREE_CALL: readonly Ask[] = [
 const QUESTIONS: readonly Ask[] = [
   {
     ask: "What happens when my minutes are used up?",
-    answer: "Speaking stops, and you never get a surprise bill. You can wait for the next month or add minutes. Minutes you don't use stay yours and move to the next month.",
+    answer: "Calls stop, and you never get a surprise bill. Add more for $10, $25 or $100, or wait for the next month. You can also let Bluebox add $10 by itself, up to a limit you choose. That is off until you switch it on. Minutes you don't use stay yours and move to the next month.",
   },
-  { ask: "How much is a minute?", answer: "About 1,000 letters. That is close to a page of a children's book. Talking faster or slower changes it a little, so we say “about”." },
-  { ask: "Can I cancel?", answer: "Any time, in your account. The plan then works until the month you paid for ends. Minutes you have left wait for you and work again when you have a plan. Your voice stays for 30 more days, so you can come back." },
+  {
+    ask: "How much is a minute?",
+    answer: `A minute of a call costs about ${CALL_MINUTE_PRICE}, because Bluebox listens, thinks and talks. A minute of typed speech is about 1,000 letters. Talking more or less changes it a little, so we say “about”.`,
+  },
+  { ask: "Can I cancel?", answer: "Any time, in your account. The plan then works until the month you paid for ends. Minutes you have left wait for you and work again when you have the plan. Your voice stays for 30 more days, so you can come back." },
+  { ask: "Can I get my money back?", answer: "Within 7 days after your first payment you get back what you did not use. Write to us." },
   { ask: "What if something goes wrong?", answer: "A text that could not be spoken costs nothing." },
   { ask: "Is my card safe?", answer: "You pay on Stripe's secure page. We never see your card number. Tax may be added there." },
 ];
@@ -146,11 +143,12 @@ interface Customer {
   readonly signedIn: boolean;
   readonly hasOwnVoice: boolean;
   readonly hasVoice: boolean;
-  readonly plan: Plans.Item | null;
+  readonly hasPlan: boolean;
+  readonly money: WalletView | null;
   readonly hasUsedTheFreeCall: boolean;
 }
 
-const NOBODY: Customer = { known: true, signedIn: false, hasOwnVoice: false, hasVoice: false, plan: null, hasUsedTheFreeCall: false };
+const NOBODY: Customer = { known: true, signedIn: false, hasOwnVoice: false, hasVoice: false, hasPlan: false, money: null, hasUsedTheFreeCall: false };
 
 function Hosted({ children }: { readonly children: (who: Customer) => ReactNode }) {
   const theirs = useResource(voices);
@@ -161,7 +159,8 @@ function Hosted({ children }: { readonly children: (who: Customer) => ReactNode 
     signedIn: theirs?.ok === true,
     hasOwnVoice: first === "OwnVoiceSpeaks",
     hasVoice: first !== "MakesOneFirst",
-    plan: money?.ok === true && money.gives.plan.open ? money.gives.plan.item : null,
+    hasPlan: money?.ok === true && money.gives.plan.open,
+    money: money?.ok === true ? money.gives : null,
     hasUsedTheFreeCall: money?.ok === true && money.gives.freeCall.answer === "ItIsUsedUp",
   });
 }
@@ -170,78 +169,86 @@ function FirstCall({ here, isUsed }: { readonly here: Surroundings; readonly isU
   const isThere = isFirstCallFree(here.offer) && !isUsed;
   return (
     <p className="text-xl font-medium text-pretty">
-      {isUsed ? `Your free call is used. Calls go on ${STARTS_FROM.toLowerCase()}.` : firstCallWords(here.offer)}
+      {isUsed ? `Your free call is used. Calls go on for ${PLAN_COSTS}.` : firstCallWords(here.offer)}
       {isThere ? " No card needed for the first one." : null} {isThere && here.place === "HostedService" ? <a href="/calls?to=start">Make my first call</a> : null}
     </p>
   );
 }
 
-function Offer({ here, who, part }: { readonly here: Surroundings; readonly who: Customer; readonly part: string }) {
+function GetThePlan({ here, who }: { readonly here: Surroundings; readonly who: Customer }) {
   const step = nextStep(who.signedIn, who.hasVoice, false, true);
-  const maySayAnything = who.plan !== null && Plans.voicesIncluded(who.plan) > 0;
-  const actionOf = (item: Plans.Item, strong: boolean): ReactNode => {
-    if (item === who.plan) return <p className="font-medium">You have this plan.</p>;
-    if (!isForSale(here, item)) {
-      return here.place === "HostedService" ? <p className="text-muted-foreground">Not for sale right now.</p> : null;
-    }
-    if (who.plan !== null) return null;
-    if (!who.signedIn && !takesNewPeople(here)) return <p className="text-muted-foreground">Not open for new people right now.</p>;
-    return step === "PayStep" ? (
-      <PayButton item={item} strong={strong}>
-        Pay {dollars(Plans.creditMicros(item))} and start
-      </PayButton>
-    ) : step === "SignInStep" ? (
-      <LinkButton href="/sign-in?next=/plans" strong={strong} size="lg">
-        Sign in to start
-      </LinkButton>
-    ) : (
-      <LinkButton href="/voice" strong={strong} size="lg">
-        Make my voice first
-      </LinkButton>
-    );
-  };
+  if (who.hasPlan) return <p className="font-medium">You have this plan.</p>;
+  if (!isForSale(here, "Bluebox")) {
+    return here.place === "HostedService" ? <p className="text-muted-foreground">Not for sale right now.</p> : null;
+  }
+  if (!who.signedIn && !takesNewPeople(here)) return <p className="text-muted-foreground">Not open for new people right now.</p>;
+  return step === "PayStep" ? (
+    <PayButton item="Bluebox" strong>
+      Pay {dollars(Plans.creditMicros("Bluebox"))} and start
+    </PayButton>
+  ) : step === "SignInStep" ? (
+    <LinkButton href="/sign-in?next=/plans" strong size="lg">
+      Sign in to start
+    </LinkButton>
+  ) : (
+    <LinkButton href="/voice" strong size="lg">
+      Make my voice first
+    </LinkButton>
+  );
+}
+
+function Offer({ here, who, part }: { readonly here: Surroundings; readonly who: Customer; readonly part: string }) {
   return (
     <>
       <div className="flex max-w-2xl flex-col gap-4">
-        <PageTitle>{who.plan !== null ? "Your plan and more" : who.hasOwnVoice ? "Keep your voice" : "Simple prices"}</PageTitle>
+        <PageTitle>{who.hasPlan ? "Your plan and more" : who.hasOwnVoice ? "Keep your voice" : "One price"}</PageTitle>
         <Lead>
-          {who.plan !== null
-            ? "To change plans, cancel the one you have in your account and wait until its paid month ends. Then pick another."
+          {who.hasPlan
+            ? "You have everything. Add more whenever you need it, and cancel any time in your account."
             : who.hasOwnVoice
               ? "Call and type as much as your minutes allow. Cancel any time."
-              : "Ready voices speak from the first minute. You can also copy your own and hear it once before you pay. Cancel any time."}
+              : "Everything is in it. Ready voices speak from the first minute, and you can copy your own and hear it once before you pay. Cancel any time."}
         </Lead>
-        {who.plan !== null ? null : <FirstCall here={here} isUsed={who.hasUsedTheFreeCall} />}
+        {who.hasPlan ? null : <FirstCall here={here} isUsed={who.hasUsedTheFreeCall} />}
         <CallsNeed />
         <WhereYouAre here={here} />
         {here.place === "HostedService" && who.known && !who.signedIn && !takesNewPeople(here) ? <GetInLine /> : null}
       </div>
 
-      <section aria-label="Plans" data-story='spec/core/plans.md, "Story: See what hosting costs"'>
-        <ul className="grid grid-cols-1 gap-5 md:grid-cols-3">
-          {VOICE_PLANS.map((item, index) => (
-            <PlanCard key={item} item={item} strong={who.plan === null ? index === 0 : item === who.plan} action={actionOf(item, index === 0)} />
-          ))}
-        </ul>
-      </section>
+      <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
+        <section aria-label="The plan" data-story='spec/core/plans.md, "Story: See what hosting costs"'>
+          <PlanCard action={<GetThePlan here={here} who={who} />} />
+        </section>
+
+        <Panel key={String(who.known)} id="more" title="Need more?" ariaLabel="Add more" onShown={part === "#more" ? showFromTheTop : undefined}>
+          <p className="text-muted-foreground">
+            Add some to your plan. You pay once, and it does not expire. It works while you have the plan. After that it waits until you have it again.
+          </p>
+          {who.hasPlan && who.money !== null ? (
+            <>
+              <LittleLeft money={who.money} />
+              <LittleRoomToday money={who.money} />
+            </>
+          ) : null}
+          <ul className="flex flex-col gap-3">
+            {TOP_UPS.map((item) => (
+              <li key={item} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 sm:p-4">
+                <p className="text-lg">
+                  <span className="font-semibold">{priceOf(item)}</span> for {aboutCallMinutes(Plans.creditMicros(item))}
+                </p>
+                {who.hasPlan && isForSale(here, item) ? <PayButton item={item}>Add {dollars(Plans.creditMicros(item))}</PayButton> : null}
+              </li>
+            ))}
+          </ul>
+          {who.hasPlan ? (
+            <p>
+              Or <a href="/billing#keep-going">let Bluebox add {dollars(Plans.creditMicros("TopUp10"))} by itself</a> when you run out, up to a limit you choose.
+            </p>
+          ) : null}
+        </Panel>
+      </div>
 
       <CallsPlanLine />
-
-      <Panel key={String(who.known)} id="more" title="Need more minutes?" ariaLabel="More minutes" onShown={part === "#more" ? showFromTheTop : undefined}>
-        <p className="text-muted-foreground">
-          Add some to your plan. You pay once, and they do not expire. They work while you have a plan. After that they wait until you have one again.
-        </p>
-        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {TOP_UPS.map((item) => (
-            <li key={item} className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:p-4">
-              <p className="text-lg">
-                <span className="font-semibold">{priceOf(item)}</span> for {aboutMinutes(Plans.creditMicros(item))}
-              </p>
-              {maySayAnything && isForSale(here, item) ? <PayButton item={item}>Add {dollars(Plans.creditMicros(item))}</PayButton> : null}
-            </li>
-          ))}
-        </ul>
-      </Panel>
     </>
   );
 }

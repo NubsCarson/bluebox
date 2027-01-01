@@ -16,7 +16,7 @@ import { Lead, LinkButton, Loaded, NewTabLink, Page, PressButton, Problem, Signe
 import { account, showWallet, useWork, wallet } from "./state.ts";
 import { PatientWords, PlayButton } from "./PlayButton.tsx";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { aboutMinutes, counted, dayWords, dollars } from "./words.ts";
+import { aboutMinutes, asSentence, counted, dayWords, dollars } from "./words.ts";
 
 const COUNT = new Intl.NumberFormat("en");
 
@@ -231,7 +231,7 @@ function Writer({ view, money }: { readonly view: VoicesView; readonly money: Wa
           <p className="text-muted-foreground">You have this sound already, below. If you speak it again, you pay again.</p>
         ) : null}
         <p className="text-muted-foreground">
-          {Plans.aboutMinutes(money.left) === 0 ? "Less than a minute left" : `A${aboutMinutes(money.left).slice(1)} left`}.{" "}
+          {Plans.aboutMinutes(money.left) === 0 ? "Less than a minute left" : `${asSentence(aboutMinutes(money.left))} left`}.{" "}
           {made.some(({ saved }) => !saved) ? <NewTabLink href="/plans#more">Get more</NewTabLink> : <a href="/plans#more">Get more</a>}
         </p>
       </Panel>
@@ -251,7 +251,7 @@ function Writer({ view, money }: { readonly view: VoicesView; readonly money: Wa
 
 function Closed({ money, hasOwn }: { readonly money: WalletView; readonly hasOwn: boolean }) {
   const { plan } = money;
-  const usedUp = plan.open && plan.item !== null && Plans.voicesIncluded(plan.item) > 0;
+  const usedUp = plan.open;
   if (usedUp && money.left > 0) {
     return (
       <Panel>
@@ -275,12 +275,12 @@ function Closed({ money, hasOwn }: { readonly money: WalletView; readonly hasOwn
     </Panel>
   ) : (
     <Panel>
-      <StepTitle>Pick a plan to start typing</StepTitle>
+      <StepTitle>Get the plan to start typing</StepTitle>
       <p>{hasOwn ? "Your voice is ready. With a plan it says anything you type." : "With a plan, a ready voice says anything you type. You can also make a copy of your own."}</p>
-      {Plans.aboutMinutes(Math.max(0, money.left)) === 0 ? null : <p>You still have {aboutMinutes(money.left)}. They wait for you and work again when you have a plan.</p>}
+      {Plans.aboutMinutes(Math.max(0, money.left)) === 0 ? null : <p>You still have {aboutMinutes(money.left)}. They wait for you and work again when you have the plan.</p>}
       <div>
         <LinkButton href="/plans" strong size="lg">
-          See the plans
+          See the price
         </LinkButton>
       </div>
     </Panel>

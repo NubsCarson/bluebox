@@ -15,6 +15,7 @@ import { LOOK_AT_THE_MAC, goDoes, isNoWholeNumber, linesFor, numberUnder, placeN
 const CALL_STORY = 'spec/console/calls.md, "Story: Call somebody from my own phone"';
 const MOST_NAME_LETTERS = 40;
 const MOST_ANSWER_LETTERS = 200;
+const NOT_SURE = "Not sure this fits.";
 
 function WhereItIs({ place }: { readonly place: WishPlace & { readonly town?: string } }) {
   const lines = [[place.street, place.town ?? ""].filter((each) => each !== "").join(", "), numberUnder(place)].filter((each) => each !== "");
@@ -46,6 +47,7 @@ function Which({ wishId, found, busy }: { readonly wishId: string; readonly foun
             >
               <span className="flex min-w-0 flex-1 flex-col">
                 <WhereItIs place={place} />
+                {place.isGuess ? <span className="text-lg font-medium">{NOT_SURE}</span> : null}
               </span>
               <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5 shrink-0 stroke-info">
                 <path d="m6 3 5 5-5 5" />

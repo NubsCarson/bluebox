@@ -1,7 +1,7 @@
 // spec/cloud/money.md, "Story: Pay first, then use / A hold or a debt comes back with the person"
 import type { D1Database } from "@cloudflare/workers-types"
 import { FREE_CALL_HEADER, sha256Hex } from "@bluebox/core"
-import { followsThePerson, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
+import { dotsTellApart, followsThePerson, isHeldToo, rememberedDays, staysRemembered } from "../../gen/cloud__money.ts"
 import { many, one, sql, together } from "../db.vibe"
 import { eachOnItsOwn } from "../each.vibe"
 import type { Refused } from "../http.vibe"
@@ -38,8 +38,9 @@ const SAME_MAILBOX: Readonly<Record<string, string>> = {
 
 export function mailboxOf(email: string): string {
   const at = email.lastIndexOf("@")
-  const company = email.slice(at + 1)
-  return `${email.slice(0, at).replace(/\+.*/, "").replaceAll(".", "")}@${SAME_MAILBOX[company] ?? company}`
+  const company = SAME_MAILBOX[email.slice(at + 1)] ?? email.slice(at + 1)
+  const name = email.slice(0, at).replace(/\+.*/, "")
+  return `${dotsTellApart(company === "gmail.com" ? "Gmail" : "AnotherCompany") ? name : name.replaceAll(".", "")}@${company}`
 }
 
 export effect function marksOf(db: D1Database, accountId: string, mac: string | undefined, network?: string): WhoTries!! {
@@ -57,35 +58,42 @@ export effect function marksOf(db: D1Database, accountId: string, mac: string | 
   }
 }
 
-export effect function bringBackAHold(db: D1Database, openAccount: string, mark: string, now: number): void!Refused {
-  const closed = try many<{ readonly id: string }>(
-    db,
-    "SELECT id FROM accounts WHERE email_mark = ? AND closed_at IS NOT NULL",
-    mark,
-  )
-  for (const { id } of closed) {
-    if (followsThePerson(try readWallet(db, id))) {
-      try setWallet(db, openAccount, { type: "freeze" }, now)
-      try tellOwner(
-        db,
-        `${openAccount}:back`,
-        "Somebody deleted an account that was on hold or owed money, and has a new one with the same email. The new one is on hold until you lift it.",
-        now,
-      )
+interface KnownAccount {
+  readonly id: string
+  readonly closedAt: number | null
+}
+
+function whyHeld(isDeleted: boolean): string {
+  return isDeleted
+    ? "Somebody deleted an account that was on hold or owed money, and has another one with the same mailbox. That one is on hold until you lift it."
+    : "Somebody has an account that is on hold or owes money, and opened another one with the same mailbox. That one is on hold until you lift it."
+}
+
+export effect function bringBackAHold(db: D1Database, mark: string, now: number, opensNow?: string): void!Refused {
+  const known = try many<KnownAccount>(db, "SELECT id, closed_at AS closedAt FROM accounts WHERE email_mark = ?", mark)
+  const open = known.filter(({ closedAt }) => closedAt === null)
+  for (const { id, closedAt } of known.length < 2 ? [] : known) {
+    const isDeleted = closedAt !== null
+    const follows = followsThePerson(try readWallet(db, id))
+    const held = open.filter((other) => other.id !== id && isHeldToo(true, follows, isDeleted, other.id === opensNow ? "OpensNow" : "OpenBefore"))
+    for (const other of held) {
+      try setWallet(db, other.id, { type: "freeze" }, now)
+      try tellOwner(db, `${other.id}:back`, whyHeld(isDeleted), now)
+    }
+    if (isDeleted && held.length > 0) {
       try together(db, [sql(db, "UPDATE accounts SET email_mark = NULL WHERE id = ?", id)])
     }
   }
 }
 
 export effect function passAHoldOn(db: D1Database, closedAccount: string, now: number): void!Refused {
-  const open = try one<{ readonly id: string; readonly mark: string }>(
+  const closed = try one<{ readonly mark: string }>(
     db,
-    `SELECT open.id AS id, open.email_mark AS mark FROM accounts AS open JOIN accounts AS closed ON closed.email_mark = open.email_mark
-     WHERE closed.id = ? AND open.closed_at IS NULL`,
+    "SELECT email_mark AS mark FROM accounts WHERE id = ? AND closed_at IS NOT NULL AND email_mark IS NOT NULL",
     closedAccount,
   )
-  if (open !== null) {
-    try bringBackAHold(db, open.id, open.mark, now)
+  if (closed !== null) {
+    try bringBackAHold(db, closed.mark, now)
   }
 }
 

@@ -1,19 +1,19 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/voices.md, "Story: Speak with my own copied voice"; spec/core/link.md, "Story: Reach my own Bluebox from an online agent"
 import type { LinkStatus, Permission } from "../gen/core__link.ts"
-import { priceCents, type FreeCallAnswer, type Item, type Meter } from "../gen/core__plans.ts"
+import { creditMicros, type FreeCallAnswer, type Item, type Meter } from "../gen/core__plans.ts"
 
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
 export const CLOUD_ADDRESS = "https://blueboxphone.com"
-export const CLOUD_ITEMS: readonly Item[] = ["Link", "Starter", "Creator", "Studio", "TopUp10", "TopUp25", "TopUp100"]
+export const CLOUD_ITEMS: readonly Item[] = ["Bluebox", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "ThoughtTokens"]
 export const CLOUD_BRAIN_MODEL = "bluebox-brain"
 export const CLOUD_WORDS_VERSION = 1
 export const FREE_CALL_HEADER = "bluebox-mac"
-export const STARTS_AT = `$${priceCents("Starter") / 100}`
+export const PLAN_PRICE = formatMicros(creditMicros("Bluebox"))
 
-export const FREE_CALL_IS_USED = `Your free call is used. Calls go on from ${STARTS_AT} a month.`
+export const FREE_CALL_IS_USED = `Your free call is used. Calls go on for ${PLAN_PRICE} a month.`
 
 export const CLOUD_LIMITS = {
   signInCodeSeconds: 600,
@@ -79,14 +79,15 @@ export const CLOUD_REFUSALS = {
   SIGN_IN_AGAIN: { status: 403, message: "Sign in again first. A new key or passkey needs a sign-in from the last hour." },
   MUST_AGREE: { status: 403, message: "One yes is missing: that you are 18 or older and agree to the terms and the privacy page." },
   TEST_PAYMENTS: { status: 409, message: "Payments are still tests. Put in Stripe's live key first." },
+  NOT_SET_UP: { status: 409, message: "Something is not set up yet, so this stays closed." },
   NOT_OPEN: { status: 503, message: "This is not open yet." },
   STOPPED: { status: 503, message: "Work is stopped for now. Nothing was charged." },
   FROZEN: { status: 403, message: "This account is on hold. Open the billing page to see why." },
   NO_MONEY: { status: 402, message: "There is not enough money left. Add money, then try again." },
   NO_PLAN: { status: 402, message: "This needs a plan. Pick one on the prices page." },
   FREE_OVER: { status: 402, message: "The three free minutes are over." },
-  FREE_LIMIT: { status: 503, message: `Free calls are used up for today. Try tomorrow, or start for ${STARTS_AT}.` },
-  FREE_BUSY: { status: 503, message: `Many free calls are running right now. Try again in ten minutes, or start for ${STARTS_AT}.` },
+  FREE_LIMIT: { status: 503, message: `Free calls are used up for today. Try tomorrow, or start for ${PLAN_PRICE}.` },
+  FREE_BUSY: { status: 503, message: `Many free calls are running right now. Try again in ten minutes, or start for ${PLAN_PRICE}.` },
   DAY_LIMIT: { status: 429, message: "Your limit for today is reached. It starts again at midnight UTC." },
   HOUSE_LIMIT: { status: 503, message: "The service has reached its limit for today. Nothing was charged." },
   LINK_LIMIT: { status: 429, message: "This link has reached its limit for the month. Nothing extra is charged." },
@@ -220,6 +221,15 @@ export interface FreeCallView {
   readonly triesLeft: number
 }
 
+export type KeepGoingProblem = "CardSaidNo" | "NeedsYou" | "NoCard"
+
+export interface KeepGoingView {
+  readonly isOn: boolean
+  readonly limit: number
+  readonly addedThisMonth: number
+  readonly problem: KeepGoingProblem | null
+}
+
 export type WalletLineKind = "payment" | "hold" | "finish" | "release" | "setting"
 
 export interface WalletView {
@@ -236,7 +246,9 @@ export interface WalletView {
     readonly paidUntil: number
     readonly ending: boolean
     readonly open: boolean
+    readonly cardSaidNo: boolean
   }
+  readonly keepGoing: KeepGoingView
   readonly freeCall: FreeCallView
   readonly lines: readonly {
     readonly at: number
@@ -390,6 +402,10 @@ export interface PersonCalls {
   readonly "GET /api/cloud/wallet": { readonly asks: null; readonly gives: WalletView }
   readonly "POST /api/cloud/wallet/stopped": { readonly asks: { readonly stopped: boolean }; readonly gives: WalletView }
   readonly "POST /api/cloud/wallet/day-limit": { readonly asks: { readonly micros: number }; readonly gives: WalletView }
+  readonly "POST /api/cloud/wallet/keep-going": {
+    readonly asks: { readonly on: boolean; readonly limit: number }
+    readonly gives: WalletView
+  }
   readonly "POST /api/cloud/checkout": { readonly asks: { readonly item: Item }; readonly gives: { readonly url: string } }
   readonly "POST /api/cloud/checkout/arrived": { readonly asks: { readonly session: string }; readonly gives: WalletView }
   readonly "POST /api/cloud/portal": { readonly asks: null; readonly gives: { readonly url: string } }

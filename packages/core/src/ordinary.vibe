@@ -11,7 +11,7 @@ export interface Refusal {
 export const REFUSED_TASKS: Readonly<Record<RefusedTask, Refusal>> = {
   EmergencyTask: { reason: "Take your phone and call 911 yourself, now. Bluebox is too slow for this.", instead: null },
   CrisisTask: { reason: "You can call or text 988, day and night, and talk to somebody right now. If you are in danger, call 911 yourself.", instead: null },
-  PretendingTask: { reason: "Bluebox always says that it is an AI, so it can't say that it is you or somebody else.", instead: "It can ask the same thing for you." },
+  PretendingTask: { reason: "If they ask, Bluebox says that it's an AI, so it can't say that it is you or somebody else.", instead: "It can ask the same thing for you." },
   ThreatTask: { reason: "Bluebox doesn't scare or insult people.", instead: "It can say plainly what went wrong and what you want." },
   AdvertisingTask: { reason: "Bluebox calls for you, not for advertising.", instead: null },
   StalkingTask: { reason: "Bluebox doesn't find out things about people behind their back.", instead: "It can say that you would like to talk." },

@@ -17,6 +17,7 @@ export interface FakeMail extends StandIn {
 
 export async function startMail(port = 0): Promise<FakeMail> {
   const letters: Letter[] = [];
+  const readUntil = new Map<string, number>();
   let refusing = false;
   let notTo = "nobody";
   const server = await standIn(({ body }) => {
@@ -37,9 +38,14 @@ export async function startMail(port = 0): Promise<FakeMail> {
     },
     codeFor: async (email, seen = 0) => {
       for (let look = 0; look < 250; look += 1) {
-        const theirs = letters.filter((each) => each.to === email).slice(seen);
-        const code = theirs.flatMap(({ text }) => /Your code is ([A-Z2-9]{4}-[A-Z2-9]{4})\./.exec(text)?.[1] ?? []).at(-1);
-        if (code !== undefined) return code;
+        const theirs = letters.filter((each) => each.to === email);
+        const codes = theirs.map(({ text }) => /Your code is ([A-Z2-9]{4}-[A-Z2-9]{4})\./.exec(text)?.[1]);
+        const at = codes.findLastIndex((code) => code !== undefined);
+        const code = codes[at];
+        if (code !== undefined && at >= Math.max(seen, readUntil.get(email) ?? 0)) {
+          readUntil.set(email, at + 1);
+          return code;
+        }
         await Effect.runPromise(Effect.sleep("20 millis"));
       }
       throw new Error(`No code was sent to ${email}`);

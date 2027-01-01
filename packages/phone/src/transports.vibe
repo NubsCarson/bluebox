@@ -20,11 +20,10 @@ import {
   UnsupportedPlatformError,
 } from "./errors.vibe"
 import { NOT_APPROVED_MESSAGE, type PersonApproval, takeApprovalToDial } from "./approval.vibe"
-import { type RouteHelper, giveAudioBack, parseRoutePair, whyVirtualMicrophoneIsTaken } from "./microphone.vibe"
+import { type RouteHelper, VIRTUAL_MICROPHONES, audioToGiveBack, giveAudioBack, parseRoutePair, virtualMicrophone } from "./microphone.vibe"
 import { MAC_STILL_ON_THE_LINE, type PhoneUi, hangUpMacLine, whyMacLineCouldNotEnd } from "./stop.vibe"
 import type { BlueboxStoreHandle } from "./store.vibe"
 
-const DEFAULT_VIRTUAL_MIC_DEVICE = "BlackHole 2ch"
 export const NOBODY_WOULD_TALK_MESSAGE =
   'Nothing was dialed. On a real phone line only "pnpm bluebox call live --to <number>" can listen and talk so far.'
 const DEFAULT_TAP_PROCESSES: readonly string[] = [
@@ -532,7 +531,7 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
   const envInfo = inspectVoiceEnvironment(options?.dataDir)
   const routeBin = options?.binDir ? joinBinPath(options.binDir, "bluebox-audio-route") : envInfo.audioRouteBin
   const tapBin = options?.binDir ? joinBinPath(options.binDir, "bluebox-audio-tap") : envInfo.audioTapBin
-  const virtualMicName = options?.virtualMicName ?? DEFAULT_VIRTUAL_MIC_DEVICE
+  let virtualMicName: string = options?.virtualMicName ?? VIRTUAL_MICROPHONES[1]
   const monitorDeviceName = options?.monitorDeviceName?.trim() || undefined
   const tapProcesses = options?.tapProcesses ?? DEFAULT_TAP_PROCESSES
   const voiceBridge = options?.voiceBridge ?? createVoiceClientBridge(createVoiceClient({ mode: "daemon" }))
@@ -550,6 +549,7 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
   const shouldPlayToVirtualMic =
     options?.playAudioToVirtualMic ??
     (!hasCustomRunner && checkFileExists(duplexScript) && checkFileExists(pythonBin))
+  const route: RouteHelper = (args) => runner.execFile(routeBin, args).then((done) => done.stdout)
   const activeTaps = new Map<string, TapProcessHandle>()
   const activeSpeech = new Map<string, AbortController>()
 
@@ -664,14 +664,16 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         })
       }
       const currentRaw = try runMacCommand("readAudioRoute", routeBin, [])
-      const current = parseRoutePair(currentRaw)
-      if (current === undefined) {
+      const now = parseRoutePair(currentRaw)
+      if (now === undefined) {
         throw new PhoneTransportError({
           transport: "mac-continuity",
           operation: "readAudioRoute",
           detail: "bluebox-audio-route did not return a valid [input, output] pair",
         })
       }
+      virtualMicName = options?.virtualMicName ?? (try virtualMicrophone(route))
+      const current = try audioToGiveBack(route, now, virtualMicName)
       try context.store.acquireAudioRouteLease({
         callId: context.callId,
         previousInput: current.input,
@@ -679,11 +681,6 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         activeInput: virtualMicName,
         activeOutput: current.output,
       })
-      const taken = whyVirtualMicrophoneIsTaken(current, virtualMicName)
-      if (taken !== undefined) {
-        context.store.releaseAudioRouteLease(context.callId, true) catch () => undefined
-        throw new PhoneTransportError({ transport: "mac-continuity", operation: "arm", detail: taken })
-      }
       runMacCommand("switchAudioRoute", routeBin, [virtualMicName, current.output]) catch effect (err) => {
         context.store.releaseAudioRouteLease(context.callId, true) catch () => undefined
         throw err
@@ -765,9 +762,7 @@ export function createMacContinuityTransport(options?: MacContinuityTransportOpt
         activeTaps.delete(context.callId)
         try sync(() => tap.stop())
       }
-      return try closeMacCall(context, options?.phoneUi, (args) =>
-        runner.execFile(routeBin, args).then((done) => done.stdout),
-      )
+      return try closeMacCall(context, options?.phoneUi, route)
     },
   }
 }

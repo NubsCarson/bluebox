@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Pause length="1" />
+  <Gather input="dtmf" numDigits="1" timeout="12" action="https://api.telnyx.com/v2/media/bluebox-test-hold.xml" method="GET">
+    <Say voice="Polly.Matthew">Thank you for calling Oak Street Dental. Please listen closely, as our menu has changed. For billing, press one. For opening hours and appointments, press two. To hear this again, press nine.</Say>
+  </Gather>
+  <Say voice="Polly.Matthew">We did not receive a choice. Goodbye.</Say>
+  <Hangup />
+</Response>

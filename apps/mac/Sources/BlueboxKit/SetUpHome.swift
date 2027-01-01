@@ -24,7 +24,9 @@ extension Home {
             }
         }
         if answer?["plan"] is String { return .paid }
-        return answer?["email"] is String ? .noPlan : .signedOut
+        guard answer?["email"] is String else { return .signedOut }
+        let free = (answer?["freeCall"] as? [String: Any])?["answer"] as? String
+        return free.flatMap(FreeCallAnswer.init)?.isStillTheirs == true ? .free : .noPlan
     }
 
     private func setUpAsk(_ method: String, _ path: String) async -> (status: Int, data: Data)? {

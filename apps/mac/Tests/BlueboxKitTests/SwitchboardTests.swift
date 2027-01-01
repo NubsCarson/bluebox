@@ -18,10 +18,11 @@ struct Rig {
     let program: PretendProgram
     let board: Switchboard
 
-    init(goesBy: Bool = true, dataDir: URL? = nil) {
+    /// The three seconds after Go last until the test says so with `board.go()`, or `wait` ends them.
+    init(goesBy: Bool = true, dataDir: URL? = nil, wait: @escaping @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .seconds(3600)) }) {
         let clock = clock
         program = PretendProgram(goesBy: goesBy, now: { clock.now })
-        board = Switchboard(dataDir: dataDir, teller: teller, now: { clock.now })
+        board = Switchboard(dataDir: dataDir, teller: teller, now: { clock.now }, wait: wait)
     }
 
     func opened() async -> Rig {
@@ -29,11 +30,10 @@ struct Rig {
         return self
     }
 
-    /// Up to the check with names and numbers.
+    /// Go was pressed, names and numbers stand there, and the three seconds run.
     func asked(_ wish: Wish) async -> Rig {
         board.wish = wish
         await board.ask().value
-        if case .choosing = board.moment { await board.choose([0, 1, 2, 3]).value }
         return self
     }
 
@@ -57,16 +57,23 @@ struct Rig {
 }
 
 extension Moment {
-    var isChecking: Bool { if case .checking = self { true } else { false } }
+    var isCounting: Bool { if case .counting = self { true } else { false } }
+    var isNotCalled: Bool { if case .notCalled = self { true } else { false } }
     var isAnswered: Bool { if case .answered = self { true } else { false } }
     var isUnsure: Bool { if case .lookAtYourIPhone(.unsureIfItCalled, _) = self { true } else { false } }
     var isLost: Bool { if case .lookAtYourIPhone(.lostTouch, _) = self { true } else { false } }
     var isNotProved: Bool { if case .lookAtYourIPhone(.notProved, _) = self { true } else { false } }
     var live: LiveCall? { if case let .calling(live) = self { live } else { nil } }
-    var check: Check? { if case let .checking(check, _) = self { check } else { nil } }
+    var check: Check? {
+        switch self {
+        case let .counting(check, _), let .notCalled(check, _), let .going(check): check
+        default: nil
+        }
+    }
     var trouble: Trouble? {
         switch self {
-        case let .writing(trouble), let .choosing(_, trouble), let .asking(_, trouble), let .checking(_, trouble), let .lookAtYourIPhone(_, trouble): trouble
+        case let .writing(trouble), let .choosing(_, trouble), let .asking(_, trouble), let .lookAtYourIPhone(_, trouble): trouble
+        case let .notCalled(_, trouble): trouble
         default: nil
         }
     }
@@ -78,12 +85,11 @@ extension Moment {
         let rig = await Rig().opened().asked(.table)
         let (board, luigi) = (rig.board, PretendPlace.luigi)
         #expect(board.moment.check?.places == [luigi.place])
-        #expect(board.moment.topLine == "Nobody is called yet.")
-        #expect(!board.mayHangUp)
+        #expect(board.stopWords == "Stop")
         #expect(!board.isBusy)
 
         await board.go().value
-        #expect(rig.teller.isPrepared)
+        #expect(!rig.teller.isPrepared)
         #expect(board.wish.isEmpty)
         #expect(board.mayHangUp)
         #expect(board.moment.live?.who == luigi.place.name)
@@ -103,6 +109,7 @@ extension Moment {
         #expect(board.wish(of: errand) == .table)
         await board.look()
         #expect(rig.teller.told == [.answer(errand, .gotIt)])
+        #expect(rig.teller.isPrepared)
 
         board.back()
         #expect(board.moment == .writing(nil))
@@ -116,11 +123,7 @@ extension Moment {
         let board = rig.board
         board.wish = .room
         await board.ask().value
-        guard case let .choosing(choice, _) = board.moment else { Issue.record("Nothing to choose"); return }
-        #expect(choice.found.count == 4)
-        for wrong in [[], [4], [0, 0], [-1]] { await board.choose(wrong).value }
-        #expect(board.moment == .choosing(choice, nil))
-        await board.choose([0, 1, 2, 3]).value
+        #expect(board.moment.check?.places.count == 4)
         await board.go().value
         #expect(board.moment.live?.position == "1 of 4")
 
@@ -149,8 +152,44 @@ extension Moment {
 
         await rig.board.again(errand).value
         #expect(rig.board.wish == wish)
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(await rig.program.yeses.count == 1)
+    }
+
+    @Test func theMenuAndTheMusicStandInOneLineUntilAPersonIsThere() async throws {
+        let rig = await Rig().opened().gone(.bill)
+        var lines: [String] = []
+        try await rig.until { moment in
+            if let line = moment.live?.nowOnTheLine, lines.last != line { lines.append(line) }
+            return moment.isAnswered
+        }
+        #expect(lines.contains { $0.hasPrefix("On hold for") })
+        guard case let .answered(errand, outcome) = rig.board.moment else { return }
+        #expect(outcome == .gotIt)
+        #expect(errand.bigWords(outcome) == "The discount is back for a year, from the next bill.")
+    }
+
+    @Test func aMessageOnAMailboxIsNeverCalledNobodyPickedUp() async throws {
+        let rig = await Rig().opened().gone(.drip)
+        try await rig.until(\.isAnswered)
+        guard case let .answered(errand, outcome) = rig.board.moment else { return }
+        #expect(outcome == .nobodyPickedUp)
+        #expect(errand.bigWords(outcome) == "Left a message, nobody picked up.")
+        #expect(errand.below(outcome, asked: .drip) == "That's not a no.")
+    }
+
+    @Test func ofTwoWithTheSameNameThePersonPicksOneAndThatIsAllItTakes() async {
+        let rig = await Rig().opened()
+        let board = rig.board
+        board.wish = .book
+        await board.ask().value
+        guard case let .choosing(choice, _) = board.moment else { Issue.record("Nothing to choose"); return }
+        #expect(choice.found.count == 2)
+        for wrong in [[], [2], [0, 0], [-1]] { await board.choose(wrong).value }
+        #expect(board.moment == .choosing(choice, nil))
+        await board.choose([0]).value
+        #expect(board.moment.check?.places == [choice.found[0]])
+        #expect(board.moment.isCounting)
     }
 
     @Test func oneQuestionComesBack() async {
@@ -191,13 +230,151 @@ extension Moment {
     }
 }
 
+/// Lets the three seconds end when the test wants it.
+final class Gate: Sendable {
+    private let waiting = OSAllocatedUnfairLock<[CheckedContinuation<Void, Never>]>(initialState: [])
+    var count: Int { waiting.withLock { $0.count } }
+    func pass() async { await withCheckedContinuation { one in waiting.withLock { $0.append(one) } } }
+    func open() { waiting.withLock { waits in defer { waits = [] }; return waits }.forEach { $0.resume() } }
+}
+
+// spec/mac/index.md, "Story: Ask for a call from wherever I am / Go is the only yes, and Stop is there before the first ring"
+@MainActor
+@Suite struct ThreeSeconds {
+    private func counting(_ gate: Gate) async -> Rig {
+        let rig = await Rig(goesBy: false, wait: { _ in await gate.pass() }).opened().asked(.table)
+        while gate.count == 0 { await Task.yield() }
+        return rig
+    }
+
+    private func settled(_ rig: Rig) async { for _ in 0..<50 { await Task.yield() } }
+
+    @Test func thenItCallsWithoutAnotherQuestion() async throws {
+        let gate = Gate()
+        let rig = await counting(gate)
+        #expect(rig.board.moment.isCounting)
+        #expect(await rig.program.yeses.isEmpty)
+        gate.open()
+        try await rig.until { $0.live?.call != nil }
+        #expect(await rig.program.yeses.count == 1)
+    }
+
+    @Test func stopIsInTimeAndTheWordsAreStillThere() async {
+        let gate = Gate()
+        let rig = await counting(gate)
+        rig.board.hangUp()
+        #expect(rig.board.moment == .writing(nil))
+        #expect(rig.board.wish == .table)
+        gate.open()
+        await settled(rig)
+        #expect(await rig.program.yeses.isEmpty)
+        #expect(await rig.program.hangUps.isEmpty)
+    }
+
+    @Test func aChangedWordOrEscapeStopsItToo() async {
+        for change in [{ (board: Switchboard) in board.sentence += "0" }, { $0.back() }] {
+            let gate = Gate()
+            let rig = await counting(gate)
+            change(rig.board)
+            #expect(!rig.board.moment.isCounting)
+            gate.open()
+            await settled(rig)
+            #expect(await rig.program.yeses.isEmpty)
+        }
+    }
+
+    @Test func aProgramThatStartsAgainMeanwhileIsAskedAgain() async {
+        let gate = Gate()
+        let rig = await counting(gate)
+        rig.board.reached(.starting)
+        #expect(rig.board.moment == .reading)
+        gate.open()
+        await settled(rig)
+        #expect(await rig.program.yeses.isEmpty)
+        await rig.program.comeBack()
+        await rig.board.reached(.here(rig.program)).value
+        #expect(rig.board.moment.isCounting)
+    }
+
+    @Test func somebodyElseOnTheLineComesFirst() async throws {
+        let gate = Gate()
+        let rig = await counting(gate)
+        guard case let .ready(check) = try await rig.program.read(.dog) else { return }
+        _ = try await rig.program.go(check.wishId)
+        await rig.board.look()
+        #expect(rig.board.moment.live != nil)
+        gate.open()
+        await settled(rig)
+        #expect(rig.board.queue == [.table])
+        #expect(await rig.program.yeses.count == 1)
+    }
+
+    @Test func stopRightAfterThemEndsWhatWasJustStarted() async {
+        let rig = await Rig(goesBy: false).opened().asked(.table)
+        let going = rig.board.go()
+        #expect(rig.board.moment.isGoing)
+        rig.board.hangUp()
+        #expect(rig.board.isStopping)
+        await going.value
+        for _ in 0..<20 where rig.board.isStopping { await rig.board.look(); await Task.yield() }
+        #expect(rig.board.line == .quiet)
+        #expect(!rig.board.isStopping)
+        #expect(rig.teller.told.isEmpty)
+    }
+}
+
+// spec/mac/index.md, "Story: Ask for a call from wherever I am / What is written during a call waits behind it"
+@MainActor
+@Suite struct OneAfterTheOther {
+    @Test func theNextOneGoesWhenTheLineIsFree() async throws {
+        let rig = await Rig(wait: { _ in }).opened().asked(.table)
+        try await rig.until { $0.live != nil }
+        rig.board.wish = .dog
+        rig.board.ask()
+        #expect(rig.board.queue == [.dog])
+        #expect(rig.board.wish.isEmpty)
+        try await rig.until(\.isAnswered)
+        #expect(await rig.program.yeses.count == 1)
+        try await rig.until { $0.live?.who == PretendPlace.gym.place.name }
+        #expect(rig.board.queue.isEmpty)
+        #expect(await rig.program.yeses.count == 2)
+        #expect(rig.board.unseen == 1)
+    }
+
+    @Test func stopMeansAllOfIt() async throws {
+        let rig = await Rig(wait: { _ in }).opened().asked(.table)
+        try await rig.until { $0.live?.call != nil }
+        for wish in [Wish.dog, .bike] {
+            rig.board.wish = wish
+            rig.board.ask()
+        }
+        await rig.board.hangUp().value
+        #expect(rig.board.queue.isEmpty)
+        #expect(rig.board.wish == .dog)
+        for _ in 0..<20 {
+            rig.clock.passes(1)
+            await rig.board.look()
+        }
+        #expect(await rig.program.yeses.count == 1)
+    }
+
+    @Test func oneCanBeLeftOut() async throws {
+        let rig = await Rig().opened().gone(.table)
+        rig.board.wish = .dog
+        rig.board.ask()
+        rig.board.leaveOut(1)
+        #expect(rig.board.queue == [.dog])
+        rig.board.leaveOut(0)
+        #expect(rig.board.queue.isEmpty)
+    }
+}
+
 @MainActor
 @Suite struct OneYes {
     @Test func twoPressesMakeOneErrand() async {
         let rig = await Rig(goesBy: false).opened().asked(.table)
         let (first, second) = (rig.board.go(), rig.board.go())
-        #expect(rig.board.moment.topLine == "Nobody is called yet.")
-        guard case .waitingForYes = rig.board.moment else { Issue.record("It does not wait for the yes"); return }
+        guard case .going = rig.board.moment else { Issue.record("It is not on its way"); return }
         #expect(!rig.board.mayAsk)
         await first.value
         await second.value
@@ -206,37 +383,43 @@ extension Moment {
         #expect(rig.board.errands.count == 1)
     }
 
-    @Test func aChangedWishNeedsANewCheck() async {
+    @Test func aChangedWishNeedsANewGo() async {
         let rig = await Rig().opened().asked(.table)
         rig.board.wish.what += ", outside"
         #expect(rig.board.moment == .writing(nil))
         await rig.board.go().value
         #expect(await rig.program.yeses.isEmpty)
         await rig.board.ask().value
-        #expect(rig.board.moment.check?.task == Wish.table.what + ", outside")
+        #expect(rig.board.moment.check?.task == Wish.table.sentence + ", outside")
     }
 
+    /// Only for people who switched on "Ask me before each call".
     @Test func withoutTheFingerNobodyIsCalledAndNothingIsLost() async {
         let rig = await Rig().opened().asked(.table)
         await rig.program.refusesTheYes(.refused(code: "person_required", words: ""))
         await rig.board.go().value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isNotCalled)
         #expect(rig.board.moment.trouble?.words == "No yes, so nobody was called. Everything is still here.")
         #expect(rig.board.wish == .table)
         await rig.program.refusesTheYes(nil)
         await rig.board.go().value
+        #expect(rig.board.moment.isNotCalled)
+        rig.board.tryAgain()
+        #expect(rig.board.moment.isCounting)
+        #expect(await rig.program.yeses.count == 1)
+        await rig.board.go().value
         #expect(rig.board.moment.live != nil)
     }
 
-    @Test func aCheckThatIsTooOldIsReadAgainButNeverSentAgain() async {
+    @Test func aWishThatIsTooOldIsReadAgainButNeverSentAgain() async {
         let rig = await Rig().opened().asked(.table)
         let old = rig.board.moment.check?.wishId
         _ = try? await rig.program.read(.dog)
         await rig.board.go().value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(rig.board.moment.check?.wishId != old)
         #expect(await rig.program.yeses.count == 1)
-        #expect(!rig.board.mayHangUp)
+        #expect(rig.board.line == .quiet)
     }
 
     @Test(arguments: [("NO_MONEY", true), ("SIGN_IN", true), ("no_phone", false), ("something_newer", false)])
@@ -333,13 +516,14 @@ extension Moment {
 
     @Test func aCallOfSomebodyElseCanBeHungUpToo() async throws {
         let rig = await Rig(goesBy: false).opened().asked(.table)
-        guard case let .choose(choice) = try await rig.program.read(.room), case let .ready(check) = try await rig.program.pick([1], of: choice.wishId) else { return }
+        guard case let .choose(choice) = try await rig.program.read(.book), case let .ready(check) = try await rig.program.pick([1], of: choice.wishId) else { return }
         _ = try await rig.program.go(check.wishId)
         await rig.board.look()
-        #expect(rig.board.moment.live?.who == "Hotel Probably Quiet")
+        #expect(rig.board.moment.live?.who == "Main Library, the Quiet Branch")
         await rig.board.hangUp().value
+        #expect(rig.board.line == .quiet)
         rig.board.back()
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment == .writing(nil))
         #expect(rig.board.wish == .table)
     }
 }
@@ -356,7 +540,7 @@ extension Moment {
         #expect(rig.board.moment == .reading)
         await rig.program.comeBack()
         await rig.board.reached(.here(rig.program)).value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(await rig.program.wishes == [.table, .table])
     }
 
@@ -407,7 +591,7 @@ extension Moment {
         #expect(rig.board.wish == .table)
     }
 
-    @Test func withAnOpenCheck() async {
+    @Test func whileTheThreeSecondsRun() async {
         let rig = await Rig().opened().asked(.table)
         let old = rig.board.moment.check?.wishId
         await rig.program.die()
@@ -416,7 +600,7 @@ extension Moment {
         await rig.board.go().value
         await rig.program.comeBack()
         await rig.board.reached(.here(rig.program)).value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(rig.board.moment.check?.wishId != old)
         #expect(await rig.program.yeses.isEmpty)
     }
@@ -501,7 +685,7 @@ extension Moment {
         await rig.board.ask().value
         await rig.program.comeBack()
         await rig.board.reached(.here(rig.program)).value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(rig.teller.told.isEmpty)
     }
 
@@ -573,7 +757,7 @@ extension Moment {
         board.wish = typed
         let dog = try #require(board.saved.first { $0.wish == .dog })
         await board.use(dog).value
-        #expect(board.moment.isChecking)
+        #expect(board.moment.isCounting)
         let folder = try Folder()
         let file = Paper.file(in: folder.url)
         board.back()
@@ -598,12 +782,11 @@ extension Moment {
         let rig = await Rig().opened().gone(.table)
         rig.board.wish = .dog
         #expect(!rig.board.mayAsk)
-        await rig.board.ask().value
         #expect(rig.board.moment.live != nil)
         try await rig.until(\.isAnswered)
         #expect(rig.board.wish == .dog)
         await rig.board.ask().value
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
     }
 
     @Test func aWishThatWaitsForTheProgramGoesOnByItself() async {
@@ -612,7 +795,7 @@ extension Moment {
         await rig.board.ask().value
         #expect(rig.board.moment == .reading)
         _ = await rig.opened()
-        #expect(rig.board.moment.isChecking)
+        #expect(rig.board.moment.isCounting)
         #expect(await rig.program.yeses.isEmpty)
     }
 
@@ -639,7 +822,7 @@ extension Moment {
         rig.board.wish.what.replaceSubrange(part, with: "tomorrow")
         #expect(rig.board.partToChange == nil)
         await rig.board.ask().value
-        #expect(rig.board.moment.check?.task == "Move my appointment to tomorrow, not before 10")
+        #expect(rig.board.moment.check?.task == "The dentist: Move my appointment to tomorrow, not before 10")
         #expect(await rig.program.yeses.isEmpty)
     }
 
@@ -692,6 +875,8 @@ private actor SlowProgram: ErrandService {
         waiting?.resume()
         waiting = nil
     }
+
+    func stopEverything() async throws { try await program.stopEverything() }
 
     func look() async throws -> Seen {
         let seen = try await program.look()

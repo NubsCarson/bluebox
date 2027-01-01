@@ -7,15 +7,14 @@ import { parseArgs } from "node:util";
 import { TARGET } from "./deploy-cloud.mjs";
 
 const ITEMS = [
-  { id: "link_monthly", name: "Bluebox Link", about: "One address that lets your online agents use the Bluebox on your own computer.", cents: 500, monthly: true },
-  { id: "starter_monthly", name: "Bluebox Starter", about: "Your own voice. $9 to spend each month, about 90 minutes of speech.", cents: 900, monthly: true },
-  { id: "creator_monthly", name: "Bluebox Creator", about: "Three voices. $19 to spend each month, about 190 minutes of speech.", cents: 1900, monthly: true },
-  { id: "studio_monthly", name: "Bluebox Studio", about: "Ten voices. $39 to spend each month, about 390 minutes of speech.", cents: 3900, monthly: true },
-  { id: "topup_10", name: "Bluebox top-up, $10", about: "$10 to spend. It does not expire.", cents: 1000, monthly: false },
-  { id: "topup_25", name: "Bluebox top-up, $25", about: "$25 to spend. It does not expire.", cents: 2500, monthly: false },
+  { id: "bluebox_monthly", name: "Bluebox", about: "$9.99 to spend each month, about 140 minutes of calls. All ready voices and a copy of your own.", cents: 999, monthly: true },
+  { id: "topup_10", name: "Bluebox top-up, $10", about: "$10 to spend, about 140 minutes of calls. It does not expire.", cents: 1000, monthly: false },
+  { id: "topup_25", name: "Bluebox top-up, $25", about: "$25 to spend, about 350 minutes of calls. It does not expire.", cents: 2500, monthly: false },
+  { id: "topup_100", name: "Bluebox top-up, $100", about: "$100 to spend, about 1,420 minutes of calls. It does not expire.", cents: 10000, monthly: false },
 ];
+const ON_THE_CARD_BILL = "BLUEBOX";
 const MESSAGES = [
-  "checkout.session.completed", "checkout.session.async_payment_succeeded", "payment_intent.succeeded", "invoice.paid",
+  "checkout.session.completed", "checkout.session.async_payment_succeeded", "payment_intent.succeeded", "invoice.paid", "charge.failed",
   "customer.subscription.updated", "customer.subscription.deleted", "charge.refunded", "refund.updated", "refund.failed",
   "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed", "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated",
 ];
@@ -68,7 +67,9 @@ async function all(path) {
 
 const products = await all("/v1/products?active=true"), prices = {};
 for (const item of ITEMS) {
-  const product = products.find((p) => p.metadata?.bluebox === item.id) ?? await stripe("POST", "/v1/products", { name: item.name, description: item.about, "metadata[bluebox]": item.id });
+  const words = { name: item.name, description: item.about, statement_descriptor: ON_THE_CARD_BILL }, known = products.find((p) => p.metadata?.bluebox === item.id);
+  const product = known ?? await stripe("POST", "/v1/products", { ...words, "metadata[bluebox]": item.id });
+  if (Object.entries(words).some(([name, value]) => product[name] !== value)) await stripe("POST", `/v1/products/${product.id}`, words);
   const fits = (p) => p.currency === "usd" && p.unit_amount === item.cents && (item.monthly ? p.recurring?.interval === "month" && p.recurring.interval_count === 1 : !p.recurring);
   const old = (await all(`/v1/prices?active=true&product=${product.id}`)).find(fits);
   const price = old ?? await stripe("POST", "/v1/prices", { product: product.id, currency: "usd", unit_amount: String(item.cents), ...(item.monthly && { "recurring[interval]": "month" }) });
@@ -79,15 +80,18 @@ for (const item of ITEMS) {
 const secrets = { STRIPE_SECRET_KEY: key };
 if (ask.webhook) {
   const url = `${ask.webhook}/stripe/webhook`, old = (await all("/v1/webhook_endpoints")).find((w) => w.url === url && w.status === "enabled");
-  if (old) say(`already there  messages to ${url}. Stripe shows its secret only on its own page.`);
-  else {
-    const made = await stripe("POST", "/v1/webhook_endpoints", { url, description: "Bluebox", api_version: "2026-12-16.endive", ...Object.fromEntries(MESSAGES.map((m, i) => [`enabled_events[${i}]`, m])) });
+  const wanted = Object.fromEntries(MESSAGES.map((m, i) => [`enabled_events[${i}]`, m]));
+  if (old) {
+    if (MESSAGES.some((m) => !old.enabled_events.includes(m))) await stripe("POST", `/v1/webhook_endpoints/${old.id}`, wanted);
+    say(`already there  messages to ${url}. Stripe shows its secret only on its own page.`);
+  } else {
+    const made = await stripe("POST", "/v1/webhook_endpoints", { url, description: "Bluebox", api_version: "2026-12-16.endive", ...wanted });
     secrets.STRIPE_WEBHOOK_SECRET = made.secret;
     say(`made          messages to ${url}`);
   }
 }
 if (ask.local) {
-  const mine = { ...secrets, ...prices }, kept = existsSync(settings) ? readFileSync(settings, "utf8").split("\n").filter((line) => line && !(line.split("=")[0] in mine)) : [];
+  const mine = { ...secrets, ...prices }, kept = existsSync(settings) ? readFileSync(settings, "utf8").split("\n").filter((line) => line && !line.startsWith("STRIPE_PRICE_") && !(line.split("=")[0] in mine)) : [];
   writeFileSync(settings, `${[...kept, ...Object.entries(mine).map(([name, value]) => `${name}=${value}`)].join("\n")}\n`, { mode: 0o600 });
   chmodSync(settings, 0o600);
   say(`saved the test key and the prices in ${settings}`);

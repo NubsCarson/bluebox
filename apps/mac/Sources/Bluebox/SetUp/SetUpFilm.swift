@@ -14,25 +14,28 @@ final class SetUpFilm {
         case type(String, Double)
         case carry(Bool)
         case until(SetUpScene)
+        case card(SetUpHelp)
         case away(Double, Double)
     }
 
     private static let perSecond = 30.0
     private static let kind = SetUpShots.Kind(name: "film", size: SetUpDeskShot.size)
-    private static let wish = SetUpWords.examples[1].wish
+    private static let wish = SetUpWords.examples[0].wish
 
     private static let beats: [Beat] = [
-        .wait(1.4), .move("Play a call", 0.8), .press(.playCall), .away(1010, 640), .until(.helloAnswer), .wait(1.8),
-        .move("My turn", 0.6), .press(.myTurn), .away(840, 640), .wait(0.6), .type(wish, 2.6), .wait(0.5), .move("go on", 0.7), .press(.takeWish), .away(660, 600), .wait(5.6), .move("Open my browser", 0.6), .press(.openBrowser), .wait(1.7), .move("Yes, this is my Mac", 0.6), .act(.signIn), .wait(1.2), .move("Starter", 0.5), .act(.pickPlan), .until(.iPhone), .away(560, 600), .wait(8), .move("It's on", 0.6), .press(.itIsOn), .until(.sound), .away(560, 600), .wait(5.4), .move("Go ahead", 0.6), .press(.goAhead), .wait(1.3), .move("OK", 0.7), .act(.givePassword), .until(.soundAllow), .wait(1.5), .move("Allow", 0.6), .act(.allow), .away(640, 640), .until(.pressing), .wait(5), .move("Open the list", 0.6), .press(.openList), .wait(1.6), .move("helper grip", 0.7), .carry(true), .move("the names", 1.1), .carry(false), .act(.dropOnTheNames), .wait(0.9), .move("Here you go", 0.5), .act(.giveFinger), .until(.ready),
-        .wait(2.2), .move("go", 0.7), .press(.go), .wait(0.6),
+        .wait(2.2), .move("wish", 0.7), .type(wish, 2.6), .wait(0.5), .move("go on", 0.6), .press(.takeWish), .away(560, 640),
+        .until(.account), .wait(7), .move("Open my browser", 0.6), .press(.openBrowser), .card(.browser), .wait(1.6), .move("Send code", 0.6), .act(.typeEmail), .wait(1.4), .move("Sign in", 0.4), .act(.typeCode), .wait(1.4), .move("Yes, this is my Mac", 0.5), .act(.sayYes),
+        .until(.iPhone), .away(700, 800), .wait(20.5), .move("I switched it on", 0.7), .press(.itIsOn), .wait(2), .move("It is on, go on", 0.5), .press(.goOnAnyway), .until(.sound), .away(560, 640), .wait(7.4),
+        .move("Go ahead", 0.6), .press(.goAhead), .card(.password), .wait(1.8), .move("OK", 0.7), .act(.givePassword), .until(.soundAllow), .card(.allow), .wait(1.4), .move("Allow", 0.6), .act(.allow), .away(640, 700), .until(.pressing), .wait(6.4),
+        .move("Open the list", 0.6), .press(.openList), .card(.pull), .wait(2), .move("helper grip", 0.8), .carry(true), .move("the box", 1.1), .carry(false), .act(.dropInTheBox), .wait(1.5), .move("Here you go", 0.6), .act(.giveFinger), .until(.ready), .away(760, 700),
+        .wait(4), .move("go", 0.7), .press(.go), .wait(0.6),
     ]
 
     private var walk = SetUpWalk()
     private var now = 1000.0
-    private var pointer = CGPoint(x: 980, y: 660)
+    private var pointer = CGPoint(x: 980, y: 740)
     private var pressedAt = -9.0
     private var carries = false
-    private var showsFinger = false
     private let found = SetUpFound()
     private var output: FileHandle?
     private var frames = 0
@@ -69,7 +72,6 @@ final class SetUpFilm {
         case let .act(act):
             pressedAt = now
             run(0.1)
-            showsFinger = act == .dropOnTheNames
             walk.person(does: act)
         case let .type(words, seconds):
             run(seconds) { [self] share in walk.write(String(words.prefix(Int(Double(words.count) * share)))) }
@@ -77,6 +79,8 @@ final class SetUpFilm {
         case let .carry(yes): carries = yes
         case let .until(scene):
             for _ in 0..<Int(25 * Self.perSecond) where walk.tour.scene != scene { run(1 / Self.perSecond) }
+        case let .card(help):
+            for _ in 0..<Int(8 * Self.perSecond) where walk.tour.card != help { run(1 / Self.perSecond) }
         }
     }
 
@@ -92,7 +96,7 @@ final class SetUpFilm {
 
     private func draw() {
         autoreleasepool {
-            let shot = SetUpShot(walk: walk, now: now, pointer: pointer, isPressed: carries || now - pressedAt < 0.16, carries: carries, showsFinger: showsFinger)
+            let shot = SetUpShot(walk: walk, now: now, pointer: pointer, isPressed: carries || now - pressedAt < 0.16, carries: carries)
             guard let image = SetUpShots.image(SetUpDeskShot(shot: shot), SetUpDeskShot.size, now: now, kind: Self.kind, pixels: 1, found: found) else { return }
             let (wide, high) = (Int(SetUpDeskShot.size.width), Int(SetUpDeskShot.size.height))
             var pixels = Data(count: wide * high * 4)

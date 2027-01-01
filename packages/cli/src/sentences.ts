@@ -9,7 +9,7 @@ const SAYS_BYE = /\b(?:good ?bye|bye(?:[ -]bye)?)[.!]*$/i;
 
 export interface SentenceCutter {
   readonly add: (text: string) => void;
-  readonly finish: () => { readonly spoken: string; readonly endCall: boolean };
+  readonly finish: (isWhole?: boolean) => { readonly spoken: string; readonly endCall: boolean };
 }
 
 function plain(text: string): string {
@@ -54,8 +54,8 @@ export function createSentenceCutter(onSentence: (sentence: string) => void, onl
       });
       while (cutOne());
     },
-    finish: () => {
-      say(withoutHalfMark(waiting));
+    finish: (isWhole = true) => {
+      if (isWhole) say(withoutHalfMark(waiting));
       waiting = "";
       const spoken = said.join(" ");
       return { spoken, endCall: SAYS_BYE.test(spoken) || (endCall && !spoken.endsWith("?")) };

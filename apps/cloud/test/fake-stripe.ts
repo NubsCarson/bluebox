@@ -6,12 +6,10 @@ export const FAKE_STRIPE_KEY = "fake-stripe-key";
 export const FAKE_WEBHOOK_SECRET = "fake-webhook-secret";
 
 export const FAKE_PRICES = {
-  STRIPE_PRICE_LINK_MONTHLY: "price_link",
-  STRIPE_PRICE_STARTER_MONTHLY: "price_starter",
-  STRIPE_PRICE_CREATOR_MONTHLY: "price_creator",
-  STRIPE_PRICE_STUDIO_MONTHLY: "price_studio",
+  STRIPE_PRICE_BLUEBOX_MONTHLY: "price_bluebox",
   STRIPE_PRICE_TOPUP_10: "price_topup10",
   STRIPE_PRICE_TOPUP_25: "price_topup25",
+  STRIPE_PRICE_TOPUP_100: "price_topup100",
 } as const;
 
 const MONTH = 30 * 86_400;
@@ -59,23 +57,34 @@ const SHORTEST_ORDER_SECONDS = 1_800;
 const LONGEST_ORDER_SECONDS = 86_400;
 
 const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
-  "POST /v1/customers": /^(email|metadata\[\w+\])$/,
+  "POST /v1/customers": /^(email|metadata\[\w+\]|invoice_settings\[(footer|custom_fields\]\[0\]\[(name|value))\])$/,
   "GET /v1/products": /^(active|limit|starting_after)$/,
-  "POST /v1/products": /^(name|description|metadata\[bluebox\])$/,
+  "POST /v1/products": /^(name|description|statement_descriptor|metadata\[bluebox\])$/,
+  "POST /v1/products/:id": /^(name|description|statement_descriptor)$/,
   "GET /v1/prices": /^(active|product|limit|starting_after)$/,
   "POST /v1/prices": /^(product|currency|unit_amount|recurring\[interval\])$/,
   "GET /v1/prices/:id": /^$/,
   "GET /v1/webhook_endpoints": /^(limit|starting_after)$/,
   "POST /v1/webhook_endpoints": /^(url|description|api_version|enabled_events\[\d+\])$/,
+  "POST /v1/webhook_endpoints/:id": /^enabled_events\[\d+\]$/,
   "POST /v1/checkout/sessions":
-    /^(mode|customer|client_reference_id|line_items\[0\]\[(price|quantity)\]|success_url|cancel_url|expires_at|managed_payments\[enabled\])$/,
+    /^(mode|customer|client_reference_id|line_items\[0\]\[(price|quantity)\]|success_url|cancel_url|expires_at|managed_payments\[enabled\]|branding_settings\[display_name\]|consent_collection\[payment_method_reuse_agreement\]\[position\]|custom_text\[submit\]\[message\]|payment_intent_data\[(statement_descriptor_suffix|description)\])$/,
   "GET /v1/checkout/sessions": /^(customer|status|payment_intent|subscription|limit|starting_after|expand\[\])$/,
   "GET /v1/checkout/sessions/:id": /^expand\[\]$/,
   "POST /v1/checkout/sessions/:id/expire": /^$/,
   "GET /v1/payment_intents": /^(created\[(gte|lte)\]|customer|limit|starting_after|expand\[\])$/,
   "GET /v1/payment_intents/:id": /^expand\[\]$/,
+  "GET /v1/charges/:id": /^$/,
   "GET /v1/invoice_payments": /^(invoice|payment\[(type|payment_intent)\]|limit|starting_after)$/,
   "GET /v1/invoices/:id": /^expand\[\]$/,
+  "POST /v1/invoices":
+    /^(customer|collection_method|auto_advance|pending_invoice_items_behavior|default_payment_method|statement_descriptor|description|metadata\[bluebox\])$/,
+  "DELETE /v1/invoices/:id": /^$/,
+  "POST /v1/invoices/:id/finalize": /^auto_advance$/,
+  "POST /v1/invoices/:id/pay": /^(off_session|payment_method)$/,
+  "POST /v1/invoices/:id/void": /^$/,
+  "POST /v1/invoiceitems": /^(customer|invoice|pricing\[price\])$/,
+  "GET /v1/customers/:id": /^$/,
   "GET /v1/disputes": /^(payment_intent|created\[(gte|lte)\]|limit|starting_after)$/,
   "GET /v1/refunds": /^(payment_intent|created\[(gte|lte)\]|limit|starting_after)$/,
   "GET /v1/subscriptions": /^(customer|status|limit|starting_after)$/,
@@ -83,7 +92,7 @@ const ALLOWED_FIELDS: Readonly<Record<string, RegExp>> = {
   "DELETE /v1/subscriptions/:id": /^$/,
   "POST /v1/subscriptions/:id": /^cancel_at_period_end$/,
   "POST /v1/billing_portal/configurations":
-    /^features\[(customer_update|invoice_history|payment_method_update|subscription_cancel)\](\[(enabled|mode)\]|\[allowed_updates\]\[\d\])$/,
+    /^business_profile\[headline\]$|^features\[(customer_update|invoice_history|payment_method_update|subscription_cancel)\](\[(enabled|mode)\]|\[allowed_updates\]\[\d\])$/,
   "POST /v1/billing_portal/sessions": /^(customer|configuration|return_url)$/,
 };
 
@@ -94,6 +103,8 @@ export class FakeStripe {
   checkoutPage = "https://checkout.stripe.com/c/pay/";
   portalPage = "https://billing.stripe.com/p/session/";
   down = false;
+  card: "pays" | "says no" | "asks for the person" = "pays";
+  inFlight = 0;
   cutAfter: string | undefined;
   secondsAgo = 0;
 
@@ -129,12 +140,10 @@ export class FakeStripe {
   });
 
   constructor() {
-    this.addPrice("price_link", 500, true);
-    this.addPrice("price_starter", 900, true);
-    this.addPrice("price_creator", 1900, true);
-    this.addPrice("price_studio", 3900, true);
+    this.addPrice("price_bluebox", 999, true);
     this.addPrice("price_topup10", 1000, false);
     this.addPrice("price_topup25", 2500, false);
+    this.addPrice("price_topup100", 10_000, false);
     this.addPrice("price_elsewhere", 2000, false);
   }
 
@@ -253,6 +262,7 @@ export class FakeStripe {
         latest_invoice: null,
         livemode: false,
         metadata: {},
+        default_payment_method: this.next("pm"),
         price: line.price,
         status: "active",
       });
@@ -263,6 +273,7 @@ export class FakeStripe {
         total_details: details,
         subscription: subscription.id,
         invoice: invoice.id,
+        paidWith: payment.id,
       });
       return {
         payment,
@@ -273,7 +284,13 @@ export class FakeStripe {
         ],
       };
     }
-    const payment = this.charge(session.customer as string, total, currency, options.later === true ? "processing" : "succeeded");
+    const payment = this.charge(
+      session.customer as string,
+      total,
+      currency,
+      options.later === true ? "processing" : "succeeded",
+      `SHARED* ${String(session.onTheBill)}`,
+    );
     const paid = this.change(sessionId, {
       ...done,
       payment_status: options.later === true ? "unpaid" : "paid",
@@ -289,6 +306,19 @@ export class FakeStripe {
     };
   }
 
+  refuseCard(sessionId: string, reason: "highest_risk_level" | "previously_declined" | "generic_decline"): StripeMessage {
+    const { customer, currency, amount_total: amount } = this.get(sessionId);
+    const payment = this.charge(customer as string, amount as number, currency as string, "requires_payment_method");
+    const outcome =
+      reason === "generic_decline"
+        ? { type: "issuer_declined", reason, network_status: "declined_by_network", risk_level: "normal" }
+        : { type: "blocked", reason, network_status: "not_sent_to_network", risk_level: reason === "highest_risk_level" ? "highest" : "normal" };
+    return this.message(
+      "charge.failed",
+      this.change(payment.latest_charge as string, { status: "failed", paid: false, captured: false, amount_captured: 0, failure_code: "card_declined", outcome }),
+    );
+  }
+
   clear(paymentId: string): StripeMessage {
     const payment = this.change(paymentId, { status: "succeeded", amount_received: this.get(paymentId).amount });
     const session = this.all("checkout.session").find((candidate) => candidate.payment_intent === paymentId);
@@ -299,6 +329,10 @@ export class FakeStripe {
     const subtotal = this.get(this.get(subscriptionId).price as string).unit_amount as number;
     const { invoice, payment } = this.bill(subscriptionId, { subtotal, tax: 0, total: subtotal, billingReason: "subscription_cycle" });
     return { payment, messages: [this.message("invoice.paid", invoice), this.message("payment_intent.succeeded", payment)] };
+  }
+
+  renewalRefused(subscriptionId: string): StripeMessage {
+    return this.message("customer.subscription.updated", this.change(subscriptionId, { status: "past_due" }));
   }
 
   refund(paymentId: string, amount: number): readonly StripeMessage[] {
@@ -353,7 +387,7 @@ export class FakeStripe {
   }
 
   cancelLater(subscriptionId: string): StripeMessage {
-    return this.message("customer.subscription.updated", this.change(subscriptionId, { cancel_at_period_end: true }));
+    return this.message("customer.subscription.updated", this.change(subscriptionId, { cancel_at: this.now() + MONTH }));
   }
 
   private next(start: string): string {
@@ -366,7 +400,13 @@ export class FakeStripe {
     return thing;
   }
 
-  private charge(customer: string, amount: number, currency: string, status: "succeeded" | "processing"): Thing {
+  private charge(
+    customer: string,
+    amount: number,
+    currency: string,
+    status: "succeeded" | "processing" | "requires_payment_method",
+    onTheBill = "BLUEBOX",
+  ): Thing {
     const paymentId = this.next("pi");
     const charge = this.put({
       id: this.next("ch"),
@@ -375,12 +415,14 @@ export class FakeStripe {
       amount,
       amount_captured: amount,
       amount_refunded: 0,
+      calculated_statement_descriptor: onTheBill,
       captured: true,
       currency,
       customer,
       disputed: false,
       livemode: false,
       metadata: {},
+      outcome: { type: "authorized", reason: null, network_status: "approved_by_network", risk_level: "normal" },
       paid: true,
       payment_intent: paymentId,
       refunded: false,
@@ -493,7 +535,7 @@ export class FakeStripe {
   }
 
   private shown(thing: Thing, expand: readonly string[]): unknown {
-    const { bought, managed: _managed, for: _for, price: _price, ...rest } = thing;
+    const { bought, managed: _managed, for: _for, price: _price, onTheBill: _onTheBill, paidWith: _paidWith, ...rest } = thing;
     if (thing.object === "payment_intent" && expand.includes("latest_charge") && typeof thing.latest_charge === "string") {
       return { ...rest, latest_charge: this.shown(this.get(thing.latest_charge), []) };
     }
@@ -529,7 +571,7 @@ export class FakeStripe {
     const from = Number(fields.get("created[gte]") ?? "0");
     const to = Number(fields.get("created[lte]") ?? "9999999999");
     const paymentOf = (thing: Thing) =>
-      object === "invoice_payment" ? (thing.payment as { payment_intent: string }).payment_intent : thing.payment_intent;
+      object === "invoice_payment" ? (thing.payment as { payment_intent: string }).payment_intent : (thing.payment_intent ?? thing.paidWith);
     const matches = this.all(object).filter(
       (thing) =>
         thing.created >= from &&
@@ -585,6 +627,10 @@ export class FakeStripe {
       return refuse(400, "parameter_unknown", `Received unknown parameter: ${unknown}`);
     }
     const onceKey = request.headers["idempotency-key"];
+    if (this.inFlight > 0 && typeof onceKey === "string" && method === "POST") {
+      this.inFlight -= 1;
+      return refuse(409, "idempotency_key_in_use", "There is currently another in-progress request using this Idempotent Key.");
+    }
     const before = typeof onceKey === "string" ? this.once.get(onceKey) : undefined;
     if (before !== undefined) {
       return before.question === `${route} ${body}`
@@ -611,8 +657,36 @@ export class FakeStripe {
     switch (route) {
       case "POST /v1/customers":
         return ok(
-          this.put({ id: this.next("cus"), object: "customer", created: this.now(), email: fields.get("email"), livemode: false }),
+          this.put({
+            id: this.next("cus"),
+            object: "customer",
+            created: this.now(),
+            email: fields.get("email"),
+            invoice_settings: {
+              custom_fields: [{ name: fields.get("invoice_settings[custom_fields][0][name]"), value: fields.get("invoice_settings[custom_fields][0][value]") }],
+              default_payment_method: null,
+              footer: fields.get("invoice_settings[footer]"),
+            },
+            livemode: false,
+          }),
         );
+      case "POST /v1/invoices":
+        return ok(this.draft(fields));
+      case "DELETE /v1/invoices/:id": {
+        const draft = this.get(id ?? "");
+        this.things.delete(draft.id);
+        return { status: 200, body: { id: draft.id, object: "invoice", deleted: true } };
+      }
+      case "POST /v1/invoiceitems":
+        return ok(this.putOnTheBill(fields));
+      case "POST /v1/invoices/:id/finalize":
+        return ok(this.change(id ?? "", { status: "open" }));
+      case "POST /v1/invoices/:id/void":
+        return this.get(id ?? "").status === "open"
+          ? ok(this.change(id ?? "", { status: "void" }))
+          : refuse(400, "invoice_not_open", "You can only pass in open invoices.");
+      case "POST /v1/invoices/:id/pay":
+        return this.payBill(this.get(id ?? ""));
       case "POST /v1/products":
         return ok(
           this.put({
@@ -621,9 +695,13 @@ export class FakeStripe {
             created: this.now(),
             active: true,
             name: fields.get("name"),
+            description: fields.get("description"),
+            statement_descriptor: fields.get("statement_descriptor"),
             metadata: { bluebox: fields.get("metadata[bluebox]") },
           }),
         );
+      case "POST /v1/products/:id":
+        return ok(this.change(id ?? "", Object.fromEntries(fields)));
       case "POST /v1/prices":
         return ok(
           this.addPrice(
@@ -639,6 +717,8 @@ export class FakeStripe {
         const endpoint = { id: this.next("we"), object: "webhook_endpoint", created: this.now(), url: fields.get("url"), status: "enabled", enabled_events: events };
         return { status: 200, body: { ...this.put(endpoint), secret: FAKE_WEBHOOK_SECRET } };
       }
+      case "POST /v1/webhook_endpoints/:id":
+        return ok(this.change(id ?? "", { enabled_events: [...fields.values()] }));
       case "POST /v1/checkout/sessions":
         return this.openSession(fields);
       case "POST /v1/checkout/sessions/:id/expire":
@@ -646,7 +726,7 @@ export class FakeStripe {
           ? ok(this.change(id ?? "", { status: "expired", url: null }))
           : refuse(400, "checkout_session_not_open", "Only open sessions can be expired.");
       case "POST /v1/subscriptions/:id":
-        return ok(this.change(id ?? "", { cancel_at_period_end: fields.get("cancel_at_period_end") === "true" }));
+        return ok(this.change(id ?? "", { cancel_at_period_end: fields.get("cancel_at_period_end") === "true", cancel_at: this.now() + MONTH }));
       case "DELETE /v1/subscriptions/:id":
         return ok(this.change(id ?? "", { status: "canceled", canceled_at: this.now(), ended_at: this.now() }));
       case "POST /v1/billing_portal/configurations":
@@ -694,6 +774,83 @@ export class FakeStripe {
     }
   }
 
+  private draft(fields: URLSearchParams): Thing {
+    return this.put({
+      id: this.next("in"),
+      object: "invoice",
+      created: this.now(),
+      amount_due: 0,
+      auto_advance: false,
+      billing_reason: "manual",
+      currency: "usd",
+      customer: this.get(fields.get("customer") ?? "").id,
+      default_payment_method: fields.get("default_payment_method"),
+      lines: { object: "list", data: [], has_more: false, url: "/v1/invoices/lines" },
+      livemode: false,
+      metadata: { bluebox: fields.get("metadata[bluebox]") },
+      parent: null,
+      statement_descriptor: fields.get("statement_descriptor"),
+      status: "draft",
+      total: 0,
+      total_discount_amounts: [],
+    });
+  }
+
+  private putOnTheBill(fields: URLSearchParams): Thing {
+    const price = this.get(fields.get("pricing[price]") ?? "");
+    const bill = this.get(fields.get("invoice") ?? "");
+    const amount = price.unit_amount as number;
+    const line = {
+      id: this.next("il"),
+      object: "line_item",
+      amount,
+      currency: "usd",
+      parent: { type: "invoice_item_details", invoice_item_details: { invoice_item: "ii_fake", proration: false }, subscription_item_details: null },
+      period: { start: this.now(), end: this.now() },
+      pricing: { price_details: { price: price.id, product: price.product }, type: "price_details", unit_amount_decimal: String(amount) },
+      quantity: 1,
+    };
+    this.change(bill.id, { amount_due: amount, total: amount, lines: { object: "list", data: [line], has_more: false, url: "/v1/invoices/lines" } });
+    return this.put({ id: this.next("ii"), object: "invoiceitem", created: this.now(), amount, currency: "usd", customer: bill.customer, invoice: bill.id });
+  }
+
+  private payBill(bill: Thing): Answer {
+    if (bill.status === "paid") {
+      return refuse(400, "invoice_already_paid", "Invoice is already paid");
+    }
+    if (bill.status !== "open") {
+      return refuse(400, "invoice_not_open", "This invoice can no longer be paid");
+    }
+    if (this.card !== "pays") {
+      const isStopped = this.card === "asks for the person";
+      return {
+        status: 402,
+        body: {
+          error: isStopped
+            ? { type: "card_error", code: "authentication_required", decline_code: "authentication_required", message: "Your card was declined. This transaction requires authentication." }
+            : { type: "card_error", code: "card_declined", decline_code: "generic_decline", message: "Your card was declined." },
+        },
+      };
+    }
+    const amount = bill.total as number;
+    const payment = this.charge(bill.customer as string, amount, "usd", "succeeded", String(bill.statement_descriptor));
+    this.put({
+      id: this.next("inpay"),
+      object: "invoice_payment",
+      created: this.now(),
+      amount_paid: amount,
+      amount_requested: amount,
+      currency: "usd",
+      invoice: bill.id,
+      is_default: true,
+      livemode: false,
+      payment: { type: "payment_intent", payment_intent: payment.id },
+      status: "paid",
+      status_transitions: { canceled_at: null, paid_at: this.now() },
+    });
+    return { status: 200, body: this.shown(this.change(bill.id, { amount_paid: amount, status: "paid" }), []) };
+  }
+
   private openSession(fields: URLSearchParams): Answer {
     const price = this.get(fields.get("line_items[0][price]") ?? "");
     const mode = fields.get("mode");
@@ -702,6 +859,9 @@ export class FakeStripe {
     }
     if (!(fields.get("success_url") ?? "").startsWith("http") || this.get(fields.get("customer") ?? "").object !== "customer") {
       return refuse(400, "parameter_missing", "success_url and customer are needed.");
+    }
+    if (mode === "subscription" && [...fields.keys()].some((name) => name.startsWith("payment_intent_data"))) {
+      return refuse(400, "parameter_invalid", "You can not pass `payment_intent_data` in `subscription` mode.");
     }
     const secondsOpen = Number(fields.get("expires_at") ?? Date.now() / 1_000 + LONGEST_ORDER_SECONDS) - Date.now() / 1_000;
     if (secondsOpen < SHORTEST_ORDER_SECONDS || secondsOpen > LONGEST_ORDER_SECONDS) {
@@ -718,6 +878,9 @@ export class FakeStripe {
           amount_subtotal: price.unit_amount,
           amount_total: price.unit_amount,
           bought: { price: price.id, quantity: Number(fields.get("line_items[0][quantity]")) },
+          custom_text: { submit: fields.has("custom_text[submit][message]") ? { message: fields.get("custom_text[submit][message]") } : null },
+          branding_settings: { display_name: fields.get("branding_settings[display_name]") ?? "the name of the account" },
+          onTheBill: fields.get("payment_intent_data[statement_descriptor_suffix]"),
           cancel_url: fields.get("cancel_url"),
           client_reference_id: fields.get("client_reference_id"),
           currency: price.currency,

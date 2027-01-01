@@ -5,6 +5,7 @@ const STARTS_AFTER = 22;
 const DRAFT_AFTER = 5;
 const ENDS_AFTER = 10;
 const MISSES_NOTHING = 15;
+const GOES_ON_AFTER = 10;
 
 interface Part {
   readonly words: string;
@@ -28,14 +29,23 @@ function sentencesOf(part: Part): readonly Sentence[] {
   });
 }
 
-export function createPretendEars(line: { readonly step: () => number; readonly parts: () => readonly Part[]; readonly change: ((words: string) => string) | undefined }) {
+export function createPretendEars(line: {
+  readonly step: () => number;
+  readonly parts: () => readonly Part[];
+  readonly change: ((words: string) => string) | undefined;
+  readonly endTurns: boolean;
+  readonly lateSteps: number;
+  readonly wordsLateSteps: number;
+}) {
   const known = new Map<Part, readonly Sentence[]>();
   const played = new Set<number>();
+  const cutAt = new Map<Sentence, { readonly words: number; readonly step: number }>();
   const heard: string[] = [];
   let tell: ((heard: LiveHeard) => void) | undefined;
   let isOpen = false;
   let words: readonly string[] = [];
   let since = 0;
+  let restsAt = Number.POSITIVE_INFINITY;
 
   const endTheTurn = () => {
     if (!isOpen) return;
@@ -51,12 +61,27 @@ export function createPretendEars(line: { readonly step: () => number; readonly 
     }
   };
 
-  const heardOf = ({ words: text, fromStep, toStep }: Sentence): string => {
+  const heardOf = (sentence: Sentence): string => {
+    const { words: text, fromStep, toStep } = sentence;
     const steps = Array.from({ length: toStep - fromStep }, (_, i) => fromStep + i);
     const first = steps.findIndex((step) => played.has(step));
     if (first < 0) return "";
     const tokens = text.split(" ");
-    return first <= MISSES_NOTHING ? text : tokens.slice(Math.ceil((first / steps.length) * tokens.length)).join(" ");
+    const missed = first <= MISSES_NOTHING ? 0 : Math.ceil((first / steps.length) * tokens.length);
+    return tokens.slice(Math.max(missed, cutAt.get(sentence)?.words ?? 0)).join(" ");
+  };
+
+  const cutTheTurn = () => {
+    const now = line.step() - line.lateSteps - line.wordsLateSteps;
+    for (const sentence of [...known.values()].flat()) {
+      const { fromStep, toStep } = sentence;
+      if (!isOpen || now <= fromStep || now >= toStep + DRAFT_AFTER) continue;
+      const tokens = heardOf(sentence).split(" ");
+      const soFar = Math.floor(((now - fromStep) / (toStep - fromStep)) * tokens.length);
+      words = [...words, ...tokens.slice(0, soFar)];
+      cutAt.set(sentence, { words: (cutAt.get(sentence)?.words ?? 0) + soFar, step: now });
+    }
+    endTheTurn();
   };
 
   const listen: Listen = (onHeard) => {
@@ -66,7 +91,11 @@ export function createPretendEars(line: { readonly step: () => number; readonly 
         const now = line.step();
         for (let back = Math.round(sound.length / SAMPLES_A_STEP) - 1; back >= 0; back -= 1) played.add(now - back);
       },
-      rest: endTheTurn,
+      rest: () => {
+        const lateSteps = line.lateSteps + line.wordsLateSteps;
+        if (lateSteps === 0) cutTheTurn();
+        else restsAt = line.step() + lateSteps;
+      },
       close: () => {
         tell = undefined;
       },
@@ -83,25 +112,35 @@ export function createPretendEars(line: { readonly step: () => number; readonly 
       tell = undefined;
     },
     hear: () => {
-      const now = line.step();
+      if (line.step() >= restsAt) {
+        restsAt = Number.POSITIVE_INFINITY;
+        cutTheTurn();
+      }
+      const now = line.step() - line.lateSteps;
       if (!played.has(now)) return;
       for (const part of line.parts()) if (part.words !== "" && !known.has(part)) known.set(part, sentencesOf(part));
       const sentences = [...known.values()].flat();
       for (const sentence of sentences) {
         const { fromStep, toStep } = sentence;
-        if (now === Math.min(fromStep + STARTS_AFTER, toStep + DRAFT_AFTER) && !isOpen && heardOf(sentence) !== "") {
+        const cut = cutAt.get(sentence);
+        const startsAt = cut === undefined ? fromStep + STARTS_AFTER : cut.step + GOES_ON_AFTER;
+        if (now === Math.min(startsAt, toStep + DRAFT_AFTER) && !isOpen && heardOf(sentence) !== "") {
           isOpen = true;
           since = now;
           tell?.({ kind: "began" });
         }
-        if (now === toStep + DRAFT_AFTER) {
+      }
+      const written = now - line.wordsLateSteps;
+      for (const sentence of sentences) {
+        const { toStep } = sentence;
+        if (written === toStep + DRAFT_AFTER) {
           const text = heardOf(sentence);
           if (text === "") continue;
           words = [...words, text];
-          tell?.({ kind: "draft", words: words.join(" ") });
+          if (line.endTurns) tell?.({ kind: "draft", words: words.join(" ") });
         }
-        const isAnotherTalking = sentences.some((other) => other.part !== sentence.part && other.fromStep <= now && now < other.toStep);
-        if (now === toStep + ENDS_AFTER && !isAnotherTalking && since < now) endTheTurn();
+        const isAnotherTalking = sentences.some((other) => (other.part !== sentence.part || line.wordsLateSteps > 0) && other !== sentence && other.fromStep <= now && written < other.toStep);
+        if (written === toStep + ENDS_AFTER && line.endTurns && !isAnotherTalking && since < now) endTheTurn();
       }
     },
   };

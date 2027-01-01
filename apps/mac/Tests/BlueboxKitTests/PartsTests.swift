@@ -1,4 +1,5 @@
 // spec/mac/index.md, "Story: Get this Mac ready without Terminal / The app brings its own parts and keeps the yes that a person gave"
+import Darwin
 import Foundation
 import Testing
 
@@ -12,7 +13,10 @@ final class Folder {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
-    deinit { try? FileManager.default.removeItem(at: url) }
+    deinit {
+        if let left = Notebook.read(from: url).program, startOfProcess(left.pid) == left.startedAt { kill(left.pid, SIGKILL) }
+        try? FileManager.default.removeItem(at: url)
+    }
 
     func write(_ words: String, to path: String, executable: Bool = false) throws {
         let file = url.appending(path: path)

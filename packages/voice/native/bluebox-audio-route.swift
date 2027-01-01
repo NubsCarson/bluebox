@@ -151,10 +151,11 @@ private func printJson(_ object: Any) {
 }
 
 /// While a call is on, macOS turns down everything that other programs play into the microphone of the call, and the voice
-/// of the AI is one of them. BlackHole has a hidden second end that leads to the same microphone and stays loud.
+/// of the AI is one of them. The Bluebox sound and BlackHole have a hidden second end that leads to the same microphone and stays loud.
 private func farEnd(of device: AudioDeviceInfo) -> AudioObjectID? {
-    guard device.uid.hasPrefix("BlackHole"), device.uid.hasSuffix("_UID") else { return nil }
-    var uid = "\(device.uid.dropLast(4))_2_UID" as CFString
+    let isBlackHole = device.uid.hasPrefix("BlackHole") && device.uid.hasSuffix("_UID")
+    guard isBlackHole || device.uid == "dev.bluebox.sound" else { return nil }
+    var uid = (isBlackHole ? "\(device.uid.dropLast(4))_2_UID" : "dev.bluebox.sound.far") as CFString
     var address = property(kAudioHardwarePropertyTranslateUIDToDevice)
     var id = AudioObjectID(kAudioObjectUnknown)
     var size = UInt32(MemoryLayout<AudioObjectID>.size)
@@ -181,7 +182,7 @@ private final class ArrivingSound {
     func hasPlayed(_ count: Int) { locked { played = count } }
     func sample(_ at: Int) -> Float { samples[at & (ArrivingSound.room - 1)] }
 
-    func readAll(onArrival: @escaping () -> Void) {
+    func readAll() {
         var bytes = [UInt8](repeating: 0, count: 1 << 16), kept = 0
         while true {
             let count = bytes.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress! + kept, $0.count - kept) }
@@ -197,25 +198,18 @@ private final class ArrivingSound {
             kept = kept + count - whole * 4
             for place in 0..<kept { bytes[place] = bytes[whole * 4 + place] }
             locked { written += whole }
-            onArrival()
         }
         locked { ended = true }
-        onArrival()
     }
 }
 
 /// Plays what arrives on stdin, from the first piece on, and ends with it. When a piece is late, the line is quiet until it comes.
+/// The line is open from the start and quiet until then, so the first piece is heard at once.
 private func play(into id: AudioObjectID, rate: Double) {
     let sound = ArrivingSound()
-    let begun = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+    let done = DispatchSemaphore(value: 0)
     let head = Int(rate * 0.03)
-    Thread.detachNewThread {
-        sound.readAll {
-            let (written, ended) = sound.state()
-            if ended || written >= head { begun.signal() }
-        }
-    }
-    begun.wait()
+    Thread.detachNewThread { sound.readAll() }
     let step = rate / max(sampleRate(id), 1)
     // The call reads this line in small steps. Bigger pieces arrive too late for it, and the voice turns into clicks.
     var piece = UInt32(128)
@@ -225,7 +219,8 @@ private func play(into id: AudioObjectID, rate: Double) {
     var proc: AudioDeviceIOProcID?
     checked(
         AudioDeviceCreateIOProcIDWithBlock(&proc, id, nil) { _, _, _, output, _ in
-            let (written, ended) = sound.state()
+            let (arrived, ended) = sound.state()
+            let written = at > 0 || ended || arrived >= head ? arrived : 0
             var next = at
             for buffer in UnsafeMutableAudioBufferListPointer(output) {
                 guard let bytes = buffer.mData, buffer.mNumberChannels > 0 else { continue }
@@ -289,7 +284,7 @@ private func run() {
     }
 
     if args.first == "--far-end", args.count == 2 || args.count == 3 {
-        guard let device = resolveDevice(args[1], devices: devices, requireInput: false, requireOutput: true), let id = farEnd(of: device) else {
+        guard let device = resolveDevice(args[1], devices: devices, requireInput: false, requireOutput: false), let id = farEnd(of: device) else {
             fail("\(args[1]) has no second end")
         }
         if args.count == 3 {

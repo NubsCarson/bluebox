@@ -1,6 +1,6 @@
 import { mostMetersAway, whoCounts } from "../../gen/cloud__find.ts";
 import { isEveryday, isFiller } from "./wanted.ts";
-import { isOneSlipAway, slipsOf, tight, wordsOf, type Word } from "./words.ts";
+import { isOneSlipAway, isTwoSlipsAway, slipsOf, tight, wordsOf, type Word } from "./words.ts";
 
 export interface Point {
   readonly lat: number;
@@ -25,6 +25,7 @@ export interface Reading {
   readonly rests: readonly (readonly Word[])[];
   readonly isSaid: boolean;
   readonly isSure: boolean;
+  readonly isKnownWell: boolean;
   readonly weight: number;
 }
 
@@ -45,7 +46,8 @@ const NICKNAMES: ReadonlyMap<string, readonly [string, string]> = new Map(
 dc washington DC,washingtondc washington DC,philly philadelphia PA,philli philadelphia PA,vegas lasvegas NV,nola neworleans LA,atl atlanta GA,chitown chicago IL,okc oklahomacity OK,slc saltlakecity UT,stl stlouis MO,
 stlouie stlouis MO,indy indianapolis IN,cincy cincinnati OH,cinci cincinnati OH,jax jacksonville FL,pdx portland OR,abq albuquerque NM,atx austin TX,htx houston TX,huston houston TX,dtx dallas TX,ftw ftworth TX,
 stpete stpetersburg FL,stpetersberg stpetersburg FL,cosprings coloradosprings CO,colosprings coloradosprings CO,nash nashville TN,msp minneapolis MN,mpls minneapolis MN,rva richmond VA,sanantone sanantonio TX,
-pittsburg pittsburgh PA,pgh pittsburgh PA,cbus columbus OH,cle cleveland OH,det detroit MI,phx phoenix AZ,ftlaud ftlauderdale FL,sandiago sandiego CA,cincinatti cincinnati OH,cincinnatti cincinnati OH,bmore baltimore MD`
+pittsburg pittsburgh PA,pgh pittsburgh PA,cbus columbus OH,cle cleveland OH,det detroit MI,phx phoenix AZ,ftlaud ftlauderdale FL,sandiago sandiego CA,cincinatti cincinnati OH,cincinnatti cincinnati OH,bmore baltimore MD,
+ssf southsanfrancisco CA,southsf southsanfrancisco CA,southsanfran southsanfrancisco CA,southcity southsanfrancisco CA,noho northhollywood CA,weho westhollywood CA,nlv northlasvegas NV,bklyn brooklyn NY`
     .split(",")
     .map((line) => {
       const [nickname = "", name = "", state = ""] = line.trim().split(" ");
@@ -58,10 +60,14 @@ const BESIDE: ReadonlySet<string> = new Set(["in", "near", "around", "outside", 
 const TO_BESIDE: ReadonlySet<string> = new Set(["close", "next", "nearest", "closest"]);
 const AT: ReadonlySet<string> = new Set(["by", "at", "from"]);
 const PARTS: ReadonlySet<string> = new Set("downtown uptown midtown greater metro old city town area north south east west northern southern suburban suburbs".split(" "));
+const OFTEN_IN_A_NAME: ReadonlySet<string> = new Set(["city", "town", "area"]);
+const NO_WORD: Word = { key: "", isAfterComma: false };
+const DIRECTIONS: Readonly<Record<string, string>> = { n: "north", no: "north", s: "south", so: "south", e: "east", w: "west" };
 const COUNTRY: ReadonlySet<string> = new Set(["usa", "us", "america", "unitedstates"]);
 const LONGEST_PLACE = 7;
 const LONGEST_TYPO = 4;
 const SHORTEST_TYPO = 5;
+const SHORTEST_BESIDE = 4;
 const BIG = 5_000;
 export const METERS_A_DEGREE = 111_320;
 
@@ -74,6 +80,17 @@ export function isBeside(words: readonly Word[], at: number): boolean {
 /** @throws {never} */
 export function labelOf({ name, town, stateName }: Pick<Area, "name" | "town" | "stateName">): string {
   return [name, town === name ? "" : town, stateName].filter((part) => part !== "").join(", ");
+}
+
+/** @throws {never} */
+export function isPartOfLabel(word: string, label: string, mayHaveASlip = true): boolean {
+  const keys = wordsOf(label).map(({ key }) => key);
+  const all = keys.join("");
+  const [nickname] = NICKNAMES.get(word) ?? [];
+  const saysTheState = Object.hasOwn(STATES, word) && Object.entries(STATES).some(([name, code]) => code === STATES[word] && name.length > 2 && all.endsWith(name));
+  const isLikeOne = keys.some((key) => key === word || (mayHaveASlip && key.length >= SHORTEST_BESIDE && (isOneSlipAway(word, key) || isTwoSlipsAway(word, key))));
+  const isJoined = keys.some((_, from) => keys.some((__, to) => to > from && keys.slice(from, to + 1).join("") === word));
+  return isLikeOne || isJoined || saysTheState || (nickname !== undefined && all.startsWith(nickname));
 }
 
 /** @throws {never} */
@@ -98,8 +115,28 @@ function spans(words: readonly Word[], longest: number): readonly (readonly [num
 }
 
 /** @throws {never} */
+function inFull(words: readonly Word[]): readonly Word[] {
+  return words.map((word) => ({ ...word, key: DIRECTIONS[word.key] ?? word.key }));
+}
+
+// spec/cloud/find.md, "Story: Find a business's number / The list is one month of Overture, and a broken or half loaded one never opens"
+/** @throws {never} */
+export function keyOfATown(town: string, state: string): string {
+  const words = wordsOf(town);
+  const [name, inState] = NICKNAMES.get(tight(words)) ?? [];
+  return name !== undefined && inState === state ? name : tight(inFull(words));
+}
+
+/** @throws {never} */
+export function withDirections(words: readonly Word[], known: Known): readonly Word[] {
+  const full = inFull(words);
+  const isPartOfATown = (at: number) => spans(full.slice(at), LONGEST_PLACE).some(([start, end]) => start === 0 && end > 1 && (known.get(tight(full.slice(at, at + end))) ?? []).some(({ isTown }) => isTown === 1));
+  return words.map((word, at) => (full[at]?.key !== word.key && isPartOfATown(at) ? (full[at] ?? word) : word));
+}
+
+/** @throws {never} */
 export function keysToKnow(texts: readonly (readonly Word[])[]): readonly string[] {
-  const keys = texts.flatMap((words) => spans(words, LONGEST_PLACE).map(([start, end]) => tight(words.slice(start, end))));
+  const keys = [...texts, ...texts.map(inFull)].flatMap((words) => spans(words, LONGEST_PLACE).map(([start, end]) => tight(words.slice(start, end))));
   return [...new Set(keys.flatMap((key) => [key, NICKNAMES.get(key)?.[0] ?? key]))];
 }
 
@@ -120,7 +157,7 @@ export function withTypos(known: Known, typed: Iterable<string>, areas: readonly
   const all = new Map(known);
   for (const key of typed) {
     const longer = areas.filter((area) => area.key.startsWith(key));
-    const slipped = areas.filter((area) => isOneSlipAway(key, area.key));
+    const slipped = areas.filter((area) => isOneSlipAway(key, area.key) && key !== `${area.key}s`);
     const meant = longer.length > 0 ? longer : slipped;
     if (meant.length > 0) all.set(key, [...new Set(meant)]);
   }
@@ -198,12 +235,13 @@ export function areasCalled(text: readonly Word[], known: Known, home: Area | un
     return { areas: NICKNAMES.has(key) ? calledSo(key, undefined, known) : [], saysState: true };
   }
   const whole = calledSo(key, undefined, known);
-  if (whole.length > 0) return { areas: whole, saysState: false };
+  if (whole[0]?.isTown === 1) return { areas: whole, saysState: false };
   for (const length of [3, 2, 1]) {
     const saysIt = stateAtTheEnd(words, length);
     const areas = saysIt === undefined ? [] : named(words.slice(0, -length), saysIt, known);
-    if (areas.length > 0) return { areas, saysState: true };
+    if (areas.length > 0 && (whole.length === 0 || areas[0]?.isTown === 1)) return { areas, saysState: true };
   }
+  if (whole.length > 0) return { areas: whole, saysState: false };
   const sights = sightIn(words, undefined, known);
   return sights.length > 0 ? { areas: sights, saysState: true } : { areas: words.length === 0 ? [] : named(words, undefined, known), saysState: false };
 }
@@ -260,7 +298,12 @@ export function beforeAPlace(words: readonly Word[]): readonly Word[] | undefine
 // spec/cloud/find.md, "Story: Find a business's number / A place is understood however it is written, and the person's own state comes first"
 /** @throws {never} */
 export function readingsOf(words: readonly Word[], known: Known, home: Area | undefined, isTypo: (key: string) => boolean): readonly Reading[] {
-  return spans(words, LONGEST_PLACE)
+  const places = spans(words, LONGEST_PLACE);
+  const towns = places.flatMap(([from, to]) => {
+    const areas = to - from > 1 ? calledSo(tight(words.slice(from, to)), undefined, known).filter(({ isTown }) => isTown === 1) : [];
+    return areas.length === 0 ? [] : [{ from, to, isNear: home === undefined || areas.some((area) => area.state === home.state || metersBetween(home, area) <= mostMetersAway) }];
+  });
+  return places
     .flatMap(([start, end]): Reading[] => {
       const span = words.slice(start, end);
       const key = tight(span);
@@ -268,7 +311,8 @@ export function readingsOf(words: readonly Word[], known: Known, home: Area | un
       const [first] = theOnesThatCount(areas, home);
       const beside = besideAt(words, start);
       const isAtTheEnd = words.slice(end).every(isFiller);
-      if (first === undefined || (ONLY_BEHIND.has(key) && beside === undefined && !isAtTheEnd) || (key.length < 3 && STATES[key] !== undefined && beside === undefined && !NICKNAMES.has(key))) return [];
+      const isPartOfALongerName = towns.some(({ from, to, isNear }) => from <= start && start < to && (from < start || end < to) && (isNear || first?.state !== home?.state));
+      if (first === undefined || isPartOfALongerName || (ONLY_BEHIND.has(key) && beside === undefined && !isAtTheEnd) || (key.length < 3 && STATES[key] !== undefined && beside === undefined && !NICKNAMES.has(key))) return [];
       const isAtTheStart = words.slice(0, start).every(isFiller);
       const isBetweenCommas =
         (words[start]?.isAfterComma === true || isAtTheStart) && (end === words.length || words[end]?.isAfterComma === true) && (start > 0 || end < words.length);
@@ -280,7 +324,8 @@ export function readingsOf(words: readonly Word[], known: Known, home: Area | un
       const before = words.slice(0, beside ?? start);
       const cut = firstBeside(words);
       const rest = [...before, ...words.slice(end)];
-      const rests = [rest, ...(cut > 0 && cut < start ? [words.slice(0, cut)] : [])].filter((some) => some.some(({ key: one }) => one !== ""));
+      const isPartOfTheName = beside === undefined && span.length > 1 && OFTEN_IN_A_NAME.has(span[0]?.key ?? "") && !isFiller(before.at(-1) ?? NO_WORD) && !known.has(key);
+      const rests = [...(isPartOfTheName ? [[...before, ...span.slice(0, 1), ...words.slice(end)]] : []), rest, ...(cut > 0 && cut < start ? [words.slice(0, cut)] : [])].filter((some) => some.some(({ key: one }) => one !== ""));
       return [
         {
           key,
@@ -288,6 +333,7 @@ export function readingsOf(words: readonly Word[], known: Known, home: Area | un
           rests: first.isTown === 0 && (rests.length === 0 || areasCalled(rest, known, home).areas.length > 0) ? [wordsOf(first.name)] : rests.length === 0 ? [words] : rests,
           isSaid,
           isSure: isSaid || (saysState && span.length > 1) || isHome || (isAtTheEnd && isKnownWell),
+          isKnownWell,
           weight:
             (isSaid ? 32 : 0) +
             (saysState && span.length > 1 ? 8 : 0) +

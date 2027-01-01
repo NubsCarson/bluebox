@@ -1,6 +1,6 @@
 // spec/call/quick.md, "Story: Answer at once, and only when they are done"
 import { describe, expect, test } from "vitest";
-import { LINES_OF_A_TALK } from "../src/live-call.ts";
+import { LINES_OF_A_TALK, afterSayingItTwice } from "../src/live-call.ts";
 import { HostedTrouble } from "../src/hosted.ts";
 import { OPENING, pretendCall, type Reply } from "./live-talk-rig.ts";
 
@@ -8,7 +8,7 @@ const BROKEN = new Error("The line to the service broke.");
 const { moment, stillThere, isItSettled, goodbye, sayAgain, sorryGoodbye } = LINES_OF_A_TALK;
 
 describe('a draft may be made early, but only a turn that is over is answered, and only once (spec/call/quick.md, "Story: Answer at once, and only when they are done")', () => {
-  test('the AI sentence is first, whatever is heard before it and however fast the brain is (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+  test('the first sentence is first, whatever is heard before it and however fast the brain is (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall({ brainMs: 10, voiceMs: 10, answersThem: false });
     call.theySay("Luigi's, good evening.");
     call.theySay("Hello? Is anybody there?");
@@ -144,6 +144,19 @@ describe('they get through when they talk over Bluebox, and a short mhm does not
     expect(call.heard).toHaveLength(3);
   });
 
+  test('it counts how long they talk from the start of the answer, not from its last sentence (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+    const call = pretendCall({ brain: () => ({ sentences: ["I don't have the date of her birthday.", long] }) });
+    await call.openIt();
+    call.theySay("What is it about?");
+    while (call.wordsHeard().at(-1) !== "I don't have the date of her birthday.") await call.run(10);
+    await call.run(1900);
+    const begin = call.clock.now();
+    call.theySay("Sorry, for how many people was that?");
+    await call.run(1000);
+    expect(call.wordsHeard().at(-1)).toBe(long);
+    expect((call.heard.at(-1)?.to ?? 0) - begin).toBeLessThanOrEqual(660);
+  });
+
   test('real words stop it even when they are short (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall({ brain: (_, asked) => answers[asked - 1] ?? {} });
     await call.openIt();
@@ -245,6 +258,28 @@ describe('a goodbye comes only after they settled it, and then Bluebox hangs up 
     expect(call.hungUpAt()).toBeUndefined();
   });
 
+  test('an answer that did not help twice is not said a third time (spec/call/quick.md, "Story: Answer at once, and only when they are done")', () => {
+    const without = { role: "assistant", content: "I don't have that detail, does it work without knowing the guest count?" } as const;
+    const nearlyTheSame = { role: "assistant", content: "I don't have an estimate of the guest count, does it work without knowing that number?" } as const;
+    const asks = { role: "user", content: "How many people?" } as const;
+    expect(afterSayingItTwice([without, asks], "Maya")).toBe("");
+    expect(afterSayingItTwice([without, asks, { role: "assistant", content: "For four." }, asks], "Maya")).toBe("");
+    expect(afterSayingItTwice([asks, without, asks, nearlyTheSame, asks], "Maya")).toContain("you will tell Maya");
+    const offers = { role: "user", content: "It is fine without that. Thursday at three thirty?" } as const;
+    expect(afterSayingItTwice([asks, without, asks, nearlyTheSame, offers], "Maya")).toBe("");
+  });
+
+  test('whoever asks for the same thing in vain a third time gets a goodbye (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+    const call = pretendCall({ brain: (_, asked) => ({ sentences: asked < 3 ? ["I don't have that, does it work without?"] : ["I will tell Rose. Thank you, goodbye."], endCall: asked > 2 }) });
+    await call.openIt();
+    for (let time = 0; time < 3; time += 1) {
+      call.theySay("And for how many people is it?");
+      await call.run(6000);
+    }
+    expect(call.wordsHeard().at(-1)).toBe("I will tell Rose. Thank you, goodbye.");
+    expect(call.hungUpAt()).toBeDefined();
+  });
+
   test('their goodbye gets one, also when the brain forgets it (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall({ brain: () => ({ sentences: ["That is great."] }) });
     await call.openIt();
@@ -290,7 +325,7 @@ describe('a goodbye comes only after they settled it, and then Bluebox hangs up 
     expect(other.hungUpAt()).toBeUndefined();
   });
 
-  test('the last words when the money is gone need no agreement, and nothing is said when nobody has heard the AI sentence (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+  test('the last words when the money is gone need no agreement, and nothing is said when nobody has heard the first sentence (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall();
     await call.openIt();
     call.theySay("And what is the name?");
@@ -399,7 +434,7 @@ describe('nobody waits in silence for long, and on hold nothing is said (spec/ca
     expect(call.wordsHeard()[1]).toBe("Seven thirty works.");
   });
 
-  test('on hold and after they asked it to wait it is silent, and a new person hears the AI sentence first (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+  test('on hold and after they asked it to wait it is silent, and a new person hears the first sentence first (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     const call = pretendCall({ brain: ({ hello }) => ({ sentences: [...(hello === "" ? [] : [hello]), "Sure, I'll wait."] }) });
     await call.openIt();
     call.theySay("One moment, please.");
@@ -411,9 +446,9 @@ describe('nobody waits in silence for long, and on hold nothing is said (spec/ca
     call.talk.nothing();
     await call.run(60_000);
     expect(call.heard).toHaveLength(2);
-    call.talk.somebodyNew("Hello, this is Marco.", "Hi, I'm an AI, calling for Rose.");
+    call.talk.somebodyNew("Hello, this is Marco.", "Hi, I'm calling for Rose.");
     await call.run(5000);
-    expect(call.wordsHeard()[2]).toBe("Hi, I'm an AI, calling for Rose.");
+    expect(call.wordsHeard()[2]).toBe("Hi, I'm calling for Rose.");
   });
 });
 
@@ -424,6 +459,12 @@ describe('it goes on when a part breaks (spec/call/quick.md, "Story: Answer at o
     call.theySay("And what is the name?");
     await call.run(6000);
     expect(call.wordsHeard()[1]).toBe("Seven thirty works.");
+
+    const slowly = pretendCall({ brain: (_, asked) => (asked === 1 ? { breaks: BROKEN, afterMs: 3500 } : { afterMs: 900 }) });
+    await slowly.openIt();
+    slowly.theySay("And what is the name?", { isDrafted: false });
+    await slowly.run(12_000);
+    expect(slowly.wordsHeard()).toEqual([OPENING, moment, "Seven thirty works.", "Could you book it for Rose?"]);
 
     const twice = pretendCall({ brain: () => ({ breaks: BROKEN, afterMs: 50 }) });
     await twice.openIt();

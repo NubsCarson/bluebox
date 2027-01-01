@@ -124,10 +124,12 @@ async function copyMyVoice(): Promise<void> {
   await button("Make my voice").click();
 }
 
-function customer(item: "Starter" | "Creator"): void {
+const PLAN_MONEY = 9_990_000;
+
+function customer(): void {
   standIn.enter("ann@example.com");
-  const plan = { item, paidUntil: 1_800_000_000, ending: false, open: true } as const;
-  standIn.wallet = { ...standIn.wallet, left: item === "Starter" ? 9_000_000 : 19_000_000, plan };
+  const plan = { item: "Bluebox", paidUntil: 1_800_000_000, ending: false, open: true, cardSaidNo: false } as const;
+  standIn.wallet = { ...standIn.wallet, left: PLAN_MONEY, plan };
 }
 
 beforeEach(() => {
@@ -167,15 +169,15 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
 
   test("a new person hears their own voice, then pays once, types and saves the sound", async () => {
     open("/");
-    await expect.element(words("From $9 a month. You hear your voice before you pay.")).toBeVisible();
+    await expect.element(words("$9.99 a month. You hear your voice before you pay.")).toBeVisible();
     await expect.element(words(CALLS_NEED)).toBeVisible();
     await looksRight();
     await page.getByRole("link", { name: "Pricing" }).last().click();
-    for (const price of ["$9", "$19", "$39", "About 90 minutes of speech each month", "About 190 minutes", "About 390 minutes"]) {
+    for (const price of ["$9.99", "About 140 minutes of calls each month", "Or about 99 minutes of typed speech", "All ready voices, and a copy of your own", "$100"]) {
       await expect.element(page.getByText(price, { exact: false }).first()).toBeVisible();
     }
     await page.getByText("Are there limits?").click();
-    await expect.element(words("The highest limit is $25 a day, and $10 a day until seven days after your first payment.")).toBeVisible();
+    await expect.element(words("The highest limit is $25 a day, and $20 a day until seven days after your first payment.")).toBeVisible();
     await expect.element(words("All customers together can use $200 a day.")).toBeVisible();
     expect(page.getByRole("button", { name: /^Pay / }).elements()).toHaveLength(0);
     await looksRight();
@@ -191,6 +193,7 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
     await page.getByLabelText("Code from the email").fill("AAAA-AAAA");
     await button("Sign in").click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("That code did not work. Look at it again, or ask for a new one.");
+    await expect.element(page.getByLabelText("Code from the email")).toHaveValue("AAAA-AAAA");
     await looksRight();
     await button("Send a new code").click();
     await vi.waitFor(() => expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/codes")).toHaveLength(2));
@@ -220,16 +223,17 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
 
     await expect.element(words("Keep your voice")).toBeVisible();
     await looksRight();
-    await button("Pay $9 and start").click();
+    await button("Pay $9.99 and start").click();
     await vi.waitFor(() => expect(left.at(-1)).toContain("/stand-in/stripe?session=cs_"));
     open(`/billing${new URL(left.at(-1) ?? "").search}`);
     await expect.element(words("You're in.")).toBeVisible();
     await expect.element(words("Then it renews.")).toBeVisible();
-    await expect.element(words("To change plans, cancel the one you have")).toBeVisible();
+    await expect.element(words("You have about 140 minutes of calls.")).toBeVisible();
+    for (const more of ["Pay $10", "Pay $25", "Pay $100"]) await expect.element(button(more)).toBeVisible();
     await looksRight();
 
     await link("Type something").click();
-    await expect.element(words("About 90 minutes left")).toBeVisible();
+    await expect.element(words("About 99 minutes left")).toBeVisible();
     await expect.element(button("Speak it")).toBeDisabled();
     await looksRight();
     await page.getByLabelText("Your words").fill("Happy birthday, Grandma!");
@@ -253,21 +257,20 @@ describe.each(SIZES)("On a screen of $width pixels in $scheme colors", ({ width,
   test("a customer adds money, makes a link and a key, approves an agent, takes both away and stops", async () => {
     standIn.enter("ann@example.com");
     open("/billing?item=TopUp10");
-    await expect.element(words("You can add minutes once you have a plan with a voice.")).toBeVisible();
-    await expect.element(button("Pay $39")).toBeVisible();
-    expect(page.getByRole("button", { name: /^Pay / }).elements().map((each) => each.textContent)).toEqual(["Pay $9", "Pay $19", "Pay $39"]);
+    await expect.element(words("You can add more once you have the plan.")).toBeVisible();
+    await expect.element(button("Pay $9.99")).toBeVisible();
+    expect(page.getByRole("button", { name: /^Pay / }).elements().map((each) => each.textContent)).toEqual(["Pay $9.99"]);
     await looksRight();
-    open("/billing?item=Studio");
-    await button("Pay $39").click();
+    await button("Pay $9.99").click();
     await vi.waitFor(() => expect(left).toHaveLength(1));
     standIn.pay("cs_1");
     open("/billing?item=TopUp10");
     await button("Pay $10").click();
     await vi.waitFor(() => expect(left).toHaveLength(2));
     open("/billing?session=cs_2");
-    await expect.element(words("Left to spend: $49")).toBeVisible();
+    await expect.element(words("Left to spend: $19.99, about 280 minutes of calls")).toBeVisible();
     open("/billing?session=cs_2");
-    await expect.element(words("Left to spend: $49")).toBeVisible();
+    await expect.element(words("Left to spend: $19.99, about 280 minutes of calls")).toBeVisible();
 
     open("/account");
     await expect.element(words("Money added").first()).toBeVisible();
@@ -410,16 +413,16 @@ describe("When something goes wrong", () => {
 
   test("a lost answer says so, never repeats the order by itself and leaves the button ready", async () => {
     standIn.enter("ann@example.com");
-    open("/billing?item=Link");
+    open("/billing");
     let orders = 0;
     lose = (request) => {
       if (!request.url.endsWith("/api/cloud/checkout")) return false;
       orders += 1;
       return true;
     };
-    await button("Pay $5").click();
+    await button("Pay $9.99").click();
     await expect.element(words("we do not know if it worked")).toBeVisible();
-    await expect.element(button("Pay $5")).toBeEnabled();
+    await expect.element(button("Pay $9.99")).toBeEnabled();
     expect(orders).toBe(1);
     expect(left).toEqual([]);
   });
@@ -428,8 +431,8 @@ describe("When something goes wrong", () => {
     standIn.enter("ann@example.com");
     const { promise: answered, resolve: answer } = Promise.withResolvers<boolean>();
     lose = (request) => (request.url.endsWith("/api/cloud/checkout") ? answered : false);
-    open("/billing?item=Link");
-    const pay = button("Pay $5");
+    open("/billing");
+    const pay = button("Pay $9.99");
     await expect.element(pay).toBeVisible();
     const element = pay.element() as HTMLButtonElement;
     element.click();
@@ -438,6 +441,76 @@ describe("When something goes wrong", () => {
     answer(false);
     await vi.waitFor(() => expect(left).toHaveLength(1));
     expect(standIn.seen.filter((seen) => seen === "POST /api/cloud/checkout")).toHaveLength(1);
+  });
+
+  // spec/core/plans.md, "Story: See what hosting costs / A quiet hint comes when about 15 minutes of calls are left"
+  test("when little is left the pages say so with the way to add more, and that a full day waits for the next one", async () => {
+    customer();
+    standIn.wallet = { ...standIn.wallet, left: 1_050_000 };
+    open("/account");
+    await expect.element(words("Left to use")).toBeVisible();
+    expect(link("Add more").elements()).toHaveLength(0);
+    standIn.wallet = { ...standIn.wallet, left: 700_000 };
+    open("/account");
+    await expect.element(words("About 10 minutes of calls left.")).toBeVisible();
+    await expect.element(link("Add more")).toHaveAttribute("href", "/plans#more");
+    await looksRight();
+    standIn.wallet = { ...standIn.wallet, left: 90, usedToday: 19_990_000 };
+    open("/plans#more");
+    await expect.element(words("Less than a minute of calls left.")).toBeVisible();
+    await expect.element(words("Your limit for today is nearly reached. You can use $0.01 more today. What you add now works from")).toBeVisible();
+    await expect.element(link("let Bluebox add $10 by itself")).toHaveAttribute("href", "/billing#keep-going");
+    await looksRight();
+    open("/account");
+    await expect.element(page.getByText("Less than a minute of calls", { exact: true })).toBeVisible();
+    standIn.wallet = { ...standIn.wallet, left: 0, usedToday: 0 };
+    open("/billing");
+    await expect.element(words("Your minutes are used up. New ones come on")).toBeVisible();
+    expect(words("Your limit for today is").elements()).toHaveLength(0);
+    await looksRight();
+  });
+
+  // spec/cloud/keep.md, "Story: Let it go on before my minutes run out / It is off until the person switches it on, and no month passes the limit that the person chose"
+  test("keep going is off at the start, says what it may take before it is switched on, and goes off again with one press", async () => {
+    standIn.enter("ann@example.com");
+    open("/billing");
+    await expect.element(words("You have no plan.")).toBeVisible();
+    expect(page.getByRole("region", { name: "Keep going" }).elements()).toHaveLength(0);
+    customer();
+    open("/billing#keep-going");
+    await expect.element(words("This is off.")).toBeVisible();
+    await expect.element(words("you let Bluebox charge the card of your plan $10 each time, at most $30 a month, until you switch it off")).toBeVisible();
+    await looksRight();
+    await button("Switch it on").click();
+    await expect.element(words("This is on. When less than about 15 minutes of calls are left, Bluebox adds $10 by itself. At most $30 a month.")).toBeVisible();
+    const limit = page.getByLabelText("At most each month, in dollars, from 10 to 200");
+    await limit.fill("5");
+    await page.getByRole("region", { name: "Keep going" }).getByRole("button", { name: "Set the limit" }).click();
+    await expect.element(words("Something in this request is missing or wrong.")).toBeVisible();
+    await limit.fill("50");
+    await page.getByRole("region", { name: "Keep going" }).getByRole("button", { name: "Set the limit" }).click();
+    await expect.element(words("At most $50 a month.")).toBeVisible();
+    await looksRight();
+    await button("Switch it off").click();
+    await expect.element(words("This is off.")).toBeVisible();
+    for (const [problem, says] of [
+      ["CardSaidNo", "Your card said no, so nothing was added and this is off now."],
+      ["NeedsYou", "Your bank wants you to confirm the payment yourself"],
+      ["NoCard", "There is no card in your account that we may use"],
+    ] as const) {
+      standIn.wallet = { ...standIn.wallet, keepGoing: { ...standIn.wallet.keepGoing, isOn: false, problem } };
+      open("/billing");
+      await expect.element(words(says)).toBeVisible();
+    }
+    await looksRight();
+    standIn.wallet = { ...standIn.wallet, plan: { ...standIn.wallet.plan, cardSaidNo: true } };
+    open("/account");
+    await expect.element(words("Your card said no for the next month. Put in another one until")).toBeVisible();
+    await looksRight();
+    standIn.wallet = { ...standIn.wallet, plan: { ...standIn.wallet.plan, cardSaidNo: false, ending: true } };
+    open("/billing");
+    await expect.element(words("Cancelled. It works until")).toBeVisible();
+    expect(page.getByRole("region", { name: "Keep going" }).elements()).toHaveLength(0);
   });
 
   test("an unknown payment is not called paid, and can be checked again", async () => {
@@ -453,7 +526,7 @@ describe("When something goes wrong", () => {
 
   test("a disputed, held or overdrawn account says why nothing runs", async () => {
     standIn.enter("ann@example.com");
-    const plan = { item: "Link", paidUntil: 0, ending: false, open: false } as const;
+    const plan = { item: "Bluebox", paidUntil: 0, ending: false, open: false, cardSaidNo: false } as const;
     standIn.wallet = { ...standIn.wallet, left: -5_000_000, frozen: true, disputed: true, plan };
     open("/billing");
     await expect.element(words("This plan is closed. Its payment was given back or is disputed.")).toBeVisible();
@@ -518,8 +591,8 @@ describe("When something goes wrong", () => {
 
   test("moving a link asks first, and shows the new command only until it is used", async () => {
     standIn.enter("ann@example.com");
-    open("/billing?item=Link");
-    await button("Pay $5").click();
+    open("/billing");
+    await button("Pay $9.99").click();
     await vi.waitFor(() => expect(left).toHaveLength(1));
     standIn.pay("cs_1");
     open("/keys");
@@ -577,19 +650,22 @@ describe("When something goes wrong", () => {
     ]);
   });
 
-  test("a limit is read in exact cents, and one that is too high is refused", async () => {
+  test("a limit is read in exact cents, one that is too high is refused, and what was typed stays until it worked", async () => {
     standIn.enter("ann@example.com");
     open("/billing");
     const limit = page.getByLabelText("New limit in dollars");
     await limit.fill("7.505");
     await button("Set the limit").click();
     await expect.element(words("Write an amount in dollars")).toBeVisible();
+    await expect.element(limit).toHaveValue("7.505");
     await limit.fill("26");
     await button("Set the limit").click();
     await expect.element(words("Something in this request is missing or wrong.")).toBeVisible();
+    await expect.element(limit).toHaveValue("26");
     await limit.fill("4.35");
     await button("Set the limit").click();
     await expect.element(words("Your limit is $4.35 a day.")).toBeVisible();
+    await expect.element(limit).toHaveValue("");
     expect(standIn.wallet.dayLimit).toBe(4_350_000);
   });
 
@@ -777,28 +853,8 @@ describe("Making and using a voice", () => {
     expect(standIn.seen.filter((seen) => seen.startsWith("DELETE"))).toEqual([]);
   });
 
-  test("a plan with more voices lets a person add one with a name and choose it when typing", async () => {
-    customer("Creator");
-    standIn.addVoice();
-    open("/voice");
-    await button("Add another voice").click();
-    await chooseRecording(9);
-    await page.getByRole("button", { name: RECORDING }).click();
-    await page.getByLabelText("Name of this voice").fill("Radio voice");
-    await page.getByLabelText(OWN_VOICE).click();
-    await button("Make my voice").click();
-    await expect.element(page.getByRole("heading", { name: "Radio voice" })).toBeVisible();
-    const old = standIn.voices.find(({ name }) => name === "My voice");
-    open("/create");
-    await page.getByLabelText("Voice", { exact: true }).selectOptions("My voice");
-    await page.getByLabelText("Your words").fill("Hello");
-    await button("Speak it").click();
-    await expect.element(link("Save the sound file")).toBeVisible();
-    expect(standIn.spoken).toEqual([{ text: "Hello", voiceId: old?.id }]);
-  });
-
   test("a text that is too long is not sent, and a sound that fails says what was charged", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     open("/create");
     const box = page.getByLabelText("Your words");
@@ -813,18 +869,18 @@ describe("Making and using a voice", () => {
     await button("Speak it").click();
     await expect.element(words("The sound broke off before its end. Nothing was charged for it. Try again.")).toBeVisible();
     expect(link("Save the sound file").elements()).toHaveLength(0);
-    await expect.element(words("About 90 minutes left")).toBeVisible();
-    expect(standIn.wallet.left).toBe(9_000_000);
+    await expect.element(words("About 99 minutes left")).toBeVisible();
+    expect(standIn.wallet.left).toBe(PLAN_MONEY);
     await button("Speak it").click();
     await expect.element(link("Save the sound file")).toBeVisible();
-    expect(standIn.wallet.left).toBe(9_000_000 - 1_100);
+    expect(standIn.wallet.left).toBe(PLAN_MONEY - 1_100);
     await expect.element(words("You have this sound already, below. If you speak it again, you pay again.")).toBeVisible();
     await box.fill("Hello you");
     await vi.waitFor(() => expect(words("You have this sound already").elements()).toHaveLength(0));
   });
 
   test("a sound that breaks off on the way says what was charged, gives what arrived, and warns before the same text is paid again", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     open("/create");
     const text = "Dear Grandma, ".repeat(60).trim();
@@ -836,7 +892,7 @@ describe("Making and using a voice", () => {
       .toBeVisible();
     await expect.element(words("Only the beginning. The rest did not arrive.")).toBeVisible();
     expect(link("Save the sound file").elements()).toHaveLength(1);
-    expect(standIn.wallet.left).toBe(9_000_000 - 30_000);
+    expect(standIn.wallet.left).toBe(PLAN_MONEY - 30_000);
     await looksRight();
 
     lose = async (request) => {
@@ -846,13 +902,13 @@ describe("Making and using a voice", () => {
     };
     await button("Speak it").click();
     await expect.element(words("No sound arrived. $0.0839 was charged for the part that was made. If you speak this text again, you pay again.")).toBeVisible();
-    expect(standIn.wallet.left).toBe(9_000_000 - 30_000 - 83_900);
+    expect(standIn.wallet.left).toBe(PLAN_MONEY - 30_000 - 83_900);
     lose = () => false;
     expect(standIn.spoken).toHaveLength(2);
   });
 
   test("a cost that nobody can see yet is not called free, and a text that never left is", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     open("/create");
     await page.getByLabelText("Your words").fill("Hello there");
@@ -875,7 +931,7 @@ describe("Making and using a voice", () => {
     for (const [name] of kept) Reflect.deleteProperty(ReadableStream.prototype, name);
     try {
       expect(Symbol.asyncIterator in ReadableStream.prototype).toBe(false);
-      customer("Starter");
+      customer();
       standIn.addVoice();
       open("/create");
       await page.getByLabelText("Your words").fill("Happy birthday, Grandma!");
@@ -884,14 +940,14 @@ describe("Making and using a voice", () => {
       await expect.element(save).toBeVisible();
       expect((await saved(save.element() as HTMLAnchorElement)).size).toBeGreaterThan(CLOUD_LIMITS.speechSampleRate * 2);
       expect(page.getByRole("alert").elements()).toHaveLength(0);
-      expect(standIn.wallet.left).toBe(9_000_000 - 2_400);
+      expect(standIn.wallet.left).toBe(PLAN_MONEY - 2_400);
     } finally {
       for (const [name, how] of kept) if (how !== undefined) Object.defineProperty(ReadableStream.prototype, name, how);
     }
   });
 
   test("a sign-in that ended while sounds are not saved can be done beside them", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     open("/create");
     await page.getByLabelText("Your words").fill("Hello there");
@@ -913,28 +969,11 @@ describe("Making and using a voice", () => {
     expect(page.getByRole("alert").elements()).toHaveLength(0);
   });
 
-  test("two voices without a plan are each shown once, and the newest can still be deleted", async () => {
-    standIn.enter("ann@example.com");
-    const old = standIn.addVoice("Old voice");
-    standIn.addVoice("Story voice");
-    open("/voice");
-    await expect.element(button("Hear yourself")).toBeVisible();
-    expect(page.getByRole("heading", { level: 2 }).elements().map((each) => each.textContent)).toEqual(["Old voice"]);
-    await button("Hear yourself").click();
-    await expect.element(button("Stop")).toBeVisible();
-    expect(button("Stop").elements()).toHaveLength(1);
-    await looksRight();
-    await button("Delete Story voice").click();
-    await button("Yes, delete it").click();
-    await expect.element(button("Delete my voice")).toBeVisible();
-    expect(standIn.voices).toEqual([old]);
-  });
-
   test("without a voice, a plan or minutes the typing page shows the one next step", async () => {
     standIn.enter("ann@example.com");
     open("/create");
     await expect.element(words("With a plan, a ready voice says anything you type.")).toBeVisible();
-    await expect.element(link("See the plans")).toHaveAttribute("href", "/plans");
+    await expect.element(link("See the price")).toHaveAttribute("href", "/plans");
     expect(link("Make my voice").elements()).toHaveLength(0);
     await looksRight();
     standIn.ready = [];
@@ -945,8 +984,8 @@ describe("Making and using a voice", () => {
     standIn.addVoice();
     open("/create");
     await expect.element(words("Your voice is ready. With a plan it says anything you type.")).toBeVisible();
-    await expect.element(link("See the plans")).toHaveAttribute("href", "/plans");
-    customer("Starter");
+    await expect.element(link("See the price")).toHaveAttribute("href", "/plans");
+    customer();
     standIn.wallet = { ...standIn.wallet, left: 0 };
     open("/create");
     await expect.element(words("You've used all your minutes")).toBeVisible();
@@ -976,10 +1015,10 @@ describe("Making and using a voice", () => {
   test("a person without a voice of their own pays at once, picks a ready voice and types", async () => {
     standIn.enter("ann@example.com");
     open("/plans");
-    await expect.element(button("Pay $9 and start")).toBeVisible();
+    await expect.element(button("Pay $9.99 and start")).toBeVisible();
     expect(link("Make my voice first").elements()).toHaveLength(0);
     await looksRight();
-    customer("Starter");
+    customer();
     open("/create");
     await expect.element(words("Type it, pick a voice and listen.")).toBeVisible();
     await expect.element(words("Warm and friendly, an American woman")).toBeVisible();
@@ -1035,7 +1074,7 @@ describe("Hearing a voice", () => {
     }
     expect(page.getByRole("alert").elements()).toHaveLength(0);
 
-    customer("Starter");
+    customer();
     open("/voice");
     for (const round of [1, 2]) {
       await button("Listen").click();
@@ -1080,25 +1119,25 @@ describe("Hearing a voice", () => {
       open("/voice");
       await button("Hear yourself").click();
       await expect.element(words("We could not play this.")).toBeVisible();
-      expect(page.getByRole("link", { name: /Go on|See the plans/ }).elements()).toHaveLength(0);
+      expect(page.getByRole("link", { name: /Go on|See the price/ }).elements()).toHaveLength(0);
     } finally {
       window.removeEventListener("click", begins, true);
       window.removeEventListener("click", ends);
     }
   }, 40_000);
 
-  test("whoever heard it finds the plans again after coming back, also when the listens of the day are used up", async () => {
+  test("whoever heard it finds the price again after coming back, also when the listens of the day are used up", async () => {
     standIn.enter("ann@example.com");
     standIn.addVoice();
     standIn.previewRefused = { refused: "TOO_OFTEN", why: "You heard this 10 times today, and that is the most. Try again after midnight UTC." };
     open("/voice");
     await button("Hear yourself").click();
     await expect.element(words("You heard this as often as we can play it in one day. Listen again tomorrow.")).toBeVisible();
-    await expect.element(link("See the plans")).toHaveAttribute("href", "/plans");
+    await expect.element(link("See the price")).toHaveAttribute("href", "/plans");
     await looksRight();
     standIn.previewRefused = null;
     open("/voice");
-    expect(link("See the plans").elements()).toHaveLength(0);
+    expect(link("See the price").elements()).toHaveLength(0);
     await button("Hear yourself").click();
     await expect.element(link("Sounds like me. Go on")).toBeVisible();
     open("/voice");
@@ -1111,10 +1150,10 @@ describe("Coming back", () => {
   beforeEach(() => page.viewport(375, 812));
 
   test.each([
-    ["a second voice", "Add another voice", 2],
-    ["the one voice, once more", "Not quite, record again", 1],
-  ])("signing in again in the middle of %s goes on with the same recording", async (_, start, after) => {
-    if (after === 2) customer("Creator");
+    ["a customer's voice, once more", "Record again", true],
+    ["the one voice, once more", "Not quite, record again", false],
+  ])("signing in again in the middle of %s goes on with the same recording", async (_, start, hasPlan) => {
+    if (hasPlan) customer();
     else standIn.enter("ann@example.com");
     const before = standIn.addVoice();
     open("/voice");
@@ -1131,13 +1170,13 @@ describe("Coming back", () => {
     await signIn("ann@example.com");
     standIn.wallet = wallet;
     await expect.element(words("Does this sound like you?")).toBeVisible();
-    expect(words("The new voice takes the place of My voice").elements()).toHaveLength(after === 2 ? 0 : 1);
+    expect(words("The new voice takes the place of My voice").elements()).toHaveLength(1);
     await expect.element(page.getByLabelText("Name of this voice")).toHaveValue("Story voice");
     await page.getByRole("button", { name: RECORDING }).click();
     await page.getByLabelText(OWN_VOICE).click();
     expect(sentencesAsked()).toBe(1);
     await button("Make my voice").click();
-    await vi.waitFor(() => expect(standIn.voices.map(({ name }) => name)).toEqual(after === 2 ? ["Story voice", "My voice"] : ["Story voice"]));
+    await vi.waitFor(() => expect(standIn.voices.map(({ name }) => name)).toEqual(["Story voice"]));
     expect(standIn.voices[0]?.id).not.toBe(before.id);
     expect(standIn.copies).toHaveLength(1);
   });
@@ -1321,7 +1360,7 @@ describe("Coming back", () => {
       for (const [address, heading] of [
         ["/", "Your voice, saying anything you type."],
         ["/run", "Run it yourself"],
-        ["/plans", "Simple prices"],
+        ["/plans", "One price"],
         ["/voice", "Where should we save your voice?"],
         ["/calls", "Calls from your own phone"],
         ["/developers", "For developers"],
@@ -1336,7 +1375,7 @@ describe("Coming back", () => {
         ["/keys", "Keys and links"],
       ] as const) {
         if (address === "/voice" && heading === "Your voice") {
-          customer("Starter");
+          customer();
           standIn.addVoice();
         }
         open(address);
@@ -1355,7 +1394,7 @@ describe("Coming back", () => {
   });
 
   test("getting more minutes keeps the typed text and the sounds, and goes straight to the minutes", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     open("/create");
     await page.getByLabelText("Your words").fill("Dear Grandma");
@@ -1367,7 +1406,7 @@ describe("Coming back", () => {
     open("/plans#more");
     await expect.element(button("Add $10")).toBeVisible();
     await vi.waitFor(() => {
-      const box = page.getByRole("region", { name: "More minutes" }).element().getBoundingClientRect();
+      const box = page.getByRole("region", { name: "Add more" }).element().getBoundingClientRect();
       expect(box.top).toBeGreaterThanOrEqual(64);
       expect(box.top).toBeLessThan(200);
     });
@@ -1383,16 +1422,16 @@ describe("Coming back", () => {
     standIn.addVoice();
     standIn.wallet = { ...standIn.wallet, left: 25_000_000 };
     open("/create");
-    await expect.element(words("You still have about 250 minutes. They wait for you and work again when you have a plan.")).toBeVisible();
+    await expect.element(words("You still have about 250 minutes. They wait for you and work again when you have the plan.")).toBeVisible();
     open("/plans");
-    await expect.element(words("They work while you have a plan.")).toBeVisible();
+    await expect.element(words("It works while you have the plan.")).toBeVisible();
     await page.getByText("Can I cancel?").click();
-    await expect.element(words("Minutes you have left wait for you and work again when you have a plan.")).toBeVisible();
+    await expect.element(words("Minutes you have left wait for you and work again when you have the plan.")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/UTC|web address|link to a Bluebox/);
   });
 
   test("a paused voice can be unpaused on the page where a person types", async () => {
-    customer("Starter");
+    customer();
     standIn.addVoice();
     standIn.wallet = { ...standIn.wallet, stopped: true };
     open("/create");

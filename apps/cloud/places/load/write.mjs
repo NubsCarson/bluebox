@@ -67,7 +67,7 @@ class Files {
 export function tablesOfTheList() {
   const names = fs
     .readdirSync(TABLES)
-    .filter((name) => name.endsWith(".sql"))
+    .filter((name) => /^\d{4}_\w+\.sql$/.test(name))
     .sort();
   const tables = names.map((name) => fs.readFileSync(path.join(TABLES, name), "utf8"));
   return `${tables.join("\n")}\n${MIGRATIONS}INSERT INTO d1_migrations (name) VALUES ${names.map((name) => `(${text(name)})`).join(", ")};\n`;

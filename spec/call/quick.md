@@ -8,15 +8,17 @@ This page says how Bluebox talks while the [live ears](../cloud/ears.md) listen 
 
 ### A draft may be made early, but only a turn that is over is answered, and only once
 
-The AI sentence is the first thing that is said in a call, whatever was heard before it. Everything else waits until it has been said to its end. What the other side said before it began is answered by the question behind it.
+The first sentence, [for whom Bluebox calls](./index.md), is the first thing that is said in a call, whatever was heard before it. Everything else waits until it has been said to its end. What the other side said before it began is answered by the question behind it. Only when they already asked whether a robot is there, the true answer comes first, in the place of the first sentence, and the question behind it.
 
 When the ears say that the other side may be done, Bluebox makes a draft of its answer and turns the first sentence into sound. Nothing of a draft is heard. When the turn is really over and its words are the same, the draft becomes the answer and is said at once. When the words are different or the other side goes on, the draft is thrown away. Only the first sentence of a draft is ever paid for as sound.
 
 One answer is for everything that was said and not answered yet, so two turns in a row get one answer and no turn gets two. While the other side talks, no answer begins. After the call was hung up nothing is said any more.
 
+A real turn never gets silence. When nothing is left of an answer, because every sentence of it was one that Bluebox may not say, it says for whom it calls and asks its question again. Only one thing is answered with silence: words that the ears make up while Bluebox waits for somebody.
+
 ```quint
 type Opening = OpeningWaits | OpeningPlays | OpeningIsOver
-type SaidFirst = NothingYet | TheAiSentence | SomethingElse
+type SaidFirst = NothingYet | TheFirstSentence | SomethingElse
 type Draft = NoDraft | DraftForAnOpenTurn | AnswerToADoneTurn
 type Mouth = Silent | SaysTheOpening | SaysAnAnswer | SaysAShortLine | SaysGoodbye
 
@@ -59,7 +61,7 @@ pure def startTheOpening(t: Turns, answersThem: bool): Turns =
   {
     ...t,
     opening: OpeningPlays,
-    saidFirst: firstOf(t, TheAiSentence),
+    saidFirst: firstOf(t, TheFirstSentence),
     mouth: SaysTheOpening,
     answered: if (answersThem) t.heard else t.answered,
     draft: if (answersThem) NoDraft else t.draft
@@ -165,12 +167,12 @@ pure def canHangUp(t: Turns): bool = not(t.hungUp)
 pure def hangUp(t: Turns): Turns =
   { ...t, mouth: Silent, isCutOff: false, draft: NoDraft, hungUp: true }
 
-pure def alwaysTheAiSentenceIsFirst(t: Turns): bool =
+pure def alwaysTheFirstSentenceComesFirst(t: Turns): bool =
   t.saidFirst != SomethingElse
 
 pure def alwaysNothingIsSaidBeforeTheOpening(t: Turns): bool =
   if (t.opening == OpeningWaits) (t.saidFirst == NothingYet and t.mouth == Silent and not(t.isCutOff))
-  else t.saidFirst == TheAiSentence
+  else t.saidFirst == TheFirstSentence
 
 pure def alwaysTheOpeningIsAlone(t: Turns): bool =
   t.opening == OpeningPlays implies (t.mouth == SaysTheOpening or t.hungUp)
@@ -248,50 +250,95 @@ pure val eval_witness_sometimesTheCallEndsWithAGoodbye = (
 
 ### They get through when they talk over Bluebox, and a short mhm does not stop it
 
-When the other side talks while Bluebox speaks, Bluebox stops as soon as it is clear that they want to say something: the ears have written down real words, or their voice has lasted longer than a mhm, which is half a second. A mhm, an "okay" or a cough that is over before that does not stop it, and it gets no answer of its own. The AI sentence with its question is the exception: it is always said to its end. A goodbye goes on when they only say goodbye too, and stops for anything else.
+When the other side talks while Bluebox speaks, Bluebox stops as soon as it is clear that they want to say something: the ears have written down real words, or their voice has lasted longer than a mhm, which is half a second. The ears tell the words while they are spoken, so one real word is enough. A mhm, an "okay" or a cough that is over before that does not stop it, from the first moment of an answer to the last, and it gets no answer of its own. When the ears have already written down that it is only a mhm, it may last 1.2 seconds. The first sentence with its question is the exception: it is always said to its end. A goodbye goes on when they only say goodbye too, and stops for anything else.
 
-People also stop for a second in the middle of what they say, for example in a phone number. When they begin again within 1.2 seconds after an answer began, they were not done: Bluebox stops at once, and the next answer is for everything they said.
+People also stop for a second in the middle of what they say, for example in a phone number. Then their last words do not sound like an end: no full stop, a word such as "and", or some digits. When they begin again within 1.2 seconds after an answer to such words began, they were not done, and Bluebox stops at the first sound. An answer that was heard for less than 1.2 seconds has answered nothing yet, so the next answer is for everything they said.
 
-When Bluebox has stopped and it was only a longer mhm or a noise, it goes on where it stopped. When it was something to answer, the rest of the old answer is dropped, and only the part that was heard is written down as said. An "okay" over the end of a question of Bluebox is the answer to it.
+When Bluebox has stopped and it was only a longer mhm or a noise, it goes on where it stopped. When it was something to answer, the rest of the old answer is dropped, and only the part that was heard is written down as said. An "okay" over the last 0.9 seconds of a question of Bluebox is the answer to it. An earlier one is only a nod, so the question is not asked again because of it.
 
 ```quint
 type TheirWords = NoWordsYet | OnlyAMhm | RealWords
 type AfterTheStop = GoOnWhereItStopped | AnswerThemInstead
 
 pure val longestMhmMillis = 500
+pure val longestKnownMhmMillis = 1200
 pure val notDoneWithinMillis = 1200
-pure val voicedMillisValues = Set(0, 260, 500, 501, 3000)
+pure val nodAnswersWithinMillis = 900
+pure val voicedMillisValues = Set(0, 260, 500, 501, 1200, 1201, 3000)
 pure val playedMillisValues = Set(0, 1199, 1200, 9000)
 
-pure def theyWereNotDone(theyBeginAgain: bool, playedMillis: int): bool =
-  theyBeginAgain and playedMillis < notDoneWithinMillis
+pure def hasAnsweredNothingYet(playedMillis: int): bool =
+  playedMillis < notDoneWithinMillis
 
-pure def letsThemThrough(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, playedMillis: int): bool =
-  words == RealWords or voicedMillis > longestMhmMillis or theyWereNotDone(theyBeginAgain, playedMillis)
+pure def theyWereNotDone(theyBeginAgain: bool, soundedDone: bool, playedMillis: int): bool =
+  theyBeginAgain and not(soundedDone) and hasAnsweredNothingYet(playedMillis)
+
+pure def longestNod(words: TheirWords): int =
+  if (words == OnlyAMhm) longestKnownMhmMillis else longestMhmMillis
+
+pure def letsThemThrough(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, soundedDone: bool, playedMillis: int): bool =
+  words == RealWords or voicedMillis > longestNod(words) or theyWereNotDone(theyBeginAgain, soundedDone, playedMillis)
 
 pure def afterTheStop(words: TheirWords): AfterTheStop =
   if (words == RealWords) AnswerThemInstead else GoOnWhereItStopped
 
-pure def lawAShortMhmDoesNotStopIt(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, playedMillis: int): bool =
-  (words != RealWords and voicedMillis <= longestMhmMillis and playedMillis >= notDoneWithinMillis) implies
-    not(letsThemThrough(words, voicedMillis, theyBeginAgain, playedMillis))
+pure def lawAShortMhmDoesNotStopIt(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, soundedDone: bool, playedMillis: int): bool =
+  (words != RealWords and voicedMillis <= longestMhmMillis and (soundedDone or playedMillis >= notDoneWithinMillis)) implies
+    not(letsThemThrough(words, voicedMillis, theyBeginAgain, soundedDone, playedMillis))
 
-pure def lawRealWordsAlwaysStopIt(voicedMillis: int, theyBeginAgain: bool, playedMillis: int): bool =
-  letsThemThrough(RealWords, voicedMillis, theyBeginAgain, playedMillis)
+pure def lawAKnownMhmMayBeLonger(voicedMillis: int, theyBeginAgain: bool, playedMillis: int): bool =
+  letsThemThrough(OnlyAMhm, voicedMillis, theyBeginAgain, true, playedMillis) iff voicedMillis > longestKnownMhmMillis
 
-pure def lawNobodyIsTalkedOverForLong(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, playedMillis: int): bool =
-  voicedMillis > longestMhmMillis implies letsThemThrough(words, voicedMillis, theyBeginAgain, playedMillis)
+pure def lawRealWordsAlwaysStopIt(voicedMillis: int, theyBeginAgain: bool, soundedDone: bool, playedMillis: int): bool =
+  letsThemThrough(RealWords, voicedMillis, theyBeginAgain, soundedDone, playedMillis)
+
+pure def lawNobodyIsTalkedOverForLong(words: TheirWords, voicedMillis: int, theyBeginAgain: bool, soundedDone: bool, playedMillis: int): bool =
+  voicedMillis > longestNod(words) implies letsThemThrough(words, voicedMillis, theyBeginAgain, soundedDone, playedMillis)
 
 pure def lawWhoeverWasNotDoneGoesFirst(words: TheirWords, playedMillis: int): bool =
-  playedMillis < notDoneWithinMillis implies letsThemThrough(words, 0, true, playedMillis)
+  playedMillis < notDoneWithinMillis implies letsThemThrough(words, 0, true, false, playedMillis)
 
 pure def lawAStopForNothingLosesNothing(words: TheirWords): bool =
   words != RealWords implies afterTheStop(words) == GoOnWhereItStopped
 ```
 
+### After they got through it answers them and goes on from where it was, and never begins the same sentence again
+
+Whoever talked over Bluebox hears first an answer to what they said. Then Bluebox goes on with what they have not heard yet, unless their words have already settled it. The brain is told which words were heard and which were not. Code keeps the rest of the rule: a sentence that was heard to its end is left out, and of a sentence whose beginning was heard only the rest is said, such as "On Friday at seven?" after "Do you have a table for four on". A beginning of up to three words is no sentence yet, such as "I" or "Do you", and it may come again. This also holds when they get through a second and a third time in a row, until Bluebox has said an answer to its end. The one exception is somebody who asks. "What did you say?" or "Sorry?" brings all of it once more, and the answer to another question is said although the same words were heard before.
+
+In one answer nothing is said twice in other words either, such as "I asked how many it is for. For how many is it?"
+
+```quint
+type HeardOfIt = NothingOfIt | ItsBeginning | AllOfIt
+type NextSentence = SayIt | SayTheRestOfIt | LeaveItOut
+
+pure val leastWordsOfABeginning = 4
+pure val heardWordsValues = Set(0, 1, 3, 4, 12)
+pure val wholeWordsValues = Set(1, 4, 12)
+
+pure def heardOfIt(heardWords: int, wholeWords: int): HeardOfIt =
+  if (heardWords < leastWordsOfABeginning) NothingOfIt
+  else if (heardWords >= wholeWords) AllOfIt
+  else ItsBeginning
+
+pure def nextSentence(heard: HeardOfIt, theyAskForItAgain: bool): NextSentence =
+  if (theyAskForItAgain or heard == NothingOfIt) SayIt
+  else if (heard == ItsBeginning) SayTheRestOfIt
+  else LeaveItOut
+
+pure def lawNoSentenceIsBegunASecondTime(heardWords: int, wholeWords: int): bool =
+  (heardWords >= leastWordsOfABeginning) iff (nextSentence(heardOfIt(heardWords, wholeWords), false) != SayIt)
+
+pure def lawWhoeverAsksHearsItAgain(heard: HeardOfIt): bool =
+  nextSentence(heard, true) == SayIt
+
+pure def lawWhatNobodyHeardIsNotLost(theyAskForItAgain: bool): bool =
+  nextSentence(NothingOfIt, theyAskForItAgain) == SayIt and nextSentence(ItsBeginning, theyAskForItAgain) != LeaveItOut
+```
+
 ### Nobody waits in silence for long, and on hold nothing is said
 
-When the other side has finished and four seconds later nothing of the answer is to be heard, because the brain or the voice is slow, Bluebox says "One moment, please." once. When they say nothing for eight seconds after Bluebox has finished, it asks "Are you still there?" once and then waits. Both lines were fetched before the call. When somebody asked it to wait, and on hold, it says neither of them.
+When the other side has finished and four seconds later nothing of the answer is to be heard, because the brain or the voice is slow, Bluebox says "One moment, please." once. That is later than the two seconds in [Call](./index.md), because here nearly every answer comes within one second. When they say nothing for eight seconds after Bluebox has finished, it asks "Are you still there?" once and then waits. Both lines were fetched before the call. When somebody asked it to wait, and on hold, it says neither of them.
 
 ```quint
 type QuietMove = KeepQuiet | AskForAMoment | AskWhetherTheyAreThere
@@ -344,15 +391,22 @@ pure def lawAPersonAlwaysHearsAGoodbye(theyAreTalking: bool, waitedMillis: int):
   whenTimeIsUp(true, theyAreTalking, waitedMillis) != HangUpWithoutAWord
 ```
 
+### Where the time before an answer went stands in the log of the call
+
+A slow answer has three causes: the ears, the brain and the voice. So the log says for each answer how long after their last word its first sound came, and how much of that each of the three took. An answer counts as sounding only when its sound really plays. So the player that plays into the phone line is started before it is needed: its start alone takes half a second and more on a busy Mac. There is always one ready, silent and already running, from the beginning of the call, and when one begins to play, the next one is started. A stop ends the one that plays, so nothing of an old answer is heard after it. Nothing of what was thrown away goes on being made: when a draft or a sentence is dropped, the brain and the voice are told to stop at once.
+
 ### A goodbye comes only after they settled it, and then Bluebox hangs up
 
-A goodbye is never the answer to a greeting, a question, an offer or a request to wait, because then the other side still expects something. It comes after they agreed, told what was asked, said no or said goodbye themselves. When the brain says goodbye too early, Bluebox leaves the goodbye out and stays on the line. After its goodbye Bluebox hangs up. When they still have something to say, it listens and answers first. The goodbye when the money or the time is used up needs no agreement.
+A goodbye is never the answer to a greeting, a question, an offer or a request to wait, because then the other side still expects something. When they say nothing but goodbye, they get "Thank you. Goodbye." at once, without the brain, and nothing else. "I will not call again" is for people who want no more calls, and nobody else hears it. It comes after they agreed, told what was asked, said no or said goodbye themselves. It also comes when they ask for the same thing again and Bluebox has already given the same answer twice, because a third time does not help anybody. When the brain says goodbye too early, Bluebox leaves the goodbye out and stays on the line. After its goodbye Bluebox hangs up. When they still have something to say, it listens and answers first. The goodbye when the money or the time is used up needs no agreement.
 
 ```quint
-type TheirTurn = TheyGreet | TheyAsk | TheyOffer | TheyAskToWait | TheyTellSomething | TheySayGoodbye
+type TheirTurn = TheyGreet | TheyAsk | TheyAskInVain | TheyOffer | TheyAskToWait | TheyTellSomething | TheySayGoodbye
 
 pure def settlesIt(turn: TheirTurn): bool =
-  turn == TheyTellSomething or turn == TheySayGoodbye
+  turn == TheyTellSomething or turn == TheySayGoodbye or turn == TheyAskInVain
+
+pure def askedAgain(turn: TheirTurn, saidTheSameTwice: bool): TheirTurn =
+  if (turn == TheyAsk and saidTheSameTwice) TheyAskInVain else turn
 
 pure def hangsUp(turn: TheirTurn, wantsToEnd: bool, asksThem: bool): bool =
   settlesIt(turn) and not(asksThem) and (wantsToEnd or turn == TheySayGoodbye)
@@ -362,6 +416,9 @@ pure def lawNobodyIsHungUpOnBeforeItIsSettled(turn: TheirTurn, wantsToEnd: bool,
 
 pure def lawAQuestionWaitsForItsAnswer(turn: TheirTurn, wantsToEnd: bool): bool =
   not(hangsUp(turn, wantsToEnd, true))
+
+pure def lawNobodyAsksInVainForEver(wantsToEnd: bool): bool =
+  settlesIt(askedAgain(TheyAsk, true)) and not(settlesIt(askedAgain(TheyAsk, false)))
 
 pure def lawTheirGoodbyeEndsTheCall(wantsToEnd: bool): bool =
   hangsUp(TheySayGoodbye, wantsToEnd, false)

@@ -15,6 +15,7 @@ export interface PlaceToCall {
 
 export interface PlaceToPick extends PlaceToCall {
   readonly town: string | null
+  readonly isGuess?: boolean
 }
 
 export type WishView =

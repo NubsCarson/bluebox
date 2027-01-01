@@ -607,7 +607,7 @@ effect function runRehearseCall(
     try syncCallRecord(rt.store, liveSession, { remoteCallId: dialRes.remoteCallId })
 
     const policyState = try rt.store.policyMachine.get()
-    if (Call.saysItIsAnAi("Rehearsal", policyState.requireDisclosure)) {
+    if (Call.saysTheFirstSentence("Rehearsal", policyState.requireDisclosure)) {
       const spoken = try transport.speak(makeTransportContext(rt.store, liveSession, prepared.record, false), AI_DISCLOSURE_LINE)
       synthesizedBytes += spoken.byteLength
       try rt.store.callMachine.send({ type: "appendTurn", callId, speaker: "TurnAgent" })

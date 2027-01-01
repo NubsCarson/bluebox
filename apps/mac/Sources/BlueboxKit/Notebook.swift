@@ -1,3 +1,4 @@
+// spec/mac/index.md, "Story: Use Bluebox like any other app"
 import Foundation
 
 public struct Notebook: Codable, Equatable, Sendable {
@@ -16,6 +17,8 @@ public struct Notebook: Codable, Equatable, Sendable {
     public var saidIPhoneIsReady: Bool?
     public var hasHeard: Bool?
     public var gettingReadyLater: Bool?
+    public var shortcut: Shortcut?
+    public var isQuiet: Bool?
 
     public init() {}
 

@@ -34,7 +34,7 @@ beforeAll(async () => {
   key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "My phone" }, { id: account.projects[0]?.id ?? "" })).body.key;
   accountId = account.id;
   cookie = owner.cookie;
-  await givePlan(cloud, accountId, "Studio");
+  await givePlan(cloud, accountId);
   await giveMoney(cloud, accountId);
   voiceId = await makeVoice(owner, speech);
 }, 60_000);

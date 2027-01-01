@@ -237,6 +237,13 @@ Springfield|MO|37.2090|-93.2923|7000
 Springfield|IL|39.7817|-89.6501|5000
 Springfield|MA|42.1015|-72.5898|4000
 Kansas City|MO|39.0997|-94.5786|19000
+North Kansas City|MO|39.1430|-94.5730|900
+Hartford|CT|41.7658|-72.6734|9000
+West Hartford|CT|41.7620|-72.7420|3000
+Lansing|MI|42.7325|-84.5555|7000
+East Lansing|MI|42.7370|-84.4839|2500
+South Portland|ME|43.6415|-70.2409|1400
+South San Francisco|CA|37.6547|-122.4077|3500
 Kansas City|KS|39.1141|-94.6275|3500
 Kansas|OK|36.2014|-94.7930|40
 Oklahoma City|OK|35.4676|-97.5164|22000
@@ -317,6 +324,14 @@ Kansas City|MO|Gold's Gym|sports and recreation gym|500 W 5th St
 Kansas City|MO|Main Street Barbell|sports and recreation gym|2100 Main St
 Kansas City|MO|Riverfront Fitness|sports and recreation gym|80 E 3rd St
 Kansas City|MO|Corner Slice|restaurant pizza restaurant|1 Grand Blvd
+North Kansas City|MO|Armour Road Pizza|restaurant pizza restaurant|200 Armour Rd
+Hartford|CT|Capitol Slice|restaurant pizza restaurant|1 Main St
+West Hartford|CT|Park Road Pizza|restaurant pizza restaurant|100 Park Rd
+Lansing|MI|Turner Street Pizza|restaurant pizza restaurant|1200 Turner St
+East Lansing|MI|Campus Pizza|restaurant pizza restaurant|300 Grand River Ave
+Portland|ME|Wharf Pizza|restaurant pizza restaurant|9 Wharf St
+South Portland|ME|Knightville Pizza|restaurant pizza restaurant|40 Ocean St
+South San Francisco|CA|Grand Avenue Dental|health care dental clinic|300 Grand Ave
 Kansas City|MO|Cowtown Barbeque|restaurant barbecue restaurant|18 Vine St
 Kansas City|MO|Chipotle Mexican Grill|restaurant fast food restaurant mexican restaurant|410 Main St
 Kansas City|MO|Walmart Supercenter|store department store|900 Truman Rd
@@ -425,7 +440,7 @@ const SAID_EVERYWHERE = "mcdonalds starbucks walgreens walmart wendys chipotle h
 const METERS_A_DEGREE = 111_320;
 const DAYTON = { town: "Dayton", state: "OH", lat: 39.7589, lon: -84.1916 } as const;
 const CODES: Readonly<Record<string, string>> = {
-  AL: "251", AZ: "602", CA: "415", CO: "303", DC: "202", FL: "305", GA: "404", IA: "319", IL: "312", KS: "913", LA: "504", MA: "617", ME: "207", MI: "313", MN: "612",
+  AL: "251", AZ: "602", CA: "415", CO: "303", CT: "860", DC: "202", FL: "305", GA: "404", IA: "319", IL: "312", KS: "913", LA: "504", MA: "617", ME: "207", MI: "313", MN: "612",
   MO: "816", NE: "402", NJ: "201", NM: "505", NV: "702", NY: "212", OH: "614", OK: "405", OR: "503", PA: "215", TN: "615", TX: "214", UT: "801", VA: "757", WA: "206",
 };
 

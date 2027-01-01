@@ -28,12 +28,6 @@ public struct Home: Equatable, Sendable {
         return text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    public var firstPage: URL {
-        var parts = URLComponents(url: address.appending(path: "/"), resolvingAgainstBaseURL: false)
-        parts?.fragment = "key=\(key)"
-        return parts?.url ?? address
-    }
-
     private static let session: URLSession = {
         let settings = URLSessionConfiguration.ephemeral
         settings.connectionProxyDictionary = [:]
@@ -71,9 +65,5 @@ public struct Home: Equatable, Sendable {
         let answer = try await ask("api/console/setup", seconds: 10)
         guard answer.status == 200, let report = try JSONSerialization.jsonObject(with: answer.data) as? [String: Any] else { throw NoAnswer() }
         return SetUpReport(mayHangUp: report["accessibilityTrusted"] as? Bool == true)
-    }
-
-    public func openSetting(_ pane: String) async throws {
-        guard try await ask("api/console/setup/open", ["pane": pane], seconds: 10).status == 200 else { throw NoAnswer() }
     }
 }

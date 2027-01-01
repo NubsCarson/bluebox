@@ -77,10 +77,13 @@ export effect function setHold(db: D1Database, email: string, frozen: boolean, n
   }
   try setWallet(db, account.id, { type: frozen ? "freeze" : "unfreeze" }, now)
   if (!frozen) {
-    const { results } = try orDie(
-      tryPromise(() => db.prepare("SELECT id FROM payments WHERE account_id = ?").bind(account.id).all<{ readonly id: string }>()),
+    const notes = try many<{ readonly id: string }>(
+      db,
+      `SELECT id || ':LostDispute' AS id FROM payments WHERE account_id = ?1
+       UNION ALL SELECT id FROM attention WHERE seen_at IS NULL AND (id = ?1 || ':back' OR id LIKE ?1 || ':%:stolen')`,
+      account.id,
     )
-    try settledForOwner(db, [`${account.id}:back`, ...results.flatMap(({ id }) => [`${id}:LostDispute`, `${id}:over`])], now)
+    try settledForOwner(db, notes.map(({ id }) => id), now)
   }
   return account.id
 }

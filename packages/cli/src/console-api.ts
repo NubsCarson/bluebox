@@ -632,7 +632,7 @@ async function handlePolicyAction(
         "policy",
         `AI sentence in practice calls ${required ? "enabled" : "disabled"}`,
         "Human Operator",
-        `Real calls always say it. In practice calls it is ${required ? "on" : "off"}`,
+        `Real calls always say first for whom they are. In practice calls the AI sentence is ${required ? "on" : "off"}`,
       );
       return { ok: true };
     }

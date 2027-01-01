@@ -8,7 +8,8 @@ import ServiceManagement
 final class SetUpMacDoors: SetUpDoors {
     let way = SetUpWay()
     let macName = MacState.computerName
-    let canPlay: Bool
+    let hasExample: Bool
+    let canSpeak: Bool
     let shortcut: String
     var tell: (SetUpNews) -> Void = { _ in }
 
@@ -21,10 +22,14 @@ final class SetUpMacDoors: SetUpDoors {
     private var accountAsked = 0.0
     private var callAsked = 0.0
     private var asked: Task<Void, Never>?
-    private var openedSettings = false
+    private var keeper = SetUpKeeper()
     private var website = "https://blueboxphone.com"
     private var listApp: String?
     private var followed: CGWindowID?
+    private var phoneWindows: Set<CGWindowID>?
+    private var passwordWasSeen = false
+    private var hadSound = false
+    private var question: CGRect?
     private var player: AVAudioPlayer?
 
     private static let asks = "AXTrustedCheckOptionPrompt"
@@ -33,10 +38,11 @@ final class SetUpMacDoors: SetUpDoors {
 
     init(dataDir: URL, listenerProgram: URL, shortcut: String = "Option Space", home: @escaping () -> Home?) {
         (self.dataDir, self.listenerProgram, self.shortcut, self.home) = (dataDir, listenerProgram, shortcut, home)
-        canPlay = Self.example != nil
-        if let note = SetUpNote.read(from: dataDir), note.opensOnce == true {
+        (hasExample, canSpeak) = (Self.example != nil, Self.hello != nil)
+        work.hasOwnCall = { if let home = home() { (try? await home.line()) != .quiet } else { false } }
+        if SetUpNote.read(from: dataDir)?.opensOnce == true {
             try? SMAppService.mainApp.unregister()
-            try? SetUpNote(wish: note.wish).write(to: dataDir)
+            SetUpNote.opensOnce(false, in: dataDir)
         }
     }
 
@@ -59,9 +65,19 @@ final class SetUpMacDoors: SetUpDoors {
         facts.mayHear = SetUpMacDoors.mayHear()
         if step == nil || step == .sound { await lookAtTheSound() }
         if step == nil || step == .pressing { facts.mayPress = await mayPress() }
-        facts.isListOpen = listFrame() != nil
-        facts.isInFront = NSApp.isActive
+        lookAtTheWindows()
         return facts
+    }
+
+    private func lookAtTheWindows() {
+        question = Self.question()
+        facts.isListOpen = listFrame() != nil
+        facts.isQuestionOpen = question != nil
+        facts.isPhoneSettingsOpen = hasPhoneSettings()
+        facts.isInFront = NSApp.isActive
+        guard work.state == .working else { return passwordWasSeen = false }
+        if question != nil { passwordWasSeen = true }
+        if passwordWasSeen, question == nil || work.isThere && !hadSound { tell(.sound(.passwordGiven)) }
     }
 
     private func lookAtTheAccount() async {
@@ -119,58 +135,102 @@ final class SetUpMacDoors: SetUpDoors {
         case .playCall: play(Self.example)
         case .stopCall: player?.stop()
         case .openBrowser: signIn()
-        case .showPlans: go(to: "\(website)/plans")
+        case .showPlans:
+            follow(browser)
+            go(to: "\(website)/plans?from=mac")
         case .openPhone:
-            listApp = way.phoneApp.id
-            followed = nil
+            follow(way.phoneApp.id)
+            phoneWindows = nil
             if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: way.phoneApp.id) { NSWorkspace.shared.open(app) }
+        case .openAccount:
+            follow(SetUpWay.settings)
+            go(to: SetUpWay.accountPage)
         case .addSound: addSound()
-        case .askToHear: listen(seconds: 120) { [weak self] heard in if heard { self?.tell(.heardMyself(true)) } }
+        case .showPassword: if work.state == .working { bring("com.apple.SecurityAgent") } else { addSound() }
+        case .askToHear:
+            if question != nil { return bring("com.apple.UserNotificationCenter") }
+            listen(seconds: SetUpTour.questionLasts) { [weak self] heard in self?.tell(heard ? .heardMyself(true) : .questionIsOver) }
         case .hearMyself:
             play(Self.hello)
             listen(seconds: 6) { [weak self] in self?.tell(.heardMyself($0)) }
         case let .openList(page):
-            openedSettings = NSRunningApplication.runningApplications(withBundleIdentifier: SetUpWay.settings).isEmpty
-            listApp = SetUpWay.settings
-            followed = nil
+            follow(SetUpWay.settings)
             go(to: page.address)
         case .askToPress:
-            listApp = SetUpWay.settings
-            followed = nil
+            follow(SetUpWay.settings)
             _ = AXIsProcessTrustedWithOptions([Self.asks: true] as CFDictionary)
         case .askForThreeApps: askForThreeApps()
-        case .putListAway:
-            listApp = nil
-            if openedSettings { NSRunningApplication.runningApplications(withBundleIdentifier: SetUpWay.settings).first?.hide() }
-        case .comeBack: NSApp.activate()
-        case .rememberIPhoneIsOn:
-            var notebook = Notebook.read(from: dataDir)
-            notebook.saidIPhoneIsReady = true
-            try? notebook.write(to: dataDir)
-        case let .keep(wish): try? SetUpNote(wish: wish, opensOnce: SetUpNote.read(from: dataDir)?.opensOnce).write(to: dataDir)
+        case .putListAway: putListAway()
+        case .comeBack: comeBack()
+        case .rememberIPhoneIsOn: SetUpNote.believeTheIPhone(isProven: facts.iPhoneIsProven, in: dataDir)
+        case let .keep(wish): SetUpNote.keep(wish, in: dataDir)
         case .openAfterRestart:
             guard SMAppService.mainApp.status != .enabled, (try? SMAppService.mainApp.register()) != nil else { return }
-            try? SetUpNote(wish: SetUpNote.read(from: dataDir)?.wish ?? "", opensOnce: true).write(to: dataDir)
+            SetUpNote.opensOnce(true, in: dataDir)
+        case .restart: Task { if !(await Self.askForARestart()) { tell(.cannotRestart) } }
+        case .getHelp: go(to: "\(website)/calls")
         case .look, .finish: break
         }
     }
 
-    private func go(to address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
+    @discardableResult private func go(to address: String) -> Bool { URL(string: address).map { NSWorkspace.shared.open($0) } ?? false }
 
     private func signIn() {
         Task {
-            guard let start = await home()?.startSignIn(), let url = URL(string: start.address), url.scheme == "https" else { return }
+            guard let start = await home()?.startSignIn(), let url = URL(string: start.address), url.scheme == "https" else { return tell(.browser(opened: false)) }
             website = "https://\(url.host() ?? "blueboxphone.com")"
             tell(.word(start.word))
-            NSWorkspace.shared.open(url)
+            follow(browser)
+            tell(.browser(opened: NSWorkspace.shared.open(url)))
         }
+    }
+
+    private var browser: String? {
+        URL(string: website).flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }.flatMap { Bundle(url: $0)?.bundleIdentifier }
     }
 
     private func addSound() {
         Task {
-            guard work.isOffered else { return tell(.sound(.failed)) }
+            guard work.isOffered else { return tell(.sound(.notOffered)) }
+            hadSound = work.isThere
             await work.add()
             tell(.sound(work.state == .needsARestart || work.need == .restart ? .needsARestart : work.news))
+        }
+    }
+
+    private static func askForARestart() async -> Bool {
+        await Task.detached {
+            let event = NSAppleEventDescriptor(
+                eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEShowRestartDialog), targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: "com.apple.loginwindow"),
+                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID)
+            )
+            return (try? event.sendEvent(options: [.waitForReply], timeout: 60)) != nil
+        }.value
+    }
+
+    // MARK: To the front, and away
+
+    private func follow(_ app: String?) {
+        (listApp, followed) = (app, nil)
+        if let app { keeper.opens(app, isVisible: Self.window(of: app) != nil) }
+    }
+
+    private func putListAway() {
+        defer { (listApp, followed) = (nil, nil) }
+        guard let listApp, [SetUpWay.settings, way.phoneApp.id].contains(listApp), keeper.mayPutAway(listApp) else { return }
+        NSRunningApplication.runningApplications(withBundleIdentifier: listApp).first?.hide()
+    }
+
+    private func bring(_ app: String) { NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.activate() }
+
+    private func comeBack() {
+        NSApp.activate()
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !NSApp.isActive else { return }
+            let settings = NSWorkspace.OpenConfiguration()
+            settings.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: settings)
         }
     }
 
@@ -204,21 +264,42 @@ final class SetUpMacDoors: SetUpDoors {
 
     // MARK: Where the other window is
 
-    var mayShowHelper: Bool {
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        return front == listApp || front == Bundle.main.bundleIdentifier || front == "com.apple.UserNotificationCenter"
+    func mayShow(_ help: SetUpHelp) -> Bool {
+        let front = NSWorkspace.shared.frontmostApplication
+        return help.mayShow(isInFront: NSApp.isActive, other: front?.activationPolicy == .regular ? front?.bundleIdentifier ?? "" : nil, list: listApp)
     }
 
     func listFrame() -> CGRect? {
         guard let listApp, let owner = NSRunningApplication.runningApplications(withBundleIdentifier: listApp).first, !owner.isHidden else { return nil }
-        if let followed, let frame = SetUpMacDoors.frame(of: followed) { return frame }
-        followed = SetUpMacDoors.windows().first { $0.owner == owner.processIdentifier && $0.layer == 0 && $0.frame.width > 300 && $0.frame.height > 200 }?.id
-        return followed.flatMap(SetUpMacDoors.frame)
+        if let followed, let frame = Self.frame(of: followed) { return frame }
+        followed = Self.windows(of: listApp).first?.id
+        return followed.flatMap(Self.frame)
     }
 
-    func questionFrame() -> CGRect? {
-        guard let owner = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.UserNotificationCenter").first else { return nil }
-        return SetUpMacDoors.windows().first { $0.owner == owner.processIdentifier && $0.frame.width > 200 && $0.frame.height > 100 }?.frame
+    func questionFrame() -> CGRect? { question.flatMap { _ in Self.question() } }
+
+    private func hasPhoneSettings() -> Bool {
+        guard listApp == way.phoneApp.id else { return false }
+        let now = Self.windows(of: way.phoneApp.id, wide: 260, high: 120).map(\.id)
+        guard let known = phoneWindows else {
+            if !now.isEmpty { phoneWindows = Set(now) }
+            return false
+        }
+        guard let new = now.first(where: { !known.contains($0) }) else { return false }
+        followed = new
+        return true
+    }
+
+    private static func question() -> CGRect? {
+        let askers = Set(SetUpWay.askers.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }.map(\.processIdentifier))
+        return askers.isEmpty ? nil : windows().first { askers.contains($0.owner) && $0.frame.width > 200 && $0.frame.height > 100 }?.frame
+    }
+
+    private static func window(of app: String) -> CGRect? { windows(of: app).first?.frame }
+
+    private static func windows(of app: String, wide: Double = 300, high: Double = 200) -> [Seen] {
+        guard let owner = NSRunningApplication.runningApplications(withBundleIdentifier: app).first else { return [] }
+        return windows().filter { $0.owner == owner.processIdentifier && $0.layer == 0 && $0.frame.width > wide && $0.frame.height > high }
     }
 
     private struct Seen {

@@ -19,7 +19,7 @@ export interface OwnPage {
   readonly ask: (method: string, route: string, body?: unknown) => Promise<Answer>;
   readonly act: (action: string, payload?: Record<string, unknown>) => Promise<Answer>;
   readonly look: () => Promise<ConsoleSnapshot>;
-  readonly visit: (route: string, searchParams: Record<string, string>, headers?: Record<string, string>) => Promise<{ readonly status: number | undefined; readonly text: string }>;
+  readonly visit: (route: string, searchParams: Record<string, string>, headers?: Record<string, string>) => Promise<{ readonly status: number | undefined; readonly text: string; readonly goesTo: string | undefined }>;
 }
 
 export function onOwnPage(dataDir: string, person: PersonPrompt, run: (page: OwnPage) => Promise<void>): Promise<void> {
@@ -51,7 +51,7 @@ export function onOwnPage(dataDir: string, person: PersonPrompt, run: (page: Own
         look: async () => (await ask("GET", "snapshot")).body as unknown as ConsoleSnapshot,
         visit: async (route, searchParams, headers = {}) => {
           const response = await api({ ...consoleRequest(dataDir), headers: { host: "127.0.0.1:4290", ...headers }, method: "GET", pathname: `/api/console/${route}`, searchParams });
-          return { status: response?.status, text: String(response?.body) };
+          return { status: response?.status, text: String(response?.body), goesTo: response?.headers?.location };
         },
       });
     } finally {

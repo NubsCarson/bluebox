@@ -5,7 +5,7 @@ import {
   CLOUD_REFUSALS,
   Call,
   FREE_CALL_IS_USED,
-  aiSentence,
+  firstSentence,
   base64Encode,
   isRecord,
   toErrorMessage,
@@ -15,7 +15,7 @@ import {
   type Policy,
   type RefusalCode,
 } from "@bluebox/core";
-import { HELPER_TOO_OLD_MESSAGE, whyMacLineCouldNotEnd, type ApprovalDesk, type BlueboxStoreHandle, type CallRecord } from "@bluebox/phone";
+import { HELPER_TOO_OLD_MESSAGE, isIPhoneTrouble, whyTheMacCannotCall, type ApprovalDesk, type BlueboxStoreHandle, type CallRecord } from "@bluebox/phone";
 import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Effect } from "effect";
 import { writeCallNote } from "./call-note.ts";
@@ -26,7 +26,6 @@ import {
   MONEY_RAN_OUT_OUTCOME,
   NOBODY_CAME,
   NOBODY_PICKED_UP_OUTCOME,
-  NO_PHONE_OUTCOME,
   THEY_HUNG_UP_OUTCOME,
   TOO_LONG_OUTCOME,
   TROUBLE_OUTCOME,
@@ -53,7 +52,6 @@ import type { CliContext, CommandResult } from "./runner.ts";
 
 const NAMES_FILE = "names.json";
 const IPHONE_FILE = "iphone-ready";
-const VIRTUAL_MICROPHONE = "BlackHole 2ch";
 const SHOWN_IN_A_TEST = "you";
 export const CANNOT_HANG_UP_WORDS =
   "Nobody was called, because your Mac does not let Bluebox hang up. Switch Bluebox on again under System Settings, Privacy & Security, Accessibility.";
@@ -121,7 +119,7 @@ export function describeCallEnds(calls: readonly CallRecord[], stranded: readonl
   const endOf = ({ status, outcome }: CallRecord): ConsoleCallEnd => {
     if ([THEY_HUNG_UP_OUTCOME, LINE_DEAD_OUTCOME, MENU_ENDED_OUTCOME].includes(outcome)) return "TheyHungUp";
     if (outcome.endsWith(NOBODY_PICKED_UP_OUTCOME)) return "NoAnswer";
-    if (outcome === NO_PHONE_OUTCOME) return "NoPhone";
+    if (isIPhoneTrouble(outcome)) return "NoPhone";
     if (outcome.endsWith(NOBODY_CAME)) return "NobodyCame";
     if (outcome === TOO_LONG_OUTCOME) return "TooLong";
     if (outcome.startsWith(MONEY_RAN_OUT_OUTCOME)) return "NoMoney";
@@ -223,7 +221,7 @@ export function createHomeCalls(options: {
     },
     testCall: async () => {
       try {
-        const said = aiSentence(readCallerName(dataDir) || SHOWN_IN_A_TEST);
+        const said = firstSentence(readCallerName(dataDir) || SHOWN_IN_A_TEST);
         const wav = await fetchOpening(dataDir, needHostedAccess(dataDir), said);
         return { ok: true, gives: { said, sound: base64Encode(wav) } };
       } catch (cause: unknown) {
@@ -236,8 +234,8 @@ export function createHomeCalls(options: {
       const trouble = lastFour === null && problem === null ? "NO_KEY" : (problem ?? (left !== null && left <= 0 ? "NO_MONEY" : null));
       if (trouble === "NO_PLAN" && freeCall?.answer === "ItIsUsedUp") return { ok: false, error: trouble, message: `Nobody was called. ${FREE_CALL_IS_USED}` };
       if (trouble !== null) return { ok: false, error: trouble, message: `Nobody was called. ${NOT_READY_WORDS[trouble] ?? (trouble in CLOUD_REFUSALS ? CLOUD_REFUSALS[trouble as RefusalCode].message : "Try again.")}` };
-      const message = await Effect.runPromise(whyMacLineCouldNotEnd((args) => runBlueboxHelper(dataDir, args)));
-      return message === undefined ? { ok: true, gives: null } : whyNotDialed({ ok: false, exitCode: 1, message, data: { reason: "cannot_hang_up" } });
+      const why = await Effect.runPromise(whyTheMacCannotCall((args) => runBlueboxHelper(dataDir, args)));
+      return why === undefined ? { ok: true, gives: null } : whyNotDialed({ ok: false, exitCode: 1, message: why.message, data: { reason: why.reason } });
     },
     untilOver: async () => {
       await running;
@@ -263,7 +261,6 @@ export function createHomeCalls(options: {
             dataDir,
             dryRun: false,
             autoUi: true,
-            outputDevice: VIRTUAL_MICROPHONE,
             ...prepared.options,
             prepared: { callId, unchanged: () => !closing.signal.aborted && isUnchanged() },
             onPlaced: () => resolve({ ok: true, gives: null }),

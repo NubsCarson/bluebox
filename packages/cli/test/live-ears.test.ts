@@ -60,32 +60,48 @@ async function tell(type: string, text?: string): Promise<void> {
 
 const returned = () => Array.from({ length: (handedBack?.length ?? 0) / PIECE }, (_, at) => handedBack?.[at * PIECE]);
 
+const HELLO = pieces(10, 4_001);
+const PAUSE = Array.from({ length: 5 }, () => 0);
+const spokenAgain = () => returned().filter((value) => value !== 0);
+
 test("hands back the open sentence when the ears are gone, and nothing that was already said", async () => {
-  say(1, 2);
+  say(...HELLO.slice(0, 4));
   await tell("began");
-  say(3);
+  say(...HELLO.slice(4), ...PAUSE);
   await tell("said", "Hello.");
-  say(4, 5);
+  say(...pieces(4, 5_001));
   await tell("began");
   await tell("draft", "We");
-  say(6);
+  say(5_005);
   await tell("draft_off");
-  say(7);
+  say(5_006);
   await tell("gone");
   expect(news.at(-1)).toBe("gone: NO_ANSWER");
-  expect(returned()).toEqual([4, 5, 6, 7]);
+  expect(spokenAgain()).toEqual(pieces(6, 5_001));
 });
 
 test("keeps what was spoken between the hint and the end of a turn, because it is the next sentence", async () => {
-  say(1, 2);
+  say(...HELLO.slice(0, 4));
   await tell("began");
+  say(...HELLO.slice(4), ...PAUSE);
   await tell("draft", "Seven thirty.");
-  say(3, 4);
+  say(...pieces(2, 5_001));
   await tell("said", "Seven thirty.");
-  say(5);
+  say(5_003);
   line?.send(JSON.stringify({ type: "refused", error: "NO_MONEY", message: "There is not enough money left. Add money, then try again." }));
   await expect.poll(() => news.at(-1), PATIENT).toBe("gone: NO_MONEY");
-  expect(returned()).toEqual([3, 4, 5]);
+  expect(spokenAgain()).toEqual(pieces(3, 5_001));
+});
+
+test("says nothing twice after a rest: what came before it belongs to the old sentence, what comes after it to the next one", async () => {
+  say(...HELLO.slice(0, 4));
+  await tell("began");
+  say(...HELLO.slice(4));
+  ears.rest();
+  say(...pieces(3, 5_001));
+  await tell("said", "One moment.");
+  await tell("gone");
+  expect(spokenAgain()).toEqual(pieces(3, 5_001));
 });
 
 test("keeps the last eight seconds between turns, and fifteen of an open one", async () => {

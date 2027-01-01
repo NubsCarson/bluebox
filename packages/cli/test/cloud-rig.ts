@@ -256,7 +256,7 @@ export async function withCloud<A>(run: (cloud: FakeCloud) => Promise<A>): Promi
     question: "Do you have a free table?",
     note: () => "ENDING: nobody could say\nSENTENCE: They did not know.\nPROOF:",
     left: 9_000_000,
-    plan: "Starter",
+    plan: "Bluebox",
     freeCall: null,
     reports: [],
     paidUntil: 1_900_000_000,

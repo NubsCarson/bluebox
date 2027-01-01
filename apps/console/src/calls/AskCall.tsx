@@ -8,7 +8,7 @@ import { goOn, writeLine, writeLines, type HomeNow } from "./home.ts";
 import { LastAnswers } from "./LastAnswers.tsx";
 import { BigPress, Title } from "./parts.tsx";
 import { SavedWishes } from "./Saved.tsx";
-import { partThatChanges, whyNotStarted } from "./words.ts";
+import { isAboutTheIPhone, partThatChanges } from "./words.ts";
 
 const EXAMPLES = ["A table for 4, Friday at 7", "Move my appointment to next week", "Ask what they want for dinner"] as const;
 const FIELD =
@@ -84,7 +84,7 @@ function TheTwoLines({ now, isNew }: { readonly now: HomeNow; readonly isNew: bo
         <Line name="What" example={EXAMPLES[0]} value={lines.what} onWrite={(what) => writeLine({ what })} />
       </div>
       <Problem message={problem} />
-      {problem !== "" && problem === whyNotStarted("no_phone") ? (
+      {isAboutTheIPhone(problem) ? (
         <p className="text-lg">
           <a href="/call/help">What to try</a>
         </p>

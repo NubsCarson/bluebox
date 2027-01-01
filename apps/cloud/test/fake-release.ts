@@ -7,6 +7,7 @@ export interface FakeRow {
   readonly basic?: string | null;
   readonly kinds?: readonly string[];
   readonly phones?: readonly string[];
+  readonly websites?: readonly string[];
   readonly street?: string | null;
   readonly town?: string | null;
   readonly state?: string | null;
@@ -93,6 +94,7 @@ const sourcesOf = (row: FakeRow) => row.sources ?? [["meta", CDLA], ["Overture",
 const LEAVES: readonly Leaf[] = [
   flat("confidence", DOUBLE, ({ sure }) => sure ?? 0.92),
   listed("phones.list.element", ({ phones }) => phones ?? []),
+  listed("websites.list.element", ({ websites }) => websites ?? []),
   address("freeform", ({ street }) => given(street, "1 Main Street")),
   address("locality", ({ town }) => given(town, "Harborview")),
   address("postcode", ({ zip }) => given(zip, "45402-1234")),

@@ -12,14 +12,12 @@ const COUNT = new Intl.NumberFormat("en");
 
 export const CALL_MINUTE_PRICE = `${COUNT.format(CALL_MINUTE_MICROS / microsInACent)} cents`;
 
-const FEW_MINUTES = 10;
-
-export function fewMinutesLeft(micros: number | null): string {
-  const minutes = micros === null ? FEW_MINUTES : callMinutes(micros, CALL_MINUTE_MICROS);
-  return minutes < FEW_MINUTES ? ` You have about ${String(minutes)} minute${minutes === 1 ? "" : "s"} left.` : "";
-}
-
 export function aboutCallMinutes(micros: number): string {
   const minutes = callMinutes(micros, CALL_MINUTE_MICROS);
-  return `about ${COUNT.format(minutes)} minute${minutes === 1 ? "" : "s"} of calls`;
+  return minutes === 0 ? "less than a minute of calls" : `about ${COUNT.format(minutes)} minute${minutes === 1 ? "" : "s"} of calls`;
+}
+
+// spec/core/plans.md, "Story: See what hosting costs / A quiet hint comes when about 15 minutes of calls are left"
+export function fewMinutesLeft(micros: number | null): string {
+  return micros === null || !Plans.isNearlyEmpty(micros) ? "" : ` You have ${aboutCallMinutes(Math.max(0, micros))} left.`;
 }

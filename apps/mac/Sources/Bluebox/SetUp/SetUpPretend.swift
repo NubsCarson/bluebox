@@ -8,18 +8,18 @@ final class SetUpPretendDoors: SetUpDoors {
     private(set) var mac: SetUpPretendMac
     var tell: (SetUpNews) -> Void = { _ in }
     var onChange: () -> Void = {}
+    var onComeBack: () -> Void = {}
     var frame: (SetUpPretendMac.Window) -> CGRect? = { _ in nil }
-    var isInFront: () -> Bool = { NSApp.isActive }
-    private(set) var showsFinger = false
     private var heardSince: Double?
     private var loop: Task<Void, Never>?
 
     let macName = "Ann's MacBook"
-    let canPlay = false
-    let shortcut = "Option Space"
+    let canSpeak = false
+    let shortcut: String
 
-    init(_ turn: SetUpPretendMac.Turn) {
+    init(_ turn: SetUpPretendMac.Turn, shortcut: String = "Option Space") {
         mac = SetUpPretendMac(turn)
+        self.shortcut = shortcut
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -32,13 +32,10 @@ final class SetUpPretendDoors: SetUpDoors {
     func stop() { loop?.cancel() }
 
     var way: SetUpWay { mac.way }
-    var mayShowHelper: Bool { isInFront() }
+    var hasExample: Bool { mac.hasExample }
 
-    func look(at _: SetUpStep?) async -> SetUpFacts {
-        var facts = mac.facts
-        facts.isInFront = isInFront()
-        return facts
-    }
+    func mayShow(_ help: SetUpHelp) -> Bool { help.mayShow(isInFront: mac.facts.isInFront, other: SetUpWay.settings, list: SetUpWay.settings) }
+    func look(at _: SetUpStep?) async -> SetUpFacts { mac.facts }
 
     func carryOut(_ order: SetUpOrder) {
         if order == .hearMyself { heardSince = SetUpDesk.now }
@@ -46,129 +43,75 @@ final class SetUpPretendDoors: SetUpDoors {
             mac.carryOut(order, at: SetUpDesk.now)
             return []
         }
+        if order == .comeBack, mac.facts.isInFront { onComeBack() }
     }
 
     func person(does act: SetUpPretendMac.Act) {
-        showsFinger = act == .dropOnTheNames
         change { $0.person(does: act, at: SetUpDesk.now) }
+        if act == .pressBack { onComeBack() }
         onChange()
     }
 
-    func hum(at time: Double) -> SetUpHum { SetUpPretendDoors.hum(at: time, heardSince: heardSince) }
+    func hum(at _: Double) -> SetUpHum { .quiet }
 
-    static func hum(at time: Double, heardSince: Double?) -> SetUpHum {
-        guard let heardSince, time > heardSince, time < heardSince + 2.6 else { return .quiet }
-        let since = time - heardSince
-        return SetUpHum(bluebox: (0.45 + 0.4 * abs(sin(since * 5.2))) * SetUpMotion.between(since, 0, 0.3) * (1 - SetUpMotion.between(since, 2.1, 2.6)))
-    }
-
-    func listFrame() -> CGRect? { mac.window.flatMap { [.pressingList, .hearingList, .phoneSettings].contains($0) ? frame($0) : nil } }
-    func questionFrame() -> CGRect? { mac.window == .allow ? frame(.allow) : nil }
+    func listFrame() -> CGRect? { mac.window.flatMap(frame) }
+    func questionFrame() -> CGRect? { mac.question.flatMap(frame) }
 
     private func change(_ work: (inout SetUpPretendMac) -> [SetUpNews]) {
         let before = mac
         let news = work(&mac)
-        if mac.window != before.window { showsFinger = false }
         if mac != before { onChange() }
         news.forEach(tell)
     }
 }
 
+/// The windows that stand for the browser, System Settings and the questions of macOS. They lie around the window of the set-up.
 @MainActor
-final class SetUpPretend: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    static let argument = "--pretend"
-
-    private var turn: SetUpPretendMac.Turn
+final class SetUpPretendStage: NSObject, NSWindowDelegate {
+    let doors: SetUpPretendDoors
+    private let main: NSWindow
     private let isAway: Bool
-    private var doors: SetUpPretendDoors
-    private(set) var setUp: SetUp?
-    private let main = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     private var others: [SetUpPretendMac.Window: NSWindow] = [:]
 
-    init?(arguments: [String], isAway: Bool = false) {
-        guard let at = arguments.firstIndex(of: SetUpPretend.argument) else { return nil }
-        turn = arguments.indices.contains(at + 1) ? SetUpPretendMac.Turn(rawValue: arguments[at + 1]) ?? .ordinary : .ordinary
-        self.isAway = isAway
-        doors = SetUpPretendDoors(turn)
+    init(_ turn: SetUpPretendMac.Turn, around main: NSWindow, shortcut: String = "Option Space", isAway: Bool = false) {
+        (self.main, self.isAway) = (main, isAway)
+        doors = SetUpPretendDoors(turn, shortcut: shortcut)
         super.init()
-    }
-
-    static func run(_ arguments: [String]) -> Bool {
-        guard let pretend = SetUpPretend(arguments: arguments) else { return false }
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.delegate = pretend
-        withExtendedLifetime(pretend) { app.run() }
-        return true
-    }
-
-    func applicationDidFinishLaunching(_: Notification) { open() }
-    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
-
-    func open() {
-        main.title = "Bluebox, a try"
-        main.titleVisibility = .hidden
-        main.titlebarAppearsTransparent = true
-        main.isReleasedWhenClosed = false
-        main.contentMinSize = SetUpLayout.smallest
-        main.delegate = self
-        NSApp.mainMenu = menu()
-        main.addTitlebarAccessoryViewController(turnsButton())
-        begin(turn)
-        if isAway {
-            main.alphaValue = 0
-            main.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-            main.orderFrontRegardless()
-        } else {
-            main.center()
-            main.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-        }
-    }
-
-    // MARK: A new try
-
-    func begin(_ next: SetUpPretendMac.Turn) {
-        setUp?.close()
-        doors.stop()
-        turn = next
-        doors = SetUpPretendDoors(next)
-        if isAway { doors.isInFront = { true } }
         doors.onChange = { [weak self] in self?.showOthers() }
         doors.frame = { [weak self] in self?.frame(of: $0) }
+        doors.onComeBack = { [weak self] in self?.bringBack() }
         showOthers()
-        start(wish: nil)
     }
 
-    private func start(wish: String?) {
-        var facts = doors.mac.facts
-        facts.isInFront = true
-        let next = SetUp(wish: wish, facts: facts, doors: doors, isHidden: isAway) { [weak self] end in self?.ended(end) }
-        setUp = next
-        next.start()
-        main.contentView = NSHostingView(rootView: next.view)
+    func close() {
+        doors.stop()
+        doors.onChange = {}
+        putAway()
     }
 
-    private func ended(_ end: SetUpEnd) {
-        let facts = doors.mac.facts
-        setUp?.close()
-        main.contentView = NSHostingView(rootView: SetUpPretendEnd(end: end, stepsLeft: facts.stepsLeft) { [weak self] in
-            guard let self else { return }
-            if case let .later(wish) = end { start(wish: wish) } else { begin(turn) }
-        })
+    func putAway() { hideAll(but: []) }
+
+    private func bringBack() {
+        guard !isAway else { return }
+        main.makeKeyAndOrderFront(nil)
     }
 
-    // MARK: The other windows
-
-    private func showOthers() {
-        let wanted = doors.mac.window
-        for (window, shown) in others where window != wanted {
+    private func hideAll(but wanted: [SetUpPretendMac.Window]) {
+        for (window, shown) in others where !wanted.contains(window) {
             others[window] = nil
             shown.delegate = nil
             shown.orderOut(nil)
         }
-        guard let wanted else { return }
-        let view = SetUpPretendWindow(window: wanted, mac: doors.mac, showsFinger: doors.showsFinger) { [weak self] in self?.doors.person(does: $0) }
+    }
+
+    private func showOthers() {
+        let wanted = [doors.mac.window, doors.mac.question, doors.mac.behind].compactMap { $0 }
+        hideAll(but: wanted)
+        wanted.forEach(show)
+    }
+
+    private func show(_ wanted: SetUpPretendMac.Window) {
+        let view = SetUpPretendWindow(window: wanted, mac: doors.mac) { [weak self] in self?.doors.person(does: $0) }
         if let there = others[wanted] {
             (there.contentView as? NSHostingView<SetUpPretendWindow>)?.rootView = view
             return
@@ -179,17 +122,19 @@ final class SetUpPretend: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
         window.delegate = self
-        window.level = [.password, .allow, .threeApps].contains(wanted) ? .modalPanel : .normal
+        window.level = wanted.isAQuestion ? .modalPanel : .normal
         others[wanted] = window
         window.alphaValue = isAway ? 0 : 1
-        place(window, size)
+        place(window, size, wanted)
         if isAway { window.orderFrontRegardless() } else { window.makeKeyAndOrderFront(nil) }
     }
 
-    private func place(_ window: NSWindow, _ size: CGSize) {
+    private func place(_ window: NSWindow, _ size: CGSize, _ kind: SetUpPretendMac.Window) {
         guard !isAway, let screen = (main.screen ?? NSScreen.main)?.visibleFrame else { return window.setFrameOrigin(NSPoint(x: -20000, y: -18000)) }
-        if window.title == SetUpPretendWindow.title(.browser) { return window.setFrameOrigin(NSPoint(x: max(screen.minX + 10, main.frame.minX + 20), y: max(screen.minY + 10, main.frame.minY + 60))) }
-        window.setFrameOrigin(NSPoint(x: max(screen.minX + 20, min(main.frame.midX - size.width / 2, screen.maxX - size.width - 360)), y: min(main.frame.maxY - size.height - 90, screen.maxY - size.height - 40)))
+        let list = kind.isAQuestion ? doors.mac.window.flatMap { others[$0]?.frame } : nil
+        let middle = list ?? main.frame
+        let x = max(screen.minX + 20, min(middle.midX - size.width / 2, screen.maxX - size.width - (kind.isAQuestion ? 20 : 400)))
+        window.setFrameOrigin(NSPoint(x: x, y: min(middle.maxY - size.height - 90, screen.maxY - size.height - 40)))
     }
 
     private func frame(of window: SetUpPretendMac.Window) -> CGRect? {
@@ -198,123 +143,42 @@ final class SetUpPretend: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ note: Notification) {
-        guard let closed = note.object as? NSWindow else { return }
-        if closed === main {
-            NSApp.terminate(nil)
-        } else if others.contains(where: { $0.value === closed }) {
-            others = others.filter { $0.value !== closed }
-            doors.person(does: .close)
-        }
+        guard let closed = note.object as? NSWindow, others.contains(where: { $0.value === closed }) else { return }
+        others = others.filter { $0.value !== closed }
+        doors.person(does: .close)
     }
+}
 
-    func pretendDrop() { doors.person(does: .dropOnTheNames) }
-
-    // MARK: What can go another way
-
-    private static let turns: [(SetUpPretendMac.Turn, String)] = [
+/// Everything that can go another way.
+enum SetUpPretend {
+    static let turns: [(SetUpPretendMac.Turn, String)] = [
         (.ordinary, "The ordinary way"),
+        (.withExample, "With the example call, once its sound is recorded"),
+        (.freeCallIsUsed, "The free call is used, a plan is missing"),
         (.everythingIsThere, "Everything is allowed already"),
         (.onlyTheAllow, "The sound is there, only Allow is missing"),
+        (.emptyList, "No app was ever allowed anything"),
+        (.staysBehind, "macOS does not let Bluebox come forward"),
         (.slowAnswers, "Every answer is slow"),
         (.noInternet, "No internet"),
+        (.noBrowser, "The browser does not open"),
         (.iPhoneIsHidden, "The iPhone is not found"),
         (.macSwitchIsOff, "Calls from iPhone is off on this Mac"),
         (.twoAccounts, "Two Apple accounts"),
         (.inACall, "This Mac is in a call"),
         (.soundNeedsARestart, "The sound needs a restart"),
+        (.restartIsRefused, "The restart can't be started"),
         (.soundFails, "The sound can't be added"),
-        (.macOS27, "macOS 27.3"),
+        (.soundIsNotOffered, "This version has no sound yet"),
+        (.soundIsSilent, "Bluebox does not hear itself"),
+        (.macOS27NotYet, "macOS 27.3 today"),
+        (.macOS27, "macOS 27.3 once somebody tried it"),
         (.macOS14, "macOS 14"),
     ]
 
-    private static let acts: [(SetUpPretendMac.Turn, SetUpPretendMac.Act, String)] = [
+    static let acts: [(SetUpPretendMac.Turn?, SetUpPretendMac.Act, String)] = [
         (.noInternet, .internetIsBack, "The internet is back"),
-        (.twoAccounts, .useOneAccount, "Both use the same account now"),
         (.inACall, .endTheCall, "The call is over"),
+        (nil, .loseTheQuestion, "Lose the question that is open"),
     ]
-
-    private func menu() -> NSMenu {
-        let menu = NSMenu()
-        let app = NSMenuItem()
-        app.submenu = NSMenu()
-        app.submenu?.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let edit = NSMenuItem()
-        edit.submenu = NSMenu(title: "Edit")
-        for (title, action, key) in [("Undo", Selector(("undo:")), "z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
-            edit.submenu?.addItem(withTitle: title, action: action, keyEquivalent: key)
-        }
-        let tries = NSMenuItem()
-        tries.submenu = turnsMenu()
-        menu.items = [app, edit, tries]
-        return menu
-    }
-
-    private func turnsMenu() -> NSMenu {
-        let menu = NSMenu(title: "Try")
-        menu.delegate = self
-        menuNeedsUpdate(menu)
-        return menu
-    }
-
-    private func turnsButton() -> NSTitlebarAccessoryViewController {
-        let button = NSPopUpButton(frame: .zero, pullsDown: true)
-        button.isBordered = false
-        button.menu = turnsMenu()
-        button.toolTip = "Only in this try: what else can happen"
-        button.sizeToFit()
-        let holder = NSTitlebarAccessoryViewController()
-        holder.view = button
-        holder.layoutAttribute = .right
-        return holder
-    }
-
-    @objc private func pickTurn(_ item: NSMenuItem) {
-        if let turn = (item.representedObject as? String).flatMap(SetUpPretendMac.Turn.init) { begin(turn) }
-    }
-
-    @objc private func pickAct(_ item: NSMenuItem) {
-        if let act = (item.representedObject as? String).flatMap(SetUpPretendMac.Act.init) { doors.person(does: act) }
-    }
-}
-
-extension SetUpPretend: NSMenuDelegate {
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let head = NSMenuItem(title: "Try another way", action: nil, keyEquivalent: "")
-        menu.addItem(head)
-        for (turn, act, title) in SetUpPretend.acts where turn == self.turn {
-            let item = menu.addItem(withTitle: title, action: #selector(pickAct), keyEquivalent: "")
-            (item.target, item.representedObject) = (self, act.rawValue)
-            menu.addItem(.separator())
-        }
-        for (turn, title) in SetUpPretend.turns {
-            let item = menu.addItem(withTitle: title, action: #selector(pickTurn), keyEquivalent: "")
-            (item.target, item.representedObject, item.state) = (self, turn.rawValue, turn == self.turn ? .on : .off)
-        }
-    }
-}
-
-struct SetUpPretendEnd: View {
-    let end: SetUpEnd
-    let stepsLeft: Int
-    let again: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(words.head).setUpHeadline(44).foregroundStyle(SetUpInk.text)
-            Text(words.text).setUpText(17).foregroundStyle(SetUpInk.soft)
-            Button(words.button, action: again).buttonStyle(SetUpMainKey()).keyboardShortcut(.defaultAction).setUpMark(words.button, .button).padding(.top, 20)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 720, maxHeight: .infinity, alignment: .leading)
-        .frame(maxWidth: .infinity)
-        .background(SetUpInk.window)
-    }
-
-    private var words: (head: String, text: String, button: String) {
-        switch end {
-        case let .go(wish): ("Here the call begins.", "The app gets this and dials: \(wish)", "From the start")
-        case .later: (SetUpWords.menu(stepsLeft: stepsLeft).map { "\($0)." } ?? "All done.", "That's what the menu bar says now. The next Go comes back here.", "Go on with it")
-        }
-    }
 }

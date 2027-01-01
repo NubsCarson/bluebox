@@ -1,5 +1,5 @@
 // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs"
-import { Plans, aiSentence } from "@bluebox/core";
+import { Plans, firstSentence } from "@bluebox/core";
 import { LinkButton } from "../cloud/parts.tsx";
 import { aboutMinutes, dollars } from "../cloud/words.ts";
 import { Panel } from "../components/shared.tsx";
@@ -11,7 +11,7 @@ const STORY = 'spec/console/calls.md, "Story: Learn what a call from my own phon
 
 const EXAMPLE: readonly Turn[] = [
   { id: "1", who: "them", text: "Hello?", at: 0 },
-  { id: "2", who: "bluebox", text: `${aiSentence("Ann")} Do you have a table for 4 on Friday at 7?`, at: 0 },
+  { id: "2", who: "bluebox", text: `${firstSentence("Ann")} Do you have a table for 4 on Friday at 7?`, at: 0 },
   { id: "3", who: "them", text: "7 is full. I have 7:30.", at: 0 },
   { id: "4", who: "bluebox", text: "7:30 is good. So Friday at 7:30, for Ann. Right?", at: 0 },
   { id: "5", who: "them", text: "Okay, see you Friday.", at: 0 },
@@ -35,7 +35,7 @@ export function CallsSection() {
       <div className="flex flex-col items-start gap-4">
         <h2 className="text-3xl font-semibold tracking-tight text-balance">It can call for you, too</h2>
         <p className="text-lg text-pretty text-muted-foreground">
-          Write who to call and what for. Bluebox calls from your own phone, says first that it is an AI, and tells you the answer. For now it works only with an iPhone and a Mac with an Apple chip.
+          Write who to call and what for. Bluebox calls from your own phone, talks, and tells you the answer. If they ask, it says it&apos;s an AI. For now it works only with an iPhone and a Mac with an Apple chip.
         </p>
         <LinkButton href="/calls">How calls work</LinkButton>
       </div>
@@ -54,7 +54,7 @@ export function CallsNeed() {
 }
 
 export function CallsPlanLine() {
-  const money = Plans.creditMicros("Starter");
+  const money = Plans.creditMicros("Bluebox");
   return (
     <p data-story={STORY} className="text-lg text-pretty text-muted-foreground">
       The same minutes pay for calls from your own phone and for typed speech. {dollars(money)} is {aboutCallMinutes(money)}, or {aboutMinutes(money)} of typed speech. A call costs about{" "}

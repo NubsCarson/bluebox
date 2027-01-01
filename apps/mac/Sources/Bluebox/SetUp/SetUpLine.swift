@@ -6,12 +6,13 @@ struct SetUpHum: Equatable, Sendable {
     var bluebox = 0.0
     var them = 0.0
     var pluck: Double?
+    var strength = 1.0
 
     static let quiet = SetUpHum()
 }
 
 struct SetUpLine: View {
-    static let height = 88.0
+    static let height = 120.0
 
     let reach: Double
     let time: Double
@@ -67,7 +68,7 @@ struct SetUpLineForm: Sendable {
         var total = hum.bluebox * 21 * run(1) + hum.them * 21 * run(-1)
         if let pluck = hum.pluck, time > pluck, time - pluck < 2.2 {
             let since = time - pluck
-            total += exp(-3.4 * since) * 13 * (sin(.pi * share) * cos(since * 24) + 0.35 * sin(2 * .pi * share) * cos(since * 49))
+            total += hum.strength * exp(-3.4 * since) * 13 * (sin(.pi * share) * cos(since * 24) + 0.35 * sin(2 * .pi * share) * cos(since * 49))
         }
         return held * total
     }

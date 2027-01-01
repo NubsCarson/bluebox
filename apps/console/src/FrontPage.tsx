@@ -9,7 +9,7 @@ import { CALL_MINUTE_PRICE, aboutCallMinutes } from "./calls/minutes.ts";
 import { Tick } from "./calls/parts.tsx";
 import { LinkButton, Page } from "./cloud/parts.tsx";
 import { account } from "./cloud/state.ts";
-import { firstCallWords, priceOf } from "./cloud/words.ts";
+import { dollars, firstCallWords } from "./cloud/words.ts";
 import { hostedAddress, surroundings, type Surroundings } from "./place.ts";
 import { useResource } from "./resource.ts";
 
@@ -54,13 +54,13 @@ const ERRANDS: readonly (readonly [typed: string, answer: string])[] = [
 
 const STEPS: readonly (readonly [title: string, words: string])[] = [
   ["Type who to call and what you want", "One or two sentences, like a note to a friend."],
-  ["Say yes on your Mac", "With your fingerprint. Then your iPhone calls, and they see your number."],
+  ["Press Go", "Then your iPhone calls, and they see your number."],
   ["Go and do something else", "Bluebox does the waiting and the talking. You find the answer on your screen, with every word that was said."],
 ];
 
 const RULES = [
-  "It says that it is an AI before it says anything else.",
-  "It calls only numbers you saved. Your Mac asks you before a call.",
+  "It says for whom it calls before anything else. If they ask, it says it's an AI.",
+  "It calls when you press Go, and only then.",
   "You can read along and hang up at any moment.",
   `After ${String(Call.longestCallMinutes)} minutes it says goodbye. When your minutes run out, too. No surprise bill.`,
 ] as const;
@@ -192,7 +192,7 @@ function OwnVoice({ here }: { readonly here: Surroundings }) {
           It can sound like you. <span className="block">It never pretends to be you.</span>
         </h2>
         <p className="text-lg text-pretty text-muted-foreground">
-          Read a few lines out loud, once, and Bluebox calls with your voice. It still says first that it is an AI. Nobody gets fooled, not even your mother.
+          Read a few lines out loud, once, and Bluebox calls with your voice. If they ask, it says it's an AI. Nobody gets fooled, not even your mother.
         </p>
       </div>
       {here.place === "HostedService" ? (
@@ -207,7 +207,7 @@ function OwnVoice({ here }: { readonly here: Surroundings }) {
 }
 
 function RulesAndPrice({ here }: { readonly here: Surroundings }) {
-  const starter = Plans.creditMicros("Starter");
+  const money = Plans.creditMicros("Bluebox");
   return (
     <section aria-label="Rules and price" className="grid gap-12 md:grid-cols-2 md:gap-14">
       <div className="flex flex-col gap-5">
@@ -224,10 +224,10 @@ function RulesAndPrice({ here }: { readonly here: Surroundings }) {
       <div className="flex flex-col items-start gap-3">
         <h2 className="text-3xl font-semibold tracking-tight">{firstCallWords(here.offer)}</h2>
         <p className="text-lg text-pretty">
-          {priceOf("Starter")} is {aboutCallMinutes(starter)}, at about {CALL_MINUTE_PRICE} a minute. Hold music is free. Minutes you don&apos;t use stay yours.
+          {dollars(money)} is {aboutCallMinutes(money)}, at about {CALL_MINUTE_PRICE} a minute. Hold music is free. Minutes you don&apos;t use stay yours.
         </p>
         <p className="text-lg text-pretty">Cancel any time, on this website. You don&apos;t have to call anybody.</p>
-        <LinkButton href="/plans">See all prices</LinkButton>
+        <LinkButton href="/plans">See the price</LinkButton>
       </div>
     </section>
   );

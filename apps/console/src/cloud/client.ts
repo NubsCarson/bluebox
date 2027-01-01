@@ -41,7 +41,7 @@ function has<T>(fields: Readonly<Partial<Record<keyof T & string, FieldKind>>>):
 }
 
 const isAccount = has<AccountView>({ id: "string", email: "string", owner: "boolean", passkeys: "list", projects: "list" });
-const isWallet = has<WalletView>({ left: "number", stopped: "boolean", frozen: "boolean", plan: "record", freeCall: "record", lines: "list" });
+const isWallet = has<WalletView>({ left: "number", stopped: "boolean", frozen: "boolean", plan: "record", freeCall: "record", keepGoing: "record", lines: "list" });
 const isDesk = has<DeskView>({ line: "record", neverCalled: "record", stopped: "boolean", dayTotal: "number", dayLimit: "number", free: "record", held: "list", attention: "list" });
 export const isVoices = has<VoicesView>({ voices: "list", allowed: "number", mayAdd: "boolean", maySpeak: "boolean" });
 const isUrl = has<{ readonly url: string }>({ url: "string" });
@@ -81,6 +81,7 @@ const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is 
   "GET /api/cloud/wallet": isWallet,
   "POST /api/cloud/wallet/stopped": isWallet,
   "POST /api/cloud/wallet/day-limit": isWallet,
+  "POST /api/cloud/wallet/keep-going": isWallet,
   "POST /api/cloud/checkout": isUrl,
   "POST /api/cloud/checkout/arrived": isWallet,
   "POST /api/cloud/portal": isUrl,

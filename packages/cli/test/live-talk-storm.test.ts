@@ -36,7 +36,7 @@ async function storm(seed: number) {
     answersThem: dice.isIn(0.7),
     brain: (_, asked) => ({
       afterMs: isCalm ? 200 : 40 + dice.roll() ** 3 * 6000,
-      sentences: dice.pick([[`Answer ${String(asked)}.`], [`Answer ${String(asked)}.`, "And would that work for you?"], [`Answer ${String(asked)}.`, "Thank you, goodbye."]]),
+      sentences: dice.pick([[`Answer ${String(asked)}.`], [`Answer ${String(asked)}.`, `Would ${["table", "garden", "window", "corner"].map((place) => place + String(asked)).join(" ")} work?`], [`Answer ${String(asked)}.`, "Thank you, goodbye."]]),
       endCall: dice.isIn(0.2),
       ...(!isCalm && dice.isIn(0.08) ? { breaks } : {}),
     }),
@@ -65,7 +65,7 @@ async function storm(seed: number) {
     } else if (chance < 0.83 && step > openAt) {
       call.talk.hold();
       await call.run(4000);
-      call.talk.somebodyNew("Hello, this is Marco.", "Hi, I'm an AI, calling for Rose.");
+      call.talk.somebodyNew("Hello, this is Marco.", "Hi, I'm calling for Rose.");
     }
     await call.run(100 + dice.roll() * LONGEST_STEP_MS);
   }

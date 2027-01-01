@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Panel } from "../components/shared.tsx";
 import { callCloud } from "./client.ts";
 import { fieldText } from "./forms.ts";
-import { AmountForm, AskTwice, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { AmountForm, AskForm, AskTwice, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { desk, showDesk, useWork } from "./state.ts";
 import { counted, dollars, momentWords } from "./words.ts";
 
@@ -13,8 +13,8 @@ const NEXT_IN = 10;
 
 const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
   { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account" },
-  { name: "linksOpen", what: "Links", means: "Links carry requests, and Link plans can be sold" },
-  { name: "speakingOpen", what: "Speaking", means: "People can copy their voice, type and buy plans" },
+  { name: "linksOpen", what: "Links", means: "Links carry requests, one for each plan" },
+  { name: "speakingOpen", what: "Speaking", means: "People can copy their voice, type and buy" },
   { name: "listeningOpen", what: "Listening", means: "Keys can turn sound into text" },
   { name: "freeOpen", what: "Free calls", means: "Everybody can try one call before paying" },
 ];
@@ -155,12 +155,12 @@ function FreeWindow({ view: { free } }: { readonly view: DeskView }) {
 function HoldWindow({ view }: { readonly view: DeskView }) {
   const [done, setDone] = useState("");
   const work = useWork();
-  const hold = (email: string, frozen: boolean) => {
+  const hold = (email: string, frozen: boolean, form?: HTMLFormElement) => {
     setDone("");
     work.run("POST /api/cloud/desk/freeze", { asks: { email, frozen } }, (gives) => {
       setDone(frozen ? `${email} is on hold now.` : `${email} is not on hold now.`);
       showDesk(gives);
-    });
+    }, form);
   };
   return (
     <Panel title="Accounts on hold">
@@ -168,7 +168,7 @@ function HoldWindow({ view }: { readonly view: DeskView }) {
         Putting an account on hold refuses its next job. It keeps its money. If somebody writes that it speaks with a voice that is not its own, put it on hold and
         then delete its voices here.
       </p>
-      <form aria-label="Hold one account" action={(fields) => hold(fieldText(fields, "email"), true)} className="flex flex-col gap-1.5">
+      <AskForm aria-label="Hold one account" onAsk={(fields, form) => hold(fieldText(fields, "email"), true, form)} className="flex flex-col gap-1.5">
         <label htmlFor="hold-email">Email of the account</label>
         <div className="flex flex-wrap items-center gap-2">
           <Input id="hold-email" name="email" type="email" required autoComplete="off" className="min-w-0 flex-1 basis-44" />
@@ -176,7 +176,7 @@ function HoldWindow({ view }: { readonly view: DeskView }) {
             Put on hold
           </PressButton>
         </div>
-      </form>
+      </AskForm>
       {done === "" ? null : (
         <p role="status" className="break-words">
           {done}
@@ -252,15 +252,15 @@ function LineWindow({ line }: { readonly line: DeskView["line"] }) {
             </PressButton>
           </div>
         )}
-        <form
+        <AskForm
           aria-label="Invite one person"
-          action={(fields) => {
+          onAsk={(fields, form) => {
             const email = fieldText(fields, "email");
             setDone("");
             work.run("POST /api/cloud/desk/invite", { asks: { email } }, (gives) => {
               setDone(`${email} can open an account now and gets one mail.`);
               showDesk(gives);
-            });
+            }, form);
           }}
           className="flex flex-col gap-1.5"
         >
@@ -271,7 +271,7 @@ function LineWindow({ line }: { readonly line: DeskView["line"] }) {
               Invite
             </PressButton>
           </div>
-        </form>
+        </AskForm>
         {done === "" ? null : (
           <p role="status" className="break-words">
             {done}
@@ -287,12 +287,12 @@ function LineWindow({ line }: { readonly line: DeskView["line"] }) {
 function NeverWindow({ never }: { readonly never: DeskView["neverCalled"] }) {
   const [done, setDone] = useState("");
   const work = useWork();
-  const set = (number: string, on: boolean) => {
+  const set = (number: string, on: boolean, form: HTMLFormElement) => {
     setDone("");
     work.run("POST /api/cloud/desk/never", { asks: { number, on } }, (gives) => {
       setDone(on ? "Nobody's Bluebox calls this number any more." : "This number is off the list.");
       showDesk(gives);
-    });
+    }, form);
   };
   return (
     <div data-story='spec/cloud/never.md, "Story: Be left alone by every Bluebox"'>
@@ -302,9 +302,9 @@ function NeverWindow({ never }: { readonly never: DeskView["neverCalled"] }) {
           keep no number, only a fingerprint of it, so the list cannot be shown.
         </p>
         {never.works ? null : <Alert variant="info">This list is not switched on yet. Put in the secret CLOUD_NEVER_KEY first.</Alert>}
-        <form
+        <AskForm
           aria-label="A number that is never called again"
-          action={(fields) => set(fieldText(fields, "number"), true)}
+          onAsk={(fields, form) => set(fieldText(fields, "number"), true, form)}
           className="flex flex-col gap-1.5"
         >
           <label htmlFor="never-number">Phone number</label>
@@ -314,9 +314,9 @@ function NeverWindow({ never }: { readonly never: DeskView["neverCalled"] }) {
               Never call it again
             </PressButton>
           </div>
-        </form>
+        </AskForm>
         {never.many.length === 0 ? null : <WhoSaidMany many={never.many} />}
-        <NameNumberOff busy={work.busy} onOff={(number) => set(number, false)} />
+        <NameNumberOff busy={work.busy} onOff={(number, form) => set(number, false, form)} />
         {done === "" ? null : <p role="status">{done}</p>}
         <Problem message={work.problem} />
       </Panel>
@@ -347,16 +347,16 @@ function WhoSaidMany({ many }: { readonly many: DeskView["neverCalled"]["many"] 
   );
 }
 
-function NameNumberOff({ busy, onOff }: { readonly busy: boolean; readonly onOff: (number: string) => void }) {
+function NameNumberOff({ busy, onOff }: { readonly busy: boolean; readonly onOff: (number: string, form: HTMLFormElement) => void }) {
   return (
     <details>
       <summary className="cursor-pointer">A number was put on the list by mistake</summary>
-      <form aria-label="Take a number off the list" action={(fields) => onOff(fieldText(fields, "number"))} className="flex flex-wrap items-center gap-2 pt-3">
+      <AskForm aria-label="Take a number off the list" onAsk={(fields, form) => onOff(fieldText(fields, "number"), form)} className="flex flex-wrap items-center gap-2 pt-3">
         <Input name="number" type="tel" required aria-label="Number to take off the list" autoComplete="off" className="min-w-0 flex-1 basis-44" />
         <PressButton submit busy={busy}>
           Take it off
         </PressButton>
-      </form>
+      </AskForm>
     </details>
   );
 }

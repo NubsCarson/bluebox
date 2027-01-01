@@ -136,6 +136,17 @@ describe('the call page finds a number (spec/cloud/find.md, "Story: Find a busin
     });
   }, 30_000);
 
+  // spec/cloud/find.md, "Story: Find a business's number / The helpline of a known company is shown only with a local number and their own website, and otherwise nobody else is shown"
+  test("a known company's customer service comes with one sentence that says where to look, and with no number", async () => {
+    await onPage(person(true), async ({ ask, service }) => {
+      const says = "Take the number from their own website or the back of your card.";
+      service.says = { body: { ...EMPTY, answer: "AskTheCompany", near: HOME, says, places: [PLACE] } };
+      expect(await ask("find", { words: "delta airlines customer service" })).toEqual({ status: 200, body: { ...EMPTY, answer: "AskTheCompany", near: HOME, says, area: "" } });
+      service.says = { body: { ...EMPTY, answer: "AskTheCompany" } };
+      expect(await ask("find", { words: "delta airlines customer service" })).toMatchObject({ status: 409, body: { error: "NO_ANSWER" } });
+    });
+  }, 30_000);
+
   // spec/cloud/find.md, "Story: Find a business's number / Only ordinary American numbers are offered, never emergency, premium-rate or foreign ones"
   test("911 is answered on this computer, before any key is needed", async () => {
     await onPage(person(true), async ({ ask, service, dir }) => {

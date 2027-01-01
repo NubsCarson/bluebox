@@ -16,7 +16,7 @@ const onMac = describe.skipIf(process.platform !== "darwin");
 const HOTELS = ["Hotel Vera", "Oak Inn", "Harbor House"] as const;
 const NUMBERS = ["+14155550131", "+14155550142", "+14155550157"] as const;
 const ROOM = "Do you have a room tonight under $150?";
-const FIRST = `Hi, I'm an AI, calling for Dave. ${ROOM}`;
+const FIRST = `Hi, I'm calling for Dave. ${ROOM}`;
 const WHO = HOTELS.map((name, at) => `${name} ${NUMBERS[at]?.slice(2) ?? ""}`);
 
 const dialed = (mac: FakeMac) => mac.steps().filter((step) => step.startsWith("dial")).map((step) => step.replace("dial tel:", ""));
@@ -34,7 +34,7 @@ function thinks(mac: FakeMac, notes: Readonly<Record<string, string>> = {}): voi
 const NOTES = {
   "We are full": "ENDING: they said no\nSENTENCE: They are full.\nPROOF: We are full",
   "One left for 129": "ENDING: got it\nSENTENCE: One room left for $129.\nPROOF: One left for 129",
-  "We have one for 119": "ENDING: got it\nSENTENCE: One room for $119.\nPROOF: We have one for 119",
+  "One left for 119": "ENDING: got it\nSENTENCE: One room for $119.\nPROOF: One left for 119",
 };
 
 async function wish(page: OwnPage, places: number, what = "a room tonight, under $150"): Promise<string> {
@@ -166,7 +166,7 @@ onMac("one Go for a whole wish on this Mac", () => {
       await onOwnPage(mac, asked.ask, async (page) => {
         expect((await page.ask("POST", "go", { wishId: await wish(page, 2, "the cheapest room tonight, under $150") })).status).toBe(200);
         await theySay(mac, 1, "One left for 129");
-        await theySay(mac, 2, "We have one for 119");
+        await theySay(mac, 2, "One left for 119");
         await over(page);
         expect(await newest(page)).toMatchObject({ ending: "GotIt", answer: "The cheapest is Oak Inn: One room for $119." });
       });

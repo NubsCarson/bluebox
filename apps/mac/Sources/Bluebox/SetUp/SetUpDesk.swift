@@ -8,14 +8,15 @@ import SwiftUI
 protocol SetUpDoors: AnyObject {
     var way: SetUpWay { get }
     var macName: String { get }
-    var canPlay: Bool { get }
+    var hasExample: Bool { get }
+    var canSpeak: Bool { get }
     var shortcut: String { get }
-    var mayShowHelper: Bool { get }
     var tell: (SetUpNews) -> Void { get set }
 
     func look(at step: SetUpStep?) async -> SetUpFacts
     func carryOut(_ order: SetUpOrder)
     func hum(at time: Double) -> SetUpHum
+    func mayShow(_ help: SetUpHelp) -> Bool
     func listFrame() -> CGRect?
     func questionFrame() -> CGRect?
 }
@@ -25,20 +26,23 @@ protocol SetUpDoors: AnyObject {
 final class SetUpDesk {
     private(set) var tour: SetUpTour
     private(set) var isMoving = true
+    private var hasSeenThePhone = false
     @ObservationIgnored let doors: any SetUpDoors
     @ObservationIgnored var onEnd: (SetUpEnd) -> Void = { _ in }
+    @ObservationIgnored var iconOnTheScreen: (() -> CGRect?)?
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var lastChange = 0.0
     @ObservationIgnored private var lastLook = 0.0
     @ObservationIgnored private var isLooking = false
 
     init(wish: String?, facts: SetUpFacts, doors: any SetUpDoors) {
         self.doors = doors
-        tour = SetUpTour(wish: wish, facts: facts, way: doors.way, at: Self.now)
+        tour = SetUpTour(wish: wish, facts: facts, way: doors.way, hasExample: doors.hasExample, at: Self.now)
         doors.tell = { [weak self] in self?.hear($0) }
     }
 
     static var now: Double { Date.now.timeIntervalSinceReferenceDate }
+
+    var scale: Double { min(1.5, max(1, NSFont.preferredFont(forTextStyle: .body).pointSize / 13)) }
 
     var wish: String {
         get { tour.wish }
@@ -46,7 +50,7 @@ final class SetUpDesk {
     }
 
     var setting: SetUpWords.Setting {
-        SetUpWords.Setting(way: tour.way, macName: doors.macName, hasSound: tour.facts.hasSound && ![.soundPassword, .soundNotAdded, .soundFailed].contains(tour.scene), hasWish: tour.hasWish, canPlay: doors.canPlay, shortcut: doors.shortcut)
+        SetUpWords.Setting(tour, macName: doors.macName, canSpeak: doors.canSpeak, shortcut: doors.shortcut, hasSeenThePhone: hasSeenThePhone)
     }
 
     func press(_ press: SetUpPress) { change { $0.press(press, at: Self.now) } }
@@ -54,7 +58,6 @@ final class SetUpDesk {
 
     func start() {
         guard loop == nil else { return }
-        lastChange = Self.now
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -71,8 +74,14 @@ final class SetUpDesk {
 
     private func turn() {
         change { $0.pass(at: Self.now) }
-        if tour.scene.step != nil, Self.now - lastLook >= 0.5 { look() }
-        let moves = Self.now - lastChange < SetUpMotion.settled || [.helloPlays, .soundTries, .soundTalks].contains(tour.scene)
+        if tour.scene.step != nil || tour.card == .back, Self.now - lastLook >= 0.5 { look() }
+        let hasSeen = tour.phone.hasRun(at: Self.now)
+        if hasSeen != hasSeenThePhone { hasSeenThePhone = hasSeen }
+        rest()
+    }
+
+    private func rest() {
+        let moves = tour.isMoving(at: Self.now)
         if moves != isMoving { isMoving = moves }
     }
 
@@ -90,14 +99,10 @@ final class SetUpDesk {
         var next = tour
         let orders = work(&next)
         if next != tour {
-            let isNewScene = next.scene != tour.scene || next.tick != tour.tick
-            let looksAgain = next.lookedAgain != tour.lookedAgain
+            let isNew = next.page != tour.page || next.card != tour.card
             tour = next
-            if isNewScene || looksAgain {
-                lastChange = Self.now
-                isMoving = true
-            }
-            if isNewScene, next.tick == nil { announce() }
+            rest()
+            if isNew { announce() }
         }
         for order in orders {
             if case let .finish(end) = order {
@@ -112,8 +117,12 @@ final class SetUpDesk {
     }
 
     private func announce() {
-        let words = SetUpWords.of(tour.scene, setting)
-        AccessibilityNotification.Announcement([words.head, words.text].compactMap { $0 }.joined(separator: " ")).post()
+        let words = if let card = tour.card {
+            [SetUpHelpWords.of(card, SetUpHelpWords.Setting(tour, side: .corner, at: Self.now))].flatMap { [$0.head, $0.text] }
+        } else {
+            [SetUpWords.of(tour.page, setting)].flatMap { [$0.head, $0.text] }
+        }
+        AccessibilityNotification.Announcement(SetUpWords.plain(words.compactMap { $0 }.joined(separator: " "))).post()
     }
 }
 
@@ -122,11 +131,29 @@ struct SetUpView: View {
 
     var body: some View {
         SetUpScreen(tour: desk.tour, setting: desk.setting, wish: $desk.wish, isMoving: desk.isMoving, hum: { [doors = desk.doors] in doors.hum(at: $0) }, press: { desk.press($0) })
-            .environment(\.setUpScale, SetUpView.scale)
+            .background { SetUpPlaceOfTheIcon(desk: desk) }
+            .environment(\.setUpScale, desk.scale)
             .ignoresSafeArea()
     }
+}
 
-    private static var scale: Double { min(1.5, max(1, NSFont.preferredFont(forTextStyle: .body).pointSize / 13)) }
+private struct SetUpPlaceOfTheIcon: NSViewRepresentable {
+    let desk: SetUpDesk
+
+    func makeNSView(context _: Context) -> NSView {
+        let view = NSView()
+        desk.iconOnTheScreen = { [weak view, weak desk] in
+            guard let view, let desk, let window = view.window, window.isVisible, window.occlusionState.contains(.visible) else { return nil }
+            let layout = SetUpLayout(view.bounds.size, scale: desk.scale)
+            guard layout.showsPicture, desk.tour.page.picture == .pressingList else { return nil }
+            let (icon, plate) = (SetUpLayout.draggedIcon, layout.plate)
+            let inside = CGRect(x: plate.minX + icon.minX * layout.pictureScale, y: view.bounds.height - plate.minY - icon.maxY * layout.pictureScale, width: icon.width * layout.pictureScale, height: icon.height * layout.pictureScale)
+            return window.convertToScreen(view.convert(inside, to: nil))
+        }
+        return view
+    }
+
+    func updateNSView(_: NSView, context _: Context) {}
 }
 
 @MainActor
@@ -143,10 +170,10 @@ final class SetUp {
         }
     }
 
-    static func open(wish: String?, doors: any SetUpDoors, onEnd: @escaping (SetUpEnd) -> Void) async -> SetUp? {
+    static func open(wish: String?, doors: any SetUpDoors, isHidden: Bool = false, onEnd: @escaping (SetUpEnd) -> Void) async -> SetUp? {
         let facts = await doors.look(at: nil)
         if facts.openStep == nil { return nil }
-        let setUp = SetUp(wish: wish, facts: facts, doors: doors, onEnd: onEnd)
+        let setUp = SetUp(wish: wish, facts: facts, doors: doors, isHidden: isHidden, onEnd: onEnd)
         setUp.start()
         return setUp
     }

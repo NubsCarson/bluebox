@@ -66,9 +66,9 @@ First the person signs in with an email address, because a copied voice belongs 
 
 When the words were not heard, the person can read the same ones again or ask for other words. After the second time the page says kindly that this is hard for some voices, and that a ready voice can speak, too.
 
-The person can listen as often as they like. A sound that takes long to arrive still plays after the one press, also on a phone, and calm words say that it is on its way. The voice counts as heard only when the sound really played, and the browser remembers that. When the listens of the day are used up, the page also leads on to the plans.
+The person can listen as often as they like. A sound that takes long to arrive still plays after the one press, also on a phone, and calm words say that it is on its way. The voice counts as heard only when the sound really played, and the browser remembers that. When the listens of the day are used up, the page also leads on to the price.
 
-What a person began stays in their browser until it is finished. When the sign-in ends while a recording waits, the page asks to sign in again and then goes on with the same recording and the same choices, such as which voice it replaces and what it is called. A new sentence ends the one before it, so the page asks for one only when no recording waits. Pages to read, such as what we keep, open beside it. An emailed code can still be typed in after the page was loaded again. A typed text stays while the person looks at the plans, and sounds that were not saved are not closed without a question. Signing out removes all of it from the browser.
+What a person began stays in their browser until it is finished. When the sign-in ends while a recording waits, the page asks to sign in again and then goes on with the same recording and the same choices, such as what the voice is called. A new sentence ends the one before it, so the page asks for one only when no recording waits. Pages to read, such as what we keep, open beside it. An emailed code can still be typed in after the page was loaded again. A form that is refused keeps what was typed, so nobody writes an address twice, and it is emptied only after it worked. A typed text stays while the person looks at the price, and sounds that were not saved are not closed without a question. Signing out removes all of it from the browser.
 
 Every new step starts at the top of the screen with its heading, and a screen reader hears that heading first. This also holds while the voice is made and when it did not work, and in a low window. When the recording starts, the text to read is in sight.
 
@@ -104,12 +104,12 @@ pure def lawNoRecordingLeavesWithoutAYes(listened: bool, sending: bool): bool =
 
 ### A ready voice can speak at once, and nobody has to make a voice first
 
-The page for typing offers the person's own voices and the ready voices of the service, each with a line that says how it sounds. The one that speaks when nobody picks is chosen already: the newest own voice, else the first ready one. So a plan is enough to begin. The price page asks a signed-in person for nothing else, and sends everybody else to sign in and back. Only when the service has no ready voice does a person have to make their own first.
+The page for typing offers the person's own voice and the ready voices of the service, each with a line that says how it sounds. The one that speaks when nobody picks is chosen already: the own voice, else the first ready one. So the plan is enough to begin. The price page asks a signed-in person for nothing else, and sends everybody else to sign in and back. Only when the service has no ready voice does a person have to make their own first.
 
 ```quint
 type FirstVoice = OwnVoiceSpeaks | ReadyVoiceSpeaks | MakesOneFirst
 
-pure val ownVoicesValues = Set(0, 1, 3)
+pure val ownVoicesValues = Set(0, 1)
 pure val readyVoicesValues = Set(0, 5)
 
 pure def firstVoice(ownVoices: int, readyVoices: int): FirstVoice =
@@ -126,7 +126,7 @@ pure def lawAnOwnVoiceComesFirst(ownVoices: int, readyVoices: int): bool =
 
 ### One text at a time is spoken, when it fits and the plan allows it
 
-A text has 1 to 2,000 letters. The button waits while a text is being spoken. The sound starts while the rest is still being made, and the person can stop it, play it again and save it as a file. The page shows about how many minutes are left. When the plan is closed or the money is used up, the page says so and leads to the plans. When the sign-in ended, a link to sign in opens beside the sounds that are not saved yet.
+A text has 1 to 2,000 letters. The button waits while a text is being spoken. The sound starts while the rest is still being made, and the person can stop it, play it again and save it as a file. The page shows about how many minutes are left. When the plan is closed or the money is used up, the page says so and leads to the page with the price. When the sign-in ended, a link to sign in opens beside the sounds that are not saved yet.
 
 ```quint
 pure val mostLetters = 2000

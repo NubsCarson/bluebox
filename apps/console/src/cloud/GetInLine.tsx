@@ -2,7 +2,7 @@
 import { Input } from "@repo/ui";
 import { useId, useState } from "react";
 import { fieldText } from "./forms.ts";
-import { PressButton, Problem } from "./parts.tsx";
+import { AskForm, PressButton, Problem } from "./parts.tsx";
 import { useWork } from "./state.ts";
 
 const WHAT_WE_KEEP = "We keep your email address for this and nothing else. You get one mail when it is your turn. A link in it takes your address away again.";
@@ -23,11 +23,11 @@ export function GetInLine() {
     );
   }
   return (
-    <form
+    <AskForm
       aria-label="Get in line"
       data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
       data-quint="getInLine"
-      action={(fields) => {
+      onAsk={(fields) => {
         const email = fieldText(fields, "email");
         work.run("POST /api/cloud/line", { asks: { email } }, () => setWaits(email));
       }}
@@ -44,6 +44,6 @@ export function GetInLine() {
       </div>
       <p className="text-sm text-muted-foreground">{WHAT_WE_KEEP}</p>
       <Problem message={work.problem} />
-    </form>
+    </AskForm>
   );
 }

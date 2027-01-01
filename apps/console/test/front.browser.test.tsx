@@ -49,10 +49,10 @@ describe.each([...SIZES, { width: 320, height: 568, scheme: "light" }])("The fir
     for (const said of [
       "Bluebox makes your phone calls, from your own number.",
       "An example.",
-      "It says that it is an AI before it says anything else.",
-      "It calls only numbers you saved.",
-      "Your first call is free. Then from $9 a month.",
-      "about 120 minutes of calls, at about 7 cents a minute",
+      "It says for whom it calls before anything else. If they ask, it says it's an AI.",
+      "It calls when you press Go, and only then.",
+      "Your first call is free. Then $9.99 a month.",
+      "about 140 minutes of calls, at about 7 cents a minute",
       "It needs an iPhone and a Mac with an Apple chip. No Windows and no Android for now.",
     ]) {
       await expect.element(main().getByText(said, { exact: false }).first()).toBeVisible();

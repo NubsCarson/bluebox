@@ -9,13 +9,16 @@ import { findsADay, houseFindsADay, oldestListInDays, warnFromDays, wishesADay }
 import type { Env } from "../src/env.vibe";
 import { isFromAnotherState } from "../src/find/area-codes.ts";
 import { tidyPlaces } from "../src/find/calls.vibe";
+import { COMPANY_NAMES, companyNamedAlone } from "../src/find/companies.ts";
 import { helpNeeded, isForEmergencies } from "../src/find/emergency.ts";
 import { offeredNumber } from "../src/find/offer.ts";
 import { businessesOn } from "../src/find/site.ts";
 import { dateOfReadySource } from "../src/find/source.ts";
 import { lookOnTheWeb } from "../src/find/web-search.ts";
-import { isOneSlipAway, saidAs } from "../src/find/words.ts";
+import { officeCalled } from "../src/find/offices.ts";
+import { isOneSlipAway, isTwoSlipsAway, saidAs } from "../src/find/words.ts";
 import { OWNER_EMAIL, startCloud, type RunningCloud } from "./cloud.ts";
+import { IN_DANGER, ORDINARY } from "./emergency-wishes.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { LUIGI, NEVER_OFFERED, OTHER_LUIGI, listFrom, pretendPlaces } from "./fake-places.ts";
 import { startSpeech, voiceVars, type FakeSpeech } from "./fake-speech.ts";
@@ -25,6 +28,7 @@ import { givePlan } from "./voice.ts";
 
 const TODAY = new Date();
 const TABLES = path.resolve(import.meta.dirname, "../places/0001_places.sql");
+const CALL_911 = "In an emergency call 911 yourself.";
 
 interface Town {
   readonly cloud: RunningCloud;
@@ -59,7 +63,7 @@ async function openTown(vars: Readonly<Record<string, string>>): Promise<Town> {
 
 async function openForCalls({ cloud, accountId }: Town): Promise<void> {
   await cloud.env.DB.prepare("UPDATE desk SET speaking_open = 1").run();
-  await givePlan(cloud, accountId, "Starter");
+  await givePlan(cloud, accountId);
 }
 
 async function loadPlaces(env: Env): Promise<void> {
@@ -100,16 +104,14 @@ describe("Finding a number in the list of places", () => {
     expect(await why()).toBe("NOT_OPEN");
     await loadPlaces(cloud.env);
     expect(await why()).toBe("NO_PLAN");
-    await givePlan(cloud, accountId, "Link");
-    expect(await why()).toBe("NO_PLAN");
-    await givePlan(cloud, accountId, "Starter", 1);
+    await givePlan(cloud, accountId, 1);
     expect(await why()).toBe("NO_PLAN");
     const withAFreeCall = () => find({ words: "Luigi's in Harborview" }, { [FREE_CALL_HEADER]: "a".repeat(64) });
     expect((await withAFreeCall()).refused.error).toBe("NO_PLAN");
     await cloud.env.DB.prepare("UPDATE desk SET listening_open = 1, free_open = 1").run();
     expect((await withAFreeCall()).status).toBe(200);
     await cloud.env.DB.batch(["DELETE FROM free_calls", "DELETE FROM tries WHERE what LIKE 'find-%'", "UPDATE desk SET listening_open = 0, free_open = 0"].map((each) => cloud.env.DB.prepare(each)));
-    await givePlan(cloud, accountId, "Starter");
+    await givePlan(cloud, accountId);
     const stranger = await cloud.fetch("/v1/find", { method: "POST", headers: { "x-api-key": "bbx_key_wrong" }, body: '{"words":"Luigi"}' });
     expect(((await stranger.json()) as RefusalBody).error).toBe("SIGN_IN");
     await cloud.env.DB.prepare("UPDATE desk SET stopped = 1").run();
@@ -170,13 +172,16 @@ describe("Finding a number in the list of places", () => {
     expect([nearMe.near, nearMe.places.map(({ name }) => name)]).toEqual(["Harborview, Ohio", five]);
     const doubtful = (await town.find({ words: "Lantern Hotel", area: "Harborview" })).view;
     expect(doubtful.places.map(({ name }) => name)).toEqual(["Lantern Hotel"]);
-    expect((await town.find({ words: "Far Away Hotel", area: "Harborview" })).view).toMatchObject({ answer: "NothingFound", places: [] });
+    expect((await town.find({ words: "Far Away Hotel in Harborview", area: "Harborview" })).view).toMatchObject({ answer: "NothingFound", places: [] });
   });
 
   test("puts the whole name that was written first, before surer and nearer places, and marks a number from another state", async () => {
     const names = async (words: string) => (await town.find({ words, area: "Harborview, Ohio" })).view.places.map(({ name }) => name);
     expect((await names("Harbor Mart"))[0]).toBe("Harbor Mart");
     expect((await names("harbor mart in harborview"))[0]).toBe("Harbor Mart");
+    const guessed = async (words: string) => (await town.find({ words, area: "Harborview, Ohio" })).view.places.map(({ name, isGuess = false }) => [name, isGuess]);
+    expect(await guessed("tidewater books")).toEqual([["Tidewater Books", false]]);
+    expect(await guessed("tidewatr books")).toEqual([["Tidewater Books", true]]);
     expect((await names("College of Harborview"))[0]).toBe("College of Harborview");
     const { places } = (await town.find({ words: "books", area: "Harborview, Ohio" })).view;
     expect(places.map(({ name, isFromAnotherState = false }) => [name, isFromAnotherState])).toEqual([
@@ -208,10 +213,10 @@ describe("Finding a number in the list of places", () => {
 
   // spec/cloud/find.md, "Story: Find a business's number / At most one question comes back, and only when nobody could know the place"
   test("asks one question back when the place is missing, unknown or unclear, and that does not count", async () => {
-    expect((await town.find({ words: "hotels near me" })).view).toEqual({ answer: "NeedsTown", near: "", which: [], places: [] });
-    expect((await town.find({ words: "hotels in Nowhereville" })).view).toEqual({ answer: "UnknownTown", near: "", which: [], places: [] });
+    expect((await town.find({ words: "hotels near me" })).view).toEqual({ answer: "NeedsTown", near: "", which: [], places: [], says: CALL_911 });
+    expect((await town.find({ words: "hotels in Nowhereville" })).view).toEqual({ answer: "UnknownTown", near: "", which: [], places: [], says: CALL_911 });
     const unclear = (await town.find({ words: "Luigi's in Twinford" })).view;
-    expect(unclear).toEqual({ answer: "WhichTown", near: "", which: ["Twinford, Ohio", "Twinford, Texas"], places: [] });
+    expect(unclear).toEqual({ answer: "WhichTown", near: "", which: ["Twinford, Ohio", "Twinford, Texas"], places: [], says: CALL_911 });
     expect((await town.find({ words: "hotels near Lantern Square" })).view.which).toEqual(["Lantern Square, Harborview, Ohio", "Lantern Square, Twinford, Texas"]);
     expect(await town.counted()).toEqual([]);
     const picked = (await town.find({ words: "hotels near Lantern Square", place: "Lantern Square, Harborview, Ohio" })).view;
@@ -219,6 +224,9 @@ describe("Finding a number in the list of places", () => {
     expect((await town.find({ words: "Luigi's", place: "Harborview, Maine" })).view.places).toMatchObject([{ town: "Harborview, ME", phone: "+12075550113" }]);
     for (const asks of [{}, { words: "  " }, { words: "near me", area: "Harborview" }, { words: "x".repeat(201) }, { words: "Luigi's", place: 7 as unknown as string }]) {
       expect((await town.find(asks)).refused.error).toBe("BAD_REQUEST");
+    }
+    for (const words of ["\u{1F355}", "&", ":", "(((((", '"']) {
+      expect((await town.find({ words, area: "Harborview" })).refused, words).toEqual({ error: "BAD_REQUEST", message: "Write what to look for, like the name of a business." });
     }
     expect(await town.counted()).toEqual([2, 2]);
   });
@@ -246,6 +254,108 @@ describe("Finding a number in the list of places", () => {
     expect((await near("Luigi's in Twinford", "Harborview, Maine"))[0]).toBe("WhichTown");
     expect(await near("Luigi's in Harborview Ohio", "Harborview, Maine")).toEqual(["PlacesFound", "Harborview, Ohio", "Luigi's"]);
     expect(await near("a dentist near harbor house", "Harborview, Ohio")).toEqual(["PlacesFound", "Harbor House, Harborview, Ohio", "Dr. Ada Moss"]);
+  });
+
+  test("takes the name or the kind out of a whole sentence, also in Spanish, and a business whose name is the sentence comes first", async () => {
+    const first = async (words: string, area = "Harborview, Ohio") => (await town.find({ words, area })).view.places[0]?.name;
+    for (const [words, name] of [
+      ["book a table at luigis for friday at 7", "Luigi's"],
+      ["call Luigi's and ask if they are open", "Luigi's"],
+      ["my sink is leaking", "Harbor Plumbing"],
+      ["plomero cerca de mi", "Harbor Plumbing"],
+      ["make a reservation at harbor house tomorrow", "Harbor House"],
+      ["dental clinic around lantern square please", "Dr. Ada Moss"],
+      ["farmasy", "Harbor Mart Pharmacy"],
+      ["plomming", "Harbor Plumbing"],
+      ["dentist riverbend", "Dr. Ada Moss"],
+    ] as const) {
+      expect(await first(words), words).toBe(name);
+    }
+    expect(await first("dentista en Harborview Ohio", "Harborview, Maine")).toBe("Dr. Ada Moss");
+  });
+
+  // spec/cloud/find.md, "Story: Find a business's number / The helpline of a known company is shown only with a local number and their own website, and otherwise nobody else is shown"
+  test("never guesses the customer service of a known company, and shows only its own one", async () => {
+    const ask = async (words: string, area = "Harborview, Ohio") => {
+      const { answer, places, says } = (await town.find({ words, area })).view;
+      return [answer, places.map(({ name }) => name), says];
+    };
+    const askThem = ["AskTheCompany", [], "Take the number from their own website or the back of your card."];
+    for (const words of ["delta airlines customer service", "wells fargo customer service", "Bank of America support number", "cancel my flight with United Airlines", "united airlines", "atencion al cliente wells fargo"]) {
+      expect(await ask(words), words).toEqual(askThem);
+    }
+    expect(await ask("paypal customer service", "")).toEqual(askThem);
+    expect(await ask("wells fargo")).toEqual(["PlacesFound", ["Wells Fargo"], undefined]);
+    expect(await ask("amtrak customer service")).toEqual(["PlacesFound", ["Amtrak Customer Service"], undefined]);
+  });
+
+  test("shows nobody else for the helpline of a company it does not know, and never reads customer as custom", async () => {
+    const ask = async (words: string, area = "Harborview, Ohio") => {
+      const { answer, places, says } = (await town.find({ words, area })).view;
+      return [answer, places.map(({ name }) => name), says];
+    };
+    const askThem = ["AskTheCompany", [], "Take the number from their own website or the back of your card."];
+    for (const words of ["zebra telecom customer service", "zebra telecom custmer servise", "zebra telecom helpline", "call zebra telecom support", "zebra telecom help number", "delta airlnes customer service"]) {
+      expect(await ask(words), words).toEqual(askThem);
+    }
+    expect(await ask("harbor plumbing customer service")).toEqual(["PlacesFound", ["Harbor Plumbing"], undefined]);
+    expect(await ask("plumber customer service")).toEqual(["PlacesFound", ["Harbor Plumbing"], undefined]);
+    expect(await ask("customer service")).toEqual(["NothingFound", [], CALL_911]);
+    for (const words of ["someone hacked my gmail who do i call", "how do i get a real person at verizon", "expedia cancel my trip"]) expect(await ask(words), words).toEqual(askThem);
+  });
+
+  // spec/cloud/find.md, "Story: Find a business's number / Who looks for help in an emergency is told at once to call 911, however it is written"
+  test("a company's help number is no emergency, also when a town has its name, and an answer without a sure place says what to do in one", async () => {
+    for (const words of ["facebook help number", "delta help line", "apple help number", "facebook help number in Harborview"]) {
+      for (const area of ["Harborview, Ohio", "Delta, Ohio"]) expect((await town.find({ words, area })).view.answer, `${words} ${area}`).toBe("AskTheCompany");
+    }
+    expect(COMPANY_NAMES.length).toBeGreaterThan(250);
+    for (const company of COMPANY_NAMES) {
+      for (const words of [`${company} help number`, `${company} help line`]) expect([helpNeeded(words), companyNamedAlone(words)?.isAsked], words).toEqual([undefined, true]);
+    }
+    for (const words of ["help in Delta", "fire in Delta, Ohio"]) expect((await town.find({ words, area: "Harborview, Ohio" })).refused.message, words).toContain("call 911 yourself");
+    const says = async (words: string) => (await town.find({ words, area: "Harborview, Ohio" })).view.says;
+    expect(await Promise.all(["Zanzibar Quilts", "tidewatr books", "tidewater books", "emergency glass museum tour"].map(says))).toEqual([CALL_911, CALL_911, undefined, CALL_911]);
+  });
+
+  // spec/cloud/find.md, "Story: Find a business's number / A public office is shown only as the office itself, and otherwise its own website is named"
+  test("shows a public office only as the office itself, and otherwise names its website", async () => {
+    const ask = async (words: string, area = "Harborview, Ohio") => {
+      const { answer, places, says } = (await town.find({ words, area })).view;
+      return [answer, places.map(({ name }) => name), says];
+    };
+    const irs = ["PlacesFound", ["Internal Revenue Service (IRS) Taxpayer Assistance Center"], undefined];
+    for (const words of ["irs", "irs phone number", "IRS help line", "call the irs about my refund", "internal revenue service", "internal revnue service", "irs in harborview"]) expect(await ask(words), words).toEqual(irs);
+    const website = (site: string) => ["AskTheCompany", [], `Take the number from the office's own .gov website${site}.`];
+    for (const [words, site] of [["medicare", ": medicare.gov"], ["medicare phone number", ": medicare.gov"], ["medicaire", ": medicare.gov"], ["social security customer service", ": ssa.gov"], ["seguro social", ": ssa.gov"], ["renew my passport", ": travel.state.gov"], ["uscis", ": uscis.gov"], ["food stamps", ""], ["unemployment office", ""]] as const) {
+      expect(await ask(words), words).toEqual(website(site));
+    }
+    expect(await ask("irs", "Twinford, Ohio")).toEqual(website(": irs.gov"));
+    expect((await town.find({ words: "medicare" })).view.answer).toBe("NeedsTown");
+    expect((await ask("irs tax attorney"))[1]).toEqual(["IRS Tax Relief Attorneys"]);
+    expect((await ask("medicare plans"))[1]).toEqual(["Medicare Plans of Harborview"]);
+    const GOVERNMENT = "community and government government office";
+    expect(officeCalled("Social Security Administration", GOVERNMENT)?.site).toBe("ssa.gov");
+    for (const [name, kind] of [["Social Security Administration", "legal service"], ["Social Security Disability Attorneys", GOVERNMENT], ["IRS Debt Relief", GOVERNMENT], ["Harborview City Hall", GOVERNMENT]] as const) expect(officeCalled(name, kind), name).toBeUndefined();
+  });
+
+  // spec/cloud/find.md, "Story: Find a business's number / A place is understood however it is written, and the person's own state comes first"
+  test("a guess shares a real word with the wish, and never only one that looks similar", async () => {
+    expect((await town.find({ words: "snow blower repair", area: "Harborview, Ohio" })).view).toMatchObject({ answer: "NothingFound", places: [] });
+    const flowers = (await town.find({ words: "petal flowr shop", area: "Harborview, Ohio" })).view.places;
+    expect(flowers.map(({ name, isGuess }) => [name, isGuess])).toEqual([["Petal Flower Shop", true]]);
+  });
+
+  // spec/cloud/find.md, "Story: Find a business's number / Up to five places are shown, the exact name first, then the surest and then the nearest, and equal names are marked"
+  test("asks about a place of exactly this name farther away in the own state, but not when a town was said", async () => {
+    const ask = async (words: string, area: string) => {
+      const { answer, places } = (await town.find({ words, area })).view;
+      return [answer, places.map(({ name, town: its, isGuess = false }) => [name, its, isGuess])];
+    };
+    expect(await ask("falling water", "Harborview, Ohio")).toEqual(["PlacesFound", [["Fallingwater", "Mill Run, OH", true]]]);
+    expect(await ask("fallingwater", "Harborview, Maine")).toEqual(["NothingFound", []]);
+    expect(await ask("fallingwater in Harborview", "Harborview, Ohio")).toEqual(["NothingFound", []]);
+    expect(await ask("fallingwater near me", "Harborview, Ohio")).toEqual(["NothingFound", []]);
   });
 
   // spec/cloud/find.md, "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day"
@@ -365,6 +475,8 @@ describe("Reading what a person wrote and what a website says", () => {
       ["The First Street Saint", "1st st st."],
       ["7-Eleven", "7 11", "Seven Eleven"],
       ["Bob's Pizza", "bob s pizza"],
+      ["In-N-Out Burger", "in n out burger", "in and out burger"],
+      ["Oak Bar-B-Que", "oak bbq", "Oak Barbecue", "oak bar b q"],
     ];
     for (const [name = "", ...others] of same) expect(others.map(saidAs), name).toEqual(others.map(() => saidAs(name)));
     expect(["Kansas City", "The Villages", "King of Prussia"].map(saidAs)).toEqual(["kansas city", "villages", "king prussia"]);
@@ -372,6 +484,8 @@ describe("Reading what a person wrote and what a website says", () => {
       expect(isOneSlipAway(typed, right), typed).toBe(true);
     }
     expect(isOneSlipAway("boston", "austin")).toBe(false);
+    for (const [typed, right] of [["orthadontest", "orthodontist"], ["giradelli", "ghirardelli"], ["resterant", "restaurant"]] as const) expect(isTwoSlipsAway(typed, right), typed).toBe(true);
+    for (const [typed, right] of [["vegan", "megan"], ["plumber", "lumber"], ["dentist", "florist"]] as const) expect(isTwoSlipsAway(typed, right), typed).toBe(false);
   });
 
   // spec/cloud/find.md, "Story: Find a business's number / Who looks for help in an emergency is told at once to call 911, however it is written"
@@ -384,7 +498,17 @@ describe("Reading what a person wrote and what a website says", () => {
     expect(emergencies.split("|").filter((words) => helpNeeded(words) !== "Emergency")).toEqual([]);
     expect(crises.split("|").filter((words) => helpNeeded(words) !== "Crisis")).toEqual([]);
     expect(businesses.split("|").filter((words) => helpNeeded(words) !== undefined || isForEmergencies(words))).toEqual([]);
-    expect(["Dayton Police Department", "Fire Station 11", "Emergency Room", "Onefifteen Crisis Stabilization Services"].filter(isForEmergencies)).toHaveLength(4);
+    expect(["Dayton Police Department", "Fire Station 11", "Emergency Room", "Onefifteen Crisis Stabilization Services"].filter((name) => isForEmergencies(name))).toHaveLength(4);
+    const offices = ["CHP - Oakland", "SFPD", "Alameda County Dispatch", "Department of Emergency Management", "Harborview Fire District", "County EMS Agency", "Harborview Fire Protection District"];
+    const others = ["The Police Credit Union", "Fire Department Museum", "Coast Guard Exchange Store", "DSW Shoes", "P & D Printing", "Animal Care And Emergency Services Veterinary Clinic"];
+    expect(offices.filter((name) => !isForEmergencies(name))).toEqual([]);
+    expect(others.filter((name) => isForEmergencies(name))).toEqual([]);
+  });
+
+  test("hears the danger in the many ways to tell it, and refuses no ordinary wish that sounds like it", () => {
+    expect([IN_DANGER.length, ORDINARY.length].map((amount) => amount >= 120)).toEqual([true, true]);
+    expect(IN_DANGER.filter((words) => helpNeeded(words) === undefined)).toEqual([]);
+    expect(ORDINARY.filter((words) => helpNeeded(words) !== undefined)).toEqual([]);
   });
 
   test("offers a number only in one form, and only an ordinary American one", () => {

@@ -9,6 +9,12 @@ struct Paper: Codable, Equatable {
     var borrowed: Wish?
     var sent: [String: Wish] = [:]
     var waited: [String] = []
+    /// Answers that nobody has looked at yet.
+    var unseen: [String] = []
+    /// Written while a call ran. They go out one after the other when the line is free.
+    var queue: [Wish] = []
+    /// They still waited when the app ended. Only the person sends them.
+    var left: [Wish] = []
     var shown: String?
 
     init() {}
@@ -20,7 +26,18 @@ struct Paper: Codable, Equatable {
         borrowed = try? kept.decode(Wish.self, forKey: .borrowed)
         sent = (try? kept.decode([String: Wish].self, forKey: .sent)) ?? [:]
         waited = (try? kept.decode([String].self, forKey: .waited)) ?? []
+        unseen = (try? kept.decode([String].self, forKey: .unseen)) ?? []
+        queue = (try? kept.decode([Wish].self, forKey: .queue)) ?? []
+        left = (try? kept.decode([Wish].self, forKey: .left)) ?? []
         shown = try? kept.decode(String.self, forKey: .shown)
+    }
+
+    /// A new start sends nothing. The first one that waited stands in the bar, and the others come after it.
+    mutating func takeTheQueueBack() {
+        guard let first = queue.first else { return }
+        let typed = wish.isEmpty || wish == first ? [] : [wish]
+        aside = (aside + typed + queue.dropFirst().reversed()).suffix(10)
+        (wish, left, queue, borrowed) = (first, queue, [], nil)
     }
 
     static func file(in dataDir: URL) -> URL { dataDir.appending(path: "mac-wish.json") }

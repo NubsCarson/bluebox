@@ -133,7 +133,11 @@ async function takeTheCall(): Promise<void> {
 void carryTheSound();
 await until(isOn);
 log("rings");
-if (!(await until(() => !isOn(), ringsMs))) {
+playing = lineTone([440, 480], 2000, 4000, Math.ceil(ringsMs / 6000));
+at = 0;
+const isHungUp = await until(() => !isOn(), ringsMs);
+playing = quiet(0);
+if (!isHungUp) {
   if (isPickedUp) await takeTheCall();
   else {
     clear("on-the-line");

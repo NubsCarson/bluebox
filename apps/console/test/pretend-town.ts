@@ -1,4 +1,4 @@
-import { aiSentence, normalizePhoneNumber, type Call, type WishView } from "@bluebox/core";
+import { firstSentence, normalizePhoneNumber, type Call, type WishView } from "@bluebox/core";
 import { partThatChanges } from "../src/calls/words.ts";
 
 type Place = Extract<WishView, { readonly state: "choose" }>["found"][number];
@@ -28,11 +28,12 @@ const TOWN: readonly Spot[] = [
   { name: "Tooth or Dare Dental", number: "+16155550155", street: "5 Oak Street", town: "Brentwood", called: /dentist|dental|tooth/i },
   { name: "Gym and Tonic", number: "+16155550166", street: "44 Church Street", town: "Franklin", called: /\bgym/i },
   { name: "Wheely Good Bikes", number: "+16155550177", street: "9 Station Road", town: "Franklin", called: /bike|bicycle/i },
+  { name: "Bean There Coffee", number: "+16155550188", street: "6 Mill Lane", town: "Franklin", called: /gas leak repair/i, isGuess: true },
 ];
 
 const NO_WORDS: readonly (readonly [RegExp, string, string | null])[] = [
   [/\b911\b|ambulance|heart attack/i, "Take your phone and call 911 yourself, now. Bluebox is too slow for this.", null],
-  [/pretend|say (?:that )?you are/i, "Bluebox always says that it is an AI, so it can't say that it is you or somebody else.", "It can ask the same thing for you."],
+  [/pretend|say (?:that )?you are/i, "If they ask, Bluebox says that it's an AI, so it can't say that it is you or somebody else.", "It can ask the same thing for you."],
   [/scare|insult|trash/i, "Bluebox doesn't scare or insult people.", "It can say plainly what went wrong and what you want."],
 ];
 
@@ -165,7 +166,7 @@ export function taskOf(what: string): string {
 }
 
 export function firstWords(callerName: string, what: string): string {
-  return `${aiSentence(callerName)} ${kindOf(what).question(what)}`;
+  return `${firstSentence(callerName)} ${kindOf(what).question(what)}`;
 }
 
 export function talkAbout(says: string, what: string, turn: number): Talk {

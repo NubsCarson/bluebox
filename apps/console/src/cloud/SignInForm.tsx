@@ -6,7 +6,7 @@ import { keepHere, keptHere } from "../keep.ts";
 import { takesNewPeople } from "../place.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { fieldText } from "./forms.ts";
-import { LinkButton, NewTabLink, PressButton, Problem } from "./parts.tsx";
+import { AskForm, LinkButton, NewTabLink, PressButton, Problem } from "./parts.tsx";
 import { passkeysWork, signInWithPasskey } from "./passkeys.ts";
 import { useWork } from "./state.ts";
 import { newDayWords } from "./words.ts";
@@ -133,11 +133,11 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
   return (
     <div className="flex flex-col gap-5">
       {sent === null ? (
-        <form
+        <AskForm
           aria-label="Get a code"
           data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
           data-quint="askCode"
-          action={(fields) => sendCode(fieldText(fields, "email"))}
+          onAsk={(fields) => sendCode(fieldText(fields, "email"))}
           className="flex flex-col gap-3"
         >
           <label htmlFor="email" className="font-medium">
@@ -152,13 +152,14 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
           <PressButton submit strong size="lg" busy={work.busy}>
             Send code
           </PressButton>
-        </form>
+        </AskForm>
       ) : (
-        <form
+        <AskForm
+          key={sent.codeId}
           aria-label="Enter the code"
           data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
           data-quint="tryCode"
-          action={(fields) => {
+          onAsk={(fields) => {
             const code = fieldText(fields, "code");
             work.attempt(() =>
               enter(async (agreed) => {
@@ -201,7 +202,7 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
               Use another email
             </PressButton>
           </div>
-        </form>
+        </AskForm>
       )}
 
       <Problem message={work.problem} />

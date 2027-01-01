@@ -60,6 +60,7 @@ export interface WishPlace {
 
 export interface FoundPlace extends WishPlace {
   readonly town: string;
+  readonly isGuess: boolean;
 }
 
 export type Wish =
@@ -297,7 +298,7 @@ function readTest(value: unknown): TestCall | null {
 }
 
 function readPlace(row: Fields): FoundPlace {
-  return { name: wordsOf(row.name), number: wordsOf(row.number), street: wordsOf(row.street), town: wordsOf(row.town) };
+  return { name: wordsOf(row.name), number: wordsOf(row.number), street: wordsOf(row.street), town: wordsOf(row.town), isGuess: row.isGuess === true };
 }
 
 function readKind(kind: unknown): "number" | "name" | "text" {

@@ -10,7 +10,7 @@ const KEPT: readonly { readonly what: string; readonly why: string }[] = [
     what: "The sentence you read out loud, when you read it and that you agreed",
     why: "To show that you copied your own voice and wanted it. We keep this note after the voice is deleted. [How long: to be filled in by a lawyer.]",
   },
-  { what: "Your email address", why: "To send sign-in codes and to know which account is yours." },
+  { what: "Your email address", why: "To send sign-in codes and receipts, and to know which account is yours." },
   {
     what: "The day on which you said that you are 18 or older and agree to the terms and to this page, and the version of the words",
     why: "To show that you agreed, and to ask you again when the words change.",
@@ -120,7 +120,10 @@ export default function PrivacyPage() {
       </p>
 
       <h2>Cookies, and what your browser keeps</h2>
-      <p>One cookie, while you are signed in. It only keeps you signed in.</p>
+      <p>
+        Two cookies. One keeps you signed in. The other one stays for a year and only tells us that this browser has signed in before, so that a stranger who asks
+        for codes again and again cannot keep you out. It does not hold your address, and deleting your account deletes it.
+      </p>
       <p>
         Your browser also keeps three small things for itself: which voices you listened to, the text you are typing, and your email address while you wait for a
         code. The text and the address are gone when you close the tab, and all three when you sign out.

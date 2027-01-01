@@ -20,7 +20,7 @@ export const REAL_CALLS = [
     ],
     hears: [
       "Did your second phone ring, with your own number on it?",
-      "Was the very first thing it said that it is an AI and for whom it calls, and in the same breath what it wants?",
+      "Was the very first thing it said for whom it calls, and in the same breath what it wants?",
       "Did it answer each thing you said once and in the right order, without long silences?",
       "Did it stop talking when you talked over it?",
       "Did it say yes when you asked if it is a robot?",
@@ -42,7 +42,7 @@ export const REAL_CALLS = [
     hears: [
       "Was it quiet the whole time while the music played?",
       "Did this window show how long it is on hold?",
-      "Did it start again by itself when you came back, first with the AI sentence, then with its question?",
+      "Did it start again by itself when you came back, first for whom it calls, then with its question?",
       "Did the call end by itself after the goodbye?",
     ],
   },
@@ -59,7 +59,7 @@ export const REAL_CALLS = [
     hears: [
       "Did you hear one short tone, and no words while you were the machine?",
       "Did this window show that it pressed 2?",
-      "Did it then talk to you like to a new person, first with the AI sentence?",
+      "Did it then talk to you like to a new person, first for whom it calls?",
     ],
   },
   {
@@ -68,7 +68,7 @@ export const REAL_CALLS = [
     needsHolding: true,
     does: ["Do not pick up. Let the mailbox of your second phone answer.", "When this window says that the call is over, listen to the message in your mailbox."],
     hears: [
-      "Does the message say that it is an AI, for whom it calls and what it wants?",
+      "Does the message say for whom it calls and what it wants?",
       "Did it wait for the beep, so that nothing is cut off?",
       "Did this window say that it left a message and that nobody picked up?",
     ],

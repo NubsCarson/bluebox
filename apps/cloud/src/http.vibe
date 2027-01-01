@@ -27,7 +27,7 @@ export interface Person {
 
 export interface Reply<A> {
   readonly gives: A
-  readonly cookie?: string
+  readonly cookies?: readonly string[]
 }
 
 export interface PlainRoute {

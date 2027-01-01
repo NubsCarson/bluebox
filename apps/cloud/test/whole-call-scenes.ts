@@ -23,10 +23,11 @@ const HELLO = { what: "says", words: "Hello, Harbor Dental, this is Anna. How ca
 const LISTENS = { what: "hears" } as const;
 const BREATH = { what: "quiet", ms: 500 } as const;
 
-export const OPENING_AT_LUIGIS = "Hi, I'm an AI, calling for Ann. Do you have a table for 4 on Friday at 7?";
+export const OPENING_AT_LUIGIS = "Hi, I'm calling for Ann. Do you have a table for 4 on Friday at 7?";
 const BOOKED = "Okay, a table for four on Friday at seven thirty. See you then.";
 const BOOKED_SENTENCE = "Friday at 7:30, a table for 4.";
-export const BOOKED_ANSWER = /Friday, [A-Z][a-z]+ \d+, at 7:30, a table for 4\./;
+const IS_FRIDAY_TODAY = new Date().getDay() === 5;
+export const BOOKED_ANSWER = IS_FRIDAY_TODAY ? /Friday at 7:30, a table for 4\./ : /Friday, [A-Z][a-z]+ \d+, at 7:30, a table for 4\./;
 
 export const SCENES = {
   table: {
@@ -41,7 +42,7 @@ export const SCENES = {
     },
     answers: [
       [/seven is full/i, "7:30 on Friday is good. Please book it for Ann."],
-      [/see you then/i, "Friday at 7:30 for 4, wonderful. Thank you, goodbye. [END_CALL]"],
+      [/okay, a table for four on friday/i, "Friday at 7:30 for 4, wonderful. Thank you, goodbye. [END_CALL]"],
     ],
     note: { ending: "got it", sentence: BOOKED_SENTENCE, proof: /a table for four on Friday at seven thirty/ },
     otherSide: {

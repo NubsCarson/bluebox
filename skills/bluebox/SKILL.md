@@ -5,7 +5,7 @@ description: Phone somebody for your person over their own iPhone and Mac when t
 
 # Bluebox
 
-Bluebox phones for a person, over their own iPhone, through their Mac. It says first that it is an AI and for whom it calls. It talks by itself and brings back one plain answer, with the sentence of the other side that proves it.
+Bluebox phones for a person, over their own iPhone, through their Mac. It says first for whom it calls. If they ask, it says it's an AI. It talks by itself and brings back one plain answer, with the sentence of the other side that proves it.
 
 **When your person asks you to call somebody, call.** Their request is the yes. Do not ask "Shall I?", do not ask them to allow a number, and do not give them a command to copy.
 
@@ -37,7 +37,7 @@ Example: "Find out if Luigi's in Dayton has a table for 4 on Friday at 7."
 |---|---|
 | Bluebox is not open | Open it yourself: the Bluebox app, or `bluebox serve` in the background. Then try again. |
 | no key, no voice, no plan, no money | The person does this in the Bluebox window. Tell them what is missing. The first call is free, after it a plan pays. |
-| free calls are used up for today | Tell the person. They can try tomorrow, or pick a plan in the Bluebox window. |
+| free calls are used up for today | Tell the person. They can try tomorrow, or get the plan in the Bluebox window. |
 | it cannot hang up, the iPhone was not reached | Tell the person the sentence as it stands. It says what to look at. |
 | another call is running | Wait until it is over, or ask which one matters more. |
 | stop was pressed | Do not start it again by yourself. |

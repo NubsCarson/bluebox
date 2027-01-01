@@ -138,7 +138,7 @@ async function signUpAndPay(screen: Screen, outside: Page): Promise<void> {
   await screen.page.getByRole("link", { name: "Sounds like me. Go on", exact: true }).click();
   await screen.sees("Keep your voice");
   await screen.shoot("03-plans");
-  await screen.press("Pay $9 and start");
+  await screen.press("Pay $9.99 and start");
   await screen.shoot("04-pretend-payment");
   await screen.press("Pay with a pretend card");
   await screen.sees("You're in.");
@@ -233,7 +233,7 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
 
   const billIsRight = async (name: string): Promise<void> => {
     used.letters = cartesia.spoken.slice(spokenBefore).reduce((sum, { transcript }) => sum + String(transcript).length, 0);
-    const least = Plans.creditMicros("Starter") - used.micros() - Plans.chargeMicros("HeardSeconds", Math.ceil(used.liveBytes / LIVE_BYTES_A_SECOND));
+    const least = Plans.creditMicros("Bluebox") - used.micros() - Plans.chargeMicros("HeardSeconds", Math.ceil(used.liveBytes / LIVE_BYTES_A_SECOND));
     const most = Plans.chargeMicros("HeardSeconds", ink.opened.length);
     const isRight = (have: number) => have <= least && have >= least - most;
     await until(`the bill of ${name}`, async () => isRight(await left()), 15_000).catch(async () => {
@@ -380,7 +380,7 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
 
   const money = await left();
   await screen.page.goto(`${SERVICE}/account`);
-  await screen.sees(money > 0 ? `About ${String(Plans.aboutMinutes(money))} minute` : "Nothing");
+  await screen.sees(money > 0 ? /^About [\d,]+ minutes? of calls$/ : "Nothing");
   await screen.shootBoth("80-the-bill");
   await screen.page.goto(`${home.address}/call/more`);
   await screen.sees("More");

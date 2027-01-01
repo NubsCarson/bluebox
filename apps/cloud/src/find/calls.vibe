@@ -13,6 +13,7 @@ import { helpNeeded, says911, type Help } from "./emergency.ts"
 import type { Asks } from "./place-list.ts"
 import { dateOfReadySource, daysOfAnOldList, look } from "./source.ts"
 import { withoutHere } from "./wanted.ts"
+import { saysSomething } from "./words.ts"
 
 const MOST_LETTERS = 200
 const LONGEST_LOOK = "7 seconds"
@@ -52,7 +53,7 @@ effect function lookUp(asked: Asked, { words, place, area }: Asks): Response!Ref
   if (!mayFind(open, included, isFree)) {
     throw new Refused({ code: "NO_PLAN" })
   }
-  if (withoutHere(words) === "") {
+  if (!saysSomething(withoutHere(words))) {
     throw new Refused({ code: "BAD_REQUEST", why: WHAT_TO_FIND })
   }
   if (!(try hasRoom(env.DB, "wish-day", payer.accountId, now))) {
@@ -77,7 +78,7 @@ effect function lookUp(asked: Asked, { words, place, area }: Asks): Response!Ref
     try doNotCount()
     throw callForHelp(view)
   }
-  if (view.answer !== "PlacesFound" && view.answer !== "NothingFound") {
+  if (view.answer === "NeedsTown" || view.answer === "UnknownTown" || view.answer === "WhichTown") {
     try doNotCount()
   }
   return json(200, view)

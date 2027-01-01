@@ -3,7 +3,7 @@ import { formatPhoneDisplay, normalizePhoneNumber } from "@bluebox/core";
 import { Input } from "@repo/ui";
 import { useId, useState } from "react";
 import { fieldText } from "../cloud/forms.ts";
-import { AskTwice, Lead, PressButton, Problem } from "../cloud/parts.tsx";
+import { AskForm, AskTwice, Lead, PressButton, Problem } from "../cloud/parts.tsx";
 import { useWork } from "../cloud/state.ts";
 import { Panel } from "../components/shared.tsx";
 import type { Person } from "./home-api.ts";
@@ -20,8 +20,8 @@ function NewName({ person, onDone }: { readonly person: Person; readonly onDone:
   const id = useId();
   const work = useWork();
   return (
-    <form
-      action={(fields) => {
+    <AskForm
+      onAsk={(fields) => {
         const name = fieldText(fields, "name");
         work.attempt(async () => {
           const problem = await tell({ action: "saveNumber", payload: { destination: person.number, name } }, whyNotSaved);
@@ -42,7 +42,7 @@ function NewName({ person, onDone }: { readonly person: Person; readonly onDone:
         <PressButton onPress={onDone}>Leave it</PressButton>
       </div>
       <Problem message={work.problem} />
-    </form>
+    </AskForm>
   );
 }
 

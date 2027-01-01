@@ -83,7 +83,7 @@ export effect function walletFrom(row: WalletRow | null, accountId: string): Kno
   return { wallet, seq: row.seq }
 }
 
-effect function load(db: D1Database, accountId: string): KnownWallet!! {
+export effect function readKnownWallet(db: D1Database, accountId: string): KnownWallet!! {
   const row = try orDie(
     tryPromise(() =>
       db.prepare("SELECT state, seq FROM wallets WHERE account_id = ?").bind(accountId).first<WalletRow>(),
@@ -93,7 +93,7 @@ effect function load(db: D1Database, accountId: string): KnownWallet!! {
 }
 
 export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
-  return (try load(db, accountId)).wallet
+  return (try readKnownWallet(db, accountId)).wallet
 }
 
 const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT"]
@@ -114,7 +114,7 @@ export effect function changeWallet(
   tries = TRIES_WHEN_TWO_WRITE_AT_ONCE,
 ): { readonly before: Wallet; readonly after: Wallet }!Refused {
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    const { wallet, seq } = attempt === 0 && known !== undefined ? known : try load(db, accountId)
+    const { wallet, seq } = attempt === 0 && known !== undefined ? known : try readKnownWallet(db, accountId)
     const { event, otherwise, line } = decide(wallet)
     if (!enabled(wallet, event)) {
       throw new Refused({ code: otherwise })

@@ -94,7 +94,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "place_find",
-    description: "Find the phone number of a business: its name, or a sort of place such as \"plumber\", with a town. It calls nobody.",
+    description: "Find the phone number of a business: its name, or a sort of place such as \"plumber\", with a town. Send only the name or the sort, not a whole sentence. says is one sentence for the person. A place with isGuess may be the wrong one, so ask the person first. It calls nobody.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -108,7 +108,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "call_start",
     description:
-      "Call somebody for the person, now, over the person's own phone. Use it when they ask you to call, and only for what they asked: their request is the yes, nobody is asked again. who: a phone number, a saved name, a business with its town, or a sort of place; up to 5, one per line. what: what to ask or say, in the person's own words. Bluebox says first that it is an AI and for whom it calls, and talks by itself. The answer has a state. calling: it is on its way, follow it with call_status and the errandId; there says what time it is at the other end. ask: call this again with wishId and answer. choose: call this again with wishId and pick, the places counted from 0. no: it was not started, tell the person the reason. Never put a password, a PIN or a card number into it.",
+      "Call somebody for the person, now, over the person's own phone. Use it when they ask you to call, and only for what they asked: their request is the yes, nobody is asked again. who: a phone number, a saved name, a business with its town, or a sort of place; up to 5, one per line. what: what to ask or say, in the person's own words. Bluebox says first for whom it calls, and talks by itself. If they ask, it says it's an AI. The answer has a state. calling: it is on its way, follow it with call_status and the errandId; there says what time it is at the other end. ask: call this again with wishId and answer. choose: ask the person which one, then call this again with wishId and pick, the places counted from 0. A place with isGuess may be the wrong one, so never pick it yourself. no: it was not started, tell the person the reason. Never put a password, a PIN or a card number into it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

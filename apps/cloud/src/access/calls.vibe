@@ -10,7 +10,8 @@ import { closeMoney } from "../money/calls.vibe"
 import { deleteRemovedVoices } from "../voices/voices.vibe"
 import { askForTheLink, getInLine, leaveLine, tidyLine } from "./line.vibe"
 import { countTry } from "./tries.vibe"
-import { forgetOldMarks } from "./marks.vibe"
+import { FORGET_BROWSER, rememberBrowser } from "./known-browser.vibe"
+import { forgetOldMarks, passAHoldOn } from "./marks.vibe"
 import { addKey, addProject, claimKey, closeAccess, newKeyCode, ownProject, readName, removeOwn, viewAccount } from "./account.vibe"
 import { addPasskey, newChallenge, usePasskey } from "./passkeys.vibe"
 import { cameFromOurPages } from "../session.vibe"
@@ -52,7 +53,7 @@ effect function enter(asked: Asked, accountId: string): Reply<AccountView>!Refus
   const owner = row.email === asked.env.CLOUD_OWNER_EMAIL.trim().toLowerCase()
   return {
     gives: try viewAccount(asked.env, { accountId, email: row.email, owner, signedInAt: asked.now }, asked.now),
-    cookie: try openSession(asked.env, accountId, asked.now),
+    cookies: [try openSession(asked.env, accountId, asked.now), try rememberBrowser(asked, row.email)],
   }
 }
 
@@ -134,19 +135,20 @@ export const accessPersonCalls: PersonHandlers<
     try countTry(asked, "stripe-close", person.accountId)
     try closeMoney(asked.env, person.accountId, asked.now)
     try closeAccess(asked.env, person.accountId, asked.now)
+    try passAHoldOn(asked.env.DB, person.accountId, asked.now)
     afterwards(asked, deleteRemovedVoices(asked.env, asked.now))
-    return { gives: null, cookie: NO_COOKIE }
+    return { gives: null, cookies: [NO_COOKIE, FORGET_BROWSER] }
   },
   "DELETE /api/cloud/sessions": effect (asked, person) => {
     try together(asked.env.DB, [sql(asked.env.DB, "DELETE FROM sessions WHERE hash = ?", person.sessionHash)])
-    return { gives: null, cookie: NO_COOKIE }
+    return { gives: null, cookies: [NO_COOKIE] }
   },
   "DELETE /api/cloud/sessions/all": effect (asked, person) => {
     try together(asked.env.DB, [
       sql(asked.env.DB, "DELETE FROM sessions WHERE account_id = ?", person.accountId),
       sql(asked.env.DB, "DELETE FROM key_codes WHERE project_id IN (SELECT id FROM projects WHERE account_id = ?)", person.accountId),
     ])
-    return { gives: null, cookie: NO_COOKIE }
+    return { gives: null, cookies: [NO_COOKIE] }
   },
   "POST /api/cloud/passkeys": effect (asked, person) => {
     try mayAddAWayIn(asked, person)

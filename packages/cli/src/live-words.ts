@@ -5,12 +5,15 @@ import { asksToWait, isOnlyAHello } from "./hold/words.ts";
 export type TheirTurn = Parameters<typeof QuickRules.settlesIt>[0];
 
 const MOST_WORDS_OF_A_MHM = 4;
+const LEAST_WORDS_TO_COMPARE = 7;
+const ALIKE = 0.6;
+const SAME_QUESTION = 0.4;
 const LETTERS_A_SECOND = 15;
 
 const MHM = /^(?:(?:m+|h+m+|m+ ?h+m+|u+h? ?h+u+h|uh|um|ah|oh|okay|ok|yeah|yep|yup|yes|right|sure|alright|all right|got it|i see|great|good|perfect|fine) ?)+$/;
 const BYE = /\b(?:good ?bye|bye(?:[ -]?bye)?)\b/i;
 const WISHES = /\b(?:have a (?:great|good|nice|lovely|wonderful) (?:day|evening|night|afternoon|morning|one|weekend)|take care)\b/i;
-const FAREWELL = /^(?:(?:okay|ok|alright|all right|great|perfect|thanks?|thank you|so much|very much|you too|you re welcome|no problem|sure|good ?bye|bye|bye bye|have a (?:great|good|nice|lovely|wonderful) (?:day|evening|night|afternoon|morning|one|weekend)|take care|see you(?: then| soon| later)?|cheers|to you too|and) ?)+$/;
+const FAREWELL = /^(?:(?:okay|ok|alright|all right|great|perfect|thanks?|thank you|so much|very much|you too|you re welcome|no problem|sure|good ?bye|bye|bye bye|have a (?:great|good|nice|lovely|wonderful) (?:day|evening|night|afternoon|morning|one|weekend)|take care|see you(?: then| soon| later)?|talk to you (?:later|soon)|for calling|cheers|to you too|and|now|then) ?)+$/;
 
 const IS_THAT_ALL = /\b(?:anything else|is that (?:all|it|everything)|will that be all|what else can i)\b/;
 const ASKS_TO_CALL_BACK = /\b(?:call|try|ring|phone|come)(?: us| me| him| her| them| it)? (?:back|again|later|tomorrow)\b/;
@@ -35,6 +38,22 @@ export function isSame(one: string, other: string): boolean {
   return plain(one) === plain(other);
 }
 
+function shareOfWords(one: string, other: string, leastWords: number): number {
+  const first = new Set(plain(one).split(" "));
+  const second = new Set(plain(other).split(" "));
+  if (Math.min(first.size, second.size) < leastWords) return 0;
+  const shared = [...first].filter((word) => second.has(word)).length;
+  return shared / (first.size + second.size - shared);
+}
+
+export function isAlike(one: string, other: string): boolean {
+  return shareOfWords(one, other, LEAST_WORDS_TO_COMPARE) >= ALIKE;
+}
+
+export function isTheSameQuestion(one: string, other: string): boolean {
+  return shareOfWords(one, other, 1) >= SAME_QUESTION;
+}
+
 export function hasWords(words: string): boolean {
   return plain(words) !== "";
 }
@@ -46,6 +65,11 @@ export function isOnlyAMhm(words: string): boolean {
 
 export function isFarewell(words: string): boolean {
   return isOnlyAMhm(words) || FAREWELL.test(plain(words));
+}
+
+export function isOnlyAGoodbye(words: string): boolean {
+  const text = plain(words);
+  return FAREWELL.test(text) && (BYE.test(text) || WISHES.test(text) || /\bsee you\b/.test(text));
 }
 
 export function saysBye(sentence: string): boolean {

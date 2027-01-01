@@ -11,7 +11,7 @@ const AREA_FILE = "home-area";
 const MOST_LETTERS = 200;
 const MOST_PLACES = 5;
 const AMERICAN = /^\+1[2-9]\d{9}$/;
-const ANSWERS: ReadonlySet<unknown> = new Set<FindView["answer"]>(["NeedsTown", "UnknownTown", "WhichTown", "NothingFound", "PlacesFound"]);
+const ANSWERS: ReadonlySet<unknown> = new Set<FindView["answer"]>(["NeedsTown", "UnknownTown", "WhichTown", "NothingFound", "PlacesFound", "AskTheCompany"]);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_UNDERSTOOD = "The search gave an answer Bluebox does not understand. You can always type the number yourself.";
 
@@ -40,6 +40,7 @@ function readPlace(value: unknown): readonly FoundPlace[] {
       openNow: typeof value.openNow === "boolean" ? value.openNow : null,
       sameName: value.sameName === true,
       ...(value.isFromAnotherState === true ? { isFromAnotherState: true } : {}),
+      ...(value.isGuess === true ? { isGuess: true } : {}),
       from: clean(value.from),
     },
   ];
@@ -47,7 +48,8 @@ function readPlace(value: unknown): readonly FoundPlace[] {
 
 function readView(value: Readonly<Record<string, unknown>>): FindView {
   const places = rowsOf(value.places).flatMap(readPlace);
-  if (!ANSWERS.has(value.answer) || (value.answer === "PlacesFound" && places.length === 0)) {
+  const says = clean(value.says);
+  if (!ANSWERS.has(value.answer) || (value.answer === "PlacesFound" && places.length === 0) || (value.answer === "AskTheCompany" && says === "")) {
     throw new HostedTrouble("NO_ANSWER", NOT_UNDERSTOOD);
   }
   return {
@@ -57,6 +59,7 @@ function readView(value: Readonly<Record<string, unknown>>): FindView {
     places: value.answer === "PlacesFound" ? places : [],
     ...(typeof value.home === "string" ? { home: clean(value.home) } : {}),
     ...(DAY.test(clean(value.listedOn)) ? { listedOn: clean(value.listedOn) } : {}),
+    ...(says === "" ? {} : { says }),
   };
 }
 

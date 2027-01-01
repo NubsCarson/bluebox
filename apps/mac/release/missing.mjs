@@ -126,7 +126,7 @@ export function whatIsMissing({ here, run, now, settings, sparkle, isMac, asksAp
     point("Names for ever", settings.namesAreFinal, "The names by which macOS knows Bluebox.", CLICKS.names(settings.names)),
     point("Sparkle's tools", hasTools, `The updater, version ${settings.sparkle.version}.`, CLICKS.sparkle(settings.sparkle)),
     point("Key for updates", /^[A-Za-z0-9+/]{43}=$/.test(settings.updateKey), "The key that seals every update.", CLICKS.updateKey(sparkle ?? "Sparkle")),
-    point("The app looks for newer versions", /^import Sparkle$/m.test(app) && read("Package.swift").includes(`"${settings.sparkle.version}"`), "A copy without this can never be repaired from afar, so it must be in the very first one.", ["Take apps/mac/release/app/Updates.swift into the app. Its first lines say how."], us),
+    point("The app looks for newer versions", /^import Sparkle$/m.test(app) && read("Package.swift").includes(`"${settings.sparkle.version}"`), "A copy without this can never be repaired from afar, so it must be in the very first one.", ["Build it with apps/mac/scripts/build.sh --updates."], us),
     point("Own sound part", /static let isOffered = true/.test(read("Sources/BlueboxKit/SoundPart.swift")), "Without it a stranger needs BlackHole, and gets stuck there.", ["Hear one real call through it, then switch SoundPart.isOffered on."], us),
     point("What is new", read(`release/notes/${version}.txt`).trim() !== "", `A few plain sentences for people, for Bluebox ${version}.`, [`Write apps/mac/release/notes/${version}.txt.`], us),
     point("Nothing left lying around", changes.status === 0 && changes.out.trim() === "", "Every change is committed, so that what people have can be found again.", ["Commit first."], us),

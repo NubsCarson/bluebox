@@ -9,6 +9,7 @@ The hosted service in `apps/cloud`: a person copies their own voice, types, and 
 - [Finding a number](./find.md)
 - [The free call](./free.md)
 - [Money](./money.md)
+- [Keep going when I run out](./keep.md)
 - [Owner's switches](./desk.md)
 - [Never call again](./never.md)
 - [Watching the service](./watch.md)

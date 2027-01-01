@@ -1,7 +1,7 @@
 // spec/console/calls.md, "Story: Call somebody from my own phone"; spec/console/calls.md, "Story: Get Bluebox ready to call"
 import fs from "node:fs";
 import path from "node:path";
-import { aiSentence, type ConsoleSnapshot } from "@bluebox/core";
+import { firstSentence, type ConsoleSnapshot } from "@bluebox/core";
 import { createChatRelayHub, createTestApprovalDesk, type BlueboxStoreHandle, type PersonPrompt } from "@bluebox/phone";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -91,7 +91,7 @@ describe('the page on my own Mac gets a key and a test (spec/console/calls.md, "
           expect(saved).toEqual({ status: 200, body: { lastFour: KEY.slice(-4), voice: "Me", left: 9_000_000, problem: null, freeCall: null } });
           expect((await page.ask("GET", "key")).body).toEqual(saved.body);
           const { body } = await page.ask("POST", "test-call", {});
-          expect(body.said).toBe(aiSentence("Dave"));
+          expect(body.said).toBe(firstSentence("Dave"));
           expect(Buffer.from(String(body.sound), "base64").subarray(0, 4).toString("latin1")).toBe("RIFF");
 
           cloud.left = 0;
@@ -231,8 +231,14 @@ onMac('the call button places the call like the command does (spec/console/calls
         await refusedWith("no_name", "First tell Bluebox your name");
         expect([asked.questions, mac.steps()]).toEqual([[], []]);
         await page.act("setCallerName", { name: "Dave" });
+        for (const [missing, error, words] of [["no-wifi", "wifi_off", "The Wi-Fi of this Mac is off."], ["no-calls-from-iphone", "calls_from_iphone_off", "tick “Calls from iPhone”"]] as const) {
+          mac.set(missing, "yes");
+          await refusedWith(error, words);
+          mac.set(missing, undefined);
+        }
+        expect([asked.questions, mac.steps()]).toEqual([[], []]);
         mac.set("no-phone", "yes");
-        await refusedWith("no_phone", "could not reach your iPhone");
+        await refusedWith("no_phone", "Your Mac can't reach your iPhone.");
         const { call, metadata } = await page.look();
         expect(metadata.callEnds?.[call.calls.at(-1)?.callId ?? ""]).toBe("NoPhone");
         expect(mac.microphone()).toBe("Room Mic");

@@ -42,7 +42,7 @@ async function askForCopy(event: Extract<Event, { readonly type: "copyVoice" | "
   const accountId = await accountOf(event.account);
   const { id, sentence } = sentences.get(event.sentenceId) ?? { id: event.sentenceId, sentence: "" };
   await db.prepare("DELETE FROM tries").run();
-  await givePlan(cloud, accountId, event.allowed === 1 ? "Starter" : "Creator", ALWAYS);
+  await givePlan(cloud, accountId, ALWAYS);
   speech.hear(event.heard ? sentence : "nothing");
   speech.feel(event.type === "loseCopy" ? "loses the answer" : "well");
   const replaces = voices.get(event.replacedId) ?? "";
@@ -143,7 +143,7 @@ export const driver: Driver = {
       case "expireVoice": {
         const voiceId = voices.get(event.voiceId) ?? "voi_none";
         const row = await db.prepare("SELECT account_id AS accountId FROM voices WHERE id = ?").bind(voiceId).first<{ readonly accountId: string }>();
-        if (row !== null) await givePlan(cloud, row.accountId, "Starter", event.paidUntil === 0 ? 0 : START + event.paidUntil);
+        if (row !== null) await givePlan(cloud, row.accountId, event.paidUntil === 0 ? 0 : START + event.paidUntil);
         const live = (await stateOf(voiceId)) === "VoiceLive";
         await onlyFor(voiceId, () => run(endOldVoices(db, now)));
         return live && (await stateOf(voiceId)) === "VoiceRemoved" ? "accepted" : "refused";

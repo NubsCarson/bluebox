@@ -18,21 +18,27 @@ import {
 } from "@bluebox/core";
 import { searchContacts } from "@bluebox/mcp";
 import {
+  IPHONE_WORDS,
   MAC_STILL_ON_THE_LINE,
   NOT_APPROVED_MESSAGE,
   approvedText,
+  audioToGiveBack,
+  closeFailedWindows,
   giveAudioBack,
   hangUpMacLine,
+  isIPhoneTrouble,
   lookForMacCall,
+  type IPhoneTrouble,
+  type MacCallSign,
   parseRoutePair,
   planCall,
   planMatches,
   spendApproval,
   takeApprovalToDial,
+  virtualMicrophone,
   waitForOldAudio,
   wasJustDialed,
-  whyMacLineCouldNotEnd,
-  whyVirtualMicrophoneIsTaken,
+  whyTheMacCannotCall,
   type ApprovalDesk,
   type ApprovalSubject,
   type AudioRoute,
@@ -64,7 +70,6 @@ import {
   ensureLiveCallRecord,
   noteCalled,
   NOBODY_PICKED_UP_OUTCOME,
-  NO_PHONE_OUTCOME,
   SOUND_BRIDGE_MISSING,
   THEY_HUNG_UP_OUTCOME,
   recordCallTrouble,
@@ -72,6 +77,9 @@ import {
   whyNobodyMayCall,
 } from "../context.ts";
 import { announceNote, createLineNote } from "../call-note.ts";
+import { listenForTheFirstRing } from "../first-ring.ts";
+import { nameInTheCallWindow } from "../contact-name.ts";
+import { lookIntoTheWifi } from "../iphone-look.ts";
 import { holdTheMacLine, promptAfter, talkWhileTheyListen, type MacHold, type MacTalk } from "../hold/attach.ts";
 import { MARK_AS_FREE, sayWhatWasNotSaidYet, whyItEnded } from "../free-call.ts";
 import { HOLD_GOODBYE, MESSAGE_GOODBYE } from "../hold/keeper.ts";
@@ -79,11 +87,8 @@ import type { LineEvent } from "../hold/line-sound.ts";
 import {
   NOT_A_NAME_MESSAGE,
   NO_NAME_MESSAGE,
-  answerWhetherItIsAnAi,
   callPrompt,
-  withoutSayingItAgain,
   nameInTask,
-  onlyTrueText,
   openWith,
   readCallerName,
   saveCallerName,
@@ -98,6 +103,7 @@ import {
   SORRY_GOODBYE,
   SOUND_RATE,
   answerInSentences,
+  answersNothing,
   askInOneBreath,
   createTroubleCounter,
   describeHostedBrain,
@@ -111,6 +117,9 @@ import { createBridgeVoice, type BridgeEvent, type BridgeVoice } from "../hosted
 import { HostedTrouble, chooseEngines, connectHosted, isRefusal, readPickedVoice, type HostedEngines } from "../hosted.ts";
 import { taskAsTheBrainReadsIt } from "../ordinary.ts";
 import { envForTheBridge, type CliContext, type CommandResult } from "../runner.ts";
+import { LINES_OF_A_TALK } from "../live-call.ts";
+import { holdLiveConversation } from "../live-mac.ts";
+import { onlyFittingText, theTruthFirst } from "../only-what-fits.ts";
 import { askConnectedAgent, connectToRelay, type CallerRelay } from "../relay.ts";
 import { dialSipCall } from "../sip-client.ts";
 import { createTalkOrder, oneAfterTheOther, type AnswerAsk, type WhenToBegin } from "../talk-order.ts";
@@ -137,7 +146,7 @@ export interface LiveCallCliOptions {
   readonly autoUi: boolean;
   readonly audibleTap?: boolean;
   readonly monitorDevice?: string;
-  readonly outputDevice: string;
+  readonly outputDevice?: string;
   readonly prepared?: PreparedPlan;
   readonly onPlaced?: (callId: string) => void;
   readonly first?: FirstWords;
@@ -174,6 +183,7 @@ const LOUD_EVERY_TRIES = 5;
 const OPEN_TIMEOUT_MS = 30_000;
 const GOODBYE_TAIL_MS = 700;
 const END_LOOK_MS = 700;
+const BEFORE_THE_SECOND_TRY_MS = 1_500;
 const LOOKS_UNTIL_THEY_HUNG_UP = 3;
 const PICKUP_LOOK_MS = 300;
 const FIRST_MOVE_LOOK_MS = 50;
@@ -182,9 +192,11 @@ const PRESS_CALL_MESSAGE = "Press Call in the small window at the top right of y
 const ANOTHER_NUMBER_MESSAGE =
   "The small window at the top right of your Mac is for another number, so Bluebox did not press it: close it, and press Call in the one for this call.";
 const NOBODY_PRESSED_CALL = "nobody pressed Call on this Mac within a minute";
+const CALL_WAS_CANCELLED = "the Call window on this Mac was closed and no call began";
 const NOT_PRESSED_MESSAGE =
   "Nobody was called, because nobody pressed Call in the small window on your Mac within a minute. Your microphone is back, and the waiting cost nothing.";
-const NO_PHONE_MESSAGE = "Your Mac could not reach your iPhone, so nobody was called. Is the iPhone on, near this Mac and on the same Wi-Fi?";
+const CANCELLED_MESSAGE =
+  "Nobody was called, because the small window on your Mac was closed and no call began after it. Your microphone is back, and the waiting cost nothing.";
 export const DEFAULT_BLUEBOX_URL = "http://127.0.0.1:4290";
 
 function writeProgress(ctx: CliContext, text: string): void {
@@ -311,16 +323,11 @@ async function readAudioRoute(route: RouteHelper): Promise<AudioRoute> {
   return current;
 }
 
-async function whyMicrophoneIsBusy(
-  store: BlueboxStoreHandle,
-  route: RouteHelper,
-  virtualMic: string,
-): Promise<string | undefined> {
+async function whyMicrophoneIsBusy(store: BlueboxStoreHandle): Promise<string | undefined> {
   const lease = await Effect.runPromise(store.readAudioRouteLease());
-  if (lease?.needsHangup === true) {
-    return `Another Bluebox call (${lease.callId}) is using the microphone, and only one Mac call can run at a time. End it first: pnpm bluebox call kill-all`;
-  }
-  return whyVirtualMicrophoneIsTaken(await readAudioRoute(route), virtualMic);
+  return lease?.needsHangup === true
+    ? `Another Bluebox call (${lease.callId}) is using the microphone, and only one Mac call can run at a time. End it first: pnpm bluebox call kill-all`
+    : undefined;
 }
 
 function borrowMicrophone(ctx: CliContext, route: RouteHelper, before: AudioRoute, virtualMic: string) {
@@ -436,11 +443,6 @@ async function acquireLiveCallLifecycle(params: {
       },
     };
   }
-  const taken = whyVirtualMicrophoneIsTaken(prevRoute, outputDevice);
-  if (taken !== undefined) {
-    await Effect.runPromise(store.releaseAudioRouteLease(callId, true));
-    return { ok: false, result: { ok: false, exitCode: 1, message: taken } };
-  }
   callState = await Effect.runPromise(store.callMachine.send({ type: "armCall", callId }));
   if (Call.canMarkArmed(callState, callId)) {
     callState = await Effect.runPromise(store.callMachine.send({ type: "markArmed", callId }));
@@ -503,7 +505,7 @@ async function releaseLiveCallLifecycle(params: {
 
 function buildLiveDuplexArgs(params: {
   readonly duplexScript: string;
-  readonly options: LiveCallCliOptions;
+  readonly options: LiveCallCliOptions & { readonly outputDevice: string };
   readonly audioTapBin: string;
   readonly voiceId: string;
   readonly callId: string;
@@ -512,7 +514,7 @@ function buildLiveDuplexArgs(params: {
   const duplexArgs = [
     params.duplexScript,
     "duplex",
-    ...(params.isBridge ? ["--bridge", "--line"] : ["--bluebox-url", params.options.blueboxUrl, "--stt-model", "phonon-2", "--voice", params.voiceId]),
+    ...(params.isBridge ? ["--bridge", "--line", "--no-rx-drain-while-speaking"] : ["--bluebox-url", params.options.blueboxUrl, "--stt-model", "phonon-2", "--voice", params.voiceId]),
     "--output-device",
     params.options.outputDevice,
     "--tap-bin",
@@ -535,6 +537,7 @@ interface MacLineState {
   readonly store: BlueboxStoreHandle;
   readonly callId: string;
   readonly phoneUi: PhoneUi;
+  readonly route: RouteHelper;
   readonly warn: (text: string) => void;
   dialedAt: number;
   opened: boolean;
@@ -545,9 +548,15 @@ interface MacLineState {
   askedForHand: boolean;
   hungUpByHand: boolean;
   pressesLater: boolean;
+  blueboxPressed: boolean;
+  pressedAt: number;
+  windowWasSeen: boolean;
+  nothingSince: number;
+  macSaysItFailed: boolean;
+  mayStillFail: boolean;
 }
 
-function newMacLine(line: Pick<MacLineState, "store" | "callId" | "phoneUi" | "warn">): MacLineState {
+function newMacLine(line: Pick<MacLineState, "store" | "callId" | "phoneUi" | "route" | "warn">): MacLineState {
   return {
     ...line,
     dialedAt: 0,
@@ -559,11 +568,18 @@ function newMacLine(line: Pick<MacLineState, "store" | "callId" | "phoneUi" | "w
     askedForHand: false,
     hungUpByHand: false,
     pressesLater: false,
+    blueboxPressed: false,
+    pressedAt: 0,
+    windowWasSeen: false,
+    nothingSince: 0,
+    macSaysItFailed: false,
+    mayStillFail: false,
   };
 }
 
 function openTelUri(line: MacLineState, destination: string, onFailure: (detail: string) => void): void {
   line.dialedAt = Date.now();
+  line.mayStillFail = true;
   line.opened = false;
   line.opening = new Promise((resolve) => {
     const settle = () => {
@@ -585,6 +601,10 @@ function openTelUri(line: MacLineState, destination: string, onFailure: (detail:
   });
 }
 
+async function soundsLikeACall(route: RouteHelper): Promise<boolean> {
+  return (await route(["--call-sound"]).catch(() => "")).trim() === "on";
+}
+
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The first words come after a hello or two quiet seconds, once and in one breath"
 async function beginAfterPickUp(watch: {
   readonly route: RouteHelper;
@@ -594,7 +614,7 @@ async function beginAfterPickUp(watch: {
   readonly move: () => void;
 }): Promise<void> {
   const isDone = () => watch.isOver() || watch.hasBegun();
-  while ((await watch.route(["--call-sound"]).catch(() => "")).trim() !== "on") {
+  while (!(await soundsLikeACall(watch.route))) {
     if (isDone()) return;
     await Effect.runPromise(Effect.sleep(Duration.millis(PICKUP_LOOK_MS)));
   }
@@ -610,7 +630,43 @@ async function pressCall(line: MacLineState): Promise<"pressed" | "another-numbe
   line.pressing = pressed.then(() => undefined);
   await line.pressing;
   const answer = await pressed;
+  if (answer?.ok === true) Object.assign(line, { blueboxPressed: true, pressedAt: Date.now() });
   return answer?.ok === true ? "pressed" : answer?.error === "another_number" ? "another-number" : "not-pressed";
+}
+
+interface SeenCall {
+  readonly sign: MacCallSign;
+  readonly trouble: Call.MacTrouble;
+}
+
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up"
+async function lookAtTheCall(line: MacLineState): Promise<SeenCall> {
+  const { sign, trouble, showsWhom, showsNobodyAnyMore } = await Effect.runPromise(lookForMacCall(line.phoneUi));
+  const waitsToBePressed = sign === "banner" && showsWhom;
+  const hasFailed = sign === "banner" && line.blueboxPressed && showsNobodyAnyMore;
+  line.windowWasSeen ||= sign === "banner" && trouble === "NoTrouble";
+  if (sign !== "nothing") line.nothingSince = 0;
+  else if (line.nothingSince === 0) line.nothingSince = Date.now();
+  if (trouble !== "NoTrouble") await Effect.runPromise(closeFailedWindows(line.phoneUi));
+  else if (hasFailed) await line.phoneUi(["press", "--action", "dismiss"]);
+  const withoutWords = hasFailed ? Call.troubleByTheTime(Math.floor((Date.now() - line.pressedAt) / 1000)) : "NoTrouble";
+  return { sign, trouble: waitsToBePressed ? "NoTrouble" : trouble === "NoTrouble" ? withoutWords : trouble };
+}
+
+async function closeALateAlert(line: MacLineState): Promise<void> {
+  if (!line.mayStillFail) return;
+  for (const until = Date.now() + Call.secondsForALateAlert * 1000; Date.now() < until; ) {
+    if (await Effect.runPromise(closeFailedWindows(line.phoneUi))) return;
+    await Effect.runPromise(Effect.sleep(Duration.millis(END_LOOK_MS)));
+  }
+}
+
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The Call window of the Mac is pressed only for the number of this call, and waits no longer than a minute"
+async function wasNeverPressed(line: MacLineState): Promise<boolean> {
+  const now = Date.now();
+  const goneSeconds = line.nothingSince === 0 ? 0 : Math.floor((now - line.nothingSince) / 1000);
+  const isGone = Call.nobodyPressedCall(line.blueboxPressed, line.endSeen || !line.opened, line.windowWasSeen, goneSeconds, Math.floor((now - line.dialedAt) / 1000));
+  return isGone && !(await soundsLikeACall(line.route));
 }
 
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up"; spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / The Call window of the Mac is pressed only for the number of this call, and waits no longer than a minute"
@@ -619,38 +675,67 @@ async function watchMacLine(
   watch: {
     readonly isOver: () => boolean;
     readonly mayPress: () => boolean;
+    readonly somebodyIsThere: () => boolean;
     readonly heardTheCall: () => boolean;
-    readonly onNobodyPressed: () => void;
-    readonly onGone: (wasReached: boolean) => void;
+    readonly onNobodyPressed: (why: string) => void;
+    readonly onGone: (trouble?: IPhoneTrouble) => void;
+    readonly onceMore: () => void;
   },
 ): Promise<void> {
+  let tries = 1;
   let gone = 0;
-  let firstShownAt = 0;
-  let lastShownAt = 0;
+  let goneSince = 0;
   let lastSignAt = Date.now();
+  let failed: Call.MacTrouble = "NoTrouble";
   while (!watch.isOver()) {
-    const sign = await Effect.runPromise(lookForMacCall(line.phoneUi));
+    const { sign, trouble } = await lookAtTheCall(line);
     const now = Date.now();
-    if (sign === "end-button") {
-      if (!line.endSeen) firstShownAt = now;
-      lastShownAt = now;
-      line.endSeen = true;
+    line.endSeen ||= sign === "end-button";
+    if (trouble !== "NoTrouble") failed = trouble;
+    if (watch.somebodyIsThere()) line.mayStillFail = false;
+    else if (failed !== "NoTrouble" && sign !== "end-button") {
+      Object.assign(line, { macSaysItFailed: true, mayStillFail: false });
+      if (failed === "NoDirectLink") {
+        const { look, vpnCarriesAll } = await lookIntoTheWifi(line.phoneUi);
+        if (watch.isOver()) return;
+        failed = Call.troubleAfterTheLook(failed, look, vpnCarriesAll);
+      }
+      if (failed === "NoTrouble") continue;
+      if (!Call.mayTryOnceMore(failed, watch.heardTheCall(), watch.isOver(), tries)) {
+        watch.onGone(failed);
+        return;
+      }
+      tries += 1;
+      failed = "NoTrouble";
+      await Effect.runPromise(Effect.sleep(Duration.millis(BEFORE_THE_SECOND_TRY_MS)));
+      if (watch.isOver()) return;
+      Object.assign(line, { macSaysItFailed: false, endSeen: false, blueboxPressed: false, windowWasSeen: false, nothingSince: 0, pressesLater: line.pressesLater || line.blueboxPressed });
+      [gone, lastSignAt] = [0, Date.now()];
+      watch.onceMore();
+      continue;
     }
     gone = line.endSeen && (sign === "nothing" || sign === "banner") ? gone + 1 : 0;
-    if (gone >= LOOKS_UNTIL_THEY_HUNG_UP) {
-      const shownMs = lastShownAt - firstShownAt + 2 * END_LOOK_MS;
-      watch.onGone(Call.iPhoneWasReached(true, watch.heardTheCall(), Math.ceil(shownMs / 1000)));
+    if (gone <= 1) goneSince = now;
+    const mayAnAlertCome = !watch.heardTheCall() && now - goneSince < Call.secondsForALateAlert * 1000;
+    if (gone >= LOOKS_UNTIL_THEY_HUNG_UP && !mayAnAlertCome) {
+      line.mayStillFail = false;
+      watch.onGone(Call.iPhoneWasReached(true, "NoTrouble", watch.heardTheCall()) ? undefined : "NoSound");
       return;
     }
-    if (line.endSeen || sign !== "nothing" || watch.heardTheCall()) lastSignAt = now;
+    if (!watch.heardTheCall() && (await wasNeverPressed(line))) {
+      line.mayStillFail = false;
+      watch.onNobodyPressed(line.windowWasSeen ? CALL_WAS_CANCELLED : NOBODY_PRESSED_CALL);
+      return;
+    }
+    if (line.endSeen || !line.blueboxPressed || sign !== "nothing" || watch.heardTheCall()) lastSignAt = now;
     if (now - lastSignAt >= Call.secondsWithoutASign * 1000) {
-      watch.onGone(false);
+      watch.onGone("NoSound");
       return;
     }
     if (sign === "banner" && !line.endSeen) {
       const move = Call.windowMove("WindowOfThisCall", watch.mayPress(), Math.floor((now - line.dialedAt) / 1000));
       if (move === "TakeItAway") {
-        watch.onNobodyPressed();
+        watch.onNobodyPressed(NOBODY_PRESSED_CALL);
         return;
       }
       if (move === "PressCall") await pressCall(line);
@@ -719,7 +804,7 @@ async function closeMacLine(line: MacLineState): Promise<void> {
     const { opened } = line;
     if (line.neverOpened) return;
     const seen = await Effect.runPromise(
-      hangUpMacLine(line.phoneUi, { endSeen: line.endSeen, justDialed: wasJustDialed(line.dialedAt) }),
+      hangUpMacLine(line.phoneUi, { endSeen: line.endSeen, justDialed: wasJustDialed(line.dialedAt), macSaysItFailed: line.macSaysItFailed }),
     );
     if (seen === "gone" && opened) return;
     if (seen === "gone") {
@@ -728,6 +813,7 @@ async function closeMacLine(line: MacLineState): Promise<void> {
       continue;
     }
     line.endSeen ||= seen === "still-there";
+    if (seen === "cannot-see" && opened && (await lookAtTheCall(line)).sign === "nothing" && (await wasNeverPressed(line))) return;
     const record = await Effect.runPromise(
       line.store.getCallRecord(line.callId).pipe(Effect.catch(() => Effect.succeed(undefined))),
     );
@@ -772,7 +858,7 @@ function createMacSpeech(params: {
   readonly callId: string;
   readonly voiceId: string;
   readonly voice: () => ReturnType<typeof spawn> | null;
-  readonly bridge: () => BridgeVoice<TurnMark> | undefined;
+  readonly bridge: () => Pick<BridgeVoice, "speak" | "drop"> | undefined;
   readonly hangUp: () => void;
 }) {
   const { store, callId, voiceId } = params;
@@ -843,7 +929,8 @@ function holdMacConversation(params: MacConversation) {
   let isPickedUp = false;
   let theyHaveTalked = false;
   let quietSince = performance.now();
-  let lastWordsAt = 0;
+  let lastSoundAt = 0;
+  let asksForAMoment = 0;
 
   const remember = (role: ChatTurnMessage["role"], content: string) => {
     history.push({ role, content });
@@ -851,10 +938,7 @@ function holdMacConversation(params: MacConversation) {
   };
   const order = createTalkOrder({
     opening: { words: first.words, answersThem: first.asks },
-    speak: (words, when) => {
-      lastWordsAt = performance.now();
-      return speak(words, when === "wait-for-quiet" && line?.isQuiet() === true ? "now" : when);
-    },
+    speak: (words, when) => speak(words, when === "wait-for-quiet" && line?.isQuiet() === true ? "now" : when),
     drop,
     answer: (ask) => answerThem(ask),
     theySaid: (words) => {
@@ -900,35 +984,39 @@ function holdMacConversation(params: MacConversation) {
     const startedAt = performance.now();
     const agentReply = await askConnectedAgent({ relayHub: params.relayHub, brain, callId, heard, objective: taskForAnAgent(first, options.objective) });
     if (agentReply !== undefined) {
-      return { ...agentReply, spoken: onlyTrueText(first, agentReply.spoken, SAY_AGAIN), isSpoken: false, latencyMs: Math.round(performance.now() - startedAt) };
+      return { ...agentReply, spoken: onlyFittingText(first, heard, agentReply.spoken, SAY_AGAIN), isSpoken: false, latencyMs: Math.round(performance.now() - startedAt) };
     }
     const turns = oneAfterTheOther(history).slice(-12);
     if (hosted === undefined) {
       const reply = await generateBrainReply(brain, turnPrompt, turns, 42);
-      return { ...reply, spoken: onlyTrueText(first, reply.spoken, SAY_AGAIN), isSpoken: false };
+      return { ...reply, spoken: onlyFittingText(first, heard, reply.spoken, SAY_AGAIN), isSpoken: false };
     }
-    return { ...(await hosted.answer(turnPrompt, turns, speakSoon)), isSpoken: true };
+    return { ...(await hosted.answer(turnPrompt, turns, speakSoon, taskAlone(options.objective))), isSpoken: true };
   };
 
   // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely / Nobody on a real line is left in silence when the hosted service stops answering"
   const askForAMoment = async (askedAt: number) => {
+    asksForAMoment += 1;
+    const mine = asksForAMoment;
     await Effect.runPromise(Effect.sleep(Duration.seconds(Call.secondsUntilAMoment)));
-    if (hosted === undefined || lastWordsAt > askedAt || !mayTalk()) return;
-    order.say(ONE_MOMENT);
+    if (hosted === undefined || mine !== asksForAMoment || lastSoundAt > askedAt || !mayTalk()) return;
+    order.fillTheSilence(ONE_MOMENT, performance.now() - askedAt);
   };
 
   const answerThem = async ({ heard, hello, say, isDropped }: AnswerAsk): Promise<{ readonly endCall: boolean }> => {
     const turn = lastTurn;
     turn.start();
-    const itIsAnAi = answerWhetherItIsAnAi(first, heard) || hello;
-    if (itIsAnAi !== "") say(itIsAnAi);
-    const turnPrompt = promptAfter(prompt, itIsAnAi, hello !== "");
     const talk = talkWhileTheyListen(mayTalk, say);
+    let isTheTruth = true;
+    const truth = theTruthFirst(first, { heard, hello }, (words) => (isTheTruth ? say(words) : talk.say(words)));
+    isTheTruth = false;
+    const turnPrompt = promptAfter(prompt, truth.said, hello !== "");
     try {
-      const { spoken, endCall, latencyMs, isSpoken } = await answerCaller(heard, turnPrompt, itIsAnAi === "" ? talk.say : (sentence) => talk.say(withoutSayingItAgain(sentence)));
+      const { spoken, endCall, latencyMs, isSpoken } = await answerCaller(heard, turnPrompt, truth.say);
       if (isDropped()) return { endCall: false };
       if (spoken !== "") writeProgress(ctx, `[BRAIN] (${String(latencyMs)}ms) ${spoken}\n`);
-      if (spoken !== "" && !isSpoken) talk.say(spoken);
+      if (spoken !== "" && !isSpoken) truth.say(spoken);
+      truth.finish();
       turn.done();
       return talk.over(endCall);
     } catch (cause: unknown) {
@@ -941,8 +1029,8 @@ function holdMacConversation(params: MacConversation) {
   const takeHeard = (evt: DuplexEvent, hello = "") => {
     const heard = (evt.text ?? "").trim();
     const alnum = heard.replace(/[^a-zA-Z0-9]/g, "");
-    if (alnum.length < 2 || (typeof evt.audioMs === "number" && evt.audioMs < SHORTEST_WORDS_MS)) {
-      lastWordsAt = performance.now();
+    const isNothing = alnum.length < 2 || (typeof evt.audioMs === "number" && evt.audioMs < SHORTEST_WORDS_MS);
+    if (isNothing || answersNothing([...history, { role: "user", content: heard }])) {
       order.heardNothing();
       return;
     }
@@ -962,7 +1050,7 @@ function holdMacConversation(params: MacConversation) {
     order.heard(heard, hello);
   };
 
-  // spec/call/hold.md, "Story: Wait on hold and get through a menu / Every new person hears first that they talk with an AI, and it is not repeated while they talk"
+  // spec/call/hold.md, "Story: Wait on hold and get through a menu / Every new person hears first for whom Bluebox calls, and it is not repeated while they talk"
   const greet = (heard: string) => {
     if (order.opening() === "is-over") {
       if (heard !== "") takeHeard({ type: "heard", text: heard }, sayOnlyWhoItIs(first.callerName).words);
@@ -1005,8 +1093,8 @@ function holdMacConversation(params: MacConversation) {
     const isAboutTheOpening = evt.text === undefined || evt.text === first.words;
     const couldNotSpeak = evt.type === "error" && evt.stage === "speak";
     if (couldNotSpeak && order.opening() === "is-given" && isAboutTheOpening) {
-      failure = `The AI sentence could not be spoken: ${evt.detail ?? "unknown error"}`;
-      params.stopNow("the AI sentence could not be spoken");
+      failure = `The first sentence could not be spoken: ${evt.detail ?? "unknown error"}`;
+      params.stopNow("the first sentence could not be spoken");
       return;
     }
     if (evt.type === "unsaid" && order.opening() === "is-given") {
@@ -1051,7 +1139,10 @@ function holdMacConversation(params: MacConversation) {
     },
     take: (evt: DuplexEvent) => {
       if (line?.take(evt) === true) return;
-      if (evt.type === "sounding") order.take(evt);
+      if (evt.type === "sounding") {
+        lastSoundAt = performance.now();
+        order.take(evt);
+      }
       if (evt.type !== "utterance") {
         if (bridge?.take(evt) !== true) onEvent(evt);
         return;
@@ -1070,7 +1161,7 @@ function holdMacConversation(params: MacConversation) {
 
 async function runLiveDuplexSession(params: {
   readonly store: BlueboxStoreHandle;
-  readonly options: LiveCallCliOptions;
+  readonly options: LiveCallCliOptions & { readonly outputDevice: string };
   readonly ctx: CliContext;
   readonly destination: string;
   readonly matchedContact?: string;
@@ -1090,8 +1181,8 @@ async function runLiveDuplexSession(params: {
   const callId = options.prepared?.callId ?? `call-live-${String(Date.now())}`;
   const voiceId = hosted?.voiceId ?? (options.voiceId || DEFAULT_VOICE_ID);
   const route = audioRouteHelper(params.audioRouteBin);
-  const prevRoute = await readAudioRoute(route);
-  const line = newMacLine({ store, callId, phoneUi, warn: (text) => ctx.io.writeErr(text) });
+  const prevRoute = await Effect.runPromise(audioToGiveBack(route, await readAudioRoute(route), options.outputDevice));
+  const line = newMacLine({ store, callId, phoneUi, route, warn: (text) => ctx.io.writeErr(text) });
 
   const lifecycle = await acquireLiveCallLifecycle({
     store,
@@ -1115,8 +1206,8 @@ async function runLiveDuplexSession(params: {
   let overOutcome = "completed";
   let ending: Promise<void> | undefined;
   let duplex: ReturnType<typeof spawn> | null = null;
-  let bridge: BridgeVoice<TurnMark> | undefined;
-  let conversation: ReturnType<typeof holdMacConversation> | undefined;
+  let bridge: Pick<BridgeVoice, "speak" | "drop"> | undefined;
+  let conversation: Pick<ReturnType<typeof holdLiveConversation>, "hasBegun" | "say"> | undefined;
   let nobodyPressed = false;
   let rl: ReturnType<typeof createInterface> | undefined;
 
@@ -1141,8 +1232,9 @@ async function runLiveDuplexSession(params: {
   const hangUpAfterGoodbye = () => void shutdown("goodbye");
   const speech = createMacSpeech({ store, callId, voiceId, voice: () => duplex, bridge: () => bridge, hangUp: hangUpAfterGoodbye });
   const { goodbye, turnCount } = speech;
+  const firstRing = listenForTheFirstRing(() => writeProgress(ctx, "[bluebox] The line has sound.\n"));
   const stopWatching = watchCallStop(store, () => callId, (signal) => {
-    if (!shuttingDown || overOutcome !== NO_PHONE_OUTCOME) stoppedBy = signal.reason;
+    if (!shuttingDown || !isIPhoneTrouble(overOutcome)) stoppedBy = signal.reason;
     line.hungUpByHand ||= signal.hungUpByHand;
     void shutdown(signal.reason);
   }, {
@@ -1157,6 +1249,7 @@ async function runLiveDuplexSession(params: {
   });
 
   try {
+    const isTidy = Effect.runPromise(closeFailedWindows(phoneUi));
     await microphone.take();
     const targetLabel = matchedContact ? `${matchedContact} (${destination})` : destination;
     writeProgress(
@@ -1180,32 +1273,43 @@ async function runLiveDuplexSession(params: {
     const duplexExitPromise = untilVoiceEnds(duplex, ctx);
 
     if (!shuttingDown) {
-      await Effect.runPromise(store.markAudioLeaseNeedsHangup(callId));
+      await Promise.all([Effect.runPromise(store.markAudioLeaseNeedsHangup(callId)), isTidy]);
       const approvedCall = { destination, text: options.objective, mode: "MacContinuity" } as const;
       if (takeApprovalToDial(params.approval, approvedCall)) {
         placed = true;
-        openTelUri(line, destination, (detail) => {
-          if (line.neverOpened) overOutcome = NO_PHONE_OUTCOME;
-          void shutdown(`the call could not be started: ${detail}`);
-        });
+        const dial = () => {
+          openTelUri(line, destination, (detail) => {
+            if (line.neverOpened) overOutcome = IPHONE_WORDS.NotReached;
+            void shutdown(`the call could not be started: ${detail}`);
+          });
+        };
+        dial();
         void line.opening.then(async () => {
           if (line.neverOpened) return;
           if (hosted?.isFree === true) await Effect.runPromise(store.noteOnCall(callId, MARK_AS_FREE).pipe(Effect.catch(() => Effect.void)));
           options.onPlaced?.(callId);
         });
-        const heardTheCall = () => pickedUp || turnCount() > 0;
+        const somebodyIsThere = () => pickedUp || turnCount() > 0;
         void watchMacLine(line, {
           isOver: () => shuttingDown,
           mayPress: () => line.pressesLater && !stopAsked(),
-          heardTheCall,
-          onNobodyPressed: () => {
+          somebodyIsThere,
+          heardTheCall: () => somebodyIsThere() || firstRing.wasHeard(),
+          onceMore: () => {
+            writeProgress(ctx, "[bluebox] The Mac did not reach your iPhone. Trying once more.\n");
+            if (!line.pressesLater) line.warn(`[bluebox] ${PRESS_CALL_MESSAGE}\n`);
+            dial();
+          },
+          onNobodyPressed: (why) => {
             nobodyPressed = true;
-            stoppedBy = NOBODY_PRESSED_CALL;
+            stoppedBy = why;
             void shutdown(stoppedBy);
           },
-          onGone: (wasReached) => {
-            if (!goodbye.isSaid()) overOutcome = heardTheCall() ? THEY_HUNG_UP_OUTCOME : wasReached ? NOBODY_PICKED_UP_OUTCOME : NO_PHONE_OUTCOME;
-            void shutdown(wasReached ? "the other side hung up" : NO_PHONE_OUTCOME);
+          onGone: (trouble) => {
+            const rangOut = turnCount() === 0 && firstRing.onlyRang() && trouble === undefined;
+            const whyOver = rangOut ? NOBODY_PICKED_UP_OUTCOME : somebodyIsThere() ? THEY_HUNG_UP_OUTCOME : trouble === undefined ? NOBODY_PICKED_UP_OUTCOME : IPHONE_WORDS[trouble];
+            if (!goodbye.isSaid()) overOutcome = whyOver;
+            void shutdown(whyOver);
           },
         });
       } else {
@@ -1218,26 +1322,26 @@ async function runLiveDuplexSession(params: {
     if (options.autoUi) await pressCallUnlessStopped(line, ctx, stopAsked);
     else if (placed) line.warn(`[bluebox] ${PRESS_CALL_MESSAGE}\n`);
 
-    const talk = holdMacConversation({
+    const shared = {
       store,
       options,
       ctx,
       callId,
       brain,
-      hosted,
       relayHub: params.relayHub,
       first: params.first,
       speech,
       isOver: () => shuttingDown,
-      send: (message) => writeToVoice(duplex, message),
-      onEnding: (outcome) => {
+      send: (message: Readonly<Record<string, unknown>>) => writeToVoice(duplex, message),
+      onEnding: (outcome: string) => {
         overOutcome = outcome;
       },
-      stopNow: (why) => {
+      stopNow: (why: string) => {
         stoppedBy = why;
         void shutdown(why);
       },
-    });
+    };
+    const talk = hosted === undefined ? holdMacConversation({ ...shared, hosted }) : holdLiveConversation({ ...shared, hosted });
     ({ bridge } = talk);
     conversation = talk;
     void beginAfterPickUp({
@@ -1264,6 +1368,7 @@ async function runLiveDuplexSession(params: {
         } catch {
           return;
         }
+        if (turnCount() === 0) firstRing.take(evt);
         talk.take(evt);
       });
     }
@@ -1278,10 +1383,10 @@ async function runLiveDuplexSession(params: {
       return { ok: false, exitCode: 1, message: NOT_APPROVED_MESSAGE, data: { reason: "person_required" } };
     }
     if (nobodyPressed) {
-      return { ok: false, exitCode: 1, message: NOT_PRESSED_MESSAGE, data: { reason: "call_not_pressed", callId } };
+      return { ok: false, exitCode: 1, message: stoppedBy === CALL_WAS_CANCELLED ? CANCELLED_MESSAGE : NOT_PRESSED_MESSAGE, data: { reason: "call_not_pressed", callId } };
     }
-    if (overOutcome === NO_PHONE_OUTCOME && stoppedBy === "") {
-      return { ok: false, exitCode: 1, message: NO_PHONE_MESSAGE, data: { reason: "no_phone", callId } };
+    if (isIPhoneTrouble(overOutcome) && stoppedBy === "") {
+      return { ok: false, exitCode: 1, message: overOutcome, data: { reason: "no_phone", callId } };
     }
     return {
       ok: true,
@@ -1300,7 +1405,8 @@ async function runLiveDuplexSession(params: {
     rl?.close();
     for (const name of STOP_SIGNALS) process.off(name, onSignal);
     if (hosted !== undefined && turnCount() > 0) await announceNote(store, callId);
-    if (placed && overOutcome !== NO_PHONE_OUTCOME && (line.endSeen || pickedUp || turnCount() > 0)) await noteCalled(store, destination);
+    const neverWentOut = isIPhoneTrouble(overOutcome) && overOutcome !== IPHONE_WORDS.NoSound;
+    if (placed && !neverWentOut && (line.endSeen || pickedUp || turnCount() > 0)) await noteCalled(store, destination);
     await releaseLiveCallLifecycle({
       store,
       callId,
@@ -1312,7 +1418,7 @@ async function runLiveDuplexSession(params: {
       overOutcome,
       microphoneProblem: microphone.problem(),
     });
-    await microphone.waitForHeadset();
+    await Promise.all([microphone.waitForHeadset(), closeALateAlert(line)]);
   }
 }
 
@@ -1386,7 +1492,7 @@ async function tryWithoutCalling(params: {
     try {
       voiceId = pickVoice(await service.voices(), options.voiceId, readPickedVoice(options.dataDir)).id;
       first = await writeFirstWords(service, callerName, options);
-      sampleReply = await answerInSentences(service, first, callPrompt(first, task), hello, () => undefined);
+      sampleReply = await answerInSentences(service, first, callPrompt(first, task), hello, () => undefined, task);
     } catch (cause: unknown) {
       return refuseToCall(cause);
     } finally {
@@ -1533,7 +1639,7 @@ export async function runLiveCallCommand(
       voiceId: options.voiceId,
       callerName,
       begin: (service) => writeFirstWords(service, callerName, options),
-      goodbyes: [TOO_LONG_GOODBYE, HOLD_GOODBYE, MESSAGE_GOODBYE],
+      goodbyes: [TOO_LONG_GOODBYE, HOLD_GOODBYE, MESSAGE_GOODBYE, ...Object.values(LINES_OF_A_TALK)],
     });
   };
 
@@ -1615,15 +1721,18 @@ export async function runLiveCallCommand(
     };
   }
 
-  const phoneUi: PhoneUi = (args) => runBlueboxHelper(options.dataDir, [...args, "--number", resolved.destination]);
-  const couldNotEnd = await Effect.runPromise(whyMacLineCouldNotEnd(phoneUi));
-  if (couldNotEnd !== undefined) {
-    return { ok: false, exitCode: 1, message: couldNotEnd, data: { reason: "cannot_hang_up" } };
+  let shownAs = "";
+  const phoneUi: PhoneUi = (args) => runBlueboxHelper(options.dataDir, [...args, ...(shownAs === "" ? [] : ["--name", shownAs]), "--number", resolved.destination]);
+  const cannotCall = await Effect.runPromise(whyTheMacCannotCall(phoneUi));
+  if (cannotCall !== undefined) {
+    return { ok: false, exitCode: 1, message: cannotCall.message, data: { reason: cannotCall.reason } };
   }
-  const busy = await whyMicrophoneIsBusy(store, audioRouteHelper(env.audioRouteBin), options.outputDevice);
+  const outputDevice = options.outputDevice ?? (await Effect.runPromise(virtualMicrophone(audioRouteHelper(env.audioRouteBin))));
+  const busy = await whyMicrophoneIsBusy(store);
   if (busy !== undefined) {
     return { ok: false, exitCode: 1, message: busy, data: { reason: "audio_lease_busy" } };
   }
+  const whoHasTheNumber = nameInTheCallWindow(resolvePhoneUiBin(options.dataDir), resolved);
   let hosted: HostedCall | undefined;
   if (!isLocal) {
     try {
@@ -1632,6 +1741,7 @@ export async function runLiveCallCommand(
       return refuse(cause);
     }
   }
+  shownAs = await whoHasTheNumber;
   const brainWasPicked = isLocal && chosenBrainUrl(options.llmUrl) !== undefined;
   const subject: ApprovalSubject = {
     action: "call",
@@ -1656,7 +1766,7 @@ export async function runLiveCallCommand(
 
   return runLiveDuplexSession({
     store,
-    options,
+    options: { ...options, outputDevice },
     ctx,
     destination: resolved.destination,
     ...(resolved.matchedContact ? { matchedContact: resolved.matchedContact } : {}),

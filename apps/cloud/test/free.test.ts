@@ -36,7 +36,7 @@ beforeAll(async () => {
   accountId = account.id;
   projectId = account.projects[0]?.id ?? "";
   key = await newKey();
-  await givePlan(cloud, accountId, "Studio");
+  await givePlan(cloud, accountId);
   await giveMoney(cloud, accountId);
 }, 60_000);
 
@@ -128,7 +128,7 @@ describe("Sound that was heard", () => {
     const heard = await listen(await speak(`${"a".repeat(298)}. ${"b".repeat(200)}`), async () => {
       if (cut) return;
       cut = true;
-      await givePlan(cloud, accountId, "Studio", 1);
+      await givePlan(cloud, accountId, 1);
       await db.prepare("UPDATE api_keys SET removed_at = 1").run();
       await owner.ask("POST /api/cloud/wallet/stopped", { stopped: true });
       await owner.ask("POST /api/cloud/desk/freeze", { email: OWNER_EMAIL, frozen: true });
@@ -138,7 +138,7 @@ describe("Sound that was heard", () => {
     expect((await speak("Hello")).status).toBe(401);
     await owner.ask("POST /api/cloud/desk/freeze", { email: OWNER_EMAIL, frozen: false });
     await owner.ask("POST /api/cloud/wallet/stopped", { stopped: false });
-    await givePlan(cloud, accountId, "Studio");
+    await givePlan(cloud, accountId);
     key = await newKey();
   }, 60_000);
 

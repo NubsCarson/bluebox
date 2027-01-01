@@ -9,6 +9,8 @@ const PIECE_RATE = 16_000;
 const KEPT_SECONDS = 12;
 const BEFORE_THE_WAKING_MS = 1200;
 const THEY_BEGAN_BEFORE_STEPS = 25;
+const USUALLY_NOTICED_WITHIN_STEPS = 50;
+const MOST_LATE_STEPS = 500;
 const LOUD_ENOUGH = 16_000;
 const MOST_GAIN = 60;
 
@@ -73,6 +75,7 @@ export function createEars(options: {
   readonly hear: Hear;
   readonly steps: () => number;
   readonly voiceSince: () => number | undefined;
+  readonly voiceBegan: () => number | undefined;
   readonly onTurn: (turn: Turn) => void;
   readonly onTrouble: (cause: unknown) => void;
 }) {
@@ -90,6 +93,9 @@ export function createEars(options: {
   let endedAt = 0;
   let inTheEars = 0;
   let turnsBefore: Promise<void> = Promise.resolve();
+  let wasToldToEnd = false;
+  let lateSteps = 0;
+  let turnBeganAt = 0;
 
   const hearPiece = async ({ fromStep, toStep }: Span, earlier: Promise<void>): Promise<void> => {
     const samples = (rate * MS_A_STEP) / 1000;
@@ -120,12 +126,17 @@ export function createEars(options: {
       mayBeLive = false;
       openSince = undefined;
       draft = undefined;
+      wasToldToEnd = false;
       if (isOutOfMoney(heard.cause)) options.onTrouble(heard.cause);
       else if (since !== undefined) hearInPieces({ fromStep: since, toStep: steps() });
       return;
     }
     if (heard.kind === "began") {
-      openSince = Math.max(0, steps() - THEY_BEGAN_BEFORE_STEPS);
+      wasToldToEnd = false;
+      const voiceBegan = options.voiceBegan();
+      if (voiceBegan !== undefined) lateSteps = Math.min(MOST_LATE_STEPS, Math.max(0, steps() - voiceBegan - USUALLY_NOTICED_WITHIN_STEPS));
+      openSince = Math.max(0, steps() - THEY_BEGAN_BEFORE_STEPS - lateSteps);
+      turnBeganAt = openSince;
       taken = "";
       return;
     }
@@ -139,7 +150,7 @@ export function createEars(options: {
     draft = undefined;
     taken = "";
     endedAt = steps();
-    if (words !== "") options.onTurn({ words, fromStep, toStep: endedAt });
+    if (words !== "") options.onTurn({ words, fromStep, toStep: Math.max(fromStep + 1, endedAt - lateSteps) });
   };
 
   const playOn = () => {
@@ -178,7 +189,14 @@ export function createEars(options: {
       endedAt = steps();
       options.onTurn({ words, fromStep, toStep: atStep });
     },
+    endTheTurn: () => {
+      if (live === undefined || openSince === undefined || wasToldToEnd) return;
+      wasToldToEnd = true;
+      live.rest();
+    },
     hasTakenWords: () => taken !== "",
+    lateMs: () => (mayBeLive ? lateSteps * MS_A_STEP : 0),
+    haveHeardAllUntil: (step: number) => !mayBeLive || openSince === undefined || turnBeganAt >= step,
     openSince: () => (mayBeLive ? openSince : options.voiceSince()),
     isBusy: () => inTheEars > 0 || (mayBeLive ? openSince : options.voiceSince()) !== undefined,
     quietMs: () => (steps() - endedAt) * MS_A_STEP,

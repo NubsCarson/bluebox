@@ -74,7 +74,7 @@ The app shows the plan, until when it is paid, the email address of the account 
 ```quint
 import calls as Calls from "../console/calls"
 
-pure val moneyLeftValues = Set(-1, 0, 69999, 70000, 9000000)
+pure val moneyLeftValues = Set(-1, 0, 69999, 70000, 9990000)
 pure val letterMicrosValues = Set(0, 100)
 pure val secondMicrosValues = Set(0, 100)
 pure val tokenMicrosValues = Set(0, 2)

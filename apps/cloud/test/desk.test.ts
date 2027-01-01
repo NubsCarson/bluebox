@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { DeskSwitch, OfferView } from "@bluebox/core";
 import { linksAllowed } from "../src/money/gate.vibe";
 import { finish, hold, type Job } from "../src/money/wallet.vibe";
-import { OWNER_EMAIL, codeOf, run } from "./cloud.ts";
+import { whyItStaysClosed } from "../src/watch/needs.ts";
+import { OWNER_EMAIL, codeOf, run, tenMinutesWithoutABreak } from "./cloud.ts";
 import { openShop, sessionOf, tellAll, visitor, wallet, whileOnAPlan, type Shop, type Visitor } from "./shop.ts";
 
 let shop: Shop;
@@ -11,7 +12,7 @@ let owner: Visitor;
 let ann: Visitor;
 
 beforeAll(async () => {
-  shop = await openShop();
+  shop = await openShop({ CLOUD_MAIL_FROM: "codes@example.com" });
   await shop.cloud.env.DB.prepare("UPDATE desk SET links_open = 0, speaking_open = 0, listening_open = 0").run();
   owner = await visitor(shop.cloud, "owner", OWNER_EMAIL);
   ann = await visitor(shop.cloud, "ann");
@@ -37,21 +38,17 @@ const work = () => codeOf(hold(shop.cloud.env.DB, job(), now()));
 describe("The owner's desk", () => {
   test("opens each service by itself, and sells only what can be used", async () => {
     expect(await onSale()).toEqual([]);
-    expect(await ann.refusal("POST /api/cloud/checkout", { item: "Link" })).toBe("NOT_OPEN");
     await turn("linksOpen", true);
-    expect(await onSale()).toEqual(["Link"]);
-    expect(await ann.refusal("POST /api/cloud/checkout", { item: "Starter" })).toBe("NOT_OPEN");
+    expect(await onSale()).toEqual([]);
+    expect(await ann.refusal("POST /api/cloud/checkout", { item: "Bluebox" })).toBe("NOT_OPEN");
     expect(await turn("speakingOpen", true)).toMatchObject({ linksOpen: true, speakingOpen: true, listeningOpen: false });
-    expect(await onSale()).toEqual(["Link", "Starter", "Creator", "Studio", "TopUp10", "TopUp25"]);
+    expect(await onSale()).toEqual(["Bluebox", "TopUp10", "TopUp25", "TopUp100"]);
     expect((await ann.ask("GET /api/cloud/offer")).prices).toEqual([
       { meter: "SpokenLetters", unitPriceMicros: 100, open: true },
       { meter: "HeardSeconds", unitPriceMicros: 180, open: false },
       { meter: "ThoughtTokens", unitPriceMicros: 2, open: false },
     ]);
-    for (const item of ["TopUp100"]) {
-      expect(await ann.refusal("POST /api/cloud/checkout", { item })).toBe("NOT_OPEN");
-    }
-    for (const item of ["Everything", "toString", null]) {
+    for (const item of ["Starter", "Everything", "toString", null]) {
       expect(await ann.refusal("POST /api/cloud/checkout", { item })).toBe("BAD_REQUEST");
     }
     expect((await ann.ask("GET /api/cloud/offer")).signupsOpen).toBe(false);
@@ -59,8 +56,17 @@ describe("The owner's desk", () => {
     expect((await ann.ask("GET /api/cloud/offer")).signupsOpen).toBe(true);
   });
 
+  // spec/cloud/desk.md, "Story: Stop everything with one switch / A switch stays closed while something behind it is not set up, and says what"
+  test("keeps a switch closed while its service is not set up, names what is missing, and can always be closed", async () => {
+    await expect(turn("listeningOpen", true)).rejects.toThrow("Listening is not set up yet. Missing: AI.");
+    await expect(turn("freeOpen", true)).rejects.toThrow("Listening is not set up yet. Missing: AI. Thinking is not set up yet. Missing: CLOUD_BRAIN_KIND.");
+    expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({ listeningOpen: false, freeOpen: false, speakingOpen: true });
+    for (const name of ["listeningOpen", "freeOpen"] as const) expect(await owner.refusal("POST /api/cloud/desk/switch", { name, on: false })).toBe("done");
+    expect(whyItStaysClosed("speakingOpen", { CLOUD_VOICE_KIND: "cartesia", CLOUD_VOICE_KEY: "a secret" })).toBe("Speaking is not set up yet. Missing: CLOUD_VOICE_API.");
+  });
+
   test("stops every job, link and sale on the very next request, and opens again what was open", async () => {
-    const { url } = await ann.ask("POST /api/cloud/checkout", { item: "Studio" });
+    const { url } = await ann.ask("POST /api/cloud/checkout", { item: "Bluebox" });
     await tellAll(shop, shop.stripe.pay(sessionOf(url)).messages);
     expect(await work()).toBe("done");
     expect(await codeOf(linksAllowed(shop.cloud.env, ann.id, now()))).toBe("done");
@@ -74,7 +80,7 @@ describe("The owner's desk", () => {
 
     await turn("stopped", true);
     await turn("stopped", false);
-    expect(await onSale()).toEqual(["Link", "Starter", "Creator", "Studio", "TopUp10", "TopUp25"]);
+    expect(await onSale()).toEqual(["Bluebox", "TopUp10", "TopUp25", "TopUp100"]);
     expect([await work(), await work(), await work()]).toEqual(["done", "done", "done"]);
     expect(await work()).toBe("BUSY");
   });
@@ -88,7 +94,7 @@ describe("The owner's desk", () => {
     await run(finish(shop.cloud.env.DB, held, 900, now()));
     expect(await owner.ask("GET /api/cloud/desk")).toMatchObject({
       accounts: 3,
-      paidIn: 49_000_000,
+      paidIn: 19_990_000,
       takenOut: 2_500_000,
       used: 90_000,
       dayTotal: 130_000,
@@ -137,7 +143,7 @@ describe("The owner's desk", () => {
     expect(await cat.refusal("POST /api/cloud/checkout", { item: "TopUp10" })).toBe("FROZEN");
     expect(await wallet(ann)).toMatchObject({ frozen: false });
     await owner.ask("POST /api/cloud/desk/freeze", { email: "cat@example.com", frozen: false });
-    expect(await cat.refusal("POST /api/cloud/checkout", { item: "Starter" })).toBe("done");
+    expect(await cat.refusal("POST /api/cloud/checkout", { item: "Bluebox" })).toBe("done");
     expect(await owner.refusal("POST /api/cloud/desk/freeze", { email: "nobody@example.com", frozen: true })).toBe("NOT_FOUND");
     expect(await owner.refusal("POST /api/cloud/desk/freeze", { email: "cat@example.com", frozen: "yes" })).toBe("BAD_REQUEST");
     expect(await owner.refusal("POST /api/cloud/desk/switch", { name: "constructor", on: true })).toBe("BAD_REQUEST");
@@ -178,7 +184,7 @@ describe("A customer's own stop and limit", () => {
     expect(await dan.refusal("POST /api/cloud/wallet/stopped", { stopped: "no" })).toBe("BAD_REQUEST");
     expect(await dan.ask("POST /api/cloud/wallet/day-limit", { micros: 25_000_000 })).toMatchObject({
       dayLimit: 25_000_000,
-      dayLimitToday: 10_000_000,
+      dayLimitToday: 20_000_000,
       usedToday: 10_000,
       held: 10_000,
       left: 24_990_000,
@@ -188,6 +194,7 @@ describe("A customer's own stop and limit", () => {
 
   test("can be changed 30 times in ten minutes and not without end, and stop always works", async () => {
     const fin = await visitor(shop.cloud, "fin");
+    await tenMinutesWithoutABreak();
     const answers = [];
     for (let turn = 0; turn < 31; turn += 1) {
       answers.push(

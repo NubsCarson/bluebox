@@ -26,6 +26,8 @@ struct Fields {
 
     func isTrue(_ name: String) -> Bool { row[name] as? Bool == true }
 
+    func number(_ name: String) -> Double? { (row[name] as? NSNumber)?.doubleValue }
+
     func time(_ name: String) -> Date? {
         (row[name] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }

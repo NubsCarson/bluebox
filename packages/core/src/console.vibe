@@ -140,6 +140,6 @@ export function cleanCallerName(given: string): string {
   return isName && Call.callerNameFits([...name].length) ? name : ""
 }
 
-export function aiSentence(callerName: string): string {
-  return `Hi, I'm an AI, calling for ${callerName}${callerName.endsWith(".") ? "" : "."}`
+export function firstSentence(callerName: string): string {
+  return `Hi, I'm calling for ${callerName}${callerName.endsWith(".") ? "" : "."}`
 }

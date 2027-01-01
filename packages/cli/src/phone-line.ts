@@ -21,12 +21,14 @@ import {
 } from "./commands/brain.ts";
 import { createLineNote } from "./call-note.ts";
 import { recordCallTrouble } from "./context.ts";
-import { answerWhetherItIsAnAi, callPrompt, withoutSayingItAgain, onlyTrueText, sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
+import { callPrompt, openingAfter, sayOnlyWhoItIs, taskAlone, taskForAnAgent, type FirstWords } from "./first-words.ts";
 import { CARRIER_TONE_LOUDNESS, holdTheLine, promptAfter, talkWhileTheyListen, type HeldLine, type HoldLine } from "./hold/attach.ts";
 import type { HoldKeeper } from "./hold/keeper.ts";
 import { ONE_MOMENT, SAY_AGAIN, SORRY_GOODBYE, SOUND_RATE, createTroubleCounter, describeHostedBrain, type HostedCall } from "./hosted-call.ts";
+import { onlyFittingText, theTruthFirst } from "./only-what-fits.ts";
 import { askConnectedAgent, type CallerRelay } from "./relay.ts";
 import { createSpeechQueue } from "./speech-queue.ts";
+import { theTruthFor } from "./the-truth.ts";
 
 const LINE_RATE = 8000;
 const LISTEN_RATE = 16_000;
@@ -172,9 +174,64 @@ function createTurnQueue(
   };
 }
 
+interface PhoneTalker {
+  readonly hosted: () => HostedCall | undefined;
+  readonly history: () => readonly ChatTurnMessage[];
+  readonly remember: (role: "user" | "assistant", content: string) => void;
+  readonly recordTurn: (speaker: "TurnAgent" | "TurnCaller", text: string) => Promise<void>;
+  readonly say: (text: string) => Promise<void>;
+  readonly sayHosted: (voice: HostedCall, text: string) => Promise<void>;
+  readonly mayTalk: () => boolean;
+}
+
+interface PhoneAnswer {
+  readonly spoken: string;
+  readonly endCall: boolean;
+  readonly saying?: Promise<void>;
+}
+
+function createPhoneBrain(line: PhoneLine, talker: PhoneTalker): (heard: string, hello: string) => Promise<PhoneAnswer> {
+  const { call, first } = line;
+  let brain: DiscoveredBrain | undefined;
+  return async (heard, hello) => {
+    const hosted = talker.hosted();
+    const { callId, objective } = call;
+    brain ??= hosted === undefined ? (await discoverLiveBrain(line.brain)).selected : describeHostedBrain(hosted.address);
+    const sentences: Promise<void>[] = [];
+    const speakSoon = (words: string) => {
+      const said = hosted === undefined ? talker.say(words) : talker.sayHosted(hosted, words);
+      void said.catch(() => undefined);
+      sentences.push(said);
+    };
+    const talk = talkWhileTheyListen(talker.mayTalk, speakSoon);
+    let isTheTruth = true;
+    const truth = theTruthFirst(first, { heard, hello }, (words) => {
+      if (isTheTruth) void talker.say(words).catch(() => undefined);
+      else talk.say(words);
+    });
+    isTheTruth = false;
+    const fitting = (spoken: string) => truth.rest(onlyFittingText(first, heard, spoken, SAY_AGAIN));
+    const agentReply = await askConnectedAgent({ relayHub: line.relayHub, brain, callId, heard, objective: taskForAnAgent(first, objective) });
+    if (agentReply !== undefined) return { ...agentReply, spoken: fitting(agentReply.spoken) };
+    talker.remember("user", heard);
+    const systemPrompt = promptAfter(callPrompt(first, taskAlone(objective)), truth.said, hello !== "");
+    if (hosted !== undefined) {
+      const answered = await hosted.answer(systemPrompt, talker.history(), truth.say, taskAlone(objective));
+      truth.finish();
+      const reply = talk.over(answered.endCall);
+      if (reply.spoken !== "" || truth.said !== "") talker.remember("assistant", `${truth.said} ${reply.spoken}`.trim());
+      if (reply.spoken !== "") await talker.recordTurn("TurnAgent", reply.spoken);
+      return { ...reply, saying: Promise.all(sentences).then(() => undefined) };
+    }
+    const reply = await generateBrainReply(brain, systemPrompt, talker.history());
+    const spoken = fitting(reply.spoken);
+    if (spoken) talker.remember("assistant", spoken);
+    return { ...reply, spoken };
+  };
+}
+
 export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   const { store, voiceClient, call, first } = line;
-  let brain: DiscoveredBrain | undefined;
   let history: readonly ChatTurnMessage[] = [];
   let turnCount = 0;
   let opened = false;
@@ -210,12 +267,20 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   const speechQueue = createSpeechQueue();
   const beginTurn = createTroubleCounter();
   let turn = beginTurn();
-  let lastWordsAt = 0;
+  let silentSince = 0;
+  let hasFilled = false;
+  let filling: Promise<unknown> = Promise.resolve();
 
   const sayHosted = (voice: HostedCall, text: string): Promise<void> =>
     speechQueue((onSound) => voice.say(text, onSound), () => {
       const place = toLineSound((ulaw) => (line.isOpen() ? mouth.send(ulaw) : undefined));
-      return { sound: place.sound, end: place.end };
+      const sound = async (pcm: Uint8Array) => {
+        silentSince = performance.now();
+        hasFilled = false;
+        await filling;
+        await place.sound(pcm);
+      };
+      return { sound, end: place.end };
     });
 
   const speak = async (text: string) => {
@@ -235,7 +300,6 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   };
 
   const say = (text: string): Promise<void> => {
-    lastWordsAt = performance.now();
     if (hosted !== undefined) {
       void recordTurn("TurnAgent", text);
       saying = sayHosted(hosted, text);
@@ -280,44 +344,35 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
   const writeDownWhatTheySaidMeanwhile = async (wav: Uint8Array) => {
     const heard = await hosted?.hear(wav).catch(() => "");
     if (heard === undefined || heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) return;
+    if (theTruthFor(first, heard) !== "") {
+      answerThem(heard);
+      return;
+    }
     remember("user", heard);
     await recordTurn("TurnCaller", heard);
   };
 
-  const askBrain = async (heard: string, hello: string): Promise<{ readonly spoken: string; readonly endCall: boolean; readonly saying?: Promise<void> }> => {
-    const { callId, objective } = call;
-    brain ??= hosted === undefined ? (await discoverLiveBrain(line.brain)).selected : describeHostedBrain(hosted.address);
-    const agentReply = await askConnectedAgent({ relayHub: line.relayHub, brain, callId, heard, objective: taskForAnAgent(first, objective) });
-    if (agentReply !== undefined) return { ...agentReply, spoken: onlyTrueText(first, agentReply.spoken, SAY_AGAIN) };
-    remember("user", heard);
-    const itIsAnAi = answerWhetherItIsAnAi(first, heard) || hello;
-    if (itIsAnAi !== "") await say(itIsAnAi);
-    const systemPrompt = promptAfter(callPrompt(first, taskAlone(objective)), itIsAnAi, hello !== "");
-    if (hosted !== undefined) {
-      const voice = hosted;
-      const sentences: Promise<void>[] = [];
-      const talk = talkWhileTheyListen(mayTalk, (words) => {
-        lastWordsAt = performance.now();
-        const said = sayHosted(voice, words);
-        void said.catch(() => undefined);
-        sentences.push(said);
-      });
-      const reply = talk.over((await voice.answer(systemPrompt, history, itIsAnAi === "" ? talk.say : (sentence) => talk.say(withoutSayingItAgain(sentence)))).endCall);
-      if (reply.spoken !== "") {
-        remember("assistant", reply.spoken);
-        await recordTurn("TurnAgent", reply.spoken);
-      }
-      return { ...reply, saying: Promise.all(sentences).then(() => undefined) };
-    }
-    const reply = await generateBrainReply(brain, systemPrompt, history);
-    const spoken = onlyTrueText(first, reply.spoken, SAY_AGAIN);
-    if (spoken) remember("assistant", spoken);
-    return { ...reply, spoken };
-  };
+  const askBrain = createPhoneBrain(line, {
+    hosted: () => hosted,
+    history: () => history,
+    remember,
+    recordTurn,
+    say,
+    sayHosted,
+    mayTalk,
+  });
 
+  // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely / Nobody on a real line is left in silence when the hosted service stops answering"
   const askForAMoment = async (asked: typeof turn, askedAt: number) => {
     await Effect.runPromise(Effect.sleep(Duration.seconds(Call.secondsUntilAMoment)));
-    if (hosted !== undefined && turn === asked && lastWordsAt < askedAt && mayTalk()) await say(ONE_MOMENT).catch(() => undefined);
+    if (hosted === undefined || turn !== asked || silentSince >= askedAt || !mayTalk()) return;
+    const theyTalk = keeper === undefined ? speech.length > 0 : keeper.line() !== "QuietLine";
+    if (!Call.saysOneMoment(Math.round((performance.now() - askedAt) / 1000), theyTalk, hasFilled)) return;
+    hasFilled = true;
+    void recordTurn("TurnAgent", ONE_MOMENT);
+    const place = toLineSound((ulaw) => (line.isOpen() ? mouth.send(ulaw) : undefined));
+    const parts: Promise<void>[] = [];
+    filling = hosted.say(ONE_MOMENT, (pcm) => parts.push(place.sound(pcm))).then(() => Promise.all(parts)).then(place.end).catch(() => undefined);
   };
 
   const takeTurn = async (pcm8k: Int16Array) => {
@@ -331,7 +386,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
         ? (await Effect.runPromise(voiceClient.transcribe({ audio: wav, sampleRate: LISTEN_RATE, language: "en" }))).text.trim()
         : await hosted.hear(wav);
     if (heard.replace(/[^a-zA-Z0-9]/g, "").length < 2) {
-      lastWordsAt = performance.now();
+      silentSince = performance.now();
       return;
     }
     await answerWords(heard);
@@ -341,6 +396,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     await recordTurn("TurnCaller", heard);
     const { spoken, endCall, saying: saidMeanwhile } = await askBrain(heard, hello);
     if (saidMeanwhile !== undefined) await saidMeanwhile;
+    if (!spoken) silentSince = performance.now();
     if ((!spoken && !endCall) || !line.isOpen() || leaving) return;
     if (saidMeanwhile === undefined) await say(spoken);
     turn.done();
@@ -375,10 +431,11 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
     });
   };
 
-  const sayWhyWeCall = () => {
+  const sayWhyWeCall = (heard = "") => {
+    const words = openingAfter(first, heard);
     hasSaidWhy = true;
-    remember("assistant", first.words);
-    void say(first.words).catch(() => undefined);
+    remember("assistant", words);
+    void say(words).catch(() => undefined);
   };
 
   const keepTheLine = (voice: HostedCall): HoldKeeper => {
@@ -391,7 +448,7 @@ export function createPhoneConversation(line: PhoneLine): PhoneConversation {
           void recordTurn("TurnCaller", heard);
         }
         if (heard !== "" && (hasSaidWhy || !first.asks)) answerThem(heard, hasSaidWhy ? sayOnlyWhoItIs(first.callerName).words : "");
-        if (!hasSaidWhy) sayWhyWeCall();
+        if (!hasSaidWhy) sayWhyWeCall(heard);
       },
       introduce: sayWhyWeCall,
       answer: (heard) => answerThem(heard),

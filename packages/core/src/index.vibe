@@ -56,7 +56,7 @@ export {
   CLOUD_WORDS_VERSION,
   FREE_CALL_HEADER,
   FREE_CALL_IS_USED,
-  STARTS_AT,
+  PLAN_PRICE,
   LINK_SCOPES,
   PERMISSION_WORDS,
   READY_VOICE_PREVIEW,
@@ -70,6 +70,8 @@ export {
   type DeskSwitch,
   type DeskView,
   type FreeCallView,
+  type KeepGoingProblem,
+  type KeepGoingView,
   type KeyView,
   type LinkMessage,
   type LinkView,
@@ -101,10 +103,11 @@ export { MAC_PROOF, macWord } from "./mac.vibe"
 export { hoursThere, timeThere, type PlaceOnThePhone, type TimeThere } from "./clock.vibe"
 export { kindOfNumber } from "./numbers.vibe"
 export { saysNeverCallAgain } from "./never.vibe"
+export { howFarBehind, whereTheNextTurnBegins, type KeptSound } from "./kept-sound.vibe"
 export { REFUSED_TASKS, taskInWords, whyThisTaskIsRefused, type RefusedTask } from "./ordinary.vibe"
 export type { AppAnswer, AppCalls, ErrandPlace, ErrandView, FreeCallNote, PlaceToCall, PlaceToPick, SavedErrand, StartView, WishAsk, WishView } from "./wish.vibe"
 
-export { aiSentence, cleanCallerName } from "./console.vibe"
+export { firstSentence, cleanCallerName } from "./console.vibe"
 
 export type {
   ConsoleActionRequest,

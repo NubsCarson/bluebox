@@ -6,7 +6,9 @@ import { eachOnItsOwn } from "../each.vibe"
 import type { Env } from "../env.vibe"
 import type { Refused } from "../http.vibe"
 import { settledForOwner, tellOwner } from "./attention.vibe"
-import { isEnding, settlePayment, syncPlan } from "./payments.vibe"
+import { finishWhatBrokeOff } from "./keep.vibe"
+import { isEnding, settlePayment, syncPlan, wasStoppedAsStolen } from "./payments.vibe"
+import { tidyReceipts } from "./receipts.vibe"
 import { PaymentIntent, Reversal, Subscription, listStripe, stripeReady } from "./stripe.vibe"
 import { costOf, dayOf, release, type Held } from "./wallet.vibe"
 
@@ -83,6 +85,7 @@ effect function paymentsToSettle(env: Env, now: number): readonly string[]!Refus
       ...paid
         .filter((payment) => known.get(payment.id)?.returned !== (payment.latest_charge?.amount_refunded ?? 0))
         .map((payment) => payment.id),
+      ...recent.filter((payment) => payment.status !== "succeeded" && wasStoppedAsStolen(payment.latest_charge)).map((payment) => payment.id),
       ...reversals.flatMap((reversal) => {
         const row = known.get(reversal.payment_intent ?? "")
         return row !== undefined && row.asOf < reversal.created * 1000 + CLOCK_SLACK_MS ? [row.id] : []
@@ -201,9 +204,15 @@ effect function compareWithStripe(env: Env, now: number): void!! {
 }
 
 export effect function tidyMoney(env: Env, now: number): void!! {
-  const jobs = try Effect.exit(giveBackOpenJobs(env.DB, now))
-  try compareWithStripe(env, now)
-  if (Exit.isFailure(jobs)) {
-    try Effect.failCause(jobs.cause)
+  const done = [
+    try Effect.exit(giveBackOpenJobs(env.DB, now)),
+    try Effect.exit(finishWhatBrokeOff(env, now)),
+    try Effect.exit(compareWithStripe(env, now)),
+    try Effect.exit(tidyReceipts(env, now)),
+  ]
+  for (const one of done) {
+    if (Exit.isFailure(one)) {
+      try Effect.failCause(one.cause)
+    }
   }
 }

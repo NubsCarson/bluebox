@@ -53,204 +53,195 @@ struct SetUpScreen: View {
             let layout = SetUpLayout(room.size, scale: scale)
             let setting = setting(layout)
             SetUpMoving(isPaused: !isMoving) { now in
+                let away = tour.awayShare(at: isStill ? now + 9 : now)
                 ZStack(alignment: .topLeading) {
                     line(layout, now)
-                    if tour.scene.isHello || isLeaving(now) && tour.before?.isHello == true { hello(layout, setting, now) }
-                    if tour.scene.step != nil || isLeaving(now) && tour.before?.step != nil { step(layout, setting, now) }
-                    if tour.scene.asksForAWish || isLeaving(now) && tour.before?.asksForAWish == true { wishWords(layout, setting, now) }
-                    bar(layout, now)
+                    ZStack(alignment: .topLeading) {
+                        if tour.page.isHello || isLeaving(now) && tour.pageBefore?.isHello == true { hello(layout, setting, now) }
+                        if isPlain(tour.page) || isLeaving(now) && tour.pageBefore.map(isPlain) == true { step(layout, setting, now, isAway: away > 0.99) }
+                        if tour.page.asksForAWish || isLeaving(now) && tour.pageBefore?.asksForAWish == true { wishWords(layout, setting, now) }
+                        bar(layout, now)
+                    }
+                    .opacity(1 - away)
+                    .blur(radius: isStill ? 0 : 8 * away)
+                    .allowsHitTesting(!tour.isAway)
+                    .accessibilityHidden(tour.isAway)
                 }
                 .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
             }
         }
         .background(SetUpInk.window)
-        .onChange(of: tour.scene, initial: true) { _, scene in
+        .onChange(of: tour.page, initial: true) { _, page in
             isChanging = false
-            isWriting = scene.asksForAWish && (scene == .wish || !tour.hasWish)
+            isWriting = page == .wish || page == .ready && !tour.hasWish
         }
     }
+
+    private func isPlain(_ page: SetUpScene) -> Bool { page.step != nil || page == .tooNew }
 
     private func setting(_ layout: SetUpLayout) -> SetUpWords.Setting {
         var setting = basics
-        (setting.seesPicture, setting.word) = (layout.showsPicture, tour.word)
+        setting.seesPicture = layout.showsPicture
         return setting
     }
 
-    private func isLeaving(_ now: Double) -> Bool { now - tour.since < SetUpMotion.out }
+    private func isLeaving(_ now: Double) -> Bool { now - tour.pageSince < SetUpMotion.out }
 
     // MARK: The line
 
-    private func middle(_ layout: SetUpLayout) -> Double { layout.size.height * 0.5 + 6 }
-    private func helloTop(_ layout: SetUpLayout) -> Double { max(layout.isLow ? 84 : 110, layout.size.height * 0.5 - 172) }
+    private func helloLine(_ layout: SetUpLayout) -> Double { layout.wishBar().minY + 20 }
 
-    @ViewBuilder private func line(_ layout: SetUpLayout, _ now: Double) -> some View {
-        let time = now - tour.since
-        if tour.scene.isHello || tour.before?.isHello == true && time < 0.4 {
-            SetUpLine(reach: tour.scene.isHello ? 1 : 1 - SetUpMotion.ease(time / 0.4), time: now, hum: hum(now), restingShows: false)
-                .opacity(tour.scene.isHello ? 1 : 1 - SetUpMotion.ease(time / 0.4))
-                .offset(y: helloTop(layout) + 146 - SetUpLine.height / 2)
-        }
-        if tour.scene.step != nil || tour.scene == .ready {
-            let comes = tour.before?.step == nil && tour.scene != .ready ? SetUpMotion.coming(after: time) : 1
-            var hums = hum(now)
-            let _ = hums.pluck = tour.tick ?? (tour.scene == .ready ? tour.since : nil)
-            SetUpLine(reach: tour.line.value(at: isStill ? now + 9 : now), time: now, hum: hums).opacity(comes).offset(y: layout.line - SetUpLine.height / 2)
-        }
+    private func line(_ layout: SetUpLayout, _ now: Double) -> some View {
+        let time = isStill ? now + 9 : now
+        let start = tour.pageBefore?.isHello == true || tour.page.isHello ? helloLine(layout) : layout.size.height * 0.5
+        let y = start + (layout.line - start) * tour.rise.value(at: time)
+        var hums = hum(now)
+        if tour.scene == .soundComing { hums.bluebox = max(hums.bluebox, 0.2) }
+        if tour.scene == .ready { (hums.pluck, hums.strength) = (tour.since, 2.4) } else { hums.pluck = tour.tick }
+        return SetUpLine(reach: tour.line.value(at: time), time: now, hum: hums).offset(y: y - SetUpLine.height / 2)
     }
 
     // MARK: Hello
 
     private func hello(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double) -> some View {
-        let top = helloTop(layout)
-        let size = layout.column.width >= 700 ? 52.0 : 42.0
+        let under = helloLine(layout) + 44
         return ZStack(alignment: .topLeading) {
-            both(setting, now) { scene, words, came, isNow in
-                if scene.isHello {
-                    let before = other(than: scene, setting)
+            both(setting, now) { page, words, came, isNow in
+                if page.isHello {
+                    let before = other(than: page, setting)
                     ZStack(alignment: .topLeading) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(words.head).setUpHeadline(size).foregroundStyle(SetUpInk.text).accessibilityAddTraits(.isHeader).setUpMark("head").modifier(same(words.head == before?.head, came(0), isNow))
-                            if let text = words.text { Text(text).setUpText(17).foregroundStyle(SetUpInk.soft).setUpMark("text").modifier(SetUpComing(share: came(0.05))) }
-                        }
-                        .offset(y: top)
-                        if scene != .helloPlays {
-                            VStack(alignment: .leading, spacing: 18) {
-                                keys(words, now, tick: 0)
-                                if let small = words.small { Text(small).setUpText(13.5).foregroundStyle(SetUpInk.faint).setUpMark("small") }
-                            }
-                            .modifier(SetUpComing(share: came(0.1)))
-                            .offset(y: top + 196)
-                        }
-                        if scene == .helloPlays {
-                            SetUpTalkView(time: now - tour.since, width: layout.column.width).opacity(came(0)).offset(y: top + 196)
+                        headAndText(words, layout, headCame: words.head == before?.head ? (isNow ? 1 : 0) : came(0), textCame: came(0.05))
+                        if page == .helloPlays {
+                            SetUpTalkView(time: now - tour.pageSince, width: layout.width).opacity(came(0)).offset(y: under)
+                        } else {
+                            keys(words, now, tick: 0).modifier(SetUpComing(share: came(0.1))).offset(y: under)
                         }
                     }
                 }
             }
-            if tour.scene == .helloPlays {
+            if tour.page == .helloPlays {
                 keys(SetUpWords.of(.helloPlays, setting), now, tick: 0, isPlain: true)
-                    .frame(width: layout.size.width - 24, alignment: .trailing)
-                    .offset(x: -layout.column.minX, y: layout.size.height - 60)
-                    .opacity(SetUpMotion.coming(after: now - tour.since, late: 0.4))
+                    .frame(width: layout.width, alignment: .trailing)
+                    .offset(y: layout.size.height - 70)
+                    .opacity(SetUpMotion.coming(after: now - tour.pageSince, late: 0.4))
             }
         }
-        .frame(width: layout.column.width, alignment: .topLeading)
-        .offset(x: layout.column.minX)
+        .offset(x: layout.left)
+    }
+
+    private func headAndText(_ words: SetUpWords, _ layout: SetUpLayout, headCame: Double, textCame: Double) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(words.head).setUpHeadline(layout.headline).foregroundStyle(SetUpInk.text).accessibilityAddTraits(.isHeader).setUpMark("head").modifier(SetUpComing(share: headCame))
+            if let text = words.text { SetUpRich.text(text).setUpText(17).foregroundStyle(SetUpInk.soft).setUpMark("text").modifier(SetUpComing(share: textCame)) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: layout.width, alignment: .topLeading)
+        .offset(y: layout.headTop)
     }
 
     // MARK: A step
 
-    private func step(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double) -> some View {
-        let tick = tickShare(now)
+    private func step(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double, isAway: Bool) -> some View {
+        let tick = tour.isAway ? 0 : tickShare(now)
         return ZStack(alignment: .topLeading) {
-            both(setting, now) { scene, words, came, isNow in
-                if let step = scene.step {
-                    let before = other(than: scene, setting)
-                    let stays = (isNow ? tour.before : tour.scene)?.step == step
+            both(setting, now) { page, words, came, isNow in
+                if isPlain(page) {
+                    let before = other(than: page, setting)
+                    let stays = (isNow ? tour.pageBefore : tour.page)?.step == page.step
+                    let hasPicture = layout.showsPicture && page.picture != nil
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(SetUpWords.count(step)).setUpText(15, .medium).monospacedDigit().foregroundStyle(SetUpInk.faint).setUpMark("count").modifier(same(stays, came(0), isNow))
+                        Text(page.step.map(SetUpWords.count) ?? " ").setUpText(15, .medium).monospacedDigit().foregroundStyle(SetUpInk.faint).frame(height: 18 * scale).setUpMark("count").modifier(same(stays, came(0), isNow))
                         Text(words.head).setUpHeadline(layout.headline).foregroundStyle(SetUpInk.text).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader).setUpMark("head").modifier(same(words.head == before?.head, came(0), isNow))
                             .padding(.top, 12)
                         if let text = words.text {
-                            Text(text).setUpText(17).lineSpacing(4).foregroundStyle(SetUpInk.soft).fixedSize(horizontal: false, vertical: true).setUpMark("text").modifier(same(words.head == before?.head && text == before?.text, came(0.05), isNow)).padding(.top, 14)
+                            SetUpRich.text(text).setUpText(17).lineSpacing(4).foregroundStyle(SetUpInk.soft).fixedSize(horizontal: false, vertical: true).setUpMark("text").modifier(same(words.head == before?.head && text == before?.text, came(0.05), isNow)).padding(.top, 14)
                         }
-                        keys(words, now, tick: isNow ? tick : 0).modifier(SetUpComing(share: words.head == before?.head && words.main == before?.main && words.quiet == before?.quiet ? (isNow ? 1 : 0) : came(0.1))).padding(.top, 30)
+                        keys(words, now, tick: isNow ? tick : 0).modifier(SetUpComing(share: words.head == before?.head && words.main == before?.main && words.quiet == before?.quiet ? (isNow ? 1 : 0) : came(0.1))).padding(.top, 28)
                         if let small = words.small {
-                            Text(small).setUpText(14).foregroundStyle(SetUpInk.faint).fixedSize(horizontal: false, vertical: true).setUpMark("small").modifier(same(words.head == before?.head && small == before?.small, came(0.14), isNow)).opacity(1 - tick).padding(.top, 22)
+                            SetUpRich.text(small).setUpText(15).lineSpacing(3).foregroundStyle(SetUpInk.faint).fixedSize(horizontal: false, vertical: true).setUpMark("small").modifier(same(words.head == before?.head && small == before?.small, came(0.14), isNow)).opacity(1 - tick).padding(.top, 20)
                         }
                     }
-                    .frame(width: layout.words.width, alignment: .topLeading)
+                    .frame(width: hasPicture ? layout.words.width : min(layout.width, 720 * min(scale, 1.25)), alignment: .topLeading)
                     .offset(x: layout.words.minX, y: layout.words.minY)
                 }
             }
-            if layout.showsPicture { SetUpMoving { picture(layout, setting, $0) } }
+            if layout.showsPicture, !isAway { SetUpMoving { picture(layout, setting, $0) } }
         }
     }
 
-    @ViewBuilder private func picture(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double) -> some View {
-        let size = min(1, layout.picture.width / 520, layout.picture.height / 420)
-        let time = now - tour.pictureSince
-        let isLeavingTheSteps = tour.scene.step == nil
-        ZStack {
-            if time < SetUpMotion.out, let before = tour.pictureBefore { SetUpPictureView(picture: before, tour: tour, setting: setting, time: 9, isDone: false, hum: .quiet).opacity(SetUpMotion.leaving(after: time)).accessibilityHidden(true) }
-            if let picture = tour.picture, !isLeavingTheSteps {
-                SetUpPictureView(picture: picture, tour: tour, setting: setting, time: time - 0.35, isDone: tour.tick != nil, hum: hum(now))
-                    .modifier(SetUpComing(share: SetUpMotion.coming(after: time, late: 0.08)))
-                    .accessibilityElement(children: .ignore)
+    private func picture(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double) -> some View {
+        let time = now - tour.pageSince
+        let (picture, before) = (tour.page.picture, tour.pageBefore?.picture)
+        return ZStack {
+            if time < SetUpMotion.out, let before, before != picture {
+                SetUpPictureView(picture: before, tour: tour, setting: setting, time: 9, now: now).opacity(SetUpMotion.leaving(after: time)).accessibilityHidden(true).allowsHitTesting(false)
+            }
+            if let picture {
+                SetUpPictureView(picture: picture, tour: tour, setting: setting, time: time - 0.35, now: now, press: press)
+                    .modifier(SetUpComing(share: before == picture || tour.pageBefore == nil ? 1 : SetUpMotion.coming(after: time, late: 0.08)))
+                    .accessibilityElement(children: picture == .iPhone ? .contain : .ignore)
                     .accessibilityLabel(SetUpWords.seen(picture, setting))
-                    .accessibilityAddTraits(.isImage)
+                    .setUpMark("picture", .picture)
             }
         }
-        .frame(width: 520, height: 420)
-        .contentShape(Rectangle())
-        .onTapGesture { if let main = SetUpWords.of(tour.scene, setting).main, main.press != .itIsOn { press(main.press) } }
-        .setUpMark("picture", .picture)
-        .scaleEffect(size, anchor: .topTrailing)
-        .frame(width: layout.picture.width, height: layout.picture.height, alignment: .topTrailing)
-        .offset(x: layout.picture.minX, y: layout.picture.minY + (layout.picture.height - 420 * size) * 0.2)
+        .frame(width: SetUpLayout.canvas.width, height: SetUpLayout.canvas.height)
+        .scaleEffect(layout.pictureScale, anchor: .topLeading)
+        .frame(width: layout.plate.width, height: layout.plate.height, alignment: .topLeading)
+        .offset(x: layout.plate.minX, y: layout.plate.minY)
     }
 
     // MARK: The wish
 
     private func wishWords(_ layout: SetUpLayout, _ setting: SetUpWords.Setting, _ now: Double) -> some View {
-        let size = layout.column.width >= 700 ? 44.0 : 36.0
-        let top = middle(layout)
+        let bar = wishBar(layout)
         return ZStack(alignment: .topLeading) {
-            both(setting, now) { scene, words, came, _ in
-                if scene.asksForAWish {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(words.head).setUpHeadline(size).foregroundStyle(SetUpInk.text).accessibilityAddTraits(.isHeader).setUpMark("head").modifier(SetUpComing(share: came(0)))
-                        if let text = words.text { Text(text).setUpText(17).foregroundStyle(SetUpInk.soft).setUpMark("text").modifier(SetUpComing(share: came(0.05))) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: layout.column.width, height: 200, alignment: .bottomLeading)
-                    .offset(y: top - 34 - 200)
-                    if scene == .wish {
-                        ViewThatFits(in: .horizontal) { ForEach([3, 2, 1], id: \.self) { examples($0, words, now) } }
-                            .frame(width: layout.column.width, alignment: .leading)
-                            .modifier(SetUpComing(share: came(0.1)))
-                            .offset(y: top + 64 + 20)
-                    }
-                    if let small = words.small {
-                        HStack(spacing: 11) {
-                            SetUpKeysSign().frame(width: 15, height: 15).foregroundStyle(SetUpInk.soft)
-                            Text(small).setUpText(15).foregroundStyle(SetUpInk.soft).setUpMark("small")
+            both(setting, now) { page, words, came, _ in
+                if page.asksForAWish {
+                    headAndText(words, layout, headCame: came(0), textCame: came(0.05))
+                    if page == .wish {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ViewThatFits(in: .horizontal) { ForEach([3, 2, 1], id: \.self) { examples($0, words, now) } }
+                            if let small = words.small { Text(small).setUpText(15).foregroundStyle(SetUpInk.faint).fixedSize(horizontal: false, vertical: true).setUpMark("small") }
                         }
-                        .padding(.leading, 24)
-                        .modifier(SetUpComing(share: came(0.5)))
-                        .offset(y: top + 64 + 26)
+                            .frame(width: layout.width, alignment: .leading)
+                            .modifier(SetUpComing(share: came(0.1)))
+                            .offset(y: bar.maxY + 20)
+                    } else {
+                        SetUpLivesHere(shortcut: setting.shortcut, since: tour.pageSince, now: now, layout: layout)
+                            .modifier(SetUpComing(share: came(0.45)))
                     }
                 }
             }
         }
-        .frame(width: layout.column.width, alignment: .topLeading)
-        .offset(x: layout.column.minX)
+        .offset(x: layout.left)
     }
+
+    private func wishBar(_ layout: SetUpLayout) -> CGRect { layout.wishBar(lines: !layout.isRoomy && layout.isNarrow ? 2 : 1) }
 
     private func examples(_ count: Int, _ words: SetUpWords, _ now: Double) -> some View {
         HStack(spacing: 10) {
-            Text(SetUpWords.tryOne).setUpText(15).foregroundStyle(SetUpInk.faint).fixedSize().padding(.leading, 18).setUpMark("try")
+            Text(SetUpWords.tryOne).setUpText(15).foregroundStyle(SetUpInk.faint).fixedSize().padding(.trailing, 4).setUpMark("try")
             ForEach(SetUpWords.examples.prefix(count), id: \.name) { example in
                 Button(example.name) { wish = example.wish }.buttonStyle(SetUpPillKey()).setUpMark(example.name, .button)
             }
             Spacer(minLength: 0)
-            keys(words, now, tick: 0, isPlain: true)
+            keys(words, now, tick: 0, isPlain: true).padding(.trailing, -12)
         }
     }
 
     private func barPlace(_ layout: SetUpLayout, _ time: Double) -> (y: Double, share: Double, isHere: Bool) {
-        func y(_ scene: SetUpScene) -> Double { scene.step != nil ? layout.bar.minY : middle(layout) }
-        func shows(_ scene: SetUpScene) -> Bool { !scene.isHello && (scene.step == nil || tour.hasWish || isChanging) }
-        let before = tour.before ?? tour.scene
-        let (was, isHere) = (shows(before), shows(tour.scene))
-        let from = was ? y(before) : y(tour.scene)
-        let share = was == isHere ? (isHere ? 1 : 0) : isHere ? SetUpMotion.coming(after: time, late: 0.08) : SetUpMotion.leaving(after: time)
-        return (from + (y(isHere ? tour.scene : before) - from) * SetUpSpring.soft.value(after: isStill ? 9 : time), share, isHere)
+        func y(_ page: SetUpScene) -> Double { page.asksForAWish ? wishBar(layout).minY : layout.bar.minY }
+        func shows(_ page: SetUpScene) -> Bool { !page.isHello && (page.asksForAWish || tour.hasWish || isChanging) }
+        let before = tour.pageBefore ?? tour.page
+        let (was, isHere) = (shows(before), shows(tour.page))
+        let from = was ? y(before) : y(tour.page)
+        let share = tour.pageBefore == nil ? firstCame(time + tour.pageSince, 0.12) : was == isHere ? (isHere ? 1 : 0) : isHere ? SetUpMotion.coming(after: time, late: 0.08) : SetUpMotion.leaving(after: time)
+        return (from + (y(isHere ? tour.page : before) - from) * SetUpSpring.soft.value(after: isStill ? 9 : time), isHere || was ? share : 0, isHere)
     }
 
     @ViewBuilder private func bar(_ layout: SetUpLayout, _ now: Double) -> some View {
-        let place = barPlace(layout, now - tour.since)
-        let isOpen = tour.scene.asksForAWish || isChanging
+        let place = barPlace(layout, now - tour.pageSince)
+        let isOpen = tour.page.asksForAWish || isChanging
         if place.share > 0.001 || place.isHere {
             HStack(spacing: 14) {
                 SetUpSign(side: 30)
@@ -278,9 +269,9 @@ struct SetUpScreen: View {
     }
 
     @ViewBuilder private var barKey: some View {
-        if tour.scene == .ready {
+        if tour.page == .ready {
             Button(SetUpWords.go) { press(.go) }.buttonStyle(SetUpMainKey(isBlue: true)).keyboardShortcut(.defaultAction).disabled(!tour.hasWish).setUpMark("go", .button)
-        } else if tour.scene == .wish {
+        } else if tour.page == .wish {
             Button(action: submit) { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(tour.hasWish ? SetUpInk.onMain : SetUpInk.faint).frame(width: 40, height: 40).background { Circle().fill(tour.hasWish ? SetUpInk.main : SetUpInk.fill) } }
                 .buttonStyle(.plain)
                 .disabled(!tour.hasWish)
@@ -288,13 +279,13 @@ struct SetUpScreen: View {
                 .setUpMark("go on", .button)
         } else {
             Button(isChanging ? SetUpWords.keep : SetUpWords.change) { if isChanging { keep() } else { change() } }
-            .buttonStyle(SetUpQuietKey())
-            .setUpMark("change", .button)
+                .buttonStyle(SetUpQuietKey())
+                .setUpMark("change", .button)
         }
     }
 
     private func submit() {
-        if tour.scene == .wish { if tour.hasWish { press(.takeWish) } } else if tour.scene == .ready { press(.go) } else { keep() }
+        if tour.page == .wish { if tour.hasWish { press(.takeWish) } } else if tour.page == .ready { press(.go) } else { keep() }
     }
 
     private func change() {
@@ -315,14 +306,15 @@ struct SetUpScreen: View {
     }
 
     private func keys(_ words: SetUpWords, _ now: Double, tick: Double, isPlain: Bool = false) -> some View {
-        HStack(spacing: 6) {
+        let isBusy = tour.isBusy || tour.isLooking(at: now) && words.main?.press == .lookAgain
+        return HStack(spacing: 6) {
             if let main = words.main {
-                let looks = tour.isLooking(at: now) && main.press == .lookAgain
                 Button { press(main.press) } label: {
-                    Text(main.words).opacity(looks ? 0 : 1).overlay { if looks { SetUpLooking(time: now) } }
+                    Text(main.words).opacity(isBusy ? 0 : 1).overlay { if isBusy { SetUpLooking(time: now) } }
                 }
-                .buttonStyle(SetUpMainKey(tick: tick))
-                .keyboardShortcut(isChanging ? nil : .defaultAction)
+                .buttonStyle(SetUpMainKey(tick: tick, isQuiet: words.mainIsQuiet && tick == 0))
+                .keyboardShortcut(isChanging || words.mainIsQuiet ? nil : .defaultAction)
+                .allowsHitTesting(!isBusy)
                 .setUpMark(main.words, .button)
             } else if tick > 0 {
                 SetUpRoundTick(side: 42 * min(scale, 1.3), share: tick)
@@ -340,20 +332,111 @@ struct SetUpScreen: View {
 
     // MARK: Old words go, then new words come
 
-    private func other(than scene: SetUpScene, _ setting: SetUpWords.Setting) -> SetUpWords? {
-        let one = scene == tour.scene ? tour.before : tour.scene
+    private func firstCame(_ now: Double, _ late: Double) -> Double {
+        let isFirst = tour.page == .wish && tour.rise.from == 0 && tour.rise.since > tour.pageSince
+        return isFirst && !isStill ? SetUpMotion.coming(after: now - tour.rise.since, late: late + 0.1) : 1
+    }
+
+    private func other(than page: SetUpScene, _ setting: SetUpWords.Setting) -> SetUpWords? {
+        let one = page == tour.page ? tour.pageBefore : tour.page
         return one.map { SetUpWords.of($0, setting) }
     }
 
     private func same(_ isSame: Bool, _ came: Double, _ isNow: Bool) -> SetUpComing { SetUpComing(share: isSame ? (isNow ? 1 : 0) : came) }
 
     @ViewBuilder private func both(_ setting: SetUpWords.Setting, _ now: Double, @ViewBuilder _ view: @escaping (SetUpScene, SetUpWords, @escaping (Double) -> Double, Bool) -> some View) -> some View {
-        let time = now - tour.since
-        if let before = tour.before, time < SetUpMotion.out {
+        let time = now - tour.pageSince
+        if let before = tour.pageBefore, time < SetUpMotion.out {
             view(before, SetUpWords.of(before, setting), { _ in SetUpMotion.leaving(after: time) }, false).allowsHitTesting(false).accessibilityHidden(true)
         }
-        view(tour.scene, SetUpWords.of(tour.scene, setting), { late in tour.before == nil ? 1 : SetUpMotion.coming(after: time, late: late) }, true)
+        view(tour.page, SetUpWords.of(tour.page, setting), { late in tour.pageBefore == nil ? firstCame(now, late) : SetUpMotion.coming(after: time, late: late) }, true)
     }
+}
+
+struct SetUpLivesHere: View {
+    let shortcut: String
+    let since: Double
+    let now: Double
+    let layout: SetUpLayout
+    @State private var down: Set<String> = []
+    @Environment(\.setUpDrawn) private var isDrawn
+    @Environment(\.setUpIsStill) private var isStill
+
+    private var keys: [String] { shortcut.split(separator: " ").map(String.init) }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            strip.frame(width: layout.width, alignment: .trailing).offset(y: layout.headTop - (layout.isLow ? 6 : 12))
+            HStack(spacing: 8) {
+                ForEach(keys, id: \.self) { key in SetUpCap(words: SetUpLivesHere.sign(key), isDown: down.contains(key)) }
+                Text(SetUpWords.comesAnywhere).setUpText(15).foregroundStyle(SetUpInk.soft).fixedSize().padding(.leading, 6).setUpMark("anywhere")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(shortcut) \(SetUpWords.comesAnywhere)")
+            .offset(y: layout.wishBar(lines: !layout.isRoomy && layout.isNarrow ? 2 : 1).maxY + 24)
+        }
+        .background { if !isDrawn { SetUpKeysDown { down = Set($0) } } }
+    }
+
+    private static func sign(_ key: String) -> String {
+        switch key {
+        case "Option": "\u{2325} option"
+        case "Command": "\u{2318} command"
+        case "Control": "\u{2303} control"
+        case "Shift": "\u{21E7} shift"
+        default: key.lowercased()
+        }
+    }
+
+    private var strip: some View {
+        let glow = isStill ? 1 : SetUpMotion.between(now - since, 0.9, 1.5)
+        return VStack(alignment: .trailing, spacing: 9) {
+            HStack(spacing: 17) {
+                SetUpKeysSign().frame(width: 17, height: 17).foregroundStyle(SetUpInk.blue).scaleEffect(0.6 + 0.4 * glow).opacity(glow).shadow(color: SetUpInk.blue.dark.opacity(0.9 * glow), radius: 7)
+                Image(systemName: "wifi").font(.system(size: 14, weight: .semibold))
+                Image(systemName: "battery.75percent").font(.system(size: 16, weight: .medium))
+                SetUpBone(width: 58, height: 8)
+            }
+            .foregroundStyle(SetUpInk.soft)
+            .padding(.horizontal, 17)
+            .frame(height: 36)
+            .background { Capsule().fill(SetUpInk.fill) }
+            .setUpMark("menu bar", .picture)
+            Text(SetUpWords.livesHere).setUpText(15).foregroundStyle(SetUpInk.soft).fixedSize().setUpMark("lives here").frame(width: 200, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct SetUpKeysDown: NSViewRepresentable {
+    let changed: ([String]) -> Void
+
+    final class Ear: NSView {
+        var changed: ([String]) -> Void = { _ in }
+        private var ears: [Any] = []
+        private var hasSpace = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            ears.forEach(NSEvent.removeMonitor)
+            ears = []
+            guard window != nil else { return }
+            ears = [NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
+                MainActor.assumeIsolated { self?.hear(event) }
+                return event
+            }].compactMap { $0 }
+        }
+
+        private func hear(_ event: NSEvent) {
+            if event.type != .flagsChanged, event.keyCode == 49 { hasSpace = event.type == .keyDown }
+            let flags: [(NSEvent.ModifierFlags, String)] = [(.option, "Option"), (.command, "Command"), (.control, "Control"), (.shift, "Shift")]
+            changed(flags.filter { event.modifierFlags.contains($0.0) }.map(\.1) + (hasSpace && event.modifierFlags.contains(.option) ? ["Space"] : []))
+        }
+    }
+
+    func makeNSView(context _: Context) -> Ear { Ear() }
+    func updateNSView(_ view: Ear, context _: Context) { view.changed = changed }
+    static func dismantleNSView(_ view: Ear, coordinator _: ()) { view.removeFromSuperview() }
 }
 
 struct SetUpKeysSign: Shape {
@@ -385,7 +468,7 @@ struct SetUpPillKey: ButtonStyle {
             .fixedSize()
             .foregroundStyle(SetUpInk.text)
             .padding(.horizontal, 15)
-            .frame(height: 34)
+            .frame(minHeight: 34)
             .background { Capsule().fill(isOver ? SetUpInk.strongFill : SetUpInk.fill) }
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Capsule())
@@ -428,23 +511,23 @@ struct SetUpPictureView: View {
     let tour: SetUpTour
     let setting: SetUpWords.Setting
     let time: Double
-    let isDone: Bool
-    let hum: SetUpHum
+    let now: Double
+    var press: (SetUpPress) -> Void = { _ in }
 
-    var body: some View {
-        drawn.frame(width: 520, height: 420, alignment: .topLeading)
-    }
+    private var isDone: Bool { tour.tick != nil }
+
+    var body: some View { SetUpPlate { drawn } }
 
     @ViewBuilder private var drawn: some View {
         switch picture {
         case .browser, .browserAsks, .plans, .noInternet: SetUpBrowserPicture(picture: picture, word: tour.word, time: time, isDone: isDone)
-        case .iPhone, .iPhoneAgain: SetUpPhonePicture(isAgain: picture == .iPhoneAgain, macName: setting.macName, time: time, isDone: isDone)
+        case .iPhone: SetUpPhonePicture(show: tour.phone, macName: setting.macName, now: now, isDone: isDone, press: press)
         case .macSwitch: SetUpMacSwitchPicture(appName: setting.way.phoneApp.name, time: time, isDone: isDone)
         case .twoAccounts: SetUpAccountsPicture(time: time, isDone: isDone)
         case .pressingList: SetUpPressingPicture(way: setting.way, time: time, isDone: isDone)
         case .hearingList: SetUpHearingPicture(time: time, isDone: isDone)
         case .restart: SetUpRestartPicture(time: time)
-        case .questions, .waiting, .talk, .nothingAdded, .inACall, .silence: SetUpSoundPicture(picture: picture, time: time, isDone: isDone, hum: hum, hasSound: setting.hasSound, hears: tour.scene == .soundTalks)
+        case .questions, .inACall: SetUpSoundPicture(picture: picture, time: time, hasSound: setting.hasSound, isQuiet: tour.page != .sound)
         }
     }
 }

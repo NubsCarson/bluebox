@@ -1,0 +1,20 @@
+// spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
+import type { Env } from "../env.vibe"
+import type { Refused } from "../http.vibe"
+import { pathPart } from "./platform.ts"
+import { CheckoutSession, Named, askStripe, listStripe } from "./stripe.vibe"
+
+export effect function openOrders(env: Env, customer: string): readonly CheckoutSession[]!Refused {
+  return try listStripe(env, CheckoutSession, "/v1/checkout/sessions", { customer, status: "open" })
+}
+
+export effect function closeOrders(env: Env, orders: readonly CheckoutSession[]): void!Refused {
+  for (const { id } of orders) {
+    const path = `/v1/checkout/sessions/${pathPart(id)}`
+    askStripe(env, Named, "POST", `${path}/expire`) catch effect (refused) => {
+      if ((try askStripe(env, CheckoutSession, "GET", path)).status === "open") {
+        throw refused
+      }
+    }
+  }
+}

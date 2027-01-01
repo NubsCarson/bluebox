@@ -18,6 +18,7 @@ afterEach(() => {
 test("this Mac gets its key with a short code that nobody copies, and a page that did not come from it gets nothing", async () => {
   const claims: { readonly code: string; readonly secret: string }[] = [];
   let proof = "";
+  let plan: string | null = "Bluebox";
   const cloud = http.createServer((request, response) => {
     let sent = "";
     request.on("data", (part: Buffer) => {
@@ -35,7 +36,7 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         answer(isRight ? 200 : 403, isRight ? { key: KEY, email: "<rose>@example.com" } : { error: "NOT_ALLOWED", message: "no" });
       } else if (request.headers.authorization !== `Bearer ${KEY}`) answer(401, { error: "SIGN_IN" });
       else if (request.url === "/v1/voices") answer(200, { data: [{ id: "voice_1", name: "Me", created_at: 1 }] });
-      else answer(200, { left_micros: 9_000_000, plan: "Starter" });
+      else answer(200, { left_micros: 9_990_000, plan });
     });
   });
   await withServer(cloud, (port) =>
@@ -70,13 +71,20 @@ test("this Mac gets its key with a short code that nobody copies, and a page tha
         expect((await page.visit("signed-in", { code: CODE, state }, crossSite)).status).toBe(403);
         await page.ask("DELETE", "key");
 
+        plan = null;
+        const poor = await start();
+        const onward = await page.visit("signed-in", { code: CODE, state: poor.state }, crossSite);
+        expect([onward.status, onward.goesTo]).toEqual([303, `http://127.0.0.1:${String(port)}/plans?from=mac`]);
+        expect(fs.existsSync(keyFile)).toBe(true);
+        await page.ask("DELETE", "key");
+
         const wrong = await start();
         expect((await page.visit("signed-in", { code: "AAAAA-AAAAA", state: wrong.state }, crossSite)).status).toBe(409);
         expect(fs.existsSync(keyFile)).toBe(false);
         const late = await start();
         vi.useFakeTimers({ now: Date.now() + 601_000, toFake: ["Date"] });
         expect((await page.visit("signed-in", { code: CODE, state: late.state }, crossSite)).status).toBe(403);
-        expect(claims).toHaveLength(2);
+        expect(claims).toHaveLength(3);
       });
     }),
   );

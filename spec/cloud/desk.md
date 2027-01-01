@@ -73,6 +73,19 @@ pure def stepOnlyTheOwnerOpensAService(before: Desk, via: str, after: Desk): boo
   via == "openService" or after.open.forall(s => before.open.contains(s))
 ```
 
+### A switch stays closed while something behind it is not set up, and says what
+
+The owner presses a switch, and nobody finds out from a customer that a key was forgotten. Sign-ups need what signing in needs, speaking needs the voice service, listening needs the ears, and free calls need these two and the brain. When one of their settings is missing, the switch does not open, and the page names the settings. It never shows a value. Links need nothing from others. Closing and stopping always work, and so does letting work go on.
+
+```quint
+pure def maySwitch(turnsOn: bool, isSetUp: bool): bool = not(turnsOn) or isSetUp
+
+pure def lawNothingOpensThatIsNotSetUp(turnsOn: bool, isSetUp: bool): bool =
+  (turnsOn and not(isSetUp)) implies not(maySwitch(turnsOn, isSetUp))
+
+pure def lawClosingAlwaysWorks(isSetUp: bool): bool = maySwitch(false, isSetUp)
+```
+
 ### Work starts only in an open service and inside the day's limit for all customers together
 
 The limit starts at $200 a day for the whole service. The owner can change it. When a job ends, only what it cost stays in the day: the price that was charged or, for work that failed or was [dropped](./money.md#work-that-is-dropped-costs-little-and-a-pause-is-short), what we had to pay for it ourselves. The rest of what was set aside goes back to the day. So nobody can close the service for everybody with work that never ran.

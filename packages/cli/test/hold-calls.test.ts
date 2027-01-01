@@ -24,7 +24,7 @@ import {
   type Caller,
 } from "./hold-calls.ts";
 import { FIRST_WORDS, type CallReport, type OtherSide, type PretendCall } from "./hold-line.ts";
-import { TALKERS, atLoudness, hasMacVoices, holdTune, join, lineTone, quiet, speech, sungTune } from "./hold-sounds.ts";
+import { TALKERS, atLoudness, hasMacVoices, hiss, holdTune, join, lineTone, quiet, speech, sungTune, type Talker } from "./hold-sounds.ts";
 
 const STORY = 'spec/call/hold.md, "Story: Wait on hold and get through a menu"';
 const LONG = 120_000;
@@ -137,7 +137,7 @@ describe("menus", () => {
     expect(report.tally.asks).toBeLessThanOrEqual(6);
   }, LONG);
 
-  test(`leaves a message only after the beep, and says first that it is an AI (${STORY})`, async () => {
+  test(`leaves a message only after the beep, and says first for whom it calls (${STORY})`, async () => {
     const report = await pretendCall({
       errand: "Ask Tom to call me back.",
       otherSide: async (line) => {
@@ -157,7 +157,7 @@ describe("menus", () => {
 });
 
 describe("people", () => {
-  test(`tells everybody who is new that it is an AI, also after the call was passed on (${STORY})`, async () => {
+  test(`tells everybody who is new for whom it calls, also after the call was passed on (${STORY})`, async () => {
     const report = await pretendCall(passedOn(MADE));
     expect(said(report, "greeting")).toEqual([FIRST_WORDS, FIRST_WORDS]);
     expect(saidOver(report)).toEqual([]);
@@ -238,7 +238,7 @@ describe("people who are easily taken for machines, and machines that sound like
         await line.wait(500);
         await say(line, "Front desk, how can I help?");
         await line.waitForWords(6000);
-        for (const words of ["Sorry, could you please say that again?", "Okay. Can you say your member number for me?"]) {
+        for (const words of ["Sorry, could you please say that again?", "Okay. Can you say your member number for me?", "Please say your date of birth.", "Just press the button on the machine and it starts again."]) {
           await line.wait(700);
           await say(line, words);
           await line.waitForWords(6000);
@@ -246,7 +246,7 @@ describe("people who are easily taken for machines, and machines that sound like
         line.hangUp();
       },
     });
-    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand", "answer", "answer"]);
+    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand", "answer", "answer", "answer", "answer"]);
     expect(report.keysHeard).toBe("");
     expect(linesOf(report)).toEqual([]);
   }, LONG);
@@ -306,6 +306,28 @@ describe("people who are easily taken for machines, and machines that sound like
     expect(said(report, "answer").length).toBeLessThanOrEqual(4);
     expect(report.outcome).toBe("Waited 5 minutes, nobody came");
     expect(report.endedAtMs).toBeLessThan(370_000);
+  }, LONG);
+
+  test.each(["Hello.", "Are you still there?"])(`stops for the music that comes back while it still talks to a recorded "%s" (${STORY})`, async (words) => {
+    let musicAt = 0;
+    const report = await pretendCall({
+      errand: `${GYM_ERRAND} I want to stop at the end of the month and to get the money for the last month back, and please send me a letter about it.`,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await playFor(line, holdTune(16), 15_000);
+        await line.wait(200);
+        await say(line, words, TALKERS.announcer, "recording");
+        await line.wait(1500);
+        musicAt = 15_000 + 200 + 1500;
+        await playFor(line, holdTune(16), 25_000);
+      },
+    });
+    const saidAt = report.voices[0]?.toMs ?? 0;
+    const heldAgain = report.shown.findLast(({ line }) => line === "On hold")?.atMs ?? Number.POSITIVE_INFINITY;
+    expect(linesOf(report)).toEqual(["On hold", "Somebody is there", "On hold"]);
+    expect(musicAt).toBeGreaterThan(0);
+    expect(heldAgain - (saidAt + 1500)).toBeLessThan(2500);
+    expect(report.uttered.at(-1)?.atMs).toBeLessThan(heldAgain);
   }, LONG);
 
   test(`tells a machine that asks who is calling the same first words, and greets the person who comes after it (${STORY})`, async () => {
@@ -373,10 +395,14 @@ describe("sound that is hard to hear", () => {
     expect(report.uttered.slice(0, 2).map(({ what }) => what)).toEqual(["greeting", "errand"]);
   }, LONG);
 
-  test.each([
-    ["a song", 9, sungTune(24, 5)],
-    ["a tune", 12, holdTune(16)],
-  ] as const)(`talks to somebody who picks up where the radio plays %s, %i decibels softer than they talk (${STORY})`, async (_name, softer, music) => {
+  test.each(
+    [
+      ["a song", 9, sungTune(24, 5)],
+      ["a tune", 12, holdTune(16)],
+      ["a tune", 9, holdTune(16)],
+      ["a tune", 6, holdTune(16)],
+    ].flatMap(([name, softer, music]) => ([TALKERS.desk, TALKERS.doctor, TALKERS.quietOne] as const).map((talker) => [name, softer, talker.name, music, talker] as [string, number, string, Int16Array, Talker])),
+  )(`talks to somebody who picks up where the radio plays %s, %i decibels softer than they talk, voice %s (${STORY})`, async (_name, softer, _voice, music, talker) => {
     const report = await pretendCall({
       errand: "Book a table for four at seven.",
       answersWith: () => "For Dave, please.",
@@ -384,9 +410,10 @@ describe("sound that is hard to hear", () => {
       otherSide: async (line) => {
         line.loop(atLoudness(music, -20 - softer), "music");
         await line.wait(600);
-        if (!(await speakAsPerson(line, "Hello, Mario's restaurant, how can I help you?", TALKERS.desk, MADE))) return;
+        await say(line, "Hello, Mario's restaurant, how can I help you?", talker);
+        if ((await line.waitForWords(8000)) === undefined) return;
         await line.wait(700);
-        await say(line, "Sure, for what name should I book it?");
+        await say(line, "Sure, for what name should I book it?", talker);
         await line.waitForWords(7000);
         line.hangUp();
       },
@@ -396,12 +423,127 @@ describe("sound that is hard to hear", () => {
   }, LONG);
 });
 
-describe("menus that are hard to read", () => {
-  const cancel = (words: string) => {
-    const key = /cancel your membership[^.]*? press (\w+)/i.exec(words)?.[1];
-    return key === undefined ? "[WAIT]" : `[KEYS ${{ two: "2", nine: "9" }[key] ?? "0"}]`;
-  };
+const short = "To cancel your membership press two.";
+const cancel = (words: string) => {
+  const key = /cancel your membership[^.]*? press (\w+)/i.exec(words)?.[1];
+  return key === undefined ? "[WAIT]" : `[KEYS ${{ two: "2", nine: "9" }[key] ?? "0"}]`;
+};
 
+const BOTH_AT_ONCE = (() => {
+  const one = speech("We talked about the party on Sunday and nobody told him about the cake at all.", TALKERS.menu, false);
+  const two = speech("Two coffees and a water for the table by the window please.", TALKERS.announcer, false);
+  return Int16Array.from({ length: one.length * 4 }, (_, i) => ((one[i % one.length] ?? 0) + (two[i % two.length] ?? 0)) / 2);
+})();
+
+describe("ears that find no end", () => {
+  test.each([
+    ["a song", 6, atLoudness(sungTune(24, 5), -26)],
+    ["a song", 9, atLoudness(sungTune(24, 31), -29)],
+    ["other people", 8, atLoudness(BOTH_AT_ONCE, -28)],
+  ] as const)(`answers although %s only %i decibels softer never lets the ears say that a turn is over (${STORY})`, async (_name, _softer, behind) => {
+    const report = await pretendCall({
+      errand: "Book a table for four at seven.",
+      answersWith: () => "For Dave, please.",
+      earsEndTurns: false,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        line.loop(behind, "person");
+        await line.wait(600);
+        await say(line, "Hello, Mario's restaurant, how can I help you?", TALKERS.desk);
+        if ((await line.waitForWords(5000)) === undefined) return;
+        await line.wait(700);
+        await say(line, "Sure, for what name should I book it?", TALKERS.desk);
+        await line.waitForWords(6000);
+      },
+    });
+    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand", "answer"]);
+  }, LONG);
+});
+
+describe("ears that are late", () => {
+  const AIRLINE = ["For a new booking, press one.", "For any other question, press two.", "For lost baggage, press three."];
+  const chooses = (words: string) => (/baggage, press three/.test(words) ? "[KEYS 3]" : /question, press two/.test(words) ? "[KEYS 2]" : "[KEYS 0]");
+
+  test.each([0, 300, 1200])(`presses no key of half a menu, however late the ears come, with %i ms between the choices (${STORY})`, async (pause) => {
+    const pressed = await Promise.all(
+      Array.from({ length: 18 }, async (_, at) => {
+        const earsAreLateMs = 400 * (at + 1);
+        const report = await pretendCall({
+          errand: "Ask where my suitcase is.",
+          menuAnswer: chooses,
+          earsAreLateMs,
+          longestMs: 120_000,
+          otherSide: async (line) => {
+            await line.wait(500);
+            for (const choice of AIRLINE) {
+              await say(line, choice, TALKERS.menu, "recording");
+              await line.wait(pause);
+            }
+            await line.waitForKeys(25_000);
+          },
+        });
+        return `${report.keysHeard} at ${String(earsAreLateMs)}`;
+      }),
+    );
+    expect(pressed.filter((keys) => !keys.startsWith("3 "))).toEqual([]);
+  }, LONG);
+
+  test.each([1500, 3000, 4500])(`presses no key of half a menu when the ears notice it at once but write it down %i ms late (${STORY})`, async (wordsAreLateMs) => {
+    const report = await pretendCall({
+      errand: "Ask where my suitcase is.",
+      menuAnswer: chooses,
+      wordsAreLateMs,
+      longestMs: 120_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, AIRLINE.join(" "), TALKERS.menu, "recording");
+        await line.waitForKeys(25_000);
+      },
+    });
+    expect(report.keysHeard).toBe("3");
+  }, LONG);
+
+  test.each([1000, 2500, 4000])(`knows the person by their own part of the sound when the ears come %i ms late and people talk behind (${STORY})`, async (earsAreLateMs) => {
+    const report = await pretendCall({
+      errand: "Ask whether my refund went out.",
+      earsAreLateMs,
+      answersWith: () => "For Dave, please.",
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        line.loop(atLoudness(BOTH_AT_ONCE, -30), "person");
+        await line.wait(600);
+        await say(line, "Accounting, this is Ben.", TALKERS.quietOne);
+        await line.waitForWords(8000);
+      },
+    });
+    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand"]);
+  }, LONG);
+});
+
+describe("noise as loud as it gets", () => {
+  test.each([TALKERS.desk, TALKERS.doctor, TALKERS.quietOne, TALKERS.menu].map((talker) => [talker.name, talker] as const))(
+    `hears the first words of voice %s only 3 decibels above the noise of the line (${STORY})`,
+    async (_name, talker) => {
+      const report = await pretendCall({
+        errand: GYM_ERRAND,
+        noise: hiss(20, 9, -27),
+        longestMs: 40_000,
+        otherSide: async (line) => {
+          await playFor(line, holdTune(16), 15_000);
+          await line.wait(500);
+          const words = "Hello, front desk, how can I help you?";
+          await line.play(atLoudness(speech(words, talker, hasMacVoices), -24), "person", words);
+          await sayGoodbye(line);
+        },
+      });
+      expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand"]);
+      expect(report.voices).toHaveLength(1);
+    },
+    LONG,
+  );
+});
+
+describe("menus that are hard to read", () => {
   test(`listens again to a new menu that begins like the old one, and presses the new key (${STORY})`, async () => {
     const report = await pretendCall({
       errand: GYM_ERRAND,
@@ -420,7 +562,6 @@ describe("menus that are hard to read", () => {
     expect(report.prompts.map(({ said: words }) => words)).toEqual(["To cancel your membership press two.", "To cancel your membership for good press nine."]);
   }, LONG);
 
-  const short = "To cancel your membership press two.";
   test.each([
     ["music goes on under it", 5000, -12],
     ["it begins again after 0.7 seconds", 700, undefined],
@@ -520,6 +661,94 @@ describe("the end of the wait", () => {
     expect(report.recorded).toEqual(outcome === BOX_IS_FULL_OUTCOME ? [words] : []);
   }, LONG);
 
+  const KIM = "Hi, you've reached Kim and Dan. We're not home, but you know what to do.";
+
+  test.each([300, 900, 2500])(`leaves a message behind a beep, also when nobody said a word about one, beep after %i ms (${STORY})`, async (beepAfterMs) => {
+    const report = await pretendCall({
+      errand: "Ask Kim to call me back.",
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, KIM, TALKERS.doctor, "recording");
+        await line.wait(beepAfterMs);
+        await line.play(lineTone([1000], 700, 20, 1), "tone");
+        await line.wait(40_000);
+      },
+    });
+    expect(report.outcome).toBe(MESSAGE_LEFT_OUTCOME);
+    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand", "goodbye"]);
+    expect(saidOver(report)).toEqual([]);
+  }, LONG);
+
+  test(`begins its message only after a beep that comes late (${STORY})`, async () => {
+    const report = await pretendCall({
+      errand: "Ask Kim to call me back.",
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, "Please leave your message after the tone.", TALKERS.announcer, "recording");
+        await line.wait(3000);
+        await line.play(lineTone([1000], 700, 20, 1), "tone");
+        await line.wait(40_000);
+      },
+    });
+    const textEndsAt = report.voices[0]?.toMs ?? 0;
+    expect(report.uttered[0]?.atMs).toBeGreaterThan(textEndsAt + 3700);
+    expect(report.outcome).toBe(MESSAGE_LEFT_OUTCOME);
+  }, LONG);
+
+  test(`does not take a busy tone behind the last word of a menu for a mailbox (${STORY})`, async () => {
+    const report = await pretendCall({
+      errand: GYM_ERRAND,
+      menuAnswer: cancel,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, short, TALKERS.menu, "recording");
+        await line.waitForKeys(8000);
+        await line.wait(500);
+        await say(line, "Goodbye.", TALKERS.menu, "recording");
+        await line.play(lineTone(BUSY, 500, 500, 20), "tone");
+      },
+    });
+    expect(report.outcome).toBe(MENU_ENDED_OUTCOME);
+    expect(report.uttered.map(({ what }) => what)).toEqual(["keys"]);
+  }, LONG);
+
+  test(`does not take ringing behind a few words for a mailbox (${STORY})`, async () => {
+    const report = await pretendCall({
+      errand: GYM_ERRAND,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, "Peak Fitness, the gym by the river.", TALKERS.announcer, "recording");
+        await line.wait(300);
+        await line.play(lineTone([440, 480], 2000, 4000, 2), "ringing");
+        if (await speakAsPerson(line, "Front desk, this is Anna. How can I help?", TALKERS.desk, MADE)) await sayGoodbye(line);
+      },
+    });
+    expect(saidOver(report)).toEqual([]);
+    expect(linesOf(report)).not.toContain("A mailbox answers");
+    expect(said(report, "greeting")).toHaveLength(1);
+  }, LONG);
+
+  test(`does not take a beep in the waiting music for a mailbox (${STORY})`, async () => {
+    const report = await pretendCall({
+      errand: GYM_ERRAND,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await line.wait(500);
+        await say(line, "Peak Fitness, the gym by the river.", TALKERS.announcer, "recording");
+        for (let round = 0; round < 3; round += 1) {
+          await playFor(line, holdTune(16), 9000);
+          await line.play(lineTone([1000], 400, 1500, 1), "tone");
+        }
+        line.hangUp();
+      },
+    });
+    expect(report.uttered).toEqual([]);
+  }, LONG);
+
   test(`waiting costs nothing for voice and thinking, and the ears are open for less than half of the time (${STORY})`, async () => {
     for (const make of [loopsForEver, singing]) {
       const report = await pretendCall(make(MADE));
@@ -607,6 +836,34 @@ describe("trouble", () => {
       }),
     );
     expect(report.troubles).toEqual([]);
+    expect(saidOver(report)).toEqual([]);
+    expect(said(report, "greeting")).toHaveLength(1);
+  }, LONG);
+
+  test.each([
+    [2, 0],
+    [3, 1],
+  ])(`waits on when the ears fail for %i announcements in a row, and gives up only at the third (${STORY})`, async (failures, passedOn) => {
+    let asked = 0;
+    const report = await pretendCall({
+      errand: GYM_ERRAND,
+      hearsLive: false,
+      ears: (words) => {
+        asked += 1;
+        if (asked <= failures) throw new HostedTrouble("NO_ANSWER", "no answer");
+        return words;
+      },
+      otherSide: async (line) => {
+        for (const words of ["Please stay on the line.", "All of our agents are busy.", "You are number two in the queue."].slice(0, failures)) {
+          await line.wait(500);
+          await record(line, words, TALKERS.menu, MADE);
+          await playFor(line, holdTune(16), 20_000);
+        }
+        await line.wait(300);
+        if (await speakAsPerson(line, "Front desk, this is Anna. How can I help?", TALKERS.desk, MADE)) await sayGoodbye(line);
+      },
+    });
+    expect(report.troubles).toHaveLength(passedOn);
     expect(saidOver(report)).toEqual([]);
     expect(said(report, "greeting")).toHaveLength(1);
   }, LONG);
@@ -819,6 +1076,28 @@ describe("somebody in a loud place", () => {
       },
     });
     expect(report.uttered.map(({ what, text }) => [what, text])).toEqual([["keys", "2"]]);
+  }, LONG);
+});
+
+describe("loud recordings and soft people", () => {
+  test.each([
+    [-14, -34],
+    [-20, -38],
+  ])(`hears a person at %i to %i decibels right after a much louder announcement (${STORY})`, async (announcer, person) => {
+    const report = await pretendCall({
+      errand: GYM_ERRAND,
+      longestMs: 60_000,
+      otherSide: async (line) => {
+        await playFor(line, holdTune(16), 12_000);
+        await line.wait(300);
+        await say(line, IMPORTANT, TALKERS.announcer, "recording", announcer);
+        await line.wait(500);
+        await say(line, "Front desk, this is Anna. How can I help?", TALKERS.quietOne, "person", person);
+        await line.waitForWords(6000);
+      },
+    });
+    expect(report.uttered.map(({ what }) => what)).toEqual(["greeting", "errand"]);
+    expect(saidOver(report)).toEqual([]);
   }, LONG);
 });
 

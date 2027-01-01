@@ -90,17 +90,54 @@ class SteadyRate:
         return rest.astype(np.float32) if self.times > 1 else np.zeros(0, dtype=np.float32)
 
 
+class FarEndPlayers:
+    """Keeps one helper for the far end started and silent, because its start takes half a second and more on a busy Mac.
+
+    Whoever begins to speak takes it, and the next one is started at once.
+    """
+
+    def __init__(self, route: Path, device: str, rate: int) -> None:
+        self.order = [str(route), "--far-end", device, str(rate)]
+        self.lock = threading.Lock()
+        self.is_closed = False
+        self.ready: subprocess.Popen[bytes] | None = self._start()
+
+    def _start(self) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(self.order, stdin=subprocess.PIPE)
+
+    def _start_the_next(self) -> None:
+        with self.lock:
+            if self.ready is None and not self.is_closed:
+                self.ready = self._start()
+
+    def take(self) -> subprocess.Popen[bytes]:
+        with self.lock:
+            player, self.ready = self.ready, None
+        if player is None or player.poll() is not None:
+            player = self._start()
+        threading.Thread(target=self._start_the_next, name="bluebox-next-player", daemon=True).start()
+        return player
+
+    def close(self) -> None:
+        with self.lock:
+            self.is_closed = True
+            player, self.ready = self.ready, None
+        if player is not None:
+            player.kill()
+            player.wait()
+
+
 class FarEndPlace:
     """The second end of BlackHole, which macOS does not turn down during a call.
 
     The helper plays what it is given at once. It never gets more than a moment of sound ahead, so a stop is a stop.
     """
 
-    def __init__(self, route: Path, device: str, rate: int, stop: threading.Event) -> None:
+    def __init__(self, player: subprocess.Popen[bytes], rate: int, stop: StopOrHush) -> None:
         self.stop, self.rate = stop, rate
         self.piece = max(256, int(rate * PIECE_SECONDS))
         self.heard_until = time.monotonic()
-        self.player = subprocess.Popen([str(route), "--far-end", device, str(rate)], stdin=subprocess.PIPE)
+        self.player = player
 
     def write(self, sound: np.ndarray) -> None:
         assert self.player.stdin is not None
@@ -127,7 +164,7 @@ class FarEndPlace:
 
 
 class DevicePlace:
-    def __init__(self, index: int, info: dict[str, Any], rate: int, stop: threading.Event) -> None:
+    def __init__(self, index: int, info: dict[str, Any], rate: int, stop: StopOrHush) -> None:
         self.stop = stop
         self.piece = max(256, int(rate * PIECE_SECONDS))
         self.channels = min(2, max(1, int(info.get("max_output_channels", 1))))
@@ -148,7 +185,7 @@ class DevicePlace:
 class SharedPlace:
     """For a device that listens and plays through one stream."""
 
-    def __init__(self, line: "queue.Queue[tuple[np.ndarray, threading.Event]]", channels: int, stop: threading.Event) -> None:
+    def __init__(self, line: "queue.Queue[tuple[np.ndarray, threading.Event]]", channels: int, stop: StopOrHush) -> None:
         self.line, self.channels, self.stop = line, channels, stop
         self.last: threading.Event | None = None
 
@@ -159,6 +196,8 @@ class SharedPlace:
     def finish(self) -> None:
         while self.last is not None and not self.stop.is_set() and not self.last.wait(timeout=0.05):
             pass
+        while self.stop.is_set() and not self.line.empty():
+            self.line.get_nowait()
 
 
 class WithMonitor:
@@ -186,6 +225,16 @@ class WithMonitor:
         self.place.finish()
 
 
+class StopOrHush:
+    """Is set when the call stops, and also when only what is being spoken now shall stop."""
+
+    def __init__(self, stop: threading.Event) -> None:
+        self.stop, self.hush = stop, threading.Event()
+
+    def is_set(self) -> bool:
+        return self.stop.is_set() or self.hush.is_set()
+
+
 class Speech:
     def __init__(self, order: dict[str, Any]) -> None:
         self.id = str(order.get("id", ""))
@@ -193,20 +242,24 @@ class Speech:
         self.rate = int(order.get("rate", 24000))
         self.only_if_quiet = order.get("onlyIfQuiet") is True
         self.waits_for_quiet = order.get("waitForQuiet") is True
+        self.fills_silence = order.get("intoTheSilence") is True
         self.dropped = False
         self.parts: queue.Queue[np.ndarray | None] = queue.Queue()
 
-    def next_part(self, stop: threading.Event) -> np.ndarray | None:
+    def next_part(self, stop: threading.Event | StopOrHush, while_waiting: Callable[[], None] = lambda: None) -> np.ndarray | None:
         while not stop.is_set() and not self.dropped:
             try:
                 return self.parts.get(timeout=0.05)
             except queue.Empty:
-                continue
+                while_waiting()
         return None
 
 
 class BridgeSpeaker:
-    """Speaks in the order in which the sentences were announced, and forgets a sentence that is dropped before it begins."""
+    """Speaks in the order in which the sentences were announced, and forgets a sentence that is dropped before it begins.
+
+    One short sentence may go ahead of a sentence that has no sound yet, so nobody waits in silence.
+    """
 
     def __init__(
         self,
@@ -214,7 +267,7 @@ class BridgeSpeaker:
         call_id: str,
         sample_rate: int,
         tail_ms: float,
-        open_place: Callable[[], Any],
+        open_place: Callable[[StopOrHush], Any],
         other_side_talks: Callable[[], bool],
         speaking: Callable[[bool], None],
         stop: threading.Event,
@@ -223,9 +276,11 @@ class BridgeSpeaker:
         self.open_place, self.other_side_talks, self.speaking, self.stop = open_place, other_side_talks, speaking, stop
         self.level = SteadyLevel()
         self.announced: queue.Queue[Speech] = queue.Queue()
+        self.fillers: queue.Queue[Speech] = queue.Queue()
         self.arriving: dict[str, Speech] = {}
         self.not_begun: dict[str, Speech] = {}
         self.lock = threading.Lock()
+        self.now = StopOrHush(stop)
         self.thread = threading.Thread(target=self._run, name="bluebox-bridge-speaker", daemon=True)
         self.thread.start()
 
@@ -240,7 +295,13 @@ class BridgeSpeaker:
             self.arriving[speech.id] = speech
             with self.lock:
                 self.not_begun[speech.id] = speech
-            self.announced.put(speech)
+            (self.fillers if speech.fills_silence else self.announced).put(speech)
+            return
+        if kind == "hush":
+            with self.lock:
+                for speech in self.not_begun.values():
+                    speech.dropped = True
+                self.now.hush.set()
             return
         name = str(order.get("id", ""))
         if kind == "drop":
@@ -266,8 +327,22 @@ class BridgeSpeaker:
             try:
                 first = self.announced.get(timeout=0.05)
             except queue.Empty:
+                self._fill_the_silence()
                 continue
             self._play_from(first)
+
+    def _fill_the_silence(self) -> None:
+        with self.fillers.mutex:
+            is_ready = len(self.fillers.queue) > 0 and not self.fillers.queue[0].parts.empty()
+        if is_ready and not self.stop.is_set():
+            self._play_from(self.fillers.get_nowait(), alone=True)
+
+    def _forget_fillers(self) -> None:
+        while not self.fillers.empty():
+            late = self.fillers.get_nowait()
+            with self.lock:
+                self.not_begun.pop(late.id, None)
+            self._tell("unsaid", late)
 
     def _is_talked_over(self, speech: Speech) -> bool:
         if not self.other_side_talks():
@@ -284,26 +359,30 @@ class BridgeSpeaker:
         time.sleep(THEIR_WORDS_GO_FIRST_SECONDS)
         return True
 
-    def _may_begin(self, speech: Speech) -> bool:
+    def _may_begin(self, speech: Speech, is_first: bool) -> bool:
         is_talked_over = self._is_talked_over(speech)
         with self.lock:
             self.not_begun.pop(speech.id, None)
-            return not speech.dropped and not is_talked_over
+            if speech.dropped or is_talked_over:
+                return False
+            if is_first:
+                self.now = StopOrHush(self.stop)
+            return not self.now.is_set()
 
     def _next(self) -> Speech | None:
         with self.announced.mutex:
             is_ready = len(self.announced.queue) > 0 and not self.announced.queue[0].parts.empty()
-        return self.announced.get_nowait() if is_ready and not self.stop.is_set() else None
+        return self.announced.get_nowait() if is_ready and not self.now.is_set() else None
 
-    def _play_from(self, first: Speech) -> None:
+    def _play_from(self, first: Speech, alone: bool = False) -> None:
         place: Any = None
         has_spoken = False
         played: list[tuple[Speech, float]] = []
         speech: Speech | None = first
         try:
             while speech is not None:
-                part = speech.next_part(self.stop)
-                if not self._may_begin(speech):
+                part = speech.next_part(self.stop) if alone else speech.next_part(self.stop, self._fill_the_silence)
+                if not self._may_begin(speech, place is None):
                     if not self.stop.is_set():
                         self._tell("unsaid", speech)
                 elif part is None:
@@ -313,10 +392,10 @@ class BridgeSpeaker:
                     if place is None:
                         has_spoken = True
                         self.speaking(True)
-                        place = self.open_place()
+                        place = self.open_place(self.now)
                     self._tell("sounding", speech)
                     played.append((speech, self._play_one(place, speech, part)))
-                speech = self._next()
+                speech = None if alone else self._next()
             if place is not None:
                 place.write(np.zeros(int(self.sample_rate * self.tail_ms / 1000.0), dtype=np.float32))
                 place.finish()
@@ -333,8 +412,13 @@ class BridgeSpeaker:
         finally:
             if has_spoken:
                 self.speaking(False)
+            if not alone:
+                self._forget_fillers()
         for done, seconds in played:
-            self._tell("spoke", done, durationMs=round(seconds * 1000.0, 1))
+            if self.now.hush.is_set():
+                self._tell("unsaid", done)
+            else:
+                self._tell("spoke", done, durationMs=round(seconds * 1000.0, 1))
 
     def _play_one(self, place: Any, speech: Speech, part: np.ndarray | None) -> float:
         change = SteadyRate(speech.rate, self.sample_rate)
@@ -343,7 +427,7 @@ class BridgeSpeaker:
             sound = change(self.level(part))
             count += sound.size
             place.write(sound)
-            part = speech.next_part(self.stop)
+            part = speech.next_part(self.now)
         place.write(change.flush())
         return count / float(self.sample_rate)
 

@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { AI_DISCLOSURE_LINE, aiSentence } from "@bluebox/core";
+import { AI_DISCLOSURE_LINE, firstSentence } from "@bluebox/core";
 import { HELPER_VERSION, createChatRelayHub, createTestApprovalDesk, type BlueboxStoreHandle } from "@bluebox/phone";
 import { encodeMulaw } from "@bluebox/voice";
 import { Effect } from "effect";
@@ -167,7 +167,7 @@ interface HeardTurn {
   readonly heard: string;
 }
 
-const FOR_DAVE = aiSentence("Dave");
+const FOR_DAVE = firstSentence("Dave");
 const DISCLOSED = { speaker: "TurnAgent", text: FOR_DAVE };
 const DISCLOSED_TO_A_CALLER = { speaker: "TurnAgent", text: AI_DISCLOSURE_LINE };
 
@@ -232,7 +232,7 @@ afterEach(() => {
 });
 
 describe('a real phone line follows the SIP rules and never goes silent without a reason (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', () => {
-  test('a SIP call sends sound at once, says it is an AI first, answers every OK, uses the route it was given and keeps what the caller says (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
+  test('a SIP call sends sound at once, says first for whom it calls, answers every OK, uses the route it was given and keeps what the caller says (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
     await withModel(() => 200, (llmUrl) =>
       withStore((store) =>
         withPhoneCompany(async ({ port, requests, packets, respond, talk }) => {
@@ -285,7 +285,7 @@ describe('a real phone line follows the SIP rules and never goes silent without 
     );
   }, 60_000);
 
-  test('a broken brain is written on the call, and the line is closed instead of left silent, after the AI sentence that no switch takes away (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
+  test('a broken brain is written on the call, and the line is closed instead of left silent, after the first sentence that no switch takes away (spec/call/index.md, "Story: Prepare calls idempotently and enforce an exclusive CoreAudio route lease")', async () => {
     await withModel(() => 500, (llmUrl) =>
       withStore((store) =>
         withPhoneCompany(async ({ port, requests, respond, talk }) => {
@@ -588,7 +588,7 @@ describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call
     );
   }, 30_000);
 
-  test('a Mac call says it is an AI before anything else and gives the real microphone back (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
+  test('a Mac call says for whom it is before anything else and gives the real microphone back (spec/policy/index.md, "Story: Keep keys sealed and a true record of every call")', async () => {
     await withModel(() => 200, (llmUrl) =>
       withStore(async (store) => {
         const dir = store.dataDir;
@@ -614,6 +614,7 @@ describe.skipIf(process.platform !== "darwin")('calls through the Mac (spec/call
           "bluebox-audio-route",
           `if (process.argv[2] === "--call-sound") console.log("on");
            else if (process.argv[2] === "--json") console.log(JSON.stringify({ input: "Room Mic", output: "Room Speakers" }));
+           else if (process.argv[2] === "--list") console.log(JSON.stringify([{ name: "Room Mic", hasInput: true }, { name: "BlackHole 2ch", hasInput: true }]));
            else ${note}"mic " + process.argv[2] + "\\n")`,
         );
         putScript(
@@ -676,6 +677,20 @@ d._stream_to_device(np.full(4800, 0.5, dtype=np.float32), 48000, 1, {"name": "Bl
         env: { ...process.env, BLUEBOX_DATA_DIR: dir, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: [path.join(REPO_ROOT, "packages/voice/test/fake-sound-card"), path.join(REPO_ROOT, "packages/voice/native")].join(":") },
       });
       expect([stdout.trim(), fs.readFileSync(path.join(dir, "rate"), "utf8").trim(), fs.statSync(path.join(dir, "sound")).size]).toEqual(["True None", "48000", 19_200]);
+    }));
+
+  test("speaks into the inner end of the Bluebox sound, which is no speaker in any list (spec/mac/sound.md, \"Story: Speak into a call without another maker's program / Only what Bluebox says now is heard, and otherwise it is silent\")", async () =>
+    await withTmpDir(async (dir) => {
+      const bin = path.join(dir, "bin");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, "bluebox-audio-tap"), "");
+      fs.writeFileSync(path.join(bin, "bluebox-audio-route"), `#!/bin/sh\n[ "$2" = "Bluebox Sound" ] || exit 1\n[ $# = 2 ] || cat > "${dir}/sound"\n`, { mode: 0o755 });
+      const script = `import numpy as np, bluebox_mac_duplex as d
+d.play_audio_samples(np.full(4800, 0.5, dtype=np.float32), 48000, "Bluebox Sound", tail_ms=0)`;
+      await promisify(execFile)("python3", ["-c", script], {
+        env: { ...process.env, BLUEBOX_DATA_DIR: dir, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: [path.join(REPO_ROOT, "packages/voice/test/fake-sound-card"), path.join(REPO_ROOT, "packages/voice/native")].join(":") },
+      });
+      expect(fs.statSync(path.join(dir, "sound")).size).toBe(19_200);
     }));
 
   test('hands-free voice uses the microphone and speakers the Mac uses now, whatever they are called (spec/voice/index.md, "Story: Track daemon readiness and register or clone voices with consent")', async () => {

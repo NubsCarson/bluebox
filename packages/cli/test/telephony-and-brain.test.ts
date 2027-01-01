@@ -438,7 +438,7 @@ describe('brain discovery, SSRF/timeout guards, and call live policy audit (spec
       expect(allowed.json?.ok).toBe(true);
       const data = allowed.json?.data as Record<string, unknown> | undefined;
       expect(data?.dryRun).toBe(true);
-      expect(data?.firstWords).toBe("Hi, I'm an AI, calling for Dave.");
+      expect(data?.firstWords).toBe("Hi, I'm calling for Dave.");
       expect(data?.asksFirst).toBe(false);
       expect(data?.destination).toBe("+14155550101");
 

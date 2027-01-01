@@ -80,25 +80,17 @@ async function checkPythonModules(
   }
 }
 
-async function checkBlackHole(routeBin: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
+async function checkSoundPart(routeBin: string): Promise<{ readonly ok: boolean; readonly detail: string }> {
   if (process.platform !== "darwin") {
     return { ok: false, detail: `macOS-only (current platform: ${process.platform})` };
   }
-  if (fs.existsSync(routeBin)) {
-    const out = await readCommand(routeBin, ["--list"]);
-    if (out) {
-      const hasBh = /blackhole/i.test(out);
-      return {
-        ok: hasBh,
-        detail: hasBh ? "BlackHole virtual audio detected via bluebox-audio-route" : "BlackHole not listed in CoreAudio devices",
-      };
-    }
-  }
-  const sysOut = await readCommand("system_profiler", ["SPAudioDataType"]);
-  if (sysOut && /blackhole/i.test(sysOut)) {
-    return { ok: true, detail: "BlackHole virtual audio detected via system_profiler" };
-  }
-  return { ok: false, detail: "BlackHole 2ch not detected (brew install blackhole-2ch)" };
+  const { VIRTUAL_MICROPHONES } = await import("@bluebox/phone");
+  const listed = fs.existsSync(routeBin) ? await readCommand(routeBin, ["--list"]) : undefined;
+  const devices = listed || (await readCommand("system_profiler", ["SPAudioDataType"])) || "";
+  const found = VIRTUAL_MICROPHONES.find((name) => devices.includes(name));
+  return found === undefined
+    ? { ok: false, detail: "Neither Bluebox Sound nor BlackHole 2ch is on this Mac (brew install blackhole-2ch)" }
+    : { ok: true, detail: `${found} detected` };
 }
 
 export const doctorCommand = defineCommand({
@@ -134,9 +126,9 @@ export const doctorCommand = defineCommand({
     const voiceClient = createCliVoiceClient({ dataDir, local: flags.local });
     const isHosted = voiceClient.mode === "cloud";
 
-    const [pyMods, blackHole, phoneUi, brainDiscovery, voiceHealth] = await Promise.all([
+    const [pyMods, soundPart, phoneUi, brainDiscovery, voiceHealth] = await Promise.all([
       checkPythonModules(venvPython, isHosted ? ["sounddevice", "numpy"] : ["paradee", "kokoro_onnx", "fermion"]),
-      checkBlackHole(envReport.audioRouteBin),
+      checkSoundPart(envReport.audioRouteBin),
       checkPhoneUiHelper(dataDir),
       isHosted ? undefined : discoverLiveBrain({ timeoutMs: 400 }),
       Effect.runPromise(voiceClient.health().pipe(Effect.catch(() => Effect.succeed(undefined)))),
@@ -238,10 +230,10 @@ export const doctorCommand = defineCommand({
       ...(isHosted ? hostedChecks : localChecks),
       {
         id: "blackhole",
-        label: "BlackHole Virtual Audio",
-        ok: blackHole.ok,
+        label: "Virtual Microphone (Bluebox Sound or BlackHole)",
+        ok: soundPart.ok,
         optional: true,
-        detail: blackHole.detail,
+        detail: soundPart.detail,
       },
       {
         id: "swift-binaries",

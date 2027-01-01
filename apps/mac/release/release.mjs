@@ -83,7 +83,7 @@ export function make(t) {
   fs.mkdirSync(path.join(next, "home"), { recursive: true });
 
   say("Building the app");
-  run(path.join(here, "scripts/build.sh"), ["--out", next], { show: true });
+  run(path.join(here, "scripts/build.sh"), ["--updates", "--out", next], { show: true });
   const app = path.join(next, "Bluebox.app");
   const readPlist = plist(t);
   const info = path.join(app, "Contents/Info.plist");

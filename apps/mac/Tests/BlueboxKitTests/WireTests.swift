@@ -10,11 +10,11 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
     @Test func aWholeOneIsShownWordForWord() throws {
         let ready = try answer(#"""
         {"state":"ready","wishId":"wish-1","places":[{"name":"Luigi's","number":"+16155550142","street":null}],
-         "task":"A table for 4","says":"Hi, I'm an AI, calling for Rose.","mayTell":["K7Q2MX"],"calledFor":"Rose"}
+         "task":"A table for 4","says":"Hi, I'm calling for Rose.","mayTell":["K7Q2MX"],"calledFor":"Rose"}
         """#)
         #expect(ready == .ready(Check(
             wishId: "wish-1", places: [Place(name: "Luigi's", number: "+16155550142")], task: "A table for 4",
-            says: "Hi, I'm an AI, calling for Rose.", mayTell: ["K7Q2MX"], calledFor: "Rose"
+            says: "Hi, I'm calling for Rose.", mayTell: ["K7Q2MX"], calledFor: "Rose"
         )))
     }
 
@@ -24,13 +24,15 @@ private func answer(_ json: String) throws -> WishAnswer { try readWishAnswer(Da
         #expect(try answer(#"{"state":"ask","wishId":"w","question":"Which town?","kind":"something newer"}"#)
             == .ask(Question(wishId: "w", words: "Which town?", kind: .text)))
         #expect(try answer(#"{"state":"no","reason":"No.","instead":null}"#) == .no(Refusal(reason: "No.", instead: nil)))
+        guard case let .ask(question) = try answer(#"{"state":"ask","wishId":"w","question":"What is the number of Joe & Co?","kind":"number","lookUp":"Joe & Co, Austin"}"#) else { return }
+        #expect(question.page?.absoluteString == "https://www.google.com/search?q=Joe%20%26%20Co,%20Austin")
     }
 
     @Test(arguments: [
-        #"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"},{"name":"B"}],"task":"t","says":"an AI"}"#,
-        #"{"state":"ready","wishId":"w","places":[],"task":"t","says":"an AI"}"#,
-        #"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"}],"task":"","says":"an AI"}"#,
-        #"{"state":"ready","wishId":"","places":[{"name":"A","number":"+1"}],"task":"t","says":"an AI"}"#,
+        #"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"},{"name":"B"}],"task":"t","says":"Hi, I'm calling for Rose."}"#,
+        #"{"state":"ready","wishId":"w","places":[],"task":"t","says":"Hi, I'm calling for Rose."}"#,
+        #"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"}],"task":"","says":"Hi, I'm calling for Rose."}"#,
+        #"{"state":"ready","wishId":"","places":[{"name":"A","number":"+1"}],"task":"t","says":"Hi, I'm calling for Rose."}"#,
         #"{"state":"choose","wishId":"w","found":[{"name":"","number":"+1"}]}"#,
         #"{"state":"choose","wishId":"w","found":[{"name":"A","number":"1"},{"name":"A","number":"2"},{"name":"A","number":"3"},{"name":"A","number":"4"},{"name":"A","number":"5"},{"name":"A","number":"6"}]}"#,
         #"{"state":"ready","wishId":"w","places":[{"name":"A","number":"+1"}],"task":"t","says":"Hi, I'm Rose."}"#,

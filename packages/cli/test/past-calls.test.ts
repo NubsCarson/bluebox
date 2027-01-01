@@ -117,13 +117,13 @@ describe("Every past call", () => {
 
   test("opens with its task and every word of both sides in order", async () => {
     await withPage(async (page) => {
-      const said = [{ by: "TurnSystem", text: "Bluebox could not answer: x" } as const, them("Hello?"), bluebox("Hi, I'm an AI, calling for Dave."), them("Sí, <b>claro</b>.")];
+      const said = [{ by: "TurnSystem", text: "Bluebox could not answer: x" } as const, them("Hello?"), bluebox("Hi, I'm calling for Dave."), them("Sí, <b>claro</b>.")];
       await keep(page.store, "call-1", { said });
       const { status, body } = await page.ask("GET", "calls/call-1");
       expect(status).toBe(200);
       const whole = body as unknown as WholePastCall;
       expect(whole.task).toBe("Do you have a table for two tonight?");
-      expect(whole.turns.map(({ who, text }) => [who, text])).toEqual([["them", "Hello?"], ["bluebox", "Hi, I'm an AI, calling for Dave."], ["them", "Sí, <b>claro</b>."]]);
+      expect(whole.turns.map(({ who, text }) => [who, text])).toEqual([["them", "Hello?"], ["bluebox", "Hi, I'm calling for Dave."], ["them", "Sí, <b>claro</b>."]]);
       expect(whole.turns.every(({ at }) => at > START)).toBe(true);
     });
   }, 30_000);

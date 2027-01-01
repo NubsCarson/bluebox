@@ -40,7 +40,7 @@ public struct SetUpTalk: Equatable, Sendable {
 
     public static let example = SetUpTalk(
         lines: [
-            Line(true, "Hi, I'm an AI, calling for Ann. Can her cleaning move to next week?", from: 0.6, to: 5.4),
+            Line(true, "Hi, I'm calling for Ann. Can her cleaning move to next week?", from: 0.6, to: 5.4),
             Line(false, "Sure. Tuesday at 10:30?", from: 6.6, to: 8.8),
             Line(true, "Perfect. Please write that down.", from: 9.6, to: 11.7),
             Line(false, "Done. See her Tuesday.", from: 12.5, to: 14.2),

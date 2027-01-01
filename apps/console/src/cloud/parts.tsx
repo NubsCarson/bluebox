@@ -1,6 +1,6 @@
 import type { AccountView, OfferView } from "@bluebox/core";
 import { Alert, Button, Input } from "@repo/ui";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { AppShell, NavLink, Panel } from "../components/shared.tsx";
 import { hostedAddress, surroundings, takesNewPeople } from "../place.ts";
@@ -143,6 +143,22 @@ export function Problem({ message, children }: { readonly message: string; reado
   );
 }
 
+// spec/console/index.md, "Story: Make my own voice in the browser / One thing is asked at a time, and payment is asked only after the voice was heard"
+export function AskForm({
+  onAsk,
+  ...props
+}: Omit<ComponentProps<"form">, "action" | "onSubmit"> & { readonly onAsk: (fields: FormData, form: HTMLFormElement) => void }) {
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onAsk(new FormData(event.currentTarget), event.currentTarget);
+      }}
+      {...props}
+    />
+  );
+}
+
 export function NameForm({
   label,
   button,
@@ -154,14 +170,14 @@ export function NameForm({
   readonly button: string;
   readonly hint: string;
   readonly busy: boolean;
-  readonly onName: (name: string) => void;
+  readonly onName: (name: string, form: HTMLFormElement) => void;
 }) {
   const id = useId();
   return (
-    <form
-      action={(fields) => {
+    <AskForm
+      onAsk={(fields, form) => {
         const name = fieldText(fields, "name");
-        if (name !== "") onName(name);
+        if (name !== "") onName(name, form);
       }}
       className="flex flex-col gap-1.5"
     >
@@ -172,7 +188,7 @@ export function NameForm({
           {button}
         </PressButton>
       </div>
-    </form>
+    </AskForm>
   );
 }
 
@@ -188,8 +204,8 @@ export function AmountForm<T>({
   const id = useId();
   const work = useWork();
   return (
-    <form
-      action={(fields) => {
+    <AskForm
+      onAsk={(fields, form) => {
         const micros = parseDollars(fieldText(fields, "dollars"));
         work.attempt(async () => {
           if (micros === undefined) return "Write an amount in dollars, like 5 or 7.50.";
@@ -197,7 +213,7 @@ export function AmountForm<T>({
           if (!reply.ok) return reply.refusal.message;
           show(reply.gives);
           return "";
-        });
+        }, form);
       }}
       className="flex flex-col gap-1.5"
     >
@@ -209,7 +225,7 @@ export function AmountForm<T>({
         </PressButton>
       </div>
       <Problem message={work.problem} />
-    </form>
+    </AskForm>
   );
 }
 

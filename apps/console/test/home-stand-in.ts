@@ -1,4 +1,4 @@
-import { Call, Policy, aiSentence, cleanCallerName, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, timeThere, type ConsoleSnapshot, type ErrandPlace, type ErrandView, type FreeCallNote, type FreeCallView, type SavedErrand, type WishView } from "@bluebox/core";
+import { Call, Policy, firstSentence, cleanCallerName, formatPhoneDisplay, kindOfNumber, normalizePhoneNumber, timeThere, type ConsoleSnapshot, type ErrandPlace, type ErrandView, type FreeCallNote, type FreeCallView, type SavedErrand, type WishView } from "@bluebox/core";
 import { LIVE_SNAPSHOT } from "./live-snapshot.ts";
 import { NOBODY_HOME, firstWords, hasNoNumberYet, isAnyOfASort, lookUp, talkAbout, taskOf, whyNot, type Line, type Talk } from "./pretend-town.ts";
 import { testRecording } from "./stand-in.ts";
@@ -15,7 +15,7 @@ export const ROSE = "Rose";
 export const MOM = "+14155550123";
 export const DENTIST = "+14155550188";
 export const TABLE: Outcome = { ending: "GotIt", answer: "Friday, January 1, at 7:30, table for 4. It is under Rose.", proof: "Okay, see you Friday." };
-export const SAYS_FIRST = aiSentence(ROSE);
+export const SAYS_FIRST = firstSentence(ROSE);
 const STARTED = "CallLive";
 const NO_OUTCOME: Outcome = { ending: null, answer: null, proof: null };
 const TYPED = /\+?\(?\d[\d\s().-]{6,}\d/;
@@ -272,7 +272,7 @@ export class HomeStandIn {
     const wish = { who, what };
     if (number !== undefined) return this.#ready(wish, [{ name: this.names[number] ?? (who.replace(typed, "").replace(/[\s,]+$/, "") || formatPhoneDisplay(number)), number, street: null }], hasAsked);
     const found = lookUp(who === "" ? what : who);
-    if (found.length === 1 || isAnyOfASort(who === "" ? what : who)) return this.#ready(wish, found, hasAsked);
+    if ((found.length === 1 && found[0]?.isGuess !== true) || isAnyOfASort(who === "" ? what : who)) return this.#ready(wish, found, hasAsked);
     if (found.length > 0) return this.#show(wish, { state: "choose", wishId: "", found }, hasAsked);
     if (hasAsked) return this.#show(wish, { state: "no", reason: `Bluebox did not find a phone number for ${who}.`, instead: "Write the phone number, then it can call." }, true);
     const isPerson = /^my /i.test(who);
@@ -452,7 +452,7 @@ export class HomeStandIn {
         return Response.json(this.#account());
       case "POST /api/console/test-call": {
         const sound = new Uint8Array(await testRecording(2).arrayBuffer());
-        return Response.json({ said: aiSentence(this.callerName || "you"), sound: btoa(Array.from(sound, (byte) => String.fromCharCode(byte)).join("")) });
+        return Response.json({ said: firstSentence(this.callerName || "you"), sound: btoa(Array.from(sound, (byte) => String.fromCharCode(byte)).join("")) });
       }
       case "POST /api/console/wish":
         return this.#answerWish(body);

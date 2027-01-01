@@ -51,7 +51,7 @@ export function createSteadyRate(from: number, to: number): (sound: Float32Array
   };
 }
 
-export function createLineReader(onSound: (pcm: Int16Array) => void): (event: LineEvent) => boolean {
+export function createLineReader(onSound: (pcm: Int16Array) => void, to = KEEPER_RATE): (event: LineEvent) => boolean {
   let rate = 0;
   let change: ((sound: Float32Array) => Int16Array) | undefined;
   return (event) => {
@@ -60,7 +60,7 @@ export function createLineReader(onSound: (pcm: Int16Array) => void): (event: Li
     if (typeof event.sound !== "string" || source < LOWEST_RATE || source > HIGHEST_RATE) return true;
     if (change === undefined || source !== rate) {
       rate = source;
-      change = createSteadyRate(source, KEEPER_RATE);
+      change = createSteadyRate(source, to);
     }
     const bytes = new Uint8Array(Buffer.from(event.sound, "base64"));
     onSound(change(new Float32Array(bytes.buffer, 0, Math.floor(bytes.byteLength / 4))));

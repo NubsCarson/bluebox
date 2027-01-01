@@ -117,11 +117,7 @@ describe("A part that stops working", () => {
     const now = Math.floor(Date.now() / 1000);
     const cat = await visitor(shop.cloud, "cat");
     await shop.stripe.stop();
-    expect([await cat.refusal("POST /api/cloud/checkout", { item: "Studio" }), await cat.refusal("POST /api/cloud/checkout", { item: "Starter" })]).toEqual([
-      "STRIPE_SILENT",
-      "STRIPE_SILENT",
-    ]);
-    await cat.refusal("POST /api/cloud/checkout", { item: "Creator" });
+    for (let turn = 0; turn < 3; turn += 1) expect(await cat.refusal("POST /api/cloud/checkout", { item: "Bluebox" })).toBe("STRIPE_SILENT");
     const failed = () => shop.cloud.env.DB.prepare("SELECT SUM(count) AS count FROM tries WHERE what = 'failed:Buying'").first("count");
     await expect.poll(failed).toBe(3);
     await look(shop.cloud.env, now + 1);
@@ -340,7 +336,7 @@ describe("From outside and on the owner page", () => {
   test("names each missing setting, and nothing when all are there", () => {
     const all = {
       ...Object.fromEntries(
-        ["CLOUD_PUBLIC_URL", "CLOUD_OWNER_EMAIL", "CLOUD_MAIL_FROM", "CLOUD_VOICE_KIND", "CLOUD_VOICE_API", "CLOUD_VOICE_KEY", "AI", "BACKUP", "PLACES", "CLOUD_SUPPORT_EMAIL", "CLOUD_NEVER_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_STARTER_MONTHLY", "STRIPE_PRICE_CREATOR_MONTHLY", "STRIPE_PRICE_STUDIO_MONTHLY", "STRIPE_PRICE_TOPUP_10", "STRIPE_PRICE_TOPUP_25"].map((name) => [name, "set"]),
+        ["CLOUD_PUBLIC_URL", "CLOUD_OWNER_EMAIL", "CLOUD_MAIL_FROM", "CLOUD_VOICE_KIND", "CLOUD_VOICE_API", "CLOUD_VOICE_KEY", "AI", "BACKUP", "PLACES", "CLOUD_SUPPORT_EMAIL", "CLOUD_NEVER_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_BLUEBOX_MONTHLY", "STRIPE_PRICE_TOPUP_10", "STRIPE_PRICE_TOPUP_25", "STRIPE_PRICE_TOPUP_100"].map((name) => [name, "set"]),
       ),
       CLOUD_BRAIN_KIND: "cloudflare",
       CLOUD_FIND_KIND: "overture",

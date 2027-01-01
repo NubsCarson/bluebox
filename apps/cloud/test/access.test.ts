@@ -3,8 +3,10 @@ import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { tidyAccess } from "../src/access/calls.vibe";
 import { closeAccess } from "../src/access/account.vibe";
+import { KNOWN_COOKIE } from "../src/access/known-browser.vibe";
+import { mailboxOf } from "../src/access/marks.vibe";
 import { homeOf, networkOf } from "../src/access/tries.vibe";
-import { OWNER_EMAIL, run, startCloud, type RunningCloud } from "./cloud.ts";
+import { OWNER_EMAIL, run, startCloud, tenMinutesWithoutABreak, type RunningCloud } from "./cloud.ts";
 import { newDevice } from "./device.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { Visitor } from "./people.ts";
@@ -102,10 +104,11 @@ describe("A sign-in code", () => {
     for (const email of [OWNER_EMAIL.replace("owner", "nobody"), "ben@example.com"]) {
       await cloud.env.DB.prepare("DELETE FROM tries").run();
       const answers = [];
-      for (let i = 0; i < 7; i += 1) {
-        answers.push((await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { email })).status);
-      }
+      for (let i = 0; i < 7; i += 1) answers.push((await new Visitor(cloud, "203.0.113.20").ask("POST /api/cloud/codes", { email })).status);
       expect(answers, email).toEqual([200, 200, 200, 200, 200, 429, 429]);
+      const others = [];
+      for (let i = 0; i < 12; i += 1) others.push((await new Visitor(cloud, `203.0.113.${String(21 + i)}`).ask("POST /api/cloud/codes", { email })).status);
+      expect(others, email).toEqual([...Array.from({ length: 10 }, () => 200), 429, 429]);
     }
     await cloud.env.DB.prepare("DELETE FROM tries").run();
     const one = new Visitor(cloud, "203.0.113.40");
@@ -118,17 +121,17 @@ describe("A sign-in code", () => {
     await cloud.env.DB.prepare("DELETE FROM tries").run();
   });
 
-  test("counts one mailbox once, whatever stands behind a plus sign or between its dots", async () => {
+  test("counts one mailbox once, whatever stands behind a plus sign, and dots only at Gmail", async () => {
     await setDesk(1);
     await cloud.env.DB.prepare("DELETE FROM tries").run();
-    const ask = async (email: string, i: number) =>
-      (await new Visitor(cloud, `203.0.113.${String(20 + i)}`).ask("POST /api/cloud/codes", { email })).status;
+    const ask = async (email: string) => (await new Visitor(cloud, "203.0.113.20").ask("POST /api/cloud/codes", { email })).status;
     const answers = [];
-    for (const [i, name] of ["vic.tim", "vic.tim+a", "victim+b", "v.i.c.t.i.m", "victim+c.d", "victim+e", "vict.im"].entries()) {
-      answers.push(await ask(`${name}@mail.example`, i));
+    for (const email of ["vic.tim@gmail.com", "vic.tim+a@gmail.com", "victim+b@googlemail.com", "v.i.c.t.i.m@gmail.com", "victim+c.d@gmail.com", "victim+e@gmail.com", "vict.im@googlemail.com"]) {
+      answers.push(await ask(email));
     }
     expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
-    expect([await ask("victor@mail.example", 1), await ask("victim@other.example", 2)]).toEqual([200, 200]);
+    expect([await ask("victor@gmail.com"), await ask("victim@other.example")]).toEqual([200, 200]);
+    expect([mailboxOf("ann.b+x@mail.example"), mailboxOf("annb@mail.example"), mailboxOf("ann.b@me.com")]).toEqual(["ann.b@mail.example", "annb@mail.example", "ann.b@icloud.com"]);
     const typed = await new Visitor(cloud, "203.0.113.30").enter(mail, "Jo.Ann+bluebox@mail.example".toLowerCase());
     expect(typed.email).toBe("jo.ann+bluebox@mail.example");
     await cloud.env.DB.prepare("DELETE FROM tries").run();
@@ -147,6 +150,57 @@ describe("A sign-in code", () => {
       .poll(async () => (await cloud.env.DB.prepare("SELECT what FROM attention").first<{ what: string }>())?.what)
       .toContain("could not be sent");
     mail.refuse(false);
+  });
+});
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes"
+describe("A stranger who asks for another person's codes", () => {
+  const askFor = (who: Visitor, email: string) => who.ask("POST /api/cloud/codes", { email });
+  const letters = (email: string) => mail.letters.filter((letter) => letter.to === email).length;
+
+  beforeEach(async () => {
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    await setDesk(1);
+  });
+
+  test("reaches their own limit first, also over a whole day and from many homes of one network", async () => {
+    const answers = [];
+    for (let i = 0; i < 20; i += 1) answers.push((await askFor(new Visitor(cloud, `2001:db8:7:${i.toString(16)}::1`), OWNER_EMAIL)).status);
+    expect(answers.filter((status) => status === 200)).toHaveLength(5);
+    await cloud.env.DB.prepare("UPDATE tries SET count = 15 WHERE what LIKE 'code-asker-day:%'").run();
+    await cloud.env.DB.prepare("DELETE FROM tries WHERE what LIKE '%-hour:%'").run();
+    expect((await askFor(new Visitor(cloud, "2001:db8:7:1::1"), OWNER_EMAIL)).error).toBe("TOO_OFTEN");
+    expect((await new Visitor(cloud, "203.0.113.151").enter(mail, OWNER_EMAIL)).owner).toBe(true);
+  });
+
+  test("never keeps a person out of a browser that signed in before, however many computers ask", async () => {
+    const wendy = new Visitor(cloud, "203.0.113.150");
+    await wendy.enter(mail, "wendy@example.com");
+    expect(wendy.known).toMatch(new RegExp(`^${KNOWN_COOKIE}=`));
+    expect(wendy.known).not.toContain("wendy");
+    await wendy.ask("DELETE /api/cloud/sessions");
+    await cloud.env.DB.prepare("DELETE FROM tries").run();
+    for (let i = 0; i < 20; i += 1) await askFor(new Visitor(cloud, `198.51.100.${String(i)}`), "wendy@example.com");
+    expect((await askFor(new Visitor(cloud, "203.0.113.152"), "wendy@example.com")).error).toBe("TOO_OFTEN");
+
+    const other = new Visitor(cloud, "203.0.113.153");
+    await other.enter(mail, "other@example.com");
+    expect((await askFor(other, "wendy@example.com")).error).toBe("TOO_OFTEN");
+    other.known = `${KNOWN_COOKIE}=${"a".repeat(43)}.${"0".repeat(64)}`;
+    expect((await askFor(other, "wendy@example.com")).error).toBe("TOO_OFTEN");
+
+    await expect.poll(() => letters("wendy@example.com")).toBe(16);
+    const back = await askFor(wendy, "WENDY@example.com");
+    expect(back.status).toBe(200);
+    await expect.poll(() => letters("wendy@example.com")).toBe(17);
+    const entered = await wendy.ask("POST /api/cloud/sessions", { codeId: back.body.codeId, code: await mail.codeFor("wendy@example.com") });
+    expect(entered.body.email).toBe("wendy@example.com");
+    wendy.keep(entered.cookie);
+    const more = [];
+    for (let i = 0; i < 5; i += 1) more.push((await askFor(wendy, "wendy@example.com")).status);
+    expect(more).toEqual([200, 200, 200, 200, 429]);
+    expect((await wendy.ask("DELETE /api/cloud/account")).status).toBe(200);
+    expect(wendy.known).toBe("");
   });
 });
 
@@ -352,6 +406,7 @@ describe("A person's keys", () => {
     await db.prepare("UPDATE sessions SET created_at = created_at - 3600 WHERE account_id = ?").bind(account.id).run();
     expect((await gus.ask("POST /api/cloud/keys/code", { proof })).error).toBe("SIGN_IN_AGAIN");
 
+    await tenMinutesWithoutABreak();
     const guesses = [];
     for (let turn = 0; turn < 31; turn += 1) guesses.push((await claim("AAAAA-AAAAA", "203.0.113.70")).error);
     expect(guesses).toEqual([...Array.from({ length: 30 }, () => "NOT_ALLOWED"), "TOO_OFTEN"]);
@@ -374,6 +429,7 @@ describe("A person's keys", () => {
   test("cannot be made and removed without end", async () => {
     const mel = new Visitor(cloud, "203.0.113.66");
     const project = { id: (await mel.enter(mail, "mel@example.com")).projects[0]?.id ?? "" };
+    await tenMinutesWithoutABreak();
     const answers = [];
     for (let turn = 0; turn < 61; turn += 1) {
       const made = await mel.ask("POST /api/cloud/projects/:id/keys", { name: "Again" }, project);
@@ -382,7 +438,7 @@ describe("A person's keys", () => {
       if (id !== undefined) await mel.ask("DELETE /api/cloud/keys/:id", undefined, { id });
     }
     expect(answers).toEqual([...Array.from({ length: 60 }, () => ""), "TOO_OFTEN"]);
-  }, 30_000);
+  });
 
   test("a session ends when the person signs out, and a closed account keeps nothing that opens it", async () => {
     const fay = new Visitor(cloud, "203.0.113.63");

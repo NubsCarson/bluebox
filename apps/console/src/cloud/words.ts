@@ -1,4 +1,5 @@
 import { CLOUD_LIMITS, Links, PERMISSION_WORDS, Plans, formatMicros, type LinkView, type OfferView, type WalletView } from "@bluebox/core";
+import { aboutCallMinutes } from "../calls/minutes.ts";
 
 type Permission = LinkView["allowed"][number];
 type WalletLine = WalletView["lines"][number];
@@ -10,10 +11,7 @@ export const NEVER_THROUGH_A_LINK = (Object.keys(PERMISSION_WORDS) as Permission
 );
 
 export const ITEM_NAMES: Readonly<Record<Plans.Item, string>> = {
-  Link: "Link",
-  Starter: "Starter",
-  Creator: "Creator",
-  Studio: "Studio",
+  Bluebox: "Bluebox",
   TopUp10: "More minutes",
   TopUp25: "More minutes",
   TopUp100: "More minutes",
@@ -29,7 +27,7 @@ export function priceOf(item: Plans.Item): string {
 
 const FREE_MINUTES = Plans.freeCallSeconds / 60;
 export const FREE_CALL_LENGTH = `At most ${String(FREE_MINUTES)} minutes.`;
-export const STARTS_FROM = `From ${priceOf("Starter")}`;
+export const PLAN_COSTS = priceOf("Bluebox");
 
 // spec/core/plans.md, "Story: See what hosting costs / The first call is free, and after it a plan pays"
 export function isFirstCallFree(offer: Pick<OfferView, "freeCalls"> | null): boolean {
@@ -38,23 +36,24 @@ export function isFirstCallFree(offer: Pick<OfferView, "freeCalls"> | null): boo
 
 export function firstCallWords(offer: Pick<OfferView, "freeCalls" | "items"> | null): string {
   const isOnSale = offer?.items.some(({ offered }) => offered) ?? false;
-  if (!isFirstCallFree(offer)) return `${STARTS_FROM}${isOnSale ? "" : " (planned)"}.`;
-  return `Your first call is free. Then ${STARTS_FROM.toLowerCase()}${isOnSale ? "" : " (planned)"}.`;
+  const price = `${PLAN_COSTS}${isOnSale ? "" : " (planned)"}.`;
+  return isFirstCallFree(offer) ? `Your first call is free. Then ${price}` : price;
 }
 
 export function aboutMinutes(micros: number): string {
   return `about ${counted(Plans.aboutMinutes(micros), "minute")}`;
 }
 
+export function asSentence(words: string): string {
+  return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
+}
+
 export function whatYouGet(item: Plans.Item): readonly string[] {
-  const voices = Plans.voicesIncluded(item);
   const money = Plans.creditMicros(item);
-  const links = Plans.linksIncluded(item);
-  const minutes = `${aboutMinutes(money)} of speech${Plans.isMonthly(item) ? " each month" : ""}`;
   return [
-    ...(voices > 0 ? [voices === 1 ? "Your own voice" : `Up to ${counted(voices, "voice")} of your own`] : []),
-    ...(money > 0 ? [`${minutes[0]?.toUpperCase() ?? ""}${minutes.slice(1)}`] : []),
-    ...(links > 0 && voices === 0 ? ["One web address that lets online agents use the Bluebox on your own computer"] : []),
+    asSentence(`${aboutCallMinutes(money)}${Plans.isMonthly(item) ? " each month" : ""}`),
+    `Or ${aboutMinutes(money)} of typed speech`,
+    ...(Plans.isMonthly(item) ? ["All ready voices, and a copy of your own"] : []),
   ];
 }
 
@@ -68,7 +67,7 @@ export const SPEECH_API_SHOWN: boolean = false;
 
 export const SPEECH_LIMITS = `Up to ${counted(CLOUD_LIMITS.speechLetters, "letter")} in one request. A sound file you send can have up to ${String(CLOUD_LIMITS.speechFileBytes / 1_000_000)} MB.`;
 
-export const DAY_LIMITS = "The highest limit is $25 a day, and $10 a day until seven days after your first payment.";
+export const DAY_LIMITS = "The highest limit is $25 a day, and $20 a day until seven days after your first payment.";
 
 export function parseDollars(text: string): number | undefined {
   const [, whole, cents = ""] = /^\$?(\d{1,5})(?:\.(\d{1,2}))?$/.exec(text.trim()) ?? [];

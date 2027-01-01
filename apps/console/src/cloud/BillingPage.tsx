@@ -2,19 +2,21 @@
 import { Plans, type OfferView, type WalletView } from "@bluebox/core";
 import { Alert } from "@repo/ui";
 import { useState } from "react";
+import { aboutCallMinutes } from "../calls/minutes.ts";
 import { Panel } from "../components/shared.tsx";
 import type { PageProps } from "../pages.ts";
 import { createResource, useResource } from "../resource.ts";
 import { callCloud, type Reply } from "./client.ts";
+import { KeepGoing, LittleLeft, LittleRoomToday } from "./KeepGoing.tsx";
 import { leaveTo } from "./leave.ts";
 import { AmountForm, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
 import { showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
-import { CENT, DAY_LIMITS, ITEM_NAMES, aboutMinutes, dayWords, dollars, newDayWords, priceOf, whatYouGet } from "./words.ts";
+import { CENT, DAY_LIMITS, ITEM_NAMES, dayWords, dollars, newDayWords, priceOf, whatYouGet } from "./words.ts";
 
 function PlanWindow({ money, offer }: { readonly money: WalletView; readonly offer: OfferView }) {
   const work = useWork();
-  const { item, paidUntil, ending, open } = money.plan;
+  const { item, paidUntil, ending, open, cardSaidNo } = money.plan;
   const hasPaid = item !== null || money.lines.some(({ kind }) => kind === "payment");
   return (
     <Panel title="Your plan">
@@ -32,15 +34,16 @@ function PlanWindow({ money, offer }: { readonly money: WalletView; readonly off
                 : `This plan is closed. It was paid until ${dayWords(paidUntil)}.`
               : ending
                 ? `Cancelled. It works until ${dayWords(paidUntil)} and does not renew.`
-                : `Paid until ${dayWords(paidUntil)}. Then it renews.`}
+                : `Paid until ${dayWords(paidUntil)}.${cardSaidNo ? "" : " Then it renews."}`}
           </p>
         </>
       )}
       <p>
         Left to spend: {dollars(money.left)}
-        {money.left > 0 ? `, ${aboutMinutes(money.left)} of speech` : ""}
+        {money.left > 0 ? `, ${aboutCallMinutes(money.left)}` : ""}
       </p>
       <WalletNotices money={money} offer={offer} />
+      <LittleLeft money={money} />
       <p>Stripe keeps your card and invoices. We never see your card number.</p>
       <div className="flex flex-wrap gap-2">
         {hasPaid ? (
@@ -94,11 +97,8 @@ function BuyRow({ item, only }: { readonly item: Plans.Item; readonly only: bool
 }
 
 function BuyWindow({ offer, money, wanted }: { readonly offer: OfferView; readonly money: WalletView; readonly wanted: string | null }) {
-  const current = money.plan.open ? money.plan.item : null;
-  const mayTopUp = current !== null && Plans.voicesIncluded(current) > 0;
-  const forSale = offer.items
-    .filter(({ item, offered }) => offered && (Plans.isMonthly(item) ? current === null : mayTopUp))
-    .filter(({ item }) => item !== "Link" || wanted === "Link");
+  const hasPlan = money.plan.open;
+  const forSale = offer.items.filter(({ item, offered }) => offered && Plans.isMonthly(item) !== hasPlan);
   const chosen = forSale.filter(({ item }) => item === wanted);
   const shown = chosen.length > 0 ? chosen : forSale;
   if (money.frozen || money.disputed) {
@@ -109,20 +109,15 @@ function BuyWindow({ offer, money, wanted }: { readonly offer: OfferView; readon
     );
   }
   return (
-    <Panel title="Buy">
-      {current !== null ? (
-        <p>To change plans, cancel the one you have and wait until its paid month ends.</p>
-      ) : shown.length === 0 ? (
-        <p>Nothing is for sale right now.</p>
-      ) : null}
+    <Panel title={hasPlan ? "Add more" : "Buy"}>
+      {shown.length === 0 ? <p>Nothing is for sale right now.</p> : null}
+      {hasPlan && shown.length > 0 ? <LittleRoomToday money={money} /> : null}
       <ul className="flex flex-col gap-5">
         {shown.map(({ item }) => (
           <BuyRow key={item} item={item} only={shown.length === 1} />
         ))}
       </ul>
-      {!mayTopUp && offer.items.some(({ item, offered }) => offered && !Plans.isMonthly(item)) ? (
-        <p>You can add minutes once you have a plan with a voice.</p>
-      ) : null}
+      {!hasPlan && shown.length > 0 ? <p>You can add more once you have the plan.</p> : null}
       {shown.length > 0 ? <p>You pay on Stripe&apos;s page and come back here. Tax may be added there.</p> : null}
       {shown.length < forSale.length ? <a href="/billing">See everything for sale</a> : null}
     </Panel>
@@ -155,15 +150,17 @@ function arrivalOf(session: string) {
 }
 
 function Welcome({ money }: { readonly money: WalletView }) {
-  const { item, open } = money.plan;
-  return open && item !== null && Plans.voicesIncluded(item) > 0 && money.left > 0 ? (
+  return money.plan.open && money.left > 0 ? (
     <Panel ariaLabel="Paid" className="border-ok">
       <p role="status" className="text-2xl font-semibold tracking-tight">
         You&apos;re in.
       </p>
-      <p>Thank you. You have {aboutMinutes(money.left)} of speech. Some payments take a few days to arrive.</p>
-      <div>
-        <LinkButton href="/create" strong size="lg">
+      <p>Thank you. You have {aboutCallMinutes(money.left)}. Some payments take a few days to arrive.</p>
+      <div className="flex flex-wrap gap-2">
+        <LinkButton href="/calls?to=start" strong size="lg">
+          Make a call
+        </LinkButton>
+        <LinkButton href="/create" size="lg">
           Type something
         </LinkButton>
       </div>
@@ -209,6 +206,7 @@ export default function BillingPage({ address }: PageProps) {
                 <>
                   <PlanWindow money={money} offer={offer} />
                   <BuyWindow offer={offer} money={money} wanted={address.searchParams.get("item")} />
+                  <KeepGoing key={address.hash} money={money} isWanted={address.hash === "#keep-going"} />
                   <LimitWindow money={money} />
                 </>
               )}

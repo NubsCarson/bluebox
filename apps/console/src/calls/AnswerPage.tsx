@@ -8,10 +8,12 @@ import { Panel } from "../components/shared.tsx";
 import type { Errand, Home, HomeCall } from "./home-api.ts";
 import { closeAnswer, deleteAnswer, goWith, momentOf, writeLines, type HomeNow } from "./home.ts";
 import { PhoneTips } from "./IPhone.tsx";
+import { fewMinutesLeft } from "./minutes.ts";
 import { BigPress, Fold, NewTab, QuietPress, Talk, Tick, Title } from "./parts.tsx";
 import { SaveThis } from "./Saved.tsx";
 import {
   ANSWER_WORDS,
+  MORE_MINUTES,
   accountTrouble,
   answerWords,
   callsOf,
@@ -121,6 +123,19 @@ function WhatNow({ errand, lines, again, end }: { readonly errand: Errand; reado
   );
 }
 
+// spec/core/plans.md, "Story: See what hosting costs / A quiet hint comes when about 15 minutes of calls are left"
+function FewMinutesLine({ now }: { readonly now: HomeNow }) {
+  const words = now.account?.freeCall === null ? fewMinutesLeft(now.account.left) : "";
+  return words === "" ? null : (
+    <p className="text-center text-lg text-pretty text-muted-foreground">
+      {words.trim()}{" "}
+      <a href={MORE_MINUTES} target="_blank" rel="noopener noreferrer">
+        Add more
+      </a>
+    </p>
+  );
+}
+
 // spec/console/calls.md, "Story: Call somebody from my own phone / The first call is free, and its price stands only below the answer"
 function FreeCallLine({ errand }: { readonly errand: Errand }) {
   const words = quietWords(errand.free);
@@ -131,7 +146,7 @@ function FreeCallLine({ errand }: { readonly errand: Errand }) {
       {words}{" "}
       {mayTryAgain ? null : (
         <a href={`${CLOUD_ADDRESS}/plans`} target="_blank" rel="noopener noreferrer">
-          See the plans
+          See the price
         </a>
       )}
     </p>
@@ -185,6 +200,7 @@ export function AnswerPage({ home, errand, now }: { readonly home: Home; readonl
       ) : null}
       <WhatNow errand={errand} lines={linesOf(errand, now.called, home.people)} again={again} end={last?.end ?? null} />
       <FreeCallLine errand={errand} />
+      <FewMinutesLine now={now} />
       {errand.places.length > 1 ? <EachPlace places={errand.places} /> : null}
       <EveryWord home={home} calls={calls} open={showsTheTalk} />
       {calls.length === 0 ? null : <DeleteIt errand={errand} />}

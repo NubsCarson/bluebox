@@ -1,0 +1,27 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes"
+import type { D1Database } from "@cloudflare/workers-types"
+import { timingSafeEqualStrings } from "@bluebox/core"
+import type { Asked } from "../http.vibe"
+import { newCookie, readCookie } from "../session.vibe"
+import { mailboxOf, markOf } from "./marks.vibe"
+import { newSecret } from "./secrets.ts"
+
+export const KNOWN_COOKIE = "__Host-bluebox-known"
+const KNOWN_SECONDS = 31_536_000
+const KNOWN = /^([A-Za-z0-9_-]{43})\.([0-9a-f]{64})$/
+
+effect function sealOf(db: D1Database, browser: string, email: string): string!! {
+  return try markOf(db, `browser:${browser}:${mailboxOf(email)}`)
+}
+
+export effect function knownBrowser(asked: Asked, email: string): (string | undefined)!! {
+  const [, browser = "", seal = ""] = KNOWN.exec(readCookie(asked, KNOWN_COOKIE)) ?? []
+  return browser !== "" && timingSafeEqualStrings(seal, try sealOf(asked.env.DB, browser, email)) ? browser : undefined
+}
+
+export effect function rememberBrowser(asked: Asked, email: string): string!! {
+  const browser = (try knownBrowser(asked, email)) ?? newSecret()
+  return newCookie(KNOWN_COOKIE, `${browser}.${try sealOf(asked.env.DB, browser, email)}`, KNOWN_SECONDS)
+}
+
+export const FORGET_BROWSER = newCookie(KNOWN_COOKIE, "", 0)

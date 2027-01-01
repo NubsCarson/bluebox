@@ -71,7 +71,7 @@ export async function whileOnAPlan<A>(
   if (Plans.isMonthly(item)) return buys();
   const plan = `sub_while_${accountId}`;
   await cloud.env.DB.prepare(
-    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, 'Starter', ?, 4000000000, 1) ON CONFLICT DO NOTHING",
+    "INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES (?, 'Bluebox', ?, 4000000000, 1) ON CONFLICT DO NOTHING",
   )
     .bind(accountId, plan)
     .run();

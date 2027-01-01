@@ -1,5 +1,5 @@
 // spec/call/hold.md, "Story: Wait on hold and get through a menu"
-import { answerWhetherItIsAnAi } from "../first-words.ts";
+import { asksWhatItIs } from "../the-truth.ts";
 
 export type Speaker = "person" | "recording" | "menu" | "message-box" | "full-box" | "asks-who" | "unclear";
 
@@ -106,6 +106,8 @@ const ASKS_TO_WAIT =
 const PASSED_ON =
   /\b(?:transfer(?:ring)? you|put(?:ting)? you through|connect(?:ing)? you|pass(?:ing)? you (?:on|over)|get (?:my|the|a|our) (?:manager|supervisor|colleague)|put you on hold|place you on hold)\b/;
 
+const PUTS_ON_HOLD = /\b(?:(?:please|you|kindly) hold\b|hold (?:please|the line|for (?:a|an|one|just|me|us))\b|on (?:a (?:brief|short|quick) )?hold\b)/;
+
 const WILL_COME_BACK =
   /\b(?:we will|we ll|someone will|somebody will|an? \S+ will|i will|i ll) be (?:right )?(?:with|back)\b|\bwhile (?:we|i) (?:connect|transfer|look|check|put|try|find|get)\b|\bbe right (?:with you|back|there)\b/;
 
@@ -126,7 +128,7 @@ export function whoSaid(words: string): Speaker {
   const text = plain(words);
   if (text === "") return "unclear";
   const orders = text.replace(EMERGENCY, " ");
-  const isPerson = says(text, PERSON) || answerWhetherItIsAnAi({ callerName: "" }, text) !== "";
+  const isPerson = says(text, PERSON) || asksWhatItIs(words);
   if (says(text, ASKS_WHO)) return "asks-who";
   if (A_BEEP.test(text) || (ENDS_A_MESSAGE.test(text) && !isPerson)) return "message-box";
   if (says(orders, SURELY_A_MENU)) return "menu";
@@ -156,12 +158,21 @@ export function asksToWait(words: string): boolean {
   return ASKS_TO_WAIT.test(text) || PASSED_ON.test(text);
 }
 
+export function putsOnHold(words: string): boolean {
+  const text = plain(words);
+  return PUTS_ON_HOLD.test(text) || PASSED_ON.test(text);
+}
+
 export function namesABeep(words: string): boolean {
   return A_BEEP.test(plain(words));
 }
 
 export function onlyAsksToWait(words: string): boolean {
   return (asksToWait(words) || WILL_COME_BACK.test(plain(words))) && !waitsForAnAnswer(words);
+}
+
+export function tellsToStay(words: string): boolean {
+  return whoSaid(words.trim().split(/(?<=[.?!])\s+/).at(-1) ?? "") === "recording";
 }
 
 export function isOnlyAHello(words: string): boolean {

@@ -110,12 +110,12 @@ describe("A wallet in a real local database", () => {
     const db = cloud.env.DB;
     await addAccount(cloud.env, "acc_back", "back@example.com");
     await addAccount(cloud.env, "acc_none", "none@example.com");
-    const pro = paid({ id: "pi_back", item: "Creator", charged: 1900 });
-    await run(recordPayment(db, "acc_back", { ...pro, returned: 950, readAt: 5 }, NOON));
-    expect(await moneyLeft("acc_back")).toBe(9_500_000);
+    const pro = paid({ id: "pi_back", item: "TopUp25", charged: 2500 });
+    await run(recordPayment(db, "acc_back", { ...pro, returned: 1250, readAt: 5 }, NOON));
+    expect(await moneyLeft("acc_back")).toBe(12_500_000);
     expect(await codeOf(recordPayment(db, "acc_back", { ...pro, returned: 500, readAt: 4 }, NOON))).toBe("BAD_REQUEST");
-    expect(await moneyLeft("acc_back")).toBe(9_500_000);
-    await run(recordPayment(db, "acc_back", { ...pro, returned: 950, disputed: true, readAt: 6 }, NOON));
+    expect(await moneyLeft("acc_back")).toBe(12_500_000);
+    await run(recordPayment(db, "acc_back", { ...pro, returned: 1250, disputed: true, readAt: 6 }, NOON));
     expect(await moneyLeft("acc_back")).toBe(0);
     expect(await codeOf(hold(db, speak("acc_back", 10), NOON))).toBe("FROZEN");
     expect(await codeOf(hold(db, speak("acc_none", 10), NOON))).toBe("NO_MONEY");
@@ -155,12 +155,12 @@ describe("A wallet in a real local database", () => {
     await db.prepare("UPDATE desk SET links_open = 1, stopped = 0").run();
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("NO_PLAN");
     await db
-      .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES ('acc_link', 'Studio', 'sub_1', ?, 1)")
+      .prepare("INSERT INTO plans (account_id, item, subscription_id, paid_until, as_of) VALUES ('acc_link', 'Bluebox', 'sub_1', ?, 1)")
       .bind(NOON)
       .run();
     expect(await run(linksAllowed(cloud.env, "acc_link", NOON))).toBe(1);
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON + 3 * 86_400))).toBe("NO_PLAN");
-    await run(recordPayment(db, "acc_link", paid({ id: "pi_link", item: "Studio", charged: 3900, disputed: true }), NOON));
+    await run(recordPayment(db, "acc_link", paid({ id: "pi_link", item: "Bluebox", charged: 999, disputed: true }), NOON));
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("FROZEN");
     await db.prepare("UPDATE desk SET stopped = 1").run();
     expect(await codeOf(linksAllowed(cloud.env, "acc_link", NOON))).toBe("STOPPED");

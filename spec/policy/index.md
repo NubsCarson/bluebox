@@ -332,7 +332,7 @@ pure def lawWhoSaidNeverIsNotCalled(
 
 ### The same number is called at most five times in a day
 
-Bluebox calls one number at most five times in 24 hours, so that nobody's phone rings all day because of it. Every call that really went out counts, also one that nobody picked up. A try that never left the computer does not count, for example because the iPhone was not there. It counts on this computer for everything that starts calls, and deleting a call changes nothing. The sixth one is not made: Bluebox says so in one sentence, as soon as the number is known, and says what to do instead: call them yourself, or try again tomorrow. Nobody is asked anything.
+Bluebox calls one number at most five times in 24 hours, so that nobody's phone rings all day because of it. Every call that really went out counts, also one that nobody picked up. A try that never left the computer does not count, for example because the iPhone was not there. When no sound came and the Mac cannot say whether it rang, it counts. It counts on this computer for everything that starts calls, and deleting a call changes nothing. The sixth one is not made: Bluebox says so in one sentence, as soon as the number is known, and says what to do instead: call them yourself, or try again tomorrow. Nobody is asked anything.
 
 ```quint
 pure val secondsOfADay = 86400
@@ -482,7 +482,7 @@ pure def lawOnlyAPersonTurnsTheQuestionsOff(asksNow: bool): bool =
 
 ### Secret API keys never leave the keyring, and the record only grows
 
-`SecretApiKey` values reside exclusively in `SecretKeyring` without any declassification path, while public `configuredSecretIds` tracks configured key identifiers. `requireDisclosure` counts for practice calls only: a real call always says first that it is an AI ([Call](../call/)).
+`SecretApiKey` values reside exclusively in `SecretKeyring` without any declassification path, while public `configuredSecretIds` tracks configured key identifiers. `requireDisclosure` counts for practice calls only: a real call always says first for whom it calls, and whoever asks is told that it is an AI ([Call](../call/)).
 
 `evaluateDial` applies the rule for a call and appends an `AuditRecord` with `seq == s.auditLog.length() + 1`, `actionKind == "dial"`, `destination`, `permitted`, and `timestamp == s.clock`. It counts the calls of the last day in this same log: `noteCalled` appends one entry with `actionKind == "called"` when a call really went out. A number that is called stands in the address book from then on. The number, text and kind of call that were started are the ones that are dialed and recorded: Bluebox keeps them in memory, and a stored call that no longer matches is refused. The audit log is strictly sequenced (`seq == index + 1`) and append-only.
 

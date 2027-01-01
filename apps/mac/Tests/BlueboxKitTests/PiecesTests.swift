@@ -5,55 +5,49 @@ import Testing
 
 @testable import BlueboxKit
 
+// spec/mac/index.md, "Story: Use Bluebox like any other app / The menu says what is going on"
 @MainActor
 @Suite struct TheMenuBarItem {
-    private func item(_ board: Switchboard, opened: @escaping @MainActor () -> Void = {}) -> (MenuBarItem, NSMenu) {
-        let item = MenuBarItem(board, picture: { _ in nil }, own: { [NSMenuItem(title: "Quit Bluebox", action: nil, keyEquivalent: "q")] }, showWindow: opened)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        item.menuNeedsUpdate(menu)
-        return (item, menu)
-    }
+    private static let mayBeOnTheLine: Set<Scene> = [.counting, .countingMany, .going, .ringing, .inAMenu, .onHold, .atAMailbox, .talking, .secondOfFour, .betweenTwo, .hangingUp, .hangUpNotProved, .lostTouch]
 
-    // spec/mac/index.md, "Story: Use Bluebox like any other app / The menu says what is going on"
-    @Test func hangUpStandsFirstWheneverSomebodyMayBeOnTheLine() {
-        for scene in Scene.allCases {
-            let rows = Switchboard.showing(scene).menuRows
-            let mayBeOnTheLine: Set<Scene> = [.ringing, .talking, .secondOfFour, .betweenTwo, .hangingUp, .hangUpNotProved, .lostTouch]
-            #expect((rows.dropFirst().first == .press("Hang up", .hangUp)) == mayBeOnTheLine.contains(scene), "\(scene)")
-        }
+    @Test(arguments: Scene.allCases) func theRedOneStandsFirstWheneverSomebodyIsOrWillBeOnTheLine(scene: Scene) {
+        let presses = Switchboard.showing(scene).menuRows().compactMap { if case let .press(_, press, _) = $0 { press } else { nil } }
+        #expect((presses.first == .hangUp) == TheMenuBarItem.mayBeOnTheLine.contains(scene))
+        #expect(presses.suffix(3) == [.newCall, .openWindow, .settings])
     }
 
     @Test func itSaysWhatIsGoingOn() {
         #expect(Switchboard.showing(.empty).menuWords == "Nobody is called yet.")
+        #expect(Switchboard.showing(.counting).menuWords == "Calling Luigi's Pretty Good Pizza")
         #expect(Switchboard.showing(.secondOfFour).menuWords == "On the phone with Hotel Probably Quiet, 2 of 4")
         #expect(Switchboard.showing(.betweenTwo).menuWords == "Next: Hotel Probably Quiet")
         #expect(Switchboard.showing(.hangUpNotProved).menuWords == "Please look at your iPhone.")
-        #expect(Switchboard.showing(.gotIt).menuWords.count <= 60)
+        #expect(Switchboard.showing(.gotItFromMany).menuWords.count <= 60)
     }
 
-    @Test func pressesDoWhatTheySay() async throws {
-        let rig = await Rig().opened().gone(.table)
-        try await rig.until { $0.live?.call != nil }
-        var opened = 0
-        let (item, menu) = item(rig.board) { opened += 1 }
-        func press(_ title: String) throws {
-            item.menuNeedsUpdate(menu)
+    @Test func whatNeedsThePersonIsSaidAndAQuietMacSaysNothing() {
+        #expect(Switchboard.showing(.empty).menuRows(setUpNote: "Two steps left").first == .press("Get this Mac ready for calls", .getReady, note: "Two steps left"))
+        #expect(Switchboard.showing(.doesNotAnswer).menuRows().contains(.press("Start again", .startAgain)))
+        #expect(Switchboard.showing(.hangUpNotProved).menuRows().contains(.press("It's over", .itIsOver)))
+        #expect(Switchboard.showing(.empty).menuRows().first == .head("Answers"))
+        #expect(Switchboard.showing(.empty, earlier: [], isNew: true).menuRows() == [.press("New call", .newCall), .press("Open Bluebox", .openWindow), .press("Settings", .settings)])
+    }
+
+    @Test func pressesSayWhichOneItWas() throws {
+        var pressed: [MenuPress] = []
+        let board = Switchboard.showing(.gotIt)
+        let item = MenuBarItem(board, picture: { _ in nil }) { pressed.append($0) }
+        let menu = NSMenu()
+        item.menuNeedsUpdate(menu)
+        for title in ["Friday at 7:30", "Dog at the gym", "New call"] {
             let row = try #require(menu.items.first { $0.title.hasPrefix(title) })
             _ = (row.target as? NSObject)?.perform(row.action, with: row)
         }
-        #expect(menu.items.first?.isEnabled == false)
+        let errand = try #require(board.errands.first)
+        #expect(pressed == [.show(errand), .use(PretendProgram.usual[1]), .newCall])
         #expect(menu.items.last?.title == "Quit Bluebox")
-        try press("Hang up")
-        try await rig.until(\.isAnswered)
-        #expect(opened == 0)
-        rig.board.back()
-        try press("Dog at the gym")
-        try await rig.until(\.isChecking)
-        try press("Luigi's Pretty Good Pizza: You ended")
-        #expect(rig.board.moment.isAnswered)
-        try press("Call somebody")
-        #expect(opened == 3)
+        #expect(menu.items.first { $0.title == "New call" }?.keyEquivalent == " ")
+        #expect(menu.items.first { $0.title.hasPrefix("Friday at 7:30") }?.subtitle?.hasPrefix("Luigi's Pretty Good Pizza") == true)
     }
 
     @Test func theClock() {
@@ -64,9 +58,30 @@ import Testing
 @MainActor
 @Suite struct TheShortcut {
     @Test func itStandsInAMenuAsPeopleKnowIt() {
-        #expect(Shortcut.usual.words == "⌃⌥B")
+        #expect(Shortcut.usual.words == "⌥Space")
+        #expect(Shortcut.usual.keys == ["⌥", "Space"])
         #expect(Shortcut(letter: "K", key: kVK_ANSI_K, holding: [.command, .shift]).words == "⇧⌘K")
-        #expect(Shortcut.usual.carbonModifiers == UInt32(controlKey | optionKey))
+        #expect(Shortcut(letter: "B", key: kVK_ANSI_B, holding: [.control, .option]).carbonModifiers == UInt32(controlKey | optionKey))
+    }
+
+    private func pressed(_ letter: String, _ key: Int, _ holding: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: holding, timestamp: 0, windowNumber: 0, context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: UInt16(key)))
+    }
+
+    @Test func aKeyThatIsNeededForWritingIsNoShortcut() throws {
+        #expect(try Shortcut(pressed("j", kVK_ANSI_J, [.command, .shift])) == Shortcut(letter: "J", key: kVK_ANSI_J, holding: [.command, .shift]))
+        #expect(try Shortcut(pressed(" ", kVK_Space, .option)) == .usual)
+        #expect(try Shortcut(pressed("j", kVK_ANSI_J, [])) == nil)
+        #expect(try Shortcut(pressed("j", kVK_ANSI_J, .shift)) == nil)
+        #expect(try Shortcut(pressed("\u{F704}", kVK_F1, .control)) == nil)
+    }
+
+    @Test func aChosenOneIsThereAfterTheNextStart() throws {
+        let folder = try Folder()
+        var notebook = Notebook()
+        notebook.shortcut = Shortcut(letter: "K", key: kVK_ANSI_K, holding: [.command, .control])
+        try notebook.write(to: folder.url)
+        #expect(Notebook.read(from: folder.url).shortcut?.words == "⌃⌘K")
     }
 
     /// The press is sent only inside this process. The shortcut itself is one that no keyboard has.
@@ -113,6 +128,19 @@ import Testing
         #expect(Notice.lookAtYourIPhone(who: "Mom").words.contains("Mom"))
     }
 
+    /// Try again is a new Go. Copy never opens the app.
+    @Test func theirButtonsFitTheEnding() {
+        func kind(_ scene: Scene) -> Notice.Kind? {
+            guard case let .answered(errand, outcome) = Switchboard.showing(scene).moment else { return nil }
+            return Notice.answer(errand, outcome).kind
+        }
+        #expect(kind(.gotIt)?.buttons == [.copy, .words])
+        for scene in [Scene.theySaidNo, .nobodyCouldSay, .nobodyPickedUp] { #expect(kind(scene)?.buttons == [.again, .words]) }
+        #expect(Notice.lookAtYourIPhone(who: "Mom").kind == nil)
+        guard case let .answered(errand, outcome) = Switchboard.showing(.gotIt).moment else { return }
+        #expect(Notice.answer(errand, outcome).toCopy == "Luigi's Pretty Good Pizza: Friday at 7:30, table for 4. It is under Rose.")
+    }
+
     @Test func aProcessThatIsNoAppPutsUpNone() {
         #expect(MacNotices() == nil)
     }
@@ -133,10 +161,18 @@ import Testing
             case (.choosing, .choosing): ("choosing", true)
             case (.asking, .asking): ("asking", true)
             case (.refused, .refused): ("refused", true)
-            case let (.checking, .checking(check, nil)): ("checking", check.places.count == 1)
-            case let (.checkingMany, .checking(check, nil)): ("checking", check.places.count == 4)
-            case (.noYes, .checking(_, .some)): ("checking", true)
-            case (.waitingForYes, .waitingForYes): ("waitingForYes", true)
+            case let (.counting, .counting(check, _)): ("counting", check.places.count == 1)
+            case let (.countingMany, .counting(check, _)): ("counting", check.places.count == 4)
+            case (.going, .going): ("going", true)
+            case (.noYes, .notCalled), (.noPhone, .notCalled), (.noInternet, .notCalled), (.noMoney, .notCalled), (.freeCallsAreUp, .notCalled): ("notCalled", true)
+            case (.stillWaiting, .writing(Trouble.stillWaiting)): ("writing", !board.wish.isEmpty)
+            case let (.inAMenu, .calling(live)): ("calling", live.nowOnTheLine == "A menu: pressed 2" && live.staysOn && !live.isRinging)
+            case let (.onHold, .calling(live)): ("calling", live.nowOnTheLine?.hasPrefix("On hold for") == true && live.staysOn && live.onTheWay.count == 2)
+            case let (.atAMailbox, .calling(live)): ("calling", live.nowOnTheLine == "A mailbox answers" && !live.staysOn)
+            case let (.leftAMessage, .answered(errand, .nobodyPickedUp)): ("answered", errand.bigWords(.nobodyPickedUp).hasPrefix("Left a message"))
+            case let (.freeCallUsed, .answered(errand, .gotIt)): ("answered", errand.free?.wasUsed == true)
+            case let (.freeCallNotUsed, .answered(errand, .nobodyPickedUp)): ("answered", errand.free?.wasUsed == false)
+            case (.freeCallOver, .answered(_, .freeCallOver)): ("answered", true)
             case let (.ringing, .calling(live)): ("calling", live.isRinging)
             case let (.talking, .calling(live)): ("calling", live.said.count == 3 && !live.isHangingUp)
             case let (.secondOfFour, .calling(live)): ("calling", live.position == "2 of 4" && live.call != nil)
@@ -157,16 +193,45 @@ import Testing
             #expect(fits, "\(scene) shows \(board.moment)")
             seen.insert(kind)
         }
-        #expect(seen.count == 15)
+        #expect(seen.count == 16)
     }
 
     @Test func aPlayingOneGoesFromAWishToAnAnswer() async throws {
         let board = Switchboard.playing()
         board.wish = .table
         await board.ask().value
-        for _ in 0..<100 where !board.moment.isChecking { await Task.yield(); await board.look() }
+        #expect(board.moment.isCounting)
         await board.go().value
         for _ in 0..<20 where !board.moment.isAnswered { await board.look() }
         #expect(board.moment.isAnswered)
+    }
+}
+
+// spec/mac/updates.md, "Story: Stay fresh without thinking about it / An update never goes in during a call"
+@Suite struct WhenANewerOneGoesIn {
+    @Test func neverDuringACallOrBetweenTwo() {
+        for said in [true, false] {
+            for open in [true, false] {
+                #expect(updateAnswer(lineIsQuiet: false, missionGoesOn: false, personSaidNow: said, windowIsOpen: open, quietMinutes: 60) == .waitsForTheCall)
+                #expect(updateAnswer(lineIsQuiet: true, missionGoesOn: true, personSaidNow: said, windowIsOpen: open, quietMinutes: 60) == .waitsForTheCall)
+            }
+        }
+    }
+
+    @Test func atOnceWhenThePersonSaysSoAndElseInAQuietMoment() {
+        #expect(updateAnswer(lineIsQuiet: true, missionGoesOn: false, personSaidNow: true, windowIsOpen: true, quietMinutes: 0) == .goesInNow)
+        #expect(updateAnswer(lineIsQuiet: true, missionGoesOn: false, personSaidNow: false, windowIsOpen: false, quietMinutes: 10) == .goesInNow)
+        #expect(updateAnswer(lineIsQuiet: true, missionGoesOn: false, personSaidNow: false, windowIsOpen: false, quietMinutes: 9) == .waitsForAQuietMoment)
+        #expect(updateAnswer(lineIsQuiet: true, missionGoesOn: false, personSaidNow: false, windowIsOpen: true, quietMinutes: 60) == .waitsForAQuietMoment)
+    }
+}
+
+// spec/mac/index.md, "Story: See and manage everything without the website / What belongs to this Mac stays on this Mac"
+@Suite struct KeysThatAnotherAppHolds {
+    @Test func anotherOneThatIsFreeIsOffered() {
+        let spare = Shortcut.spare(for: .usual) { $0 != .usual && $0.words != "⌃⌥Space" }
+        #expect(spare?.words == "⌥⇧Space")
+        #expect(Shortcut.spare(for: Shortcut(letter: "B", key: 11, holding: .command)) { _ in true } == .usual)
+        #expect(Shortcut.spare(for: .usual) { _ in false } == nil)
     }
 }

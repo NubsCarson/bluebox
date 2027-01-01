@@ -21,9 +21,10 @@ interface AudioDevice {
 }
 
 export const MICROPHONE_NOT_BACK = "YOUR MICROPHONE IS NOT BACK"
+export const VIRTUAL_MICROPHONES = ["Bluebox Sound", "BlackHole 2ch"] as const
 const HEADSET_LOOK_MS = 500
 const HEADSET_LOOKS = 24
-const VIRTUAL_DEVICE = /blackhole|soundflower|loopback|vb-?cable|virtual|aggregate|zoomaudio|teams audio/i
+const VIRTUAL_DEVICE = /bluebox sound|blackhole|soundflower|loopback|vb-?cable|virtual|aggregate|zoomaudio|teams audio/i
 
 export function parseRoutePair(rawStdout: string): AudioRoute | undefined {
   const trimmed = rawStdout.trim()
@@ -53,13 +54,7 @@ export function parseRoutePair(rawStdout: string): AudioRoute | undefined {
   return undefined
 }
 
-export function whyVirtualMicrophoneIsTaken(current: AudioRoute, virtualMic: string): string | undefined {
-  return current.input === virtualMic
-    ? `This Mac's microphone already is "${virtualMic}", Bluebox's virtual one, so yours could not be given back after a call. Choose your own microphone in System Settings > Sound > Input, then call again.`
-    : undefined
-}
-
-function parseDevices(raw: string): readonly AudioDevice[] {
+function parseDevices(raw: string): readonly AudioDevice[] | undefined {
   try {
     const parsed = JSON.parse(raw) as unknown
     return Array.isArray(parsed)
@@ -69,10 +64,35 @@ function parseDevices(raw: string): readonly AudioDevice[] {
           hasInput: device["hasInput"] === true,
           hasOutput: device["hasOutput"] === true,
         }))
-      : []
+      : undefined
   } catch {
-    return []
+    return undefined
   }
+}
+
+effect function readDevices(route: RouteHelper): readonly AudioDevice[] | undefined {
+  return parseDevices(tryPromise(() => route(["--list"])) catch () => "")
+}
+
+function realDevices(devices: readonly AudioDevice[] | undefined, virtualMic: string): readonly AudioDevice[] {
+  return (devices ?? [])
+    .filter(({ name }) => name !== "" && name !== virtualMic && !VIRTUAL_DEVICE.test(name))
+    .sort((a, b) => Number(b.builtIn) - Number(a.builtIn))
+}
+
+// spec/mac/sound.md, "Story: Speak into a call without another maker's program / Bluebox's own part comes first, and BlackHole still works"
+export effect function virtualMicrophone(route: RouteHelper): string {
+  const devices = (try readDevices(route)) ?? []
+  return VIRTUAL_MICROPHONES.find((name) => devices.some((device) => device.name === name && device.hasInput)) ?? VIRTUAL_MICROPHONES[1]
+}
+
+// spec/mac/sound.md, "Story: Speak into a call without another maker's program / A Mac without another microphone can call too"
+export effect function audioToGiveBack(route: RouteHelper, current: AudioRoute, virtualMic: string): AudioRoute {
+  if (current.input !== virtualMic) {
+    return current
+  }
+  const real = realDevices(try readDevices(route), virtualMic).find((device) => device.hasInput)
+  return { input: real?.name ?? current.input, output: current.output }
 }
 
 effect function whySwitchFailed(route: RouteHelper, next: AudioRoute): string | undefined {
@@ -92,15 +112,18 @@ export effect function giveAudioBack(route: RouteHelper, previous: AudioRoute, v
   if (failure === undefined) {
     return { route: previous, problem: "" }
   }
-  const devices = parseDevices(tryPromise(() => route(["--list"])) catch () => "").filter((device) => isReal(device.name))
+  const listed = try readDevices(route)
+  const devices = realDevices(listed, virtualMic)
+  if (previous.input === virtualMic && listed !== undefined && !devices.some((device) => device.hasInput)) {
+    return { route: previous, problem: "" }
+  }
   const readNow = effect () => parseRoutePair(tryPromise(() => route(["--json"])) catch () => "")
   let now = (try readNow()) ?? { input: virtualMic, output: previous.output }
-  const builtInFirst = [...devices].sort((a, b) => Number(b.builtIn) - Number(a.builtIn))
-  const inputs = [previous.input, ...builtInFirst.filter((device) => device.hasInput).map((device) => device.name)]
+  const inputs = [previous.input, ...devices.filter((device) => device.hasInput).map((device) => device.name)]
   const outputs = [
     previous.output,
     ...(isReal(now.output) ? [now.output] : []),
-    ...builtInFirst.filter((device) => device.hasOutput).map((device) => device.name),
+    ...devices.filter((device) => device.hasOutput).map((device) => device.name),
   ]
   for (const input of new Set(inputs)) {
     if (input !== virtualMic && (try switchRoute(route, { input, output: now.output }))) {
@@ -130,7 +153,7 @@ export effect function waitForOldAudio(route: RouteHelper, previous: AudioRoute,
     if (now.input !== given.input || now.output !== given.output) {
       return now
     }
-    const devices = parseDevices(tryPromise(() => route(["--list"])) catch () => "")
+    const devices = (try readDevices(route)) ?? []
     const isBack = [previous.input, previous.output].every((name) => devices.some((device) => device.name === name))
     if (isBack && (try switchRoute(route, previous))) {
       return previous

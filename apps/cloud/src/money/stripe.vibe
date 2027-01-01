@@ -1,13 +1,16 @@
 // spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
-import { utf8Encode } from "@bluebox/core"
+import { utf8Encode, type KeepGoingProblem } from "@bluebox/core"
 import { standInAddress, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { anyHmacMatches, sendToStripe } from "./platform.ts"
+import { anyHmacMatches, pathPart, sendToStripe } from "./platform.ts"
 
 const STRIPE_ADDRESS = "https://api.stripe.com"
 const STRIPE_VERSION = "2026-12-16.endive"
 const SIGNATURE_SECONDS = 300
 const MOST_PAGES = 100
+const ASKED_AT_MOST = 4
+const SHORT_WAIT_MS = 400
+const WORTH_ASKING_AGAIN: ReadonlySet<number> = new Set([409, 429])
 
 type Fields = Readonly<Record<string, string>>
 
@@ -29,13 +32,31 @@ export schema Price {
   recurring: { interval: string, interval_count: Whole } | null
 }
 
+schema Outcome {
+  type: string
+  reason: string | null
+}
+
+export schema StoppedCharge {
+  id: string
+  customer: string | null
+  outcome: Outcome | null
+}
+
 export schema PaymentIntent {
   id: string
   status: string
   amount_received: Whole
   currency: string
   customer: string | null
-  latest_charge: { amount_refunded: Whole } | null
+  created: Whole
+  latest_charge: {
+    id: string,
+    amount_refunded: Whole,
+    calculated_statement_descriptor?: string | null,
+    customer: string | null,
+    outcome: Outcome | null
+  } | null
 }
 
 export schema InvoicePayment {
@@ -48,7 +69,10 @@ schema InvoiceLine {
   quantity: Whole | null
   period: { end: Whole }
   pricing: { price_details?: { price: string } | null } | null
-  parent: { subscription_item_details?: { proration: boolean } | null } | null
+  parent: {
+    subscription_item_details?: { proration: boolean } | null,
+    invoice_item_details?: { proration: boolean } | null
+  } | null
 }
 
 export schema Invoice {
@@ -59,6 +83,16 @@ export schema Invoice {
   lines: { data: readonly InvoiceLine[], has_more: boolean }
 }
 
+export schema Bill {
+  id: string
+  status: string | null
+}
+
+export schema Customer {
+  id: string
+  invoice_settings: { default_payment_method: string | null } | null
+}
+
 schema SessionLine {
   quantity: Whole | null
   price: Named | null
@@ -67,6 +101,7 @@ schema SessionLine {
 export schema CheckoutSession {
   id: string
   object: string
+  status: string | null
   url: string | null
   amount_total: Whole | null
   payment_intent: string | null
@@ -81,6 +116,7 @@ export schema Subscription {
   status: string
   cancel_at: Whole | null
   cancel_at_period_end: boolean
+  default_payment_method: string | null
 }
 
 export schema Reversal {
@@ -93,6 +129,7 @@ export schema Reversal {
 export schema ToldAbout {
   id?: string
   object?: string
+  status?: string | null
   payment_intent?: string | null
   invoice?: string | null
   customer?: string | null
@@ -112,14 +149,14 @@ export function paymentsAreTests(env: Env): boolean {
   return /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY ?? "")
 }
 
-export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
-  env: Env,
-  shape: S,
-  method: "GET" | "POST" | "DELETE",
-  path: string,
-  fields: Fields = {},
-  onceKey?: string,
-): S["Type"]!Refused!S["DecodingServices"] {
+type Method = "GET" | "POST" | "DELETE"
+
+interface StripeAnswer {
+  readonly status: number
+  readonly body: unknown
+}
+
+effect function reachStripe(env: Env, method: Method, path: string, fields: Fields, onceKey: string | undefined): StripeAnswer!Refused {
   const address = env.CLOUD_STRIPE_API ? standInAddress(env.CLOUD_STRIPE_API) : STRIPE_ADDRESS
   if (address === undefined || !env.STRIPE_SECRET_KEY) {
     throw new Refused({ code: "NOT_OPEN" })
@@ -130,18 +167,35 @@ export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
     "stripe-version": STRIPE_VERSION,
     ...(onceKey === undefined ? {} : { "idempotency-key": onceKey }),
   }
-  const answer =
-    tryPromise(() =>
-      sendToStripe({
-        url: `${address}${path}${method === "GET" && form !== "" ? `?${form}` : ""}`,
-        method,
-        headers,
-        ...(method === "POST" ? { form } : {}),
-      }),
-    ) catch effect () => {
-      try logWarning(`Stripe did not answer ${method} ${path}`)
-      throw new Refused({ code: "STRIPE_SILENT" })
+  for (let asked = 1; ; asked += 1) {
+    const answer =
+      tryPromise(() =>
+        sendToStripe({
+          url: `${address}${path}${method === "GET" && form !== "" ? `?${form}` : ""}`,
+          method,
+          headers,
+          ...(method === "POST" ? { form } : {}),
+        }),
+      ) catch effect () => {
+        try logWarning(`Stripe did not answer ${method} ${path}`)
+        throw new Refused({ code: "STRIPE_SILENT" })
+      }
+    if (!WORTH_ASKING_AGAIN.has(answer.status) || asked === ASKED_AT_MOST) {
+      return answer
     }
+    try sleep(`${SHORT_WAIT_MS * asked} millis`)
+  }
+}
+
+export effect function askStripe<S extends Schema.ConstraintDecoder<unknown>>(
+  env: Env,
+  shape: S,
+  method: Method,
+  path: string,
+  fields: Fields = {},
+  onceKey?: string,
+): S["Type"]!Refused!S["DecodingServices"] {
+  const answer = try reachStripe(env, method, path, fields, onceKey)
   if (answer.status !== 200) {
     try logWarning(`Stripe answered ${answer.status} to ${method} ${path}`)
     throw new Refused({ code: "STRIPE_SILENT" })
@@ -172,6 +226,33 @@ export effect function listStripe<S extends Schema.ConstraintDecoder<{ readonly 
   }
   try logWarning(`Stripe has too many answers to GET ${path}`)
   throw new Refused({ code: "STRIPE_SILENT" })
+}
+
+const NEEDS_THE_PERSON: ReadonlySet<unknown> = new Set(["authentication_required", "invoice_payment_intent_requires_action"])
+
+// spec/cloud/keep.md, "Story: Let it go on before my minutes run out / What broke off in the middle is finished later, and nobody pays twice"
+export effect function payBill(env: Env, billId: string, card: string, onceKey: string): ("Paid" | KeepGoingProblem)!Refused {
+  const path = `/v1/invoices/${pathPart(billId)}`
+  const { status, body } = try reachStripe(env, "POST", `${path}/pay`, { off_session: "true", payment_method: card }, onceKey)
+  if (status === 402) {
+    const { error } = (body ?? {}) as { readonly error?: { readonly code?: unknown, readonly decline_code?: unknown } }
+    return NEEDS_THE_PERSON.has(error?.code) || NEEDS_THE_PERSON.has(error?.decline_code) ? "NeedsYou" : "CardSaidNo"
+  }
+  if ((try askStripe(env, Bill, "GET", path)).status === "paid") {
+    return "Paid"
+  }
+  try logWarning(`Stripe answered ${status} to the payment of a bill`)
+  throw new Refused({ code: "STRIPE_SILENT" })
+}
+
+export effect function takeBack(env: Env, billId: string): void!Refused {
+  const path = `/v1/invoices/${pathPart(billId)}`
+  const { status } = try askStripe(env, Bill, "GET", path)
+  if (status === "draft") {
+    try askStripe(env, Named, "DELETE", path)
+  } else if (status === "open" || status === "uncollectible") {
+    try askStripe(env, Named, "POST", `${path}/void`)
+  }
 }
 
 export effect function signedByStripe(

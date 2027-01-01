@@ -1,10 +1,11 @@
 // spec/cloud/free.md, "Story: Try one real call before I pay"
 import fs from "node:fs";
 import path from "node:path";
+import { IPHONE_WORDS } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { writeCallNote } from "../src/call-note.ts";
-import { FREE_CALL_OVER_OUTCOME, NOBODY_PICKED_UP_OUTCOME, NO_PHONE_OUTCOME, THEY_HUNG_UP_OUTCOME, TROUBLE_OUTCOME, ensureLiveCallRecord } from "../src/context.ts";
+import { FREE_CALL_OVER_OUTCOME, NOBODY_PICKED_UP_OUTCOME, THEY_HUNG_UP_OUTCOME, TROUBLE_OUTCOME, ensureLiveCallRecord } from "../src/context.ts";
 import { MARK_AS_FREE, freeNoteIn, sayWhatWasNotSaidYet } from "../src/free-call.ts";
 import { describeCallEnds } from "../src/home-calls.ts";
 import { connectHosted, needHostedAccess } from "../src/hosted.ts";
@@ -53,7 +54,7 @@ describe('this Mac and its free call (spec/cloud/free.md, "Story: Try one real c
           cloud.freeCall = { answer, tries_left: 0 };
           expect(await key(), answer).toMatchObject({ problem, freeCall: { answer } });
         }
-        cloud.plan = "Starter";
+        cloud.plan = "Bluebox";
         cloud.left = 9_000_000;
         expect(await key()).toMatchObject({ voice: "Me", left: 9_000_000, problem: null, freeCall: null });
       });
@@ -62,7 +63,7 @@ describe('this Mac and its free call (spec/cloud/free.md, "Story: Try one real c
 
   test('before a free call its goodbye is there as sound, and a person with a plan does not pay for that line (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
     await withHostedDir(async (dir, cloud) => {
-      const open = () => openHostedCall({ dataDir: dir, voiceId: "", callerName: "Rose", goodbyes: [], begin: () => Promise.resolve({ callerName: "Rose", words: "Hi, I'm an AI, calling for Rose. Is it open?", asks: true }) });
+      const open = () => openHostedCall({ dataDir: dir, voiceId: "", callerName: "Rose", goodbyes: [], begin: () => Promise.resolve({ callerName: "Rose", words: "Hi, I'm calling for Rose. Is it open?", asks: true }) });
       const spoken = () => cloud.of("/tts/bytes").map(({ text }) => text);
       const paid = await open();
       paid.close();
@@ -81,7 +82,7 @@ describe('when the free call is over (spec/cloud/free.md, "Story: Try one real c
     ["the three minutes were over", FREE_CALL_OVER_OUTCOME, SAID, GOOD, true],
     ["only a machine answered", THEY_HUNG_UP_OUTCOME, ["Please leave a message."], A_MACHINE, false],
     ["nobody picked up", NOBODY_PICKED_UP_OUTCOME, [], "", false],
-    ["the iPhone was not there", NO_PHONE_OUTCOME, [], "", false],
+    ["the iPhone was not there", IPHONE_WORDS.NotReached, [], "", false],
     ["our service broke", `${TROUBLE_OUTCOME}: it did not answer`, SAID, GOOD, false],
   ] as const)('%s: the service hears whether somebody was reached (spec/cloud/free.md, "Story: Try one real call before I pay")', async (_, outcome, theirs, note, reached) => {
     await withHostedDir((dir, cloud) =>

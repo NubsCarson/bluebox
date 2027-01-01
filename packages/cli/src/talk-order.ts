@@ -1,9 +1,9 @@
 // spec/call/talk.md, "Story: Talk in a call like somebody who listens"
-import { TalkRules } from "@bluebox/core";
+import { Call, TalkRules } from "@bluebox/core";
 
 const MOST_PIECES_TO_WAIT_FOR = 2;
 
-export type WhenToBegin = "now" | "only-if-quiet" | "wait-for-quiet";
+export type WhenToBegin = "now" | "only-if-quiet" | "wait-for-quiet" | "into-the-silence";
 
 export interface SpeechEvent {
   readonly type?: string;
@@ -31,6 +31,7 @@ export interface TalkOrder {
   readonly opening: () => "waits" | "is-given" | "is-over";
   readonly open: (evenIfTheyTalk: boolean) => void;
   readonly say: (words: string) => void;
+  readonly fillTheSilence: (words: string, silentMs: number) => void;
   readonly sayInstead: (words: string, isTheLast: boolean) => void;
   readonly theyStopped: () => void;
   readonly heard: (words: string, hello?: string) => void;
@@ -54,6 +55,7 @@ interface Speech {
   readonly words: string;
   readonly answer: Answer | undefined;
   readonly isTheOpening: boolean;
+  readonly isAFiller: boolean;
   hasBegun: boolean;
 }
 
@@ -68,6 +70,7 @@ export function createTalkOrder(host: TalkHost): TalkOrder {
   let inTheEars = 0;
   let waitedFor = 0;
   let wasTalkedOver = false;
+  let hasFilled = false;
 
   const move = (event: Parameters<typeof TalkRules.step>[1]): boolean => {
     if (!TalkRules.enabled(talk, event)) return false;
@@ -76,7 +79,7 @@ export function createTalkOrder(host: TalkHost): TalkOrder {
   };
 
   const give = (words: string, when: WhenToBegin, answer?: Answer, isTheOpening = false) => {
-    given = [...given, { id: host.speak(words, when), words, answer, isTheOpening, hasBegun: false }];
+    given = [...given, { id: host.speak(words, when), words, answer, isTheOpening, isAFiller: when === "into-the-silence", hasBegun: false }];
   };
 
   const writeDown = ({ said }: Answer) => {
@@ -162,6 +165,7 @@ export function createTalkOrder(host: TalkHost): TalkOrder {
     else {
       unanswered = [];
       wasTalkedOver = false;
+      hasFilled = false;
     }
     if (answer === undefined) {
       host.weSaid(speech.words, false);
@@ -190,6 +194,7 @@ export function createTalkOrder(host: TalkHost): TalkOrder {
       if (afterTheOpening.length > 0) open(true);
       return;
     }
+    if (speech.isAFiller) hasFilled = false;
     if (speech.answer === undefined || speech.answer.isDropped) return;
     wasTalkedOver = true;
     throwAway();
@@ -200,6 +205,13 @@ export function createTalkOrder(host: TalkHost): TalkOrder {
     opening: () => (talk.opening === "OpeningIsOver" ? "is-over" : isOpeningGiven ? "is-given" : "waits"),
     open,
     say,
+    // spec/call/index.md, "Story: Gate recording persistence on consent and terminate or kill calls safely / Nobody on a real line is left in silence when the hosted service stops answering"
+    fillTheSilence: (words, silentMs) => {
+      const isWaitedFor = inTheEars > 0 || talk.answered < talk.heard;
+      if (talk.opening !== "OpeningIsOver" || !isWaitedFor || !Call.saysOneMoment(Math.round(silentMs / 1000), false, hasFilled)) return;
+      hasFilled = true;
+      give(words, "into-the-silence");
+    },
     sayInstead: (words, isTheLast) => {
       throwAway();
       if (isTheLast || talk.opening !== "OpeningIsOver" || !move({ type: "makeAnAnswer" })) {

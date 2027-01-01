@@ -8,7 +8,7 @@ An account is one person, known by an email address. Signing in needs no account
 
 ### A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open
 
-While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes for each mailbox, however its address is written, for each visitor, for the whole network a visitor comes from, for new people together and for everybody together. The owner is told when half of the codes for new people are gone, and when one of the last two limits is reached.
+While sign-ups are closed only people who already have an account, people whom the owner let in, and the owner of the service can sign in. The page says the same thing in every case, so nobody can learn who has an account. The code goes only to the address that asked. It has eight letters and digits, so nobody can guess it. There is a limit on codes [for each mailbox](#a-stranger-cannot-use-up-a-persons-sign-in-codes), however its address is written, for each visitor, for the whole network a visitor comes from, for new people together and for everybody together. The owner is told when half of the codes for new people are gone, and when one of the last two limits is reached.
 
 ```quint
 type CodeStatus = CodeOpen | CodeUsed | CodeDead
@@ -166,9 +166,42 @@ pure val eval_witness_sometimesFiveWrongTriesEndACode = (
 )
 ```
 
+### A stranger cannot use up a person's sign-in codes
+
+Codes are counted for each mailbox and network together, five an hour and fifteen a day, and for each mailbox alone, fifteen an hour and forty-five a day. So one stranger who asks again and again for another person's address reaches their own limit and leaves codes for that person. A browser that has signed in to an account before is counted by itself, so nobody else can keep the person out there, however many computers they use. All such browsers of one mailbox together may ask as often as all strangers together. So one person who signs in with ever new browsers cannot use up the letters for everybody. That browser is known by a second cookie. It holds no address, signs nobody in, stays for a year, and goes when the account is deleted.
+
+One mailbox can be written in several ways. What stands behind a plus sign does not count, and neither does the second name of a mail company, like googlemail.com for gmail.com. Dots do not count at Gmail. At every other company ann.b and annb can be two people, so there they are two mailboxes.
+
+```quint
+pure val codesPerAsker = 5
+pure val codesPerMailbox = 15
+pure val codesPerAskerADay = 15
+pure val codesPerMailboxADay = 45
+pure val askedHereValues = Set(0, 4, 5, 6)
+pure val askedByAllValues = Set(0, 5, 14, 15, 1000)
+pure val askedByOwnBrowsersValues = Set(0, 5, 14, 15, 1000)
+
+pure def mayAskAgain(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool = {
+  val askedTogether = if (knownBrowser) askedByOwnBrowsers else askedByAll
+  askedHere < codesPerAsker and askedTogether < codesPerMailbox
+}
+
+pure def lawStrangersNeverUseUpAKnownBrowser(askedByAll: int): bool =
+  mayAskAgain(true, 0, askedByAll, 0)
+
+pure def lawOneStrangerLeavesCodesForThePerson(askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByAll <= codesPerAsker implies mayAskAgain(false, 0, askedByAll, askedByOwnBrowsers)
+
+pure def lawNobodyAsksWithoutEnd(knownBrowser: bool, askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedHere >= codesPerAsker implies not(mayAskAgain(knownBrowser, askedHere, askedByAll, askedByOwnBrowsers))
+
+pure def lawNewBrowsersAreNotNewPeople(askedHere: int, askedByAll: int, askedByOwnBrowsers: int): bool =
+  askedByOwnBrowsers >= codesPerMailbox implies not(mayAskAgain(true, askedHere, askedByAll, askedByOwnBrowsers))
+```
+
 ### An address stands in line once, and only the owner lets somebody in while sign-ups are closed
 
-Who wants to come later leaves an email address, and nothing else. The answer is the same for every address, so nobody learns who is in line or who has an account. An address that is already in line, was let in, or has an account is not written down a second time. One mailbox has one place, however its address is written, by the same rule as for codes: so dots, anything behind a plus sign and the second name of a mail company, like googlemail.com for gmail.com, make no second place. One network puts at most 40 addresses in line a day, and all networks together 20,000. After that the page says: try again tomorrow.
+Who wants to come later leaves an email address, and nothing else. The answer is the same for every address, so nobody learns who is in line or who has an account. An address that is already in line, was let in, or has an account is not written down a second time. One mailbox has one place, however its address is written, by [the same rule as for codes](#a-stranger-cannot-use-up-a-persons-sign-in-codes). One network puts at most 40 addresses in line a day, and all networks together 20,000. After that the page says: try again tomorrow.
 
 The owner page shows how many people are in line. One press lets the ten in who have waited longest. The owner can also type an address and invite somebody who never stood in line. Both open an account while sign-ups are closed, for this address only. While everything is stopped, or payments are still tests, nobody can be let in, and an invitation waits.
 
@@ -335,7 +368,7 @@ pure def lawAnErrorOfTheCompanyCountsAtOnce(companyErrors: int, unclearAddresses
 
 ### A key belongs to one account for ever and never works again once it is removed
 
-This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A person's own Mac gets its key without anybody copying one. The program on the Mac keeps a secret and shows our page only the hash of it. The signed-in person says on the page that this is their Mac, and the page hands a short code of ten letters and digits, which belongs to this hash, back to the program on the same Mac. The page never shows the code. The program trades the code and its secret for a new key and says whose account it is. Without the secret the code is worth nothing. It works once, for ten minutes, and a new code, signing out everywhere or closing the account ends it. That key stands in the list like the others and can be removed at once. It is the only kind of key that counts as the person's own Mac, which may also [look after their voices](./voices.md). A key that was shown on a page to be copied never becomes one. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. With a key a program can also read how much money is left, which plan with calls is open and until when it is paid, and whether the [free call](./free.md) is still there. Only the person's own Mac also reads the email address of the account. Reading that changes nothing and costs nothing.
+This covers the keys agents use, passkeys, and the key a person's own computer uses to connect a link. A key is shown once when it is made. The service keeps only its SHA-256 hash. A person's own Mac gets its key without anybody copying one. The program on the Mac keeps a secret and shows our page only the hash of it. The signed-in person says on the page that this is their Mac, and the page hands a short code of ten letters and digits, which belongs to this hash, back to the program on the same Mac. The page never shows the code. The program trades the code and its secret for a new key and says whose account it is. When this account has neither a plan nor the free call, the same page goes on to the plans. Without the secret the code is worth nothing. It works once, for ten minutes, and a new code, signing out everywhere or closing the account ends it. That key stands in the list like the others and can be removed at once. It is the only kind of key that counts as the person's own Mac, which may also [look after their voices](./voices.md). A key that was shown on a page to be copied never becomes one. Making a key, asking for such a code or adding a passkey needs a sign-in from the last hour, so a stolen session cannot make a way in that lasts. A sign-in or a key is looked at when the whole request has arrived, not when it began. So a request that waits halfway does nothing once its key was removed or its person signed out. With a key a program can also read how much money is left, which plan with calls is open and until when it is paid, and whether the [free call](./free.md) is still there. Only the person's own Mac also reads the email address of the account. Reading that changes nothing and costs nothing.
 
 ```quint
 pure def canMakeKey(s: Access, keyId: str, account: str): bool =

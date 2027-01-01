@@ -8,7 +8,7 @@ import { normalizePhoneNumber } from "@bluebox/core";
 import { findAreas } from "./areas.mjs";
 import { inspect, rehearse } from "./check.mjs";
 import { fetchGroups, isHere, newestRelease, openRelease } from "./release.mjs";
-import { closeList, databaseOf, makeDatabase, markOf, openList, sendList } from "./send.mjs";
+import { closeList, databaseOf, idOf, makeDatabase, markOf, openList, sendList } from "./send.mjs";
 import { inOneGo, openStage, sortOut, takeGroup } from "./stage.mjs";
 import { writeFiles } from "./write.mjs";
 
@@ -22,7 +22,7 @@ const USAGE = `node apps/cloud/places/load/load.mjs STEP --folder DIR [--release
   open    Opens the new database after everything arrived. The old one stays as it is.
   close   Closes it again. The next publish then connects the month before.
   --local     With send: into the pretend Cloudflare on this computer.
-  --database  With send and open: another name than bluebox-places-YYYY-MM-DD.
+  --database  With send and open: another name than bluebox-places-YYYY-MM-DD-N.
   --region is only for trying. Such a list never opens.
 A file unwanted.txt in DIR, one number in each line, keeps numbers out whose owner asked for it. It counts for every month.`;
 const ROWS_WRITTEN_A_PLACE = 2.5;
@@ -137,6 +137,7 @@ async function main() {
   const name = values.database ?? databaseOf(release);
   const target = [name, values.local ? "--local" : "--remote"];
   if (step === "send") {
+    let database = `local ${name}`;
     if (values.local) {
       const config = path.join(folder, "wrangler.json");
       fs.writeFileSync(config, JSON.stringify({ name: "bluebox-places-try", compatibility_date: "2026-11-01", d1_databases: [{ binding: "PLACES", database_name: name, database_id: name }] }));
@@ -148,14 +149,16 @@ async function main() {
       const answer = await line.question('Type "send" to start: ');
       line.close();
       if (answer !== "send") return say("Nothing was sent.");
-      makeDatabase({ wrangler: runWrangler, name });
+      database = makeDatabase({ wrangler: runWrangler, name });
     }
     const files = list.files.length;
-    sendList({ folder, list, wrangler: runWrangler, target, say: (done) => say(`Sent ${done} of ${files}`) });
+    sendList({ folder, list, database, wrangler: runWrangler, target, say: (done) => say(`Sent ${done} of ${files}`) });
     return say("Everything arrived. Next: open");
   }
   if (step === "open") {
-    openList({ folder, list, before, wrangler: runWrangler, target });
+    const database = idOf({ wrangler: runWrangler, name });
+    if (database === undefined) throw new Error(`There is no database ${name}. Run the step send first.`);
+    openList({ folder, list, before, database, wrangler: runWrangler, target });
     keepList(folder, { ...list, openedAt: new Date().toISOString() });
     return say(`${name} is open. The next publish connects it. Until then the old one answers. Keep the old one for a week, then delete it.`);
   }

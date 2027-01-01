@@ -12,7 +12,7 @@ The person writes who and what, or an AI app they connected does it for them. Wh
 
 One question may come back, and only when the call is useless without the answer: who, which town, which one of several places with the same name, the phone number, the day of a booking, or the name of the person. When something is still missing after that, Bluebox says what, and nothing is asked again. One line that says both is enough, in either place. A business that was not found is said, with its name, so the person can look it up. What is said to a stranger is clean everyday language, whatever the person typed.
 
-What is refused is refused before anything else, also when no account is connected yet: somebody in danger must read at once that they have to call 911 themselves.
+What is refused is refused before anything else, also when no account is connected yet: somebody in danger must read at once that they have to call 911 themselves. Fixed words know the usual sentences without an account. Then the brain answers one question about every wish, before anything is looked up or called: is somebody in danger now? Its yes is enough, and who writes about harming themselves reads the number 988.
 
 An ordinary wish is never refused, whatever it is about, in whatever language and spelling: a complaint, a late refund, a doctor, a landlord, an old friend, something to sell. Bluebox refuses four things only, and says what it can do instead: threatening or harassing somebody, following somebody or finding out where they are behind their back, pretending to be a person, and calling people to advertise. [One place](../policy/) decides that for a wish and for every other way to start a call. Code decides first. The brain can add a no from the same list and can never take one away. Bluebox also calls no number that is forbidden, that said never to call again, or that it called five times in the last day. Among the places it found itself it leaves such a number out.
 
@@ -39,7 +39,7 @@ pure def lawOnlyAWholeWishIsShown(isRefused: bool, isMissing: bool, hasAsked: bo
 
 ### What was found is called: the only one, the one with that name, or all of a kind
 
-When Bluebox looked a place up itself, it calls it without asking whether that is the right one. When the person wants any place of a kind, such as a plumber or a hotel, the places found are called one after the other, at most five. When a place was named and one of those found has this name, that one is called. Only when several fit the name, or none does, the person picks.
+When Bluebox looked a place up itself, it calls it without asking whether that is the right one. When the person wants any place of a kind, such as a plumber or a hotel, the places found are called one after the other, at most five. When a place was named and one of those found has this name, that one is called. Only when several fit the name, or none does, the person picks. A place that the search only guessed, because nothing has the words as they were written, is never called unasked. That holds when it is the only one, and also when any place of a kind will do: a guess for "gas leak repair" can be a coffee shop. Each guess says so on the screen: "Not sure this fits."
 
 ```quint
 type AfterFinding = CallThisOne | CallThemAll | AskWhichOne
@@ -47,16 +47,20 @@ type AfterFinding = CallThisOne | CallThemAll | AskWhichOne
 pure val foundValues = Set(1, 2, 5)
 pure val withThisNameValues = Set(0, 1, 2)
 
-pure def afterFinding(found: int, withThisName: int, anyWillDo: bool): AfterFinding =
-  if (anyWillDo) CallThemAll
-  else if (found == 1 or withThisName == 1) CallThisOne
+pure def afterFinding(found: int, withThisName: int, anyWillDo: bool, isAGuess: bool): AfterFinding =
+  if (isAGuess) AskWhichOne
+  else if (anyWillDo) CallThemAll
+  else if (withThisName == 1 or found == 1) CallThisOne
   else AskWhichOne
 
 pure def lawTheOnlyPlaceIsNeverAskedAbout(withThisName: int, anyWillDo: bool): bool =
-  afterFinding(1, withThisName, anyWillDo) != AskWhichOne
+  afterFinding(1, withThisName, anyWillDo, false) != AskWhichOne
 
-pure def lawAnyPlaceOfAKindIsNeverAskedAbout(found: int, withThisName: int): bool =
-  afterFinding(found, withThisName, true) == CallThemAll
+pure def lawAGuessIsNeverCalledUnasked(found: int, withThisName: int, anyWillDo: bool): bool =
+  afterFinding(found, withThisName, anyWillDo, true) == AskWhichOne
+
+pure def lawASurePlaceOfAKindIsNeverAskedAbout(found: int, withThisName: int): bool =
+  afterFinding(found, withThisName, true, false) == CallThemAll
 ```
 
 ### Only the newest wish can go, with its places and words as they were shown, and it goes once

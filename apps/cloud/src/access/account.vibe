@@ -6,7 +6,7 @@ import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { dropLink, viewLinks } from "../links/links.vibe"
-import { markOf } from "./marks.vibe"
+import { mailboxOf, markOf } from "./marks.vibe"
 import { newConnectCode, newId, newSecret, readConnectCode } from "./secrets.ts"
 
 const NAME_LETTERS = 80
@@ -249,7 +249,7 @@ export effect function closeAccess(env: Env, accountId: string, now: number): vo
   const { DB: db } = env
   const links = try viewLinks(env, accountId, now)
   const account = try one<{ readonly email: string | null }>(db, "SELECT email FROM accounts WHERE id = ?", accountId)
-  const mark = typeof account?.email === "string" ? try markOf(db, account.email) : null
+  const mark = typeof account?.email === "string" ? try markOf(db, mailboxOf(account.email)) : null
   const inAccount = "IN (SELECT id FROM projects WHERE account_id = ?)"
   try together(db, [
     sql(

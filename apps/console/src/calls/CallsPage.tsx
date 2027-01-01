@@ -28,7 +28,7 @@ const NEEDS = [
 ] as const;
 
 const RULES = [
-  `It says that it is an AI before anything else. The first words are: ${SAID_FIRST}`,
+  `It says first for whom it calls: ${SAID_FIRST} If they ask, it says it's an AI.`,
   "It calls when you press Go, and only then. You see who it calls and what it asks, and one button stops it at any moment.",
   "You see every word on your screen, and you can hang up at any time.",
   `After ${String(Call.longestCallMinutes)} minutes it says goodbye and hangs up.`,
@@ -52,13 +52,12 @@ function Hosted({ children }: { readonly children: (progress: Progress) => React
   const person = useResource(account);
   const theirs = useResource(voices);
   const money = useResource(wallet);
-  const plan = money?.ok === true && money.gives.plan.open ? money.gives.plan.item : null;
   return person === null || theirs === null || money === null
     ? null
     : children({
         person: person.ok ? person.gives : null,
         hasVoice: theirs.ok && firstVoice(theirs.gives.voices.length, theirs.gives.ready.length) !== "MakesOneFirst",
-        hasPlan: plan !== null && Plans.voicesIncluded(plan) > 0,
+        hasPlan: money?.ok === true && money.gives.plan.open,
         hasFreeCall: money.ok && money.gives.freeCall.answer !== "ItIsUsedUp" && money.gives.freeCall.answer !== "NoFreeCalls",
       });
 }
@@ -131,7 +130,7 @@ function StillMissing({ progress: { hasVoice, hasPlan, hasFreeCall } }: { readon
         {mayCall ? null : (
           <li className="flex flex-wrap items-center justify-between gap-3">
             A plan, so that you have minutes
-            <LinkButton href="/plans">See the plans</LinkButton>
+            <LinkButton href="/plans">See the price</LinkButton>
           </li>
         )}
       </ul>
@@ -219,13 +218,13 @@ function HowToStart({ here, progress: { person, hasPlan, hasFreeCall } }: { read
             )}
           </StartStep>
           {needsAPlan || hasPlan ? (
-            <StartStep number={2} title="Pick a plan" done={hasPlan}>
+            <StartStep number={2} title="Get the plan" done={hasPlan}>
               <p>
-                Plans start at {priceOf("Starter")}. That is {aboutCallMinutes(Plans.creditMicros("Starter"))}.
+                {priceOf("Bluebox")}. That is {aboutCallMinutes(Plans.creditMicros("Bluebox"))}.
               </p>
               {!mayPress || hasPlan ? null : (
                 <LinkButton href="/plans" strong size="lg">
-                  See the plans
+                  See the price
                 </LinkButton>
               )}
             </StartStep>
@@ -291,7 +290,7 @@ function Begin({ here }: { readonly here: Surroundings }) {
 }
 
 function AllAboutCalls({ here, toStart }: { readonly here: Surroundings; readonly toStart: boolean }) {
-  const starter = Plans.creditMicros("Starter");
+  const plan = Plans.creditMicros("Bluebox");
   return (
     <>
       <div className="grid items-center gap-10 md:grid-cols-[1.15fr_1fr] md:gap-14">
@@ -319,7 +318,7 @@ function AllAboutCalls({ here, toStart }: { readonly here: Surroundings; readonl
               After the free one a call costs about {CALL_MINUTE_PRICE} a minute. That is all you pay us. For your phone company it is a normal call from your iPhone, so your phone plan counts it like any other call.
             </p>
             <p className="text-muted-foreground">
-              {dollars(starter)} is {aboutCallMinutes(starter)}. <a href="/plans">See the plans</a>
+              {dollars(plan)} is {aboutCallMinutes(plan)}. <a href="/plans">See the price</a>
             </p>
           </div>
           <div className="flex flex-col gap-5">

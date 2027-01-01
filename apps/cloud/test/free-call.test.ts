@@ -148,7 +148,7 @@ describe("The first call", () => {
     expect([await speaks(ben, own), await speaks(ben)]).toEqual(["NO_PLAN", ""]);
     const voices = (await (await cloud.fetch("/v1/voices", { headers: { ...ben.headers } })).json()) as { readonly data: readonly Readonly<Record<string, unknown>>[] };
     expect(voices.data.filter((voice) => voice.needs_plan === true).map(({ id }) => id)).toEqual([own]);
-    await givePlan(cloud, ben.id, "Starter");
+    await givePlan(cloud, ben.id);
     await giveMoney(cloud, ben.id);
     const before = (await row(ben))?.spent;
     expect([await speaks(ben, own), await thinks(ben), await left(ben)]).toEqual(["", "", null]);
@@ -163,7 +163,7 @@ describe("One free call", () => {
     await callsSomebody(cleo);
     await isOver(cleo, true);
     const sameMac = await newPerson("other@example.com", "the Mac of Cleo");
-    const sameMailbox = await newPerson("c.leo+again@example.com", "a new Mac");
+    const sameMailbox = await newPerson("cleo+again@example.com", "a new Mac");
     expect([await thinks(sameMac), await thinks(sameMailbox)]).toEqual(["NO_PLAN", "NO_PLAN"]);
     await cleo.who.ask("DELETE /api/cloud/account");
     expect(await thinks(await newPerson("cleo@example.com", "one more Mac"))).toBe("NO_PLAN");
@@ -250,7 +250,7 @@ describe("The money for free calls", () => {
     await db.prepare("UPDATE free_calls SET spent = ?").bind(mostFreeMicros).run();
     await isOver(jay, true);
     const refused = await post("/v1/chat/completions", kim.headers, { model: "bluebox-brain", messages: [{ role: "user", content: "Hello" }] });
-    expect(await refused.json()).toMatchObject({ error: "FREE_LIMIT", message: "Free calls are used up for today. Try tomorrow, or start for $9." });
+    expect(await refused.json()).toMatchObject({ error: "FREE_LIMIT", message: "Free calls are used up for today. Try tomorrow, or start for $9.99." });
     expect(await left(kim)).toMatchObject({ answer: "UsedUpForToday" });
     const { body } = await owner.ask("GET /api/cloud/desk");
     expect(body).toMatchObject({ freeOpen: true, dayTotal, free: { limit: 2 * mostFreeMicros - 1, spent: mostFreeMicros, calls: 1, running: 0 } });

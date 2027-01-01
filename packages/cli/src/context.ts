@@ -57,7 +57,6 @@ export const TOO_LONG_OUTCOME = `ended by Bluebox after ${LONGEST_CALL}, the lon
 export const THEY_HUNG_UP_OUTCOME = "the other side hung up";
 export const NOBODY_PICKED_UP_OUTCOME = "nobody picked up";
 export const NOBODY_CAME = "nobody came";
-export const NO_PHONE_OUTCOME = "the iPhone could not be reached, so nobody was called";
 export const MONEY_RAN_OUT_OUTCOME = "ended by Bluebox, because the money ran out";
 export const FREE_CALL_OVER_OUTCOME = "ended by Bluebox, because the three free minutes were over";
 export const TROUBLE_OUTCOME = "ended by Bluebox, because the hosted service stopped answering";

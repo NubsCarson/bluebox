@@ -6,7 +6,6 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { Panel } from "../components/shared.tsx";
 import { useResource } from "../resource.ts";
 import { KeyHelp } from "./KeyHelp.tsx";
-import { LinkOffer } from "./LinkOffer.tsx";
 import { AskTwice, Lead, LinkButton, NameForm, Page, PageTitle, PressButton, Problem, ShownOnce, SignInAgain, SignedIn } from "./parts.tsx";
 import { arrivals, showAccount, useWork } from "./state.ts";
 import { counted, dayWords, usedWords } from "./words.ts";
@@ -174,14 +173,14 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
           button="Make a link"
           hint="Desk Mac"
           busy={linkWork.busy}
-          onName={(name) =>
+          onName={(name, form) =>
             linkWork.run("POST /api/cloud/projects/:id/links", { params: { id: project.id }, asks: { name } }, (gives) => {
               const before = new Set(project.links.map(({ id }) => id));
               const made = gives.account.projects.flatMap(({ links }) => links).find(({ id }) => !before.has(id));
               setNewLink({ id: made?.id, code: gives.code });
               showAccount(gives.account);
               arrivals.reload();
-            })
+            }, form)
           }
         />
         <Problem message={linkWork.problem} />
@@ -213,11 +212,11 @@ function ProjectWindow({ project, mayAddKeys }: { readonly project: ProjectView;
             button="Make a key"
             hint="Laptop"
             busy={keyWork.busy}
-            onName={(name) =>
+            onName={(name, form) =>
               keyWork.run("POST /api/cloud/projects/:id/keys", { params: { id: project.id }, asks: { name } }, (gives) => {
                 setNewKey(gives.key);
                 showAccount(gives.account);
-              })
+              }, form)
             }
           />
         ) : (
@@ -239,7 +238,7 @@ function NewProjectWindow() {
         button="Make a project"
         hint="Reception"
         busy={work.busy}
-        onName={(name) => work.run("POST /api/cloud/projects", { asks: { name } }, showAccount)}
+        onName={(name, form) => work.run("POST /api/cloud/projects", { asks: { name } }, showAccount, form)}
       />
       <Problem message={work.problem} />
     </Panel>
@@ -263,7 +262,6 @@ export default function KeysPage() {
             {person.projects.map((project) => (
               <ProjectWindow key={project.id} project={project} mayAddKeys={person.mayAddKeys} />
             ))}
-            <LinkOffer />
             <NewProjectWindow />
             <div>
               <LinkButton href="/account">Back to your account</LinkButton>

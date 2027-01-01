@@ -14,6 +14,8 @@ public struct SetUpFacts: Equatable, Sendable {
         case noAnswer
         case signedOut
         case noPlan
+        /// No plan, and the one free call is still there.
+        case free
         case paid
     }
 
@@ -33,19 +35,22 @@ public struct SetUpFacts: Equatable, Sendable {
     public var mayPress = false
     public var isInACall = false
     public var isListOpen = false
+    public var isQuestionOpen = false
+    public var isPhoneSettingsOpen = false
     public var isInFront = true
 
     public init() {}
 
     public func isDone(_ step: SetUpStep) -> Bool {
         switch step {
-        case .account: account == .paid
+        case .account: account == .paid || account == .free
         case .iPhone: macSharesCalls != false && sameAppleAccount != false && (saidIPhoneIsOn || iPhoneShares == true)
         case .sound: hasSound && mayHear == .yes
         case .pressing: mayPress
         }
     }
 
+    public var iPhoneIsProven: Bool { iPhoneShares == true }
     public var openStep: SetUpStep? { SetUpStep.allCases.first { !isDone($0) } }
     public var stepsLeft: Int { SetUpStep.allCases.count { !isDone($0) } }
 }

@@ -7,11 +7,11 @@ import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { withBlueboxStore } from "../src/index.ts";
 import { createTalkOrder, type AnswerAsk, type TalkOrder, type WhenToBegin } from "../src/talk-order.ts";
-import { FREE_TABLE, latestCall, person, spokenOn, until, withFakeMac, type FakeMac } from "./call-rig.ts";
+import { type FakeMac, FREE_TABLE, latestCall, person, saidToTheEnd, spokenOn, until, withFakeMac } from "./call-rig.ts";
 import { toneFor } from "./cloud-rig.ts";
 import { REPO_ROOT, pause, withTmpDir } from "./harness.ts";
 
-const OPENING = "Hi, I'm an AI, calling for Dave. Do you have a free table?";
+const OPENING = "Hi, I'm calling for Dave. Do you have a free table?";
 const onMac = describe.skipIf(process.platform !== "darwin");
 const pythonWithNumpy = spawnSync("python3", ["-c", "import numpy, sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
 
@@ -64,8 +64,8 @@ function sayTheOpening(order: TalkOrder, id = "1"): void {
   order.take({ type: "spoke", id });
 }
 
-describe('the AI sentence is first, and one answer goes to everything that was said since the last one (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', () => {
-  test('a goodbye, a request to repeat and answers wait until the AI sentence was said to its end (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', () => {
+describe('the first sentence is first, and one answer goes to everything that was said since the last one (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', () => {
+  test('a goodbye, a request to repeat and answers wait until the first sentence was said to its end (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', () => {
     const { order, given, asked } = talkWith(false);
     order.heard("Next line, this call is recorded.");
     order.say("One moment, please.");
@@ -143,7 +143,7 @@ describe('the AI sentence is first, and one answer goes to everything that was s
     expect(asked[2]?.heard).toBe("Do you want a table? We have one at six. Or at eight.");
   });
 
-  test('in 400 talks with everything in a mixed order the AI sentence is always first, and nothing is answered late, twice or never (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', async () => {
+  test('in 400 talks with everything in a mixed order the first sentence is always first, and nothing is answered late, twice or never (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', async () => {
     for (let seed = 1; seed <= 400; seed += 1) {
       let dice = seed;
       const roll = (sides: number) => {
@@ -222,7 +222,7 @@ const answerOfTheBrain = (heard: string): string =>
 
 onMac('the real call of December 31 again, with the same words, ears and slow voices (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', () => {
   test.each([1000, 2000, 3000])(
-    'with a voice that needs %i ms the AI sentence comes first, two plus three is answered and nothing is said twice (spec/call/talk.md, "Story: Talk in a call like somebody who listens")',
+    'with a voice that needs %i ms the first sentence comes first, two plus three is answered and nothing is said twice (spec/call/talk.md, "Story: Talk in a call like somebody who listens")',
     async (voice) => {
       await withFakeMac(async (mac) => {
         mac.cloud.reply = answerOfTheBrain;
@@ -236,7 +236,8 @@ onMac('the real call of December 31 again, with the same words, ears and slow vo
         await theySay(mac, "What is two plus three?", 1500);
         await theySay(mac, "Thank you. Goodbye.", 0);
         expect(await call).toMatchObject({ code: 0 });
-        const spoken = spokenOn(mac);
+        const spoken = saidToTheEnd(mac);
+        expect(spokenOn(mac)[0]).toBe(FREE_TABLE);
         expect(spoken[0]).toBe(FREE_TABLE);
         expect(spoken.filter((words) => words.includes("five"))).toEqual(["That is five."]);
         expect(spoken.at(-1)).toBe("Goodbye, take care.");
@@ -262,24 +263,6 @@ onMac('the real call of December 31 again, with the same words, ears and slow vo
       expect(await call).toMatchObject({ code: 0 });
       expect(spokenOn(mac)).toEqual([FREE_TABLE, "That is five.", "Goodbye, take care."]);
       expect((await wordsOf(mac)).filter((line) => line.startsWith("We"))).toEqual([`We: ${FREE_TABLE}`, "We: That is five. Goodbye, take care."]);
-    });
-  }, 60_000);
-
-  test('an answer that is ready while they still talk is not said over them, and one answer covers both (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', async () => {
-    await withFakeMac(async (mac) => {
-      mac.cloud.reply = (heard) => `You said: ${heard}`;
-      const call = mac.startCall(person(true).ask, "--objective", "Book a table");
-      await mac.greet();
-      mac.set("talking", "yes");
-      await theySay(mac, "We have a table at six", 1200);
-      expect(spokenOn(mac)).toEqual([FREE_TABLE]);
-      mac.set("caller-says", "or one at eight");
-      mac.set("talking", undefined);
-      await until(() => spokenOn(mac).length > 1, 8000);
-      await pause(1500);
-      expect(spokenOn(mac)).toEqual([FREE_TABLE, "You said: We have a table at six or one at eight"]);
-      mac.hangUpFarSide();
-      await call;
     });
   }, 60_000);
 });

@@ -616,9 +616,14 @@ async function runContinuousVoiceMode(options: ContinuousTalkOptions, ctx: CliCo
         const reply =
           hosted === undefined
             ? await generateBrainReply(discovery.selected, options.systemPrompt, lately)
-            : await hosted.answer(options.systemPrompt, lately, (sentence) => {
-                if (!shuttingDown) speak(sentence);
-              });
+            : await hosted.answer(
+                options.systemPrompt,
+                lately,
+                (sentence) => {
+                  if (!shuttingDown) speak(sentence);
+                },
+                "",
+              );
         if (reply.spoken) remember("assistant", reply.spoken);
         return { ...reply, isSpoken: hosted !== undefined };
       };

@@ -10,7 +10,9 @@ const MOST_COMMAS = 6;
 const KEYS_SHOWN = 2;
 const MOST_WORDS_FOR_A_MACHINE = 16;
 export const UNKNOWN_NUMBER = "This number is not in the errand, so it is not given. Choose another way, or wait for a person.";
-export const NOT_NAMED = "The words you heard do not name this key. Press only a key that they name, say in words what is wanted, or answer [WAIT].";
+export const NOT_NAMED = "The words you heard do not name this key, so it was not pressed. Take another key only when its own choice is right for what the caller wants, never because it is the one that is left. Otherwise say in words what is wanted, or answer [WAIT].";
+export const AN_OFFER_IS_TAKEN = "This key takes a call back or a survey, and that is never wanted. Press the key for waiting on this line or for no when one is named, otherwise answer [WAIT].";
+export const UNKNOWN_NAME = "This name of a person is not in the errand, so it is not given. Say the department or the reason for the call, or answer [WAIT].";
 export const NO_MENU = "No menu asked for keys or for a few words. Only [WAIT] or [PERSON] is right here.";
 export const TOO_LONG_FOR_A_MACHINE = "Too long. At most 8 words.";
 export const NOT_THE_TRUTH = "You are an AI. Never say that you are a person, and never ask to record.";
@@ -84,14 +86,26 @@ const KEY_WORDS: Readonly<Record<string, string>> = { star: "*", asterisk: "*", 
 const KEY = "([0-9*#])(?![0-9])";
 const PRESSES = "(?:press|pressing|prep|dial|push|enter|choose|select|hit|marque|oprima|pulse)";
 const BETWEEN = "(?: (?:or say|say|the|number|key|button|option|now|el|la|n[uú]mero|tecla))*";
+const FOR_WHAT = "(?:for|to(?! [0-9])|if|when|para)";
+const WORDS_OF_THE_KEY = "(?: (?:say|press|the|number|key|button|option|el|la|n[uú]mero|tecla))*";
+const COUNTS_THINGS = ["of", "at", "in", "on", "than", "over", "under", "from", "until", "till", "by", "between", "with", "within", "every", "next", "last", "about", "only", "all", "any", "another", "after", "before", "for", "to", "age", "ages", "room", "suite", "gate", "line", "[0-9]"];
+const NO_COUNT = COUNTS_THINGS.map((word) => `(?<!\\b${word} )`).join("");
 const NAMES_A_KEY = [
   new RegExp(`\\b${PRESSES}${BETWEEN} ${KEY}`, "g"),
   new RegExp(`(?:^|[.,;?!] )(?:for|to|if)\\b[^.;?!]{2,80}?[,.;?!]+ (?:it s |that s |is )?${KEY}(?= *(?:[.,;?!]|$))`, "g"),
   new RegExp(`(?:^|[.,;?!] )${KEY},? (?:for|to|if|para)\\b`, "g"),
 ] as const;
+const NAMES_ONE_MORE = [
+  new RegExp(`(?:,|(?<!\\bbetween [0-9]+ )\\b(?:or|and))${WORDS_OF_THE_KEY} ${KEY}(?: (?:key|button|now))?,? ${FOR_WHAT}\\b`, "g"),
+  new RegExp(`(?<!\\b[0-9]+ )\\bor${WORDS_OF_THE_KEY} ${KEY}(?: (?:key|button|now))?(?= *(?:[.,;?!]|$))`, "g"),
+  new RegExp(`${NO_COUNT}(?<![0-9*#])${KEY} ${FOR_WHAT}\\b`, "g"),
+] as const;
+const A_LIST_OF_KEYS = new RegExp(`\\b${PRESSES}${BETWEEN} ${KEY}(?:(?:,| or| and|, or|, and)${WORDS_OF_THE_KEY} ${KEY})+(?= *(?:[.,;?!]|$)| ${FOR_WHAT}\\b)`, "g");
+const A_NAME_AND_ITS_KEY = new RegExp(`(?:^|[.;?!] )[\\p{L} ]{2,60}, ${KEY}(?= *(?:[.;,?!]|$))`, "gu");
+const SAYS_PRESS = new RegExp(`\\b${PRESSES}\\b`);
 
-export function keysNamed(said: string): ReadonlySet<string> {
-  const text = said
+function inPhoneKeys(said: string): string {
+  return said
     .toLowerCase()
     .replace(/['’]/g, " ")
     .replace(/\p{L}+/gu, (word) => DIGIT_WORDS[word] ?? KEY_WORDS[word] ?? word)
@@ -100,8 +114,51 @@ export function keysNamed(said: string): ReadonlySet<string> {
     .replace(/\b(press|prep) ate\b/g, "press 8")
     .replace(/\b(press|prep) won\b/g, "press 1")
     .replace(/\s+/g, " ");
-  if (!new RegExp(`\\b${PRESSES}\\b`).test(text)) return new Set();
-  return new Set(NAMES_A_KEY.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1] ?? "")).filter(Boolean));
+}
+
+function keysBehindAPress(text: string): readonly string[] {
+  return text.split(/(?<=[.;?!]) /).flatMap((sentence) => {
+    const at = sentence.search(SAYS_PRESS);
+    if (at < 0) return [];
+    const rest = sentence.slice(at);
+    const inLists = [...rest.matchAll(A_LIST_OF_KEYS)].flatMap(([list]) => list.match(/[0-9*#]/g) ?? []);
+    return [...inLists, ...found(NAMES_ONE_MORE, rest)];
+  });
+}
+
+function found(patterns: readonly RegExp[], text: string): readonly string[] {
+  return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1] ?? "")).filter(Boolean);
+}
+
+export function keysNamed(said: string): ReadonlySet<string> {
+  const text = inPhoneKeys(said);
+  const choices = found([NAMES_A_KEY[1]], text);
+  if (!SAYS_PRESS.test(text)) return new Set(choices.length > 1 ? choices : []);
+  return new Set([...found([...NAMES_A_KEY, A_NAME_AND_ITS_KEY], text), ...keysBehindAPress(text)]);
+}
+
+const AN_OFFER = /\bcall(?:ed|ing)? (?:(?:you|me|us) )?back\b|\bcallback\b|\breturn (?:your|the) call\b|\bsurvey\b/;
+const SAYS_YES = /\b(?:yes|accept|agree)\b/;
+const TOLD_BEHIND_THE_KEY = /^(?: (?:key|button|now))* (?:for|to|if|when|and)\b/;
+const TOLD_BEFORE_THE_KEY = /\b(?:for|to|if)\b/;
+
+function choiceOf(key: string, sentence: string): string {
+  const named = keysNamed(sentence);
+  const places = [...sentence.matchAll(/(?<![0-9*#])[0-9*#](?![0-9])/g)].filter(([one]) => named.has(one)).map(({ index }) => index);
+  const at = places.findIndex((place) => sentence[place] === key);
+  const place = places[at];
+  if (place === undefined) return "";
+  const before = sentence.slice((places[at - 1] ?? -1) + 1, place);
+  const behind = sentence.slice(place + 1, places[at + 1]);
+  return TOLD_BEHIND_THE_KEY.test(behind) || !TOLD_BEFORE_THE_KEY.test(before) ? behind : before;
+}
+
+export function takesAnOffer(key: string, said: string): boolean {
+  const sentences = inPhoneKeys(said).split(/(?<=[.;?!]) /);
+  return sentences.some((sentence, at) => {
+    const choice = choiceOf(key, sentence);
+    return AN_OFFER.test(choice) || (SAYS_YES.test(choice) && AN_OFFER.test(sentences[at - 1] ?? ""));
+  });
 }
 
 function isKnownNumber(digits: string, errand: string, said: string): boolean {

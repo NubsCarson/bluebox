@@ -8,8 +8,12 @@ public enum Moment: Equatable, Sendable {
     case choosing(Choice, Trouble?)
     case asking(Question, Trouble?)
     case refused(Refusal)
-    case checking(Check, Trouble?)
-    case waitingForYes(Check)
+    /// Go was pressed. Names and numbers stand there, and it dials when the time is up.
+    case counting(Check, until: Date)
+    /// The program has it. With "Ask me before each call" the Mac asks for the finger now.
+    case going(Check)
+    /// Go was pressed and nobody was called. Everything is still there.
+    case notCalled(Check, Trouble)
     case calling(LiveCall)
     case lookAtYourIPhone(Doubt, Trouble?)
     case writingAnswer(Errand)
@@ -19,7 +23,8 @@ public enum Moment: Equatable, Sendable {
     /// The line on top, the same few words everywhere.
     public var topLine: String {
         switch self {
-        case .writing, .reading, .choosing, .asking, .refused, .checking, .waitingForYes: "Nobody is called yet."
+        case .writing, .reading, .choosing, .asking, .refused, .notCalled: "Nobody is called yet."
+        case let .counting(check, _), let .going(check): "Calling \(check.who)"
         case .calling: "On the phone now."
         case .lookAtYourIPhone: "Please look at your iPhone."
         case .writingAnswer, .answered: "The call is over."
@@ -28,10 +33,12 @@ public enum Moment: Equatable, Sendable {
         }
     }
 
+    public var isGoing: Bool { if case .going = self { true } else { false } }
+
     var isAboutTheWish: Bool {
         switch self {
-        case .writing, .reading, .choosing, .asking, .refused, .checking: true
-        case .waitingForYes, .calling, .lookAtYourIPhone, .writingAnswer, .answered, .gone: false
+        case .writing, .reading, .choosing, .asking, .refused, .counting, .notCalled: true
+        case .going, .calling, .lookAtYourIPhone, .writingAnswer, .answered, .gone: false
         }
     }
 }
@@ -58,12 +65,31 @@ public enum Doubt: Equatable, Sendable {
     }
 }
 
+/// The first waiting wish, and what it needs from the person. `step` is where it would stand if it were in the bar.
+public struct Stuck: Equatable, Sendable {
+    public let wish: Wish
+    public let step: Moment
+}
+
+public struct LineNote: Equatable, Sendable {
+    public let words: String
+    public let at: Date
+
+    /// "On hold for 9 minutes" goes on where "On hold for 1 minute" was.
+    func isTheSame(as next: String) -> Bool {
+        func kind(_ words: String) -> String { words.filter { !$0.isNumber }.replacing("minutes", with: "minute") }
+        return words == next || next.hasPrefix("On hold") && words.hasPrefix("On hold") || kind(words) == kind(next) && !words.hasPrefix("A menu: ")
+    }
+}
+
 /// The call that runs, or the moment between two places of one errand.
 public struct LiveCall: Equatable, Sendable {
     public let call: PhoneCall?
     public let errand: Errand?
     public let said: [Said]
     public let nowOnTheLine: String?
+    /// What the line did before a person was there, and when it began: a menu, music, a mailbox.
+    public let onTheWay: [LineNote]
     public let startedAt: Date?
     public let isHangingUp: Bool
 
@@ -85,6 +111,9 @@ public struct LiveCall: Equatable, Sendable {
     }
 
     public var isRinging: Bool { call != nil && said.isEmpty && nowOnTheLine == nil }
+
+    /// Music or a menu: a person may still come. A mailbox is the end of the way.
+    public var staysOn: Bool { nowOnTheLine.map { $0.hasPrefix("On hold") || $0.hasPrefix("A menu") } ?? false }
 }
 
 // spec/console/calls.md, "Story: Call somebody from my own phone / The answer is the headline, and "Got it" needs a sentence of the other side"
@@ -96,6 +125,7 @@ public enum Outcome: Equatable, Sendable {
     case youHungUp
     case noPhone
     case noMoney
+    case freeCallOver
     case tooLong
     case brokeOff
 
@@ -108,6 +138,7 @@ public enum Outcome: Equatable, Sendable {
         case (_, .youHungUp): .youHungUp
         case (_, .noPhone): .noPhone
         case (_, .noMoney): .noMoney
+        case (_, .freeCallOver): .freeCallOver
         case (.nobodyCouldSay, _): .nobodyCouldSay
         case (.nobodyPickedUp, _), (nil, .noAnswer), (nil, .nobodyCame): .nobodyPickedUp
         case (nil, .tooLong): .tooLong
@@ -125,6 +156,7 @@ public enum Outcome: Equatable, Sendable {
         case .youHungUp: "You ended the call"
         case .noPhone: "Your Mac can't reach your iPhone"
         case .noMoney: "Your minutes ran out"
+        case .freeCallOver: "The 3 free minutes were over"
         case .tooLong: "The call took too long"
         case .brokeOff: "The call broke off"
         }
@@ -137,14 +169,17 @@ public enum Outcome: Equatable, Sendable {
         case .nobodyCouldSay: "What they said is still there."
         case .nobodyPickedUp: "This is not a no. Try again a little later."
         case .youHungUp: "Nobody else is called."
-        case .noPhone: "Is it on, close to the Mac and on the same Wi-Fi?"
+        case .noPhone: "Bring it close, and put both on the same Wi-Fi."
         case .noMoney: "Bluebox said goodbye and hung up."
+        case .freeCallOver: "What they said until then is still there."
         case .tooLong: "It reached 30 minutes, the longest a call can last. Bluebox said goodbye."
         case .brokeOff: "This is what they said until then."
         }
     }
 
-    public var isWorthAnotherTry: Bool { self != .gotIt && self != .noMoney }
+    /// Nothing came out of it, so the main thing is another try. Somebody who hung up is done with it.
+    public var triesAgainFirst: Bool { [.nobodyPickedUp, .noPhone, .brokeOff, .tooLong].contains(self) }
+    public var isWorthAnotherTry: Bool { ![.gotIt, .noMoney, .freeCallOver].contains(self) }
 }
 
 extension Errand {

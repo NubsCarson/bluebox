@@ -30,7 +30,7 @@ const { encodePcm16ToWav } = (await load("packages/voice/dist/src/index.js")) as
   readonly encodePcm16ToWav: (samples: Int16Array, rate: number, channels: number) => Uint8Array;
 };
 const { createSteadyRate } = (await load("packages/cli/src/hold/line-sound.ts")) as { readonly createSteadyRate: unknown };
-const ACROSS_THE_LINE = "Hi, I'm an AI calling for Sam. Could Sam get a cleaning next week on any day but Monday?";
+const ACROSS_THE_LINE = "Hi, I'm calling for Sam. Could Sam get a cleaning next week on any day but Monday?";
 const NUMBER = "+14155550123";
 const HEADER_BYTES = 44;
 const PERSON_AT_A_TERMINAL = `
@@ -151,7 +151,7 @@ describe("The first test with real keys", () => {
     expect(worked, shown).toBe(true);
     expect(shown).toContain("GO. The real call worked.");
     expect(shown).toContain("Answers that say at the end how many tokens they used, so that we are paid: 20 of 20");
-    expect(shown).toContain(`Hi, I'm an AI, calling for Sam. ${QUESTION}`);
+    expect(shown).toContain(`Hi, I'm calling for Sam. ${QUESTION}`);
     expect(shown).toContain("That is a key of Cerebras. It was sent nowhere.");
     expect(shown).toContain("Publish with --brain cerebras.");
     expect(hour.cartesia.deleted).toHaveLength(1);

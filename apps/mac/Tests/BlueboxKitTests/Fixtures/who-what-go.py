@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,10 +15,13 @@ kept = folder / "kept.json"
 LUIGI = {"name": "Luigi's Pretty Good Pizza", "number": "+16155550142"}
 state = json.loads(kept.read_text()) if kept.exists() else {"calls": [], "errands": [], "ends": {}, "saved": [], "yeses": 0, "wishes": 0}
 wish_id = ""
+one_at_a_time = threading.Lock()
 
 
 def keep() -> None:
-    kept.write_text(json.dumps(state))
+    whole = kept.with_suffix(".new")
+    whole.write_text(json.dumps(state))
+    whole.replace(kept)
 
 
 for call in state["calls"]:
@@ -41,7 +45,7 @@ def snapshot() -> dict:
             "errands": state["errands"],
             "callNotes": {i: {"startedAt": 1798700000000, "task": "", "ending": None, "answer": None, "proof": None, "isWritingAnswer": False} for i in live},
             "callLines": {i: "On hold for 2 minutes" for i, c in live.items() if c["status"] == "CallLive"},
-            "transcripts": {i: [{"turnId": "turn-1", "callId": i, "speaker": "TurnAgent", "text": "Hi, I'm an AI, calling for Rose.", "timestamp": "2026-12-31T08:41:46.123Z"}] for i in live},
+            "transcripts": {i: [{"turnId": "turn-1", "callId": i, "speaker": "TurnAgent", "text": "Hi, I'm calling for Rose.", "timestamp": "2026-12-31T08:41:46.123Z"}] for i in live},
         },
     }
 
@@ -62,7 +66,7 @@ def act(name: str, body: dict) -> tuple[int, dict]:
     if name == "POST wish":
         state["wishes"] += 1
         wish_id = f"wish-{os.getpid()}-{state['wishes']}"
-        return 200, {"state": "ready", "wishId": wish_id, "places": [{**LUIGI, "street": None}], "task": body["what"], "says": "Hi, I'm an AI, calling for Rose.", "mayTell": [], "calledFor": "Rose"}
+        return 200, {"state": "ready", "wishId": wish_id, "places": [{**LUIGI, "street": None}], "task": body["what"], "says": "Hi, I'm calling for Rose.", "mayTell": [], "calledFor": "Rose"}
     if name == "POST go":
         state["yeses"] += 1
         keep()
@@ -97,8 +101,9 @@ class Answers(BaseHTTPRequestHandler):
         if self.headers.get("X-Bluebox-Console") != "a-key":
             status, said = 401, {"ok": False}
         else:
-            status, said = act(f"{self.command} {self.path.removeprefix('/api/console/')}", body)
-            keep()
+            with one_at_a_time:
+                status, said = act(f"{self.command} {self.path.removeprefix('/api/console/')}", body)
+                keep()
         data = json.dumps(said).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(data)))

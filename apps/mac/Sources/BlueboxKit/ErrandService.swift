@@ -7,7 +7,9 @@ public enum HomeTrouble: Error, Equatable {
     case refused(code: String, words: String)
 }
 
-/// What the app asks of the program on this Mac. The real one and the pretend one answer alike.
+/// All that the app asks of the program on this Mac. The real one and the pretend one answer alike.
+public typealias HomeService = ErrandService & CallsService & VoiceService & GearService
+
 public protocol ErrandService: Sendable {
     func read(_ wish: Wish) async throws -> WishAnswer
     func pick(_ places: [Int], of wishId: String) async throws -> WishAnswer
@@ -16,6 +18,7 @@ public protocol ErrandService: Sendable {
     func go(_ wishId: String) async throws -> String
     func look() async throws -> Seen
     func hangUp(_ callId: String) async -> HangUp
+    func stopEverything() async throws
     func callIsOver(_ callId: String) async throws
     func forgetCall(_ callId: String) async throws
     func saved() async throws -> [SavedErrand]
@@ -37,15 +40,17 @@ public struct HomeErrands: ErrandService {
 
     private static let looking = newSession()
 
-    private enum Wait {
+    enum Wait {
         static let look: TimeInterval = 12
         static let work: TimeInterval = 30
         static let reading: TimeInterval = 60
         static let person: TimeInterval = 120
+        static let copying: TimeInterval = 180
     }
 
-    private func ask(_ name: String, _ method: String = "GET", _ body: [String: any Sendable]? = nil, waits: TimeInterval) async throws -> Data {
-        var request = URLRequest(url: home.address.appending(path: "api/console/\(name)"), timeoutInterval: waits)
+    func ask(_ name: String, _ method: String = "GET", _ body: [String: any Sendable]? = nil, search: [URLQueryItem] = [], waits: TimeInterval) async throws -> Data {
+        let place = home.address.appending(path: "api/console/\(name)")
+        var request = URLRequest(url: search.isEmpty ? place : place.appending(queryItems: search), timeoutInterval: waits)
         request.httpMethod = method
         request.setValue(home.key, forHTTPHeaderField: "X-Bluebox-Console")
         if let body {
@@ -64,12 +69,12 @@ public struct HomeErrands: ErrandService {
         throw HomeTrouble.refused(code: status == 401 ? "locked" : said?.textIfAny("error") ?? "failed", words: words)
     }
 
-    private func understand<Meaning>(_ data: Data, _ read: (Data) throws -> Meaning) throws -> Meaning {
+    func understand<Meaning>(_ data: Data, _ read: (Data) throws -> Meaning) throws -> Meaning {
         guard let meaning = try? read(data) else { throw HomeTrouble.refused(code: "not_understood", words: "") }
         return meaning
     }
 
-    private func act(_ action: String, _ payload: [String: any Sendable], waits: TimeInterval) async throws {
+    func act(_ action: String, _ payload: [String: any Sendable] = [:], waits: TimeInterval = Wait.work) async throws {
         _ = try await ask("action", "POST", ["action": action, "payload": payload], waits: waits)
     }
 
@@ -97,6 +102,8 @@ public struct HomeErrands: ErrandService {
     }
 
     public func hangUp(_ callId: String) async -> HangUp { await home.hangUp(callId) }
+
+    public func stopEverything() async throws { try await act("stopEverything") }
 
     public func callIsOver(_ callId: String) async throws {
         try await act("killCall", ["callId": callId, "byHand": true], waits: Wait.person)

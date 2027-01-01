@@ -6,18 +6,19 @@ import { concatPcm16, decodeMulaw, encodeMulaw } from "@bluebox/voice";
 import { describe, expect, test } from "vitest";
 import { onlyWords, isPassing } from "../src/hold/attach.ts";
 import { HOLD_GOODBYE } from "../src/hold/keeper.ts";
-import { keyTones, keysInWords, keysNamed, numbersIn, readMenuAnswer, saysAnUnknownNumber, whyNotPressed, withKeyTones } from "../src/hold/keys.ts";
+import { keyTones, keysInWords, keysNamed, numbersIn, readMenuAnswer, saysAnUnknownNumber, takesAnOffer, whyNotPressed, withKeyTones } from "../src/hold/keys.ts";
 import { createLineReader } from "../src/hold/line-sound.ts";
 import { createMenuDesk } from "../src/hold/menu.ts";
+import { saysANameNobodyWrote } from "../src/hold/names.ts";
 import { menuPrompt, minutesInWords, readRecording, recordingInWords, waitedInVain } from "../src/hold/prompts.ts";
 import { Hold } from "../src/hold/rules.ts";
 import { createSoundSteps } from "../src/hold/sound.ts";
 import { createUsualSound } from "../src/hold/usual.ts";
 import { createLineWatch, type Piece } from "../src/hold/watch.ts";
-import { isOftenInvented, isSameLine, isSurelyRecorded, onlyAsksToWait, passesTheCallOn, waitsForAnAnswer, whoSaid } from "../src/hold/words.ts";
+import { isOftenInvented, isSameLine, isSurelyRecorded, onlyAsksToWait, passesTheCallOn, putsOnHold, tellsToStay, waitsForAnAnswer, whoSaid } from "../src/hold/words.ts";
 import { REPO_ROOT } from "./harness.ts";
 import { createOldKeyReader } from "./hold-line.ts";
-import { RATE, TALKERS, hiss, holdTune, join, lineTone, madeSpeech, quiet, sungTune } from "./hold-sounds.ts";
+import { RATE, TALKERS, atLoudness, hiss, holdTune, join, lineTone, madeSpeech, quiet, sungTune } from "./hold-sounds.ts";
 
 const STORY = 'spec/call/hold.md, "Story: Wait on hold and get through a menu"';
 const GYM = "Cancel my gym membership. My member number is 4415 8892.";
@@ -133,6 +134,13 @@ describe("who is talking", () => {
     expect(passesTheCallOn("Let me transfer you.")).toBe(true);
     expect(passesTheCallOn("What is your order number?")).toBe(false);
   });
+
+  test(`knows who puts the call on hold, and a menu that asks to stay on the line (${STORY})`, () => {
+    expect(["Pharmacy, can you hold for just a second?", "Please hold.", "I'll put you on a brief hold.", "Hold please.", "One moment, I'll transfer you."].filter((words) => !putsOnHold(words))).toEqual([]);
+    expect(["Yes, we have it.", "Let me check that for you.", "We hold the record in our town."].filter(putsOnHold)).toEqual([]);
+    expect(tellsToStay("For Spanish, press two. Otherwise, please stay on the line, and somebody will help you.")).toBe(true);
+    expect(tellsToStay("Please stay on the line, or press two for Spanish.")).toBe(false);
+  });
 });
 
 describe("keys", () => {
@@ -181,6 +189,47 @@ describe("keys", () => {
     ["If this is a medical emergency, please hang up and dial 911. Your wait time is 14 minutes. We are open from 9 to 5.", ""],
     ["You have an appointment on Monday, January 4th, at 3 PM.", ""],
     ["You can press 12 for Anna.", ""],
+    ["Press 1 for yes or 2 for no.", "12"],
+    ["Press 1 for yes, or 2 for no.", "12"],
+    ["Press 1 for yes, 2 for no.", "12"],
+    ["Press one for yes or two for no.", "12"],
+    ["Press 1 for yes and 2 for no.", "12"],
+    ["For yes, press 1. For no, press 2.", "12"],
+    ["Press 1 for yes, or press 2 for no.", "12"],
+    ["If yes, press 1. If no, press 2.", "12"],
+    ["Press 1 if yes or 2 if no.", "12"],
+    ["Press 1 to accept or 2 to decline.", "12"],
+    ["Press 1 to confirm, 2 to cancel, or 3 to reschedule.", "123"],
+    ["Otherwise, press 1 for appointments, 2 for billing, or 0 for the front desk.", "012"],
+    ["Press 1 for sales, 2 for service, 3 for parts.", "123"],
+    ["Press 1 for sales 2 for service 3 for parts", "123"],
+    ["Dial 1 for English or 2 for Spanish.", "12"],
+    ["Press 1 for English or 2 for Spanish.", "12"],
+    ["For English, press 1. Para español, oprima el 2.", "12"],
+    ["For English press 1, for Spanish press 2.", "12"],
+    ["Press or say 1 for yes or 2 for no.", "12"],
+    ["Press 1 or 2.", "12"],
+    ["Press 1, 2, or 3.", "123"],
+    ["Press the star key to repeat or the pound key to go back.", "*#"],
+    ["Press star to repeat or pound to go back.", "*#"],
+    ["Press 9 to repeat or 0 for an operator", "09"],
+    ["Sales, press 1. Service, 2. Parts, 3.", "123"],
+    ["For sales, 1. For service, 2.", "12"],
+    ["To confirm press 1, to cancel press 2, to reschedule press 3", "123"],
+    ["Press 1 to speak to a nurse or 2 to leave a message", "12"],
+    ["You can press 1 now to hold or 2 to leave a message.", "12"],
+    ["Press 1 for yes or two for no.", "12"],
+    ["Press 1 if you agree to the fee of 35 dollars, or 2 if you do not.", "12"],
+    ["Press 1 for orders of 2 or more items.", "1"],
+    ["Press 1 if you have 2 or more tickets, or press 3 for returns.", "13"],
+    ["Press 1 for rooms with 2 or 3 beds.", "1"],
+    ["Press 2 if your child is between 1 and 5.", "2"],
+    ["Press 1 for a table for 2 or 4 people.", "1"],
+    ["Press 1 for a party of 2 for tonight.", "1"],
+    ["Press 1 for our opening hours from 8 to 5.", "1"],
+    ["Press 1 for appointments within 2 to 3 days, or 2 for later ones.", "12"],
+    ["Press 2 for one of our agents.", "2"],
+    ["Press 3 for the next one, or star to repeat.", "3*"],
   ])(`reads which keys a menu names, also as the real ears wrote it down: "%s" (${STORY})`, (said, keys) => {
     expect([...keysNamed(said)].sort().join("")).toBe([...keys].sort().join(""));
   });
@@ -223,8 +272,77 @@ describe("keys", () => {
       },
     });
     expect(await desk.ask(ask("For opening hours, press one. For billing, press two."))).toEqual({ kind: "say", words: "Cancel my membership" });
-    expect(prompts[0]).toContain("only these keys, no other works: 1 2.");
+    expect(prompts[0]).toContain("only these single keys, no other single key works: 1 2.");
     expect(prompts[1]).toContain("do not name this key");
+  });
+
+  const askTwice = async (said: string, answers: readonly string[], errand = GYM) => {
+    const left = [...answers];
+    const prompts: string[] = [];
+    const heard: string[] = [];
+    const desk = createMenuDesk({
+      errand,
+      isTrue: () => true,
+      think: (prompt, whole) => {
+        prompts.push(prompt);
+        heard.push(whole);
+        return Promise.resolve(left.shift() ?? "[WAIT]");
+      },
+    });
+    return { step: await desk.ask(ask(said)), prompts, heard };
+  };
+
+  test(`does not press the only key that is left when the brain wanted another one (${STORY})`, async () => {
+    const { step, prompts } = await askTwice("Press 1 for our opening hours.", ["[KEYS 2]", "[KEYS 1]"]);
+    expect(step).toEqual({ kind: "wait" });
+    expect(prompts[1]).toContain("never because it is the one that is left");
+    expect((await askTwice("Press 1 for sales or 2 for billing.", ["[KEYS 3]", "[KEYS 2]"])).step).toEqual({ kind: "press", keys: "2" });
+    expect((await askTwice("Press 1 for our opening hours.", ["[KEYS 1] yes", "[KEYS 1]"])).step).toEqual({ kind: "press", keys: "1" });
+  });
+
+  test.each([
+    ["Your estimated wait time is 14 minutes. To get a call back without losing your place in line, press 1. Otherwise, please continue to hold.", "1", ""],
+    ["You are caller number 4 in line. Press 1 to leave a number and we will call you back or press 2 to keep waiting without music.", "1", "2"],
+    ["Would you like us to call you back instead? Press 1 for yes, or 2 to keep holding.", "1", "2"],
+    ["We can hold your place in line and call you back when it is your turn. Press 1 to accept, or stay on the line.", "1", ""],
+    ["To keep holding, press 1. To be called back, press 2.", "2", "1"],
+    ["To be called back press 1, to keep holding press 2.", "1", "2"],
+    ["If you are in a hurry, press 1 for a callback or 2 to keep waiting.", "1", "2"],
+    ["Will you take part in our survey after the call? Press 1 for yes or 2 for no.", "1", "2"],
+    ["Press 1, and we will call you back.", "1", ""],
+    ["You are number 7 in line. To keep your place in line, press 1.", "", "1"],
+    ["Do you want to hear your balance? Press 1 for yes or 2 for no. For our survey, press 3.", "3", "12"],
+  ])(`takes no call back and no survey, whatever the brain says: "%s" (${STORY})`, async (said, offers, others) => {
+    expect([...keysNamed(said)].filter((key) => takesAnOffer(key, said)).join("")).toBe(offers);
+    for (const key of offers) expect((await askTwice(said, [`[KEYS ${key}]`])).step).toEqual({ kind: "wait" });
+    for (const key of others) expect((await askTwice(said, [`[KEYS ${key}]`])).step).toEqual({ kind: "press", keys: key });
+  });
+
+  test(`gives a machine no name of a person that nobody wrote or said (${STORY})`, async () => {
+    const who = "Please say your full name or the department.";
+    const made = await askTwice(who, ["John Doe", "Returns"], "Can I return a blender without the receipt?");
+    expect(made.step).toEqual({ kind: "say", words: "Returns" });
+    expect(made.prompts[1]).toContain("This name of a person is not in the errand");
+    expect((await askTwice(who, ["Dave Miller", "Emily Smith"])).step).toEqual({ kind: "wait" });
+    expect((await askTwice(who, ["Maria Garcia"], "Move the check-up of Maria Garcia.")).step).toEqual({ kind: "say", words: "Maria Garcia" });
+    expect((await askTwice("Say Michael for sales or Anna for billing, in a few words.", ["Anna"])).step).toEqual({ kind: "say", words: "Anna" });
+    expect(["Customer service", "Return blender without receipt", "Mark the bill as paid"].filter((words) => saysANameNobodyWrote(words, GYM, who))).toEqual([]);
+  });
+
+  test(`reads the question before the keys together with them, and knows the same keys again without it (${STORY})`, async () => {
+    const heard: string[] = [];
+    const desk = createMenuDesk({
+      errand: GYM,
+      isTrue: () => true,
+      think: (_prompt, whole) => {
+        heard.push(whole);
+        return Promise.resolve("[WAIT]");
+      },
+    });
+    const said = "Press 1 for yes or 2 for no.";
+    for (const before of ["Will you take our survey?", "Our survey is short.", "Please take our survey."]) await desk.ask({ said, before, mayBeAMenu: true, isOver: false });
+    expect(heard[0]).toBe(`Will you take our survey? ${said}`);
+    expect(desk.isWornOut(said)).toBe(true);
   });
 
   test(`never takes a menu for a person (${STORY})`, async () => {
@@ -300,12 +418,14 @@ describe("time", () => {
   });
 
   test(`asks the brain for a strict answer and tells it what went wrong (${STORY})`, () => {
-    const prompt = menuPrompt({ errand: GYM, pressed: [{ keys: "2", said: "For billing, press two." }, { keys: "0", said: "For Anna, press 0." }], why: "Only 0 to 9", mayBeAMenu: true, isOver: true, named: ["2"] });
+    const prompt = menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [{ keys: "2", said: "For billing, press two." }, { keys: "0", said: "For Anna, press 0." }], why: "Only 0 to 9", mayBeAMenu: true, isOver: true, named: ["2"] });
     expect(prompt).toContain(GYM);
+    expect(prompt).toContain("Today is Thursday, December 31, 2026.");
     expect(prompt).toContain('Pressed earlier in this call: 2 after "For billing, press two.", then 0 after "For Anna, press 0."');
     expect(prompt).toContain("Your last answer was not used: Only 0 to 9");
-    expect(prompt).toContain("[KEYS 2]");
-    expect(menuPrompt({ errand: GYM, pressed: [], why: "", mayBeAMenu: false, isOver: false, named: [] })).not.toContain("KEYS");
+    expect(prompt).toContain("[KEYS n]");
+    expect(prompt).toContain("type the whole number, before any single key");
+    expect(menuPrompt({ errand: GYM, today: "Thursday, December 31, 2026", pressed: [], why: "", mayBeAMenu: false, isOver: false, named: [] })).not.toContain("KEYS");
   });
 
   test(`keeps what a recording said, and never mixes it up with other lines (${STORY})`, () => {
@@ -330,6 +450,24 @@ describe("the sound of the line", () => {
     }
   });
 
+  test(`knows a room that goes on behind somebody who has finished, and never takes a soft end or a pause for it (${STORY})`, () => {
+    const isOnlyTheRoomBehind = (said: Int16Array, behind: Int16Array, thenMs: number): boolean => {
+      const watch = createLineWatch({ piece: () => undefined, step: () => undefined });
+      const whole = join(said, quiet(thenMs)).map((sample, i) => sample + (behind[i % behind.length] ?? 0));
+      const looks: boolean[] = [];
+      for (let at = 0; at < whole.length; at += 160) {
+        watch.push(whole.slice(at, at + 160));
+        looks.push(watch.isOnlyTheRoom(0, watch.steps() - 60));
+      }
+      return looks.some(Boolean);
+    };
+    const loud = atLoudness(person, -20);
+    const softEnd = join(loud, atLoudness(person, -29));
+    expect(isOnlyTheRoomBehind(loud, atLoudness(sungTune(24, 5), -27), 1500)).toBe(true);
+    expect(isOnlyTheRoomBehind(loud, atLoudness(sungTune(24, 5), -27), 500)).toBe(false);
+    expect(isOnlyTheRoomBehind(softEnd, quiet(100), 3000)).toBe(false);
+  });
+
   test(`knows ringing, a busy tone and a dial tone (${STORY})`, () => {
     const heardIn = (sound: Int16Array) => {
       const watch = createLineWatch({ piece: () => undefined, step: () => undefined });
@@ -345,6 +483,7 @@ describe("the sound of the line", () => {
     expect(heardIn(lineTone([480, 620], 500, 500, 8)).last).toBe("gone");
     expect(heardIn(lineTone([350, 440], 8000, 10, 1)).last).toBe("gone");
     expect(heardIn(join(holdTune(30), quiet(3000))).heard).not.toContain("gone");
+    expect(heardIn(join(holdTune(12), lineTone([440, 554], 6000, 10, 1))).heard).not.toContain("gone");
     const notes = [392, 440, 494, 440, 392, 349, 392, 440, 349, 392, 523, 494];
     for (const rest of [60, 100]) expect([rest, heardIn(join(...notes.map((hertz) => lineTone([hertz], 400, rest, 1)))).last]).not.toEqual([rest, "gone"]);
   });

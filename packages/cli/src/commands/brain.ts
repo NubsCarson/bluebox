@@ -367,8 +367,8 @@ function formatReplyOutput(
 const PRACTICE_PROMPT = "You are an AI voice assistant practising a phone call.";
 
 async function createHostedCallBrain(dataDir: string): Promise<CallBrain> {
-  const [{ toErrorMessage }, { CallBrainError }, { answerInSentences }, { connectHosted, needHostedAccess, notForACall }, { Effect }] =
-    await Promise.all([import("@bluebox/core"), import("@bluebox/phone"), import("../hosted-call.ts"), import("../hosted.ts"), import("effect")]);
+  const [{ toErrorMessage }, { CallBrainError }, { sayOnlyWhoItIs }, { answerInSentences }, { connectHosted, needHostedAccess, notForACall }, { Effect }] =
+    await Promise.all([import("@bluebox/core"), import("@bluebox/phone"), import("../first-words.ts"), import("../hosted-call.ts"), import("../hosted.ts"), import("effect")]);
   return {
     kind: "live",
     reply: (turn) =>
@@ -381,7 +381,7 @@ async function createHostedCallBrain(dataDir: string): Promise<CallBrain> {
             );
             const { spoken } = await answerInSentences(
               engines,
-              { callerName: "" },
+              sayOnlyWhoItIs(""),
               `${PRACTICE_PROMPT} Objective: ${turn.objective} Reply naturally in 1-2 short sentences, zero markdown.`,
               [...history, { role: "user", content: turn.heard }],
               () => undefined,
@@ -432,8 +432,9 @@ export async function createLiveCallBrain(
 }
 
 async function checkHostedBrain(dataDirFlag: string | undefined, cwd: string): Promise<CommandResult> {
-  const [{ toErrorMessage }, { answerInSentences, describeHostedBrain }, { connectHosted, needHostedAccess, notForACall }, { resolveDataDir }] = await Promise.all([
+  const [{ toErrorMessage }, { sayOnlyWhoItIs }, { answerInSentences, describeHostedBrain }, { connectHosted, needHostedAccess, notForACall }, { resolveDataDir }] = await Promise.all([
     import("@bluebox/core"),
+    import("../first-words.ts"),
     import("../hosted-call.ts"),
     import("../hosted.ts"),
     import("../context.ts"),
@@ -441,7 +442,7 @@ async function checkHostedBrain(dataDirFlag: string | undefined, cwd: string): P
   try {
     const engines = connectHosted(notForACall(needHostedAccess(resolveDataDir(dataDirFlag, cwd))));
     try {
-      const { latencyMs } = await answerInSentences(engines, { callerName: "" }, "Answer with one word.", [{ role: "user", content: "Are you there?" }], () => undefined);
+      const { latencyMs } = await answerInSentences(engines, sayOnlyWhoItIs(""), "Answer with one word.", [{ role: "user", content: "Are you there?" }], () => undefined);
       const brain = describeHostedBrain(engines.address);
       return { ok: true, data: { selected: brain, latencyMs }, lines: [`The hosted brain answers (${brain.model} at ${brain.baseUrl}, ${String(latencyMs)} ms).`] };
     } finally {

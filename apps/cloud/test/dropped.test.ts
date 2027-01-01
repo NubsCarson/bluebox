@@ -29,7 +29,7 @@ beforeAll(async () => {
   const account = await owner.enter(mail, OWNER_EMAIL);
   accountId = account.id;
   key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "Mac" }, { id: account.projects[0]?.id ?? "" })).body.key;
-  await givePlan(cloud, accountId, "Studio");
+  await givePlan(cloud, accountId);
   await giveMoney(cloud, accountId);
   voiceId = await makeVoice(owner, speech);
 }, 60_000);

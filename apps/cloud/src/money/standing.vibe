@@ -13,6 +13,7 @@ import { Refused, afterwards, type Asked } from "../http.vibe"
 import type { Copy } from "../speech/speak.vibe"
 import { goneFrom, goneVoicesIn, type GoneVoices } from "../voices/gone.vibe"
 import { deskFrom, mustWork, planFrom, type DeskRow, type PlanRow } from "./gate.vibe"
+import { goOn } from "./keep.vibe"
 import { mayStart, wasteOf, wasteOn, type WasteRow } from "./waste.vibe"
 import { walletFrom, type Job, type KnownWallet, type WalletRow } from "./wallet.vibe"
 
@@ -24,6 +25,7 @@ export interface Payer extends Pick<Job, "accountId" | "projectId"> {
 export interface Standing extends Required<Omit<Payer, "free">> {
   readonly free?: string
   readonly plan: PlanRow
+  readonly keepsGoing: boolean
   readonly voices: readonly (VoiceView & Copy)[]
   readonly gone: GoneVoices
   readonly waste: Waste
@@ -34,10 +36,10 @@ const ACCOUNT_OF_KEY = "(SELECT account_id FROM api_keys JOIN projects ON projec
 const NO_SUCH_KEY = "This key does not work. Send it as: Authorization: Bearer <your key>"
 
 effect function look(db: D1Database, account: string, value: string, now: number) {
-  const [desks, wallets, plans, voices, wastes, keys, gone] = try allAtOnce(db, [
+  const [desks, wallets, plans, voices, wastes, keys, gone, going] = try allAtOnce(db, [
     sql(db, "SELECT * FROM desk WHERE id = 1"),
     sql(db, `SELECT state, seq FROM wallets WHERE account_id = ${account}`, value),
-    sql(db, `SELECT item, paid_until AS paidUntil, ending FROM plans WHERE account_id = ${account}`, value),
+    sql(db, `SELECT item, paid_until AS paidUntil, ending, card_said_no AS cardSaidNo FROM plans WHERE account_id = ${account}`, value),
     sql(
       db,
       `SELECT id, name, created_at AS createdAt, provider_voice_id AS providerId, language FROM voices
@@ -47,6 +49,7 @@ effect function look(db: D1Database, account: string, value: string, now: number
     wasteOf(db, account, value),
     sql(db, KEY_HOLDER, value),
     goneVoicesIn(db),
+    sql(db, `SELECT 1 FROM keep_going WHERE account_id = ${account} AND is_on = 1`, value),
   ])
   return {
     desk: deskFrom(desks?.[0] as Parameters<typeof deskFrom>[0]),
@@ -56,6 +59,7 @@ effect function look(db: D1Database, account: string, value: string, now: number
       projectId: payer.projectId,
       known: try walletFrom((wallets?.[0] ?? null) as WalletRow | null, payer.accountId),
       plan: planFrom((plans?.[0] ?? null) as Parameters<typeof planFrom>[0], now),
+      keepsGoing: (going ?? []).length > 0,
       voices: (voices ?? []) as Standing["voices"],
       gone: goneFrom(gone),
       waste: wasteOn(wastes?.[0] as WasteRow | undefined, now),
@@ -114,18 +118,21 @@ effect function withTheFreeCall({ env, now, request }: Pick<Asked, "env" | "now"
   return { ...standing, free: id }
 }
 
-export effect function whoPaysFor(asked: Pick<Asked, "env" | "now" | "request">, standing: Standing, work: "Speaks" | "Thinks"): Standing!Refused {
+type WhoAsks = Pick<Asked, "env" | "now" | "request" | "later">
+
+export effect function whoPaysFor(asked: WhoAsks, standing: Standing, work: "Speaks" | "Thinks"): Standing!Refused {
   if (paysFree(asked, standing)) {
     return try withTheFreeCall(asked, standing, work)
   }
-  try mayType(asked.env.DB, standing)
-  return standing
+  const payer = try goOn(asked, standing)
+  try mayType(asked.env.DB, payer)
+  return payer
 }
 
-export effect function whoPaysForEars(asked: Pick<Asked, "env" | "now" | "request">, standing: Standing): Standing!Refused {
+export effect function whoPaysForEars(asked: WhoAsks, standing: Standing): Standing!Refused {
   if (paysFree(asked, standing) && left(standing.known.wallet) <= 0) {
     return try withTheFreeCall(asked, standing, "Hears")
   }
   try mayWork(asked.env.DB, standing)
-  return standing
+  return try goOn(asked, standing)
 }

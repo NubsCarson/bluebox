@@ -36,7 +36,7 @@ type Wallet = {
 
 pure val jobsAtOnce = 4
 pure val highestDayLimit = 25000000
-pure val firstWeekDayLimit = 10000000
+pure val firstWeekDayLimit = 20000000
 
 pure val initial: Wallet = {
   payments: List(),
@@ -498,7 +498,7 @@ pure def lawPaidListeningNeverAddsWaste(waste: Waste, paidSeconds: int): bool =
 
 ### Daily limits, the customer's stop and the owner's freeze refuse new work at once
 
-An account may use $25 a day, and $10 a day until seven days after its first payment. The customer can choose a lower limit. Work that failed or was dropped counts to it with what it cost us. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
+An account may use $25 a day, and $20 a day until seven days after its first payment. So the plan and one top-up can be used up on the day on which they were bought. The customer can choose a lower limit. When little or nothing can be used on the same day, the pages say so before anybody pays. Work that failed or was dropped counts to it with what it cost us. Stop is the customer's own switch. Freeze is the owner's. Either one refuses the next job, and neither takes money. Stop always works. Starting again and changing the limit work 30 times in ten minutes.
 
 ```quint
 pure def canSetDayLimit(w: Wallet, limit: int): bool =
@@ -536,7 +536,7 @@ pure def stepAStopTakesNoMoney(before: Wallet, via: str, after: Wallet): bool =
 
 ### A hold or a debt comes back with the person
 
-Deleting an account does not lift a hold or pay a debt. When an account that ever paid or was held is deleted, a keyed fingerprint of its email stays for 180 days, and longer while there is a hold or a debt. When somebody opens a new account with the same email and the old one was on hold, in a dispute or below zero, the new account starts on hold and the owner is told. Nobody else is held. Only the owner lifts the hold.
+Deleting an account does not lift a hold or pay a debt. When an account that ever paid or was held is deleted, a keyed fingerprint of its mailbox stays for 180 days, and longer while there is a hold or a debt. When somebody opens or already has another account with the [same mailbox](./access.md#a-stranger-cannot-use-up-a-persons-sign-in-codes), however its address is written, and the old one was on hold, in a dispute or below zero, every open account of that mailbox is put on hold and the owner is told. That happens when the old account is deleted and when the other one is opened, whichever comes last. Somebody who opens another account while the first one is still open and on hold, in a dispute or below zero starts on hold too. An account that was open before the first one got into that state is held only when the first one is deleted. Dots make the same mailbox only at Gmail, so a hold never reaches another person of a company whose name is written almost the same. Nobody else is held. Only the owner lifts the hold.
 
 ```quint
 pure val rememberedDays = 180
@@ -546,6 +546,27 @@ pure val followsValues = Set(true, false)
 
 pure def followsThePerson(w: Wallet): bool =
   w.frozen or w.payments.some(p => p.disputed) or left(w) < 0
+
+type MailCompany = Gmail | AnotherCompany
+
+pure def dotsTellApart(company: MailCompany): bool = company != Gmail
+
+pure def lawDotsAreForgottenOnlyAtGmail(company: MailCompany): bool =
+  not(dotsTellApart(company)) implies company == Gmail
+
+type OtherAccount = OpenBefore | OpensNow
+
+pure def isHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  sameMailbox and follows and (firstIsDeleted or other == OpensNow)
+
+pure def lawANewAccountIsNoWayAroundAHold(firstIsDeleted: bool): bool =
+  isHeldToo(true, true, firstIsDeleted, OpensNow)
+
+pure def lawDeletingReachesEveryAccountOfTheMailbox(other: OtherAccount): bool =
+  isHeldToo(true, true, true, other)
+
+pure def lawNobodyElseIsHeldToo(sameMailbox: bool, follows: bool, firstIsDeleted: bool, other: OtherAccount): bool =
+  isHeldToo(sameMailbox, follows, firstIsDeleted, other) implies (sameMailbox and follows)
 
 pure def staysRemembered(closedDay: int, today: int, follows: bool): bool =
   follows or today < closedDay + rememberedDays
@@ -566,12 +587,12 @@ pure def lawAPersonWhoOwesNothingIsForgotten(closedDay: int, today: int): bool =
 Stripe's answer about a payment is used only when it shows one thing from our price list, once, at our own price in dollars, paid in full, with no discount and nothing taken from an older balance at Stripe. Tax on top and other currencies change nothing, because the credit never comes from the amount that was charged. Anything else adds nothing and is shown to the owner, until the owner says it is taken care of. What a payment bought is decided once and never again. What a plan is, is kept from the order that opened it. So a price that is taken out of the settings or replaced is no longer sold, and a person who already has that plan keeps getting what they pay for.
 
 ```quint
-pure val listPriceValues = Set(0, 500, 1900)
-pure val unitCentsValues = Set(0, 190, 500, 1900)
+pure val listPriceValues = Set(0, 999, 1000)
+pure val unitCentsValues = Set(0, 100, 999, 1000)
 pure val countValues = Set(0, 1, 2)
 pure val discountValues = Set(0, 500)
-pure val totalValues = Set(0, 1900, 2280)
-pure val receivedValues = Set(0, 1500, 1900, 2280)
+pure val totalValues = Set(0, 999, 1199)
+pure val receivedValues = Set(0, 499, 999, 1199)
 
 pure def isWholePrice(
   listPrice: int,
@@ -588,9 +609,9 @@ pure def isWholePrice(
   total > 0 and
   received >= total
 
-pure val rememberedValues = Set("", "Creator", "Link")
-pure val soldNowValues = Set("", "Creator", "Link")
-pure val soldLaterValues = Set("", "Creator", "Link")
+pure val rememberedValues = Set("", "Bluebox", "TopUp10")
+pure val soldNowValues = Set("", "Bluebox", "TopUp10")
+pure val soldLaterValues = Set("", "Bluebox", "TopUp10")
 
 pure def boughtAs(remembered: str, soldNow: str): str =
   if (remembered != "") remembered else soldNow
@@ -622,27 +643,40 @@ pure def lawLessThanOneWholePriceNeverCounts(
 
 ### A top-up is sold only to somebody who can use it
 
-Speaking needs an open plan that includes a voice. So a top-up is sold only while such a plan is open. Without one, or with a `Link` plan, the page shows no top-up and the service refuses to sell one. An order for a top-up runs out at Stripe about 30 minutes after it was made, which is the shortest time Stripe allows, so it can hardly be paid after the plan has ended. Money that was added before stays when the plan ends, and works again with the next plan.
+Calls and speaking need the open plan. So a top-up is sold only while the plan is open. Without it the page shows no top-up and the service refuses to sell one. An order for a top-up runs out at Stripe about 30 minutes after it was made, which is the shortest time Stripe allows, so it can hardly be paid after the plan has ended. Money that was added before stays when the plan ends, and works again with the next plan.
 
 ```quint
-pure val includedVoicesValues = Set(0, 1, 3, 10)
+pure def mayBuyNow(isMonthly: bool, hasOpenPlan: bool): bool = isMonthly or hasOpenPlan
 
-pure def mayBuyNow(isMonthly: bool, hasOpenPlan: bool, includedVoices: int): bool =
-  isMonthly or (hasOpenPlan and includedVoices > 0)
+pure def lawATopUpNeedsThePlan(hasOpenPlan: bool): bool = mayBuyNow(false, hasOpenPlan) iff hasOpenPlan
 
-pure def lawNoTopUpWithoutAPlan(includedVoices: int): bool =
-  not(mayBuyNow(false, false, includedVoices))
+pure def lawThePlanNeedsNoPlan(hasOpenPlan: bool): bool = mayBuyNow(true, hasOpenPlan)
+```
 
-pure def lawNoTopUpForAPlanWithoutAVoice(hasOpenPlan: bool): bool =
-  not(mayBuyNow(false, hasOpenPlan, 0))
+### However often somebody presses, there is one order for the plan
 
-pure def lawAPlanIsSoldWithoutAPlan(includedVoices: int): bool =
-  mayBuyNow(true, false, includedVoices)
+Two presses in the same moment, or the button in two windows, lead to the same order. The service makes the order first and then looks which ones are open at Stripe. Only the newest stays open, everybody is sent to that one, and the others are closed. Somebody who has the plan already is sent to Stripe's page for it and cannot order a second one. That is looked at again after the others are closed, because one of them may have been paid in the same moment.
+
+### Each payment is answered with a letter that reads Bluebox
+
+The payment page, the card bill and the letter name Bluebox, also when the account at Stripe is shared with something else. The payment page gets the name with each order. Stripe writes the name of its account at the top of a bill and of the page for the card, so Bluebox stands below it there. The card bill reads BLUEBOX for the plan and for what was added by itself. For a top-up that was paid on Stripe's page, Stripe puts the name of its account in front. After each payment the person gets one letter from Bluebox with what was bought, what it cost, what the card bill says and what is left. It goes out once, also when Stripe tells us twice. When the mail does not work, it is tried again for a day.
+
+### A card that says no at the renewal is told to the person at once
+
+Stripe says that a plan is past due when the card did not pay the next month. The person then gets one letter, and the pages say it until another card has paid. The plan goes on for [three more days](../core/plans.md#a-plan-is-open-for-the-time-that-was-paid-plus-three-days).
+
+```quint
+pure val planStatusValues = Set("active", "past_due", "unpaid", "canceled", "a_new_word")
+
+pure def cardSaidNo(planStatus: str): bool = planStatus == "past_due" or planStatus == "unpaid"
+
+pure def lawAPaidPlanAsksForNoOtherCard(planStatus: str): bool =
+  planStatus == "active" implies not(cardSaidNo(planStatus))
 ```
 
 ### A lost dispute returns the whole payment, and the account waits for the owner
 
-A dispute counts as open until Stripe says it was won, closed without a claim, or prevented. A word we do not know counts as open. A lost dispute returns the whole payment. The account is put on hold when a dispute is lost, and as soon as a dispute opens on a payment that gave no money to spend, because the wallet cannot refuse work for that payment by itself. Only the owner lifts the hold.
+A dispute counts as open until Stripe says it was won, closed without a claim, or prevented. A word we do not know counts as open. While it is open the wallet refuses every job by itself. A lost dispute returns the whole payment and puts the account on hold. Only the owner lifts the hold.
 
 ```quint
 type DisputeState = NoDispute | OpenDispute | LostDispute
@@ -662,8 +696,7 @@ pure def worstDispute(statuses: List[str]): DisputeState =
 pure def returnedNow(charged: int, returned: int, dispute: DisputeState): int =
   if (dispute == LostDispute or returned > charged) charged else returned
 
-pure def putsOnHold(dispute: DisputeState, givesMoney: bool): bool =
-  dispute == LostDispute or (dispute == OpenDispute and not(givesMoney))
+pure def putsOnHold(dispute: DisputeState): bool = dispute == LostDispute
 
 pure def lawALostDisputeReturnsTheWholeCredit(credit: int, charged: int, returned: int): bool =
   shareReturned(credit, charged, returnedNow(charged, returned, LostDispute)) == credit
@@ -671,8 +704,26 @@ pure def lawALostDisputeReturnsTheWholeCredit(credit: int, charged: int, returne
 pure def lawNoMoreIsReturnedThanWasCharged(charged: int, returned: int, dispute: DisputeState): bool =
   returnedNow(charged, returned, dispute) <= charged
 
-pure def lawAPaymentWithoutADisputeHoldsNobody(givesMoney: bool): bool =
-  not(putsOnHold(NoDispute, givesMoney))
+pure def lawOnlyALostDisputeHoldsAnAccount(dispute: DisputeState): bool =
+  putsOnHold(dispute) iff dispute == LostDispute
+```
+
+### A card that Stripe stopped as stolen puts the account on hold
+
+For each card Stripe guesses how likely it is stolen. When the guess is the highest one, Stripe stops the payment before the bank is asked. Then the account is put on hold, its open orders are closed, so that nobody pays for what they cannot use, and the owner reads why. Only the owner lifts the hold.
+
+No other reason puts anybody on hold: not a bank that says no, not a wrong number, and not a second try with a card that the bank refused before, which Stripe stops as well. One stopped payment holds the account once. So a late notice about it does not bring back a hold that the owner has lifted.
+
+```quint
+pure val verdictValues = Set("authorized", "issuer_declined", "blocked", "invalid", "")
+pure val reasonValues = Set("highest_risk_level", "elevated_risk_level", "rule", "previously_declined", "do_not_honor", "")
+
+pure def looksStolen(verdict: str, reason: str): bool = verdict == "blocked" and reason == "highest_risk_level"
+
+pure def lawACardThatTheBankRefusesHoldsNobody(reason: str): bool = not(looksStolen("issuer_declined", reason))
+
+pure def lawOnlyTheHighestRiskHoldsAnAccount(verdict: str, reason: str): bool =
+  reason != "highest_risk_level" implies not(looksStolen(verdict, reason))
 ```
 
 ### Test payments buy only for the owner

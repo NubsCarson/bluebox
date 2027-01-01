@@ -83,7 +83,7 @@ export async function loadProgram(root) {
   const cloud = (name) => import(pathToFileURL(path.join(root, "apps/cloud/dist", name)).href);
   const home = (name) => import(pathToFileURL(path.join(root, "packages/cli/src", name)).href);
   try {
-    const [voice, brain, ears, model, paper, wav, rules, hosted, call, words, line, queue, core, sound] = await Promise.all([
+    const [voice, brain, ears, model, paper, wav, rules, hosted, call, words, truth, line, queue, core, sound] = await Promise.all([
       cloud("src/speech/voice-service.js"),
       cloud("src/brain/brain-service.js"),
       cloud("src/speech/ears.js"),
@@ -94,12 +94,13 @@ export async function loadProgram(root) {
       home("hosted.ts"),
       home("hosted-call.ts"),
       home("first-words.ts"),
+      home("the-truth.ts"),
       home("hold/line-sound.ts"),
       home("speech-queue.ts"),
       import(pathToFileURL(path.join(root, "packages/core/dist/src/index.js")).href),
       import(pathToFileURL(path.join(root, "packages/voice/dist/src/index.js")).href),
     ]);
-    return { voice, brain, ears, model, paper, wav, rules, hosted, call, words, line, queue, core, sound };
+    return { voice, brain, ears, model, paper, wav, rules, hosted, call, words, truth, line, queue, core, sound };
   } catch (cause) {
     throw new Problem(`Bluebox is not built in this folder yet. Run "pnpm install" and "pnpm build" here, then start again.\n(${String(cause?.message).split("\n")[0]})`);
   }

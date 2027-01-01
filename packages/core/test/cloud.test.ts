@@ -7,6 +7,7 @@ import {
   CLOUD_REFUSALS,
   LINK_SCOPES,
   Links,
+  PLAN_PRICE,
   Plans,
   formatMicros,
   isPermission,
@@ -17,10 +18,7 @@ import {
 describe("What the Mac program, the website and the hosted service agree on", () => {
   test("shows every price and every charge in exact dollars", () => {
     expect(CLOUD_ITEMS.map((item) => [item, Plans.priceCents(item), formatMicros(Plans.creditMicros(item))])).toEqual([
-      ["Link", 500, "$0.00"],
-      ["Starter", 900, "$9.00"],
-      ["Creator", 1900, "$19.00"],
-      ["Studio", 3900, "$39.00"],
+      ["Bluebox", 999, "$9.99"],
       ["TopUp10", 1000, "$10.00"],
       ["TopUp25", 2500, "$25.00"],
       ["TopUp100", 10000, "$100.00"],
@@ -37,7 +35,7 @@ describe("What the Mac program, the website and the hosted service agree on", ()
     expect(formatMicros(-15_000_000)).toBe("-$15.00");
   });
 
-  test("says how many voices each plan includes and about how many minutes its money buys", () => {
+  test("has one plan, and says what it includes and about how many minutes its money buys", () => {
     expect(
       CLOUD_ITEMS.filter(Plans.isMonthly).map((item) => [
         item,
@@ -46,21 +44,18 @@ describe("What the Mac program, the website and the hosted service agree on", ()
         Plans.aboutMinutes(Plans.creditMicros(item)),
       ]),
     ).toEqual([
-      ["Link", 0, 1, 0],
-      ["Starter", 1, 0, 90],
-      ["Creator", 3, 0, 190],
-      ["Studio", 10, 1, 390],
+      ["Bluebox", 1, 1, 99],
     ]);
+    expect(PLAN_PRICE).toBe("$9.99");
     expect([-1, 0, 99_999, 100_000, 199_999].map(Plans.aboutMinutes)).toEqual([0, 0, 0, 1, 1]);
   });
 
-  test("keeps the $100 top-up off sale, and sells plans with money and top-ups while speaking is open", () => {
-    const offered = (links: boolean, speaking: boolean) =>
-      CLOUD_ITEMS.filter((item) => Plans.isOffered(item, true, links, speaking));
-    expect(offered(false, false)).toEqual([]);
-    expect(offered(true, false)).toEqual(["Link"]);
-    expect(offered(false, true)).toEqual(["Starter", "Creator", "Studio", "TopUp10", "TopUp25"]);
-    expect(offered(true, true)).toEqual(["Link", "Starter", "Creator", "Studio", "TopUp10", "TopUp25"]);
+  test("sells only what has a price, and only while speaking is open", () => {
+    const offered = [true, false].map((hasPrice) => [true, false].map((speaking) => Plans.isOffered(hasPrice, speaking)));
+    expect(offered).toEqual([
+      [true, false],
+      [false, false],
+    ]);
   });
 
   test("reads link messages strictly and never offers to dial, copy a voice or read contacts", () => {

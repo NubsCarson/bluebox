@@ -1,0 +1,51 @@
+// spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up"
+import { Call } from "@bluebox/core"
+import { CANNOT_HANG_UP_MESSAGE, type PhoneUi, type SeenByHelper, whyHelperCannotEnd } from "./stop.vibe"
+
+export type IPhoneTrouble =
+  | Exclude<Call.MacTrouble, "NoTrouble">
+  | Exclude<Call.BeforeTheCall, "JustDial">
+  | "NoSound"
+
+export const IPHONE_WORDS: Readonly<Record<IPhoneTrouble, string>> = {
+  NotReached: "Your Mac can't reach your iPhone. Bring it close, and put both on the same Wi-Fi.",
+  NoDirectLink: "Your Mac and iPhone can't connect directly. Put both on the same Wi-Fi. If they are, a VPN or a guest Wi-Fi may be in the way.",
+  NotSeenInThisWifi: "Your iPhone is near, but your Mac can't see it in this Wi-Fi. Put both on the same one, and not on a guest Wi-Fi.",
+  VpnInTheWay: "Your iPhone is near, but your Mac can't get through. The VPN on this Mac may be in the way. Turn it off for the call, or let it use your local network.",
+  WifiInTheWay: "Your iPhone is near, but your Mac can't get through. Put both on the same Wi-Fi, and not on a guest Wi-Fi. A VPN can be in the way, too.",
+  NoSound: "No sound came from your iPhone. Bring it close to your Mac, and put both on the same Wi-Fi.",
+  OnAnotherCall: "Your iPhone is busy with another call. End that one first.",
+  OtherAccount: "Your iPhone uses another Apple account. Use the same one on your iPhone and your Mac.",
+  NotAllowed: "Your iPhone does not let this Mac call. On the iPhone open Settings, Apps, Phone, Calls on Other Devices, and switch on this Mac.",
+  TurnWifiOn: "The Wi-Fi of this Mac is off. Turn it on, and put your iPhone on the same one.",
+  AllowCallsFromIPhone: "This Mac is not set to call with your iPhone. Open the app Phone or FaceTime, then its Settings, and tick “Calls from iPhone”.",
+}
+
+const KNOWN_WORDS: ReadonlySet<string> = new Set(Object.values(IPHONE_WORDS))
+
+export function isIPhoneTrouble(outcome: string): boolean {
+  return KNOWN_WORDS.has(outcome)
+}
+
+export interface WhyTheMacCannotCall {
+  readonly reason: "cannot_hang_up" | "wifi_off" | "calls_from_iphone_off"
+  readonly message: string
+}
+
+function isOff(facts: unknown, name: string): boolean {
+  return typeof facts === "object" && facts !== null && (facts as SeenByHelper)[name] === false
+}
+
+export effect function whyTheMacCannotCall(phoneUi: PhoneUi | undefined): WhyTheMacCannotCall | undefined {
+  const seen = phoneUi === undefined ? undefined : tryPromise(() => phoneUi(["doctor", "--line"])) catch () => undefined
+  const cannotEnd = phoneUi === undefined ? CANNOT_HANG_UP_MESSAGE : whyHelperCannotEnd(seen)
+  if (cannotEnd !== undefined) {
+    return { reason: "cannot_hang_up", message: cannotEnd }
+  }
+  const facts = seen?.line
+  const canDoWithoutIPhone = typeof facts === "object" && facts !== null && (facts as SeenByHelper).callsWithoutIPhone === true
+  const first = Call.whatComesFirst(isOff(facts, "wifiIsOn"), isOff(facts, "callsFromIPhoneAreOn"), canDoWithoutIPhone)
+  return first === "JustDial"
+    ? undefined
+    : { reason: first === "TurnWifiOn" ? "wifi_off" : "calls_from_iphone_off", message: `${IPHONE_WORDS[first]} Nobody was called.` }
+}

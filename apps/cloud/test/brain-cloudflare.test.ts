@@ -43,7 +43,7 @@ beforeAll(async () => {
   const account = await owner.enter(mail, OWNER_EMAIL);
   accountId = account.id;
   key = (await owner.ask("POST /api/cloud/projects/:id/keys", { name: "My phone" }, { id: account.projects[0]?.id ?? "" })).body.key;
-  await givePlan(cloud, accountId, "Starter");
+  await givePlan(cloud, accountId);
   await giveMoney(cloud, accountId);
 }, 60_000);
 

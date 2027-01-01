@@ -2,13 +2,15 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { leastSure, sureInList } from "../../gen/cloud__find.ts";
+import { isTheNumberOfAFarm, isTheirUsualNumber, leastSure, sureInList } from "../../gen/cloud__find.ts";
+import { companyNamedAlone } from "../../src/find/companies.ts";
+import { officeCalled } from "../../src/find/offices.ts";
 import { tokensOf } from "../../src/find/words.ts";
 import { readGroup } from "./release.mjs";
-import { LICENSES, areaOf, belongsTo, hasNumber, isBetter, isClosed, isDouble, isSight, kindOf, nameOf, notABusiness, numberOf, stateOf, streetOf, suppliersOf, townOf, zipOf } from "./rules.mjs";
+import { LICENSES, areaOf, belongsTo, hasNumber, isAHelplineOfSomebodyElse, isBetter, isClosed, isDouble, isSight, isTollFree, isTradeOfFarms, mostSharedWord, kindOf, nameOf, notABusiness, numberOf, stateOf, streetOf, suppliersOf, townOf, zipOf } from "./rules.mjs";
 
 const CLOUD = path.resolve(import.meta.dirname, "../..");
-const RULES = ["places/load/rules.mjs", "places/load/stage.mjs", "src/find/words.ts", "src/find/emergency.ts", "src/find/offer.ts", "src/find/area-codes.ts", "gen/cloud__find.ts"];
+const RULES = ["places/load/rules.mjs", "places/load/people.mjs", "places/load/stage.mjs", "src/find/words.ts", "src/find/emergency.ts", "src/find/offer.ts", "src/find/companies.ts", "src/find/area-codes.ts", "gen/cloud__find.ts"];
 const TABLES = `
   CREATE TABLE IF NOT EXISTS made_with (mark TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS taken (part TEXT PRIMARY KEY, rows INTEGER NOT NULL, left_out TEXT NOT NULL, sources TEXT NOT NULL) WITHOUT ROWID;
@@ -28,6 +30,7 @@ const COMMON_SHARE = 0.05;
 const WINDOW = 0.0025;
 const NEIGHBORHOOD = 2;
 const DISTRICT = 10;
+const FEWEST_NAMES_OF_A_FARM = 4;
 
 function markOfTheRules(region) {
   const mark = createHash("sha256").update(JSON.stringify(region ?? null));
@@ -72,7 +75,7 @@ function judge(columns, at, box) {
   const state = stateOf(columns.states[at][0]);
   if (state === undefined || (columns.countries[at][0] ?? "US") !== "US") return { why: "not in the fifty states or Washington, D.C." };
   if (columns.licenses[at].some((license) => !LICENSES.has(license))) return { why: "under a license nobody has read" };
-  if (isClosed(columns.status[at])) return { why: "marked closed" };
+  if (isClosed(columns.status[at], columns.name[at] ?? "")) return { why: "closed" };
   const name = nameOf(columns.name[at]);
   const say = tokensOf(name).join(" ");
   if (say === "") return { why: "without a name" };
@@ -81,11 +84,12 @@ function judge(columns, at, box) {
   const sight = place.sure >= LEAST_SURE_SIGHT && isSight(basic, columns.kinds[at], say) ? place : undefined;
   if (!hasNumber(columns.phones[at])) return { why: "without a number", sight };
   const isOpen = columns.status[at] === "open";
-  const nothing = notABusiness(name, basic, isOpen);
-  if (nothing !== undefined) return { why: nothing, sight };
   const kind = kindOf(basic, columns.kinds[at]);
-  const phone = numberOf(columns.phones[at], columns.name[at], kind, state);
+  const nothing = notABusiness(name, basic, isOpen, kind);
+  if (nothing !== undefined) return { why: nothing, sight };
+  const phone = numberOf(columns.phones[at], [columns.name[at], name], kind, state);
   if (phone === undefined) return { why: "for emergencies, foreign or premium-rate", sight };
+  if (isAHelplineOfSomebodyElse(columns.name[at], phone, state, columns.websites[at])) return { why: "a helpline that may be false", sight };
   if (place.sure < leastSure) return { why: "too doubtful", sight };
   const about = { kind, phone, isOpen, street: streetOf(columns.streets[at][0]), zip: zipOf(columns.zips[at][0]), suppliers: suppliersOf(columns.sources[at]) };
   return { found: { ...place, ...about }, sight };
@@ -137,13 +141,13 @@ function weigh(db) {
   const codes = sharesOf(db, "substr(phone, 3, 3)", NEIGHBORHOOD);
   const states = sharesOf(db, "state", DISTRICT);
   const say = db.prepare("UPDATE found SET sure = ?, why_out = ? WHERE id = ?");
-  const page = db.prepare("SELECT id, phone, state, raw_sure AS rawSure, suppliers, open, lat, lon FROM found WHERE id > ? ORDER BY id LIMIT 50000");
+  const page = db.prepare("SELECT id, name, kind, phone, state, raw_sure AS rawSure, suppliers, open, lat, lon FROM found WHERE id > ? ORDER BY id LIMIT 50000");
   for (let rows = page.all(-1); rows.length > 0; rows = page.all(rows.at(-1).id)) {
     inOneGo(db, () => {
       for (const row of rows) {
         const around = states(row, row.state);
         const code = codes(row, areaOf(row.phone));
-        const isLocal = belongsTo(row.phone, row.state) || (code.isJudged && code.isCommon);
+        const isLocal = isTollFree(row.phone) ? !isTradeOfFarms(row.name, row.kind) : belongsTo(row.phone, row.state) || (code.isJudged && code.isCommon);
         const sure = sureInList(row.rawSure, false, row.open === 1 || row.suppliers > 1, isLocal);
         const isElsewhere = around.isJudged && !around.isCommon;
         say.run(sure, isElsewhere ? "its address is in another state" : sure === 0 ? "too doubtful without a second word" : null, row.id);
@@ -178,12 +182,60 @@ function dropDoubles(db, by) {
   return out.size;
 }
 
+// spec/cloud/find.md, "Story: Find a business's number / The list is one month of Overture, and a broken or half loaded one never opens"
+function dropFarms(db) {
+  const carrying = new Map();
+  for (const { id, name, kind, phone, town } of db.prepare("SELECT id, name, kind, phone, town FROM found WHERE why_out IS NULL").iterate()) {
+    if (isTradeOfFarms(name, kind)) carrying.set(phone, [...(carrying.get(phone) ?? []), { id, name, town }]);
+  }
+  const say = db.prepare("UPDATE found SET why_out = 'one number under many invented names' WHERE id = ?");
+  inOneGo(db, () => {
+    for (const entries of carrying.values()) {
+      if (entries.length < FEWEST_NAMES_OF_A_FARM) continue;
+      const { names, sharing } = mostSharedWord(entries);
+      if (isTheNumberOfAFarm(names, sharing)) for (const { id } of entries) say.run(id);
+    }
+  });
+}
+
+// spec/cloud/find.md, "Story: Find a business's number / A public office is shown only as the office itself, and otherwise its own website is named"
+function whoseNumber(name, kind, state) {
+  const company = companyNamedAlone(name);
+  if (company?.isTravel === true) return company.id;
+  const office = officeCalled(name, kind);
+  return office === undefined ? undefined : `${office.id}${office.isOfAState ? ` of ${state}` : ""}`;
+}
+
+// spec/cloud/find.md, "Story: Find a business's number / The helpline of a known company is shown only with a local number and their own website, and otherwise nobody else is shown"
+function dropFalseNumbers(db) {
+  const entries = [];
+  const carrying = new Map();
+  for (const { id, name, kind, phone, state } of db.prepare("SELECT id, name, kind, phone, state FROM found WHERE why_out IS NULL").iterate()) {
+    if (!isTollFree(phone) && belongsTo(phone, state)) continue;
+    const company = whoseNumber(name, kind, state);
+    if (company === undefined) continue;
+    entries.push({ id, phone, company });
+    const numbers = carrying.get(company) ?? new Map();
+    carrying.set(company, numbers.set(phone, (numbers.get(phone) ?? 0) + 1));
+  }
+  const say = db.prepare("UPDATE found SET why_out = 'a number that may be false' WHERE id = ?");
+  inOneGo(db, () => {
+    for (const { id, phone, company } of entries) {
+      const numbers = carrying.get(company);
+      const others = [...carrying].map(([other, theirs]) => (other === company ? 0 : (theirs.get(phone) ?? 0)));
+      if (!isTheirUsualNumber(numbers.get(phone), Math.max(...numbers.values()), Math.max(...others))) say.run(id);
+    }
+  });
+}
+
 export function sortOut(db, unwanted = []) {
   weigh(db);
   const takeOut = db.prepare("UPDATE found SET why_out = 'its owner asked' WHERE phone = ? AND why_out IS NULL");
   inOneGo(db, () => {
     for (const phone of unwanted) takeOut.run(phone);
   });
+  dropFalseNumbers(db);
+  dropFarms(db);
   dropDoubles(db, "phone");
   dropDoubles(db, "say");
   return tally(db);

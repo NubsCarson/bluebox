@@ -166,7 +166,7 @@ CREATE TABLE payments (
 
 CREATE TABLE plans (
   account_id TEXT PRIMARY KEY REFERENCES accounts (id),
-  item TEXT NOT NULL CHECK (item IN ('Link', 'Starter', 'Creator', 'Studio')),
+  item TEXT NOT NULL CHECK (item = 'Bluebox'),
   subscription_id TEXT NOT NULL UNIQUE,
   paid_until INTEGER NOT NULL DEFAULT 0,
   ending INTEGER NOT NULL DEFAULT 0 CHECK (ending IN (0, 1)),

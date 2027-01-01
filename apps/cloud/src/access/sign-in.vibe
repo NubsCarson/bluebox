@@ -22,15 +22,16 @@ import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, afterwards, type Asked } from "../http.vibe"
 import { deskState, readDesk } from "../money/gate.vibe"
-import { SESSION_COOKIE } from "../session.vibe"
+import { SESSION_COOKIE, newCookie } from "../session.vibe"
 import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
 import { tellOwner } from "../money/attention.vibe"
 import { paymentsAreTests } from "../money/stripe.vibe"
 import { DAY_SECONDS } from "../money/wallet.vibe"
 import { mailIsBroken, mailWorks, sendCode } from "./mail.vibe"
+import { knownBrowser } from "./known-browser.vibe"
 import { bringBackAHold, mailboxOf, markOf } from "./marks.vibe"
 import { newId, newSecret, newSignInCode, readSignInCode } from "./secrets.ts"
-import { countTry, hasRoom, howMany, network } from "./tries.vibe"
+import { countTry, hasRoom, howMany, network, visitor } from "./tries.vibe"
 
 const EVERYBODY = "everybody"
 const EMAIL = /^[^\s@<>",;:\\()[\]]{1,64}@[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\.[a-z]{2,63}$/
@@ -84,16 +85,24 @@ function hashOf(codeId: string, code: string): string {
   return sha256Hex(`${codeId}:${code}`)
 }
 
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes"
+effect function countForMailbox(asked: Asked, mailbox: string, browser: string | undefined): void!Refused {
+  const asker = browser ?? `${network(asked)} ${mailbox}`
+  try countTry(asked, "code-asker-hour", asker)
+  try countTry(asked, "code-asker-day", asker)
+  try countTry(asked, browser === undefined ? "code-email-hour" : "code-own-hour", mailbox)
+  try countTry(asked, browser === undefined ? "code-email-day" : "code-own-day", mailbox)
+}
+
 export effect function askCode(asked: Asked, rawEmail: string): { readonly codeId: string; readonly mailGoesTo: MailGoesTo }!Refused {
   const { env, now } = asked
   const email = try readEmail(rawEmail)
   if (!mailWorks(env)) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  try countTry(asked, "code-visitor")
-  const mailbox = mailboxOf(email)
-  try countTry(asked, "code-email-hour", mailbox)
-  try countTry(asked, "code-email-day", mailbox)
+  const browser = try knownBrowser(asked, email)
+  try countTry(asked, "code-visitor", browser ?? visitor(asked))
+  try countForMailbox(asked, mailboxOf(email), browser)
   const codeId = newId("code")
   const goesTo = try mailGoesTo(asked)
   const networkHasRoom = try hasRoom(env.DB, "code-network", network(asked), now)
@@ -222,7 +231,8 @@ export effect function tryCode(asked: Asked, codeId: string, code: string, shown
   if (!enabled(access, event) || codeOf(step(access, event), codeId).status !== "CodeUsed") {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
-  const mark = try markOf(env.DB, taken.email)
+  const mark = try markOf(env.DB, mailboxOf(taken.email))
+  const newAccountId = newId("acc")
   const [used] = try together(env.DB, [
     sql(env.DB, "UPDATE sign_in_codes SET used_at = ?, tries = tries - 1 WHERE id = ? AND used_at IS NULL", now, codeId),
     sql(
@@ -230,7 +240,7 @@ export effect function tryCode(asked: Asked, codeId: string, code: string, shown
       `INSERT INTO accounts (id, email, created_at, email_mark, agreed_version, agreed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?3)
        ON CONFLICT (email) DO UPDATE SET agreed_version = excluded.agreed_version, agreed_at = excluded.agreed_at
        WHERE accounts.agreed_version <> excluded.agreed_version`,
-      newId("acc"),
+      newAccountId,
       taken.email,
       now,
       mark,
@@ -251,15 +261,11 @@ export effect function tryCode(asked: Asked, codeId: string, code: string, shown
   if (used !== 1 || account === null) {
     throw new Refused({ code: "NOT_ALLOWED" })
   }
-  try bringBackAHold(env.DB, account.id, mark, now)
+  try bringBackAHold(env.DB, mark, now, account.id === newAccountId ? account.id : undefined)
   return account.id
 }
 
-function cookie(token: string, seconds: number): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`
-}
-
-export const NO_COOKIE = cookie("", 0)
+export const NO_COOKIE = newCookie(SESSION_COOKIE, "", 0)
 
 export effect function openSession(env: Env, accountId: string, now: number): string!! {
   const token = newSecret()
@@ -273,5 +279,5 @@ export effect function openSession(env: Env, accountId: string, now: number): st
       now + CLOUD_LIMITS.sessionSeconds,
     ),
   ])
-  return cookie(token, CLOUD_LIMITS.sessionSeconds)
+  return newCookie(SESSION_COOKIE, token, CLOUD_LIMITS.sessionSeconds)
 }

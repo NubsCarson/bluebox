@@ -65,19 +65,18 @@ describe("Setting up the shop in Stripe", () => {
 
   test("makes each thing once with the price of the list, and never shows the key", async () => {
     const settings = path.join(folder, ".dev.vars");
-    fs.writeFileSync(settings, "KEEP=1\nSTRIPE_PRICE_TOPUP_10=price_old\n", { mode: 0o644 });
+    fs.writeFileSync(settings, "KEEP=1\nSTRIPE_PRICE_TOPUP_10=price_old\nSTRIPE_PRICE_STARTER_MONTHLY=price_gone\n", { mode: 0o644 });
     const first = await setUp(TEST_KEY, "--local", ...WEBHOOK);
     expect(first.worked, first.shown).toBe(true);
     const saved = parseEnv(fs.readFileSync(settings, "utf8"));
     expect(saved).toMatchObject({ KEEP: "1", STRIPE_SECRET_KEY: TEST_KEY, STRIPE_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET });
     expect(fs.statSync(settings).mode & 0o777).toBe(0o600);
+    expect(saved).not.toHaveProperty("STRIPE_PRICE_STARTER_MONTHLY");
     for (const [setting, item] of [
-      ["STRIPE_PRICE_LINK_MONTHLY", "Link"],
-      ["STRIPE_PRICE_STARTER_MONTHLY", "Starter"],
-      ["STRIPE_PRICE_CREATOR_MONTHLY", "Creator"],
-      ["STRIPE_PRICE_STUDIO_MONTHLY", "Studio"],
+      ["STRIPE_PRICE_BLUEBOX_MONTHLY", "Bluebox"],
       ["STRIPE_PRICE_TOPUP_10", "TopUp10"],
       ["STRIPE_PRICE_TOPUP_25", "TopUp25"],
+      ["STRIPE_PRICE_TOPUP_100", "TopUp100"],
     ] as const) {
       const price = stripe.get(saved[setting] ?? "");
       expect(price, setting).toMatchObject({ currency: "usd", unit_amount: Plans.priceCents(item) });
@@ -85,6 +84,10 @@ describe("Setting up the shop in Stripe", () => {
       expect(first.shown).toContain(`${setting}=${price.id}`);
     }
     expect(stripe.all("webhook_endpoint")).toMatchObject([{ url: "https://cloud.example.com/stripe/webhook" }]);
+
+    expect(stripe.all("product").map(({ name, statement_descriptor: bill }) => [name, bill])).toEqual(
+      ["Bluebox top-up, $100", "Bluebox top-up, $25", "Bluebox top-up, $10", "Bluebox"].map((name) => [name, "BLUEBOX"]),
+    );
 
     const made = stripe.calls.filter((call) => call.startsWith("POST")).length;
     const second = await setUp(TEST_KEY, "--put", ...WEBHOOK);
@@ -94,6 +97,16 @@ describe("Setting up the shop in Stripe", () => {
       `secret put STRIPE_SECRET_KEY --name bluebox-cloud <- ${TEST_KEY}\n`,
     );
     for (const secret of [TEST_KEY, FAKE_WEBHOOK_SECRET]) expect(first.shown + second.shown).not.toContain(secret);
+
+    const endpoint = stripe.all("webhook_endpoint")[0];
+    stripe.change(endpoint?.id ?? "", { enabled_events: ["invoice.paid"] });
+    expect((await setUp(TEST_KEY, "--put", ...WEBHOOK)).worked).toBe(true);
+    expect(stripe.get(endpoint?.id ?? "").enabled_events).toEqual(endpoint?.enabled_events);
+
+    const plan = stripe.all("product").at(-1)?.id ?? "";
+    stripe.change(plan, { name: "Bluebox Starter", statement_descriptor: null });
+    expect((await setUp(TEST_KEY)).worked).toBe(true);
+    expect(stripe.get(plan)).toMatchObject({ name: "Bluebox", statement_descriptor: "BLUEBOX" });
   }, 30_000);
 
   test("takes only a test key from a person, and makes nothing when something is wrong", async () => {

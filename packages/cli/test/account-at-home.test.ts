@@ -11,7 +11,7 @@ test("the app shows the plan, the minutes, the day and the address, and never th
     onOwnPage(dir, person(true).ask, async (page) => {
       const look = () => page.ask("GET", "account");
       const paidUntil = 1_900_000_000_000;
-      expect(await look()).toEqual({ status: 200, body: { plan: "Starter", minutesLeft: 120, renewsAt: paidUntil, endsAt: null, email: "rose@example.com", freeCall: null } });
+      expect(await look()).toEqual({ status: 200, body: { plan: "Bluebox", minutesLeft: 120, renewsAt: paidUntil, endsAt: null, email: "rose@example.com", freeCall: null } });
       cloud.isEnding = true;
       cloud.left = 690_000;
       expect((await look()).body).toMatchObject({ minutesLeft: 9, renewsAt: null, endsAt: paidUntil });

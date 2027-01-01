@@ -108,6 +108,7 @@ export function createSpeaker<Of>(host: SpeakerHost<Of>): Speaker<Of> {
     const isGone = () => speech.voice.signal.aborted;
     const onSound = (pcm: Uint8Array) => {
       if (isGone()) return;
+      if (speech.parts.length === 0) tell("first-sound", speech.words);
       speech.parts.push(pcm);
       if (speech.state === "waits") goOn();
       else mouth.sound(speech.id, pcm);

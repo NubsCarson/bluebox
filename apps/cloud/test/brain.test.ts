@@ -116,7 +116,7 @@ describe("The hosted brain", () => {
     const stranger = await cloud.fetch("/v1/chat/completions", { method: "POST", headers: { "x-api-key": "bbx_key_wrong" }, body: "{}" });
     expect((await refusal(stranger)).error).toBe("SIGN_IN");
     expect((await refusal(await ask())).error).toBe("NO_PLAN");
-    await givePlan(cloud, accountId, "Starter");
+    await givePlan(cloud, accountId);
     expect((await refusal(await ask())).error).toBe("NO_MONEY");
     await giveMoney(cloud, accountId);
     await cloud.env.DB.prepare("UPDATE desk SET stopped = 1").run();

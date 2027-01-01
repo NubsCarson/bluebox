@@ -247,6 +247,31 @@ test('the ears hear them while Bluebox speaks, so they get through (spec/call/qu
   }
 }, TIME);
 
+test('an answer that is ready while they still talk is not said over them, and one answer covers both (spec/call/talk.md, "Story: Talk in a call like somebody who listens")', async () => {
+  const mac = await opened((heard) => [`You said: ${heard}`]);
+  try {
+    const sound = madeSpeech("We have a table at six or one at eight.", TALKERS.desk.made);
+    const wholeMs = (sound.length / LINE_RATE) * 1000;
+    const talking = mac.makeSound(sound);
+    await pause(300);
+    mac.news()?.onBegan();
+    await pause(wholeMs - 1500);
+    mac.news()?.onDraft("We have a table at six");
+    mac.news()?.onSaid("We have a table at six");
+    await pause(900);
+    expect(mac.asks.length).toBeGreaterThan(0);
+    expect(mac.spoken()).toEqual([FIRST.words]);
+    mac.news()?.onBegan();
+    await talking;
+    mac.news()?.onSaid("or one at eight.");
+    await mac.until(() => mac.spoken().length > 1);
+    await pause(600);
+    expect(mac.spoken()).toEqual([FIRST.words, "You said: We have a table at six or one at eight."]);
+  } finally {
+    mac.end();
+  }
+}, TIME);
+
 test('when the live ears are gone the keeper hears pieces, and they are answered by the same rules (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
   const mac = await opened(() => ["Seven thirty works."]);
   try {
@@ -261,7 +286,7 @@ test('when the live ears are gone the keeper hears pieces, and they are answered
   }
 }, TIME);
 
-test('on hold it is silent, and whoever comes back hears the AI sentence first (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
+test('on hold it is silent, and whoever comes back hears the first sentence first (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {
   const mac = await opened((heard) => (heard.endsWith("One moment, please.") ? ["Sure, I'll wait."] : ["Do you have the table?"]));
   try {
     await mac.talk("One moment, please.");

@@ -6,56 +6,45 @@ Money is counted in whole millionths of a US dollar. One cent is 10,000 of them.
 
 ## Story: See what hosting costs
 
-> As a visitor, I want to see what a voice of my own costs each month and about how much speech that buys, so that I know the price before I open an account.
+> As a visitor, I want to see what a month of Bluebox costs and about how many minutes of calls that buys, so that I know the price before I open an account.
 
-### Every plan and top-up has one price, and money bought for use is worth what was paid
+### There is one plan, and money bought for use is worth what was paid
 
-`Starter` is $9 a month with one copied voice, `Creator` is $19 with three and `Studio` is $39 with ten. Each gives the same amount to spend as its price, and `Studio` also has one link. `Link` is $5 for one web address for a Bluebox on your own computer, with no money for use and no voice. A top-up is only money to spend. Money to spend never expires.
+`Bluebox` is $9.99 a month. It opens everything: calls, all ready voices, one copied voice, and one link for online agents. It gives its whole price as money to spend. Who runs out adds $10, $25 or $100, and that is only money to spend. Money to spend never expires, and what is left at the end of a month stays.
 
 ```quint
-type Item = Link | Starter | Creator | Studio | TopUp10 | TopUp25 | TopUp100
+type Item = Bluebox | TopUp10 | TopUp25 | TopUp100
 
 pure val microsPerCent = 10000
 
 pure def priceCents(thing: Item): int =
-  if (thing == Link) 500
-  else if (thing == Starter) 900
-  else if (thing == Creator) 1900
-  else if (thing == Studio) 3900
+  if (thing == Bluebox) 999
   else if (thing == TopUp10) 1000
   else if (thing == TopUp25) 2500
   else 10000
 
-pure def isMonthly(thing: Item): bool =
-  thing == Link or thing == Starter or thing == Creator or thing == Studio
+pure def isMonthly(thing: Item): bool = thing == Bluebox
 
-pure def creditMicros(thing: Item): int =
-  if (thing == Link) 0 else priceCents(thing) * microsPerCent
+pure def creditMicros(thing: Item): int = priceCents(thing) * microsPerCent
 
-pure def linksIncluded(thing: Item): int =
-  if (thing == Link or thing == Studio) 1 else 0
+pure def linksIncluded(thing: Item): int = if (isMonthly(thing)) 1 else 0
 
-pure def voicesIncluded(thing: Item): int =
-  if (thing == Starter) 1
-  else if (thing == Creator) 3
-  else if (thing == Studio) 10
-  else 0
+pure def voicesIncluded(thing: Item): int = if (isMonthly(thing)) 1 else 0
 
 pure def lawMoneyForUseEqualsThePrice(thing: Item): bool =
-  creditMicros(thing) == 0 or creditMicros(thing) == priceCents(thing) * microsPerCent
+  creditMicros(thing) == priceCents(thing) * microsPerCent
 
-pure def lawEveryItemGivesALinkOrMoney(thing: Item): bool =
-  linksIncluded(thing) > 0 or creditMicros(thing) > 0
+pure def lawEveryItemGivesMoney(thing: Item): bool = creditMicros(thing) > 0
 
-pure def lawOnlyAPlanWithMoneyIncludesVoices(thing: Item): bool =
-  voicesIncluded(thing) > 0 iff (isMonthly(thing) and creditMicros(thing) > 0)
+pure def lawOnlyThePlanOpensVoicesAndLinks(thing: Item): bool =
+  (voicesIncluded(thing) > 0 iff isMonthly(thing)) and (linksIncluded(thing) > 0 iff isMonthly(thing))
 ```
 
 ### The first call is free, and after it a plan pays
 
-Everybody gets [one call](../cloud/free.md) before paying. It lasts at most three minutes, it speaks with a ready voice, and it needs no card. After it, and for everything else, a plan pays. Every page, the Mac app, the terms and every film say it in the same words: "Your first call is free. Then from $9 a month." As long as nothing is for sale, "(planned)" stands behind it.
+Everybody gets [one call](../cloud/free.md) before paying. It lasts at most three minutes, it speaks with a ready voice, and it needs no card. After it, and for everything else, a plan pays. Every page, the Mac app, the terms and every film say it in the same words: "Your first call is free. Then $9.99 a month." As long as nothing is for sale, "(planned)" stands behind it.
 
-An open plan with a voice always comes first. So nobody who pays gets a call that ends after three minutes, and a plan whose money is used up does not turn into a free call.
+The open plan always comes first. So nobody who pays gets a call that ends after three minutes, and a plan whose money is used up does not turn into a free call.
 
 ```quint
 type CallPayer = ThePlanPays | TheFreeCallPays | NobodyPays
@@ -63,8 +52,8 @@ type FreeCallAnswer = ItIsThere | ItIsUsedUp | UsedUpForToday | TooManyAtOnce | 
 
 pure val freeCallSeconds = 180
 
-pure val includedValues = Set(0, 1, 10)
-pure val moneyLeftValues = Set(-1, 0, 1, 9000000)
+pure val includedValues = Set(0, 1)
+pure val moneyLeftValues = Set(-1, 0, 1, 9990000)
 
 pure def whoPaysTheCall(planIsOpen: bool, included: int, moneyLeft: int, freeCallIsThere: bool): CallPayer =
   if (planIsOpen and included > 0) (if (moneyLeft > 0) ThePlanPays else NobodyPays)
@@ -112,12 +101,12 @@ pure def lawWorkIsNeverFree(meter: Meter, units: int): bool =
 
 ### Pages show money as minutes of speech, never more than it buys
 
-A minute of speech is about 1,000 letters. The pages say "about", because people and texts differ. A started minute is not counted, so $9 is shown as about 90 minutes, $19 as 190 and $39 as 390.
+A minute of speech is about 1,000 letters. The pages say "about", because people and texts differ. A started minute is not counted, so $9.99 is shown as about 99 minutes and $10 as 100.
 
 ```quint
 pure val lettersPerMinute = 1000
 pure val microsPerMinute = 100000
-pure val microsValues = Set(-1, 0, 99999, 100000, 9000000, 19000000, 39000000)
+pure val microsValues = Set(-1, 0, 99999, 100000, 9990000, 10000000, 100000000)
 
 pure def aboutMinutes(micros: int): int =
   if (micros <= 0) 0 else micros / microsPerMinute
@@ -132,25 +121,29 @@ pure def lawTheShownMinutesAreCovered(micros: int): bool =
   )
 ```
 
-### Something is for sale only when its price is set up and what it buys is switched on
+### A quiet hint comes when about 15 minutes of calls are left
 
-`Link` needs links switched on. `Starter`, `Creator`, `Studio` and the $10 and $25 top-ups need speaking switched on, and nothing else. The $100 top-up has a price but is not for sale yet.
+Our pages and the Mac app say it beside the minutes that are left, with the way to add more. It never comes up while a call runs, and the other side never hears about it. Who switched on [Keep going](../cloud/keep.md) gets $10 more at the same point instead. At about 7 cents a minute, 15 minutes of calls are $1.05.
 
 ```quint
-pure def isOffered(thing: Item, priceReady: bool, linksOpen: bool, speakingOpen: bool): bool =
-  priceReady and (
-    if (thing == Link) linksOpen
-    else thing != TopUp100 and speakingOpen
-  )
+pure val littleLeftMicros = 1050000
+pure val moneyLeftNowValues = Set(-5, 0, 1049999, 1050000)
 
-pure def lawNothingIsSoldWhenAllIsClosed(thing: Item, priceReady: bool): bool =
-  not(isOffered(thing, priceReady, false, false))
+pure def isNearlyEmpty(moneyLeftNow: int): bool = moneyLeftNow < littleLeftMicros
 
-pure def lawNothingIsSoldWithoutAPrice(thing: Item, linksOpen: bool, speakingOpen: bool): bool =
-  not(isOffered(thing, false, linksOpen, speakingOpen))
+pure def lawNothingLeftIsNearlyEmptyToo(moneyLeftNow: int): bool = moneyLeftNow <= 0 implies isNearlyEmpty(moneyLeftNow)
+```
 
-pure def lawMoneyForUseIsSoldOnlyWithSomethingToUse(thing: Item, priceReady: bool, linksOpen: bool): bool =
-  creditMicros(thing) > 0 implies not(isOffered(thing, priceReady, linksOpen, false))
+### Something is for sale only when its price is set up and speaking is switched on
+
+The plan and every top-up need a price in Stripe and speaking switched on, and nothing else.
+
+```quint
+pure def isOffered(priceReady: bool, speakingOpen: bool): bool = priceReady and speakingOpen
+
+pure def lawNothingIsSoldWithoutAPrice(speakingOpen: bool): bool = not(isOffered(false, speakingOpen))
+
+pure def lawMoneyForUseIsSoldOnlyWithSomethingToUse(priceReady: bool): bool = not(isOffered(priceReady, false))
 ```
 
 ### A plan is open for the time that was paid, plus three days

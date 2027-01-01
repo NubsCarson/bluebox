@@ -13,16 +13,19 @@ export interface LineWatch {
   readonly push: (sound: Int16Array) => void;
   readonly forget: () => void;
   readonly loudnessOf: (fromStep: number, toStep: number) => number | undefined;
+  readonly isOnlyTheRoom: (fromStep: number, endStep: number) => boolean;
   readonly hasWordsAsLoudAs: (loudness: number, fromStep: number, toStep: number) => boolean;
   readonly withoutThemMs: (loudness: number) => number;
   readonly theyTalkedOver: (fromStep: number, toStep: number) => void;
   readonly forgetTheVoice: () => void;
   readonly heard: () => Heard;
+  readonly musicLoudness: () => number | undefined;
   readonly steps: () => number;
   readonly quietMs: () => number;
   readonly silentMs: () => number;
   readonly hasBeat: () => boolean;
   readonly beepedAtStep: () => number;
+  readonly rangAtStep: () => number;
   readonly withoutMusicMs: () => number;
   readonly voiceSince: () => number | undefined;
 }
@@ -66,6 +69,10 @@ const LOUD_SHARE_OF_A_SHORT_WORD = 0.4;
 const FARTHEST_BED = 17;
 const MOST_BED_UNDER_A_VOICE = 11;
 const LOUD_WORD = 5;
+const LOUDEST_SHARE = 0.1;
+const THE_ROOM_IS_SOFTER = 6;
+const ROOM_WITHOUT_A_PAUSE = 22;
+const VOICES_OR_MUSIC_SHARE = 0.25;
 const MUSIC_RISES = 6;
 const LOUD_OVER_MUSIC = 7;
 const HELD_SHARE_OVER_MUSIC = 0.42;
@@ -142,6 +149,7 @@ function createToneWatch() {
   let off = 0;
   let quick = 0;
   let ringUntil = 0;
+  let rangAt = 0;
   let isGone = false;
   let hertz = 0;
   let isOnePitch = true;
@@ -164,7 +172,10 @@ function createToneWatch() {
     const isQuick = isOnePitch && on >= BUSY_ON[0] && on <= BUSY_ON[1];
     quick = !isQuick ? 0 : quick > 1 && last !== undefined && !isSameBeat(beat, last) ? 1 : quick + 1;
     last = beat;
-    if (on >= RING_ON[0] && on <= RING_ON[1]) ringUntil = now + RING_KEPT;
+    if (on >= RING_ON[0] && on <= RING_ON[1]) {
+      ringUntil = now + RING_KEPT;
+      rangAt = now;
+    }
     if (quick >= BUSY_TIMES) isGone = true;
     on = 0;
   };
@@ -188,6 +199,7 @@ function createToneWatch() {
       if (off === RING_PAUSE) quick = 0;
     },
     isRinging: (now: number) => now < ringUntil && quick < BUSY_TIMES - 1,
+    rangAt: () => rangAt,
     isGone: () => isGone,
     voiceCame: () => {
       ringUntil = 0;
@@ -236,7 +248,7 @@ export function createLineWatch(on: {
   const isHeld = (step: SoundStep) => isHeldMusic(step) || isLineTone(step);
   const restAround = (from: number, said: readonly SoundStep[], after: readonly SoundStep[], loudness: number) => {
     const isAround = (at: number) => (ofAPiece[at] ?? SOFTEST_VOICE) < loudness - SOFTER_THAN_A_PERSON;
-    const before = kept.slice(0, Math.max(0, kept.length - (count - from))).filter((_, at) => isAround(at));
+    const before = kept.slice(0, Math.max(0, kept.length - (count - from))).filter((step, at) => isAround(at) && !isLineTone(step));
     const around = [...before, ...after];
     const isEnough = around.length >= LEAST_AROUND;
     const rest = (isEnough ? around : said).map(({ loudness }) => loudness).sort((a, b) => a - b);
@@ -409,6 +421,8 @@ export function createLineWatch(on: {
       const spoken = between(fromStep, toStep).filter(isSpoken);
       return spoken.length < VOICE_STEPS_TO_START ? undefined : loudHalf(spoken);
     },
+    isOnlyTheRoom: (fromStep, endStep) => endStep > fromStep && goesOnWithout(between(fromStep, endStep), between(endStep, count)),
+
     hasWordsAsLoudAs: (loudness, fromStep, toStep) => {
       const span = between(fromStep, toStep);
       const isLoud = span.map((step) => isSpoken(step) && step.loudness > loudness);
@@ -442,14 +456,26 @@ export function createLineWatch(on: {
       bedIsPeople = false;
     },
     heard: () => state,
+    musicLoudness: () => (isMusic ? musicLoudness : undefined),
     steps: () => count,
     quietMs: () => (count - quietSince) * MS_A_STEP,
     silentMs: () => (count - silentSince) * MS_A_STEP,
     hasBeat: () => beatOf(strikes) >= BEAT_IS_CLEAR,
     beepedAtStep: () => beepedAt,
+    rangAtStep: line.rangAt,
     withoutMusicMs: () => (count - lastHeld) * MS_A_STEP,
     voiceSince: () => piece?.began,
   };
+}
+
+function goesOnWithout(them: readonly SoundStep[], behind: readonly SoundStep[]): boolean {
+  const byLoudness = (some: readonly SoundStep[]) => some.toSorted((a, b) => b.loudness - a.loudness);
+  const loudest = (some: readonly SoundStep[]) => byLoudness(some).slice(0, Math.ceil(some.length * LOUDEST_SHARE)).reduce((sum, { loudness }, _, all) => sum + loudness / all.length, 0);
+  const now = byLoudness(behind);
+  const soft = now.slice(Math.floor(now.length / 2));
+  const isMusicOrVoices = soft.filter(({ voiced, held }) => voiced > VOICED || held > HELD_IN_MUSIC).length >= soft.length * VOICES_OR_MUSIC_SHARE;
+  const softest = now[Math.floor(now.length * (1 - LOUDEST_SHARE))]?.loudness ?? LOWEST_FLOOR;
+  return isMusicOrVoices && loudest(behind) < loudest(them) - THE_ROOM_IS_SOFTER && softest > loudest(them) - ROOM_WITHOUT_A_PAUSE;
 }
 
 function isSpoken({ voiced, held }: SoundStep): boolean {

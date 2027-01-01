@@ -151,11 +151,11 @@ export function HomePage() {
           </p>
         </div>
         <div className="flex flex-col items-start gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight">{priceOf("Starter")}</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{priceOf("Bluebox")}</h2>
           <p className="text-muted-foreground">
-            That is {aboutMinutes(Plans.creditMicros("Starter"))} of speech. Minutes you don&apos;t use move to the next month. Cancel any time.
+            That is {aboutMinutes(Plans.creditMicros("Bluebox"))} of speech. Minutes you don&apos;t use move to the next month. Cancel any time.
           </p>
-          <LinkButton href="/plans">See all prices</LinkButton>
+          <LinkButton href="/plans">See the price</LinkButton>
         </div>
       </section>
     </Page>

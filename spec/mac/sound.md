@@ -132,7 +132,9 @@ pure def lawNobodyIsSentToRestartASecondTime(there: SoundThere, isListed: bool, 
 
 ### A part that silences the Mac does not stay
 
-After the change, the same step with the rights of the owner waits up to 15 seconds until the sound service runs again and the speakers from before are back. Headphones without a cable may need longer, so there any speaker is enough. When the sound does not come back, the part goes out again, the old one comes back and the sound starts once more. Only when that does not help either, the person restarts the Mac.
+After the change, the same step with the rights of the owner waits up to 30 seconds until the sound service runs again and the speakers from before are back. Headphones without a cable may need longer, so there any speaker is enough. When the sound does not come back, the part goes out again, the old one comes back and the sound starts once more. Only when that does not help either, the person restarts the Mac.
+
+Once the part is moved, nothing cuts this step short. Control and C or a closed window take effect after it, when the sound was looked at. When the sound service is gone at that moment, because the part made it stop, the step waits for its return and does not take the silence for an answer.
 
 ```quint
 type SoundAfter = PartStays | EverythingIsAsBefore | PersonRestartsTheMac
@@ -200,4 +202,4 @@ pure def lawRemovingCutsNoCall(use: SoundUse): bool =
 
 #### What is proven and what is not, December 31, 2026
 
-`apps/mac/sound/test/run.sh` loads the part into a test program the way macOS does and calls it like the sound service, without adding it to a Mac. Sound comes out sample by sample as it went in. `SoundPartTests.swift` adds, replaces and removes the real part in a folder of its own, with a pretend sound service. The part was never loaded by macOS itself and never used in a call. So nobody knows yet if it appears without a restart, if it stays loud in a call and if Bluebox still needs the yes for the microphone. Until one real call was heard through it, the app offers the old way: `SoundPart.isOffered` is off.
+`apps/mac/sound/test/run.sh` loads the part into a test program the way macOS does and calls it like the sound service, without adding it to a Mac. Sound comes out sample by sample as it went in. `SoundPartTests.swift` adds, replaces and removes the real part in a folder of its own, with a pretend sound service. `apps/mac/sound/try` makes a small folder for the first try on a real Mac, and its `test.sh` cuts that try short at every step with a pretend password. The part was never loaded by macOS itself and never used in a call. So nobody knows yet if it appears without a restart, if it stays loud in a call and if Bluebox still needs the yes for the microphone. Until one real call was heard through it, the app offers the old way: `SoundPart.isOffered` is off.

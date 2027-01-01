@@ -13,14 +13,16 @@ export interface FoundPlace {
   readonly openNow: boolean | null
   readonly sameName: boolean
   readonly isFromAnotherState?: boolean
+  readonly isGuess?: boolean
   readonly from: string
 }
 
 export interface FindView {
-  readonly answer: "NeedsTown" | "UnknownTown" | "WhichTown" | "NothingFound" | "PlacesFound"
+  readonly answer: "NeedsTown" | "UnknownTown" | "WhichTown" | "NothingFound" | "PlacesFound" | "AskTheCompany"
   readonly near: string
   readonly which: readonly string[]
   readonly places: readonly FoundPlace[]
   readonly home?: string
   readonly listedOn?: string
+  readonly says?: string
 }

@@ -43,8 +43,8 @@ import { madeSpeech } from "./hold-sounds.ts";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 export const NUMBER = "+14155550101";
 export const CALLER = "Dave";
-export const OPENING = "Hi, I'm an AI, calling for Dave. How are you today?";
-export const FREE_TABLE = "Hi, I'm an AI, calling for Dave. Do you have a free table?";
+export const OPENING = "Hi, I'm calling for Dave. How are you today?";
+export const FREE_TABLE = "Hi, I'm calling for Dave. Do you have a free table?";
 const LONG_REPLY = "This is a long answer that keeps the voice busy for many seconds so a stop has something to cut off. ".repeat(3);
 
 export function consoleRequest(dataDir: string, action?: string, payload?: Record<string, unknown>): RawHttpRequest {
@@ -317,7 +317,14 @@ export const spokenOn = (mac: FakeMac): readonly string[] => {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => (JSON.parse(line) as { readonly text: string }).text) : [];
 };
 
-type MacSetting = "gone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number";
+export const saidToTheEnd = (mac: FakeMac): readonly string[] => {
+  const file = path.join(mac.dir, "cut-off");
+  const cutOff = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
+  const begun = fs.readFileSync(path.join(mac.dir, "said"), "utf8").split("\n").slice(0, -1);
+  return begun.map((line) => JSON.parse(line) as { readonly id?: string; readonly text: string }).filter(({ id = "" }) => id === "" || !cutOff.includes(id)).map(({ text }) => text);
+};
+
+type MacSetting = "own-sound" | "mic-now" | "gone" | "fails-first" | "fails-with-alert" | "alert-shown" | "no-wifi" | "no-calls-from-iphone" | "ring-tone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number" | "unknown-words" | "iphone-in-wifi" | "vpn" | "window-shows" | "contact";
 
 export interface FakeMac {
   readonly dir: string;
@@ -336,6 +343,26 @@ export interface FakeMac {
   readonly greet: () => Promise<void>;
 }
 
+function writePretendTool(dir: string, file: string, lines: readonly string[]): void {
+  const helpers = [`D='${dir}'`, 'log() { echo "$*" >> "$D/events.log"; }', 'nap() { if [ -e "$D/$1" ]; then /bin/sleep "$(/bin/cat "$D/$1")"; fi; }'];
+  fs.writeFileSync(file, ["#!/bin/sh", ...helpers, ...lines, ""].join("\n"), { mode: 0o755 });
+}
+
+export function writePretendWifi(dir: string, folder: string): void {
+  for (const [tool, lines] of Object.entries(pretendWifi)) writePretendTool(dir, path.join(folder, tool), lines);
+}
+
+const pretendWifi: Readonly<Record<string, readonly string[]>> = {
+  "dns-sd": [
+    'log "asks the Wi-Fi for $5"',
+    'echo "Timestamp     A/R  Flags         IF  Hostname         Address      TTL"',
+    'if [ "$(/bin/cat "$D/iphone-in-wifi" 2> /dev/null)" != gone ]; then echo "18:46:15.341  Add  40000002      15  $5.  192.0.2.77  4500"; fi',
+    "exec /bin/sleep 5",
+  ],
+  ping: ['for last; do :; done; log "sends to $last"; if [ "$(/bin/cat "$D/iphone-in-wifi" 2> /dev/null)" = answers ]; then exit 0; fi; exit 2'],
+  route: ['if [ -e "$D/vpn" ]; then echo "  interface: utun7"; else echo "  interface: en0"; fi'],
+};
+
 export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<void> {
   await withDataDir((dir) =>
     withCloud(async (cloud) => {
@@ -345,33 +372,25 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
       const log = path.join(dir, "events.log");
       fs.mkdirSync(fakePath);
       fs.mkdirSync(path.join(dir, "bin"));
-      const script = (file: string, lines: readonly string[]) =>
-        fs.writeFileSync(
-          file,
-          [
-            "#!/bin/sh",
-            `D='${dir}'`,
-            'log() { echo "$*" >> "$D/events.log"; }',
-            'nap() { if [ -e "$D/$1" ]; then /bin/sleep "$(/bin/cat "$D/$1")"; fi; }',
-            ...lines,
-            "",
-          ].join("\n"),
-          { mode: 0o755 },
-        );
+      const script = (file: string, lines: readonly string[]) => {
+        writePretendTool(dir, file, lines);
+      };
       script(path.join(fakePath, "open"), [
         'if [ -e "$D/no-phone" ]; then echo "no application can open $1" >&2; exit 1; fi',
         'log "dial $1"',
         'if [ -e "$D/banner" ]; then : > "$D/banner-shown"; else : > "$D/on-call"; fi',
         "nap open-delay",
       ]);
+      writePretendWifi(dir, fakePath);
       script(path.join(fakePath, "python"), [`exec '${process.execPath}' '${path.join(import.meta.dirname, "fake-bridge.ts")}' "$D" "$@"`]);
       script(path.join(dir, "bin", "bluebox-audio-route"), [
         `OUT=Speakers; if /usr/bin/grep -qxF Speakers "$D/gone" 2> /dev/null; then OUT="Desk Speakers"; fi`,
-        `if [ "$1" = "--list" ]; then printf '['; for d in "Room Mic" "Desk Mic" "BlackHole 2ch" "Laptop Mic" Speakers "Desk Speakers"; do`,
+        `if [ "$1" = "--list" ]; then printf '['; for d in "Room Mic" "Desk Mic" "BlackHole 2ch" "Bluebox Sound" "Laptop Mic" Speakers "Desk Speakers"; do`,
+        `  if [ "$d" = "Bluebox Sound" ] && [ ! -e "$D/own-sound" ]; then continue; fi`,
         `  if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then continue; fi; uid=x; in=true; out=false`,
         `  case "$d" in Laptop*) uid=BuiltInMicrophoneDevice;; Speakers) uid=BuiltInSpeakerDevice; in=false; out=true;; "Desk Speakers") in=false; out=true;; esac`,
         `  printf '%s{"name":"%s","uid":"%s","hasInput":%s,"hasOutput":%s}' "$sep" "$d" "$uid" "$in" "$out"; sep=,; done; echo ']'; exit 0; fi`,
-        `if [ "$1" = "--call-sound" ]; then if [ -e "$D/on-call" ] && [ ! -e "$D/ringing" ]; then echo on; else echo off; fi; exit 0; fi`,
+        `if [ "$1" = "--call-sound" ]; then if [ -e "$D/on-call" ] && [ ! -e "$D/ringing" ]; then : > "$D/pick-up-noticed"; echo on; else echo off; fi; exit 0; fi`,
         `if [ "$1" = "--json" ] || [ $# = 0 ]; then echo "{\\"input\\":\\"$(/bin/cat "$D/mic-now" 2> /dev/null || echo Room Mic)\\",\\"output\\":\\"$OUT\\"}"; exit 0; fi`,
         `for d in "$1" "$2"; do if /usr/bin/grep -qxF "$d" "$D/gone" 2> /dev/null; then echo "device not found: $d" >&2; exit 2; fi; done`,
         `printf %s "$1" > "$D/mic-now"; log "mic $1"`,
@@ -379,16 +398,35 @@ export async function withFakeMac(fn: (mac: FakeMac) => Promise<void>): Promise<
       script(path.join(dir, "bin", "bluebox-phone-ui"), [
         "nap helper-delay",
         `if [ -e "$D/blind" ]; then echo '{"ok":false,"trusted":false,"error":"accessibility_not_granted"}'; exit 3; fi`,
-        `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; VERSION='"version":${String(HELPER_VERSION)},'; if [ -e "$D/old-helper" ]; then VERSION=; fi; echo "{\\"ok\\":true,$VERSION\\"trusted\\":true}"; exit 0; fi`,
+        `if [ "$1" = doctor ]; then : > "$D/arming"; nap doctor-delay; VERSION='"version":${String(HELPER_VERSION)},'; if [ -e "$D/old-helper" ]; then VERSION=; fi`,
+        `  WIFI=true; if [ -e "$D/no-wifi" ]; then WIFI=false; fi; SWITCH=true; if [ -e "$D/no-calls-from-iphone" ]; then SWITCH=false; fi`,
+        `  NEAR=; if [ -e "$D/iphone-in-wifi" ]; then NEAR=',"wifi":"en0","iPhone":"Anns-iPhone"'; fi`,
+        `  LINE=; if [ "$2" = --line ]; then LINE=",\\"line\\":{\\"wifiIsOn\\":$WIFI,\\"callsFromIPhoneAreOn\\":$SWITCH,\\"callsWithoutIPhone\\":false$NEAR}"; fi`,
+        `  echo "{\\"ok\\":true,$VERSION\\"trusted\\":true$LINE}"; exit 0; fi`,
+        `if [ "$1" = contact ]; then if [ -e "$D/contact" ]; then /bin/cat "$D/contact"; else echo '{"ok":true,"mayLook":false}'; fi; exit 0; fi`,
+        `STRANGE=; if [ -s "$D/window-shows" ]; then case "$*" in *"--name $(/bin/cat "$D/window-shows") --number"*) ;; *) STRANGE=yes;; esac; fi`,
+        `ALERT=; if [ -s "$D/alert-shown" ]; then ALERT=",\\"trouble\\":\\"$(/bin/cat "$D/alert-shown")\\""; fi`,
+        `if [ "$5" = failed ]; then if [ -s "$D/alert-shown" ]; then /bin/rm "$D/alert-shown"; log "alert closed"; echo '{"ok":true}'; exit 0; fi; if [ ! -e "$D/failed-shown" ]; then echo '{"ok":false,"trusted":true,"error":"button_not_found"}'; exit 4; fi; fi`,
         `SEEN='[]'; if [ -e "$D/banner-shown" ]; then SEEN='[{"title":"Call","inCallBanner":true,"clickToCall":true}]'; fi; if [ -e "$D/another-number" ]; then SEEN='[{"title":"Call","inCallBanner":false,"clickToCall":false}]'; fi`,
-        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo '{"ok":true,"buttons":[{"title":"End"}]}'; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN}"; fi; exit 0; fi`,
-        `NONE="{\\"ok\\":false,\\"trusted\\":true,\\"error\\":\\"button_not_found\\",\\"visibleButtons\\":$SEEN}"`,
+        `WORDS=',"trouble":"NoDirectLink"'; if [ -e "$D/unknown-words" ]; then WORDS=; fi; if [ "$5" = failed ] && [ -z "$WORDS" ]; then echo '{"ok":false,"trusted":true,"error":"button_not_found"}'; exit 4; fi`,
+        `if [ -e "$D/failed-shown" ] && [ "$1" = status ]; then echo "{\\"ok\\":true,\\"buttons\\":[{\\"title\\":\\"Call\\",\\"inCallBanner\\":true,\\"clickToCall\\":true}],\\"popUps\\":[{\\"showsWhom\\":false,\\"isForThisCall\\":false,\\"canBePressed\\":true}]$WORDS}"; exit 0; fi`,
+        `if [ -e "$D/failed-shown" ] && [ "$3" = dismiss ]; then /bin/rm "$D/failed-shown"; log "failed window closed"; echo '{"ok":true}'; exit 0; fi`,
+        `if [ "$1" = status ]; then if [ -e "$D/on-call" ]; then echo "{\\"ok\\":true,\\"buttons\\":[{\\"title\\":\\"End\\"}]$ALERT}"; else echo "{\\"ok\\":true,\\"buttons\\":$SEEN$ALERT}"; fi; exit 0; fi`,
+        `NONE="{\\"ok\\":false,\\"trusted\\":true,\\"error\\":\\"button_not_found\\",\\"visibleButtons\\":$SEEN$ALERT}"`,
         `if [ "$3" = dismiss ]; then if [ -e "$D/banner-shown" ]; then /bin/rm "$D/banner-shown"; log "banner closed"; echo '{"ok":true}'; exit 0; fi; echo "$NONE"; exit 4; fi`,
         'if [ "$3" = call ]; then',
         `  case "$*" in *"--number ${NUMBER}") ;; *) echo '{"ok":false,"trusted":true,"error":"number_needed"}'; exit 2;; esac`,
         `  if [ -e "$D/another-number" ]; then echo '{"ok":false,"trusted":true,"error":"another_number"}'; exit 4; fi`,
+        `  if [ -e "$D/banner-shown" ] && [ -n "$STRANGE" ]; then echo '{"ok":false,"trusted":true,"error":"no_number_shown"}'; exit 4; fi`,
         '  if [ ! -e "$D/banner-shown" ] || [ -e "$D/call-hidden" ]; then echo "$NONE"; exit 4; fi',
         '  /bin/rm "$D/banner-shown"; log "call pressed"',
+        `  if [ -s "$D/fails-first" ]; then LEFT=$(/bin/cat "$D/fails-first"); : > "$D/failed-shown"; if [ "$LEFT" -gt 1 ]; then echo $((LEFT - 1)) > "$D/fails-first"; else /bin/rm "$D/fails-first"; fi; echo '{"ok":true}'; exit 0; fi`,
+        `  if [ -s "$D/fails-with-alert" ]; then`,
+        `    LEFT=$(/usr/bin/sed -n 1p "$D/fails-with-alert"); WHY=$(/usr/bin/sed -n 2p "$D/fails-with-alert"); RINGS=$(/usr/bin/sed -n 3p "$D/fails-with-alert")`,
+        `    if [ "$LEFT" -gt 1 ]; then printf '%s\\n' $((LEFT - 1)) "$WHY" "$RINGS" > "$D/fails-with-alert"; else /bin/rm "$D/fails-with-alert"; fi`,
+        `    : > "$D/ringing"; : > "$D/on-call"; ( /bin/sleep "$RINGS"; /bin/rm -f "$D/on-call" "$D/ringing"; /bin/sleep 1; echo "$WHY" > "$D/alert-shown"; log "alert" ) > /dev/null 2>&1 &`,
+        `    echo '{"ok":true}'; exit 0`,
+        `  fi`,
         '  ( nap end-delay; : > "$D/on-call" ) > /dev/null 2>&1 &',
         `  echo '{"ok":true}'; exit 0`,
         "fi",

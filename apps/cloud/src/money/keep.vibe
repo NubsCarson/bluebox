@@ -1,0 +1,340 @@
+// spec/cloud/keep.md, "Story: Let it go on before my minutes run out"
+import type { D1Database } from "@cloudflare/workers-types"
+import { Plans, type KeepGoingProblem, type KeepGoingView } from "@bluebox/core"
+import { addedIn, canAsk, enabled, initial, isDue, oneStep, step, type Event, type KeepGoing } from "../../gen/cloud__keep.ts"
+import { dayLimitOn, dayTotalOn, heldNow, left, mayBuy, type Wallet } from "../../gen/cloud__money.ts"
+import { newId } from "../access/secrets.ts"
+import { allAtOnce, many, one, sql, together } from "../db.vibe"
+import { eachOnItsOwn } from "../each.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, afterwards, type Asked } from "../http.vibe"
+import { tellOwner } from "./attention.vibe"
+import { deskFrom, isOwner, planFrom } from "./gate.vibe"
+import { listPriceInStripe, priceOnSale, settlePayment } from "./payments.vibe"
+import { monthOf, pathPart } from "./platform.ts"
+import { putCouldNotAdd, putMonthIsFull, sendReceipts } from "./receipts.vibe"
+import { onSale } from "./sale.vibe"
+import type { Standing } from "./standing.vibe"
+import { Bill, Customer, InvoicePayment, Named, Subscription, askStripe, listStripe, payBill, paymentsAreTests, takeBack } from "./stripe.vibe"
+import { dayOf, readKnownWallet, walletFrom, type WalletRow } from "./wallet.vibe"
+
+const ITEM = "TopUp10"
+const NO_CARD = "none"
+const ON_THE_CARD_BILL = "BLUEBOX"
+const TRIES = 8
+const FINISHED_ELSEWHERE_AFTER_SECONDS = 120
+const GIVES_UP_AFTER_SECONDS = 72_000
+const FINISHED_IN_ONE_GO = 20
+
+export interface KeepRow {
+  readonly isOn: number
+  readonly limit: number
+  readonly month: number
+  readonly added: number
+  readonly asked: number
+  readonly askId: string | null
+  readonly askCard: string | null
+  readonly askBill: string | null
+  readonly askedAt: number
+  readonly problem: KeepGoingProblem | null
+  readonly seq: number
+}
+
+interface OnItsWay {
+  readonly accountId: string
+  readonly askId: string
+  readonly askCard: string
+  readonly askedAt: number
+}
+
+const COLUMNS = `is_on AS isOn, month_limit AS "limit", month, added, asked, ask_id AS askId, ask_card AS askCard, ask_bill AS askBill,
+  asked_at AS askedAt, problem, seq`
+const ROW_OF = `SELECT ${COLUMNS} FROM keep_going WHERE account_id = ?`
+
+function stateOf(row: KeepRow | null): KeepGoing {
+  return row === null ? initial : { isOn: row.isOn === 1, limit: row.limit, month: row.month, added: row.added, asked: row.asked }
+}
+
+effect function save(
+  db: D1Database,
+  accountId: string,
+  row: KeepRow | null,
+  after: KeepGoing,
+  more: Partial<Pick<KeepRow, "askId" | "askCard" | "askBill" | "askedAt" | "problem">>,
+): boolean!! {
+  const seq = row?.seq ?? 0
+  const { askId = row?.askId ?? null, askCard = row?.askCard ?? null, askBill = row?.askBill ?? null, askedAt = row?.askedAt ?? 0, problem = row?.problem ?? null } = more
+  const [saved] = try together(db, [
+    sql(
+      db,
+      `INSERT INTO keep_going (account_id, is_on, month_limit, month, added, asked, ask_id, ask_card, ask_bill, asked_at, problem, seq)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 + 1)
+       ON CONFLICT (account_id) DO UPDATE SET
+         is_on = excluded.is_on, month_limit = excluded.month_limit, month = excluded.month, added = excluded.added, asked = excluded.asked,
+         ask_id = excluded.ask_id, ask_card = excluded.ask_card, ask_bill = excluded.ask_bill, asked_at = excluded.asked_at,
+         problem = excluded.problem, seq = excluded.seq
+       WHERE keep_going.seq = ?12`,
+      accountId,
+      after.isOn ? 1 : 0,
+      after.limit,
+      after.month,
+      after.added,
+      after.asked,
+      askId,
+      askCard,
+      askBill,
+      askedAt,
+      problem,
+      seq,
+    ),
+  ])
+  return saved === 1
+}
+
+export effect function readKeepRow(db: D1Database, accountId: string): (KeepRow | null)!! {
+  return try one<KeepRow>(db, ROW_OF, accountId)
+}
+
+export effect function readKeep(db: D1Database, accountId: string): KeepGoing!! {
+  return stateOf(try readKeepRow(db, accountId))
+}
+
+export effect function beginAsking(
+  db: D1Database,
+  accountId: string,
+  seen: KeepRow | null,
+  { askId, askCard, month }: { readonly askId: string; readonly askCard: string | null; readonly month: number },
+  now: number,
+): boolean!! {
+  const state = stateOf(seen)
+  const more = { askId, askCard: askCard ?? NO_CARD, askBill: null, askedAt: now, problem: null }
+  return canAsk(state, month) && (try save(db, accountId, seen, step(state, { type: "ask", month }), more))
+}
+
+export effect function changeKeep(
+  db: D1Database,
+  accountId: string,
+  event: Event,
+  more: { readonly askId?: string; readonly problem?: KeepGoingProblem | null } = {},
+): boolean!! {
+  for (let attempt = 0; attempt < TRIES; attempt += 1) {
+    const row = try readKeepRow(db, accountId)
+    const before = stateOf(row)
+    if (!enabled(before, event) || (more.askId !== undefined && row?.askId !== more.askId)) {
+      return false
+    }
+    if (try save(db, accountId, row, step(before, event), more)) {
+      return true
+    }
+  }
+  return false
+}
+
+export effect function viewKeep(db: D1Database, accountId: string, now: number): KeepGoingView!! {
+  const row = try readKeepRow(db, accountId)
+  const { isOn, limit, month, added, asked } = stateOf(row)
+  return { isOn, limit, addedThisMonth: month === monthOf(now) ? added + asked : 0, problem: row?.problem ?? null }
+}
+
+// spec/cloud/keep.md, "Story: Let it go on before my minutes run out / It is off until the person switches it on, and no month passes the limit that the person chose"
+export effect function setKeep(db: D1Database, accountId: string, on: boolean, limit: number, mayHaveIt: boolean): void!Refused {
+  const isOn = (try readKeep(db, accountId)).isOn
+  if (!on) {
+    try changeKeep(db, accountId, { type: "switchOff" }, { problem: null })
+    return
+  }
+  if (!mayHaveIt) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
+  const isSaved = try changeKeep(db, accountId, isOn ? { type: "chooseLimit", limit } : { type: "switchOn", limit }, { problem: null })
+  const now = try readKeep(db, accountId)
+  if (!isSaved && !(now.isOn && now.limit === limit)) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
+}
+
+interface Situation {
+  readonly wallet: Wallet
+  readonly row: KeepRow | null
+  readonly plan: ReturnType<typeof planFrom>
+  readonly subscriptionId: string
+  readonly mayBeSold: boolean
+}
+
+effect function lookAt(env: Env, accountId: string, now: number): Situation!! {
+  const { DB: db } = env
+  const [rows, wallets, plans, desks] = try allAtOnce(db, [
+    sql(db, ROW_OF, accountId),
+    sql(db, "SELECT state, seq FROM wallets WHERE account_id = ?", accountId),
+    sql(db, "SELECT item, paid_until AS paidUntil, ending, card_said_no AS cardSaidNo, subscription_id AS subscriptionId FROM plans WHERE account_id = ?", accountId),
+    sql(db, "SELECT * FROM desk WHERE id = 1"),
+  ])
+  const plan = (plans?.[0] ?? null) as (Parameters<typeof planFrom>[0] & { readonly subscriptionId: string }) | null
+  return {
+    wallet: (try walletFrom((wallets?.[0] ?? null) as WalletRow | null, accountId)).wallet,
+    row: (rows?.[0] ?? null) as KeepRow | null,
+    plan: planFrom(plan, now),
+    subscriptionId: plan?.subscriptionId ?? "",
+    mayBeSold: onSale(env, deskFrom(desks?.[0] as Parameters<typeof deskFrom>[0]), ITEM),
+  }
+}
+
+export function unspentIn(wallet: Wallet): number {
+  return left(wallet) + heldNow(wallet.holds)
+}
+
+function isDueNow({ wallet, plan }: Pick<Situation, "wallet" | "plan">, now: number): boolean {
+  const day = dayOf(now)
+  const mayWork = !wallet.stopped && !wallet.frozen && wallet.payments.every((payment) => !payment.disputed)
+  return isDue(unspentIn(wallet), dayLimitOn(wallet, day) - dayTotalOn(wallet, day), mayWork, plan.paidUntil, now, plan.ending)
+}
+
+effect function customerIn(db: D1Database, accountId: string): string!! {
+  return (try one<{ readonly id: string }>(db, "SELECT stripe_id AS id FROM customers WHERE account_id = ?", accountId))?.id ?? ""
+}
+
+effect function cardFor(env: Env, customer: string, subscriptionId: string): (string | null)!Refused {
+  const plan = try askStripe(env, Subscription, "GET", `/v1/subscriptions/${pathPart(subscriptionId)}`)
+  if (plan.default_payment_method !== null) {
+    return plan.default_payment_method
+  }
+  return (try askStripe(env, Customer, "GET", `/v1/customers/${pathPart(customer)}`)).invoice_settings?.default_payment_method ?? null
+}
+
+effect function couldNotAdd(env: Env, accountId: string, askId: string, problem: KeepGoingProblem, now: number): void!! {
+  if (try changeKeep(env.DB, accountId, { type: "hearNo" }, { askId, problem })) {
+    try putCouldNotAdd(env, accountId, askId, problem, oneStep, now)
+  }
+}
+
+effect function finishAsking(env: Env, { accountId, askId, askCard }: OnItsWay, now: number): void!Refused {
+  const { DB: db } = env
+  const customer = try customerIn(db, accountId)
+  const bill = try askStripe(
+    env,
+    Named,
+    "POST",
+    "/v1/invoices",
+    {
+      customer,
+      collection_method: "charge_automatically",
+      auto_advance: "false",
+      pending_invoice_items_behavior: "exclude",
+      default_payment_method: askCard,
+      statement_descriptor: ON_THE_CARD_BILL,
+      description: "Bluebox added this by itself, because \"Keep going when I run out\" is on.",
+      "metadata[bluebox]": askId,
+    },
+    `${askId}-bill`,
+  )
+  try together(db, [sql(db, "UPDATE keep_going SET ask_bill = ? WHERE account_id = ? AND ask_id = ?", bill.id, accountId, askId)])
+  const path = `/v1/invoices/${pathPart(bill.id)}`
+  try askStripe(env, Named, "POST", "/v1/invoiceitems", { customer, invoice: bill.id, "pricing[price]": priceOnSale(env, ITEM) }, `${askId}-line`)
+  try askStripe(env, Named, "POST", `${path}/finalize`, { auto_advance: "false" }, `${askId}-final`)
+  if (!(try readKeep(db, accountId)).isOn && (try askStripe(env, Bill, "GET", path)).status !== "paid") {
+    try takeBack(env, bill.id)
+    try changeKeep(db, accountId, { type: "letItGo" }, { askId })
+    return
+  }
+  const answer = try payBill(env, bill.id, askCard, `${askId}-pay`)
+  if (answer !== "Paid") {
+    try takeBack(env, bill.id)
+    try couldNotAdd(env, accountId, askId, answer, now)
+    return
+  }
+  for (const { payment } of try listStripe(env, InvoicePayment, "/v1/invoice_payments", { invoice: bill.id })) {
+    if (typeof payment.payment_intent === "string") {
+      try settlePayment(env, payment.payment_intent, now)
+    }
+  }
+  try changeKeep(db, accountId, { type: "arrive" }, { askId })
+}
+
+export effect function addMore(env: Env, accountId: string, now: number): void!Refused {
+  const seen = try lookAt(env, accountId, now)
+  const { row, wallet, subscriptionId } = seen
+  const state = stateOf(row)
+  if (!state.isOn || state.asked > 0 || !isDueNow(seen, now)) {
+    return
+  }
+  const month = monthOf(now)
+  if (!canAsk(state, month)) {
+    if (addedIn(state, month) + oneStep > state.limit) {
+      try putMonthIsFull(env, accountId, month, state.limit, left(wallet), now)
+    }
+    return
+  }
+  if (!seen.mayBeSold || !mayBuy(paymentsAreTests(env), try isOwner(env, accountId))) {
+    return
+  }
+  if ((try listPriceInStripe(env, ITEM, priceOnSale(env, ITEM))) !== Plans.priceCents(ITEM)) {
+    return
+  }
+  const askCard = try cardFor(env, try customerIn(env.DB, accountId), subscriptionId)
+  const askId = newId("more")
+  if (!(try beginAsking(env.DB, accountId, row, { askId, askCard, month }, now))) {
+    return
+  }
+  if (askCard === null) {
+    try couldNotAdd(env, accountId, askId, "NoCard", now)
+    return
+  }
+  try finishAsking(env, { accountId, askId, askCard, askedAt: now }, now)
+}
+
+effect function addMoreAndTell(env: Env, accountId: string, now: number): void!! {
+  addMore(env, accountId, now) catch effect (refused) => {
+    try logWarning(`Money was not added by itself yet: ${refused.code}`)
+  }
+  try sendReceipts(env, now)
+}
+
+// spec/cloud/keep.md, "Story: Let it go on before my minutes run out / Money is added only when it is nearly gone, when it is of use today, and while the plan goes on"
+export effect function goOn(asked: Pick<Asked, "env" | "later">, standing: Standing): Standing!! {
+  const { accountId, known, plan, keepsGoing } = standing
+  const now = Math.floor(Date.now() / 1000)
+  if (!keepsGoing || !isDueNow({ wallet: known.wallet, plan }, now)) {
+    return standing
+  }
+  const work = addMoreAndTell(asked.env, accountId, now)
+  if (left(known.wallet) > 0) {
+    afterwards(asked, work)
+    return standing
+  }
+  try work
+  return { ...standing, known: try readKnownWallet(asked.env.DB, accountId) }
+}
+
+effect function giveUp(env: Env, { accountId, askId }: OnItsWay, askBill: string | null, now: number): void!Refused {
+  if (askBill !== null) {
+    try takeBack(env, askBill)
+  }
+  try changeKeep(env.DB, accountId, { type: "letItGo" }, { askId })
+  try tellOwner(
+    env.DB,
+    `${askId}:unclear`,
+    `Money that an account wanted to add by itself is not settled after 20 hours${askBill === null ? "" : `, bill ${askBill}`}. Nothing was added. Look at it in Stripe.`,
+    now,
+  )
+}
+
+// spec/cloud/keep.md, "Story: Let it go on before my minutes run out / What broke off in the middle is finished later, and nobody pays twice"
+export effect function finishWhatBrokeOff(env: Env, now: number): void!! {
+  const open = try many<OnItsWay & { readonly askBill: string | null }>(
+    env.DB,
+    `SELECT account_id AS accountId, ask_id AS askId, ask_card AS askCard, ask_bill AS askBill, asked_at AS askedAt FROM keep_going
+     WHERE asked > 0 AND asked_at <= ? ORDER BY asked_at LIMIT ?`,
+    now - FINISHED_ELSEWHERE_AFTER_SECONDS,
+    FINISHED_IN_ONE_GO,
+  )
+  try eachOnItsOwn(
+    open,
+    "Money that was on its way was not settled",
+    effect (one) => {
+      const isTooOld = one.askedAt <= now - GIVES_UP_AFTER_SECONDS
+      ;(isTooOld ? giveUp(env, one, one.askBill, now) : finishAsking(env, one, now)) catch effect (refused) => {
+        try logWarning(`Money that was on its way is still not settled: ${refused.code}`)
+      }
+    },
+  )
+}

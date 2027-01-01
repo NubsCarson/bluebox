@@ -1,4 +1,5 @@
 // spec/call/quick.md, "Story: Answer at once, and only when they are done"
+import { openWith, openingAfter } from "../src/first-words.ts";
 import type { LiveAsk } from "../src/live-answers.ts";
 import { LINES_OF_A_TALK } from "../src/live-call.ts";
 import type { Mouth } from "../src/live-speaker.ts";
@@ -6,7 +7,8 @@ import { createLiveTalk, type LiveTalk } from "../src/live-talk.ts";
 
 const VOICE_RATE = 24_000;
 export const LINE_RATE = 8000;
-export const OPENING = "Hi, I'm an AI, calling for Rose. Do you have a table for four on Friday at seven?";
+export const FIRST = openWith("Rose", "Do you have a table for four on Friday at seven?");
+export const OPENING = FIRST.words;
 const STEP_MS = 10;
 const TICK_MS = 50;
 const PIECE_MS = 100;
@@ -26,6 +28,7 @@ export interface Reply {
   readonly afterMs?: number;
   readonly sentences?: readonly string[];
   readonly endCall?: boolean;
+  readonly mayBeQuiet?: boolean;
   readonly breaks?: Error;
 }
 
@@ -131,7 +134,7 @@ export function pretendCall(
   let failed = 0;
   const talk: LiveTalk = createLiveTalk({
     now: clock.now,
-    opening: { words: OPENING, answersThem: given.answersThem ?? true },
+    opening: { after: (heard) => openingAfter(FIRST, heard), answersThem: given.answersThem ?? true },
     lines: LINES_OF_A_TALK,
     lineRate: LINE_RATE,
     voiceRate: VOICE_RATE,
@@ -146,14 +149,14 @@ export function pretendCall(
       new Promise((resolve, reject) => {
         asks.push({ heard: ask.heard, at: clock.now(), history: ask.history, ask });
         const reply = given.brain?.(ask, asks.length) ?? {};
-        const { afterMs = given.brainMs ?? 240, sentences = ["Seven thirty works.", "Could you book it for Rose?"], endCall = false, breaks } = reply;
+        const { afterMs = given.brainMs ?? 240, sentences = ["Seven thirty works.", "Could you book it for Rose?"], endCall = false, mayBeQuiet = false, breaks } = reply;
         clock.after(afterMs, () => {
           if (breaks !== undefined) {
             reject(breaks);
             return;
           }
           for (const [at, sentence] of sentences.entries()) clock.after(at * 40, () => ask.say(sentence));
-          clock.after(sentences.length * 40, () => resolve({ endCall }));
+          clock.after(sentences.length * 40, () => resolve({ endCall, mayBeQuiet }));
         });
       }),
     fetchSound: (words, onSound) =>

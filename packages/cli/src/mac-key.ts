@@ -2,7 +2,7 @@
 import { CLOUD_LIMITS, isLocalRequest, macWord, sha256Hex, timingSafeEqualStrings, tryParseJsonRecord } from "@bluebox/core";
 import { randomOpaqueToken, type HttpResponseSpec, type RawHttpRequest } from "@bluebox/mcp";
 import { isSafeCloudAddress } from "./cloud-address.ts";
-import type { HomeAnswer, HomeCalls } from "./home-calls.ts";
+import type { HomeAccount, HomeAnswer, HomeCalls } from "./home-calls.ts";
 import { hostedAddress } from "./hosted.ts";
 
 export const SIGNED_IN_ROUTE = "/api/console/signed-in";
@@ -40,6 +40,10 @@ function page(status: number, title: string, words: string): HttpResponseSpec {
   };
 }
 
+function goOnTo(address: string): HttpResponseSpec {
+  return { status: 303, headers: { location: address, "cache-control": "no-store", "referrer-policy": "no-referrer" }, body: "" };
+}
+
 async function claim({ address, secret }: Waiting, code: string): Promise<{ readonly key: string; readonly email: string } | undefined> {
   try {
     const answer = await fetch(new URL("/api/cloud/keys/claim", address), {
@@ -74,7 +78,8 @@ export function createMacSignIn(home: Pick<HomeCalls, "saveKey">, now: () => num
       }
       waiting = undefined;
       const given = isSafeCloudAddress(mine.address) ? await claim(mine, code) : undefined;
-      const saved: HomeAnswer<unknown> | undefined = given === undefined ? undefined : await home.saveKey(given.key);
+      const saved: HomeAnswer<HomeAccount> | undefined = given === undefined ? undefined : await home.saveKey(given.key);
+      if (saved?.ok === true && saved.gives.problem === "NO_PLAN") return goOnTo(new URL("/plans?from=mac", mine.address).href);
       return given === undefined || saved?.ok !== true
         ? page(409, "That did not work", TRY_AGAIN)
         : page(200, "This is your Mac now", `Bluebox on this Mac uses the account ${given.email}. You can close this page and go back to Bluebox.`);

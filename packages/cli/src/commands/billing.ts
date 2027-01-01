@@ -1,5 +1,5 @@
 // spec/core/plans.md, "Story: See what hosting costs"
-import { CLOUD_ITEMS, CLOUD_METERS, Plans, formatMicros } from "@bluebox/core";
+import { CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, formatMicros } from "@bluebox/core";
 import { defineCommand } from "../runner.ts";
 
 function describeItem(item: Plans.Item): string {
@@ -7,12 +7,12 @@ function describeItem(item: Plans.Item): string {
   const voices = Plans.voicesIncluded(item);
   const credit = Plans.creditMicros(item);
   const gives = [
+    `${formatMicros(credit)} to spend, about ${String(Plans.aboutMinutes(credit))} minutes of speech`,
     ...(voices > 0 ? [`${String(voices)} copied ${voices === 1 ? "voice" : "voices"}`] : []),
     ...(links > 0 ? [`${String(links)} ${links === 1 ? "link" : "links"}`] : []),
-    ...(credit > 0 ? [`${formatMicros(credit)} to spend, about ${String(Plans.aboutMinutes(credit))} minutes of speech`] : []),
   ].join(", ");
   const price = `${formatMicros(Plans.priceCents(item) * Plans.microsPerCent)}${Plans.isMonthly(item) ? " a month" : " once"}`;
-  return `  ${Plans.isMonthly(item) ? item : "Top-up"}: ${price}, ${gives}${Plans.isOffered(item, true, true, true) ? "" : " (not for sale yet)"}`;
+  return `  ${Plans.isMonthly(item) ? item : "Top-up"}: ${price}, ${gives}`;
 }
 
 export const billingCommand = defineCommand({
@@ -40,7 +40,7 @@ export const billingCommand = defineCommand({
         prices: CLOUD_METERS.map((meter) => ({ meter, unitPriceMicros: Plans.unitPriceMicros(meter) })),
       },
       lines: [
-        `Your first call is free. Then from ${formatMicros(Plans.priceCents("Starter") * Plans.microsPerCent).replace(/\.00$/, "")} a month (planned).`,
+        `Your first call is free. Then ${PLAN_PRICE} a month (planned).`,
         "What hosted Bluebox costs, once it is open:",
         ...CLOUD_ITEMS.map(describeItem),
         "What use costs there:",
