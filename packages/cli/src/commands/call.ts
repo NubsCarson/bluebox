@@ -1,4 +1,112 @@
-import { LOCAL_FLAG, defineCommand, parsePortFlag, refuseLocalFlags, type CliContext } from "../runner.ts";
+import type { BlueboxStoreHandle } from "@bluebox/phone";
+import { LOCAL_FLAG, defineCommand, parsePortFlag, refuseLocalFlags, type CliContext, type CommandResult } from "../runner.ts";
+import { endCloudCall, getCloudCallStatus, sendCloudCallDtmf, startCloudCall } from "../cloud-calls.ts";
+
+async function runCloudCallSubcommand(
+  sub: string,
+  params: {
+    readonly dataDir: string;
+    readonly destination: string;
+    readonly callId: string;
+    readonly digits: string;
+    readonly objective: string;
+    readonly voiceId?: string;
+    readonly callerName?: string;
+  },
+): Promise<CommandResult> {
+  const [{ normalizePhoneNumber }, { NO_KEY_MESSAGE, readHostedAccess }, { noToASecret, whyRefused }, { whyNotThisNumber }] = await Promise.all([
+    import("@bluebox/core"),
+    import("../hosted.ts"),
+    import("../ordinary.ts"),
+    import("../wish.ts"),
+  ]);
+  const access = readHostedAccess(params.dataDir);
+  if (access === undefined) {
+    return { ok: false, exitCode: 1, message: NO_KEY_MESSAGE, data: { error: "NO_KEY" } };
+  }
+  if (sub === "live") {
+    const refused = whyRefused(params.objective) ?? noToASecret(params.objective);
+    if (refused !== undefined) {
+      return { ok: false, exitCode: 1, message: [refused.reason, refused.instead].filter(Boolean).join(" "), data: { error: "refused_task" } };
+    }
+    const badRaw = whyNotThisNumber(params.destination);
+    if (badRaw !== undefined) {
+      return { ok: false, exitCode: 1, message: [badRaw.reason, badRaw.instead].filter(Boolean).join(" "), data: { error: "refused_number" } };
+    }
+    const number = normalizePhoneNumber(params.destination);
+    if (number === undefined) {
+      return { ok: false, exitCode: 2, message: "Give a whole phone number with --to (for example +14155550101)." };
+    }
+    const badNumber = whyNotThisNumber(number);
+    if (badNumber !== undefined) {
+      return { ok: false, exitCode: 1, message: [badNumber.reason, badNumber.instead].filter(Boolean).join(" "), data: { error: "refused_number" } };
+    }
+    const started = await startCloudCall(access, {
+      to: number,
+      objective: params.objective,
+      ...(params.voiceId ? { voiceId: params.voiceId } : {}),
+      ...(params.callerName ? { callerName: params.callerName } : {}),
+    });
+    if (!started.ok) {
+      return { ok: false, exitCode: 1, message: started.message, data: { error: started.error } };
+    }
+    const call = started.gives;
+    return {
+      ok: true,
+      data: { transport: "cloud", ...call },
+      lines: [
+        `Cloud call ${call.callId}: ${call.status} -> ${call.to}`,
+        `Follow: bluebox call status ${call.callId} --cloud`,
+        `Hang up: bluebox call hangup ${call.callId} --cloud`,
+      ],
+    };
+  }
+  if (sub === "status") {
+    if (params.callId === "") {
+      return { ok: false, exitCode: 2, message: "Usage: bluebox call status <callId> --cloud" };
+    }
+    const looked = await getCloudCallStatus(access, params.callId);
+    if (!looked.ok) {
+      return { ok: false, exitCode: 1, message: looked.message, data: { error: looked.error } };
+    }
+    const call = looked.gives;
+    return {
+      ok: true,
+      data: { transport: "cloud", ...call },
+      lines: [
+        `Cloud call ${call.callId}: ${call.status}${call.to ? ` -> ${call.to}` : ""}`,
+        ...(call.answer ? [`What came out: ${call.answer}`] : []),
+        ...(call.turns ?? []).map((t) => `  [${t.speaker}] ${t.text}`),
+      ],
+    };
+  }
+  if (sub === "dtmf") {
+    if (params.callId === "" || params.digits === "") {
+      return { ok: false, exitCode: 2, message: "Usage: bluebox call dtmf <callId> <digits> --cloud" };
+    }
+    const sent = await sendCloudCallDtmf(access, params.callId, params.digits);
+    if (!sent.ok) {
+      return { ok: false, exitCode: 1, message: sent.message, data: { error: sent.error } };
+    }
+    return {
+      ok: true,
+      data: { transport: "cloud", ...sent.gives },
+      lines: [`Sent DTMF "${sent.gives.sent}" to cloud call ${sent.gives.callId}.`],
+    };
+  }
+  if (params.callId === "") {
+    return { ok: false, exitCode: 2, message: "Usage: bluebox call hangup <callId> --cloud" };
+  }
+  const ended = await endCloudCall(access, params.callId);
+  if (!ended.ok) {
+    return { ok: false, exitCode: 1, message: ended.message, data: { error: ended.error } };
+  }
+  return {
+    ok: true,
+    data: { transport: "cloud", ...ended.gives },
+    lines: [`Ended cloud call ${ended.gives.callId} (status=${ended.gives.status}).`],
+  };
+}
 
 async function askForName(ctx: CliContext): Promise<string> {
   const { createInterface } = await import("node:readline/promises");
@@ -11,10 +119,57 @@ async function askForName(ctx: CliContext): Promise<string> {
   }
 }
 
+async function runLocalCallStatus(
+  store: BlueboxStoreHandle,
+  callId: string | undefined,
+  dataDir: string,
+  cloud: boolean,
+): Promise<CommandResult> {
+  if (cloud) {
+    return runCloudCallSubcommand("status", { dataDir, destination: "", callId: callId ?? "", digits: "", objective: "" });
+  }
+  const [{ Call }, { describeStrandedCall }, { Effect }] = await Promise.all([
+    import("@bluebox/core"),
+    import("@bluebox/phone"),
+    import("effect"),
+  ]);
+  const callState = await Effect.runPromise(store.callMachine.get());
+  if (callId) {
+    const session = Call.findCall(callState.calls, callId);
+    if (session.callId === "") {
+      if (process.platform !== "darwin") {
+        return runCloudCallSubcommand("status", { dataDir, destination: "", callId, digits: "", objective: "" });
+      }
+      return { ok: false, exitCode: 1, message: `Unknown callId "${callId}"` };
+    }
+    const record = await Effect.runPromise(store.getCallRecord(callId));
+    const turns = await Effect.runPromise(store.listCallTurns(callId));
+    return {
+      ok: true,
+      data: { session, record, turns, audioLeaseOwner: callState.audioLeaseOwner },
+      lines: [
+        `Call ${session.callId}: ${session.status} (${session.mode} -> ${session.destination}, turns=${String(session.turnCount)})`,
+        ...turns.map((t) => `  [${t.speaker}] ${t.text}`),
+      ],
+    };
+  }
+  const records = await Effect.runPromise(store.listCalls(50));
+  const stranded = await Effect.runPromise(store.listStrandedCalls());
+  return {
+    ok: true,
+    data: { audioLeaseOwner: callState.audioLeaseOwner, calls: callState.calls, records, stranded },
+    lines: [
+      `Calls (${String(callState.calls.length)}, audioLeaseOwner=${callState.audioLeaseOwner || "none"}):`,
+      ...callState.calls.map((c) => `  ${c.callId} [${c.status}] ${c.mode} -> ${c.destination} (turns=${String(c.turnCount)})`),
+      ...stranded.map((record) => `  ${record.callId} ${describeStrandedCall(record)}`),
+    ],
+  };
+}
+
 export const callCommand = defineCommand({
   name: "call",
   summary: "Call somebody, practise, look at calls, hang up, or stop everything",
-  usage: "bluebox call <rehearse|prepare|dial|live|status|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--for <your name>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--id <callId>] [--confirm] [--dry-run] [--auto-ui] [--json]",
+  usage: "bluebox call <rehearse|prepare|dial|live|status|dtmf|hangup|kill-all> [--data-dir <dir>] [--to <number-or-contact>] [--objective <text>] [--for <your name>] [--voice <id>] [--mode Rehearsal|MacContinuity|Carrier] [--cloud] [--id <callId>] [--digits <0-9*#,>] [--confirm] [--dry-run] [--auto-ui] [--json]",
   flags: {
     "data-dir": { kind: "string", short: "d", description: "Bluebox data directory" },
     to: { kind: "string", description: "Destination phone number (E.164/NANP) or macOS Contact name (for live)" },
@@ -23,6 +178,8 @@ export const callCommand = defineCommand({
     for: { kind: "string", description: "For live: your name. The other side hears it first: \"Hi, I'm calling for Dave.\" Bluebox remembers it" },
     voice: { kind: "string", short: "v", description: "Id of one of your voices (default: your newest one)" },
     mode: { kind: "string", description: "Call mode: Rehearsal | MacContinuity | Carrier" },
+    cloud: { kind: "boolean", description: "Route calls through Bluebox Cloud Phone on app.blueboxphone.com (automatic on Linux/Windows when signed in)" },
+    digits: { kind: "string", description: "DTMF tones to send with \"bluebox call dtmf\" (0-9, *, #, comma)" },
     id: { kind: "string", description: "Call ID (for dial, status, hangup, or prepare). For live: a prepared call, whose number, task, voice and kind are used" },
     "idempotency-key": { kind: "string", description: "Optional idempotency key" },
     "caller-turn": { kind: "string", description: "Simulated caller turn for rehearsal" },
@@ -63,7 +220,7 @@ export const callCommand = defineCommand({
 
     const [
       { Call, DEFAULT_VOICE_ID, REHEARSAL_DEFAULT_DESTINATION, isVoiceId },
-      { createCallOrchestrator, describeStrandedCall, spendApproval },
+      { createCallOrchestrator, spendApproval },
       { createLiveCallBrain },
       { Effect },
       { GENERAL_CALL_TASK, approvalDeskOf, createCliTransports, createCliVoiceClient, describeStillRunning, resolveDataDir, withBlueboxStore },
@@ -94,36 +251,14 @@ export const callCommand = defineCommand({
         transports: createCliTransports(dataDir, createCliVoiceClient({ dataDir, local: flags.local })),
       });
 
+      if (sub === "dtmf") {
+        const callId = flags.id ?? positionals[1] ?? "";
+        const digits = flags.digits ?? (flags.id ? positionals[1] : positionals[2]) ?? "";
+        return runCloudCallSubcommand("dtmf", { dataDir, destination: "", callId, digits, objective: "" });
+      }
+
       if (sub === "status") {
-        const callId = flags.id ?? positionals[1];
-        const callState = await Effect.runPromise(store.callMachine.get());
-        if (callId) {
-          const session = Call.findCall(callState.calls, callId);
-          if (session.callId === "") {
-            return { ok: false, exitCode: 1, message: `Unknown callId "${callId}"` };
-          }
-          const record = await Effect.runPromise(store.getCallRecord(callId));
-          const turns = await Effect.runPromise(store.listCallTurns(callId));
-          return {
-            ok: true,
-            data: { session, record, turns, audioLeaseOwner: callState.audioLeaseOwner },
-            lines: [
-              `Call ${session.callId}: ${session.status} (${session.mode} -> ${session.destination}, turns=${String(session.turnCount)})`,
-              ...turns.map((t) => `  [${t.speaker}] ${t.text}`),
-            ],
-          };
-        }
-        const records = await Effect.runPromise(store.listCalls(50));
-        const stranded = await Effect.runPromise(store.listStrandedCalls());
-        return {
-          ok: true,
-          data: { audioLeaseOwner: callState.audioLeaseOwner, calls: callState.calls, records, stranded },
-          lines: [
-            `Calls (${String(callState.calls.length)}, audioLeaseOwner=${callState.audioLeaseOwner || "none"}):`,
-            ...callState.calls.map((c) => `  ${c.callId} [${c.status}] ${c.mode} -> ${c.destination} (turns=${String(c.turnCount)})`),
-            ...stranded.map((record) => `  ${record.callId} ${describeStrandedCall(record)}`),
-          ],
-        };
+        return runLocalCallStatus(store, flags.id ?? positionals[1], dataDir, flags.cloud === true);
       }
 
       if (sub === "rehearse") {
@@ -201,6 +336,20 @@ export const callCommand = defineCommand({
           import("../hosted.ts"),
         ]);
         const destination = flags.to ?? positionals[1];
+        const useCloud =
+          flags.cloud === true ||
+          (process.platform !== "darwin" && flags.mode !== "Carrier" && !flags.local && !flags["sip-host"] && readHostedAccess(dataDir) !== undefined);
+        if (useCloud) {
+          return runCloudCallSubcommand("live", {
+            dataDir,
+            destination: destination ?? "",
+            callId: "",
+            digits: "",
+            objective: flags.objective ?? GENERAL_CALL_TASK,
+            ...(flags.voice ? { voiceId: flags.voice } : {}),
+            ...(flags.for ? { callerName: flags.for } : {}),
+          });
+        }
         if (flags.id !== undefined && [destination, flags.objective, flags.voice, flags.mode].some((given) => given !== undefined)) {
           return {
             ok: false,
@@ -259,6 +408,13 @@ export const callCommand = defineCommand({
         const callId = flags.id ?? positionals[1] ?? "";
         if (callId === "") {
           return { ok: false, exitCode: 2, message: "Usage: pnpm bluebox call hangup <callId> [--confirm]" };
+        }
+        if (flags.cloud === true) {
+          return runCloudCallSubcommand("hangup", { dataDir, destination: "", callId, digits: "", objective: "" });
+        }
+        const localCalls = (await Effect.runPromise(store.callMachine.get())).calls;
+        if (process.platform !== "darwin" && Call.findCall(localCalls, callId).callId === "") {
+          return runCloudCallSubcommand("hangup", { dataDir, destination: "", callId, digits: "", objective: "" });
         }
         const hangUp = (hangupConfirmed: boolean) => orchestrator.hangupCall({ callId, hangupConfirmed });
         const result = await Effect.runPromise(

@@ -6,6 +6,7 @@ import {
   DEFAULT_VOICE_ID,
   WishRules,
   formatPhoneDisplay,
+  normalizePhoneNumber,
   Policy,
   isRecord,
   timeThere,
@@ -27,6 +28,7 @@ import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Effect } from "effect";
 import { hearsAndIsHeard } from "./agent-set-up.ts";
 import { describeCallNotes } from "./call-note.ts";
+import { CLOUD_CALLS_OPENING_SOON, endCloudCall, getCloudCallStatus, isCloudCallTerminal, startCloudCall } from "./cloud-calls.ts";
 import { takePreparedCall } from "./commands/call-live.ts";
 import { findPlaces } from "./find.ts";
 import { readCallerName, saveCallerName } from "./first-words.ts";
@@ -38,7 +40,180 @@ import { lastTimeWith } from "./last-time.ts";
 import { neversFromCallers, saidNeverWhenTheyCalled, wentOut } from "./never-list.ts";
 import { wasPickedUp } from "./pick-up/rings.ts";
 import { answerSaved, cleanText } from "./saved.ts";
-import { createWishDesk, type WholeWish, type WishDesk } from "./wish.ts";
+import { createWishDesk, whyNotThisNumber, type WholeWish, type WishDesk } from "./wish.ts";
+
+function cloudEndingOf(status: string, answer: string | null): Call.CallEnding {
+  const lower = status.toLowerCase();
+  if (lower === "no_answer" || lower === "busy") return "NobodyPickedUp";
+  if (lower === "completed" || lower === "ended") return answer ? "GotIt" : "NobodyCouldSay";
+  return "NobodyCouldSay";
+}
+
+async function startCloudErrand(
+  dataDir: string,
+  app: string,
+  asked: Readonly<Record<string, unknown>>,
+  notCalled: (number: string) => ReturnType<typeof whyNotCalled>,
+  now: () => number,
+): Promise<{ readonly view: HomeAnswer<StartView>; readonly errand?: Errand; readonly remoteCallId?: string }> {
+  const access = readHostedAccess(dataDir);
+  if (access === undefined) {
+    return { view: { ok: false, error: "NO_KEY", message: "Sign in at https://app.blueboxphone.com/account and enter your key with \"bluebox key add\" to place Cloud Phone calls." } };
+  }
+  const who = cleanText(asked.who);
+  const what = cleanText(asked.what);
+  const refused = whyRefused(what) ?? noToASecret(what);
+  if (refused !== undefined) {
+    return { view: { ok: true, gives: { state: "no", reason: refused.reason, instead: refused.instead } } };
+  }
+  const badRaw = whyNotThisNumber(who);
+  if (badRaw !== undefined) {
+    return { view: { ok: true, gives: { state: "no", reason: badRaw.reason, instead: badRaw.instead } } };
+  }
+  const number = normalizePhoneNumber(who);
+  if (number === undefined) {
+    return { view: { ok: true, gives: { state: "no", reason: "Cloud Phone needs a whole phone number in who (for example +14155550101).", instead: "Pass a full phone number in who and try again." } } };
+  }
+  const badNumber = whyNotThisNumber(number);
+  if (badNumber !== undefined) {
+    return { view: { ok: true, gives: { state: "no", reason: badNumber.reason, instead: badNumber.instead } } };
+  }
+  const never = notCalled(number);
+  if (never !== undefined) {
+    return { view: { ok: true, gives: { state: "no", reason: never.detail, instead: null } } };
+  }
+  const callerName = readCallerName(dataDir);
+  const started = await startCloudCall(access, {
+    to: number,
+    objective: what,
+    ...(callerName === "" ? {} : { callerName }),
+  });
+  if (!started.ok) {
+    if (started.error === "CLOUD_NOT_OPEN") {
+      return {
+        view: {
+          ok: true,
+          gives: {
+            state: "no",
+            reason: CLOUD_CALLS_OPENING_SOON,
+            instead: "Check https://app.blueboxphone.com/phone for launch status, or run Bluebox on a Mac with an iPhone today.",
+          },
+        },
+      };
+    }
+    return { view: { ok: false, error: started.error, message: started.message } };
+  }
+  const call = started.gives;
+  const display = formatPhoneDisplay(number);
+  const place: PlaceToCall = { name: display, number, street: null, town: null };
+  const errand: Errand = {
+    errandId: `errand-${randomOpaqueToken(9)}`,
+    startedAt: now(),
+    task: what,
+    places: [{ name: display, number, state: "calling", callId: call.callId, ending: null, answer: null }],
+    ending: null,
+    answer: null,
+    proof: null,
+    isWritingAnswer: false,
+    startedBy: app === THE_PERSON ? null : app,
+    free: null,
+  };
+  return {
+    view: {
+      ok: true,
+      gives: {
+        state: "calling",
+        errandId: errand.errandId,
+        callId: call.callId,
+        places: [place],
+        task: what,
+        says: what,
+        calledFor: callerName,
+        isFree: false,
+        there: timeThere([place], now()).words || null,
+      },
+    },
+    errand,
+    remoteCallId: call.callId,
+  };
+}
+
+async function syncCloudErrand(dataDir: string, errand: Mutable<Errand>, remoteCallId: string): Promise<boolean> {
+  const access = readHostedAccess(dataDir);
+  if (access === undefined) return false;
+  const looked = await getCloudCallStatus(access, remoteCallId);
+  if (!looked.ok || !isCloudCallTerminal(looked.gives.status)) return false;
+  const answer = looked.gives.answer ?? looked.gives.outcome ?? null;
+  const ending = cloudEndingOf(looked.gives.status, answer);
+  const first = errand.places[0];
+  if (first !== undefined) {
+    first.state = "done";
+    first.ending = ending;
+    first.answer = answer;
+  }
+  errand.ending = ending;
+  errand.answer = answer ?? "The cloud call ended.";
+  errand.proof = looked.gives.turns?.findLast((turn) => turn.speaker !== "agent")?.text ?? null;
+  return true;
+}
+
+function wantsCloudStart(dataDir: string, asked: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (asked === undefined) return false;
+  return (
+    asked.cloud === true ||
+    (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac" &&
+      readHostedAccess(dataDir) !== undefined &&
+      typeof asked.who === "string" &&
+      typeof asked.what === "string")
+  );
+}
+
+async function stopCloudErrand(
+  dataDir: string,
+  errands: readonly Errand[],
+  cloudErrands: Map<string, string>,
+  errandId: string,
+  save: () => void,
+): Promise<HomeAnswer<null> | undefined> {
+  const remoteCallId = cloudErrands.get(errandId);
+  if (remoteCallId === undefined) return undefined;
+  const access = readHostedAccess(dataDir);
+  if (access === undefined) return { ok: false, error: "NO_KEY", message: "No Bluebox key is configured." };
+  const ended = await endCloudCall(access, remoteCallId);
+  if (!ended.ok) return { ok: false, error: ended.error, message: ended.message };
+  const entry = errands.find((one) => one.errandId === errandId);
+  if (entry !== undefined) {
+    entry.ending = "NobodyCouldSay";
+    entry.answer = "You hung up.";
+    const first = entry.places[0];
+    if (first !== undefined) first.state = "done";
+    save();
+  }
+  cloudErrands.delete(errandId);
+  return { ok: true, gives: null };
+}
+
+async function refreshCloudErrands(
+  dataDir: string,
+  errands: readonly Errand[],
+  cloudErrands: Map<string, string>,
+  save: () => void,
+): Promise<readonly Errand[]> {
+  let changed = false;
+  for (const [errandId, remoteCallId] of cloudErrands) {
+    const entry = errands.find((one) => one.errandId === errandId);
+    if (entry === undefined || entry.ending !== null) {
+      cloudErrands.delete(errandId);
+      continue;
+    }
+    if (await syncCloudErrand(dataDir, entry, remoteCallId)) {
+      cloudErrands.delete(errandId);
+      changed = true;
+    }
+  }
+  if (changed) save();
+  return errands;
+}
 
 const ERRANDS_FILE = "errands.json";
 const MOST_KEPT = 50;
@@ -279,6 +454,28 @@ function pickedService(dataDir: string): readonly string[] {
   return address === CLOUD_ADDRESS ? [] : [`hosted service ${address}`];
 }
 
+async function finishErrand(
+  dataDir: string,
+  run: Running,
+  wish: WholeWish,
+  proofs: ReadonlyMap<string, string>,
+  stopped: boolean,
+  save: () => void,
+): Promise<void> {
+  const { errand, why } = run;
+  const { places } = errand;
+  for (const place of places) if (place.state === "waiting") place.state = "skipped";
+  const good = places.filter(({ ending }) => ending === "GotIt");
+  const best = good.length > 1 ? await pickTheBest(dataDir, wish, good) : good[0];
+  const [only] = places.length === 1 ? places : [];
+  const has = (ending: Call.CallEnding) => places.some((place) => place.ending === ending);
+  errand.answer = only !== undefined ? only.answer : best === undefined ? `${countInWords(places)}${stopped || why === "" ? "" : ` ${why}`}` : `${wish.wantsTheCheapest && good.length > 1 ? "The cheapest is " : ""}${best.name}: ${best.answer ?? ""}`;
+  errand.proof = proofs.get((only ?? best)?.callId ?? "") ?? null;
+  errand.isWritingAnswer = false;
+  errand.ending = WishRules.wishEnding(good.length > 0, has("TheySaidNo"), has("NobodyCouldSay"));
+  save();
+}
+
 export function createErrands(options: {
   readonly store: BlueboxStoreHandle;
   readonly home: HomeCalls;
@@ -295,6 +492,7 @@ export function createErrands(options: {
   const ask = (app: string, asked: Parameters<WishDesk["ask"]>[0]) => sayWhatWasNotSaidYet(store).then(() => deskOf(app).ask(asked));
   const heardOf = new Set<string>();
   let errands = readKept(file);
+  const cloudErrands = new Map<string, string>();
   let running: Running | undefined;
   let going: { readonly startedAfterStop: string; readonly isOver: Promise<unknown> } | undefined;
   const isStopped = (run: Running) => run.stopped || store.lastStop() !== run.startedAfterStop;
@@ -305,20 +503,8 @@ export function createErrands(options: {
     save();
   };
 
-  const finish = async (run: Running, wish: WholeWish, proofs: ReadonlyMap<string, string>) => {
-    const { errand, why } = run;
-    const { places } = errand;
-    for (const place of places) if (place.state === "waiting") place.state = "skipped";
-    const good = places.filter(({ ending }) => ending === "GotIt");
-    const best = good.length > 1 ? await pickTheBest(dataDir, wish, good) : good[0];
-    const [only] = places.length === 1 ? places : [];
-    const has = (ending: Call.CallEnding) => places.some((place) => place.ending === ending);
-    errand.answer = only !== undefined ? only.answer : best === undefined ? `${countInWords(places)}${isStopped(run) || why === "" ? "" : ` ${why}`}` : `${wish.wantsTheCheapest && good.length > 1 ? "The cheapest is " : ""}${best.name}: ${best.answer ?? ""}`;
-    errand.proof = proofs.get((only ?? best)?.callId ?? "") ?? null;
-    errand.isWritingAnswer = false;
-    errand.ending = WishRules.wishEnding(good.length > 0, has("TheySaidNo"), has("NobodyCouldSay"));
-    save();
-  };
+  const finish = (run: Running, wish: WholeWish, proofs: ReadonlyMap<string, string>) =>
+    finishErrand(dataDir, run, wish, proofs, isStopped(run), save);
 
   const lastTimeAt = (number: string): Promise<LastTime | undefined> => lastTimeWith(store, number, now(), whatCameOut);
 
@@ -485,6 +671,14 @@ export function createErrands(options: {
   };
 
   const start = async (app: string, asked: Readonly<Record<string, unknown>> | undefined): Promise<HomeAnswer<StartView>> => {
+    if (wantsCloudStart(dataDir, asked) && asked !== undefined) {
+      const started = await startCloudErrand(dataDir, app, asked, notCalled, now);
+      if (started.errand !== undefined && started.remoteCallId !== undefined) {
+        cloudErrands.set(started.errand.errandId, started.remoteCallId);
+        keep([started.errand, ...errands]);
+      }
+      return started.view;
+    }
     const startedAfterStop = store.lastStop();
     const answer = await ask(app, asked);
     if (!answer.ok) return answer;
@@ -492,6 +686,8 @@ export function createErrands(options: {
   };
 
   const stop = async (errandId: string): Promise<HomeAnswer<null>> => {
+    const cloudStopped = await stopCloudErrand(dataDir, errands, cloudErrands, errandId, save);
+    if (cloudStopped !== undefined) return cloudStopped;
     const run = running;
     if (run === undefined || run.errand.errandId !== errandId) return { ok: false, error: "not_found", message: "This one is over already." };
     run.stopped = true;
@@ -511,7 +707,7 @@ export function createErrands(options: {
     find: (asked) => findPlaces(dataDir, { ...asked }),
     start: (app, wish) => start(app, { ...wish }),
     dial,
-    errands: () => Promise.resolve({ ok: true, gives: errands }),
+    errands: async () => ({ ok: true, gives: await refreshCloudErrands(dataDir, errands, cloudErrands, save) }),
     stop,
   };
 
@@ -522,7 +718,7 @@ export function createErrands(options: {
       if (route === "go" && method === "POST") return go(THE_PERSON, cleanText(asked?.wishId), store.lastStop());
       if (route === "call" && method === "POST") return start(app, asked);
       if (route === "dial" && method === "POST") return dial(cleanText(asked?.callId), asked?.again === true);
-      if (route === "errands" && method === "GET") return Promise.resolve({ ok: true, gives: { errands } });
+      if (route === "errands" && method === "GET") return refreshCloudErrands(dataDir, errands, cloudErrands, save).then((list) => ({ ok: true, gives: { errands: list } }));
       if (route === "stop-errand" && method === "POST") return stop(cleanText(asked?.errandId));
       if (route === "saved" && ["GET", "POST", "DELETE"].includes(method)) return Promise.resolve(answerSaved(dataDir, method, asked));
       return undefined;

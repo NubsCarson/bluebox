@@ -19,19 +19,44 @@ const { version } = json<{ readonly version: string }>("package.json");
 describe("the packages for the agents", () => {
   test("all of them carry the same skill, the same version, and start the installed Bluebox under the name of their agent", () => {
     expect(text(`${PLUGIN}/skills/bluebox/SKILL.md`), `cp skills/bluebox/SKILL.md ${PLUGIN}/skills/bluebox/SKILL.md`).toBe(text("skills/bluebox/SKILL.md"));
-    for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json", "gemini-extension.json"]) {
+    expect(fs.existsSync(path.join(REPO_ROOT, PLUGIN, ".cursor-plugin"))).toBe(false);
+    for (const file of fs.readdirSync(path.join(REPO_ROOT, PLUGIN), { recursive: true, withFileTypes: true }).filter((one) => one.isFile())) {
+      const full = path.join(file.parentPath, file.name);
+      if (!/\.(?:png|jpg|webp|ico)$/i.test(file.name)) {
+        expect(fs.readFileSync(full, "utf8").toLowerCase(), full).not.toContain("cursor");
+      }
+    }
+    for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json", "gemini-extension.json"]) {
       expect(json(`${PLUGIN}/${manifest}`), manifest).toMatchObject({ name: "bluebox", version });
     }
     for (const [file, actor] of [
       [".claude-plugin/plugin.json", "'Claude Code'"],
       [".codex-plugin/mcp.json", "Codex"],
-      [".cursor-plugin/plugin.json", "Cursor"],
       ["mcp_config.json", "Antigravity"],
       ["gemini-extension.json", "'Gemini CLI'"],
     ] as const) {
       const { command, args } = json<Servers>(`${PLUGIN}/${file}`).mcpServers.bluebox;
       expect([command, ...args], file).toEqual(["/bin/sh", "-c", `b=~/.local/bin/bluebox; [ -x "$b" ] || b=bluebox; exec "$b" mcp --stdio --actor ${actor}`]);
     }
+    expect(json(`${PLUGIN}/mcp.json`)).toMatchObject({
+      mcpServers: { bluebox: { type: "streamable-http", url: "https://app.blueboxphone.com/mcp/openai" } },
+    });
+    expect(json(`${PLUGIN}/plugin.json`)).toMatchObject({
+      extensions: {
+        "com.openai": {
+          interface: {
+            displayName: "Bluebox",
+            websiteURL: "https://blueboxphone.com",
+          },
+        },
+      },
+    });
+    expect(json(`${PLUGIN}/.claude-plugin/plugin.json`)).toMatchObject({
+      mcpServers: { "bluebox-cloud": { type: "http", url: "https://app.blueboxphone.com/mcp" } },
+    });
+    expect(json(`${PLUGIN}/.codex-plugin/mcp.json`)).toMatchObject({
+      mcpServers: { "bluebox-cloud": { type: "streamable-http", url: "https://app.blueboxphone.com/mcp/openai" } },
+    });
   });
 
   // spec/console/calls.md, "Story: Learn what a call from my own phone is and costs / What a call needs is said before anybody pays"
