@@ -73,7 +73,6 @@ describe("the packages for the agents", () => {
     expect(new Set(MCP_SDK_TOOLS.map(({ title }) => title)).size).toBe(MCP_SDK_TOOLS.length);
   });
 
-  // Claude's plugin directory refuses a command with its own variables, and wants a README in the folder of the plugin.
   test("Claude starts the installed Bluebox through a file of the plugin, and the folder has its own README", () => {
     const claude = json<Servers>(`${PLUGIN}/.claude-plugin/plugin.json`).mcpServers.bluebox;
     expect([claude.command, ...claude.args]).toEqual(["${CLAUDE_PLUGIN_ROOT}/scripts/start-bluebox.sh"]);

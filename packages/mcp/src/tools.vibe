@@ -46,7 +46,6 @@ const EXAMPLES: Readonly<Partial<Record<McpToolName, Readonly<Record<string, unk
   contacts_search: { query: "Mom" },
 }
 
-// The short name that an app shows for a tool, such as in the list of what an agent may use.
 const TITLES: Readonly<Record<McpToolName, string>> = {
   setup_next: "Get this Mac ready for calls",
   voice_list: "List the voices",
