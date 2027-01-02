@@ -7,10 +7,25 @@ import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
 import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
-import { dayOf, readCloudReserved, readWallet, settleCloudCharge, usedOn } from "../money/wallet.vibe"
+import {
+  dayOf,
+  prepareCloudChargeStatements,
+  readCloudReserved,
+  readKnownWallet,
+  readWallet,
+  settleCloudCharge,
+  usedOn,
+} from "../money/wallet.vibe"
 import { keyedPrint } from "../never/keyed.ts"
 import { callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
-import { isOwnBlueboxNumber, mayDialNumber, readNumber, resolveInboundOwner, resolveOutboundCallerId } from "./number.vibe"
+import {
+  billAndReleaseDedicatedNumbers,
+  isOwnBlueboxNumber,
+  mayDialNumber,
+  readNumber,
+  resolveInboundOwner,
+  resolveOutboundCallerId,
+} from "./number.vibe"
 import { newCallId, stopRoom } from "./outside.ts"
 import type { CallDirection, CallTurn } from "./policy.ts"
 
@@ -434,42 +449,55 @@ export effect function settleCall(
           ? "The call failed on our side and cost nothing."
           : "The call ended."
   const ledgerKind = shouldRollback ? "rollback" : "settle"
-  const settled =
-    (tryPromise(() =>
-      env.DB.batch([
-        sql(
-          env.DB,
-          `UPDATE cloud_calls
-           SET status = ?, broke = ?, seconds = ?, charged_micros = ?, ending = 1, result = ?, ended_at = ?
-           WHERE id = ? AND status IN ${RUNNING}`,
-          finalStatus,
-          broke ? 1 : 0,
-          finalSeconds,
-          chargedMicros,
-          finalResult,
-          now,
-          row.id,
-        ),
-        sql(
-          env.DB,
-          `INSERT INTO cloud_call_ledger
-             (call_id, account_id, kind, direction, amount_micros, reserved_micros, max_budget_micros, day, reason, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          row.id,
-          row.accountId,
-          ledgerKind,
-          row.direction,
-          chargedMicros,
-          row.reservedMicros,
-          row.reservedMicros,
-          row.day,
-          broke ? "our_side_failure" : ended.status,
-          now,
-        ),
-      ]),
-    ) |> Effect.as(%, true)) catch () => false
-  if (settled && chargedMicros > 0) {
-    try settleCloudCharge(env.DB, row.accountId, chargedMicros, `cloud_call:${row.id}`, now)
+  let settled = false
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const walletStmts =
+      chargedMicros > 0
+        ? try prepareCloudChargeStatements(env.DB, row.accountId, try readKnownWallet(env.DB, row.accountId), chargedMicros, `cloud_call:${row.id}`, now)
+        : []
+    const outcome =
+      (tryPromise(() =>
+        env.DB.batch([
+          sql(
+            env.DB,
+            `UPDATE cloud_calls
+             SET status = ?, broke = ?, seconds = ?, charged_micros = ?, ending = 1, result = ?, ended_at = ?
+             WHERE id = ? AND status IN ${RUNNING}`,
+            finalStatus,
+            broke ? 1 : 0,
+            finalSeconds,
+            chargedMicros,
+            finalResult,
+            now,
+            row.id,
+          ),
+          sql(
+            env.DB,
+            `INSERT INTO cloud_call_ledger
+               (call_id, account_id, kind, direction, amount_micros, reserved_micros, max_budget_micros, day, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            row.id,
+            row.accountId,
+            ledgerKind,
+            row.direction,
+            chargedMicros,
+            row.reservedMicros,
+            row.reservedMicros,
+            row.day,
+            broke ? "our_side_failure" : ended.status,
+            now,
+          ),
+          ...walletStmts,
+        ]),
+      ) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
+    if (outcome === "saved") {
+      settled = true
+      break
+    }
+    if (outcome === "failed") {
+      break
+    }
   }
   if (settled && shouldRollback && row.direction === "outbound") {
     const account = try one<{ readonly email: string | null }>(env.DB, "SELECT email FROM accounts WHERE id = ?", row.accountId)
@@ -734,11 +762,15 @@ export effect function hangUpAllCloudCalls(env: Env, now: number): number!! {
 export effect function tidyCloudCalls(env: Env, now: number): number!! {
   const stale = try many<{
     readonly id: string
+    readonly status: string
     readonly carrier: CarrierKind
     readonly carrierCallId: string | null
+    readonly maxSeconds: number
+    readonly createdAt: number
+    readonly startedAt: number | null
   }>(
     env.DB,
-    `SELECT id, carrier, carrier_call_id AS carrierCallId
+    `SELECT id, status, carrier, carrier_call_id AS carrierCallId, max_seconds AS maxSeconds, created_at AS createdAt, started_at AS startedAt
      FROM cloud_calls
      WHERE status IN ${RUNNING} AND created_at + max_seconds + ? <= ?
      LIMIT 100`,
@@ -750,18 +782,42 @@ export effect function tidyCloudCalls(env: Env, now: number): number!! {
     if (row.carrierCallId !== null) {
       carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
     }
+    const talked = row.status === "talking"
+    const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - (row.startedAt ?? row.createdAt))) : 0
     try settleCall(
       env,
       row.id,
-      {
-        seconds: 0,
-        status: "failed",
-        result: "The call timed out without a carrier hangup notice and cost nothing.",
-        broke: true,
-      },
+      talked
+        ? {
+            seconds: elapsed,
+            status: "done",
+            result: "The call ended without a carrier hangup notice and settled for its active duration.",
+            broke: false,
+          }
+        : {
+            seconds: 0,
+            status: "failed",
+            result: "The call timed out without answering and cost nothing.",
+            broke: true,
+          },
       now,
     )
   }
+  const missingWalletDebits = try many<{ readonly callId: string; readonly accountId: string; readonly amountMicros: number }>(
+    env.DB,
+    `SELECT ledger.call_id AS callId, ledger.account_id AS accountId, ledger.amount_micros AS amountMicros
+     FROM cloud_call_ledger AS ledger
+     WHERE ledger.kind = 'settle' AND ledger.amount_micros > 0
+       AND NOT EXISTS (
+         SELECT 1 FROM wallet_lines AS wl
+         WHERE wl.account_id = ledger.account_id AND wl.kind = 'finish' AND wl.project_id = 'cloud_call:' || ledger.call_id
+       )
+     LIMIT 50`,
+  )
+  for (const missed of missingWalletDebits) {
+    try settleCloudCharge(env.DB, missed.accountId, missed.amountMicros, `cloud_call:${missed.callId}`, now)
+  }
+  try billAndReleaseDedicatedNumbers(env, now)
   const cutoff = now - 2 * DAY_SECONDS
   try together(env.DB, [
     sql(env.DB, "DELETE FROM cloud_call_rate_limits WHERE window_start < ?", cutoff),

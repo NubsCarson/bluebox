@@ -13,12 +13,21 @@ import {
   startOutboundCall,
   tidyCloudCalls,
 } from "../src/calls/book.vibe";
-import { DEDICATED_NUMBER_PRICE_MICROS, MAX_DEDICATED_PER_ACCOUNT } from "../src/calls/number.vibe";
+import {
+  DEDICATED_NUMBER_PRICE_MICROS,
+  GLOBAL_SMS_OTP_PER_DAY,
+  MAX_DEDICATED_PER_ACCOUNT,
+  NUMBER_BILL_CYCLE_SECONDS,
+  NUMBER_GRACE_SECONDS,
+  billAndReleaseDedicatedNumbers,
+  listAccountNumbers,
+} from "../src/calls/number.vibe";
 import { hold, readWallet, recordPayment, setWallet } from "../src/money/wallet.vibe";
 import { setNever } from "../src/never/never.vibe";
 import { addUpBooks } from "../src/watch/money.vibe";
 import { OWNER_EMAIL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
+import { startMail, type FakeMail } from "./fake-mail.ts";
 import { startOpenCloud, type OpenCloud } from "./home.ts";
 
 const NEVER_KEY = "test-never-key-".repeat(3);
@@ -26,12 +35,16 @@ const NOW = Math.floor(Date.now() / 1000);
 
 describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
   let carrier: FakeCarrierServer;
+  let mail: FakeMail;
   let cloud: OpenCloud;
 
   beforeAll(async () => {
     carrier = await startFakeCarrier();
+    mail = await startMail();
     cloud = await startOpenCloud({
       ...carrier.envVars(),
+      CLOUD_MAIL_API: mail.url,
+      CLOUD_MAIL_FROM: "codes@example.com",
       CLOUD_NEVER_KEY: NEVER_KEY,
     });
     await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1, speaking_open = 1, stopped = 0, day_limit = 500000000").run();
@@ -40,6 +53,7 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
   afterAll(async () => {
     await cloud.close();
     await carrier.close();
+    await mail.close();
   });
 
   async function setupPaidAccount(
@@ -493,4 +507,143 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
       await bareCloud?.close();
     }
   }, 30_000);
+
+  test("recurring monthly $1.00 dedicated-number billing renews when paid, warns via email + releases at carrier after 7d grace when unpaid, and releases on account deletion", async () => {
+    const { headers } = await setupPaidAccount("acc_rebill", "rebill@example.com", { item: "TopUp10", withPlan: true });
+    const provRes = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(provRes.status).toBe(201);
+    const num = ((await provRes.json()) as { readonly number: { readonly id: string; readonly e164: string; readonly carrierNumberId: string } }).number;
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rebill")))).toBe(9_000_000);
+
+    const { headers: delHeaders } = await setupPaidAccount("acc_del_did", "deldid@example.com", { item: "TopUp10", withPlan: true });
+    const delProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers: delHeaders,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(delProv.status).toBe(201);
+    const delNum = ((await delProv.json()) as { readonly number: { readonly id: string; readonly carrierNumberId: string } }).number;
+
+    const delAcc = await fetch(`${cloud.address}/api/cloud/account`, { method: "DELETE", headers: delHeaders });
+    expect(delAcc.status).toBe(200);
+    expect(carrier.released.some((r) => r.carrierNumberId === delNum.carrierNumberId)).toBe(true);
+    expect(await run(listAccountNumbers(cloud.env.DB, "acc_del_did"))).toHaveLength(0);
+
+    const month1 = NOW + NUMBER_BILL_CYCLE_SECONDS + 10;
+    await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_rebill'").bind(month1 + 30 * 86_400).run();
+    const renewedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, month1));
+    expect(renewedRes.renewed).toBeGreaterThanOrEqual(1);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rebill")))).toBe(8_000_000);
+
+    const month2 = month1 + NUMBER_BILL_CYCLE_SECONDS + 10;
+    await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_rebill'").bind(month1).run();
+    const mailCountBefore = mail.letters.length;
+    const warnedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, month2));
+    expect(warnedRes.warned).toBeGreaterThanOrEqual(1);
+    expect(mail.letters.length).toBeGreaterThan(mailCountBefore);
+    expect(mail.letters.some((l) => l.to === "rebill@example.com" && l.text.includes("7 days"))).toBe(true);
+    expect(await run(listAccountNumbers(cloud.env.DB, "acc_rebill"))).toHaveLength(1);
+
+    const afterGrace = month2 + NUMBER_GRACE_SECONDS + 10;
+    const releasedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, afterGrace));
+    expect(releasedRes.released).toBeGreaterThanOrEqual(1);
+    expect(carrier.released.some((r) => r.carrierNumberId === num.carrierNumberId)).toBe(true);
+    expect(await run(listAccountNumbers(cloud.env.DB, "acc_rebill"))).toHaveLength(0);
+
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(NOW / 86_400)).run();
+    await cloud.env.DB.prepare("UPDATE watch SET books_day = 0 WHERE id = 1").run();
+    await run(addUpBooks(cloud.env, month1));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
+  });
+
+  test("tidyCloudCalls refunds stale ringing calls ($0) while settling stale talking calls for active duration on desk.day_total + wallet, and reconciles any orphan settled ledger row idempotently", async () => {
+    await setupPaidAccount("acc_stale_talk", "staletalk@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550501",
+    });
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(NOW / 86_400)).run();
+
+    const talkingCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_stale_talk", email: "staletalk@example.com" },
+        { to: "+14155550591", callerName: "Alex", task: "Stale talking test", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    await cloud.env.DB.prepare("UPDATE cloud_calls SET status = 'talking', started_at = ? WHERE id = ?")
+      .bind(NOW + 5, talkingCall.callId)
+      .run();
+
+    const reaped = await run(tidyCloudCalls(cloud.env, NOW + 120 + 125));
+    expect(reaped).toBe(1);
+    const expectedCharge = 120 * CLOUD_CALL_RATE_MICROS_PER_SECOND;
+    const talkingRec = await run(getCloudCall(cloud.env.DB, "acc_stale_talk", talkingCall.callId));
+    expect(talkingRec?.status).toBe("done");
+    expect(talkingRec?.chargedMicros).toBe(expectedCharge);
+
+    const talkingWallet = await run(readWallet(cloud.env.DB, "acc_stale_talk"));
+    expect(talkingWallet.used).toBe(expectedCharge);
+    const deskAfter = await cloud.env.DB.prepare("SELECT day_total AS dayTotal FROM desk WHERE id = 1").first<{ readonly dayTotal: number }>();
+    expect(deskAfter?.dayTotal).toBe(expectedCharge);
+
+    const dupSettle = await run(settleCall(cloud.env, talkingCall.callId, { seconds: 120, status: "done", result: "Duplicate" }, NOW + 300));
+    expect(dupSettle).toBe(false);
+    expect((await run(readWallet(cloud.env.DB, "acc_stale_talk"))).used).toBe(expectedCharge);
+
+    await cloud.env.DB.prepare("UPDATE watch SET books_day = 0 WHERE id = 1").run();
+    await run(addUpBooks(cloud.env, NOW + 300));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
+  });
+
+  test("enforces US-only + global daily SMS OTP cap (100/UTC day) across login SMS and caller-ID verification SMS", async () => {
+    const { headers } = await setupPaidAccount("acc_sms_cap", "smscap@example.com", { item: "TopUp10", withPlan: true });
+    const origin = new URL(cloud.address).origin;
+
+    for (const bad of ["+442079460958", "+14165550199", "911", "933"]) {
+      const loginBad = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.70" },
+        body: JSON.stringify({ phone: bad }),
+      });
+      expect(loginBad.status, `login SMS ${bad}`).toBe(400);
+
+      const verBad = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ number: bad, channel: "sms" }),
+      });
+      expect(verBad.status, `caller-id SMS ${bad}`).toBe(400);
+    }
+
+    const dayWin = Math.floor(Math.floor(Date.now() / 1000) / 86_400) * 86_400;
+    const { sha256Hex } = await import("@bluebox/core");
+    await cloud.env.DB.prepare(
+      `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('global-sms-otp-day', ?, ?, ?)
+       ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = excluded.count`,
+    )
+      .bind(sha256Hex("everybody"), dayWin, GLOBAL_SMS_OTP_PER_DAY)
+      .run();
+
+    const loginOver = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.71" },
+      body: JSON.stringify({ phone: "+14155550661" }),
+    });
+    expect(loginOver.status).toBe(429);
+
+    const verOver = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ number: "+14155550662", channel: "sms" }),
+    });
+    expect(verOver.status).toBe(429);
+  });
 });

@@ -258,8 +258,9 @@ export class CallRoom extends DurableObject<Env> {
     const carrierIdFromWire = typeof rawCarrierId === "string" && CARRIER_CALL_ID.test(rawCarrierId) ? rawCarrierId : null
     const updated = try one<{ readonly carrierCallId: string | null; readonly ending: number }>(
       this.env.DB,
-      `UPDATE cloud_calls SET status = 'talking', carrier_call_id = COALESCE(carrier_call_id, ?)
+      `UPDATE cloud_calls SET status = 'talking', started_at = COALESCE(started_at, ?), carrier_call_id = COALESCE(carrier_call_id, ?)
        WHERE id = ? AND status IN ('starting', 'ringing') RETURNING carrier_call_id AS carrierCallId, ending`,
+      nowSeconds(),
       carrierIdFromWire,
       id,
     )

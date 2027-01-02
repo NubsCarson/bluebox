@@ -1,5 +1,5 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { D1Database } from "@cloudflare/workers-types"
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { Plans, type RefusalCode, type WalletLineKind } from "@bluebox/core"
 import {
   dayLimitOn,
@@ -14,7 +14,7 @@ import {
   type Event,
   type Wallet,
 } from "../../gen/cloud__money.ts"
-import { one } from "../db.vibe"
+import { one, sql } from "../db.vibe"
 import { endFreeJob, setAsideFree } from "../free/purse.vibe"
 import { Refused } from "../http.vibe"
 
@@ -309,6 +309,70 @@ export effect function releaseCloudCharge(db: D1Database, held: CloudWalletHold,
   }), undefined, TRIES_UNTIL_A_JOB_IS_SETTLED)
 }
 
+export effect function prepareCloudChargeStatements(
+  db: D1Database,
+  accountId: string,
+  known: KnownWallet,
+  charge: number,
+  refId: string,
+  now: number,
+): readonly D1PreparedStatement[]!! {
+  const applied = Math.min(Math.floor(charge), Math.max(0, left(known.wallet)))
+  if (applied <= 0) {
+    return []
+  }
+  const effectiveDay = Math.max(dayOf(now), known.wallet.day)
+  const nextDayTotal = (effectiveDay === known.wallet.day ? known.wallet.dayTotal : 0) + applied
+  const holdId = known.wallet.nextHold
+  const candidate: Wallet = {
+    ...known.wallet,
+    nextHold: holdId + 1,
+    used: known.wallet.used + applied,
+    day: effectiveDay,
+    dayTotal: nextDayTotal,
+  }
+  if (parseState(candidate) === undefined) {
+    return []
+  }
+  const encoded = try orDie(Effect.try(() => JSON.stringify(candidate)))
+  return [
+    sql(
+      db,
+      `INSERT INTO wallet_lines
+         (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
+       VALUES (?, ?, 'hold', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
+      accountId,
+      known.seq + 1,
+      now,
+      effectiveDay,
+      applied,
+      holdId,
+      refId,
+    ),
+    sql(
+      db,
+      `INSERT INTO wallet_lines
+         (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
+       VALUES (?, ?, 'finish', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
+      accountId,
+      known.seq + 2,
+      now,
+      effectiveDay,
+      applied,
+      holdId,
+      refId,
+    ),
+    sql(
+      db,
+      `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
+       ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
+      accountId,
+      encoded,
+      known.seq + 2,
+    ),
+  ]
+}
+
 export effect function settleCloudCharge(
   db: D1Database,
   accountId: string,
@@ -319,51 +383,15 @@ export effect function settleCloudCharge(
   if (charge <= 0) {
     return true
   }
-  const day = dayOf(now)
   for (let attempt = 0; attempt < TRIES_UNTIL_A_JOB_IS_SETTLED; attempt += 1) {
-    const { wallet, seq } = try readKnownWallet(db, accountId)
-    const applied = Math.min(Math.floor(charge), Math.max(0, left(wallet)))
-    if (applied <= 0) {
-      return false
-    }
-    const effectiveDay = Math.max(day, wallet.day)
-    const nextDayTotal = (effectiveDay === wallet.day ? wallet.dayTotal : 0) + applied
-    const holdId = wallet.nextHold
-    const candidate: Wallet = {
-      ...wallet,
-      nextHold: holdId + 1,
-      used: wallet.used + applied,
-      day: effectiveDay,
-      dayTotal: nextDayTotal,
-    }
-    if (parseState(candidate) === undefined) {
+    const known = try readKnownWallet(db, accountId)
+    const statements = try prepareCloudChargeStatements(db, accountId, known, charge, refId, now)
+    if (statements.length === 0) {
       return false
     }
     const saved =
-      (tryPromise(() =>
-        db.batch([
-          db
-            .prepare(
-              `INSERT INTO wallet_lines
-                 (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
-               VALUES (?, ?, 'hold', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
-            )
-            .bind(accountId, seq + 1, now, effectiveDay, applied, holdId, refId),
-          db
-            .prepare(
-              `INSERT INTO wallet_lines
-                 (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
-               VALUES (?, ?, 'finish', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
-            )
-            .bind(accountId, seq + 2, now, effectiveDay, applied, holdId, refId),
-          db
-            .prepare(
-              `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
-               ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
-            )
-            .bind(accountId, JSON.stringify(candidate), seq + 2),
-        ]),
-      ) |> Effect.as(%, "saved" as const)) catch (failure) => (String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const))
+      (tryPromise(() => db.batch([...statements])) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
     if (saved === "saved") {
       return true
     }

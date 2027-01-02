@@ -1,3 +1,9 @@
+ALTER TABLE cloud_phone_numbers ADD COLUMN next_bill_at INTEGER;
+ALTER TABLE cloud_phone_numbers ADD COLUMN grace_until INTEGER;
+ALTER TABLE cloud_phone_numbers ADD COLUMN warned_at INTEGER;
+CREATE INDEX cloud_phone_numbers_due ON cloud_phone_numbers (next_bill_at) WHERE kind = 'dedicated_bluebox' AND status = 'active';
+ALTER TABLE cloud_calls ADD COLUMN started_at INTEGER;
+
 DROP TRIGGER a_job_needs_an_open_desk;
 
 CREATE TRIGGER a_job_needs_an_open_desk BEFORE INSERT ON wallet_lines WHEN NEW.kind = 'hold'
@@ -5,7 +11,8 @@ BEGIN
   SELECT CASE
     WHEN NEW.project_id LIKE 'cloud_call:%' THEN NULL
     WHEN desk.stopped = 1 THEN RAISE(ABORT, 'desk:STOPPED')
-    WHEN NEW.project_id LIKE 'cloud_number:%' AND desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN NEW.project_id LIKE 'cloud_number:new:%' AND desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN NEW.project_id LIKE 'cloud_number:renew:%' THEN NULL
     WHEN COALESCE(NEW.project_id, '') NOT LIKE 'cloud_number:%' AND NEW.service = 'Speaking' AND desk.speaking_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN COALESCE(NEW.project_id, '') NOT LIKE 'cloud_number:%' AND NEW.service = 'Listening' AND desk.listening_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN NEW.day < desk.day THEN RAISE(ABORT, 'desk:HOUSE_LIMIT')
