@@ -26,9 +26,25 @@ export interface SentVerificationCode {
   readonly channel: "sms" | "voice";
 }
 
+export interface AnsweredTelnyxCall {
+  readonly carrierCallId: string;
+  readonly streamUrl: string;
+  readonly streamTrack: string;
+  readonly streamBidirectionalMode: string;
+  readonly streamBidirectionalCodec: string;
+  readonly clientState: string;
+}
+
+export interface RejectedTelnyxCall {
+  readonly carrierCallId: string;
+  readonly cause: string;
+}
+
 export interface FakeCarrierServer extends StandIn {
   readonly telnyxPublicKeyPem: string;
   readonly placedCalls: PlacedCarrierCall[];
+  readonly answeredTelnyxCalls: AnsweredTelnyxCall[];
+  readonly rejectedTelnyxCalls: RejectedTelnyxCall[];
   readonly hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[];
   readonly dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[];
   readonly verificationCodes: SentVerificationCode[];
@@ -36,6 +52,7 @@ export interface FakeCarrierServer extends StandIn {
     readonly carrier: "telnyx" | "twilio";
     readonly e164: string;
     readonly carrierNumberId: string;
+    readonly orderId?: string;
     readonly voiceUrl?: string;
     readonly voiceMethod?: string;
     readonly statusCallback?: string;
@@ -43,6 +60,9 @@ export interface FakeCarrierServer extends StandIn {
   }[];
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
   readonly allowTwilioCallerId: (e164: string) => void;
+  readonly setEmptyAreaCodes: (carrier: "telnyx" | "twilio", areaCodes: readonly string[]) => void;
+  readonly delayNextTelnyxNumberLookup: (count?: number) => void;
+  readonly failNextAnswerCall: (count?: number) => void;
   readonly failNextPlaceCall: (count?: number) => void;
   readonly failNextProvision: (count?: number) => void;
   readonly failNextRelease: (count?: number) => void;
@@ -65,6 +85,8 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
   const telnyxPublicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
   const placedCalls: PlacedCarrierCall[] = [];
+  const answeredTelnyxCalls: AnsweredTelnyxCall[] = [];
+  const rejectedTelnyxCalls: RejectedTelnyxCall[] = [];
   const hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[] = [];
   const dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[] = [];
   const verificationCodes: SentVerificationCode[] = [];
@@ -72,6 +94,7 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     readonly carrier: "telnyx" | "twilio";
     readonly e164: string;
     readonly carrierNumberId: string;
+    readonly orderId?: string;
     readonly voiceUrl?: string;
     readonly voiceMethod?: string;
     readonly statusCallback?: string;
@@ -79,8 +102,12 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   }[] = [];
   const released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[] = [];
   const twilioVerifiedCallerIds = new Set<string>([TWILIO_FROM]);
+  const emptyTelnyxAreas = new Set<string>();
+  const emptyTwilioAreas = new Set<string>();
   let seq = 0;
   let numSeq = 2000;
+  let delayTelnyxLookupRemaining = 0;
+  let failAnswerRemaining = 0;
   let failPlaceRemaining = 0;
   let failProvisionRemaining = 0;
   let failReleaseRemaining = 0;
@@ -129,6 +156,34 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       return { body: JSON.stringify({ data: { id: `msg-${String((seq += 1))}` } }) };
     }
 
+    const answerMatch = /^\/v2\/calls\/([^/]+)\/actions\/answer$/.exec(pathname);
+    if (heard.method === "POST" && answerMatch?.[1]) {
+      if (failAnswerRemaining > 0) {
+        failAnswerRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50303", detail: "simulated answer failure" }] }) };
+      }
+      const payload = JSON.parse(raw) as Readonly<Record<string, unknown>>;
+      answeredTelnyxCalls.push({
+        carrierCallId: decodeURIComponent(answerMatch[1]),
+        streamUrl: asStr(payload.stream_url),
+        streamTrack: asStr(payload.stream_track),
+        streamBidirectionalMode: asStr(payload.stream_bidirectional_mode),
+        streamBidirectionalCodec: asStr(payload.stream_bidirectional_codec),
+        clientState: asStr(payload.client_state),
+      });
+      return { body: JSON.stringify({ data: { result: "ok" } }) };
+    }
+
+    const rejectMatch = /^\/v2\/calls\/([^/]+)\/actions\/reject$/.exec(pathname);
+    if (heard.method === "POST" && rejectMatch?.[1]) {
+      const payload = JSON.parse(raw) as { readonly cause?: unknown };
+      rejectedTelnyxCalls.push({
+        carrierCallId: decodeURIComponent(rejectMatch[1]),
+        cause: asStr(payload.cause),
+      });
+      return { body: JSON.stringify({ data: { result: "ok" } }) };
+    }
+
     const hangupMatch = /^\/v2\/calls\/([^/]+)\/actions\/hangup$/.exec(pathname);
     if (heard.method === "POST" && hangupMatch?.[1]) {
       hungUp.push({ carrier: "telnyx", carrierCallId: decodeURIComponent(hangupMatch[1]) });
@@ -148,7 +203,11 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
 
     if (heard.method === "GET" && pathname === "/v2/available_phone_numbers") {
       const url = new URL(heard.path, "http://127.0.0.1");
-      const area = url.searchParams.get("filter[national_destination_code]") ?? "415";
+      const requestedArea = url.searchParams.get("filter[national_destination_code]");
+      if (requestedArea !== null && emptyTelnyxAreas.has(requestedArea)) {
+        return { body: JSON.stringify({ data: [] }) };
+      }
+      const area = requestedArea ?? "415";
       numSeq += 1;
       const e164 = `+1${area}555${String(numSeq).slice(-4)}`;
       return { body: JSON.stringify({ data: [{ phone_number: e164 }] }) };
@@ -161,9 +220,33 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       }
       const payload = JSON.parse(raw) as { readonly phone_numbers?: readonly { readonly phone_number?: string }[] };
       const e164 = payload.phone_numbers?.[0]?.phone_number ?? "";
-      const carrierNumberId = `tnx-num-${String((seq += 1))}`;
-      provisioned.push({ carrier: "telnyx", e164, carrierNumberId });
-      return { body: JSON.stringify({ data: { id: carrierNumberId, phone_numbers: [{ phone_number: e164 }] } }) };
+      const orderId = crypto.randomUUID();
+      const phoneNumberId = String(3095648257400000000n + BigInt((seq += 1)));
+      provisioned.push({ carrier: "telnyx", e164, carrierNumberId: phoneNumberId, orderId });
+      return { body: JSON.stringify({ data: { id: orderId, status: "success", phone_numbers: [{ id: crypto.randomUUID(), phone_number: e164 }] } }) };
+    }
+
+    const getOrder = /^\/v2\/number_orders\/([^/]+)$/.exec(pathname);
+    if (heard.method === "GET" && getOrder?.[1]) {
+      const orderId = decodeURIComponent(getOrder[1]);
+      const match = provisioned.find((p) => p.carrier === "telnyx" && p.orderId === orderId);
+      if (!match) {
+        return { status: 404, body: JSON.stringify({ errors: [{ code: "10005" }] }) };
+      }
+      return { body: JSON.stringify({ data: { id: orderId, phone_numbers: [{ phone_number: match.e164 }] } }) };
+    }
+
+    if (heard.method === "GET" && pathname === "/v2/phone_numbers") {
+      const url = new URL(heard.path, "http://127.0.0.1");
+      if (delayTelnyxLookupRemaining > 0) {
+        delayTelnyxLookupRemaining -= 1;
+        return { body: JSON.stringify({ data: [] }) };
+      }
+      const wanted = url.searchParams.get("filter[phone_number]");
+      const matches = provisioned
+        .filter((p) => p.carrier === "telnyx" && (wanted === null || p.e164 === wanted))
+        .map((p) => ({ id: p.carrierNumberId, phone_number: p.e164, status: "active" }));
+      return { body: JSON.stringify({ data: matches }) };
     }
 
     const delNum = /^\/v2\/phone_numbers\/([^/]+)$/.exec(pathname);
@@ -172,7 +255,12 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
         failReleaseRemaining -= 1;
         return { status: 503, body: JSON.stringify({ errors: [{ code: "50302", detail: "simulated number release outage" }] }) };
       }
-      released.push({ carrier: "telnyx", carrierNumberId: decodeURIComponent(delNum[1]) });
+      const target = decodeURIComponent(delNum[1]);
+      const ownsPhoneId = provisioned.some((p) => p.carrier === "telnyx" && p.carrierNumberId === target);
+      if (!ownsPhoneId) {
+        return { status: 404, body: JSON.stringify({ errors: [{ code: "10005", detail: "Phone number not found" }] }) };
+      }
+      released.push({ carrier: "telnyx", carrierNumberId: target });
       return { status: 204, body: "" };
     }
 
@@ -253,7 +341,11 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     }
 
     if (heard.method === "GET" && rest === "AvailablePhoneNumbers/US/Local.json") {
-      const area = new URL(heard.path, "http://127.0.0.1").searchParams.get("AreaCode") ?? "628";
+      const requestedArea = new URL(heard.path, "http://127.0.0.1").searchParams.get("AreaCode");
+      if (requestedArea !== null && emptyTwilioAreas.has(requestedArea)) {
+        return { body: JSON.stringify({ available_phone_numbers: [] }) };
+      }
+      const area = requestedArea ?? "628";
       numSeq += 1;
       const e164 = `+1${area}555${String(numSeq).slice(-4)}`;
       return { body: JSON.stringify({ available_phone_numbers: [{ phone_number: e164 }] }) };
@@ -306,6 +398,8 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     ...server,
     telnyxPublicKeyPem,
     placedCalls,
+    answeredTelnyxCalls,
+    rejectedTelnyxCalls,
     hungUp,
     dtmfSent,
     verificationCodes,
@@ -313,6 +407,17 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     released,
     allowTwilioCallerId: (e164: string) => {
       twilioVerifiedCallerIds.add(e164);
+    },
+    setEmptyAreaCodes: (carrierKind: "telnyx" | "twilio", areaCodes: readonly string[]) => {
+      const set = carrierKind === "telnyx" ? emptyTelnyxAreas : emptyTwilioAreas;
+      set.clear();
+      for (const code of areaCodes) set.add(code);
+    },
+    delayNextTelnyxNumberLookup: (count = 1) => {
+      delayTelnyxLookupRemaining = count;
+    },
+    failNextAnswerCall: (count = 1) => {
+      failAnswerRemaining = count;
     },
     failNextPlaceCall: (count = 1) => {
       failPlaceRemaining = count;

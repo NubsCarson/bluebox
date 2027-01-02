@@ -13,6 +13,7 @@ const DEFAULT_RING_SECONDS = 30
 export const TELNYX_MONTHLY_NUMBER_CENTS = 100
 export const TWILIO_MONTHLY_NUMBER_CENTS = 115
 const TELNYX_ALREADY_ENDED = /"code":\s*"?90018"?/
+const TELNYX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TWILIO_ALREADY_ENDED = /"code":\s*"?21220"?/
 const TWILIO_UNVERIFIED_CALLER_ID = /"code":\s*"?21210"?/
 const NOBODY_STATUSES: readonly string[] = ["busy", "failed", "no-answer", "canceled", "cancelled", "rejected", "timeout"]
@@ -212,6 +213,54 @@ function parseTwilioStatus(rawBody: string): CarrierStatusReport | null {
   return { over, answered, seconds: answered && counted ? Number(durationText) : 0, carrierCallId }
 }
 
+function firstTelnyxPhoneNumberId(bytes: Uint8Array): string {
+  const data = parseJsonObject(bytes).data
+  const first = Array.isArray(data) ? (data[0] as Readonly<Record<string, unknown>> | undefined) : undefined
+  return typeof first?.id === "string" && first.id.trim() !== "" ? first.id.trim() : ""
+}
+
+effect function lookupTelnyxPhoneNumberId(env: Env, e164: string): string!Refused {
+  const query = new URLSearchParams({ "filter[phone_number]": e164, "page[size]": "1" })
+  const answer = try askTelnyx(env, `/v2/phone_numbers?${query.toString()}`, "GET")
+  if (answer.status === 404) {
+    return ""
+  }
+  if (answer.status >= 300) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return firstTelnyxPhoneNumberId(answer.bytes)
+}
+
+export effect function answerTelnyxCallControl(
+  env: Env,
+  params: {
+    readonly carrierCallId: string
+    readonly callId: string
+    readonly secret: string
+    readonly streamUrl: string
+  },
+): void!Refused {
+  const answer = try askTelnyx(env, `/v2/calls/${encodePathSegment(params.carrierCallId)}/actions/answer`, "POST", {
+    stream_url: params.streamUrl,
+    stream_track: "both_tracks",
+    stream_bidirectional_mode: "rtp",
+    stream_bidirectional_codec: "PCMU",
+    client_state: encodeClientState(params.callId, params.secret),
+  })
+  if (answer.status >= 300) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+export effect function rejectTelnyxCallControl(env: Env, carrierCallId: string): void!Refused {
+  const answer = try askTelnyx(env, `/v2/calls/${encodePathSegment(carrierCallId)}/actions/reject`, "POST", {
+    cause: "USER_BUSY",
+  })
+  if (answer.status >= 300 && !TELNYX_ALREADY_ENDED.test(utf8Decode(answer.bytes))) {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
 export const telnyxCarrier: Carrier = {
   kind: "telnyx",
   isConfigured: (env) => telnyxConfig(env) !== undefined,
@@ -275,18 +324,25 @@ export const telnyxCarrier: Carrier = {
   },
   parseStatusWebhook: (rawBody) => parseTelnyxStatus(rawBody),
   provisionDedicatedNumber: effect (env, areaCode) => {
-    const query = new URLSearchParams({ "filter[country_code]": "US", "filter[limit]": "1" })
-    if (areaCode !== undefined && /^\d{3}$/.test(areaCode)) {
-      query.set("filter[national_destination_code]", areaCode)
+    const pickAvailable = effect (wantedAreaCode?: string): string!Refused => {
+      const query = new URLSearchParams({ "filter[country_code]": "US", "filter[limit]": "1" })
+      if (wantedAreaCode !== undefined) {
+        query.set("filter[national_destination_code]", wantedAreaCode)
+      }
+      const found = try askTelnyx(env, `/v2/available_phone_numbers?${query.toString()}`, "GET")
+      if (found.status >= 300) {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      const data = parseJsonObject(found.bytes).data
+      const first = Array.isArray(data) ? (data[0] as Readonly<Record<string, unknown>> | undefined) : undefined
+      return typeof first?.phone_number === "string" && /^\+1[2-9]\d{9}$/.test(first.phone_number) ? first.phone_number : ""
     }
-    const found = try askTelnyx(env, `/v2/available_phone_numbers?${query.toString()}`, "GET")
-    if (found.status >= 300) {
-      throw new Refused({ code: "PROVIDER_FAILED" })
+    const wantedArea = areaCode !== undefined && /^\d{3}$/.test(areaCode) ? areaCode : undefined
+    let e164 = try pickAvailable(wantedArea)
+    if (e164 === "" && wantedArea !== undefined) {
+      e164 = try pickAvailable(undefined)
     }
-    const data = parseJsonObject(found.bytes).data
-    const first = Array.isArray(data) ? (data[0] as Readonly<Record<string, unknown>> | undefined) : undefined
-    const e164 = first?.phone_number
-    if (typeof e164 !== "string" || !/^\+1[2-9]\d{9}$/.test(e164)) {
+    if (e164 === "") {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
     const order = try askTelnyx(env, "/v2/number_orders", "POST", {
@@ -296,12 +352,44 @@ export const telnyxCarrier: Carrier = {
     if (order.status >= 300) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
-    const orderData = (parseJsonObject(order.bytes).data ?? {}) as Readonly<Record<string, unknown>>
-    const orderId = typeof orderData.id === "string" && orderData.id !== "" ? orderData.id : e164
-    return { e164, carrierNumberId: orderId, monthlyCents: TELNYX_MONTHLY_NUMBER_CENTS }
+    const resolvedId = lookupTelnyxPhoneNumberId(env, e164) catch () => ""
+    return { e164, carrierNumberId: resolvedId !== "" ? resolvedId : e164, monthlyCents: TELNYX_MONTHLY_NUMBER_CENTS }
   },
   releaseDedicatedNumber: effect (env, carrierNumberId) => {
-    const answer = try askTelnyx(env, `/v2/phone_numbers/${encodePathSegment(carrierNumberId)}`, "DELETE")
+    let targetId = carrierNumberId.trim()
+    if (targetId.startsWith("+")) {
+      const lookedUp = try lookupTelnyxPhoneNumberId(env, targetId)
+      if (lookedUp === "") {
+        return
+      }
+      targetId = lookedUp
+    }
+    const answer = try askTelnyx(env, `/v2/phone_numbers/${encodePathSegment(targetId)}`, "DELETE")
+    if (answer.status === 404 && TELNYX_UUID.test(targetId)) {
+      const orderResp = try askTelnyx(env, `/v2/number_orders/${encodePathSegment(targetId)}`, "GET")
+      if (orderResp.status >= 300) {
+        if (orderResp.status === 404) {
+          return
+        }
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      const orderData = (parseJsonObject(orderResp.bytes).data ?? {}) as Readonly<Record<string, unknown>>
+      const orderedNums = Array.isArray(orderData.phone_numbers) ? orderData.phone_numbers : []
+      const firstNum = orderedNums[0] as Readonly<Record<string, unknown>> | undefined
+      const orderedE164 = typeof firstNum?.phone_number === "string" ? firstNum.phone_number : ""
+      if (orderedE164 === "") {
+        return
+      }
+      const resolvedId = try lookupTelnyxPhoneNumberId(env, orderedE164)
+      if (resolvedId === "") {
+        return
+      }
+      const retry = try askTelnyx(env, `/v2/phone_numbers/${encodePathSegment(resolvedId)}`, "DELETE")
+      if (retry.status >= 300 && retry.status !== 404) {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      return
+    }
     if (answer.status >= 300 && answer.status !== 404) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
@@ -394,18 +482,25 @@ export const twilioCarrier: Carrier = {
   },
   parseStatusWebhook: (rawBody) => parseTwilioStatus(rawBody),
   provisionDedicatedNumber: effect (env, areaCode) => {
-    const query = new URLSearchParams({ PageSize: "1" })
-    if (areaCode !== undefined && /^\d{3}$/.test(areaCode)) {
-      query.set("AreaCode", areaCode)
+    const pickAvailable = effect (wantedAreaCode?: string): string!Refused => {
+      const query = new URLSearchParams({ PageSize: "1" })
+      if (wantedAreaCode !== undefined) {
+        query.set("AreaCode", wantedAreaCode)
+      }
+      const found = try askTwilio(env, `AvailablePhoneNumbers/US/Local.json?${query.toString()}`, "GET")
+      if (found.status >= 300) {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      const list = parseJsonObject(found.bytes).available_phone_numbers
+      const first = Array.isArray(list) ? (list[0] as Readonly<Record<string, unknown>> | undefined) : undefined
+      return typeof first?.phone_number === "string" && /^\+1[2-9]\d{9}$/.test(first.phone_number) ? first.phone_number : ""
     }
-    const found = try askTwilio(env, `AvailablePhoneNumbers/US/Local.json?${query.toString()}`, "GET")
-    if (found.status >= 300) {
-      throw new Refused({ code: "PROVIDER_FAILED" })
+    const wantedArea = areaCode !== undefined && /^\d{3}$/.test(areaCode) ? areaCode : undefined
+    let e164 = try pickAvailable(wantedArea)
+    if (e164 === "" && wantedArea !== undefined) {
+      e164 = try pickAvailable(undefined)
     }
-    const list = parseJsonObject(found.bytes).available_phone_numbers
-    const first = Array.isArray(list) ? (list[0] as Readonly<Record<string, unknown>> | undefined) : undefined
-    const e164 = first?.phone_number
-    if (typeof e164 !== "string" || !/^\+1[2-9]\d{9}$/.test(e164)) {
+    if (e164 === "") {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
     const bought = try askTwilio(env, "IncomingPhoneNumbers.json", "POST", {

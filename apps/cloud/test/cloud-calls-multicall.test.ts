@@ -665,7 +665,17 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const afterOutSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_multi_out_0"));
     expect(afterOutSummary.activeOutbound).toBe(0);
     expect(afterOutSummary.reservedMicros).toBe(0);
-    expect(afterOutSummary.spentMicros).toBe(60 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+    expect(afterOutSummary.spentMicros).toBeGreaterThanOrEqual(CLOUD_CALL_RATE_MICROS_PER_SECOND);
+    expect(afterOutSummary.spentMicros).toBeLessThanOrEqual(60 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+
+    const dupRespAfter = await fetch(`${cloud.address}/carrier/status/telnyx/${firstOutbound?.callId ?? ""}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...carrier.signTelnyx(duplicateRaw, settleTime) },
+      body: duplicateRaw,
+    });
+    expect(dupRespAfter.status).toBe(204);
+    const afterDupSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_multi_out_0"));
+    expect(afterDupSummary.spentMicros).toBe(afterOutSummary.spentMicros);
   }, 45_000);
 
   test("enforces NO AI-first opening, truthful disclosure when asked, NO recording guardrail, and in-call DTMF [KEYS 2]", async () => {

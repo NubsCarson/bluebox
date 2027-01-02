@@ -1,6 +1,6 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out"; spec/cloud/money.md, "Story: Pay first, then use"
 import { DurableObject } from "cloudflare:workers"
-import { base64Decode, base64Encode, saysNeverCallAgain, sha256Hex } from "@bluebox/core"
+import { base64Decode, base64Encode, saysNeverCallAgain, sha256Hex, utf8Decode } from "@bluebox/core"
 import type { Message } from "../brain/brain-service.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
@@ -68,6 +68,7 @@ interface CarrierStreamMessage {
     readonly stream_id?: unknown
     readonly callSid?: unknown
     readonly call_control_id?: unknown
+    readonly client_state?: unknown
     readonly customParameters?: Readonly<Record<string, unknown>>
     readonly custom_parameters?: Readonly<Record<string, unknown>>
   }
@@ -78,6 +79,29 @@ interface CarrierStreamMessage {
 function parseWire(raw: unknown): CarrierStreamMessage | undefined {
   try {
     return typeof raw === "string" ? (JSON.parse(raw) as CarrierStreamMessage) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function secretFromStart(id: string, start: CarrierStreamMessage["start"]): string | undefined {
+  const params = start?.customParameters ?? start?.custom_parameters ?? {}
+  if (typeof params.secret === "string" && params.secret !== "") {
+    return params.secret
+  }
+  const rawState = start?.client_state
+  if (typeof rawState !== "string" || rawState.trim() === "") {
+    return undefined
+  }
+  try {
+    const decoded = JSON.parse(utf8Decode(base64Decode(rawState.trim()))) as {
+      readonly callId?: unknown
+      readonly secret?: unknown
+    }
+    if (typeof decoded.callId === "string" && decoded.callId !== "" && decoded.callId !== id) {
+      return undefined
+    }
+    return typeof decoded.secret === "string" && decoded.secret !== "" ? decoded.secret : undefined
   } catch {
     return undefined
   }
@@ -251,8 +275,7 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #begin(socket: RoomSocket, id: string, message: CarrierStreamMessage): void!! {
     const start = message.start
-    const params = start?.customParameters ?? start?.custom_parameters ?? {}
-    const secret = params.secret
+    const secret = secretFromStart(id, start)
     const row = try one<{
       readonly id: string
       readonly accountId: string
@@ -497,7 +520,7 @@ export class CallRoom extends DurableObject<Env> {
   effect #finishCleanClose(): void!! {
     try this.#markEnding()
     const live = this.#live
-    if (live !== undefined && !this.#broke && live.carrier === "twilio" && this.#startedTalkingAt > 0) {
+    if (live !== undefined && !this.#broke && this.#startedTalkingAt > 0) {
       const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
       try settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call ended." }, nowSeconds())
     }
