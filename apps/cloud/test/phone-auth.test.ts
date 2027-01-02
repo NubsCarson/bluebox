@@ -1,7 +1,7 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/free.md, "Story: Try one real call before I pay"
 import fs from "node:fs";
 import path from "node:path";
-import { sha256Hex } from "@bluebox/core";
+import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
@@ -89,10 +89,21 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
     expect(dbRow?.hash).toBeDefined();
     expect(dbRow?.hash).not.toBe(code);
 
+    for (const more of [{}, { agreed: CLOUD_WORDS_VERSION - 1 }]) {
+      const withoutTheYes = await fetch(`${cloud.address}/api/cloud/auth/phone/verify`, {
+        method: "POST",
+        headers: browserHeaders("198.51.100.11"),
+        body: JSON.stringify({ challengeId: started.challengeId, code, ...more }),
+      });
+      expect(withoutTheYes.headers.get("set-cookie")).toBeNull();
+      expect(((await withoutTheYes.json()) as { readonly error: string }).error).toBe("MUST_AGREE");
+    }
+    expect(await cloud.env.DB.prepare("SELECT 1 FROM accounts WHERE phone_hash IS NOT NULL").first()).toBeNull();
+
     const verifyResp = await fetch(`${cloud.address}/api/cloud/auth/phone/verify`, {
       method: "POST",
       headers: browserHeaders("198.51.100.11"),
-      body: JSON.stringify({ challengeId: started.challengeId, code }),
+      body: JSON.stringify({ challengeId: started.challengeId, code, agreed: CLOUD_WORDS_VERSION }),
     });
     expect(verifyResp.status).toBe(200);
     const setCookie = verifyResp.headers.get("set-cookie") ?? "";
@@ -179,7 +190,7 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
       await fetch(`${cloud.address}/api/cloud/auth/phone/verify`, {
         method: "POST",
         headers: browserHeaders("198.51.100.20"),
-        body: JSON.stringify({ challengeId: firstStart.challengeId, code: latestSmsFor(phone) }),
+        body: JSON.stringify({ challengeId: firstStart.challengeId, code: latestSmsFor(phone), agreed: CLOUD_WORDS_VERSION }),
       })
     ).json() as { readonly accountId: string; readonly isNewAccount: boolean; readonly freeCallEligible: boolean };
     expect(firstVerify.isNewAccount).toBe(true);
@@ -391,7 +402,7 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
       await fetch(`${cloud.address}/api/cloud/auth/phone/verify`, {
         method: "POST",
         headers: browserHeaders("198.51.100.62"),
-        body: JSON.stringify({ challengeId: humanStart.challengeId, code: otp }),
+        body: JSON.stringify({ challengeId: humanStart.challengeId, code: otp, agreed: CLOUD_WORDS_VERSION }),
       })
     ).json() as { readonly accountId: string; readonly agentPaired: boolean };
     expect(humanVerify.agentPaired).toBe(true);

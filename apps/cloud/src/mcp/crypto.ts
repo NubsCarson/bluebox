@@ -12,6 +12,10 @@ const OPENAI_REDIRECT_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 const PKCE_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
+const LONGEST_ADDRESS = 512;
+const LONGEST_APP_NAME = 80;
+const MOST_RETURN_ADDRESSES = 10;
+const LONGEST_ADDRESSES = 2_048;
 const CIMD_MAX_BYTES = 16_384;
 const CIMD_TIMEOUT_MS = 5_000;
 
@@ -55,6 +59,7 @@ export function isLoopbackHost(hostname: string): boolean {
 
 /** @throws {never} */
 export function isAllowedRedirectUri(raw: string): boolean {
+  if (raw.length > LONGEST_ADDRESS) return false;
   try {
     const parsed = new URL(raw);
     if (parsed.hash !== "" || parsed.username !== "" || parsed.password !== "") return false;
@@ -64,6 +69,46 @@ export function isAllowedRedirectUri(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** @throws {never} */
+export function readRedirects(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MOST_RETURN_ADDRESSES) return undefined;
+  const redirects = raw.filter((item): item is string => typeof item === "string" && isAllowedRedirectUri(item));
+  return redirects.length === raw.length && redirects.join("").length <= LONGEST_ADDRESSES ? redirects : undefined;
+}
+
+/** @throws {never} */
+function onAnyPort(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" || !isLoopbackHost(parsed.hostname)) return undefined;
+    parsed.port = "";
+    return parsed.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** @throws {never} */
+export function isListedRedirect(listed: readonly string[], asked: string): boolean {
+  const program = onAnyPort(asked);
+  return listed.includes(asked) || (program !== undefined && listed.some((each) => onAnyPort(each) === program));
+}
+
+/** @throws {never} */
+export function whereItGoes(redirectUri: string): string {
+  try {
+    const { hostname, host } = new URL(redirectUri);
+    return isLoopbackHost(hostname) ? "a program on this computer" : host;
+  } catch {
+    return redirectUri;
+  }
+}
+
+/** @throws {never} */
+export function appName(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, LONGEST_APP_NAME) : "";
 }
 
 /** @throws {never} */
@@ -96,6 +141,7 @@ export function normalizeResource(raw: string): string | undefined {
 
 /** @throws {never} */
 export function isCimdClientId(raw: string): boolean {
+  if (raw.length > LONGEST_ADDRESS) return false;
   try {
     const parsed = new URL(raw);
     if (parsed.hash !== "" || parsed.search !== "" || parsed.username !== "" || parsed.password !== "") return false;
@@ -113,6 +159,24 @@ export interface CimdDocument {
   readonly authMethod: "none";
 }
 
+async function readAtMost(body: Response["body"], most: number): Promise<string | undefined> {
+  if (body === null) return undefined;
+  const reader = body.getReader();
+  const letters = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    const bytes = part.value as Uint8Array;
+    size += bytes.byteLength;
+    if (size > most) {
+      await reader.cancel();
+      return undefined;
+    }
+    text += letters.decode(bytes, { stream: true });
+  }
+  return text + letters.decode();
+}
+
 export async function fetchCimdDocument(
   clientId: string,
   fetcher: typeof fetch = fetch,
@@ -125,18 +189,19 @@ export async function fetchCimdDocument(
       redirect: "manual",
       signal: AbortSignal.timeout(CIMD_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    const buf = new Uint8Array(await response.arrayBuffer());
-    if (buf.byteLength > CIMD_MAX_BYTES) return null;
-    const doc = JSON.parse(new TextDecoder().decode(buf)) as Readonly<Record<string, unknown>>;
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const text = await readAtMost(response.body, CIMD_MAX_BYTES);
+    if (text === undefined) return null;
+    const doc = JSON.parse(text) as Readonly<Record<string, unknown>>;
     if (doc.client_id !== clientId) return null;
-    if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0) return null;
-    const redirectUris = doc.redirect_uris.filter((item): item is string => typeof item === "string" && isAllowedRedirectUri(item));
-    if (redirectUris.length !== doc.redirect_uris.length) return null;
+    const redirectUris = readRedirects(doc.redirect_uris);
+    if (redirectUris === undefined) return null;
     const rawAuth = doc.token_endpoint_auth_method;
     if (rawAuth !== undefined && rawAuth !== "none") return null;
-    const name = typeof doc.client_name === "string" && doc.client_name.trim() !== "" ? doc.client_name.trim().slice(0, 80) : new URL(clientId).hostname;
-    return { id: clientId, name, redirectUris, authMethod: "none" };
+    return { id: clientId, name: appName(doc.client_name) || new URL(clientId).hostname, redirectUris, authMethod: "none" };
   } catch {
     return null;
   }

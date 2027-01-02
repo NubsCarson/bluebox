@@ -1,5 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { CLOUD_WORDS_VERSION } from "@bluebox/core";
 import { addKey } from "../src/access/account.vibe";
 import { pkceS256 } from "../src/mcp/crypto.ts";
 import { recordPayment } from "../src/money/wallet.vibe";
@@ -46,6 +47,13 @@ function extractCookie(response: { readonly headers: { readonly getSetCookie: ()
 function extractHidden(html: string, name: string): string {
   const match = new RegExp(`name="${name}" value="([^"]+)"`).exec(html);
   return match?.[1] ?? "";
+}
+
+function wayBackOf(response: Awaited<ReturnType<RunningCloud["fetch"]>>): URL {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  const [, address = ""] = /^0;url=(.+)$/.exec(response.headers.get("refresh") ?? "") ?? [];
+  return new URL(address);
 }
 
 function formPost(path: string, body: Readonly<Record<string, string>>, cookies: readonly string[]) {
@@ -280,7 +288,11 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
 
     const infoCall = await mcpPost("/mcp/openai", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "bluebox_info", arguments: {} } });
     expect(infoCall.status).toBe(200);
-    expect(JSON.stringify(infoCall.body.result)).toContain("9.99");
+    const info = JSON.stringify(infoCall.body.result);
+    expect(info).toContain("https://blueboxphone.com");
+    expect(info).toContain("It needs a Bluebox account with an open plan.");
+    expect(info).toContain("It calls ordinary US phone numbers for the person, paid from the balance of their plan.");
+    expect(info).not.toMatch(/\$\s?\d|9\.99|free|top.?up|Canada/i);
 
     const emergencyCall = await mcpPost("/mcp/openai", {
       jsonrpc: "2.0",
@@ -354,6 +366,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     const signInHtml = await authGet.text();
     expect(signInHtml).toContain("Sign in to Bluebox");
     expect(signInHtml).not.toContain("LINE OPEN");
+    expect(signInHtml).toContain("The access goes to <strong>chatgpt.com</strong>.");
     const reqId = extractHidden(signInHtml, "req");
     const csrf = extractHidden(signInHtml, "csrf");
 
@@ -365,9 +378,16 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     expect(emailSubmit.status).toBe(200);
     const emailCode = await mail.codeFor("chatgpt-user@example.com");
 
-    const codeSubmit = await formPost(
+    const noYesYet = await formPost(
       "/oauth/authorize/code",
       { req: reqId, csrf, code: emailCode },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    expect(extractCookie(noYesYet, "__Host-bluebox")).toBe("");
+    expect(await noYesYet.text()).toContain("I am 18 or older and I agree to the terms and the privacy page.");
+    const codeSubmit = await formPost(
+      "/oauth/authorize/code",
+      { req: reqId, csrf, code: emailCode, agreed: String(CLOUD_WORDS_VERSION) },
       [`__Host-bbx-oauth=${browserCookie}`],
     );
     expect(codeSubmit.status).toBe(200);
@@ -375,6 +395,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     expect(sessionCookie).not.toBe("");
     const consentHtml = await codeSubmit.text();
     expect(consentHtml).toContain("Allow ChatGPT?");
+    expect(consentHtml).toContain("The access goes to <strong>chatgpt.com</strong>.");
 
     const badCsrfConsent = await formPost(
       "/oauth/authorize/consent",
@@ -388,8 +409,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
       { req: reqId, csrf },
       [`__Host-bbx-oauth=${browserCookie}`, `__Host-bluebox=${sessionCookie}`],
     );
-    expect(approveRes.status).toBe(302);
-    const redirected = new URL(approveRes.headers.get("location") ?? "");
+    const redirected = wayBackOf(approveRes);
     expect(`${redirected.origin}${redirected.pathname}`).toBe(CHATGPT_REDIRECT);
     expect(redirected.searchParams.get("state")).toBe(state);
     expect(redirected.searchParams.get("iss")).toBe(PUBLIC_URL);
@@ -558,6 +578,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     const rotated = (await refreshRes.json()) as { readonly access_token: string; readonly refresh_token: string };
     expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
 
+    await cloud.env.DB.prepare("UPDATE mcp_oauth_tokens SET rotated_at = rotated_at - 31 WHERE rotated_at IS NOT NULL").run();
     const reuseRes = await cloud.fetch("/oauth/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -604,22 +625,41 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     const reqId = extractHidden(html, "req");
     const csrf = extractHidden(html, "csrf");
 
+    expect(html).not.toContain('name="phone"');
     const smsBefore = carrier.verificationCodes.length;
     const phoneSubmit = await formPost(
       "/oauth/authorize/phone",
       { req: reqId, csrf, phone: "(415) 555-0172" },
       [`__Host-bbx-oauth=${browserCookie}`],
     );
-    expect(phoneSubmit.status).toBe(200);
+    expect(phoneSubmit.status).toBe(503);
+    expect(((await phoneSubmit.json()) as { readonly error: string }).error).toBe("NOT_OPEN");
+    expect(carrier.verificationCodes.length).toBe(smsBefore);
+
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 1 WHERE id = 1").run();
+    const openPhone = await formPost(
+      "/oauth/authorize/phone",
+      { req: reqId, csrf, phone: "(415) 555-0172" },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    expect(openPhone.status).toBe(200);
     expect(carrier.verificationCodes.length).toBe(smsBefore + 1);
     const otp = carrier.verificationCodes.at(-1)?.code ?? "";
     expect(otp).toMatch(/^\d{6}$/);
 
-    const codeRes = await formPost(
+    const noYesYet = await formPost(
       "/oauth/authorize/code",
       { req: reqId, csrf, code: otp },
       [`__Host-bbx-oauth=${browserCookie}`],
     );
+    expect(extractCookie(noYesYet, "__Host-bluebox")).toBe("");
+    expect(await noYesYet.text()).toContain("I am 18 or older and I agree to the terms and the privacy page.");
+    const codeRes = await formPost(
+      "/oauth/authorize/code",
+      { req: reqId, csrf, code: otp, agreed: String(CLOUD_WORDS_VERSION) },
+      [`__Host-bbx-oauth=${browserCookie}`],
+    );
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 0 WHERE id = 1").run();
     expect(codeRes.status).toBe(200);
     const sessionCookie = extractCookie(codeRes, "__Host-bluebox");
     expect(sessionCookie).not.toBe("");
@@ -629,8 +669,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
       { req: reqId, csrf },
       [`__Host-bbx-oauth=${browserCookie}`, `__Host-bluebox=${sessionCookie}`],
     );
-    expect(approveRes.status).toBe(302);
-    const code = new URL(approveRes.headers.get("location") ?? "").searchParams.get("code") ?? "";
+    const code = wayBackOf(approveRes).searchParams.get("code") ?? "";
 
     const tokenRes = await cloud.fetch("/oauth/token", {
       method: "POST",
@@ -686,8 +725,8 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
       { req: extractHidden(cancelHtml, "req"), csrf: extractHidden(cancelHtml, "csrf") },
       [`__Host-bbx-oauth=${cancelCookie}`],
     );
-    expect(cancelRes.status).toBe(302);
-    const cancelTarget = new URL(cancelRes.headers.get("location") ?? "");
+    const cancelTarget = wayBackOf(cancelRes);
+    expect(`${cancelTarget.origin}${cancelTarget.pathname}`).toBe(CLAUDE_REDIRECT);
     expect(cancelTarget.searchParams.get("error")).toBe("access_denied");
     expect(cancelTarget.searchParams.get("iss")).toBe(PUBLIC_URL);
   });

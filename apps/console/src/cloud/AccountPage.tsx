@@ -123,6 +123,7 @@ function SignInWindow({ person }: { readonly person: AccountView }) {
           <PressButton off={work.busy} onPress={() => work.run("DELETE /api/cloud/sessions/all", {}, leaveForGood)}>
             Sign out on every device
           </PressButton>
+          <LinkButton href="/oauth/consents">Connected AI apps</LinkButton>
         </div>
         <div className="flex flex-col gap-3 border-t border-border pt-5">
           <h3 className="text-lg font-semibold">Sign in faster with your face or fingerprint</h3>

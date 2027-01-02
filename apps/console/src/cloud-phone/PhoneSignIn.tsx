@@ -1,5 +1,6 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/free.md, "Story: Try one real call before I pay"
-import { Alert, Button, Input } from "@repo/ui";
+import { CLOUD_WORDS_VERSION } from "@bluebox/core";
+import { Alert, Button, Checkbox, Input } from "@repo/ui";
 import { useId, useState, useTransition } from "react";
 import { Tick } from "../calls/parts.tsx";
 import {
@@ -20,9 +21,12 @@ export interface PhoneSignInProps {
 export function PhoneSignIn({ agentPairCode, onSignedIn }: PhoneSignInProps) {
   const phoneId = useId();
   const codeId = useId();
+  const yesId = useId();
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [challenge, setChallenge] = useState<PhoneAuthStartResult | null>(null);
+  const [asksForTheYes, setAsksForTheYes] = useState(false);
+  const [ticked, setTicked] = useState(false);
   const [verified, setVerified] = useState<PhoneAuthVerifyResult | null>(null);
   const [dedicated, setDedicated] = useState<AccountPhoneNumber | null>(null);
   const [problem, setProblem] = useState("");
@@ -53,9 +57,17 @@ export function PhoneSignIn({ agentPairCode, onSignedIn }: PhoneSignInProps) {
       setProblem("Enter the 6-digit code from your text message.");
       return;
     }
+    if (asksForTheYes && !ticked) {
+      setProblem("Tick the line first. Without it we cannot open an account.");
+      return;
+    }
     setProblem("");
     startTransition(async () => {
-      const reply = await verifyPhoneSignIn(challenge.challengeId, digits);
+      const reply = await verifyPhoneSignIn(challenge.challengeId, digits, ticked ? CLOUD_WORDS_VERSION : undefined);
+      if (!reply.ok && reply.refusal.error === "MUST_AGREE" && !asksForTheYes) {
+        setAsksForTheYes(true);
+        return;
+      }
       if (!reply.ok) {
         setProblem(reply.refusal.message);
         return;
@@ -200,6 +212,15 @@ export function PhoneSignIn({ agentPairCode, onSignedIn }: PhoneSignInProps) {
               className="min-h-12 text-center font-mono text-2xl tracking-widest"
             />
           </div>
+          {asksForTheYes ? (
+            <div className="flex items-start gap-3 text-sm text-foreground">
+              <Checkbox id={yesId} checked={ticked} onCheckedChange={(checked) => setTicked(checked === true)} className="mt-0.5" />
+              <label htmlFor={yesId}>
+                I am 18 or older and I agree to the <a href="/terms" target="_blank" rel="noreferrer">terms</a> and the{" "}
+                <a href="/privacy" target="_blank" rel="noreferrer">privacy page</a>.
+              </label>
+            </div>
+          ) : null}
           {problem === "" ? null : <Alert variant="destructive">{problem}</Alert>}
           <Button type="submit" variant="primary" size="lg" loading={busy} className="min-h-14 w-full text-lg font-semibold">
             {busy ? "Verifying…" : "Verify and sign in"}

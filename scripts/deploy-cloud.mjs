@@ -34,7 +34,7 @@ export const TARGET = {
   backup: "bluebox-backup",
 };
 
-const SET_BY_HAND = /^(?:STRIPE_|CLOUD_FIND_|CLOUD_SUPPORT_EMAIL$)/;
+const SET_BY_HAND = /^(?:STRIPE_|CLOUD_FIND_|CLOUD_SUPPORT_EMAIL$|CLOUD_CALLS_ENABLED$|CLOUD_CARRIER_PRIMARY$)/;
 
 export const ENGINES = {
   CLOUD_VOICE_KIND: "cartesia",

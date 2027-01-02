@@ -253,7 +253,7 @@
     },
     "spec/cloud/access.md": {
       "@document": [
-        "71ab366683bb"
+        "51ba1fe2ab47"
       ],
       "## Story: Open an account and keep my keys to myself": [
         "7469d901ce56"
@@ -276,7 +276,7 @@
         "7c17e7d0ba6e"
       ],
       "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms": [
-        "0d07904ff5c0",
+        "05756fc2c096",
         "951bc013bdd5"
       ],
       "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line": [
@@ -433,7 +433,7 @@
         "98c47a976b1b"
       ],
       "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day": [
-        "a77f05e8a607",
+        "bc3041ebc4dc",
         "7f007c780691"
       ]
     },
@@ -718,7 +718,7 @@
         "53ff62decc59"
       ],
       "Story: Know when something is wrong without looking / Every day the whole database is copied to another store, and the last whole copy is never deleted": [
-        "be664da5cd38",
+        "c8522edbf0ae",
         "17cadfb848e1",
         "40591f6cb45b"
       ],

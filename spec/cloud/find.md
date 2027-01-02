@@ -423,7 +423,7 @@ pure def lawNothingIsSentIntoAnOpenList(answer: ListAnswer): bool =
 
 ### Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day
 
-It is open while speaking is open, because a found number is there to be called. A person needs the open plan, or the [free call](./free.md) that is still there, and pays nothing for a look-up. Each account can look up 50 times a day, and everybody together 5,000 times, so that nobody copies the list through Bluebox. A question back and a search that did not answer do not count as one of the 50, but nobody sends more than 300 wishes a day in all, so that they cannot be repeated without end. The service keeps the number of look-ups of a day, and never what was looked for or found. The words are not in the address of the request, not in a log and not in an error.
+It is open while speaking is open, because a found number is there to be called. A person needs the open plan, or the [free call](./free.md) that is still there, and pays nothing for a look-up. Each account can look up 50 times a day, and everybody together 5,000 times, so that nobody copies the list through Bluebox. A question back and a search that did not answer do not count as one of the 50, but nobody sends more than 300 wishes a day in all, so that they cannot be repeated without end. An AI app that a person let in looks up for this person, with the same plan and within the same limits, and the free call is not for it. The service keeps the number of look-ups of a day, and never what was looked for or found. The words are not in the address of the request, not in a log and not in an error.
 
 ```quint
 pure val findsADay = 50

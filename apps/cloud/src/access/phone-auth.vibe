@@ -1,19 +1,22 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/free.md, "Story: Try one real call before I pay"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core"
+import { mustAgree, yesCounts } from "../../gen/cloud__access.ts"
+import { newPeopleMayEnter } from "../../gen/cloud__desk.ts"
 import { callsCarrierReady, selectCarrier } from "../calls/carrier.vibe"
 import { enforceGlobalAndPhoneSmsOtpCaps, mayDialNumber, readNumber } from "../calls/number.vibe"
 import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
-import { readDesk } from "../money/gate.vibe"
+import { deskState, readDesk } from "../money/gate.vibe"
+import { paymentsAreTests } from "../money/stripe.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { addKey, bearerOf } from "./account.vibe"
 import { passRobotCheck } from "./robots.vibe"
 import { newId } from "./secrets.ts"
 import { openSession } from "./sign-in.vibe"
-import { visitor } from "./tries.vibe"
+import { countTry, network, visitor } from "./tries.vibe"
 
 const HOUR_SECONDS = 3_600
 const OTP_TTL_SECONDS = 600
@@ -76,13 +79,18 @@ effect function assertBrowserAirgap(asked: Asked): void!Refused {
   }
 }
 
-effect function assertPhoneSignInOpen(env: Env): void!Refused {
+export effect function phoneSignInOpen(env: Env): boolean!! {
+  const desk = try readDesk(env.DB)
+  return !desk.stopped && desk.phoneSignInOpen && callsCarrierReady(env)
+}
+
+export effect function assertPhoneSignInOpen(env: Env): void!Refused {
   const desk = try readDesk(env.DB)
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
   }
   if (!desk.phoneSignInOpen || !callsCarrierReady(env)) {
-    throw new Refused({ code: "NOT_OPEN", why: "Phone sign-in is not open yet." })
+    throw new Refused({ code: "NOT_OPEN", why: "Signing in by phone is switched off right now." })
   }
 }
 
@@ -119,13 +127,25 @@ export effect function initAgentPhoneHandoff(
   }
 }
 
-export effect function startPhoneAuth(
-  asked: Asked,
-  input: { readonly phone: string; readonly agentPairCode?: string; readonly robotCheck?: unknown },
-  sender: SmsSender = carrierSmsSender,
-): { readonly challengeId: string; readonly phoneMasked: string; readonly expiresAt: number }!Refused {
-  const { env, now } = asked
+interface PhoneAsked {
+  readonly phone: string
+  readonly agentPairCode?: string
+  readonly robotCheck?: unknown
+}
+
+interface PhoneCodeSent {
+  readonly challengeId: string
+  readonly phoneMasked: string
+  readonly expiresAt: number
+}
+
+export effect function startPhoneAuth(asked: Asked, input: PhoneAsked, sender: SmsSender = carrierSmsSender): PhoneCodeSent!Refused {
   try assertBrowserAirgap(asked)
+  return try sendPhoneCode(asked, input, sender)
+}
+
+export effect function sendPhoneCode(asked: Asked, input: PhoneAsked, sender: SmsSender = carrierSmsSender): PhoneCodeSent!Refused {
+  const { env, now } = asked
   try assertPhoneSignInOpen(env)
   const dialed = readNumber(input.phone)
   if (!mayDialNumber(dialed)) {
@@ -142,7 +162,8 @@ export effect function startPhoneAuth(
   const phoneHash = try phoneHashOf(env.DB, dialed.number)
   const existing = (try one(env.DB, "SELECT 1 FROM accounts WHERE phone_hash = ? AND closed_at IS NULL", phoneHash)) !== null
   try passRobotCheck(asked, input.robotCheck, existing)
-  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
+  try countTry(asked, "phone-network", network(asked), "Too many codes were sent to this network today. Try again tomorrow.")
+  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now, existing)
   if (!(try consumeRateBucket(env.DB, "phone-auth-phone-hour", phoneHash, now, PHONE_STARTS_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Too many codes sent to this number. Wait an hour and try again." })
   }
@@ -181,13 +202,22 @@ interface TakenPhoneChallenge {
   readonly tries: number
 }
 
-export interface VerifiedPhoneAuthResult {
+interface PhoneCodeTyped {
+  readonly challengeId: string
+  readonly code: string
+  readonly agreed?: number
+}
+
+interface PhonePerson {
   readonly accountId: string
   readonly isNewAccount: boolean
   readonly phoneMasked: string
   readonly verifiedCallerId: string
   readonly freeCallEligible: boolean
   readonly agentPaired: boolean
+}
+
+export interface VerifiedPhoneAuthResult extends PhonePerson {
   readonly cookie: string
 }
 
@@ -265,12 +295,15 @@ effect function completeAgentHandoff(db: D1Database, pairCode: string, accountId
   return true
 }
 
-export effect function verifyPhoneAuth(
-  asked: Asked,
-  input: { readonly challengeId: string; readonly code: string },
-): VerifiedPhoneAuthResult!Refused {
-  const { env, now } = asked
+export effect function verifyPhoneAuth(asked: Asked, input: PhoneCodeTyped): VerifiedPhoneAuthResult!Refused {
   try assertBrowserAirgap(asked)
+  const person = try tryPhoneCode(asked, input)
+  return { ...person, cookie: try openSession(asked.env, person.accountId, asked.now) }
+}
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms"
+export effect function tryPhoneCode(asked: Asked, input: PhoneCodeTyped): PhonePerson!Refused {
+  const { env, now } = asked
   try assertPhoneSignInOpen(env)
   if (!(try consumeRateBucket(env.DB, "phone-auth-verify-ip", visitor(asked), now, IP_VERIFIES_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN" })
@@ -309,6 +342,24 @@ export effect function verifyPhoneAuth(
     throw new Refused({ code: "BAD_REQUEST", why: "Incorrect verification code." })
   }
 
+  const existingAccount = try one<{ readonly id: string; readonly closedAt: number | null; readonly version: number }>(
+    env.DB,
+    "SELECT id, closed_at AS closedAt, agreed_version AS version FROM accounts WHERE phone_hash = ?",
+    taken.phoneHash,
+  )
+  if (existingAccount !== null && existingAccount.closedAt !== null) {
+    throw new Refused({ code: "FROZEN", why: "This phone number belongs to a closed account." })
+  }
+  const isNewAccount = existingAccount === null
+  if (isNewAccount && (!newPeopleMayEnter(deskState(try readDesk(env.DB))) || paymentsAreTests(env))) {
+    throw new Refused({ code: "NOT_OPEN", why: "New accounts are closed right now." })
+  }
+  const needsTheYes = mustAgree(existingAccount?.version ?? 0, CLOUD_WORDS_VERSION)
+  if (needsTheYes && (input.agreed === undefined || !yesCounts(input.agreed, CLOUD_WORDS_VERSION))) {
+    try together(env.DB, [sql(env.DB, "UPDATE phone_auth_codes SET tries = tries - 1 WHERE id = ? AND used_at IS NULL AND tries > 0", input.challengeId)])
+    throw new Refused({ code: "MUST_AGREE" })
+  }
+
   const [consumed = 0] = try together(env.DB, [
     sql(env.DB, "UPDATE phone_auth_codes SET used_at = ?, phone_e164 = '' WHERE id = ? AND used_at IS NULL", now, input.challengeId),
   ])
@@ -316,18 +367,8 @@ export effect function verifyPhoneAuth(
     throw new Refused({ code: "NOT_ALLOWED", why: "This verification code was already used." })
   }
 
-  const existingAccount = try one<{ readonly id: string; readonly closedAt: number | null }>(
-    env.DB,
-    "SELECT id, closed_at AS closedAt FROM accounts WHERE phone_hash = ?",
-    taken.phoneHash,
-  )
-  let accountId: string
-  let isNewAccount = false
-  if (existingAccount !== null) {
-    if (existingAccount.closedAt !== null) {
-      throw new Refused({ code: "FROZEN", why: "This phone number belongs to a closed account." })
-    }
-    accountId = existingAccount.id
+  const accountId = existingAccount?.id ?? newId("acc")
+  if (!isNewAccount) {
     try together(env.DB, [
       sql(
         env.DB,
@@ -336,10 +377,9 @@ export effect function verifyPhoneAuth(
         now,
         accountId,
       ),
+      ...(needsTheYes ? [sql(env.DB, "UPDATE accounts SET agreed_version = ?, agreed_at = ? WHERE id = ?", CLOUD_WORDS_VERSION, now, accountId)] : []),
     ])
   } else {
-    accountId = newId("acc")
-    isNewAccount = true
     try together(env.DB, [
       sql(
         env.DB,
@@ -380,7 +420,6 @@ export effect function verifyPhoneAuth(
     agentPaired = try completeAgentHandoff(env.DB, taken.agentPairCode, accountId, now)
   }
 
-  const cookie = try openSession(env, accountId, now)
   return {
     accountId,
     isNewAccount,
@@ -388,7 +427,6 @@ export effect function verifyPhoneAuth(
     verifiedCallerId: taken.phoneMasked,
     freeCallEligible: freeGranted === 1,
     agentPaired,
-    cookie,
   }
 }
 
@@ -449,7 +487,7 @@ effect function handlePhoneVerify(asked: Asked): Response!Refused {
   const fields = try readFields(asked.request)
   const challengeId = try textField(fields, "challengeId", 128)
   const code = try textField(fields, "code", 16)
-  const result = try verifyPhoneAuth(asked, { challengeId, code })
+  const result = try verifyPhoneAuth(asked, { challengeId, code, ...(typeof fields.agreed === "number" ? { agreed: fields.agreed } : {}) })
   const { cookie, ...body } = result
   return json(200, body, { "set-cookie": cookie })
 }

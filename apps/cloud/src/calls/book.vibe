@@ -30,7 +30,7 @@ import {
   resolveOutboundCallerId,
 } from "./number.vibe"
 import { newCallId, sendRoomDtmf, stopRoom } from "./outside.ts"
-import type { CallDirection, CallTurn } from "./policy.ts"
+import { CALLS_ARE_OFF, MOST_TASK_LETTERS, type CallDirection, type CallTurn } from "./policy.ts"
 
 const RUNNING = "('starting', 'ringing', 'talking')"
 const HOUR_SECONDS = 3_600
@@ -155,8 +155,12 @@ export function isCloudCallsFlagOn(env: Env): boolean {
   return raw === "1" || raw === "true" || raw === "on"
 }
 
+function neverListIsReady(env: Env): boolean {
+  return (env.CLOUD_NEVER_KEY ?? "").trim().length >= SHORTEST_NEVER_SECRET
+}
+
 export effect function isCloudCallsOpen(env: Env): boolean!! {
-  if (!isCloudCallsFlagOn(env) || !callsCarrierReady(env)) {
+  if (!isCloudCallsFlagOn(env) || !callsCarrierReady(env) || !neverListIsReady(env)) {
     return false
   }
   const desk = try readDesk(env.DB)
@@ -164,25 +168,29 @@ export effect function isCloudCallsOpen(env: Env): boolean!! {
   return !desk.stopped && flag?.callsOpen === 1
 }
 
-effect function assertCloudCallsOpen(env: Env): void!Refused {
+export effect function mustBeSwitchedOn(env: Env): void!Refused {
   if (!isCloudCallsFlagOn(env)) {
-    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are currently disabled behind CLOUD_CALLS_ENABLED." })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
+}
+
+effect function assertCloudCallsOpen(env: Env): void!Refused {
+  try mustBeSwitchedOn(env)
   const desk = try readDesk(env.DB)
   if (desk.stopped) {
     throw new Refused({ code: "STOPPED" })
   }
   const flag = try one<{ readonly callsOpen: number }>(env.DB, "SELECT calls_open AS callsOpen FROM desk WHERE id = 1")
   if (flag?.callsOpen !== 1 || !callsCarrierReady(env)) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
 }
 
 effect function isOnNeverCallList(env: Env, e164: string): boolean!Refused {
-  const secret = (env.CLOUD_NEVER_KEY ?? "").trim()
-  if (secret.length < SHORTEST_NEVER_SECRET) {
-    throw new Refused({ code: "NOT_OPEN", why: "Do-not-call protection (CLOUD_NEVER_KEY) is not configured." })
+  if (!neverListIsReady(env)) {
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
+  const secret = (env.CLOUD_NEVER_KEY ?? "").trim()
   const print = try orDie(tryPromise(() => keyedPrint(secret, e164)))
   const found = try one(env.DB, "SELECT 1 FROM never_call WHERE number_hash = ?", print)
   return found !== null
@@ -354,7 +362,7 @@ export effect function mayRing(
 function mapTriggerError(detail: string): Refused | undefined {
   if (detail.includes("desk:STOPPED")) return new Refused({ code: "STOPPED" })
   if (detail.includes("desk:FROZEN")) return new Refused({ code: "FROZEN" })
-  if (detail.includes("desk:NOT_OPEN")) return new Refused({ code: "NOT_OPEN" })
+  if (detail.includes("desk:NOT_OPEN")) return new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   if (detail.includes("desk:HOUSE_LIMIT")) return new Refused({ code: "HOUSE_LIMIT" })
   if (detail.includes("desk:NO_MONEY")) return new Refused({ code: "NO_MONEY" })
   if (detail.includes("desk:HOUSE_BUSY")) return new Refused({ code: "BUSY", why: "Bluebox is at its global active call limit right now. Try again shortly." })
@@ -578,6 +586,9 @@ export effect function startOutboundCall(
   now: number,
 ): { readonly callId: string; readonly carrier: CarrierKind; readonly carrierCallId: string; readonly fromNumber: string; readonly toNumber: string; readonly secret: string }!Refused {
   try assertCloudCallsOpen(env)
+  if (input.task.trim().length > MOST_TASK_LETTERS) {
+    throw new Refused({ code: "BAD_REQUEST", why: `The task can be at most ${MOST_TASK_LETTERS} letters long.` })
+  }
   const taskRefusal = whyThisTaskIsRefused(taskInWords(input.task))
   if (taskRefusal !== undefined) {
     throw new Refused({ code: "NOT_ALLOWED", why: taskRefusal })
@@ -606,7 +617,7 @@ export effect function startOutboundCall(
   const carrier =
     selectCarrier(env, input.carrier ?? fromResolved.carrier) ?? (input.carrier === undefined ? selectCarrier(env) : undefined)
   if (carrier === undefined) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   if (carrier.kind === "twilio" && !(fromResolved.kind === "dedicated_bluebox" && fromResolved.carrier === "twilio")) {
     const allowed =

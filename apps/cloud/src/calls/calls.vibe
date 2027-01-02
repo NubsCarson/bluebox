@@ -1,15 +1,15 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
 import { one } from "../db.vibe"
-import { Refused, json, readBytes, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
+import { MAX_JSON_BYTES, Refused, json, readBytes, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
 import { rawResponse } from "../reply.ts"
 import { readPersonHere } from "../session.vibe"
 import {
   acceptInboundCall,
   getAccountCallSummary,
   hangUpCloudCall,
-  isCloudCallsFlagOn,
   isCloudCallsOpen,
   listCloudCalls,
+  mustBeSwitchedOn,
   sendCloudCallDtmf,
   settleCall,
   startOutboundCall,
@@ -25,21 +25,14 @@ import {
 import { askRoom } from "./outside.ts"
 
 const MAX_WEBHOOK_BYTES = 100_000
-const MAX_TASK_LETTERS = 500
 const MAX_CALLER_NAME_LETTERS = 60
 
 function parseCarrierKind(raw: string | undefined): CarrierKind | undefined {
   return raw === "telnyx" || raw === "twilio" ? raw : undefined
 }
 
-effect function requireFeatureFlag(asked: Asked): void!Refused {
-  if (!isCloudCallsFlagOn(asked.env)) {
-    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." })
-  }
-}
-
 effect function authPerson(asked: Asked): Person!Refused {
-  try requireFeatureFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   return try readPersonHere(asked)
 }
 
@@ -55,7 +48,7 @@ effect function postCall(asked: Asked): Response!Refused {
   const person = try authPerson(asked)
   const fields = try readFields(asked.request)
   const to = try textField(fields, "to", 40)
-  const task = try textField(fields, "task", MAX_TASK_LETTERS)
+  const task = try textField(fields, "task", MAX_JSON_BYTES)
   const callerName = typeof fields.callerName === "string" ? fields.callerName.trim().slice(0, MAX_CALLER_NAME_LETTERS) : ""
   const from = typeof fields.from === "string" && fields.from.trim() !== "" ? fields.from.trim().slice(0, 40) : undefined
   const voice = typeof fields.voice === "string" && fields.voice.trim() !== "" ? fields.voice.trim().slice(0, 128) : undefined
@@ -85,7 +78,7 @@ effect function postCall(asked: Asked): Response!Refused {
 }
 
 effect function postEndCall(asked: Asked): Response!Refused {
-  const person = try authPerson(asked)
+  const person = try readPersonHere(asked)
   try hangUpCloudCall(asked.env, person.accountId, asked.params.id ?? "")
   return json(200, { ok: true })
 }
@@ -173,7 +166,7 @@ function parseInboundWebhookFields(
 const BUSY_REJECT_XML = '<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Reject reason="busy" />\n</Response>'
 
 effect function handleInboundWebhook(asked: Asked): Response!Refused {
-  try requireFeatureFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const kind = parseCarrierKind(asked.params.carrier)
   if (kind === undefined) {
     throw new Refused({ code: "NOT_FOUND" })
@@ -205,7 +198,6 @@ effect function handleInboundWebhook(asked: Asked): Response!Refused {
 }
 
 effect function handleStatusWebhook(asked: Asked): Response!Refused {
-  try requireFeatureFlag(asked)
   const kind = parseCarrierKind(asked.params.carrier)
   if (kind === undefined) {
     throw new Refused({ code: "NOT_FOUND" })
@@ -262,7 +254,7 @@ effect function handleStatusWebhook(asked: Asked): Response!Refused {
 }
 
 effect function handleStreamUpgrade(asked: Asked): Response!Refused {
-  try requireFeatureFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   if (asked.request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     throw new Refused({ code: "BAD_REQUEST" })
   }

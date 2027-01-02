@@ -29,7 +29,7 @@ export interface RunningCloud {
   readonly close: () => Promise<void>;
 }
 
-export async function startCloud(vars: Readonly<Record<string, string>> = {}): Promise<RunningCloud> {
+export async function startCloud(vars: Readonly<Record<string, string>> = {}, newestMigration = "9999"): Promise<RunningCloud> {
   const file = JSON.parse(fs.readFileSync(path.join(root, "wrangler.jsonc"), "utf8")) as WranglerFile;
   const { assets: _assets, send_email: _mail, ...local } = file;
   const server = createTestHarness({
@@ -41,7 +41,7 @@ export async function startCloud(vars: Readonly<Record<string, string>> = {}): P
   await server.listen();
   const env = await server.getWorker<Env>().getEnv();
   const migrations = path.join(root, "migrations");
-  for (const file of fs.readdirSync(migrations).sort()) {
+  for (const file of fs.readdirSync(migrations).sort().filter((name) => name.slice(0, 4) <= newestMigration)) {
     for (const statement of unstable_splitSqlQuery(fs.readFileSync(path.join(migrations, file), "utf8"))) {
       await env.DB.prepare(statement).run();
     }

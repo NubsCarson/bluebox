@@ -6,8 +6,8 @@ import { NOT_SAFE_MESSAGE, type HostedAccess } from "./hosted.ts";
 const CLOUD_CALL_TIMEOUT_MS = 15_000;
 const DTMF_PATTERN = /^[0-9*#,wW]{1,32}$/;
 
-export const CLOUD_CALLS_OPENING_SOON =
-  "Bluebox Cloud Phone is opening soon on app.blueboxphone.com. Until it opens, calls run through a Mac with an iPhone (see https://app.blueboxphone.com/phone).";
+export const CALLS_WITHOUT_A_MAC_ARE_OFF =
+  "Calls without a Mac are switched off right now. Calls through a Mac and an iPhone work.";
 
 export interface CloudCallTurn {
   readonly speaker: string;
@@ -142,7 +142,7 @@ async function askCloudCalls(
   }
   const code = codeFrom(parsed);
   if (response.status === 404 || response.status === 503 || code === "NOT_OPEN") {
-    return { ok: false, error: "CLOUD_NOT_OPEN", message: CLOUD_CALLS_OPENING_SOON };
+    return { ok: false, error: "CLOUD_NOT_OPEN", message: CALLS_WITHOUT_A_MAC_ARE_OFF };
   }
   if (response.status === 401 || code === "SIGN_IN") {
     return {

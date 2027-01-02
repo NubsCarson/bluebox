@@ -1,20 +1,19 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
-import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core"
+import { CLOUD_REFUSALS, sha256Hex } from "@bluebox/core"
+import { isFresh } from "../../gen/cloud__access.ts"
 import { mailWorks } from "../access/mail.vibe"
-import { carrierSmsSender, maskPhoneNumber, phoneHashOf } from "../access/phone-auth.vibe"
-import { newId } from "../access/secrets.ts"
+import { assertPhoneSignInOpen, phoneSignInOpen, sendPhoneCode, tryPhoneCode } from "../access/phone-auth.vibe"
+import { robotCheckOnPage } from "../access/robots.vibe"
 import { askCode, openSession, readEmail, tryCode } from "../access/sign-in.vibe"
-import { visitor } from "../access/tries.vibe"
-import { callsCarrierReady, selectCarrier } from "../calls/carrier.vibe"
-import { enforceGlobalAndPhoneSmsOtpCaps, mayDialNumber, readNumber } from "../calls/number.vibe"
-import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
-import { one, sql, together } from "../db.vibe"
+import { sameText } from "../calls/outside.ts"
+import { one } from "../db.vibe"
 import type { Env } from "../env.vibe"
-import { MAX_JSON_BYTES, Refused, json, readBytes, readFields, type Asked, type PlainRoute } from "../http.vibe"
+import { MAX_JSON_BYTES, json, readBytes, readFields, type Asked, type PlainRoute, type Refused } from "../http.vibe"
 import { rawResponse } from "../reply.ts"
 import { newCookie, readCookie, readPerson } from "../session.vibe"
 import {
   isAllowedRedirectUri,
+  isListedRedirect,
   maskEmail,
   normalizeResource,
   parseBasicAuth,
@@ -27,17 +26,18 @@ import {
 import {
   AUTH_REQUEST_TTL_SECONDS,
   OAUTH_BROWSER_COOKIE,
-  OAUTH_SCOPES,
+  clientToConnect,
   createAuthRequest,
   deleteAuthRequest,
   exchangeAuthorizationCode,
   exchangeRefreshToken,
   issueGrantAndCode,
+  knownClient,
   listAccountGrants,
+  offeredScopes,
   parseScopes,
   readAuthRequest,
   registerDcrClient,
-  resolveClient,
   revokeAccountGrant,
   revokeTokenValue,
   setAuthRequestAccount,
@@ -46,12 +46,12 @@ import {
   verifyClientAuth,
   type AuthRequestRow,
 } from "./oauth-store.vibe"
-import { codePage, consentPage, consentsPage, oauthErrorPage, signInPage } from "./pages.ts"
+import { codePage, consentPage, consentsPage, oauthErrorPage, signInPage, wayBackPage } from "./pages.ts"
 import { handleCloudMcpRequest } from "./tools.vibe"
 
 const MAX_FORM_BYTES = 16_384
-const MAX_OTP_GUESSES = 5
-const OTP_TTL_SECONDS = 600
+const LONGEST_STATE = 4_096
+const ROBOT_FIELD = "cf-turnstile-response"
 const CONSENTS_CSRF_COOKIE = "__Host-bbx-consents"
 
 function publicOrigin(env: Env): string {
@@ -62,14 +62,20 @@ function redirectTo(location: string, cookies: readonly string[] = []): Response
   return redirectResponse(location, cookies)
 }
 
-function withRedirectParams(base: string, params: Readonly<Record<string, string | null | undefined>>): string {
+function wayBack(base: string, params: Readonly<Record<string, string | null | undefined>>): Response {
   const target = new URL(base)
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== "") {
       target.searchParams.set(key, value)
     }
   }
-  return target.toString()
+  const response = wayBackPage(target.toString())
+  response.headers.append("set-cookie", newCookie(OAUTH_BROWSER_COOKIE, "", 0))
+  return response
+}
+
+function wordsOf(refused: Refused): string {
+  return refused.why ?? CLOUD_REFUSALS[refused.code].message
 }
 
 function oauthErrorJson(status: number, error: string, description: string): Response {
@@ -80,7 +86,7 @@ function methodNotAllowedPost(): Response {
   return rawResponse(405, null, { allow: "POST" })
 }
 
-function protectedResourceDoc(env: Env, surface: OAuthSurface): Response {
+effect function protectedResourceDoc({ env }: Asked, surface: OAuthSurface): Response!! {
   const origin = publicOrigin(env)
   const resource = surface === "openai" ? `${origin}/mcp/openai` : `${origin}/mcp`
   return json(
@@ -88,7 +94,7 @@ function protectedResourceDoc(env: Env, surface: OAuthSurface): Response {
     {
       resource,
       authorization_servers: [origin],
-      scopes_supported: [...OAUTH_SCOPES],
+      scopes_supported: try offeredScopes(env),
       bearer_methods_supported: ["header"],
       resource_documentation: `${origin}/v1/openapi.json`,
     },
@@ -96,7 +102,7 @@ function protectedResourceDoc(env: Env, surface: OAuthSurface): Response {
   )
 }
 
-function authorizationServerDoc(env: Env): Response {
+effect function authorizationServerDoc({ env }: Asked): Response!! {
   const origin = publicOrigin(env)
   return json(
     200,
@@ -109,7 +115,7 @@ function authorizationServerDoc(env: Env): Response {
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      scopes_supported: [...OAUTH_SCOPES],
+      scopes_supported: try offeredScopes(env),
       token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
       client_id_metadata_document_supported: true,
     },
@@ -119,7 +125,7 @@ function authorizationServerDoc(env: Env): Response {
 
 effect function handleRegister(asked: Asked): Response!Refused {
   const fields = try readFields(asked.request, MAX_JSON_BYTES)
-  const registered = try registerDcrClient(asked.env.DB, fields, asked.now)
+  const registered = try registerDcrClient(asked, fields)
   return json(201, registered)
 }
 
@@ -138,40 +144,58 @@ effect function accountLabelOf(env: Env, accountId: string): string!! {
   return "your Bluebox account"
 }
 
+interface Page {
+  readonly requestId: string
+  readonly csrfToken: string
+  readonly clientName: string
+  readonly redirectUri: string
+}
+
+effect function askToSignIn(env: Env, page: Page, error?: string): Response!! {
+  return signInPage({
+    ...page,
+    emailOpen: mailWorks(env),
+    phoneOpen: try phoneSignInOpen(env),
+    robotCheck: robotCheckOnPage(env),
+    ...(error === undefined ? {} : { error }),
+  })
+}
+
 effect function handleAuthorizeGet(asked: Asked): Response!Refused {
   const { env, url, now } = asked
   const origin = publicOrigin(env)
-  const responseType = url.searchParams.get("response_type") ?? ""
   const clientId = (url.searchParams.get("client_id") ?? "").trim()
   const redirectUri = (url.searchParams.get("redirect_uri") ?? "").trim()
   const state = url.searchParams.get("state")
   const codeChallenge = (url.searchParams.get("code_challenge") ?? "").trim()
-  const challengeMethod = (url.searchParams.get("code_challenge_method") ?? "").trim()
   const rawResource = (url.searchParams.get("resource") ?? "").trim()
-  const scopeRaw = url.searchParams.get("scope") ?? undefined
 
-  if (clientId === "" || !isAllowedRedirectUri(redirectUri)) {
-    return oauthErrorPage(400, "Invalid connection request", "Missing or invalid client_id or redirect_uri.")
+  if (clientId === "" || !isAllowedRedirectUri(redirectUri) || (state ?? "").length > LONGEST_STATE) {
+    return oauthErrorPage(400, "Invalid connection request", "Missing or invalid client_id, redirect_uri or state.")
   }
-  const client = try resolveClient(env.DB, clientId, now)
-  if (client === null || !client.redirectUris.includes(redirectUri)) {
+  const client = clientToConnect(asked, clientId) catch () => "Busy" as const
+  if (client === "Busy") {
+    return oauthErrorPage(429, "Too many new assistants", "Too many new assistants asked to connect. Try again later.")
+  }
+  if (client === null || !isListedRedirect(client.redirectUris, redirectUri)) {
     return oauthErrorPage(400, "Unknown assistant", "This assistant is not registered for that redirect address.")
   }
-  if (responseType !== "code") {
-    return redirectTo(withRedirectParams(redirectUri, { error: "unsupported_response_type", state, iss: origin }))
+  if (url.searchParams.get("response_type") !== "code") {
+    return oauthErrorPage(400, "Invalid connection request", "The assistant must ask with response_type=code.")
   }
-  if (challengeMethod !== "S256" || !validPkceChallenge(codeChallenge)) {
-    return redirectTo(withRedirectParams(redirectUri, { error: "invalid_request", error_description: "PKCE S256 required", state, iss: origin }))
+  if ((url.searchParams.get("code_challenge_method") ?? "").trim() !== "S256" || !validPkceChallenge(codeChallenge)) {
+    return oauthErrorPage(400, "Invalid connection request", "The assistant must ask with PKCE and S256.")
   }
   const defaultResource = client.surface === "openai" ? `${origin}/mcp/openai` : `${origin}/mcp`
   const resource = rawResource === "" ? defaultResource : normalizeResource(rawResource)
   const allowedResources: readonly string[] = [`${origin}/mcp`, `${origin}/mcp/openai`]
   if (resource === undefined || !allowedResources.includes(resource)) {
-    return redirectTo(withRedirectParams(redirectUri, { error: "invalid_target", error_description: "Unknown resource", state, iss: origin }))
+    return oauthErrorPage(400, "Invalid connection request", "The assistant asked for an address that is not here.")
   }
 
-  const scopes = parseScopes(scopeRaw)
-  const signedIn = readPerson(asked) catch () => null
+  const scopes = parseScopes(url.searchParams.get("scope") ?? "", try offeredScopes(env))
+  const person = readPerson(asked) catch () => null
+  const signedIn = person !== null && isFresh(person.signedInAt, now) ? person : null
   const created = try createAuthRequest(
     env.DB,
     {
@@ -185,34 +209,18 @@ effect function handleAuthorizeGet(asked: Asked): Response!Refused {
     },
     now,
   )
-  const cookie = newCookie(OAUTH_BROWSER_COOKIE, created.browserToken, AUTH_REQUEST_TTL_SECONDS)
-  if (signedIn !== null) {
-    const label = try accountLabelOf(env, signedIn.accountId)
-    const response = consentPage({
-      requestId: created.requestId,
-      csrfToken: created.csrfToken,
-      clientName: client.name,
-      accountLabel: label,
-      scopes,
-      resource,
-    })
-    response.headers.append("set-cookie", cookie)
-    return response
-  }
-  const response = signInPage({
-    requestId: created.requestId,
-    csrfToken: created.csrfToken,
-    clientName: client.name,
-    emailOpen: mailWorks(env),
-    phoneOpen: callsCarrierReady(env),
-  })
-  response.headers.append("set-cookie", cookie)
+  const page = { requestId: created.requestId, csrfToken: created.csrfToken, clientName: client.name, redirectUri }
+  const response =
+    signedIn === null
+      ? try askToSignIn(env, page)
+      : consentPage({ ...page, accountLabel: try accountLabelOf(env, signedIn.accountId), scopes, resource })
+  response.headers.append("set-cookie", newCookie(OAUTH_BROWSER_COOKIE, created.browserToken, AUTH_REQUEST_TTL_SECONDS))
   return response
 }
 
 effect function readBoundForm(
   asked: Asked,
-): ({ readonly form: Readonly<Record<string, string>>; readonly authReq: AuthRequestRow; readonly clientName: string } | { readonly errorResponse: Response })!Refused {
+): ({ readonly form: Readonly<Record<string, string>>; readonly authReq: AuthRequestRow; readonly page: Page } | { readonly errorResponse: Response })!Refused {
   const raw = new TextDecoder().decode(try readBytes(asked.request, MAX_FORM_BYTES))
   const form = parseFormBody(raw)
   const reqId = (form.req ?? "").trim()
@@ -225,8 +233,12 @@ effect function readBoundForm(
   if (!verifyAuthCsrf(authReq, csrf)) {
     return { errorResponse: oauthErrorPage(403, "Invalid request", "Security check failed. Start connecting again from your assistant.") }
   }
-  const client = try resolveClient(asked.env.DB, authReq.clientId, asked.now)
-  return { form, authReq, clientName: client?.name ?? "AI Assistant" }
+  const client = try knownClient(asked.env.DB, authReq.clientId)
+  return {
+    form,
+    authReq,
+    page: { requestId: authReq.id, csrfToken: csrf, clientName: client?.name ?? "AI Assistant", redirectUri: authReq.redirectUri },
+  }
 }
 
 effect function handleAuthorizeEmail(asked: Asked): Response!Refused {
@@ -234,198 +246,46 @@ effect function handleAuthorizeEmail(asked: Asked): Response!Refused {
   if ("errorResponse" in bound) {
     return bound.errorResponse
   }
-  const { form, authReq, clientName } = bound
-  const rawEmail = (form.email ?? "").trim()
-  const email = readEmail(rawEmail) catch () => ""
+  const { form, authReq, page } = bound
+  const email = readEmail(form.email ?? "") catch () => ""
   if (email === "") {
-    return signInPage({
-      requestId: authReq.id,
-      csrfToken: form.csrf ?? "",
-      clientName,
-      emailOpen: mailWorks(asked.env),
-      phoneOpen: callsCarrierReady(asked.env),
-      error: "Enter a valid email address.",
-    })
+    return try askToSignIn(asked.env, page, "Enter a valid email address.")
   }
-  const askedCode = (askCode(asked, email) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
+  const askedCode = (askCode(asked, email, form[ROBOT_FIELD]) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
   if (!askedCode.ok) {
-    return signInPage({
-      requestId: authReq.id,
-      csrfToken: form.csrf ?? "",
-      clientName,
-      emailOpen: mailWorks(asked.env),
-      phoneOpen: callsCarrierReady(asked.env),
-      error: askedCode.refused.why ?? "Could not send a sign-in code right now. Try again shortly.",
-    })
+    return try askToSignIn(asked.env, page, wordsOf(askedCode.refused))
   }
-  const masked = maskEmail(email)
-  try setAuthRequestChallenge(asked.env.DB, authReq.id, "email", askedCode.value.codeId, masked)
-  return codePage({
-    requestId: authReq.id,
-    csrfToken: form.csrf ?? "",
-    clientName,
-    channel: "email",
-    contactMasked: masked,
-  })
-}
-
-effect function sendOAuthPhoneOtp(asked: Asked, phoneInput: string): { readonly challengeId: string; readonly masked: string }!Refused {
-  const { env, now } = asked
-  const dialed = readNumber(phoneInput)
-  if (!mayDialNumber(dialed)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US phone number." })
-  }
-  const ipWin = Math.floor(now / 3_600) * 3_600
-  const ipOk = try one(
-    env.DB,
-    `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('phone-auth-ip-hour', ?, ?, 1)
-     ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = count + 1 WHERE count < 10 RETURNING count`,
-    sha256Hex(visitor(asked)),
-    ipWin,
-  )
-  if (ipOk === null) {
-    throw new Refused({ code: "TOO_OFTEN", why: "Too many verification requests from this network. Wait an hour." })
-  }
-  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
-  const challengeId = `pauth_${newCallId()}`
-  const code = newVerificationCode()
-  const codeHash = sha256Hex(`${challengeId}:${code}`)
-  const phoneHash = try phoneHashOf(env.DB, dialed.number)
-  const masked = maskPhoneNumber(dialed.number)
-  try together(env.DB, [
-    sql(
-      env.DB,
-      `INSERT INTO phone_auth_codes
-         (id, phone_hash, phone_e164, phone_masked, code_hash, tries, agent_pair_code, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
-      challengeId,
-      phoneHash,
-      dialed.number,
-      masked,
-      codeHash,
-      now,
-      now + OTP_TTL_SECONDS,
-    ),
-  ])
-  try carrierSmsSender.sendOtp(env, dialed.number, code)
-  return { challengeId, masked }
-}
-
-effect function verifyOAuthPhoneOtp(env: Env, challengeId: string, rawCode: string, now: number): string!Refused {
-  const code = rawCode.trim()
-  if (!/^\d{6}$/.test(code)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Enter the 6-digit SMS code." })
-  }
-  const taken = try one<{
-    readonly phoneHash: string
-    readonly phoneE164: string
-    readonly phoneMasked: string
-    readonly codeHash: string
-  }>(
-    env.DB,
-    `UPDATE phone_auth_codes SET tries = tries + 1
-     WHERE id = ? AND used_at IS NULL AND tries < ? AND expires_at > ?
-     RETURNING phone_hash AS phoneHash, phone_e164 AS phoneE164, phone_masked AS phoneMasked, code_hash AS codeHash`,
-    challengeId,
-    MAX_OTP_GUESSES,
-    now,
-  )
-  if (taken === null || !sameText(taken.codeHash, sha256Hex(`${challengeId}:${code}`))) {
-    throw new Refused({ code: "NOT_ALLOWED", why: "That 6-digit code did not work. Try again or request a new code." })
-  }
-  const [consumed = 0] = try together(env.DB, [
-    sql(env.DB, "UPDATE phone_auth_codes SET used_at = ?, phone_e164 = '' WHERE id = ? AND used_at IS NULL", now, challengeId),
-  ])
-  if (consumed !== 1) {
-    throw new Refused({ code: "NOT_ALLOWED", why: "That code was already used." })
-  }
-  const existing = try one<{ readonly id: string; readonly closedAt: number | null }>(
-    env.DB,
-    "SELECT id, closed_at AS closedAt FROM accounts WHERE phone_hash = ?",
-    taken.phoneHash,
-  )
-  let accountId: string
-  if (existing !== null) {
-    if (existing.closedAt !== null) {
-      throw new Refused({ code: "FROZEN", why: "This phone number belongs to a closed account." })
-    }
-    accountId = existing.id
-    try together(env.DB, [
-      sql(env.DB, "UPDATE accounts SET phone_masked = ?, phone_verified_at = ? WHERE id = ?", taken.phoneMasked, now, accountId),
-    ])
-  } else {
-    accountId = newId("acc")
-    try together(env.DB, [
-      sql(
-        env.DB,
-        `INSERT INTO accounts (id, email, created_at, agreed_version, agreed_at, phone_hash, phone_masked, phone_verified_at)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
-        accountId,
-        now,
-        CLOUD_WORDS_VERSION,
-        now,
-        taken.phoneHash,
-        taken.phoneMasked,
-        now,
-      ),
-      sql(env.DB, "INSERT INTO projects (id, account_id, name, created_at) VALUES (?, ?, 'My project', ?)", newId("prj"), accountId, now),
-    ])
-  }
-  const existingNum = try one<{ readonly id: string }>(
-    env.DB,
-    "SELECT id FROM cloud_phone_numbers WHERE account_id = ? AND e164 = ? AND kind = 'verified_caller_id' AND status = 'active'",
-    accountId,
-    taken.phoneE164,
-  )
-  if (existingNum === null) {
-    const carrierKind = selectCarrier(env)?.kind ?? "telnyx"
-    try together(env.DB, [
-      sql(
-        env.DB,
-        `INSERT INTO cloud_phone_numbers
-           (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
-         VALUES (?, ?, ?, 'verified_caller_id', ?, NULL, 0, 'active', 0, 1, 0, ?, ?)`,
-        `num_${newCallId()}`,
-        accountId,
-        taken.phoneE164,
-        carrierKind,
-        now,
-        now,
-      ),
-    ])
-  }
-  try together(env.DB, [
-    sql(env.DB, "INSERT OR IGNORE INTO phone_free_call_grants (phone_hash, account_id, granted_at) VALUES (?, ?, ?)", taken.phoneHash, accountId, now),
-  ])
-  return accountId
+  const contactMasked = maskEmail(email)
+  try setAuthRequestChallenge(asked.env.DB, authReq.id, "email", askedCode.value.codeId, contactMasked)
+  return codePage({ ...page, channel: "email", contactMasked })
 }
 
 effect function handleAuthorizePhone(asked: Asked): Response!Refused {
+  try assertPhoneSignInOpen(asked.env)
   const bound = try readBoundForm(asked)
   if ("errorResponse" in bound) {
     return bound.errorResponse
   }
-  const { form, authReq, clientName } = bound
-  const rawPhone = (form.phone ?? "").trim()
-  const sent = (sendOAuthPhoneOtp(asked, rawPhone) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
+  const { form, authReq, page } = bound
+  const sent = (sendPhoneCode(asked, { phone: form.phone ?? "", robotCheck: form[ROBOT_FIELD] }) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
   if (!sent.ok) {
-    return signInPage({
-      requestId: authReq.id,
-      csrfToken: form.csrf ?? "",
-      clientName,
-      emailOpen: mailWorks(asked.env),
-      phoneOpen: callsCarrierReady(asked.env),
-      error: sent.refused.why ?? "Could not text a verification code right now.",
-    })
+    return try askToSignIn(asked.env, page, wordsOf(sent.refused))
   }
-  try setAuthRequestChallenge(asked.env.DB, authReq.id, "phone", sent.value.challengeId, sent.value.masked)
-  return codePage({
-    requestId: authReq.id,
-    csrfToken: form.csrf ?? "",
-    clientName,
-    channel: "phone",
-    contactMasked: sent.value.masked,
-  })
+  const { challengeId, phoneMasked } = sent.value
+  try setAuthRequestChallenge(asked.env.DB, authReq.id, "phone", challengeId, phoneMasked)
+  return codePage({ ...page, channel: "phone", contactMasked: phoneMasked })
+}
+
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms"
+function shownVersion({ agreed = "" }: Readonly<Record<string, string>>): number | undefined {
+  return /^\d{1,6}$/.test(agreed) ? Number(agreed) : undefined
+}
+
+effect function tryEitherCode(asked: Asked, { channel, challengeId }: AuthRequestRow, code: string, agreed: number | undefined): string!Refused {
+  const codeId = challengeId ?? ""
+  return channel === "phone"
+    ? (try tryPhoneCode(asked, { challengeId: codeId, code, ...(agreed === undefined ? {} : { agreed }) })).accountId
+    : try tryCode(asked, codeId, code, agreed)
 }
 
 effect function handleAuthorizeCode(asked: Asked): Response!Refused {
@@ -433,41 +293,29 @@ effect function handleAuthorizeCode(asked: Asked): Response!Refused {
   if ("errorResponse" in bound) {
     return bound.errorResponse
   }
-  const { form, authReq, clientName } = bound
+  const { form, authReq, page } = bound
   if (authReq.step !== "code" || authReq.channel === null || authReq.challengeId === null) {
-    return signInPage({
-      requestId: authReq.id,
-      csrfToken: form.csrf ?? "",
-      clientName,
-      emailOpen: mailWorks(asked.env),
-      phoneOpen: callsCarrierReady(asked.env),
-      error: "Request a code first.",
-    })
+    return try askToSignIn(asked.env, page, "Request a code first.")
   }
   const code = (form.code ?? "").trim()
-  const verified =
-    authReq.channel === "phone"
-      ? (verifyOAuthPhoneOtp(asked.env, authReq.challengeId, code, asked.now) |> Effect.map(%, (accountId) => ({ ok: true as const, accountId }))) catch (refused) => ({ ok: false as const, refused })
-      : (tryCode(asked, authReq.challengeId, code, CLOUD_WORDS_VERSION) |> Effect.map(%, (accountId) => ({ ok: true as const, accountId }))) catch (refused) => ({ ok: false as const, refused })
+  const verified = (tryEitherCode(asked, authReq, code, shownVersion(form)) |> Effect.map(%, (accountId) => ({ ok: true as const, accountId }))) catch (refused) => ({ ok: false as const, refused })
 
   if (!verified.ok) {
+    const { refused } = verified
+    const sent = { ...page, channel: authReq.channel, contactMasked: authReq.contactMasked ?? "" }
+    if (refused.code === "MUST_AGREE") {
+      return codePage({ ...sent, rightCode: code })
+    }
     return codePage({
-      requestId: authReq.id,
-      csrfToken: form.csrf ?? "",
-      clientName,
-      channel: authReq.channel,
-      contactMasked: authReq.contactMasked ?? "",
-      error: verified.refused.why ?? "That code did not work. Look at it again, or request a new one.",
+      ...sent,
+      error: refused.code === "NOT_ALLOWED" ? "That code did not work. Look at it again, or request a new one." : wordsOf(refused),
     })
   }
   try setAuthRequestAccount(asked.env.DB, authReq.id, verified.accountId)
   const sessionCookie = try openSession(asked.env, verified.accountId, asked.now)
-  const label = try accountLabelOf(asked.env, verified.accountId)
   const response = consentPage({
-    requestId: authReq.id,
-    csrfToken: form.csrf ?? "",
-    clientName,
-    accountLabel: label,
+    ...page,
+    accountLabel: try accountLabelOf(asked.env, verified.accountId),
     scopes: authReq.scopes,
     resource: authReq.resource,
   })
@@ -477,17 +325,7 @@ effect function handleAuthorizeCode(asked: Asked): Response!Refused {
 
 effect function handleAuthorizeResend(asked: Asked): Response!Refused {
   const bound = try readBoundForm(asked)
-  if ("errorResponse" in bound) {
-    return bound.errorResponse
-  }
-  const { form, authReq, clientName } = bound
-  return signInPage({
-    requestId: authReq.id,
-    csrfToken: form.csrf ?? "",
-    clientName,
-    emailOpen: mailWorks(asked.env),
-    phoneOpen: callsCarrierReady(asked.env),
-  })
+  return "errorResponse" in bound ? bound.errorResponse : try askToSignIn(asked.env, bound.page)
 }
 
 effect function handleAuthorizeConsent(asked: Asked): Response!Refused {
@@ -497,15 +335,10 @@ effect function handleAuthorizeConsent(asked: Asked): Response!Refused {
   }
   const { authReq } = bound
   if (authReq.step !== "consent" || authReq.accountId === null) {
-    return oauthErrorPage(400, "Sign in first", "Verify your email or phone before approving access.")
+    return oauthErrorPage(400, "Sign in first", "Sign in before you allow access.")
   }
-  const origin = publicOrigin(asked.env)
   const issued = try issueGrantAndCode(asked.env.DB, authReq, authReq.accountId, asked.now)
-  const clearCookie = newCookie(OAUTH_BROWSER_COOKIE, "", 0)
-  return redirectTo(
-    withRedirectParams(authReq.redirectUri, { code: issued.code, state: authReq.state, iss: origin }),
-    [clearCookie],
-  )
+  return wayBack(authReq.redirectUri, { code: issued.code, state: authReq.state, iss: publicOrigin(asked.env) })
 }
 
 effect function handleAuthorizeCancel(asked: Asked): Response!Refused {
@@ -514,13 +347,8 @@ effect function handleAuthorizeCancel(asked: Asked): Response!Refused {
     return bound.errorResponse
   }
   const { authReq } = bound
-  const origin = publicOrigin(asked.env)
   try deleteAuthRequest(asked.env.DB, authReq.id)
-  const clearCookie = newCookie(OAUTH_BROWSER_COOKIE, "", 0)
-  return redirectTo(
-    withRedirectParams(authReq.redirectUri, { error: "access_denied", state: authReq.state, iss: origin }),
-    [clearCookie],
-  )
+  return wayBack(authReq.redirectUri, { error: "access_denied", state: authReq.state, iss: publicOrigin(asked.env) })
 }
 
 effect function handleToken(asked: Asked): Response!Refused {
@@ -549,7 +377,7 @@ effect function handleToken(asked: Asked): Response!Refused {
   if (clientId === "") {
     return oauthErrorJson(401, "invalid_client", "Missing client_id.")
   }
-  const client = try resolveClient(asked.env.DB, clientId, asked.now)
+  const client = try knownClient(asked.env.DB, clientId)
   if (client === null || !verifyClientAuth(client, providedSecret, authVia)) {
     return oauthErrorJson(401, "invalid_client", "Client authentication failed.")
   }
@@ -611,7 +439,7 @@ effect function handleRevoke(asked: Asked): Response!Refused {
   const clientId = (basic?.clientId ?? fields.client_id ?? "").trim()
   const token = (fields.token ?? "").trim()
   if (clientId !== "") {
-    const client = try resolveClient(asked.env.DB, clientId, asked.now)
+    const client = try knownClient(asked.env.DB, clientId)
     const via: "basic" | "post" | "none" = basic !== undefined ? "basic" : fields.client_secret !== undefined ? "post" : "none"
     if (client === null || !verifyClientAuth(client, basic?.clientSecret ?? fields.client_secret, via)) {
       return oauthErrorJson(401, "invalid_client", "Client authentication failed.")
@@ -670,9 +498,9 @@ export const cloudMcpRoutes: readonly PlainRoute[] = [
   { method: "POST", path: "/mcp/openai", run: (asked) => handleCloudMcpRequest(asked, "openai") },
   { method: "GET", path: "/mcp/openai", run: () => succeed(methodNotAllowedPost()) },
   { method: "DELETE", path: "/mcp/openai", run: () => succeed(methodNotAllowedPost()) },
-  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp", run: (asked) => succeed(protectedResourceDoc(asked.env, "full")) },
-  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp/openai", run: (asked) => succeed(protectedResourceDoc(asked.env, "openai")) },
-  { method: "GET", path: "/.well-known/oauth-authorization-server", run: (asked) => succeed(authorizationServerDoc(asked.env)) },
+  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp", run: (asked) => protectedResourceDoc(asked, "full") },
+  { method: "GET", path: "/.well-known/oauth-protected-resource/mcp/openai", run: (asked) => protectedResourceDoc(asked, "openai") },
+  { method: "GET", path: "/.well-known/oauth-authorization-server", run: authorizationServerDoc },
   { method: "POST", path: "/oauth/register", run: handleRegister },
   { method: "GET", path: "/oauth/authorize", run: handleAuthorizeGet },
   { method: "POST", path: "/oauth/authorize/email", run: handleAuthorizeEmail },

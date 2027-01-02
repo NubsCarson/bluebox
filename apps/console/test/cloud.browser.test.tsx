@@ -604,6 +604,7 @@ describe("When something goes wrong", () => {
     await signIn("ann@example.com");
     await expect.element(page.getByLabelText("Name of the key")).toBeVisible();
     open("/account");
+    await expect.element(link("Connected AI apps")).toHaveAttribute("href", "/oauth/consents");
     await button("Sign out on every device").click();
     await vi.waitFor(() => expect(left.at(-1)).toBe(`${window.location.origin}/`));
     expect(standIn.signedIn).toBeNull();

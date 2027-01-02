@@ -28,7 +28,7 @@ import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Effect } from "effect";
 import { hearsAndIsHeard } from "./agent-set-up.ts";
 import { describeCallNotes } from "./call-note.ts";
-import { CLOUD_CALLS_OPENING_SOON, endCloudCall, getCloudCallStatus, isCloudCallTerminal, startCloudCall } from "./cloud-calls.ts";
+import { CALLS_WITHOUT_A_MAC_ARE_OFF, endCloudCall, getCloudCallStatus, isCloudCallTerminal, startCloudCall } from "./cloud-calls.ts";
 import { takePreparedCall } from "./commands/call-live.ts";
 import { findPlaces } from "./find.ts";
 import { readCallerName, saveCallerName } from "./first-words.ts";
@@ -95,8 +95,8 @@ async function startCloudErrand(
           ok: true,
           gives: {
             state: "no",
-            reason: CLOUD_CALLS_OPENING_SOON,
-            instead: "Check https://app.blueboxphone.com/phone for launch status, or run Bluebox on a Mac with an iPhone today.",
+            reason: CALLS_WITHOUT_A_MAC_ARE_OFF,
+            instead: "Run Bluebox on a Mac with an iPhone.",
           },
         },
       };

@@ -1,21 +1,23 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { readKey } from "../access/account.vibe"
+import { phoneSignInOpen } from "../access/phone-auth.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import {
   getAccountCallSummary,
   getCloudCall,
   hangUpCloudCall,
-  isCloudCallsFlagOn,
   isCloudCallsOpen,
   listCloudCalls,
+  mustBeSwitchedOn,
   sendCloudCallDtmf,
   startOutboundCall,
   type CloudCallRecord,
 } from "../calls/book.vibe"
-import { callsCarrierReady, type CarrierKind } from "../calls/carrier.vibe"
-import { listAccountNumbers, provisionDedicatedNumber, releaseAccountNumber } from "../calls/number.vibe"
+import type { CarrierKind } from "../calls/carrier.vibe"
+import { listAccountNumbers, provisionDedicatedNumber, releaseAccountNumber, type AccountPhoneNumber } from "../calls/number.vibe"
 import { one } from "../db.vibe"
-import { Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { MAX_JSON_BYTES, Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { findingIsOpen } from "../mcp/find.vibe"
 import { scopeCovers, verifyAccessToken, type OAuthScope } from "../mcp/oauth-store.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { readPersonHere } from "../session.vibe"
@@ -24,7 +26,6 @@ import { hasModels } from "../speech/model.ts"
 import { hasVoiceService } from "../speech/voice-service.ts"
 import { buildOpenApiSpec } from "./openapi.ts"
 
-const MAX_TASK_LETTERS = 500
 const MAX_CALLER_NAME_LETTERS = 60
 
 export interface ApiPrincipal {
@@ -46,7 +47,6 @@ function formatCall(call: CloudCallRecord) {
     to: call.toNumber,
     caller_name: call.callerName,
     task: call.task,
-    voice: call.voice,
     status: call.status,
     carrier_call_id: call.carrierCallId,
     seconds: call.seconds,
@@ -62,10 +62,8 @@ function formatCall(call: CloudCallRecord) {
   }
 }
 
-effect function requireCallsFlag(asked: Asked): void!Refused {
-  if (!isCloudCallsFlagOn(asked.env)) {
-    throw new Refused({ code: "NOT_OPEN", why: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." })
-  }
+function formatNumber({ accountId: _account, carrierNumberId: _carrier, ...number }: AccountPhoneNumber) {
+  return number
 }
 
 export effect function resolveApiPrincipal(asked: Asked, neededScope: OAuthScope): ApiPrincipal!Refused {
@@ -111,9 +109,9 @@ effect function getHealth(asked: Asked): Response!Refused {
         voice: !desk.stopped && desk.speakingOpen && hasVoiceService(env),
         ears: !desk.stopped && desk.listeningOpen && hasModels(env),
         brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
-        find: !desk.stopped && desk.speakingOpen && env.PLACES !== undefined,
+        find: try findingIsOpen(asked),
         cloud_calls: callsOpen,
-        phone_sms_auth: !desk.stopped && desk.phoneSignInOpen && callsCarrierReady(env),
+        phone_sms_auth: try phoneSignInOpen(env),
         remote_mcp: !desk.stopped,
       },
       endpoints: {
@@ -128,14 +126,14 @@ effect function getHealth(asked: Asked): Response!Refused {
 
 effect function getOpenApi(asked: Asked): Response!Refused {
   const origin = new URL(asked.env.CLOUD_PUBLIC_URL).origin
-  return json(200, buildOpenApiSpec(origin), {
+  return json(200, buildOpenApiSpec(origin, try isCloudCallsOpen(asked.env)), {
     "access-control-allow-origin": "*",
     "cache-control": "public, max-age=300",
   })
 }
 
 effect function getV1Calls(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:read")
   const calls = try listCloudCalls(asked.env.DB, principal.accountId)
   const summary = try getAccountCallSummary(asked.env.DB, principal.accountId)
@@ -144,11 +142,11 @@ effect function getV1Calls(asked: Asked): Response!Refused {
 }
 
 effect function postV1Call(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
   const fields = try readFields(asked.request)
   const to = try textField(fields, "to", 40)
-  const task = try textField(fields, "task", MAX_TASK_LETTERS)
+  const task = try textField(fields, "task", MAX_JSON_BYTES)
   const rawCaller = typeof fields.caller_name === "string" ? fields.caller_name : typeof fields.callerName === "string" ? fields.callerName : ""
   const callerName = rawCaller.trim().slice(0, MAX_CALLER_NAME_LETTERS)
   const from = typeof fields.from === "string" && fields.from.trim() !== "" ? fields.from.trim().slice(0, 40) : undefined
@@ -186,7 +184,7 @@ effect function postV1Call(asked: Asked): Response!Refused {
 }
 
 effect function getV1Call(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:read")
   const call = try getCloudCall(asked.env.DB, principal.accountId, asked.params.id ?? "")
   if (call === null) {
@@ -196,7 +194,7 @@ effect function getV1Call(asked: Asked): Response!Refused {
 }
 
 effect function postV1CallDtmf(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
   const fields = try readFields(asked.request)
   const digits = try textField(fields, "digits", 32)
@@ -205,21 +203,20 @@ effect function postV1CallDtmf(asked: Asked): Response!Refused {
 }
 
 effect function postV1CallEnd(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
   try hangUpCloudCall(asked.env, principal.accountId, asked.params.id ?? "")
   return json(200, { ok: true })
 }
 
 effect function getV1Numbers(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:read")
   const numbers = try listAccountNumbers(asked.env.DB, principal.accountId)
-  return json(200, { numbers })
+  return json(200, { numbers: numbers.map(formatNumber) })
 }
 
 effect function postV1DedicatedNumber(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
   if (principal.authKind === "oauth") {
     throw new Refused({
@@ -237,11 +234,11 @@ effect function postV1DedicatedNumber(asked: Asked): Response!Refused {
     { ...(carrier === undefined ? {} : { carrier }), ...(areaCode === undefined ? {} : { areaCode }) },
     asked.now,
   )
-  return json(201, { number })
+  return json(201, { number: formatNumber(number) })
 }
 
 effect function deleteV1Number(asked: Asked): Response!Refused {
-  try requireCallsFlag(asked)
+  try mustBeSwitchedOn(asked.env)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
   if (principal.authKind === "oauth") {
     throw new Refused({

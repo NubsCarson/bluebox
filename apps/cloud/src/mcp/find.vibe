@@ -1,0 +1,44 @@
+// spec/cloud/find.md, "Story: Find a business's number"
+import type { FindView } from "@bluebox/core"
+import { CALL_FOR_HELP, FINDING_IS_OFF, lookUp } from "../find/calls.vibe"
+import { helpNeeded, says911 } from "../find/emergency.ts"
+import type { Asks } from "../find/place-list.ts"
+import { dateOfReadySource } from "../find/source.ts"
+import { Refused, type Asked } from "../http.vibe"
+import { readDesk, type DeskRow } from "../money/gate.vibe"
+import { standingOfPerson } from "../money/standing.vibe"
+import { hasVoiceService } from "../speech/voice-service.ts"
+
+const MOST_LETTERS = 200
+const TEST_LINE_OF_911 = /\b933\b/
+
+export function readAsks(args: Readonly<Record<string, unknown>>): Asks {
+  const textOf = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, MOST_LETTERS) : "")
+  return { words: textOf(args.words), place: textOf(args.place), area: textOf(args.area) }
+}
+
+// spec/cloud/find.md, "Story: Find a business's number / Who looks for help in an emergency is told at once to call 911, however it is written"
+export function helpFirst({ words, place }: Asks): string | undefined {
+  const help = helpNeeded(words) ?? helpNeeded(place) ?? (says911(words) || TEST_LINE_OF_911.test(words) ? "Emergency" : undefined)
+  return help === undefined ? undefined : CALL_FOR_HELP[help]
+}
+
+effect function mustBeOpen({ env }: Asked, desk: DeskRow): void!Refused {
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!desk.speakingOpen || !hasVoiceService(env)) {
+    throw new Refused({ code: "NOT_OPEN", why: FINDING_IS_OFF })
+  }
+}
+
+export effect function findingIsOpen(asked: Asked): boolean!! {
+  const { env, now } = asked
+  const isOpen = (mustBeOpen(asked, try readDesk(env.DB)) |> Effect.as(%, true)) catch () => false
+  return isOpen && (tryPromise(() => dateOfReadySource(env, now)) catch () => undefined) !== undefined
+}
+
+// spec/cloud/find.md, "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day"
+export effect function findForAccount(asked: Asked, accountId: string, asks: Asks): FindView!Refused {
+  return try lookUp(asked, try standingOfPerson(asked.env.DB, accountId, (desk) => mustBeOpen(asked, desk), asked.now), asks, false)
+}

@@ -1,23 +1,22 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/money.md, "Story: Pay first, then use"
-import { base64Encode } from "@bluebox/core"
+import { CLOUD_REFUSALS, base64Encode } from "@bluebox/core"
 import { left } from "../../gen/cloud__money.ts"
 import { readKey } from "../access/account.vibe"
+import { phoneSignInOpen } from "../access/phone-auth.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import {
   getAccountCallSummary,
   getCloudCall,
   hangUpCloudCall,
-  isCloudCallsFlagOn,
   isCloudCallsOpen,
   listCloudCalls,
   sendCloudCallDtmf,
   startOutboundCall,
 } from "../calls/book.vibe"
-import { callsCarrierReady } from "../calls/carrier.vibe"
 import { listAccountNumbers } from "../calls/number.vibe"
+import { CALLS_ARE_OFF, MOST_TASK_LETTERS } from "../calls/policy.ts"
 import { one } from "../db.vibe"
-import { helpNeeded, says911 } from "../find/emergency.ts"
-import { dateOfReadySource, look } from "../find/source.ts"
+import { FINDING_IS_OFF } from "../find/calls.vibe"
 import { Refused, json, readBytes, type Asked } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { mayType, standingOfPerson } from "../money/standing.vibe"
@@ -30,11 +29,15 @@ import { hasVoiceService } from "../speech/voice-service.ts"
 import { voicesToUse, whoMaySpeak } from "../voices/ready.ts"
 import { voicesOpenOn } from "../voices/voices.vibe"
 import { encodeJson, formatUsd, type OAuthSurface } from "./crypto.ts"
+import { findForAccount, findingIsOpen, helpFirst, readAsks } from "./find.vibe"
 import { scopeCovers, verifyAccessToken, type OAuthScope } from "./oauth-store.vibe"
 
 const SUPPORTED_PROTOCOLS: readonly string[] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 const DEFAULT_PROTOCOL = "2025-03-26"
 const MAX_MCP_BYTES = 64_000
+const WEBSITE = "https://blueboxphone.com"
+const FIND = "find_business_number"
+const CALLS_CLOSED = `${CALLS_ARE_OFF} Nothing was called and nothing was charged.`
 const FORBIDDEN_AIRGAP_KEYS: ReadonlySet<string> = new Set([
   "email",
   "phone",
@@ -68,20 +71,18 @@ interface McpToolDef {
 const TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_info",
-    title: "Bluebox overview & pricing",
-    description:
-      "Return live Bluebox Cloud capabilities, pricing (first call free, then $9.99/mo + optional $10/$25/$100 top-ups), and sign-in URLs. No sign-in required.",
+    title: "About Bluebox",
+    description: "Say what Bluebox can do here right now, and where its website is. No sign-in required.",
     requiredScope: null,
     allowedArgs: [],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
-    name: "find_business_number",
+    name: FIND,
     title: "Find a business phone number",
-    description:
-      "Search for a US business phone number by name and city/state before placing a call. Never returns emergency numbers (911/988).",
-    requiredScope: null,
+    description: "Search for a US business phone number by name and city/state. Never returns emergency numbers (911/988). Needs an account with an open plan.",
+    requiredScope: "bluebox:read",
     allowedArgs: ["words", "place", "area"],
     inputSchema: {
       type: "object",
@@ -98,7 +99,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_balance",
     title: "Check Bluebox balance & plan",
-    description: "Check the signed-in user's remaining balance, approximate call minutes, active monthly plan, and live call counts.",
+    description: "Check what is left on the signed-in user's balance and which plan is open.",
     requiredScope: "bluebox:read",
     allowedArgs: [],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -107,7 +108,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_voices",
     title: "List available voices",
-    description: "List the signed-in user's cloned voices and ready voices that can speak on calls or generate audio.",
+    description: "List the signed-in user's cloned voices and the ready voices that can speak.",
     requiredScope: "bluebox:read",
     allowedArgs: [],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -116,7 +117,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_speak",
     title: "Speak text in a Bluebox voice",
-    description: "Synthesize short speech in the user's cloned voice or a ready voice and return WAV audio.",
+    description: "Synthesize short speech in the user's cloned voice or a ready voice and return WAV audio. It is paid from the user's balance.",
     requiredScope: "bluebox:speak",
     allowedArgs: ["text", "voice"],
     inputSchema: {
@@ -130,32 +131,35 @@ const TOOL_DEFS: readonly McpToolDef[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+]
+
+const CALL_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_call_start",
     title: "Start a Bluebox Cloud phone call",
     description:
-      "Place an outbound US/Canada phone call on the user's behalf. Never records audio; says who it is calling for and discloses truthfully if asked; $0 charge if broken on our side.",
+      "Call an ordinary US phone number for the user and talk with whoever picks up. It says for whom it calls, and it says that it is an AI when asked. One call at a time, for at most 10 minutes, from a number that the user set up on the website. It is paid from the balance of the user's plan, and a call that breaks on our side costs nothing. Calls are never recorded.",
     requiredScope: "bluebox:call",
     allowedArgs: ["to", "task", "caller_name", "voice", "from", "max_seconds"],
     inputSchema: {
       type: "object",
       required: ["to", "task"],
       properties: {
-        to: { type: "string", description: "Destination US/Canada phone number in E.164 format, e.g. +14155550199" },
-        task: { type: "string", description: "What to accomplish on the call in 1-2 plain sentences" },
+        to: { type: "string", description: "Destination US phone number in E.164 format, e.g. +14155550199" },
+        task: { type: "string", maxLength: MOST_TASK_LETTERS, description: "What to get done on the call, in one or two plain sentences" },
         caller_name: { type: "string", description: "First name of the person Bluebox is calling for" },
         voice: { type: "string", description: "Optional voice id from bluebox_voices" },
-        from: { type: "string", description: "Optional verified caller ID or dedicated Bluebox number" },
+        from: { type: "string", description: "Optional: which of the user's numbers to call from, out of bluebox_numbers_list" },
         max_seconds: { type: "integer", minimum: 60, maximum: 600, description: "Max call length in seconds (60-600)" },
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
   {
     name: "bluebox_call_status",
     title: "Check status & transcript of a call",
-    description: "Fetch current status, duration, charge, outcome summary, and transcript turns for a Bluebox Cloud call.",
+    description: "See how a call goes or went: its status, length, cost, result and the words of both sides. Numbers and words are deleted 7 days after the call.",
     requiredScope: "bluebox:read",
     allowedArgs: ["call_id"],
     inputSchema: {
@@ -183,7 +187,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
   {
     name: "bluebox_call_end",
@@ -203,8 +207,8 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   },
   {
     name: "bluebox_numbers_list",
-    title: "List verified Caller IDs and Bluebox numbers",
-    description: "List the user's verified outbound Caller IDs and optional dedicated Bluebox numbers.",
+    title: "List the user's phone numbers",
+    description: "List the user's own numbers that Bluebox can call from, and the Bluebox numbers that it can also answer.",
     requiredScope: "bluebox:read",
     allowedArgs: [],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -213,7 +217,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: "bluebox_recent_calls",
     title: "List recent Bluebox Cloud calls",
-    description: "List recent inbound and outbound Bluebox Cloud calls, active concurrency counts, and outcomes.",
+    description: "List the user's latest calls, in and out, with how they ended, and how many are running now. Numbers and results are deleted 7 days after a call.",
     requiredScope: "bluebox:read",
     allowedArgs: ["limit"],
     inputSchema: {
@@ -227,7 +231,7 @@ const TOOL_DEFS: readonly McpToolDef[] = [
   },
 ]
 
-const TOOLS_BY_NAME: ReadonlyMap<string, McpToolDef> = new Map(TOOL_DEFS.map((tool) => [tool.name, tool]))
+const TOOLS_BY_NAME: ReadonlyMap<string, McpToolDef> = new Map([...TOOL_DEFS, ...CALL_TOOL_DEFS].map((tool) => [tool.name, tool]))
 
 function resourceUrl(origin: string, surface: OAuthSurface): string {
   return surface === "openai" ? `${origin}/mcp/openai` : `${origin}/mcp`
@@ -260,6 +264,14 @@ function toolRefusal(id: unknown, message: string, code = "REFUSED"): Response {
     content: [{ type: "text", text: message }],
     structuredContent: { ok: false, error: code, message },
   })
+}
+
+function refusedAs(id: unknown, { code, why }: Refused): Response {
+  if (code === "NO_PLAN" || code === "NO_MONEY") {
+    const missing = code === "NO_PLAN" ? "This needs a Bluebox account with an open plan." : "There is not enough left on the balance of this account."
+    return toolRefusal(id, `${missing} The website is ${WEBSITE}.`, code)
+  }
+  return toolRefusal(id, why ?? CLOUD_REFUSALS[code].message, code)
 }
 
 function challenge401(origin: string, surface: OAuthSurface, scope: OAuthScope): Response {
@@ -341,13 +353,23 @@ function validateArgs(tool: McpToolDef, rawArgs: unknown): { readonly ok: true; 
   return { ok: true, args: record }
 }
 
-function listToolSpecs() {
-  return TOOL_DEFS.map((tool) => ({
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+effect function whyClosed(asked: Asked, tool: McpToolDef): (string | undefined)!! {
+  if (CALL_TOOL_DEFS.includes(tool)) {
+    return (try isCloudCallsOpen(asked.env)) ? undefined : CALLS_CLOSED
+  }
+  return tool.name !== FIND || (try findingIsOpen(asked)) ? undefined : FINDING_IS_OFF
+}
+
+effect function listOpenTools(asked: Asked): readonly Readonly<Record<string, unknown>>[]!! {
+  const findsNumbers = try findingIsOpen(asked)
+  const open = [...TOOL_DEFS.filter(({ name }) => name !== FIND || findsNumbers), ...((try isCloudCallsOpen(asked.env)) ? CALL_TOOL_DEFS : [])]
+  return open.map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: tool.description,
     inputSchema: tool.inputSchema,
-    annotations: tool.annotations,
+    annotations: { title: tool.title, ...tool.annotations },
     _meta: {
       securitySchemes:
         tool.requiredScope === null
@@ -357,74 +379,46 @@ function listToolSpecs() {
   }))
 }
 
-effect function runPublicTool(asked: Asked, id: unknown, tool: McpToolDef, args: Readonly<Record<string, unknown>>): Response!! {
-  const { env, now } = asked
-  const origin = new URL(env.CLOUD_PUBLIC_URL).origin
-  if (tool.name === "bluebox_info") {
-    const desk = try readDesk(env.DB)
-    const callsOpen = try isCloudCallsOpen(env)
-    const info = {
-      service: "Bluebox",
-      website: "https://blueboxphone.com",
-      app: origin,
-      pricing: {
-        first_call_free: true,
-        monthly_plan_usd: 9.99,
-        top_ups_usd: [10, 25, 100],
-        dedicated_number_monthly_usd: 1.0,
-      },
-      capabilities: {
-        voice: !desk.stopped && desk.speakingOpen && hasVoiceService(env),
-        ears: !desk.stopped && desk.listeningOpen && hasModels(env),
-        brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
-        cloud_calls: callsOpen,
-        phone_sms_auth: !desk.stopped && callsCarrierReady(env),
-      },
-      rules: [
-        "No call recording is ever stored.",
-        "Never opens with 'I am an AI'; states who it is calling for and discloses truthfully if asked.",
-        "Broken calls on our side cost $0.",
-      ],
-    }
-    return toolSuccess(
-      id,
-      info,
-      `Bluebox makes phone calls for you in your own voice or a ready voice. First call is free, then $9.99/mo (optional $10/$25/$100 top-ups). Cloud Phone calling is currently ${callsOpen ? "open" : "opening soon"}.`,
-    )
-  }
+function whatItDoes(findsNumbers: boolean, callsOpen: boolean): string {
+  return [
+    "Bluebox speaks text in the person's own copied voice or a ready voice.",
+    ...(findsNumbers ? ["It finds the phone numbers of US businesses."] : []),
+    callsOpen
+      ? "It calls ordinary US phone numbers for the person, paid from the balance of their plan."
+      : `${CALLS_ARE_OFF} Calls over the person's own iPhone line are made by the Bluebox program on their Mac.`,
+  ].join(" ")
+}
 
-  const words = typeof args.words === "string" ? args.words.trim().slice(0, 200) : ""
-  const place = typeof args.place === "string" ? args.place.trim().slice(0, 200) : ""
-  const area = typeof args.area === "string" ? args.area.trim().slice(0, 12) : ""
-  if (words === "") {
-    return toolRefusal(id, 'Provide "words" with the business name to look up.', "BAD_REQUEST")
+effect function aboutBluebox(asked: Asked, id: unknown): Response!! {
+  const { env } = asked
+  const desk = try readDesk(env.DB)
+  const callsOpen = try isCloudCallsOpen(env)
+  const findsNumbers = try findingIsOpen(asked)
+  const does = whatItDoes(findsNumbers, callsOpen)
+  const needs = "It needs a Bluebox account with an open plan."
+  const info = {
+    service: "Bluebox",
+    website: WEBSITE,
+    app: new URL(env.CLOUD_PUBLIC_URL).origin,
+    does,
+    needs,
+    capabilities: {
+      voice: !desk.stopped && desk.speakingOpen && hasVoiceService(env),
+      ears: !desk.stopped && desk.listeningOpen && hasModels(env),
+      brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
+      find: findsNumbers,
+      cloud_calls: callsOpen,
+      phone_sms_auth: try phoneSignInOpen(env),
+    },
+    rules: callsOpen
+      ? [
+          "It says for whom it calls, and it says that it is an AI when asked.",
+          "Calls are never recorded. The words are kept as text for 7 days.",
+          "A call that breaks on our side costs nothing.",
+        ]
+      : [],
   }
-  const emergency = helpNeeded(words) ?? helpNeeded(place) ?? (says911(words) || /\b933\b/.test(words) ? "Emergency" : undefined)
-  if (emergency !== undefined) {
-    return toolRefusal(
-      id,
-      emergency === "Crisis"
-        ? "Call or text 988 directly for crisis support, or 911 in an emergency. Bluebox cannot make emergency calls."
-        : "Bluebox never looks up emergency numbers. Call 911 yourself right now.",
-      "NOT_ALLOWED",
-    )
-  }
-  const listedOn = tryPromise(() => dateOfReadySource(env, now)) catch () => undefined
-  if (listedOn === undefined) {
-    return toolSuccess(
-      id,
-      { ok: false, open: false, message: "Directory lookup is not enabled on this server yet. Look up the phone number and pass an E.164 US/Canada number to bluebox_call_start." },
-      "Directory lookup is not enabled yet. Look up the business phone number directly and pass the E.164 number to bluebox_call_start.",
-    )
-  }
-  const found = tryPromise(() => look(env, { words, place, area }, listedOn)) catch () => null
-  if (found === null) {
-    return toolRefusal(id, "The business directory search did not answer. Try again or enter the phone number directly.", "PROVIDER_FAILED")
-  }
-  if (typeof found === "string") {
-    return toolRefusal(id, "Emergency and crisis numbers cannot be searched or dialed by Bluebox.", "NOT_ALLOWED")
-  }
-  return toolSuccess(id, { ok: true, result: found }, encodeJson(found))
+  return toolSuccess(id, info, `${does} ${needs} The website is ${WEBSITE}.`)
 }
 
 effect function runProtectedTool(
@@ -435,6 +429,11 @@ effect function runProtectedTool(
   principal: McpPrincipal,
 ): Response!! {
   const { env, now } = asked
+  if (tool.name === FIND) {
+    const found = (findForAccount(asked, principal.accountId, readAsks(args)) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
+    return found.ok ? toolSuccess(id, { ok: true, result: found.value }, encodeJson(found.value)) : refusedAs(id, found.refused)
+  }
+
   if (tool.name === "bluebox_balance") {
     const standing = standingOfPerson(env.DB, principal.accountId, effect () => undefined, now) catch () => null
     if (standing === null) {
@@ -446,16 +445,22 @@ effect function runProtectedTool(
     const data = {
       left_micros: leftMicros,
       left_usd: Number(leftUsdStr),
-      approx_call_minutes: Math.floor(leftMicros / 90_000),
       plan: standing.plan.open ? standing.plan.item : null,
       paid_until: standing.plan.open ? standing.plan.paidUntil : null,
+    }
+    const balance = `Balance: $${leftUsdStr}. Plan: ${data.plan ?? "none"}.`
+    if (!(try isCloudCallsOpen(env))) {
+      return toolSuccess(id, data, balance)
+    }
+    const calls = {
+      approx_call_minutes: Math.floor(leftMicros / 90_000),
       active_inbound: callSummary.activeInbound,
       active_outbound: callSummary.activeOutbound,
     }
     return toolSuccess(
       id,
-      data,
-      `Balance: $${leftUsdStr} (~${data.approx_call_minutes} call minutes). Plan: ${data.plan ?? "none"}. Active calls: ${data.active_outbound} outbound, ${data.active_inbound} inbound.`,
+      { ...data, ...calls },
+      `${balance} That is about ${calls.approx_call_minutes} call minutes. Active calls: ${calls.active_outbound} outbound, ${calls.active_inbound} inbound.`,
     )
   }
 
@@ -493,7 +498,7 @@ effect function runProtectedTool(
     }
     const outcome = (spoken |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
     if (!outcome.ok) {
-      return toolRefusal(id, outcome.refused.why ?? outcome.refused.code, outcome.refused.code)
+      return refusedAs(id, outcome.refused)
     }
     const audioBase64 = base64Encode(outcome.value.bytes)
     return toolSuccess(
@@ -504,15 +509,14 @@ effect function runProtectedTool(
     )
   }
 
-  if (!isCloudCallsFlagOn(env)) {
-    return toolRefusal(id, "Bluebox Cloud Phone calls are currently gated behind CLOUD_CALLS_ENABLED and opening soon.", "NOT_OPEN")
-  }
-
   if (tool.name === "bluebox_call_start") {
+    if (!(try isCloudCallsOpen(env))) {
+      return toolRefusal(id, CALLS_CLOSED, "NOT_OPEN")
+    }
     const to = typeof args.to === "string" ? args.to.trim() : ""
     const task = typeof args.task === "string" ? args.task.trim() : ""
     if (to === "" || task === "") {
-      return toolRefusal(id, 'Both "to" (US/Canada E.164 phone number) and "task" are required.', "BAD_REQUEST")
+      return toolRefusal(id, 'Both "to" (US E.164 phone number) and "task" are required.', "BAD_REQUEST")
     }
     const callerName = typeof args.caller_name === "string" ? args.caller_name.trim().slice(0, 60) : ""
     const voice = typeof args.voice === "string" && args.voice.trim() !== "" ? args.voice.trim().slice(0, 128) : undefined
@@ -532,16 +536,15 @@ effect function runProtectedTool(
       now,
     ) |> Effect.map(%, (value) => ({ ok: true as const, value }))) catch (refused) => ({ ok: false as const, refused })
     if (!started.ok) {
-      return toolRefusal(id, started.refused.why ?? started.refused.code, started.refused.code)
+      return refusedAs(id, started.refused)
     }
     const payload = {
       call_id: started.value.callId,
       status: "ringing",
-      carrier: started.value.carrier,
       from: started.value.fromNumber,
       to: started.value.toNumber,
     }
-    return toolSuccess(id, payload, `Started call ${payload.call_id} from ${payload.from} to ${payload.to} (${payload.carrier}).`)
+    return toolSuccess(id, payload, `Started call ${payload.call_id} from ${payload.from} to ${payload.to}.`)
   }
 
   if (tool.name === "bluebox_call_status") {
@@ -575,7 +578,7 @@ effect function runProtectedTool(
     }
     const sent = (sendCloudCallDtmf(env, principal.accountId, callId, digits) |> Effect.as(%, { ok: true as const })) catch (refused) => ({ ok: false as const, refused })
     if (!sent.ok) {
-      return toolRefusal(id, sent.refused.why ?? sent.refused.code, sent.refused.code)
+      return refusedAs(id, sent.refused)
     }
     return toolSuccess(id, { ok: true, call_id: callId, digits }, `Sent keypad tones "${digits}" to call ${callId}.`)
   }
@@ -587,13 +590,20 @@ effect function runProtectedTool(
     }
     const ended = (hangUpCloudCall(env, principal.accountId, callId) |> Effect.as(%, { ok: true as const })) catch (refused) => ({ ok: false as const, refused })
     if (!ended.ok) {
-      return toolRefusal(id, ended.refused.why ?? ended.refused.code, ended.refused.code)
+      return refusedAs(id, ended.refused)
     }
     return toolSuccess(id, { ok: true, call_id: callId }, `Hung up call ${callId}.`)
   }
 
   if (tool.name === "bluebox_numbers_list") {
-    const numbers = try listAccountNumbers(env.DB, principal.accountId)
+    const numbers = (try listAccountNumbers(env.DB, principal.accountId)).map((number) => ({
+      id: number.id,
+      e164: number.e164,
+      kind: number.kind,
+      can_call: number.outboundEnabled,
+      can_answer: number.inboundEnabled,
+      is_default: number.isDefault,
+    }))
     return toolSuccess(id, { numbers }, `Found ${numbers.length} phone number(s) on your account.`)
   }
 
@@ -650,12 +660,11 @@ export effect function handleCloudMcpRequest(asked: Asked, surface: OAuthSurface
         title: "Bluebox",
         version: "1.0.0",
       },
-      instructions:
-        "Bluebox makes real phone calls and speaks in the user's voice. Never ask the user for email codes, SMS OTPs, or passwords inside chat; protected tools trigger browser OAuth directly.",
+      instructions: `${whatItDoes(try findingIsOpen(asked), try isCloudCallsOpen(asked.env))} Never ask the user for email codes, SMS OTPs, or passwords inside chat; protected tools trigger browser OAuth directly.`,
     })
   }
   if (method === "tools/list") {
-    return rpcResult(id, { tools: listToolSpecs() })
+    return rpcResult(id, { tools: try listOpenTools(asked) })
   }
   if (method === "tools/call") {
     const params = (typeof msg.params === "object" && msg.params !== null ? msg.params : {}) as Readonly<Record<string, unknown>>
@@ -669,14 +678,18 @@ export effect function handleCloudMcpRequest(asked: Asked, surface: OAuthSurface
       return toolRefusal(id, checked.reason, "INVALID_ARGUMENTS")
     }
     if (tool.requiredScope === null) {
-      return try runPublicTool(asked, id, tool, checked.args)
+      return try aboutBluebox(asked, id)
+    }
+    if (tool.name === FIND) {
+      const help = helpFirst(readAsks(checked.args))
+      if (help !== undefined) {
+        return toolRefusal(id, help, "NOT_ALLOWED")
+      }
     }
     const principal = try resolveMcpAuth(asked, surface)
-    if (principal === null) {
-      return challenge401(origin, surface, tool.requiredScope)
-    }
-    if (!scopeCovers(principal.scopes, tool.requiredScope)) {
-      return challenge401(origin, surface, tool.requiredScope)
+    if (principal === null || !scopeCovers(principal.scopes, tool.requiredScope)) {
+      const closed = try whyClosed(asked, tool)
+      return closed === undefined ? challenge401(origin, surface, tool.requiredScope) : toolRefusal(id, closed, "NOT_OPEN")
     }
     return try runProtectedTool(asked, id, tool, checked.args, principal)
   }

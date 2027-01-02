@@ -187,8 +187,8 @@ export function startPhoneSignIn(phone: string, agentPairCode?: string, signal?:
   return requestCloud<PhoneAuthStartResult>("POST", "/api/cloud/auth/phone/start", payload, signal);
 }
 
-export function verifyPhoneSignIn(challengeId: string, code: string, signal?: AbortSignal): Promise<Reply<PhoneAuthVerifyResult>> {
-  return requestCloud<PhoneAuthVerifyResult>("POST", "/api/cloud/auth/phone/verify", { challengeId, code }, signal);
+export function verifyPhoneSignIn(challengeId: string, code: string, agreed?: number, signal?: AbortSignal): Promise<Reply<PhoneAuthVerifyResult>> {
+  return requestCloud<PhoneAuthVerifyResult>("POST", "/api/cloud/auth/phone/verify", { challengeId, code, ...(agreed === undefined ? {} : { agreed }) }, signal);
 }
 
 export function fetchCloudHealth(

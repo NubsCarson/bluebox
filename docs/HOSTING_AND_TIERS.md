@@ -263,9 +263,9 @@ Cartesia limits how many calls can be heard live at the same moment: 20 with the
 
 **Restore.** This is for damaged data only, because it takes the money back to that moment, too:
 
-- What people deleted since then stays deleted: accounts, voices, keys, passkeys, links. New people keep their account and their voice.
+- What people deleted since then stays deleted: accounts, voices, keys, passkeys, links, and phone numbers that were given back. New people keep their account and their voice, and a number that was rented since then stays rented.
 - Payments of the last seven days are read again from Stripe by themselves. What was used since then is given to the customers. The program says how much that is before it asks you.
-- Everybody signs in again. Everything stays stopped until you say `go-on`.
+- Everybody signs in again and connects their AI apps again. Everything stays stopped until you say `go-on`.
 - Did it break off in the middle? Type the same line again at once, on the same computer. It stops everything first and goes on where it was. Until the end, what changed since that moment lies in `apps/cloud/.cache/bring-back.json`, which only you can read. Do not delete it, and do not let work go on at `/desk` before the script says "The database is back".
 - Was it the wrong moment? The restore ends with a line for `node scripts/cloud.mjs undo`. Type it right away: what people do after the restore is lost with it. What they removed stays removed, only who left the line in these minutes stands in it again.
 - After `--from` a copy nothing is left that says what was deleted after that copy. Tell your customers.

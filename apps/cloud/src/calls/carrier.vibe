@@ -3,7 +3,7 @@ import { utf8Decode } from "@bluebox/core"
 import { serviceAddress, type Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { ask, encodeClientState, encodePathSegment, escapeXml, sameText, twilioSignature, verifyTelnyxSignature } from "./outside.ts"
-import type { CallDirection } from "./policy.ts"
+import { CALLS_ARE_OFF, type CallDirection } from "./policy.ts"
 
 export type CarrierKind = "telnyx" | "twilio"
 
@@ -131,7 +131,7 @@ effect function askTelnyx(
 ): { readonly status: number; readonly bytes: Uint8Array<ArrayBuffer> }!Refused {
   const cfg = telnyxConfig(env)
   if (cfg === undefined) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   return tryPromise(() =>
     ask({
@@ -153,7 +153,7 @@ effect function askTwilio(
 ): { readonly status: number; readonly bytes: Uint8Array<ArrayBuffer> }!Refused {
   const cfg = twilioConfig(env)
   if (cfg === undefined) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
   }
   return tryPromise(() =>
     ask({
@@ -220,7 +220,7 @@ export const telnyxCarrier: Carrier = {
   placeCall: effect (env, params) => {
     const cfg = telnyxConfig(env)
     if (cfg === undefined) {
-      throw new Refused({ code: "NOT_OPEN" })
+      throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
     }
     const answer = try askTelnyx(env, "/v2/calls", "POST", {
       connection_id: cfg.connectionId,
@@ -309,7 +309,7 @@ export const telnyxCarrier: Carrier = {
   sendVerificationCode: effect (env, to, code, channel) => {
     const cfg = telnyxConfig(env)
     if (cfg === undefined || cfg.from === "") {
-      throw new Refused({ code: "NOT_OPEN" })
+      throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
     }
     const path = channel === "voice" ? "/v2/calls" : "/v2/messages"
     const payload =
@@ -433,7 +433,7 @@ export const twilioCarrier: Carrier = {
   sendVerificationCode: effect (env, to, code, channel) => {
     const cfg = twilioConfig(env)
     if (cfg === undefined || cfg.from === "") {
-      throw new Refused({ code: "NOT_OPEN" })
+      throw new Refused({ code: "NOT_OPEN", why: CALLS_ARE_OFF })
     }
     const path = channel === "voice" ? "Calls.json" : "Messages.json"
     const form: Readonly<Record<string, string>> =

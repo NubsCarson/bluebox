@@ -2,6 +2,8 @@
 
 An account is one person, known by an email address. Signing in needs no account at another company: a code of eight letters and digits by email, or a passkey after that.
 
+An AI app such as ChatGPT or Claude needs no key. It sends the person to our page, and the person lets it in there. The page says where the access goes, because an app can give itself any name. It wants a sign-in from the last hour, and both Allow and Cancel lead back to the app. The access ends after 90 days at the latest, and at once when the person takes it back or signs out on every device. Anybody can send such an app, so new ones have a limit for each address, for each network and for everybody, and one that nobody let in is forgotten after 30 days. As long as calls from the cloud are closed, no app is offered a right, a tool or a word for them.
+
 ## Story: Open an account and keep my keys to myself
 
 > As a customer, I want to sign in with a code from my email or a passkey, make keys for my agents and take any key away at once, so that nobody else can use my money or my Bluebox.
@@ -306,7 +308,7 @@ pure def lawAnOpenPlaceIsNeverHidden(openPlaces: int): bool =
 
 ### An account opens only after one yes to being 18 and to the terms
 
-After the right code, and before the account opens, the page shows one line to tick: "I am 18 or older and I agree to the terms and the privacy page." Without it no account is made, nothing is written down, and the code still works. The service keeps the day of the yes and the version of the words. The page sends the version that it showed, and a yes to other words does not count.
+After the right code, and before the account opens, the page shows one line to tick: "I am 18 or older and I agree to the terms and the privacy page." Without it no account is made, nothing is written down, and the code still works. The service keeps the day of the yes and the version of the words. The page sends the version that it showed, and a yes to other words does not count. The page on which a person lets an AI app in asks in the same way, and so does signing in by phone. The service never says this yes for a person.
 
 The question comes once. It comes again only at the next sign-in after the words got a new version. An account that said yes before goes on working until then, so nobody is stopped in the middle of a call.
 

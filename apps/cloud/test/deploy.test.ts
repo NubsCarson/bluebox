@@ -206,6 +206,8 @@ describe("Publishing the service", () => {
       vars: { CLOUD_PUBLIC_URL: CLOUD_ADDRESS, CLOUD_OWNER_EMAIL: OWNER, CLOUD_MAIL_API: "", CLOUD_SPEECH_API: "", CLOUD_STRIPE_API: "" },
     });
     expect(Object.keys(config.vars).filter((name) => name.includes("PRICE") || name.startsWith("STRIPE") || name.includes("SUPPORT") || name.includes("KEY"))).toEqual([]);
+    expect(base).toMatchObject({ vars: { CLOUD_CALLS_ENABLED: "0", CLOUD_CARRIER_PRIMARY: "telnyx" } });
+    expect(Object.keys(config.vars).filter((name) => name.startsWith("CLOUD_CALLS") || name.startsWith("CLOUD_CARRIER"))).toEqual([]);
     expect(Object.entries(config.vars).filter(([name]) => name.includes("VOICE") || name.includes("BRAIN"))).toEqual([
       ["CLOUD_VOICE_KIND", "cartesia"],
       ["CLOUD_VOICE_API", "https://api.cartesia.ai"],

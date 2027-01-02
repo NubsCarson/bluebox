@@ -1,5 +1,5 @@
 // spec/cloud/find.md, "Story: Find a business's number"
-import { Plans } from "@bluebox/core"
+import { Plans, type FindView } from "@bluebox/core"
 import { findingIsOpen, findsADay, mayFind, oldestListInDays, planMayFind } from "../../gen/cloud__find.ts"
 import { giveBack, hasRoom } from "../access/tries.vibe"
 import type { Env } from "../env.vibe"
@@ -7,7 +7,7 @@ import { Refused, json, readFields, textField, type Asked, type PlainRoute } fro
 import { settledForOwner, tellOwner } from "../money/attention.vibe"
 import { macIn } from "../access/marks.vibe"
 import { mustWork } from "../money/gate.vibe"
-import { whoPaysFor } from "../money/standing.vibe"
+import { whoPaysFor, type Standing } from "../money/standing.vibe"
 import { whoPays } from "../speech/calls.vibe"
 import { helpNeeded, says911, type Help } from "./emergency.ts"
 import type { Asks } from "./place-list.ts"
@@ -19,7 +19,8 @@ const MOST_LETTERS = 200
 const LONGEST_LOOK = "7 seconds"
 const EVERYBODY = "everybody"
 const WHAT_TO_FIND = "Write what to look for, like the name of a business."
-const CALL_FOR_HELP: Readonly<Record<Help, string>> = {
+export const FINDING_IS_OFF = "Finding numbers is switched off right now. You can always type a number yourself."
+export const CALL_FOR_HELP: Readonly<Record<Help, string>> = {
   Emergency: "Bluebox never looks up police, fire, ambulance or crisis numbers. In an emergency call 911 yourself, right now.",
   Crisis: "You can call or text 988, day and night, and talk to somebody right now. If you are in danger, call 911 yourself. Bluebox cannot make this call for you.",
 }
@@ -39,17 +40,16 @@ function callForHelp(help: Help): Refused {
 }
 
 // spec/cloud/find.md, "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day"
-effect function lookUp(asked: Asked, { words, place, area }: Asks): Response!Refused {
+export effect function lookUp(asked: Asked, payer: Standing, { words, place, area }: Asks, mayBeFree: boolean): FindView!Refused {
   const { env, now } = asked
-  const payer = try whoPays(asked, "speakingOpen")
   const listedOn = tryPromise(() => dateOfReadySource(env, now)) catch () => undefined
   if (listedOn === undefined || !findingIsOpen(true, true)) {
-    throw new Refused({ code: "NOT_OPEN" })
+    throw new Refused({ code: "NOT_OPEN", why: FINDING_IS_OFF })
   }
   try mustWork(payer.known.wallet)
   const { item, open } = payer.plan
   const included = item === null ? 0 : Plans.voicesIncluded(item)
-  const isFree = !planMayFind(open, included) && macIn(asked.request) !== undefined && (try whoPaysFor(asked, payer, "Thinks")).free !== undefined
+  const isFree = mayBeFree && !planMayFind(open, included) && macIn(asked.request) !== undefined && (try whoPaysFor(asked, payer, "Thinks")).free !== undefined
   if (!mayFind(open, included, isFree)) {
     throw new Refused({ code: "NO_PLAN" })
   }
@@ -81,7 +81,7 @@ effect function lookUp(asked: Asked, { words, place, area }: Asks): Response!Ref
   if (view.answer === "NeedsTown" || view.answer === "UnknownTown" || view.answer === "WhichTown") {
     try doNotCount()
   }
-  return json(200, view)
+  return view
 }
 
 // spec/cloud/find.md, "Story: Find a business's number / Who looks for help in an emergency is told at once to call 911, however it is written"
@@ -96,7 +96,10 @@ effect function find(asked: Asked): Response!Refused {
     throw callForHelp(help)
   }
   const area = try readPlace(fields, "area")
-  return lookUp(asked, { words, place, area }) catch effect (refused) => {
+  const look = effect {
+    return json(200, try lookUp(asked, try whoPays(asked, "speakingOpen"), { words, place, area }, true))
+  }
+  return look catch effect (refused) => {
     throw says911(words) ? callForHelp("Emergency") : refused
   }
 }
