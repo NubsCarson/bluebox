@@ -83,6 +83,7 @@ const FOOTER: readonly (readonly [string, string])[] = [
   ["/plans", "Pricing"],
   ["/terms", "Terms"],
   ["/privacy", "Privacy"],
+  ["https://docs.blueboxphone.com", "Docs"],
   ["/developers", "For developers"],
 ];
 
