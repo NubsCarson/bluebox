@@ -10,6 +10,7 @@ import { Refused, json, readFields, textField, type Asked, type PlainRoute } fro
 import { readDesk } from "../money/gate.vibe"
 import { cameFromOurPages } from "../session.vibe"
 import { addKey, bearerOf } from "./account.vibe"
+import { passRobotCheck } from "./robots.vibe"
 import { newId } from "./secrets.ts"
 import { openSession } from "./sign-in.vibe"
 import { visitor } from "./tries.vibe"
@@ -113,7 +114,7 @@ export effect function initAgentPhoneHandoff(
 
 export effect function startPhoneAuth(
   asked: Asked,
-  input: { readonly phone: string; readonly agentPairCode?: string },
+  input: { readonly phone: string; readonly agentPairCode?: string; readonly robotCheck?: unknown },
   sender: SmsSender = carrierSmsSender,
 ): { readonly challengeId: string; readonly phoneMasked: string; readonly expiresAt: number }!Refused {
   const { env, now } = asked
@@ -135,6 +136,8 @@ export effect function startPhoneAuth(
     throw new Refused({ code: "TOO_OFTEN", why: "Too many verification requests from this network. Wait an hour." })
   }
   const phoneHash = try phoneHashOf(env.DB, dialed.number)
+  const existing = (try one(env.DB, "SELECT 1 FROM accounts WHERE phone_hash = ? AND closed_at IS NULL", phoneHash)) !== null
+  try passRobotCheck(asked, input.robotCheck, existing)
   if (!(try consumeRateBucket(env.DB, "phone-auth-phone-hour", phoneHash, now, PHONE_STARTS_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Too many codes sent to this number. Wait an hour and try again." })
   }
@@ -427,7 +430,11 @@ effect function handlePhoneStart(asked: Asked): Response!Refused {
   const fields = try readFields(asked.request)
   const phone = try textField(fields, "phone", 40)
   const agentPairCode = typeof fields.agentPairCode === "string" && fields.agentPairCode.trim() !== "" ? fields.agentPairCode.trim() : undefined
-  const started = try startPhoneAuth(asked, { phone, ...(agentPairCode === undefined ? {} : { agentPairCode }) })
+  const started = try startPhoneAuth(asked, {
+    phone,
+    ...(agentPairCode === undefined ? {} : { agentPairCode }),
+    ...(fields.robotCheck === undefined ? {} : { robotCheck: fields.robotCheck }),
+  })
   return json(200, started)
 }
 

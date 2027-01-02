@@ -1,6 +1,7 @@
 // spec/core/plans.md, "Story: See what hosting costs"; spec/cloud/money.md, "Story: Buy a plan or a top-up and get exactly that"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_ITEMS, CLOUD_METERS, PLAN_PRICE, Plans, type OfferView } from "@bluebox/core"
+import { robotCheckOnPage } from "../access/robots.vibe"
 import { mailGoesTo } from "../access/sign-in.vibe"
 import { hasBrain } from "../brain/brain-service.ts"
 import { supportEmail, type Env } from "../env.vibe"
@@ -52,6 +53,7 @@ export effect function offer(asked: Pick<Asked, "env" | "now" | "request">): Off
     dayLimit: desk.dayLimit,
     freeCalls: freeCallsMayStart(deskState(desk)),
     supportEmail: supportEmail(env),
+    robotCheck: robotCheckOnPage(env),
     items: CLOUD_ITEMS.map((item) => ({
       item,
       priceCents: Plans.priceCents(item),

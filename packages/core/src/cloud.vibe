@@ -102,6 +102,7 @@ export const CLOUD_REFUSALS = {
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
+  ROBOT_CHECK: { status: 403, message: "Finish the robot check, then try again." },
   NOT_FOUND: { status: 404, message: "There is nothing here." },
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
   TOO_LARGE: { status: 413, message: "This is too large." },
@@ -170,6 +171,7 @@ export interface OfferView {
   readonly dayLimit: number
   readonly freeCalls: boolean
   readonly supportEmail: string | null
+  readonly robotCheck?: string | null
   readonly items: readonly {
     readonly item: Item
     readonly priceCents: number
@@ -328,10 +330,10 @@ export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
   readonly "POST /api/cloud/codes": {
-    readonly asks: { readonly email: string }
+    readonly asks: { readonly email: string; readonly robotCheck?: string }
     readonly gives: { readonly codeId: string; readonly mailGoesTo: MailGoesTo }
   }
-  readonly "POST /api/cloud/line": { readonly asks: { readonly email: string }; readonly gives: null }
+  readonly "POST /api/cloud/line": { readonly asks: { readonly email: string; readonly robotCheck?: string }; readonly gives: null }
   readonly "POST /api/cloud/line/link": { readonly asks: { readonly email: string }; readonly gives: null }
   readonly "POST /api/cloud/line/leave": { readonly asks: { readonly token: string }; readonly gives: null }
   readonly "POST /api/cloud/sessions": {
