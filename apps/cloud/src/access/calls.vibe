@@ -24,6 +24,8 @@ const LONGEST_SECRET = 200
 const PROOF = /^[0-9a-f]{64}$/
 const APP_KEY_NAME = "My Mac"
 const LONGEST_WINDOW = 86_400
+const UNUSED_APP_SECONDS = 30 * 86_400
+const APP_NOTES_SECONDS = 90 * 86_400
 
 effect function show(asked: Asked, person: Person): Reply<AccountView>!! {
   return { gives: try viewAccount(asked.env, person, asked.now) }
@@ -200,6 +202,18 @@ export effect function tidyAccess(env: Env, now: number): void!! {
     sql(env.DB, "DELETE FROM key_codes WHERE expires_at <= ?", now),
     sql(env.DB, "DELETE FROM tries WHERE window <= ?", now - LONGEST_WINDOW),
     sql(env.DB, "UPDATE links SET code_hash = NULL, code_expires_at = NULL WHERE code_expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM mcp_oauth_auth_requests WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM mcp_oauth_codes WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM mcp_oauth_tokens WHERE expires_at <= ?", now),
+    sql(env.DB, "DELETE FROM mcp_oauth_grants WHERE expires_at <= ?", now),
+    sql(
+      env.DB,
+      `DELETE FROM mcp_oauth_clients WHERE created_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE client_id = mcp_oauth_clients.id)
+         AND NOT EXISTS (SELECT 1 FROM mcp_oauth_auth_requests WHERE client_id = mcp_oauth_clients.id)`,
+      now - UNUSED_APP_SECONDS,
+    ),
+    sql(env.DB, "DELETE FROM mcp_oauth_audit WHERE at <= ?", now - APP_NOTES_SECONDS),
   ])
   try forgetOldMarks(env.DB, now)
   try tidyLine(env, now)

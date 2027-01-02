@@ -1,17 +1,21 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
+import { hasRoom, network, visitor } from "../access/tries.vibe"
+import { isCloudCallsOpen } from "../calls/book.vibe"
 import { many, one, sql, together } from "../db.vibe"
-import { Refused } from "../http.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, type Asked } from "../http.vibe"
 import {
+  appName,
   classifySurface,
   encodeJson,
   fetchCimdDocument,
-  isAllowedRedirectUri,
   isCimdClientId,
   normalizeResource,
   pkceS256,
   randomOAuthToken,
+  readRedirects,
   safeEqual,
   validPkceChallenge,
   validPkceVerifier,
@@ -21,13 +25,15 @@ import type { OAuthGrantSummary } from "./pages.ts"
 
 export const OAUTH_SCOPES = ["bluebox:read", "bluebox:speak", "bluebox:call"] as const
 export type OAuthScope = (typeof OAUTH_SCOPES)[number]
-const ALLOWED_SCOPES: ReadonlySet<string> = new Set(OAUTH_SCOPES)
+const EVERYBODY = "everybody"
 
 export const ACCESS_TTL_SECONDS = 900
 export const REFRESH_TTL_SECONDS = 30 * 86_400
 export const GRANT_TTL_SECONDS = 90 * 86_400
 export const CODE_TTL_SECONDS = 300
 export const AUTH_REQUEST_TTL_SECONDS = 600
+const REFRESH_AGAIN_SECONDS = 30
+const CLIENT_READ_AGAIN_SECONDS = 86_400
 export const OAUTH_BROWSER_COOKIE = "__Host-bbx-oauth"
 
 export type ClientAuthMethod = "none" | "client_secret_basic" | "client_secret_post"
@@ -94,16 +100,19 @@ function parseJsonStrings(raw: string): readonly string[] {
   }
 }
 
-export function parseScopes(raw: string | undefined): readonly OAuthScope[] {
-  if (raw === undefined || raw.trim() === "") {
-    return [...OAUTH_SCOPES]
-  }
-  const picked = raw
-    .trim()
-    .split(/\s+/)
-    .filter((item): item is OAuthScope => ALLOWED_SCOPES.has(item))
-  const unique = [...new Set(picked)]
-  return unique.length === 0 ? [...OAUTH_SCOPES] : unique
+export effect function offeredScopes(env: Env): readonly OAuthScope[]!! {
+  return (try isCloudCallsOpen(env)) ? OAUTH_SCOPES : OAUTH_SCOPES.filter((scope) => scope !== "bluebox:call")
+}
+
+function storedScopes(raw: string): readonly OAuthScope[] {
+  const stored = parseJsonStrings(raw)
+  return OAUTH_SCOPES.filter((scope) => stored.includes(scope))
+}
+
+export function parseScopes(raw: string, offered: readonly OAuthScope[]): readonly OAuthScope[] {
+  const asked = raw.split(/\s+/)
+  const picked = offered.filter((scope) => asked.includes(scope))
+  return picked.length === 0 ? offered : picked
 }
 
 export function scopeCovers(granted: readonly string[], needed: OAuthScope): boolean {
@@ -130,10 +139,19 @@ effect function writeAudit(
   ])
 }
 
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+effect function hasRoomForAnApp(asked: Asked): boolean!! {
+  const { env, now } = asked
+  return (
+    (try hasRoom(env.DB, "app-visitor", visitor(asked), now)) &&
+    (try hasRoom(env.DB, "app-network", network(asked), now)) &&
+    (try hasRoom(env.DB, "app-house", EVERYBODY, now))
+  )
+}
+
 export effect function registerDcrClient(
-  db: D1Database,
+  asked: Asked,
   body: Readonly<Record<string, unknown>>,
-  now: number,
 ): {
   readonly client_id: string
   readonly client_secret?: string
@@ -144,25 +162,25 @@ export effect function registerDcrClient(
   readonly response_types: readonly string[]
   readonly client_id_issued_at: number
 }!Refused {
-  const rawUris = body.redirect_uris
-  if (!Array.isArray(rawUris) || rawUris.length === 0 || rawUris.length > 10) {
-    throw new Refused({ code: "BAD_REQUEST", why: "redirect_uris must be a non-empty array of HTTPS or loopback URIs." })
-  }
-  const redirectUris: string[] = []
-  for (const item of rawUris) {
-    if (typeof item !== "string" || !isAllowedRedirectUri(item)) {
-      throw new Refused({ code: "BAD_REQUEST", why: "Every redirect_uri must be a valid HTTPS or loopback URI without fragments." })
-    }
-    redirectUris.push(item)
+  const { env, now } = asked
+  const { DB: db } = env
+  const redirectUris = readRedirects(body.redirect_uris)
+  if (redirectUris === undefined) {
+    throw new Refused({
+      code: "BAD_REQUEST",
+      why: "redirect_uris must be 1 to 10 HTTPS or loopback URIs without fragments, each at most 512 letters long and all together at most 2048.",
+    })
   }
   const rawMethod = body.token_endpoint_auth_method
   if (rawMethod !== undefined && rawMethod !== "none" && rawMethod !== "client_secret_basic" && rawMethod !== "client_secret_post") {
     throw new Refused({ code: "BAD_REQUEST", why: "Unsupported token_endpoint_auth_method." })
   }
   const authMethod: ClientAuthMethod = rawMethod ?? "none"
-  const rawName = typeof body.client_name === "string" ? body.client_name.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() : ""
+  if (!(try hasRoomForAnApp(asked))) {
+    throw new Refused({ code: "TOO_OFTEN", why: "Too many new apps asked to connect. Try again later." })
+  }
   const surface = classifySurface(redirectUris)
-  const name = rawName !== "" ? rawName.slice(0, 80) : surface === "openai" ? "ChatGPT" : "AI Assistant"
+  const name = appName(body.client_name) || (surface === "openai" ? "ChatGPT" : "AI Assistant")
   const id = randomOAuthToken("bbx_cli_", 16)
   const secret = authMethod === "none" ? undefined : randomOAuthToken("bbx_sec_", 24)
   const secretHash = secret === undefined ? null : sha256Hex(secret)
@@ -193,12 +211,7 @@ export effect function registerDcrClient(
   }
 }
 
-export effect function resolveClient(
-  db: D1Database,
-  clientId: string,
-  now: number,
-  cimdFetcher?: typeof fetch,
-): (OAuthClientRow | null)!! {
+export effect function knownClient(db: D1Database, clientId: string): (OAuthClientRow | null)!! {
   const row = try one<{
     readonly id: string
     readonly secretHash: string | null
@@ -215,15 +228,23 @@ export effect function resolveClient(
      FROM mcp_oauth_clients WHERE id = ?`,
     clientId,
   )
-  if (row !== null) {
-    return { ...row, redirectUris: parseJsonStrings(row.redirectUris) }
+  return row === null ? null : { ...row, redirectUris: parseJsonStrings(row.redirectUris) }
+}
+
+export effect function clientToConnect(asked: Asked, clientId: string): (OAuthClientRow | null)!Refused {
+  const { env, now } = asked
+  const { DB: db } = env
+  const known = try knownClient(db, clientId)
+  if (!isCimdClientId(clientId) || (known !== null && now - known.createdAt < CLIENT_READ_AGAIN_SECONDS)) {
+    return known
   }
-  if (!isCimdClientId(clientId)) {
-    return null
+  const mayRead = try hasRoomForAnApp(asked)
+  if (!mayRead && known === null) {
+    throw new Refused({ code: "TOO_OFTEN" })
   }
-  const doc = try orDie(tryPromise(() => fetchCimdDocument(clientId, cimdFetcher)))
+  const doc = mayRead ? try orDie(tryPromise(() => fetchCimdDocument(clientId))) : null
   if (doc === null) {
-    return null
+    return known
   }
   const surface = classifySurface(doc.redirectUris)
   try together(db, [
@@ -231,7 +252,7 @@ export effect function resolveClient(
       db,
       `INSERT INTO mcp_oauth_clients (id, secret_hash, name, redirect_uris, auth_method, surface, kind, created_at)
        VALUES (?, NULL, ?, ?, 'none', ?, 'cimd', ?)
-       ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, surface = excluded.surface`,
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, surface = excluded.surface, created_at = excluded.created_at`,
       doc.id,
       doc.name,
       encodeJson(doc.redirectUris),
@@ -360,10 +381,7 @@ export effect function readAuthRequest(
   if (row === null || !safeEqual(row.browserHash, sha256Hex(browserToken))) {
     return null
   }
-  return {
-    ...row,
-    scopes: parseScopes(parseJsonStrings(row.scopes).join(" ")),
-  }
+  return { ...row, scopes: storedScopes(row.scopes) }
 }
 
 export function verifyAuthCsrf(authReq: Pick<AuthRequestRow, "csrfHash">, provided: string): boolean {
@@ -455,11 +473,13 @@ export effect function issueGrantAndCode(
 }
 
 effect function revokeGrantInternal(db: D1Database, grantId: string, now: number, reason: string): void!! {
-  try together(db, [
-    sql(db, "UPDATE mcp_oauth_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?", now, grantId),
+  const [ended] = try together(db, [
+    sql(db, "UPDATE mcp_oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, grantId),
     sql(db, "UPDATE mcp_oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE grant_id = ?", now, grantId),
   ])
-  try writeAudit(db, now, reason, { grantId })
+  if (ended === 1) {
+    try writeAudit(db, now, reason, { grantId })
+  }
 }
 
 effect function mintTokenPair(
@@ -612,7 +632,8 @@ export effect function exchangeRefreshToken(
   if (row === null) {
     return { ok: false, err: { status: 400, error: "invalid_grant", description: "Unknown refresh token." } }
   }
-  if (row.rotatedAt !== null || row.revokedAt !== null) {
+  const isSpent = row.rotatedAt !== null && now - row.rotatedAt > REFRESH_AGAIN_SECONDS
+  if (isSpent || row.revokedAt !== null) {
     try revokeGrantInternal(db, row.grantId, now, "refresh_reuse_revoked")
     return { ok: false, err: { status: 400, error: "invalid_grant", description: "Refresh token reuse detected. Grant revoked." } }
   }
@@ -625,13 +646,9 @@ export effect function exchangeRefreshToken(
       return { ok: false, err: { status: 400, error: "invalid_target", description: "Resource mismatch." } }
     }
   }
-  const [rotated = 0] = try together(db, [
+  try together(db, [
     sql(db, "UPDATE mcp_oauth_tokens SET rotated_at = ? WHERE hash = ? AND rotated_at IS NULL AND revoked_at IS NULL", now, tokenHash),
   ])
-  if (rotated !== 1) {
-    try revokeGrantInternal(db, row.grantId, now, "refresh_reuse_revoked")
-    return { ok: false, err: { status: 400, error: "invalid_grant", description: "Refresh token already rotated. Grant revoked." } }
-  }
   const scopes = parseJsonStrings(row.scopes)
   const tokens = try mintTokenPair(
     db,
@@ -686,7 +703,7 @@ export effect function verifyAccessToken(
     accountId: row.accountId,
     email: row.email,
     resource: row.resource,
-    scopes: parseScopes(parseJsonStrings(row.scopes).join(" ")),
+    scopes: storedScopes(row.scopes),
   }
 }
 
@@ -706,8 +723,10 @@ export effect function revokeTokenValue(db: D1Database, rawToken: string, client
   if (row.kind === "refresh") {
     try revokeGrantInternal(db, row.grantId, now, "revoke_refresh")
   } else {
-    try together(db, [sql(db, "UPDATE mcp_oauth_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE hash = ?", now, hash)])
-    try writeAudit(db, now, "revoke_access", { clientId: row.clientId, grantId: row.grantId })
+    const [ended] = try together(db, [sql(db, "UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL", now, hash)])
+    if (ended === 1) {
+      try writeAudit(db, now, "revoke_access", { clientId: row.clientId, grantId: row.grantId })
+    }
   }
 }
 
