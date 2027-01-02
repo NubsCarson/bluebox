@@ -79,7 +79,7 @@ export default function ApprovePage({ address }: PageProps) {
     ),
   );
   return (
-    <Page>
+    <Page at="/approve">
       <SignedIn next={address.pathname}>
         {() => (
           <Loaded from={asked} next={address.pathname}>

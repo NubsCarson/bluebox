@@ -9,7 +9,7 @@ import { createResource, useResource } from "../resource.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { KeepGoing, LittleLeft, LittleRoomToday } from "./KeepGoing.tsx";
 import { leaveTo } from "./leave.ts";
-import { AmountForm, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, SignedIn } from "./parts.tsx";
+import { AmountForm, LinkButton, Loaded, Page, PageTitle, PressButton, Problem, Side, SignedIn } from "./parts.tsx";
 import { showWallet, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
 import { CENT, DAY_LIMITS, ITEM_NAMES, dayWords, dollars, newDayWords, priceOf, whatYouGet } from "./words.ts";
@@ -195,11 +195,13 @@ function Arrived({ session }: { readonly session: string }) {
 export default function BillingPage({ address }: PageProps) {
   const session = address.searchParams.get("session");
   return (
-    <Page>
+    <Page at="/billing">
       <SignedIn next={`/billing${address.search}`}>
         {(_, offer) => (
           <section aria-label="Billing" data-story='spec/cloud/money.md, "Story: Pay first, then use"' className="flex flex-col gap-6">
-            <PageTitle>Billing</PageTitle>
+            <Side>
+              <PageTitle>Billing</PageTitle>
+            </Side>
             {session === null ? null : <Arrived session={session} />}
             <Loaded from={wallet} next="/billing">
               {(money) => (

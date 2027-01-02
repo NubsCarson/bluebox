@@ -2,7 +2,7 @@ import { CLOUD_ADDRESS, type AccountView, type OfferView } from "@bluebox/core";
 import { Alert, Button, Input } from "@repo/ui";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton.tsx";
-import { AppShell, NavLink, Panel } from "../components/shared.tsx";
+import { AppShell, NavLink, Panel, type Room } from "../components/shared.tsx";
 import { hostedAddress, surroundings, takesNewPeople } from "../place.ts";
 import { useResource, type Resource } from "../resource.ts";
 import type { Reply } from "./client.ts";
@@ -306,15 +306,34 @@ function PersonLinks({ at, open }: { readonly at: string; readonly open: boolean
   );
 }
 
+const ROOMS: Readonly<Record<string, Room>> = {
+  "/": "orange",
+  "/voice": "orange",
+  "/create": "yellow",
+  "/plans": "red",
+  "/calls": "blue",
+  "/call": "blue",
+  "/line": "blue",
+  "/404": "black",
+  "/account": "cream",
+  "/billing": "cream",
+  "/keys": "cream",
+  "/approve": "cream",
+  "/mac": "cream",
+  "/developers": "cream",
+  "/run": "cream",
+  "/terms": "cream",
+  "/privacy": "cream",
+  "/desk": "black",
+};
+
 export function Page({
   at = "",
   wide = false,
-  liquid = false,
   children,
 }: {
   readonly at?: string;
   readonly wide?: boolean;
-  readonly liquid?: boolean;
   readonly children: ReactNode;
 }) {
   const here = useResource(surroundings);
@@ -339,25 +358,28 @@ export function Page({
       </>
     ) : null;
   return (
-    <AppShell nav={nav} help={here.offer?.supportEmail ?? null} liquid={liquid}>
-      <main
-        data-lq={liquid ? "stage" : undefined}
-        className={
-          liquid
-            ? undefined
-            : wide
-              ? "mx-auto flex max-w-5xl flex-col gap-10 px-[min(1rem,5vw)] pt-8 pb-20 sm:gap-14 sm:px-6 sm:pt-14"
-              : "mx-auto flex max-w-2xl flex-col gap-6 px-[min(1rem,5vw)] pt-8 pb-20 sm:px-6 sm:pt-12"
-        }
-      >
+    <AppShell nav={nav} help={here.offer?.supportEmail ?? null} room={ROOMS[at] ?? "black"}>
+      <main data-bbx="page" data-split={wide ? undefined : ""} className={wide ? "flex flex-col gap-12 sm:gap-16" : "flex flex-col gap-7"}>
         {children}
       </main>
     </AppShell>
   );
 }
 
+export function Side({ children }: { readonly children: ReactNode }) {
+  return <div data-bbx="side">{children}</div>;
+}
+
+export function Moment({ label, children }: { readonly label?: string; readonly children: ReactNode }) {
+  return (
+    <section aria-label={label} data-bbx="moment">
+      {children}
+    </section>
+  );
+}
+
 export function PageTitle({ children }: { readonly children: ReactNode }) {
-  return <h1 className="text-[min(1.875rem,13vw)] leading-tight font-semibold tracking-tight text-balance sm:text-4xl">{children}</h1>;
+  return <h1>{children}</h1>;
 }
 
 let lastStep: HTMLElement | null = null;
@@ -373,14 +395,14 @@ function showStep(title: HTMLElement | null): void {
 
 export function StepTitle({ children }: { readonly children: string }) {
   return (
-    <h1 key={children} ref={showStep} tabIndex={-1} className="text-[min(1.875rem,13vw)] leading-tight font-semibold tracking-tight text-balance outline-none sm:text-4xl">
+    <h1 key={children} ref={showStep} tabIndex={-1} className="outline-none">
       {children}
     </h1>
   );
 }
 
 export function Lead({ children }: { readonly children: ReactNode }) {
-  return <p className="text-lg text-pretty text-muted-foreground">{children}</p>;
+  return <p data-bbx="lead">{children}</p>;
 }
 
 function Waiting() {
@@ -407,7 +429,7 @@ export function HostedOnly({ children }: { readonly children: (offer: OfferView)
   if (!here.settled) return <Waiting />;
   if (here.offer !== null) return children(here.offer);
   return here.place === "OwnComputer" ? (
-    <Panel>
+    <Moment>
       <PageTitle>There are no accounts here</PageTitle>
       <p>
         This is the Bluebox on your own computer. Your account, your voice and your plan are on{" "}
@@ -419,16 +441,16 @@ export function HostedOnly({ children }: { readonly children: (offer: OfferView)
       <div>
         <LinkButton href="/console">Open the Control Panel</LinkButton>
       </div>
-    </Panel>
+    </Moment>
   ) : (
-    <Panel>
+    <Moment>
       <PageTitle>We can&apos;t do this here yet</PageTitle>
       <p>The part of Bluebox that makes voices does not answer at this address right now.</p>
       <div className="flex flex-wrap items-center gap-3">
         <HostedLink />
         <PressButton onPress={surroundings.reload}>Try again</PressButton>
       </div>
-    </Panel>
+    </Moment>
   );
 }
 
@@ -446,25 +468,25 @@ export function Loaded<T>({
   if (reply.ok) return children(reply.gives);
   if (reply.refusal.error === "SIGN_IN") {
     return (
-      <Panel>
+      <Moment>
         <StepTitle>Sign in first</StepTitle>
         <p>Type your email on the next page. That is all you need to begin, also when this is your first time here.</p>
         <div>
-          <LinkButton href={`/sign-in?next=${encodeURIComponent(next)}`} strong>
+          <LinkButton href={`/sign-in?next=${encodeURIComponent(next)}`} strong size="lg">
             Sign in
           </LinkButton>
         </div>
-      </Panel>
+      </Moment>
     );
   }
   return (
-    <Panel>
+    <Moment>
       <StepTitle>That did not work</StepTitle>
       <Problem message={reply.refusal.message} />
       <div>
         <PressButton onPress={from.reload}>Try again</PressButton>
       </div>
-    </Panel>
+    </Moment>
   );
 }
 

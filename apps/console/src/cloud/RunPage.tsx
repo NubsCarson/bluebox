@@ -3,7 +3,7 @@ import { CALLS_NEED } from "@bluebox/core";
 import type { ReactNode } from "react";
 import { CONSOLE_LINE, INSTALL_LINE, KEY_LINE, START_LINE } from "../commands.ts";
 import { Panel } from "../components/shared.tsx";
-import { Command, Lead, Page, PageTitle } from "./parts.tsx";
+import { Command, Lead, Page, PageTitle, Side } from "./parts.tsx";
 
 const SCRIPT_TO_READ = "https://github.com/NubsCarson/bluebox/blob/main/scripts/install.sh";
 
@@ -16,11 +16,13 @@ function Way({ title, children }: { readonly title: string; readonly children: R
 export default function RunPage() {
   return (
     <Page at="/run">
-      <PageTitle>Run it yourself</PageTitle>
-      <Lead>
-        This is the open Bluebox program for your own computer. It is the bridge to your own phone line. The voice, the listening and the answers come from our
-        hosted service, so it needs your Bluebox key.
-      </Lead>
+      <Side>
+        <PageTitle>Run it yourself</PageTitle>
+        <Lead>
+          This is the open Bluebox program for your own computer. It is the bridge to your own phone line. The voice, the listening and the answers come from our
+          hosted service, so it needs your Bluebox key.
+        </Lead>
+      </Side>
 
       <Way title="On your Mac">
         <p>Real calls need {CALLS_NEED}, both with the same Apple account. On a Linux computer you get practice calls only.</p>

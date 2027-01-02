@@ -7,7 +7,7 @@ import { useResource } from "../resource.ts";
 import { callCloud } from "./client.ts";
 import { LittleLeft } from "./KeepGoing.tsx";
 import { leaveTo } from "./leave.ts";
-import { AskTwice, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, SignInAgain, SignedIn } from "./parts.tsx";
+import { AskTwice, Lead, LinkButton, Loaded, NameForm, Page, PageTitle, PressButton, Problem, Side, SignedIn, SignInAgain } from "./parts.tsx";
 import { addPasskey, passkeysWork } from "./passkeys.ts";
 import { showAccount, useWork, wallet } from "./state.ts";
 import { WalletNotices } from "./WalletNotices.tsx";
@@ -221,7 +221,10 @@ export default function AccountPage() {
       <SignedIn next="/account">
         {(person, offer) => (
           <>
-            <PageTitle>Your account</PageTitle>
+            <Side>
+              <PageTitle>Your account</PageTitle>
+              <Lead>{person.email}</Lead>
+            </Side>
             <Loaded from={wallet} next="/account">
               {(money) => <PlanWindow money={money} offer={offer} />}
             </Loaded>
