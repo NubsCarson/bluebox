@@ -1,11 +1,12 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
 import { CLOUD_LIMITS, CLOUD_WORDS_VERSION, isRecord, type AccountView, type MailGoesTo, type OfferView } from "@bluebox/core";
-import { Alert, Checkbox, Input } from "@repo/ui";
+import { Alert, Button, Checkbox, Input } from "@repo/ui";
 import { useState } from "react";
 import { keepHere, keptHere } from "../keep.ts";
 import { takesNewPeople } from "../place.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { fieldText } from "./forms.ts";
+import { PasskeyGlyph } from "./LiquidAuthFrame.tsx";
 import { AskForm, LinkButton, NewTabLink, PressButton, Problem } from "./parts.tsx";
 import { passkeysWork, signInWithPasskey } from "./passkeys.ts";
 import { useWork } from "./state.ts";
@@ -36,7 +37,17 @@ function sentBefore(): Sent | null {
 type WayIn = (agreed?: number) => Promise<Reply<AccountView>>;
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms"
-function OneYes({ busy, onYes, onNo }: { readonly busy: boolean; readonly onYes: () => void; readonly onNo: () => void }) {
+function OneYes({
+  busy,
+  liquid = false,
+  onYes,
+  onNo,
+}: {
+  readonly busy: boolean;
+  readonly liquid?: boolean;
+  readonly onYes: () => void;
+  readonly onNo: () => void;
+}) {
   const [ticked, setTicked] = useState(false);
   const [forgot, setForgot] = useState(false);
   return (
@@ -45,6 +56,7 @@ function OneYes({ busy, onYes, onNo }: { readonly busy: boolean; readonly onYes:
       data-story='spec/cloud/access.md, "Story: Open an account and keep my keys to myself"'
       data-quint="tryCode"
       action={() => (ticked ? onYes() : setForgot(true))}
+      data-lq={liquid ? "terms-card" : undefined}
       className="flex flex-col gap-4"
     >
       <p className="text-lg font-medium">One last thing</p>
@@ -69,7 +81,17 @@ function OneYes({ busy, onYes, onNo }: { readonly busy: boolean; readonly onYes:
   );
 }
 
-function NewHere() {
+function NewHere({ liquid = false }: { readonly liquid?: boolean }) {
+  if (liquid) {
+    return (
+      <div data-lq="new-here">
+        <p className="text-sm text-muted-foreground">New here? Get in line, and we write to you when it is your turn.</p>
+        <Button asChild variant="outline" data-lq="pill-frost" className="w-full">
+          <a href="/line">Get in line</a>
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-3">
       <p>New here? Get in line, and we write to you when it is your turn.</p>
@@ -79,7 +101,7 @@ function NewHere() {
 }
 
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line"
-function NoMailToday({ goesTo }: { readonly goesTo: MailGoesTo }) {
+function NoMailToday({ goesTo, liquid = false }: { readonly goesTo: MailGoesTo; readonly liquid?: boolean }) {
   if (goesTo === "Everybody") return null;
   return (
     <div className="flex flex-col gap-4">
@@ -88,19 +110,44 @@ function NoMailToday({ goesTo }: { readonly goesTo: MailGoesTo }) {
           ? "Our mails do not go out right now, so no code would reach you. If you switched on your face or fingerprint, you can still sign in with it. Otherwise try again later."
           : `So many new people came today that we send no more codes to new addresses until ${newDayWords()} your time. If you already have an account, your code still comes.`}
       </Alert>
-      <NewHere />
+      <NewHere liquid={liquid} />
     </div>
   );
 }
 
-export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonly onIn: (person: AccountView) => string }) {
+function CodeSlots({ value }: { readonly value: string }) {
+  const filled = value.replace(/[^A-Za-z0-9]/g, "").length;
+  return (
+    <div data-lq="code-slots" aria-hidden="true">
+      {[0, 1, 2, 3].map((slot) => (
+        <span key={slot} data-lq="slot" data-filled={filled > slot ? "true" : undefined} />
+      ))}
+      <span data-lq="slot-dash" />
+      {[4, 5, 6, 7].map((slot) => (
+        <span key={slot} data-lq="slot" data-filled={filled > slot ? "true" : undefined} />
+      ))}
+    </div>
+  );
+}
+
+export function SignInForm({
+  offer,
+  onIn,
+  liquid = false,
+}: {
+  readonly offer: OfferView;
+  readonly onIn: (person: AccountView) => string;
+  readonly liquid?: boolean;
+}) {
   const [sent, setSent] = useState(sentBefore);
+  const [codeDraft, setCodeDraft] = useState("");
   const [goesTo, setGoesTo] = useState(offer.mailGoesTo);
   const [waiting, setWaiting] = useState<{ readonly comeIn: WayIn } | null>(null);
   const work = useWork();
   const note = (next: Sent | null) => {
     keepSent(next);
     setSent(next);
+    setCodeDraft("");
   };
   const enter = async (comeIn: WayIn, agreed?: number) => {
     const reply = await comeIn(agreed);
@@ -124,7 +171,7 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
   if (waiting !== null) {
     return (
       <div className="flex flex-col gap-5">
-        <OneYes busy={work.busy} onYes={() => work.attempt(() => enter(waiting.comeIn, CLOUD_WORDS_VERSION))} onNo={() => setWaiting(null)} />
+        <OneYes busy={work.busy} liquid={liquid} onYes={() => work.attempt(() => enter(waiting.comeIn, CLOUD_WORDS_VERSION))} onNo={() => setWaiting(null)} />
         <Problem message={work.problem} />
       </div>
     );
@@ -143,10 +190,19 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
           <label htmlFor="email" className="font-medium">
             Your email
           </label>
-          <Input id="email" name="email" type="email" required maxLength={254} autoComplete="email" inputMode="email" />
-          <p className="text-muted-foreground">
+          <Input
+            id="email"
+            name="email"
+            type="email"
+            required
+            maxLength={254}
+            autoComplete="email"
+            inputMode="email"
+            placeholder={liquid ? "Enter your email" : undefined}
+          />
+          <p data-lq={liquid ? "subcopy" : undefined} className={liquid ? undefined : "text-muted-foreground"}>
             {offer.signupsOpen
-              ? `No password. We send you a code to type in.${takesNewPeople({ offer }) ? " If you are new, the code opens your account." : ""}`
+              ? `No password. We send you a code to type in.${liquid ? " We'd call you with it, but we know why you're here." : ""}${takesNewPeople({ offer }) ? " If you are new, the code opens your account." : ""}`
               : "New accounts are closed for now. If you already have one, or we let you in, we send you a code by email."}
           </p>
           <PressButton submit strong size="lg" busy={work.busy}>
@@ -170,7 +226,7 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
           }}
           className="flex flex-col gap-3"
         >
-          <p role="status">
+          <p role="status" data-lq={liquid ? "status-box" : undefined} className={liquid ? "text-sm" : undefined}>
             If <span className="font-medium break-words">{sent.email}</span> can sign in, a code is on its way. It works once, for{" "}
             {String(CLOUD_LIMITS.signInCodeSeconds / 60)} minutes. Look in the spam folder too.
             {offer.signupsOpen ? "" : " New accounts are closed for now, so an email address without an account gets no code, except when we let it in."}
@@ -189,12 +245,16 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
             pattern="\s*(?:[A-Za-z2-9][\s\-]*){8}"
             title="Eight letters and digits"
             placeholder="ABCD-2345"
-            className="font-mono tracking-widest"
+            value={codeDraft}
+            onChange={(event) => setCodeDraft(event.currentTarget.value)}
+            data-lq={liquid ? "code-input" : undefined}
+            className={liquid ? undefined : "font-mono tracking-widest"}
           />
+          {liquid ? <CodeSlots value={codeDraft} /> : null}
           <PressButton submit strong size="lg" busy={work.busy}>
             Sign in
           </PressButton>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap justify-center gap-2">
             <PressButton quiet size="sm" off={work.busy} onPress={() => sendCode(sent.email)}>
               Send a new code
             </PressButton>
@@ -207,24 +267,41 @@ export function SignInForm({ offer, onIn }: { readonly offer: OfferView; readonl
 
       <Problem message={work.problem} />
 
-      <NoMailToday goesTo={goesTo} />
-      {goesTo !== "Everybody" || offer.signupsOpen ? null : (
+      <NoMailToday goesTo={goesTo} liquid={liquid} />
+      {goesTo !== "Everybody" || offer.signupsOpen ? null : liquid ? (
+        <NewHere liquid />
+      ) : (
         <div className="border-t border-border pt-5">
           <NewHere />
         </div>
       )}
 
       {passkeysWork() && sent === null ? (
-        <div className="flex flex-col gap-2 border-t border-border pt-5">
-          <PressButton off={work.busy} onPress={() => work.attempt(() => enter(signInWithPasskey))}>
-            Use my face or fingerprint
-          </PressButton>
-          <p className="text-center text-sm text-muted-foreground">Only if you switched this on in your account before.</p>
-        </div>
+        liquid ? (
+          <div className="flex flex-col gap-3">
+            <div data-lq="divider" aria-hidden="true">
+              <span>or skip the inbox</span>
+            </div>
+            <div data-lq="passkey-row">
+              <PressButton off={work.busy} onPress={() => work.attempt(() => enter(signInWithPasskey))}>
+                <PasskeyGlyph />
+                <span>Use my face or fingerprint</span>
+              </PressButton>
+            </div>
+            <p className="text-center text-sm text-muted-foreground">Only if you switched this on in your account before.</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2 border-t border-border pt-5">
+            <PressButton off={work.busy} onPress={() => work.attempt(() => enter(signInWithPasskey))}>
+              Use my face or fingerprint
+            </PressButton>
+            <p className="text-center text-sm text-muted-foreground">Only if you switched this on in your account before.</p>
+          </div>
+        )
       ) : null}
 
-      <p className="text-sm text-muted-foreground">
-        Read the <NewTabLink href="/terms">terms</NewTabLink> and <NewTabLink href="/privacy">what we keep about you</NewTabLink>. Both are drafts.
+      <p className={liquid ? "text-center text-sm text-muted-foreground" : "text-sm text-muted-foreground"}>
+        Read the <NewTabLink href="/terms">terms</NewTabLink> and <NewTabLink href="/privacy">what we keep about you</NewTabLink>.
       </p>
     </div>
   );
