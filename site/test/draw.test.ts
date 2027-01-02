@@ -40,7 +40,7 @@ describe("The pages as files, before anything runs", () => {
 
   test("The front page says without a click what it is, what it costs and whether it is open, and /get says what it needs", () => {
     const words = textOf(pages.get("/") ?? "");
-    for (const fact of ["from your own number", "First call free, then $9.99 a month.", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
+    for (const fact of ["Call in your own voice, from your own number", "Clone your voice", "Get Bluebox", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
     expect(textOf(pages.get("/get") ?? "")).toContain("an iPhone and a Mac with an Apple chip");
   });
 

@@ -472,6 +472,17 @@
       "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
         "c935119a056a",
         "be7313bc4cb5"
+      ],
+      "## Story: Talk to a copy of my own voice before I sign up": [
+        "63ec51cf7cdf"
+      ],
+      "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs their yes, and there are only so many a day": [
+        "7bb7ed02cd92",
+        "44f0688323c0"
+      ],
+      "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted": [
+        "57c579c58e73",
+        "f538bfd1da11"
       ]
     },
     "spec/cloud/free.md": {

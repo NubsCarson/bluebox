@@ -20,6 +20,7 @@ import { requestWith } from "./reply.ts"
 import { readPersonHere } from "./session.vibe"
 import { speechRoutes } from "./speech/calls.vibe"
 import { voiceKeeperCalls, voiceRoutes } from "./voices/calls.vibe"
+import { demoRoutes } from "./voices/trial.vibe"
 import { readKeeper, type Keeper } from "./voices/keeper.vibe"
 import { countFailure, partThatFails } from "./watch/parts.vibe"
 import { watchRoutes } from "./watch/watch.vibe"
@@ -88,6 +89,7 @@ const routes: readonly PlainRoute[] = [
   ...neverRoutes,
   ...watchRoutes,
   ...voiceRoutes,
+  ...demoRoutes,
   ...cloudCallRoutes,
   ...phoneAuthRoutes,
   ...Object.entries(openCalls).map(([name, run]): PlainRoute => ({

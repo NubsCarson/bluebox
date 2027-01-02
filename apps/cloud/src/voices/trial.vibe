@@ -1,0 +1,138 @@
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
+import { Plans, base64Encode, type DemoAnswerView, type DemoView } from "@bluebox/core"
+import { newId } from "../access/secrets.ts"
+import { countTry, hasRoom, visitor } from "../access/tries.vibe"
+import { hasBrain } from "../brain/brain-service.ts"
+import { many, one, sql, together } from "../db.vibe"
+import type { Env } from "../env.vibe"
+import { Refused, json, readBytes, type Asked, type PlainRoute } from "../http.vibe"
+import { cameFromOurPages } from "../session.vibe"
+import { LISTENING_MODEL, askModel, readForm } from "../speech/model.ts"
+import { whenThereIsRoom } from "../speech/room.vibe"
+import { sayFree } from "../speech/speak.vibe"
+import { deleteCopy, makeCopy, planCopy } from "../speech/voice-service.ts"
+import { TRIAL_HELLO, trialTalk } from "./trial-talk.ts"
+import { openForVoices } from "./voices.vibe"
+
+const CLIP_BYTES = 5_000_000
+const TURN_BYTES = 2_000_000
+const FORM_EXTRA_BYTES = 100_000
+const COPY_SECONDS = 20
+const SWEPT_AT_ONCE = 20
+const LANGUAGE = "en"
+
+interface Demo {
+  readonly providerId: string
+  readonly madeAt: number
+  readonly answers: number
+  readonly said: string
+}
+
+effect function failed<A>(work: () => Promise<A>): A!Refused {
+  return tryPromise(work) catch effect () => {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+effect function sentOf(request: Request, most: number): { readonly clip: Uint8Array<ArrayBuffer>; readonly agreed: boolean }!Refused {
+  const body = try readBytes(request, most + FORM_EXTRA_BYTES)
+  const form =
+    tryPromise(() => readForm(body, request.headers.get("content-type") ?? "")) catch effect () => {
+      throw new Refused({ code: "BAD_REQUEST" })
+    }
+  if (form.file === undefined || form.file.byteLength === 0 || form.file.byteLength > most) {
+    throw new Refused({ code: form.file === undefined || form.file.byteLength === 0 ? "BAD_REQUEST" : "TOO_LARGE" })
+  }
+  return { clip: new Uint8Array(form.file), agreed: form.fields.agreed === "yes" }
+}
+
+effect function whatWasSaid(env: Env, clip: Uint8Array): string!Refused {
+  const heard = (try failed(() => askModel(env, LISTENING_MODEL, { audio: base64Encode(clip) }))) as { readonly text?: unknown } | null | undefined
+  if (typeof heard?.text !== "string") {
+    throw new Refused({ code: "PROVIDER_FAILED" })
+  }
+  return heard.text.trim()
+}
+
+effect function copyOf(env: Env, clip: Uint8Array<ArrayBuffer>, name: string): string!Refused {
+  return (whenThereIsRoom((signal) => makeCopy(env, { planned: planCopy(env, name), clip, name, language: LANGUAGE }, signal)) |> timeout(%, `${COPY_SECONDS} seconds`)) catch effect (failure) => {
+    throw failure._tag === "Refused" ? failure : new Refused({ code: "PROVIDER_FAILED" })
+  }
+}
+
+effect function endDemo(env: Env, id: string, providerId: string): void!! {
+  const dropped = (failed(() => deleteCopy(env, providerId)) |> Effect.as(%, true)) catch () => false
+  if (dropped) {
+    try together(env.DB, [sql(env.DB, "DELETE FROM voice_demos WHERE id = ?", id)])
+  }
+}
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A visitor's copy needs their yes, and there are only so many a day"
+effect function startDemo(asked: Asked): Response!Refused {
+  const { env, now, request } = asked
+  if (!cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  try openForVoices(env)
+  if (!hasBrain(env)) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
+  try countTry(asked, "try-visitor")
+  const { clip, agreed } = try sentOf(request, CLIP_BYTES)
+  if (!agreed) {
+    throw new Refused({ code: "NO_CONSENT" })
+  }
+  const mine = try hasRoom(env.DB, "demo-visitor", visitor(asked), now)
+  const ours = mine && (try hasRoom(env.DB, "demo-day", "everybody", now))
+  if (!Plans.mayStartDemo(agreed, mine ? 0 : Plans.demosPerVisitorEachDay, ours ? 0 : Plans.demosPerDay)) {
+    throw new Refused({ code: "TOO_OFTEN", why: "That was the last try for today. Sign up to make a voice that stays, and call with it." })
+  }
+  const id = newId("demo")
+  const providerId = try copyOf(env, clip, `bluebox-trial-${id.slice(-12)}`)
+  try together(env.DB, [sql(env.DB, "INSERT INTO voice_demos (id, provider_id, made_at) VALUES (?, ?, ?)", id, providerId, now)])
+  const sound = try sayFree(env, { providerId, language: LANGUAGE }, TRIAL_HELLO)
+  const view: DemoView = { id, said: TRIAL_HELLO, sound: base64Encode(sound), secondsLeft: Plans.demoSecondsLeft(0) }
+  return json(200, view)
+}
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up / A trial copy talks for two minutes, and is then deleted"
+effect function sayInDemo(asked: Asked): Response!Refused {
+  const { env, now, params, request } = asked
+  if (!cameFromOurPages(asked)) {
+    throw new Refused({ code: "NOT_ALLOWED" })
+  }
+  const id = params.id ?? ""
+  const demo = try one<Demo>(env.DB, "SELECT provider_id AS providerId, made_at AS madeAt, answers, said FROM voice_demos WHERE id = ?", id)
+  if (demo === null || !Plans.mayAnswerInDemo(now - demo.madeAt, demo.answers)) {
+    if (demo !== null) {
+      try endDemo(env, id, demo.providerId)
+    }
+    throw new Refused({ code: "DEMO_OVER" })
+  }
+  const heard = try whatWasSaid(env, (try sentOf(request, TURN_BYTES)).clip)
+  if (heard === "") {
+    throw new Refused({ code: "BAD_REQUEST", why: "We heard nothing. Press the button, say something, and press it again." })
+  }
+  const talk = try failed(() => trialTalk(env, demo.said, heard))
+  const sound = try sayFree(env, { providerId: demo.providerId, language: LANGUAGE }, talk.reply)
+  try together(env.DB, [sql(env.DB, "UPDATE voice_demos SET answers = answers + 1, said = ? WHERE id = ?", talk.said, id)])
+  const view: DemoAnswerView = { heard, said: talk.reply, sound: base64Encode(sound), secondsLeft: Plans.demoSecondsLeft(now - demo.madeAt) }
+  return json(200, view)
+}
+
+export effect function tidyDemos(env: Env, now: number): void!! {
+  const over = try many<{ readonly id: string; readonly providerId: string }>(
+    env.DB,
+    "SELECT id, provider_id AS providerId FROM voice_demos WHERE made_at <= ? ORDER BY made_at LIMIT ?",
+    now - Plans.demoSeconds,
+    SWEPT_AT_ONCE,
+  )
+  for (const { id, providerId } of over) {
+    try endDemo(env, id, providerId)
+  }
+}
+
+export const demoRoutes: readonly PlainRoute[] = [
+  { method: "POST", path: "/api/cloud/demo", run: startDemo },
+  { method: "POST", path: "/api/cloud/demo/:id/say", run: sayInDemo },
+]

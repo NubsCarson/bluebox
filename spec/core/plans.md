@@ -172,3 +172,66 @@ pure def lawAnUnpaidPlanIsNeverOpen(now: int): bool =
 pure def lawAPlanClosesAfterTheGrace(paidUntil: int, now: int): bool =
   now >= paidUntil + graceSeconds implies not(planOpen(paidUntil, now))
 ```
+
+## Story: Talk to a copy of my own voice before I sign up
+
+> As a visitor who wonders whether a copy would really sound like me, I want to record my voice and talk with the copy for two minutes without an account, so that I can hear it before I sign up.
+
+### A visitor's copy needs their yes, and there are only so many a day
+
+A visitor without an account can make one trial copy of their own voice from their own recording. The visitor says yes by pressing the button on Bluebox's own page that records and copies the voice; the page sends that yes with the recording, and a recording that arrives without it makes no copy. The visitor reads no sentence aloud. One visitor can start three trials a day, and all visitors together two hundred, so that a crowd or a robot cannot run up the bill. A trial is offered only while speaking and copied voices are switched on.
+
+```quint
+pure val demosPerVisitorEachDay = 3
+
+pure val demosPerDay = 200
+
+pure val visitorDemosTodayValues = Set(0, 2, 3)
+
+pure val demosTodayValues = Set(0, 199, 200)
+
+pure def mayStartDemo(agreed: bool, visitorDemosToday: int, demosToday: int): bool =
+  agreed and visitorDemosToday < demosPerVisitorEachDay and demosToday < demosPerDay
+
+pure def lawNoTrialCopyWithoutAYes(visitorDemosToday: int, demosToday: int): bool =
+  not(mayStartDemo(false, visitorDemosToday, demosToday))
+
+pure def lawTrialsStopAtTheLimits(agreed: bool, visitorDemosToday: int, demosToday: int): bool =
+  (visitorDemosToday >= demosPerVisitorEachDay or demosToday >= demosPerDay)
+    implies not(mayStartDemo(agreed, visitorDemosToday, demosToday))
+```
+
+### A trial copy talks for two minutes, and is then deleted
+
+The copy speaks first, as soon as it is made, and then answers what the visitor says, in the visitor's own voice, for two minutes from the moment it was made and for at most twenty answers. This is a mock call with themselves and the demo of Bluebox: the copy says what Bluebox would do for them and invites them to sign up. After that it says nothing more and is deleted. A trial copy never makes a phone call. To have a voice that stays and to call with it, the visitor signs up and [makes a copy on the account](../cloud/voices.md), which is the only kind of copy that calls.
+
+```quint
+pure val demoSeconds = 120
+
+pure val demoAnswers = 20
+
+pure val secondsSinceMadeValues = Set(0, 60, 119, 120, 500)
+
+pure val answersGivenValues = Set(0, 19, 20)
+
+pure def mayAnswerInDemo(secondsSinceMade: int, answersGiven: int): bool =
+  secondsSinceMade >= 0 and secondsSinceMade < demoSeconds and answersGiven < demoAnswers
+
+pure def demoSecondsLeft(secondsSinceMade: int): int =
+  if (secondsSinceMade < 0 or secondsSinceMade >= demoSeconds) 0 else demoSeconds - secondsSinceMade
+
+pure def mayCallWith(voiceIsATrialCopy: bool): bool =
+  not(voiceIsATrialCopy)
+
+pure def lawATrialCopyNeverCalls(voiceIsATrialCopy: bool): bool =
+  voiceIsATrialCopy implies not(mayCallWith(voiceIsATrialCopy))
+
+pure def lawATrialEndsAfterTwoMinutes(secondsSinceMade: int, answersGiven: int): bool =
+  secondsSinceMade >= demoSeconds implies not(mayAnswerInDemo(secondsSinceMade, answersGiven))
+
+pure def lawATrialEndsAfterItsAnswers(secondsSinceMade: int): bool =
+  not(mayAnswerInDemo(secondsSinceMade, demoAnswers))
+
+pure def lawNoTimeIsLeftOnceATrialIsOver(secondsSinceMade: int, answersGiven: int): bool =
+  demoSecondsLeft(secondsSinceMade) == 0 implies not(mayAnswerInDemo(secondsSinceMade, answersGiven))
+```

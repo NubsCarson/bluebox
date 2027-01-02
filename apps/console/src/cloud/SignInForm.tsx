@@ -3,7 +3,6 @@ import { CLOUD_LIMITS, CLOUD_WORDS_VERSION, isRecord, type AccountView, type Mai
 import { Alert, Checkbox, Input } from "@repo/ui";
 import { useState } from "react";
 import { keepHere, keptHere } from "../keep.ts";
-import { takesNewPeople } from "../place.ts";
 import { callCloud, type Reply } from "./client.ts";
 import { fieldText } from "./forms.ts";
 import { GiantEmail } from "./GiantEmail.tsx";
@@ -196,9 +195,7 @@ export function SignInForm({
     waiting === null ? null : (
       <OneYes busy={work.busy} stage={stage} onYes={() => work.attempt(() => enter(waiting.comeIn, CLOUD_WORDS_VERSION))} onNo={() => setWaiting(null)} />
     );
-  const aboutCodes = offer.signupsOpen
-    ? `No password. We send you a code to type in.${takesNewPeople({ offer }) ? " If you are new, the code opens your account." : ""}`
-    : "New accounts are closed for now. If you already have one, or we let you in, we send you a code by email.";
+  const aboutCodes = offer.signupsOpen ? null : "New accounts are closed for now. If you already have one, or we let you in, we send you a code by email.";
   const sendIt = (
     <PressButton submit strong size="lg" busy={work.busy}>
       Send code
@@ -278,7 +275,7 @@ export function SignInForm({
                 <div data-ph="small">
                   {problem}
                   <NoMailToday goesTo={goesTo} />
-                  <p>{aboutCodes}</p>
+                  {aboutCodes === null ? null : <p>{aboutCodes}</p>}
                   {isClosed ? (
                     <p>
                       New here? <a href="/line">Get in line</a>, and we write to you when it is your turn.
@@ -346,7 +343,7 @@ export function SignInForm({
               Your email
             </label>
             <Input id="email" name="email" type="email" required maxLength={254} autoComplete="email" inputMode="email" />
-            <p className="text-muted-foreground">{aboutCodes}</p>
+            {aboutCodes === null ? null : <p className="text-muted-foreground">{aboutCodes}</p>}
             {sendIt}
           </AskForm>
         ) : (
@@ -380,7 +377,6 @@ export function SignInForm({
           {mayUsePasskey ? (
             <div className="flex flex-col gap-2 border-t border-border pt-5">
               {passkey}
-              <p className="text-center text-sm text-muted-foreground">Only if you switched this on in your account before.</p>
             </div>
           ) : null}
           <p className="text-sm text-muted-foreground">{words}</p>

@@ -12,7 +12,7 @@ import { Sound } from "./sound.ts";
 import "./call.css";
 
 const LEAD: Readonly<Record<Resting, readonly [string, string]>> = {
-  "": ["Slide to call.", "The AI talks. You hide."],
+  "": ["Slide to call.", "Your voice talks. You hide."],
   tap: ["Slide it.", "Like you mean it."],
   bored: ["Fine. I'll do it.", "That's sort of the point."],
   next: ["Next:", ""],
@@ -85,7 +85,7 @@ export default function Call({ house }: { readonly house: House }) {
     <main className="sl" data-in-house="" data-mode={mode}>
       <div className={scene === BEFORE ? "bb-early" : "bb-only"}>
         <h1>Slide to call.</h1>
-        <p>Hear an AI call the gym, the plumber and Kyle. All made up, nobody was called.</p>
+        <p>Hear Dave call the gym, the plumber and Jess, in his own voice. All made up, nobody was called.</p>
       </div>
       <div ref={show} className="sl-track">
         <canvas ref={stageRef} className="sl-stage" aria-hidden="true" />
@@ -130,14 +130,14 @@ export default function Call({ house }: { readonly house: House }) {
             </button>
           ) : last ? (
             <>
-              <a className="bb-voice sl-voice sl-voice-end" href="https://app.blueboxphone.com/voice">
-                Use your voice
+              <a className="bb-voice sl-voice sl-voice-end" href="/try-your-voice">
+                Clone your voice
               </a>
               <Go />
             </>
           ) : (
-            <a className="bb-voice sl-voice" href="https://app.blueboxphone.com/voice">
-              Use your voice
+            <a className="bb-voice sl-voice" href="/try-your-voice">
+              Clone your voice
             </a>
           )}
         </div>

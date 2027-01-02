@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useRef, useState } from "react";
 
 import { Go } from "../../Go.tsx";
-import { FIRST_CALL } from "../../pages.ts";
 import { href } from "../../place.ts";
 import type { House } from "../../room.ts";
 import { IS_OPEN } from "../../today.ts";
@@ -11,8 +10,8 @@ import { Pile, type Said } from "./pile.ts";
 import { NoWebGL } from "./render.ts";
 import "./pile.css";
 
-const LINE = ["Tell Bluebox what you need.", "It calls, talks in your voice, and tells you what they said."] as const;
-const FACTS = [IS_OPEN ? FIRST_CALL[0] : `${FIRST_CALL[0]} Not open yet.`] as const;
+const LINE = ["Call in your own voice, from your own number.", "Say who to call and what you want. You never pick up."] as const;
+const FACTS = IS_OPEN ? [] : ["Not open yet."];
 
 function shrink(p: HTMLParagraphElement | null) {
   if (!p?.firstChild) return;
@@ -80,7 +79,7 @@ export default function Front({ house }: { readonly house: House }) {
     <main ref={show} className="pile" data-in-house="" data-plain={plain || undefined} data-early={(!plain && !play) || undefined}>
       <canvas ref={canvasRef} aria-hidden="true" />
       <h1 className={plain ? "plain-title" : play ? "bb-only" : "early-title"}>Never make a phone call again.</h1>
-      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call, from your own number, says for whom it calls, and comes back with the answer. If they ask, it says it&apos;s an AI. Only your mother you call yourself.</p>
+      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call in your own voice, from your own number, says for whom it calls, and comes back with the answer. If they ask, it says it&apos;s an AI. Only your mother you call yourself.</p>
       <div ref={speechRef} className="speech" data-who={said?.who} data-on={said && !isLifted ? "" : undefined} aria-live="polite">
         {said ? <p key={said.text} ref={shrink}>{said.text}</p> : null}
         {said?.hang ? (
@@ -145,8 +144,8 @@ export default function Front({ house }: { readonly house: House }) {
             </button>
           )}
           <div className="actions">
-            <a className="bb-voice" href="https://app.blueboxphone.com/voice">
-              Use your voice
+            <a className="bb-voice" href="/try-your-voice">
+              Clone your voice
             </a>
             <Go />
           </div>

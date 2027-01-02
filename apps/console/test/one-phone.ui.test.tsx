@@ -128,7 +128,7 @@ describe("The app pages look like one phone: sign-in, the line, the price and th
       expect(container.querySelector('[data-step="email"]')).not.toBeNull();
       expect(container.querySelector("h1")?.textContent?.trim()).toBe("Sign in");
       expect(container.textContent).toContain("Who's calling?");
-      expect(container.textContent).toContain("We send you a code to type in.");
+      expect(container.textContent).not.toContain("We send you a code to type in.");
       expect(container.textContent).not.toContain("Both are drafts.");
       expect(container.querySelectorAll('[data-ph="handset"] img')).toHaveLength(2);
     });

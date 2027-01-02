@@ -97,6 +97,8 @@ export {
   type VoiceCheckWhy,
   type VoiceView,
   type VoicesView,
+  type DemoAnswerView,
+  type DemoView,
   type WalletLineKind,
   type WalletView,
   formatMicros,

@@ -30,5 +30,20 @@
  "/get": "Get Bluebox. | Two devices, one line, and Dave is ahead of you.",
  "/how": "Who. What. Go. | Three steps. You do two of them sitting down.",
  "/prices": "About 7 cents a minute. No surprise bill. | First call free, then $9.99 a month.",
- "/truth": "The truth. All of it. | What it says, what it needs, and what it can't do yet."
+ "/truth": "The truth. All of it. | What it says, what it needs, and what it can't do yet.",
+ "/blog/ai-phone-calls-for-real-estate-agents": "You sell the house. A robot can ask for the lockbox code. | Which calls to hand over, and why cold lists are not among them.",
+ "/blog/ai-phone-calls-for-recruiters": "Let the robot book the interview. Don't let it hold one. | Logistics for the machine, judgment for you, and the laws in between.",
+ "/blog/ai-phone-calls-for-small-business": "You run a business. You also run its phone. Pick one. | Which calls to give away, the rules for calling customers, and a brief in six lines.",
+ "/blog/how-ai-voice-cloning-works": "How a computer learns your voice in less time than a voicemail. | A model, a short clip, and a code word for your family.",
+ "/blog/how-to-negotiate-a-medical-bill-by-phone": "The hospital sent a number. You may ask about it. | Four things to ask for before you pay, and the words for each.",
+ "/blog/is-ai-cold-calling-legal": "Can a robot cold call for you? Mostly no. | What the FCC said in 2024, which consent you need, and what is still grey.",
+ "/for/appointments": "You pick the Tuesday. It makes the call. | Dentist, vet, hairdresser, garage. What to write, and what to keep.",
+ "/for/bills": "It can ask for the itemized bill. It can't promise a discount. | What a machine may ask a billing office, and where it has to be you.",
+ "/for/busy-people": "Type the errand. Skip the phone call. | One sentence from you, one call from it, one answer back.",
+ "/for/customer-service": "The hold music is not for you. Give it to a machine. | What waits for you today, and what we can't promise yet.",
+ "/for/phone-anxiety": "The call gets made. You never dial. | You type it, it says it, you read the answer.",
+ "/for/real-estate": "You show the house. It asks if the file is clear to close. | Showings, lenders, inspectors. The calls between the calls.",
+ "/for/recruiters": "It books the interview. You hold it. | Interview times, start days, reminders. Nothing that judges anybody.",
+ "/for/sales": "No cold calls. The ones you owe. | Callbacks, confirmations, vendors. One at a time, and never from a list.",
+ "/for/small-business": "Give away the calls that eat your day. | Suppliers, landlords, tomorrow's appointments. What to write, and what to keep."
 }

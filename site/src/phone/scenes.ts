@@ -79,7 +79,7 @@ const CHEWS: Move = { what: "jaw", to: 0.8, in: 2.2, after: 0.9, how: "chew" };
 const joke = (world: World, l: string, r: string, note: Note, more: Partial<Beat> = {}): Scene => ({ world, beats: [{ l, r, ...more }], note });
 
 const DOCS = ["Docs", "https://docs.blueboxphone.com"] as const;
-const WELCOME = ["Your call is important to somebody else now.", "Bluebox is an AI that makes your phone calls, from your own number.", DOCS] as const;
+const WELCOME = ["Your call is important to somebody else now.", "Bluebox makes your phone calls in your own voice, from your own number.", DOCS] as const;
 
 export const MENU: Scene = {
   world: blue,
