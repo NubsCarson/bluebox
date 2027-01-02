@@ -80,7 +80,7 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     expect(manifest.display).toBe("standalone");
     // eslint-disable-next-line design-system/no-literal-colors -- PWA manifest.webmanifest theme_color matches Bluebox cobalt
     expect(manifest.theme_color).toBe("#0037ff");
-    expect(manifest.start_url).toBe("/phone");
+    expect(manifest.start_url).toBe("/");
     expect(manifest.icons.length).toBeGreaterThan(0);
 
     const html = fs.readFileSync(path.join(consoleRoot, "index.html"), "utf8");

@@ -2,7 +2,7 @@
   "name": "Bluebox",
   "short_name": "Bluebox",
   "description": "Tell Bluebox what you need. It calls, talks in your voice, and tells you what they said.",
-  "start_url": "/phone",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#070a14",

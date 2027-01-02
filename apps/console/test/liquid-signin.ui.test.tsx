@@ -81,12 +81,15 @@ describe("Liquid Glass App Shell, Sign-In, Waitlist, Plans, and 404", () => {
     const html = fs.readFileSync(path.join(consoleRoot, "index.html"), "utf8");
     expect(html).toContain('property="og:image" content="https://blueboxphone.com/og-card.png"');
     expect(html).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html).toContain('rel="canonical" href="https://blueboxphone.com/"');
     expect(html).toContain('rel="apple-touch-icon"');
     expect(html).toContain('rel="manifest" href="/manifest.webmanifest"');
 
     const manifest = JSON.parse(fs.readFileSync(path.join(consoleRoot, "public/manifest.webmanifest"), "utf8")) as {
+      readonly start_url: string;
       readonly icons: readonly { readonly src: string; readonly sizes: string }[];
     };
+    expect(manifest.start_url).toBe("/");
     expect(manifest.icons.map((icon) => icon.src)).toEqual(expect.arrayContaining(["/favicon.svg", "/icon-192.png", "/icon-512.png"]));
 
     for (const file of ["public/favicon.svg", "public/apple-touch-icon.png", "public/icon-192.png", "public/icon-512.png", "public/handset/body.webp", "public/handset/hand.webp"]) {
