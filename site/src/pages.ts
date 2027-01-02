@@ -18,8 +18,8 @@ export interface PageInfo {
 
 const PAPERS: PageInfo = { path: "/blog", kind: "paper", key: "5", title: "Things to read on hold. Bluebox", about: "Honest advice about phone calls nobody wants to make." };
 export const PAGES: readonly PageInfo[] = [
-  { path: "/", kind: "room", key: "9", title: "Bluebox: AI that makes your phone calls for you", about: `Say who to call. An AI calls, from your own number. ${FIRST} ${IS_OPEN ? "It starts in the US." : "Not open yet."}` },
-  { path: "/call", kind: "room", key: "1", title: "Hear a call: an AI phones the gym, the plumber and Kyle", about: "Slide to call and listen. Three example calls by our AI: the gym, the plumber, and Kyle. All made up, nobody was called." },
+  { path: "/", kind: "room", key: "9", title: "Bluebox: phone calls in your own voice, from your own number", about: `Say who to call. Bluebox calls in your own voice, from your own number. ${FIRST} ${IS_OPEN ? "It starts in the US." : "Not open yet."}` },
+  { path: "/call", kind: "room", key: "1", title: "Hear a call: Dave phones the gym, the plumber and Jess", about: "Slide to call and listen. Three example calls in the caller's own voice: the gym, the plumber, and Jess. All made up, nobody was called." },
   { path: "/dave", kind: "room", key: "3", title: "Dave made his own phone calls. A short, sad film", about: "Dave wanted to cancel the gym. He has been on hold since 1997. The story of a man, a phone and a lot of pan flute. Don't be Dave." },
   PAPERS,
   {
@@ -79,7 +79,7 @@ export const KEYS: readonly Key[] = [
   { key: "#", name: "Get in line" },
 ];
 
-const OF_THE_APP = new Set(["account", "approve", "billing", "calls", "console", "create", "desk", "developers", "keys", "line", "mac", "plans", "privacy", "run", "set-up", "sign-in", "terms", "voice"]);
+const OF_THE_APP = new Set(["account", "approve", "billing", "calls", "console", "create", "desk", "developers", "keys", "line", "mac", "plans", "privacy", "run", "set-up", "sign-in", "terms", "try-your-voice", "voice"]);
 export const isOfTheApp = (path: string) => OF_THE_APP.has(path.split("/")[1] ?? "");
 
 export const roomOf = (page: PageInfo) => (page.kind === "paper" ? "/blog" : page.path);

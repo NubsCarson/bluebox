@@ -1,7 +1,5 @@
 import { Fragment, useCallback, useRef, useState } from "react";
 
-import { Go } from "../../Go.tsx";
-import { FIRST_CALL } from "../../pages.ts";
 import { href } from "../../place.ts";
 import type { House } from "../../room.ts";
 import { IS_OPEN } from "../../today.ts";
@@ -11,8 +9,8 @@ import { Pile, type Said } from "./pile.ts";
 import { NoWebGL } from "./render.ts";
 import "./pile.css";
 
-const LINE = ["Say who to call and what you want.", "Our AI calls, from your own number. You don't."] as const;
-const FACTS = [...FIRST_CALL, ...(IS_OPEN ? [] : ["Not open yet."])];
+const LINE = ["Call in your own voice, from your own number.", "Say who to call and what you want. You never pick up."] as const;
+const FACTS = IS_OPEN ? [] : ["Not open yet."];
 
 function shrink(p: HTMLParagraphElement | null) {
   if (!p?.firstChild) return;
@@ -32,7 +30,6 @@ export default function Front({ house }: { readonly house: House }) {
   const [told, setTold] = useState("");
   const [over, setOver] = useState(false);
   const [plain, setPlain] = useState(false);
-  const [wrote, setWrote] = useState(false);
   const isLifted = useTold(house.lifted);
 
   const show = useCallback((stage: HTMLElement | null) => {
@@ -52,7 +49,7 @@ export default function Front({ house }: { readonly house: House }) {
       try {
         const pile = new Pile(
           { stage, canvas, strip, speech, input, pills: pillsRef.current },
-          { say: setSaid, tell: setTold, end: setOver, wrote: () => setWrote(true), broken: () => setPlain(true) },
+          { say: setSaid, tell: setTold, end: setOver, wrote: () => undefined, broken: () => setPlain(true) },
           calm.matches,
         );
         now = pile;
@@ -80,7 +77,7 @@ export default function Front({ house }: { readonly house: House }) {
     <main ref={show} className="pile" data-in-house="" data-plain={plain || undefined} data-early={(!plain && !play) || undefined}>
       <canvas ref={canvasRef} aria-hidden="true" />
       <h1 className={plain ? "plain-title" : play ? "bb-only" : "early-title"}>Never make a phone call again.</h1>
-      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call, from your own number, says for whom it calls, and comes back with the answer. If they ask, it says it&apos;s an AI. Only your mother you call yourself.</p>
+      <p className="bb-only">The calls you have been putting off lie on the headline and press it flat: the gym, the dentist, the vet, the landlord, the insurance. Throw one at the blue phone. Bluebox makes the call in your own voice, from your own number, says for whom it calls, and comes back with the answer. If they ask, it says it&apos;s an AI. Only your mother you call yourself.</p>
       <div ref={speechRef} className="speech" data-who={said?.who} data-on={said && !isLifted ? "" : undefined} aria-live="polite">
         {said ? <p key={said.text} ref={shrink}>{said.text}</p> : null}
         {said?.hang ? (
@@ -137,11 +134,13 @@ export default function Front({ house }: { readonly house: House }) {
               Put it all off again
             </button>
           ) : (
-            <button type="button" className="again" onClick={() => play?.mine()}>
-              {wrote ? "Throw another" : "Throw your own"}
-            </button>
+            <a className="again" href="/try-your-voice">
+              Clone your voice
+            </a>
           )}
-          <Go />
+          <a className="bb-go" href="/sign-in">
+            Sign up
+          </a>
         </div>
       </div>
     </main>

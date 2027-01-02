@@ -30,7 +30,7 @@
     },
     {
       "never": "\\b(?:it is|it's) (?:completely |totally )?legal\\b",
-      "why": "Only a lawyer may say that."
+      "why": "No flat promise that using Bluebox is legal. Say what the law or the regulator says, with its source from facts.json, and that this is not advice from a lawyer."
     },
     {
       "never": "\\bcancels? (?:any|every) (?:gym|subscription|contract)",
@@ -168,13 +168,8 @@
   "everywhere": [
     {
       "fact": "first-call",
-      "on": [
-        "/",
-        "/prices",
-        "/get",
-        "/llms.txt"
-      ],
-      "why": "The same sentence everywhere, also in the description for search engines."
+      "on": ["/prices", "/get", "/llms.txt"],
+      "why": "The same sentence wherever the price is told. The front page keeps it in its description for search engines only."
     }
   ],
   "never": [
@@ -187,6 +182,13 @@
       "why": "One plan since December 31, 2026: $9.99 a month, and no \"from\"."
     }
   ],
+  "law": {
+    "names": "\\b(?:[Ll]aws?|Act|FCC|FTC|CFPB|HIPAA|[Cc]ourts?|[Rr]uling|[Rr]egulators?|[Ss]tatutes?)\\b",
+    "rules": "\\b(?:allow\\w*|bars?|barred|bans?|banned|forbids?|forbidden|may|must|needs?|wants?|requires?|has to|have to|can sue|struck|counts?|consent|fines?)\\b",
+    "flat": "\\b(?:illegal|legal(?! aid)|legally|against the rules)\\b",
+    "notAdvice": "\\bnot advice from a lawyer\\b|\\bwe are not lawyers\\b",
+    "why": "A page may say what a law or a regulator allows or forbids without a lawyer reading it first. Each such paragraph names its source from facts.json, and the page says once that it is not advice from a lawyer."
+  },
   "planned": "\\b(?:planned|plan(?:s|ned)? (?:are|is)|not open|once it is open|not for sale|Nothing is for sale|when it opens)\\b",
   "old": [
     {

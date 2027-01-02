@@ -40,7 +40,7 @@ describe("The pages as files, before anything runs", () => {
 
   test("The front page says without a click what it is, what it costs and whether it is open, and /get says what it needs", () => {
     const words = textOf(pages.get("/") ?? "");
-    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then $9.99 a month (planned).", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
+    for (const fact of ["Call in your own voice, from your own number", "Clone your voice", "Sign up", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
     expect(textOf(pages.get("/get") ?? "")).toContain("an iPhone and a Mac with an Apple chip");
   });
 
@@ -50,7 +50,7 @@ describe("The pages as files, before anything runs", () => {
 
   test("There is one way to get in line: the same button on every page, and one field behind it", () => {
     for (const [path, html] of pages) {
-      expect([path, html.includes('href="/get"')]).toEqual([path, true]);
+      expect([path, html.includes(path === "/" ? 'href="/sign-in"' : 'href="/get"')]).toEqual([path, true]);
       expect([path, (html.match(/type="email"/g) ?? []).length]).toEqual([path, path === "/get" ? 1 : 0]);
       expect([path, textOf(html).includes("Get Bluebox")]).toEqual([path, IS_OPEN && /^\/(?:blog|for)\//.test(path)]);
     }

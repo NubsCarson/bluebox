@@ -76,6 +76,20 @@ export function plan({ today }) {
   });
 }
 
+export function aboutTheLaw(page, facts, rule) {
+  const [names, rules, flat] = [new RegExp(rule.names), new RegExp(rule.rules, "i"), new RegExp(rule.flat, "i")];
+  const plain = (line) => line.replace(/\{\{[^}]*\}\}/g, "").replace(/\]\([^)]*\)/g, "]");
+  const speaks = (line) => plain(line).split(/(?<=[.!?:]["”]?)\s+/).filter((sentence) => flat.test(sentence) || (names.test(sentence) && rules.test(sentence)));
+  const sourced = (line) => [...line.matchAll(/\{\{[\^=]?([\w-]+)\}\}/g)].some(([, key]) => facts.theirs[key] !== undefined);
+  const text = `${page.lead ?? ""}\n${page.body}`;
+  const said = text.split("\n").filter((line) => !/^(?:## |Q: |::: )/.test(line)).map((line) => ({ line, first: speaks(line)[0] })).filter(({ first }) => first !== undefined);
+  if (said.length === 0) return [];
+  return [
+    ...said.filter(({ line }) => !sourced(line)).map(({ first }) => `says what the law allows or forbids and names no source: "${first.trim().slice(0, 110)}". Put a fact from facts.json into the same paragraph`),
+    ...(new RegExp(rule.notAdvice, "i").test(text) ? [] : [`says what the law allows or forbids ("${said[0].first.trim().slice(0, 80)}") and does not say that it is not advice from a lawyer`]),
+  ];
+}
+
 export function withoutLostSentences(text, known) {
   return text.replace(/(^|[.!?:}] )\[[^\]]+\]\((\/[^)\s]*)\)\. ?/g, (all, before, href) => (known(href.split(/[?#]/)[0] || "/") === false ? before : all)).trimEnd();
 }
@@ -330,6 +344,8 @@ function footer(site) {
   const groups = [
     ["Bluebox", [["/call", "1 Hear a call"], ["/prices", "2 Prices"], ["/dave", "3 Hold music"], ["/blog", "5 Things to read on hold"], ["/how", "6 Who, what, go"], ["/truth", "* The truth"], ["/get", "# Get in line"]]],
     ["Does it work for me?", [["/for/your-first-call", "Your first call is free"], ["/for/your-own-voice", "Your own voice"], ["/for/deaf-and-hard-of-hearing", "Deaf and hard of hearing"], ["/for/calling-for-a-parent", "Calling for a parent"], ["/for/english-is-my-second-language", "English is my second language"]]],
+    ["Calls it takes", [["/for/phone-anxiety", "Phone anxiety"], ["/for/appointments", "Appointments"], ["/for/bills", "Bills"], ["/for/customer-service", "Waiting on hold"], ["/for/busy-people", "Busy people"]]],
+    ["For work", [["/for/small-business", "Small business"], ["/for/sales", "Sales"], ["/for/real-estate", "Real estate"], ["/for/recruiters", "Recruiters"]]],
     ["The rest", [["/privacy", "Privacy"], ["/terms", "Terms"]]],
   ];
   return `<footer class="foot"><nav aria-label="Footer">${groups
@@ -366,17 +382,16 @@ function article(page, site) {
   const body = writer.blocks(page.body);
   const lead = page.lead === undefined ? "" : `<p class="lead">${writer.inline(page.lead)}</p>`;
   const next = page.next.map((address) => site.pages.find((other) => other.path === address)).filter((other) => other !== undefined && site.known(other.path));
-  const when = `Checked ${day(page.updated)}`;
   return `<article>
 ${page.kind === "post" ? `<p class="way"><a href="/blog">Blog</a></p>\n` : ""}<h1>${page.h1.replace(/([.?!]) (?=\S+( \S+){0,4}$)/, "$1 <span>")}${/[.?!] (?=\S+( \S+){0,4}$)/.test(page.h1) ? "</span>" : ""}</h1>
 ${lead}
-<p class="day">${when}${page.weMakeIt === undefined ? "" : `. ${page.weMakeIt}`}</p>
+${page.weMakeIt === undefined ? "" : `<p class="day">${page.weMakeIt}</p>`}
 ${body}
 ${
   writer.sources.length === 0
     ? ""
     : `<section class="sources" aria-labelledby="sources"><h2 id="sources">Where this comes from</h2><ol>${writer.sources
-        .map(({ url, about: what, checked, seen }, index) => `<li id="source-${index + 1}"><a href="${attribute(url)}">${escape(what)}</a>. Checked ${day(checked)}${seen === undefined ? "" : `, ${seen}`}.</li>`)
+        .map(({ url, about: what, seen }, index) => `<li id="source-${index + 1}"><a href="${attribute(url)}">${escape(what)}</a>${seen === undefined ? "" : `. ${seen[0].toUpperCase()}${seen.slice(1)}`}.</li>`)
         .join("")}</ol></section>`
 }
 ${
@@ -400,7 +415,7 @@ function underTheApp(page, site) {
   const writer = new Writer(page, site);
   const lead = page.lead === undefined ? "" : `<p>${writer.inline(page.lead)}</p>`;
   const body = writer.blocks(page.body);
-  const from = writer.sources.map(({ url, about: what, checked }, index) => `<p id="source-${index + 1}"><a href="${attribute(url)}">${escape(what)}</a>. Checked ${day(checked)}.</p>`).join("");
+  const from = writer.sources.map(({ url, about: what }, index) => `<p id="source-${index + 1}"><a href="${attribute(url)}">${escape(what)}</a>.</p>`).join("");
   const text = `<h1>${page.h1}</h1>${lead}${body}${from}`.replace(/<(h1|h2|h3|p|ul|ol)(?=[ >])/g, (_, tag) => `<${tag} class="${CLASSES[tag]}"`);
   return `<div class="flex min-h-screen flex-col text-foreground"><main class="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-8 pb-20 sm:px-6 sm:pt-12">${text}</main></div>`;
 }
@@ -446,7 +461,7 @@ export const waitOf = (page) => {
 
 function blogIndex(site, posts) {
   const list = posts.filter((post) => site.known(post.path)).toReversed();
-  return `<article><h1>Things to read on hold.</h1><p class="lead">You have time. Dave had time, too.</p><ul class="cards posts">${list
+  return `<article><h1>Things to read on hold.</h1><ul class="cards posts">${list
     .map((post) => `<li><a href="${post.path}"><strong>${curly(escape(post.h1))}</strong><span>${curly(escape(post.card))}</span><span class="wait">${waitOf(post)}</span></a></li>`)
     .join("")}</ul><h2 id="for">Does it work for me?</h2><ul class="cards posts">${audiences(site).map((page) => `<li><a href="${page.path}"><strong>${curly(escape(page.h1))}</strong><span>${curly(escape(page.card))}</span></a></li>`).join("")}</ul><p><a href="/feed.xml">The same as a feed</a>, for people who still use a feed reader. We respect you.</p><p class="legal"><a href="/privacy">Privacy</a> <a href="/terms">Terms</a></p></article>`;
 }
@@ -498,6 +513,7 @@ ${lines("post").join("\n")}
 export const APP_ONLY = {
   "/voice": "My voice",
   "/calls": "Calls",
+  "/try-your-voice": "Try your own voice",
   "/developers": "For developers",
   "/mac": "Is this your Mac?",
   "/sign-in": "Sign in",
