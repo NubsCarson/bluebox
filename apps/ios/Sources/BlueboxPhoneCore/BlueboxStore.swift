@@ -7,16 +7,28 @@ public enum AppTab: Hashable, Sendable {
     case numbers
 }
 
+public enum CallRecoveryAction: Equatable, Sendable {
+    case managePlanOnline
+    case getDedicatedNumber
+    case openWebSignIn
+}
+
 @MainActor
 @Observable
 public final class BlueboxStore {
     public var state: MultiCallState
     public var selectedTab: AppTab = .dial
     public var isBusy: Bool = false
+    public var isBootstrapping: Bool = false
     public var bannerError: String?
     public var bannerSuccess: String?
+    public var recoveryAction: CallRecoveryAction?
 
-    // Phone SMS sign-in transient challenge state
+    // Email 6-digit code sign-in transient state
+    public var pendingEmailCodeId: String?
+    public var pendingEmailAddress: String?
+
+    // Phone SMS sign-in transient challenge state (only when `phone_sms_auth == true`)
     public var pendingChallengeId: String?
     public var pendingMaskedPhone: String?
     public var pendingNormalizedPhone: String?
@@ -25,23 +37,31 @@ public final class BlueboxStore {
     public var pendingNumberVerificationId: String?
     public var pendingNumberVerificationE164: String?
 
-    // Checkout URL sheet / safari trigger
-    public var pendingCheckoutURL: URL?
+    // Deep-link prefill for Dialer
+    public var prefillPhone: String?
+    public var prefillTask: String?
+
+    // Web authentication URL trigger (auth only — never checkout/purchase, Apple Guideline 3.1.1 compliant)
+    public var pendingAuthURL: URL?
 
     private let transport: any HTTPTransport
+    private let tokenStore: any SecureTokenStore
     private var pollTask: Task<Void, Never>?
     private var demoTickTask: Task<Void, Never>?
     private var demoScripts: [String: [(CallTurnSpeaker, String)]] = [:]
     private var demoCounter: Int = 10
+    private var hasBootstrapped: Bool = false
 
     private static let baseURLDefaultsKey = "bluebox.apiBaseURL"
     private static let callerNameDefaultsKey = "bluebox.callerName"
 
     public init(
         initialState: MultiCallState? = nil,
-        transport: any HTTPTransport = URLSessionHTTPTransport()
+        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        tokenStore: any SecureTokenStore = KeychainTokenStore()
     ) {
         self.transport = transport
+        self.tokenStore = tokenStore
         if let initialState {
             self.state = initialState
         } else {
@@ -51,15 +71,115 @@ public final class BlueboxStore {
         }
     }
 
-    private func makeClient() throws -> BlueboxAPIClient {
-        try BlueboxAPIClient(baseURLString: state.apiBaseURL, transport: transport)
+    private func makeClient(useStoredAPIKey: Bool = true) throws -> BlueboxAPIClient {
+        let token = useStoredAPIKey ? tokenStore.loadAPIKey() : nil
+        return try BlueboxAPIClient(baseURLString: state.apiBaseURL, bearerToken: token, transport: transport)
     }
 
-    // MARK: - Sign In & Demo Mode
+    // MARK: - Launch Bootstrap & Foreground Refresh
+
+    /// Checks `GET /v1/health` and automatically restores an existing Keychain API Key or `__Host-bluebox` cookie session.
+    public func bootstrapIfNeeded() async {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
+        await bootstrap()
+    }
+
+    public func bootstrap() async {
+        guard !state.session.isDemo else { return }
+        isBootstrapping = true
+        defer { isBootstrapping = false }
+
+        await refreshHealth()
+
+        // 1. Try restoring a persisted Keychain API key (`bbx_key_...`)
+        if let savedKey = tokenStore.loadAPIKey(), !savedKey.isEmpty {
+            do {
+                let client = try BlueboxAPIClient(baseURLString: state.apiBaseURL, bearerToken: savedKey, transport: transport)
+                if state.capabilities.cloudCalls {
+                    let callsRes = try await client.listCalls()
+                    let suffix = String(savedKey.suffix(4))
+                    MultiCallReducer.reduce(&state, action: .signedInAPIKey(label: "API key ••••\(suffix)"))
+                    MultiCallReducer.reduce(&state, action: .syncCalls(open: callsRes.open, summary: callsRes.summary, calls: callsRes.calls))
+                    await refreshNumbersAndWallet()
+                    await refreshVoices()
+                    startLivePolling()
+                    return
+                } else {
+                    let suffix = String(savedKey.suffix(4))
+                    MultiCallReducer.reduce(&state, action: .signedInAPIKey(label: "API key ••••\(suffix)"))
+                    return
+                }
+            } catch let apiError as BlueboxAPIError where apiError.refusalCode == "SIGN_IN" {
+                tokenStore.deleteAPIKey()
+            } catch {
+                // Keep key if transient offline/503, let user retry
+            }
+        }
+
+        // 2. Try restoring an existing `__Host-bluebox` cookie session via `GET /api/cloud/account`
+        do {
+            let client = try makeClient(useStoredAPIKey: false)
+            let account = try await client.fetchAccount()
+            MultiCallReducer.reduce(&state, action: .signedInEmail(account))
+            await refreshAll()
+            startLivePolling()
+        } catch {
+            // Signed out or offline — stay cleanly on Sign-In screen with zero error banner
+        }
+    }
+
+    /// Called when the app returns to foreground (e.g., after managing account online).
+    public func handleSceneBecameActive() async {
+        await refreshHealth()
+        guard state.session.isSignedIn, !state.session.isDemo else { return }
+        await refreshAll()
+    }
+
+    /// Handles `blueboxphone://` deep links (`auth`, `account`, `call`).
+    public func handleDeepLink(_ url: URL) async {
+        guard url.scheme?.lowercased() == "blueboxphone" else { return }
+        let host = (url.host ?? "").lowercased()
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item in
+            item.value.map { (item.name.lowercased(), $0) }
+        })
+
+        switch host {
+        case "auth":
+            if let key = query["key"], !key.isEmpty {
+                await signInWithAPIKey(key)
+            } else {
+                await bootstrap()
+            }
+        case "account", "numbers":
+            selectedTab = .numbers
+            await refreshAll()
+        case "call":
+            if let to = query["to"] { prefillPhone = to }
+            if let task = query["task"] { prefillTask = task }
+            selectedTab = .dial
+        default:
+            await handleSceneBecameActive()
+        }
+    }
+
+    public func refreshHealth() async {
+        do {
+            let client = try makeClient(useStoredAPIKey: false)
+            let health = try await client.fetchHealth()
+            MultiCallReducer.reduce(&state, action: .syncHealth(health))
+        } catch {
+            // Leave prior capabilities intact on transient network failure
+        }
+    }
+
+    // MARK: - Sign In (Email 6-Digit FIRST, API Key / Web Auth, Optional Phone SMS, Subtle Offline Preview)
 
     public func updateAPIBaseURL(_ raw: String) {
         MultiCallReducer.reduce(&state, action: .setAPIBaseURL(raw))
         UserDefaults.standard.set(state.apiBaseURL, forKey: Self.baseURLDefaultsKey)
+        Task { await refreshHealth() }
     }
 
     public func updateCallerName(_ raw: String) {
@@ -76,13 +196,25 @@ public final class BlueboxStore {
         let now = Int(Date().timeIntervalSince1970)
         MultiCallReducer.reduce(&state, action: .enterDemoMode(now: now))
         selectedTab = .dial
-        bannerSuccess = "Offline Demo Mode active · Verified Caller ID unlocked"
+        bannerSuccess = "Offline preview active"
         startDemoHeartbeat()
     }
 
-    public func signOut() {
+    public func signOut() async {
         stopBackgroundTasks()
         clearBanners()
+        let wasDemo = state.session.isDemo
+        let usedAPIKey = state.session.usesAPIKey
+        if !wasDemo {
+            if usedAPIKey {
+                tokenStore.deleteAPIKey()
+            } else if let client = try? makeClient(useStoredAPIKey: false) {
+                try? await client.signOutSession()
+                client.clearSessionCookies()
+            }
+        }
+        pendingEmailCodeId = nil
+        pendingEmailAddress = nil
         pendingChallengeId = nil
         pendingMaskedPhone = nil
         pendingNormalizedPhone = nil
@@ -90,21 +222,118 @@ public final class BlueboxStore {
         MultiCallReducer.reduce(&state, action: .signOut)
     }
 
-    public func requestPhoneCode(rawPhone: String) async {
+    public func requestEmailCode(rawEmail: String) async {
         clearBanners()
-        guard let normalized = PhoneNumberNormalizer.normalizeUSCanada(rawPhone) else {
-            bannerError = PhoneNumberNormalizer.validationMessage(for: rawPhone) ?? "Enter a valid US or Canada phone number."
+        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard email.contains("@"), email.contains(".") else {
+            bannerError = "Enter a valid email address."
             return
         }
         isBusy = true
         defer { isBusy = false }
         do {
-            let client = try makeClient()
+            let client = try makeClient(useStoredAPIKey: false)
+            let res = try await client.startEmailSignIn(email: email)
+            pendingEmailCodeId = res.codeId
+            pendingEmailAddress = email
+            bannerSuccess = "6-digit sign-in code sent to \(email)"
+        } catch let error as BlueboxAPIError where error.refusalCode == "ROBOT_CHECK" {
+            bannerError = "Browser verification is required for this sign-in. Use Web / Passkey Sign-In or connect an API key below."
+            recoveryAction = .openWebSignIn
+        } catch {
+            bannerError = error.localizedDescription
+        }
+    }
+
+    public func verifyEmailCode(_ rawCode: String, agreed: Bool) async {
+        clearBanners()
+        let digits = rawCode.filter(\.isNumber)
+        guard digits.count == 6 else {
+            bannerError = "Enter the 6-digit code from your email."
+            return
+        }
+        guard let codeId = pendingEmailCodeId else {
+            bannerError = "Request a sign-in code first."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let client = try makeClient(useStoredAPIKey: false)
+            let account = try await client.verifyEmailSignIn(codeId: codeId, code: digits, agreedVersion: agreed ? 1 : nil)
+            tokenStore.deleteAPIKey()
+            MultiCallReducer.reduce(&state, action: .signedInEmail(account))
+            pendingEmailCodeId = nil
+            pendingEmailAddress = nil
+            selectedTab = .dial
+            bannerSuccess = "Signed in as \(account.email)"
+            await refreshHealth()
+            await refreshAll()
+            startLivePolling()
+        } catch {
+            bannerError = error.localizedDescription
+        }
+    }
+
+    public func resetEmailChallenge() {
+        pendingEmailCodeId = nil
+        pendingEmailAddress = nil
+        clearBanners()
+    }
+
+    public func signInWithAPIKey(_ rawKey: String) async {
+        clearBanners()
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 12 else {
+            bannerError = "Paste your full Bluebox API key (starts with bbx_key_)."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let client = try BlueboxAPIClient(baseURLString: state.apiBaseURL, bearerToken: trimmed, transport: transport)
+            await refreshHealth()
+            if state.capabilities.cloudCalls {
+                let callsRes = try await client.listCalls()
+                tokenStore.saveAPIKey(trimmed)
+                let suffix = String(trimmed.suffix(4))
+                MultiCallReducer.reduce(&state, action: .signedInAPIKey(label: "API key ••••\(suffix)"))
+                MultiCallReducer.reduce(&state, action: .syncCalls(open: callsRes.open, summary: callsRes.summary, calls: callsRes.calls))
+                selectedTab = .dial
+                bannerSuccess = "Connected with API key (••••\(suffix))"
+                await refreshNumbersAndWallet()
+                await refreshVoices()
+                startLivePolling()
+            } else {
+                tokenStore.saveAPIKey(trimmed)
+                let suffix = String(trimmed.suffix(4))
+                MultiCallReducer.reduce(&state, action: .signedInAPIKey(label: "API key ••••\(suffix)"))
+                selectedTab = .dial
+                bannerSuccess = "Connected with API key (••••\(suffix))"
+            }
+        } catch {
+            bannerError = error.localizedDescription
+        }
+    }
+
+    public func requestPhoneCode(rawPhone: String) async {
+        clearBanners()
+        guard let normalized = PhoneNumberNormalizer.normalizeUS(rawPhone) else {
+            bannerError = PhoneNumberNormalizer.validationMessage(for: rawPhone) ?? "Enter a valid US phone number."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let client = try makeClient(useStoredAPIKey: false)
             let response = try await client.startPhoneSignIn(phone: normalized)
             pendingChallengeId = response.challengeId
             pendingMaskedPhone = response.phoneMasked
             pendingNormalizedPhone = normalized
             bannerSuccess = "6-digit SMS code sent to \(response.phoneMasked)"
+        } catch let error as BlueboxAPIError where error.refusalCode == "ROBOT_CHECK" {
+            bannerError = "Phone sign-in requires browser verification. Use Email or Web Sign-In."
+            recoveryAction = .openWebSignIn
         } catch {
             bannerError = error.localizedDescription
         }
@@ -124,16 +353,18 @@ public final class BlueboxStore {
         isBusy = true
         defer { isBusy = false }
         do {
-            let client = try makeClient()
+            let client = try makeClient(useStoredAPIKey: false)
             let verified = try await client.verifyPhoneSignIn(challengeId: challengeId, code: digits)
+            tokenStore.deleteAPIKey()
             MultiCallReducer.reduce(&state, action: .signedInLive(verified, verifiedE164: pendingNormalizedPhone))
             pendingChallengeId = nil
             pendingMaskedPhone = nil
             pendingNormalizedPhone = nil
             selectedTab = .dial
             bannerSuccess = verified.verifiedCallerIdReady
-                ? "Signed in · Verified Caller ID (\(verified.verifiedCallerId)) unlocked"
+                ? "Signed in · Verified Caller ID (\(verified.verifiedCallerId)) ready"
                 : "Signed in to Bluebox Cloud Phone"
+            await refreshHealth()
             await refreshAll()
             startLivePolling()
         } catch {
@@ -148,17 +379,19 @@ public final class BlueboxStore {
         clearBanners()
     }
 
-    // MARK: - Composer Queue & Parallel Dialing
+    /// Opens the Bluebox web sign-in page for Passkey / Turnstile authentication only (no checkout/pricing).
+    public var webSignInURL: URL? {
+        let base = BlueboxAPIClient.sanitizeBaseURLString(state.apiBaseURL)
+        return URL(string: "\(base)/sign-in")
+    }
+
+    // MARK: - Composer & Dialing (Truthful: 1 active call at a time, US only)
 
     @discardableResult
-    public func addTarget(rawPhone: String, label: String) -> Bool {
+    public func setTarget(rawPhone: String, label: String) -> Bool {
         clearBanners()
-        guard let e164 = PhoneNumberNormalizer.normalizeUSCanada(rawPhone) else {
-            bannerError = PhoneNumberNormalizer.validationMessage(for: rawPhone) ?? "Invalid US/Canada number."
-            return false
-        }
-        if state.queuedTargets.contains(where: { $0.e164 == e164 }) {
-            bannerError = "\(PhoneNumberNormalizer.formatDisplay(e164)) is already in your batch."
+        guard let e164 = PhoneNumberNormalizer.normalizeUS(rawPhone) else {
+            bannerError = PhoneNumberNormalizer.validationMessage(for: rawPhone) ?? "Invalid US phone number."
             return false
         }
         let target = QueuedCallTarget(label: label.trimmingCharacters(in: .whitespacesAndNewlines), e164: e164)
@@ -170,17 +403,24 @@ public final class BlueboxStore {
         MultiCallReducer.reduce(&state, action: .removeQueuedTarget(id: id))
     }
 
-    public func applyPreset(_ preset: CallPreset) -> String {
+    public func applyPreset(_ preset: CallPreset) -> (phone: String, label: String, task: String) {
         clearBanners()
         MultiCallReducer.reduce(&state, action: .replaceQueuedTargets(preset.targets))
-        MultiCallReducer.reduce(&state, action: .selectVoice(preset.recommendedVoiceId))
-        return preset.task
+        if state.availableVoices.contains(where: { $0.id == preset.recommendedVoiceId }) {
+            MultiCallReducer.reduce(&state, action: .selectVoice(preset.recommendedVoiceId))
+        }
+        let first = preset.targets.first
+        return (
+            phone: first.map { PhoneNumberNormalizer.formatDisplay($0.e164) } ?? "",
+            label: first?.label ?? "",
+            task: preset.task
+        )
     }
 
-    /// Launches 1 or many parallel outbound calls simultaneously (`POST /api/cloud/calls` in parallel).
-    public func launchParallelCalls(
-        directRawPhone: String,
-        directLabel: String,
+    /// Places a single outbound Cloud Phone call (`POST /api/cloud/calls` or `/v1/calls`).
+    public func placeCall(
+        rawPhone: String,
+        label: String,
         task: String
     ) async -> Bool {
         clearBanners()
@@ -190,20 +430,24 @@ public final class BlueboxStore {
             return false
         }
 
-        var targets = state.queuedTargets
-        let trimmedDirect = directRawPhone.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedDirect.isEmpty {
-            guard let e164 = PhoneNumberNormalizer.normalizeUSCanada(trimmedDirect) else {
-                bannerError = PhoneNumberNormalizer.validationMessage(for: trimmedDirect) ?? "Invalid phone number."
+        let target: QueuedCallTarget
+        let trimmedPhone = rawPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPhone.isEmpty {
+            guard let e164 = PhoneNumberNormalizer.normalizeUS(trimmedPhone) else {
+                bannerError = PhoneNumberNormalizer.validationMessage(for: trimmedPhone) ?? "Invalid US phone number."
                 return false
             }
-            if !targets.contains(where: { $0.e164 == e164 }) {
-                targets.append(QueuedCallTarget(label: directLabel.trimmingCharacters(in: .whitespacesAndNewlines), e164: e164))
-            }
+            target = QueuedCallTarget(label: label.trimmingCharacters(in: .whitespacesAndNewlines), e164: e164)
+        } else if let queued = state.queuedTargets.first {
+            target = queued
+        } else {
+            bannerError = "Enter a valid 10-digit US phone number to call."
+            return false
         }
 
-        guard !targets.isEmpty else {
-            bannerError = "Add at least one US/Canada phone number to call."
+        if !state.activeCalls.isEmpty {
+            bannerError = "Bluebox places 1 call at a time. Hang up or wait for your active call to finish."
+            selectedTab = .live
             return false
         }
 
@@ -212,130 +456,104 @@ public final class BlueboxStore {
 
         if state.session.isDemo {
             let now = Int(Date().timeIntervalSince1970)
-            let fromNumber = state.activeOutboundCallerId ?? "+14155550199"
+            let fromNumber = state.activeOutboundCallerId ?? "+14155550120"
             let caller = state.callerName.isEmpty ? "Alex" : state.callerName
             let opening = BlueboxCallPolicy.openingLine(direction: .outbound, callerName: caller)
-
-            for (offset, target) in targets.enumerated() {
-                demoCounter += 1
-                let callId = "call_demo_batch_\(demoCounter)"
-                let record = CloudCallRecord(
-                    id: callId,
-                    accountId: "acc_demo_bluebox",
-                    direction: .outbound,
-                    carrier: .telnyx,
-                    fromNumber: fromNumber,
-                    toNumber: target.e164,
-                    callerName: caller,
-                    task: trimmedTask,
-                    voice: state.selectedVoiceId,
-                    status: offset == 0 ? .talking : .ringing,
-                    carrierCallId: "tnx_demo_\(demoCounter)",
-                    reservedMicros: 900_000,
-                    chargedMicros: 0,
-                    seconds: offset == 0 ? 4 : 0,
-                    maxSeconds: 600,
-                    day: now / 86_400,
-                    broke: false,
-                    ending: false,
-                    result: "",
-                    createdAt: now + offset,
-                    endedAt: nil,
-                    turns: offset == 0 ? [
-                        CallTurn(who: .them, words: "\(target.displayName), how can I help?"),
-                        CallTurn(who: .bluebox, words: "\(opening) \(trimmedTask)"),
-                    ] : [],
-                    targetLabel: target.displayName
-                )
-                MultiCallReducer.reduce(&state, action: .upsertCall(record))
-                demoScripts[callId] = buildDemoScript(for: target, opening: opening, task: trimmedTask, alreadyOpened: offset == 0)
-            }
-
+            demoCounter += 1
+            let callId = "call_demo_\(demoCounter)"
+            let record = CloudCallRecord(
+                id: callId,
+                accountId: "acc_demo_bluebox",
+                direction: .outbound,
+                carrier: .telnyx,
+                fromNumber: fromNumber,
+                toNumber: target.e164,
+                callerName: caller,
+                task: trimmedTask,
+                voice: state.selectedVoiceId,
+                status: .ringing,
+                carrierCallId: "tnx_demo_\(demoCounter)",
+                reservedMicros: 900_000,
+                chargedMicros: 0,
+                seconds: 0,
+                maxSeconds: 600,
+                day: now / 86_400,
+                broke: false,
+                ending: false,
+                result: "",
+                createdAt: now,
+                endedAt: nil,
+                turns: [],
+                targetLabel: target.displayName
+            )
+            MultiCallReducer.reduce(&state, action: .upsertCall(record))
+            demoScripts[callId] = buildDemoScript(for: target, opening: opening, task: trimmedTask)
             MultiCallReducer.reduce(&state, action: .clearQueuedTargets)
             selectedTab = .live
-            bannerSuccess = targets.count == 1
-                ? "Dialing \(targets[0].displayName)…"
-                : "Launched \(targets.count) parallel Cloud Phone calls!"
+            bannerSuccess = "Preview dialing \(target.displayName)…"
             startDemoHeartbeat()
             return true
         }
 
-        // Live mode: dispatch all calls concurrently
+        // Live mode
         do {
             let client = try makeClient()
             let caller = state.callerName.trimmingCharacters(in: .whitespacesAndNewlines)
             let fromNumber = state.activeOutboundCallerId
-            let voice = state.selectedVoiceId
+            let voice = state.availableVoices.contains(where: { $0.id == state.selectedVoiceId })
+                ? state.selectedVoiceId
+                : (state.availableVoices.first?.id ?? "ready_skylar")
             let now = Int(Date().timeIntervalSince1970)
 
-            var launchedCount = 0
-            var failures: [String] = []
-
-            await withTaskGroup(of: (QueuedCallTarget, Result<StartOutboundCallResponse, Error>).self) { group in
-                for target in targets {
-                    group.addTask {
-                        let req = StartOutboundCallRequest(
-                            to: target.e164,
-                            task: trimmedTask,
-                            callerName: caller,
-                            from: fromNumber,
-                            voice: voice
-                        )
-                        do {
-                            let res = try await client.startOutboundCall(req)
-                            return (target, .success(res))
-                        } catch {
-                            return (target, .failure(error))
-                        }
-                    }
-                }
-
-                for await (target, result) in group {
-                    switch result {
-                    case .success(let res):
-                        launchedCount += 1
-                        let record = CloudCallRecord(
-                            id: res.callId,
-                            accountId: "",
-                            direction: .outbound,
-                            carrier: res.carrier,
-                            fromNumber: res.fromNumber,
-                            toNumber: res.toNumber,
-                            callerName: caller,
-                            task: trimmedTask,
-                            voice: voice,
-                            status: .ringing,
-                            carrierCallId: res.carrierCallId,
-                            reservedMicros: 900_000,
-                            createdAt: now,
-                            targetLabel: target.displayName
-                        )
-                        MultiCallReducer.reduce(&state, action: .upsertCall(record))
-                    case .failure(let error):
-                        failures.append("\(target.displayName): \(error.localizedDescription)")
-                    }
-                }
-            }
-
-            if launchedCount > 0 {
-                MultiCallReducer.reduce(&state, action: .clearQueuedTargets)
-                selectedTab = .live
-                bannerSuccess = launchedCount == 1
-                    ? "Call placed via Bluebox Cloud Phone."
-                    : "Placed \(launchedCount) parallel calls."
-            }
-            if !failures.isEmpty {
-                bannerError = failures.joined(separator: " · ")
-            }
+            let res = try await client.startOutboundCall(
+                StartOutboundCallRequest(
+                    to: target.e164,
+                    task: trimmedTask,
+                    callerName: caller,
+                    from: fromNumber,
+                    voice: voice
+                )
+            )
+            let record = CloudCallRecord(
+                id: res.callId,
+                accountId: "",
+                direction: .outbound,
+                carrier: res.carrier,
+                fromNumber: res.fromNumber,
+                toNumber: res.toNumber,
+                callerName: caller,
+                task: trimmedTask,
+                voice: voice,
+                status: .ringing,
+                carrierCallId: res.carrierCallId,
+                reservedMicros: 900_000,
+                createdAt: now,
+                targetLabel: target.displayName
+            )
+            MultiCallReducer.reduce(&state, action: .upsertCall(record))
+            MultiCallReducer.reduce(&state, action: .clearQueuedTargets)
+            selectedTab = .live
+            bannerSuccess = "Call placed via Bluebox Cloud Phone."
             await refreshCalls()
-            return launchedCount > 0
+            return true
+        } catch let error as BlueboxAPIError {
+            bannerError = error.localizedDescription
+            switch error.refusalCode {
+            case "NO_PLAN", "NO_MONEY":
+                recoveryAction = .managePlanOnline
+            case "CALLER_ID_REQUIRED":
+                recoveryAction = .getDedicatedNumber
+            default:
+                break
+            }
+            return false
         } catch {
             bannerError = error.localizedDescription
             return false
         }
     }
 
-    // MARK: - Live Call Actions (Hang Up, DTMF, Simulated Inbound)
+    // MARK: - Live Call Actions (Hang Up, DTMF, Demo Inbound)
 
     public func hangUp(callId: String) async {
         clearBanners()
@@ -374,18 +592,14 @@ public final class BlueboxStore {
         if state.session.isDemo {
             demoScripts.removeAll()
             MultiCallReducer.reduce(&state, action: .hangUpAllActive(endedAt: Int(Date().timeIntervalSince1970)))
-            bannerSuccess = "Ended \(activeIds.count) active calls."
+            bannerSuccess = "Ended active call."
             return
         }
 
         do {
             let client = try makeClient()
-            await withTaskGroup(of: Void.self) { group in
-                for id in activeIds {
-                    group.addTask {
-                        _ = try? await client.endCall(callId: id)
-                    }
-                }
+            for id in activeIds {
+                _ = try? await client.endCall(callId: id)
             }
             await refreshCalls()
         } catch {
@@ -411,6 +625,9 @@ public final class BlueboxStore {
     public func simulateInboundDemoCall() {
         guard state.session.isDemo else { return }
         clearBanners()
+        if !state.activeCalls.isEmpty {
+            MultiCallReducer.reduce(&state, action: .hangUpAllActive(endedAt: Int(Date().timeIntervalSince1970)))
+        }
         let dedicated = state.dedicatedBlueboxNumber?.e164 ?? "+14155550120"
         let caller = state.callerName.isEmpty ? "Alex" : state.callerName
         let now = Int(Date().timeIntervalSince1970)
@@ -420,7 +637,7 @@ public final class BlueboxStore {
         let incomingCallers: [(String, String, String)] = [
             ("Dr. Patel's Office", "+14155550134", "Calling to confirm your 2 PM appointment tomorrow."),
             ("SF Auto Repair", "+14155550192", "Your car is ready for pickup whenever you're free today."),
-            ("Alex Rivera", "+16505550171", "Hey! Checking if we're still on for coffee at 4."),
+            ("Mission Delivery", "+16505550171", "I'm five minutes out with your package."),
         ]
         let pick = incomingCallers[demoCounter % incomingCallers.count]
 
@@ -456,7 +673,7 @@ public final class BlueboxStore {
         startDemoHeartbeat()
     }
 
-    // MARK: - Numbers & Dedicated $1/mo Toggle
+    // MARK: - Numbers & Dedicated Line Activation (uses existing funded account balance)
 
     public func toggleDedicatedNumber(enabled: Bool, areaCode: String? = nil) async {
         clearBanners()
@@ -484,7 +701,7 @@ public final class BlueboxStore {
                     createdAt: now
                 )
                 MultiCallReducer.reduce(&state, action: .addNumber(dedicated))
-                bannerSuccess = "Dedicated Bluebox line \(PhoneNumberNormalizer.formatDisplay(dedicated.e164)) active ($1/mo)"
+                bannerSuccess = "Dedicated Bluebox line \(PhoneNumberNormalizer.formatDisplay(dedicated.e164)) active."
             } else if let existing = state.dedicatedBlueboxNumber {
                 MultiCallReducer.reduce(&state, action: .removeNumber(id: existing.id))
                 bannerSuccess = "Dedicated Bluebox number released."
@@ -499,11 +716,16 @@ public final class BlueboxStore {
                 let validArea = (cleanArea?.count == 3 && cleanArea?.allSatisfy(\.isNumber) == true) ? cleanArea : nil
                 let res = try await client.provisionDedicatedNumber(areaCode: validArea)
                 MultiCallReducer.reduce(&state, action: .addNumber(res.number))
-                bannerSuccess = "Dedicated line \(PhoneNumberNormalizer.formatDisplay(res.number.e164)) active ($1/mo)"
+                bannerSuccess = "Dedicated line \(PhoneNumberNormalizer.formatDisplay(res.number.e164)) active."
             } else if let existing = state.dedicatedBlueboxNumber {
                 _ = try await client.releaseNumber(numberId: existing.id)
                 MultiCallReducer.reduce(&state, action: .removeNumber(id: existing.id))
                 bannerSuccess = "Dedicated Bluebox line released."
+            }
+        } catch let error as BlueboxAPIError {
+            bannerError = error.localizedDescription
+            if error.refusalCode == "NO_PLAN" || error.refusalCode == "NO_MONEY" {
+                recoveryAction = .managePlanOnline
             }
         } catch {
             bannerError = error.localizedDescription
@@ -512,14 +734,14 @@ public final class BlueboxStore {
 
     public func startAdditionalCallerIdVerification(rawNumber: String, channel: String = "sms") async {
         clearBanners()
-        guard let e164 = PhoneNumberNormalizer.normalizeUSCanada(rawNumber) else {
-            bannerError = PhoneNumberNormalizer.validationMessage(for: rawNumber) ?? "Invalid US/Canada number."
+        guard let e164 = PhoneNumberNormalizer.normalizeUS(rawNumber) else {
+            bannerError = PhoneNumberNormalizer.validationMessage(for: rawNumber) ?? "Invalid US phone number."
             return
         }
         if state.session.isDemo {
             pendingNumberVerificationId = "ver_demo_1"
             pendingNumberVerificationE164 = e164
-            bannerSuccess = "Demo verification code sent to \(PhoneNumberNormalizer.formatDisplay(e164)) (enter any 6 digits)"
+            bannerSuccess = "Preview verification code sent to \(PhoneNumberNormalizer.formatDisplay(e164)) (enter any 6 digits)"
             return
         }
         isBusy = true
@@ -579,55 +801,13 @@ public final class BlueboxStore {
         }
     }
 
-    // MARK: - Plan, Top-Ups & Auto-Refill
-
-    public func buyCheckoutItem(_ item: CloudCheckoutItem) async {
-        clearBanners()
-        if state.session.isDemo {
-            MultiCallReducer.reduce(&state, action: .applyDemoTopUp(item))
-            bannerSuccess = "Demo credited \(item.title) (+\(BlueboxCallPolicy.formatCurrency(micros: item.creditMicros)))"
-            return
-        }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let client = try makeClient()
-            let res = try await client.startCheckout(item: item)
-            if let url = URL(string: res.url) {
-                pendingCheckoutURL = url
-            }
-        } catch {
-            bannerError = error.localizedDescription
-        }
-    }
-
-    public func setAutoRefill(isOn: Bool, limitMicros: Int) async {
-        clearBanners()
-        if state.session.isDemo {
-            MultiCallReducer.reduce(&state, action: .setAutoRefill(isOn: isOn, limitMicros: limitMicros))
-            bannerSuccess = isOn
-                ? "Auto-Refill ON (+$10 when low, cap \(BlueboxCallPolicy.formatCurrency(micros: limitMicros))/mo)"
-                : "Auto-Refill turned OFF"
-            return
-        }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let client = try makeClient()
-            let wallet = try await client.setAutoRefill(on: isOn, limitMicros: limitMicros)
-            MultiCallReducer.reduce(&state, action: .syncWallet(wallet))
-            bannerSuccess = wallet.keepGoing.isOn ? "Auto-Refill updated." : "Auto-Refill turned OFF."
-        } catch {
-            bannerError = error.localizedDescription
-        }
-    }
-
     // MARK: - Refresh & Polling
 
     public func refreshAll() async {
         guard !state.session.isDemo, state.session.isSignedIn else { return }
         await refreshCalls()
         await refreshNumbersAndWallet()
+        await refreshVoices()
     }
 
     public func refreshCalls() async {
@@ -636,6 +816,8 @@ public final class BlueboxStore {
             let client = try makeClient()
             let res = try await client.listCalls()
             MultiCallReducer.reduce(&state, action: .syncCalls(open: res.open, summary: res.summary, calls: res.calls))
+        } catch let error as BlueboxAPIError where error.refusalCode == "NOT_OPEN" {
+            MultiCallReducer.reduce(&state, action: .syncCalls(open: false, summary: state.summary, calls: state.calls))
         } catch {
             bannerError = error.localizedDescription
         }
@@ -645,19 +827,39 @@ public final class BlueboxStore {
         guard !state.session.isDemo, state.session.isSignedIn else { return }
         do {
             let client = try makeClient()
-            async let numbersTask = client.listNumbers()
-            async let walletTask = client.fetchWallet()
-            let (nums, wallet) = try await (numbersTask, walletTask)
-            MultiCallReducer.reduce(&state, action: .syncNumbers(nums.numbers))
-            MultiCallReducer.reduce(&state, action: .syncWallet(wallet))
+            if state.capabilities.cloudCalls {
+                do {
+                    let nums = try await client.listNumbers()
+                    MultiCallReducer.reduce(&state, action: .syncNumbers(nums.numbers))
+                } catch let error as BlueboxAPIError where error.refusalCode == "NOT_OPEN" {
+                    // Cloud calls closed
+                }
+            }
+            if !state.session.usesAPIKey {
+                let wallet = try await client.fetchWallet()
+                MultiCallReducer.reduce(&state, action: .syncWallet(wallet))
+            }
         } catch {
             bannerError = error.localizedDescription
+        }
+    }
+
+    public func refreshVoices() async {
+        guard !state.session.isDemo, state.session.isSignedIn else { return }
+        do {
+            let client = try makeClient()
+            let voicesView = try await client.fetchVoices()
+            let options = voicesView.toVoiceOptions()
+            MultiCallReducer.reduce(&state, action: .syncVoices(options, defaultVoiceId: voicesView.speaksUnasked))
+        } catch {
+            // Keep official ready voices catalog silently
         }
     }
 
     public func clearBanners() {
         bannerError = nil
         bannerSuccess = nil
+        recoveryAction = nil
     }
 
     // MARK: - Background Heartbeats
@@ -668,7 +870,7 @@ public final class BlueboxStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2.5))
                 guard let self, !Task.isCancelled else { break }
-                if self.state.session.isSignedIn && !self.state.session.isDemo {
+                if self.state.session.isSignedIn && !self.state.session.isDemo && self.state.isCloudCallsAvailable {
                     await self.refreshCalls()
                 }
             }
@@ -713,18 +915,15 @@ public final class BlueboxStore {
     private func buildDemoScript(
         for target: QueuedCallTarget,
         opening: String,
-        task: String,
-        alreadyOpened: Bool
+        task: String
     ) -> [(CallTurnSpeaker, String)] {
-        var turns: [(CallTurnSpeaker, String)] = []
-        if !alreadyOpened {
-            turns.append((.them, "\(target.displayName), this is Jordan speaking."))
-            turns.append((.bluebox, "\(opening) \(task)"))
-        }
-        turns.append((.them, "Sure thing — give me one second to check our schedule for today."))
-        turns.append((.them, "We have an opening at 2:30 PM today, dispatch fee is $79 and waived with service."))
-        turns.append((.bluebox, "That's super helpful, thank you! I'll check with \(state.callerName.isEmpty ? "them" : state.callerName) and call right back if they want the 2:30 slot."))
-        return turns
+        [
+            (.them, "\(target.displayName), this is Jordan speaking."),
+            (.bluebox, "\(opening) \(task)"),
+            (.them, "Sure thing — give me one second to check our schedule for today."),
+            (.them, "We have an opening at 2:30 PM today."),
+            (.bluebox, "That's super helpful, thank you! I'll check with \(state.callerName.isEmpty ? "them" : state.callerName) and call right back if they want that slot."),
+        ]
     }
 
     private func stopBackgroundTasks() {

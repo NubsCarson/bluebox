@@ -2,7 +2,7 @@ import Foundation
 
 /// Mirrors `apps/cloud/src/calls/number.vibe` (`readNumber`, `mayDialNumber`) and
 /// `apps/cloud/src/access/phone-auth.vibe` (`maskPhoneNumber`) so client-side
-/// validation and formatting match the verified Cloud Phone backend 1-for-1.
+/// validation and formatting match the verified Cloud Phone backend 1-for-1 (US-only).
 public enum DialedNumberKind: String, Equatable, Sendable, Codable {
     case ordinaryNumber = "OrdinaryNumber"
     case emergencyNumber = "EmergencyNumber"
@@ -26,10 +26,24 @@ public struct DialedNumber: Equatable, Sendable {
 }
 
 public enum PhoneNumberNormalizer {
+    private static let emergencyShortCodes: Set<String> = [
+        "933", "988", "112", "999", "000", "110", "118", "119",
+    ]
+
+    /// Caribbean / non-US NANP + Canadian NANP area codes rejected by US-only `mayBeOffered`.
     private static let abroadAreas: Set<String> = [
+        // Caribbean & Atlantic NANP
         "242", "246", "264", "268", "284", "345", "441", "473", "649",
         "658", "664", "721", "758", "767", "784", "809", "829", "849",
         "868", "869", "876",
+        // Canada NANP (US-only per PR #20 `number.vibe:184`)
+        "204", "226", "236", "249", "250", "263", "289", "306", "343",
+        "354", "365", "367", "368", "382", "387", "403", "416", "418",
+        "428", "431", "437", "438", "450", "468", "474", "506", "514",
+        "519", "548", "579", "581", "584", "587", "604", "613", "639",
+        "647", "672", "683", "705", "709", "742", "753", "778", "780",
+        "782", "807", "819", "825", "867", "873", "879", "902", "905",
+        "942",
     ]
 
     private static let premiumAreas: Set<String> = [
@@ -58,7 +72,7 @@ public enum PhoneNumberNormalizer {
             return DialedNumber(kind: .notANumber, number: "")
         }
 
-        // Emergency / N11 / 988 check
+        // Emergency / N11 / international emergency short codes (`number.vibe:170`)
         if isEmergencyShortCode(plain) {
             return DialedNumber(kind: .emergencyNumber, number: plain)
         }
@@ -103,10 +117,15 @@ public enum PhoneNumberNormalizer {
         readNumber(raw).mayDial
     }
 
-    /// Returns a normalized `+1XXXXXXXXXX` string if and only if the number is dialable US/Canada.
-    public static func normalizeUSCanada(_ raw: String) -> String? {
+    /// Returns a normalized `+1XXXXXXXXXX` string if and only if the number is a dialable US number.
+    public static func normalizeUS(_ raw: String) -> String? {
         let parsed = readNumber(raw)
         return parsed.mayDial ? parsed.number : nil
+    }
+
+    /// Backward-compatible alias forwarding to `normalizeUS`.
+    public static func normalizeUSCanada(_ raw: String) -> String? {
+        normalizeUS(raw)
     }
 
     /// Mirrors `maskPhoneNumber` in `phone-auth.vibe`.
@@ -148,9 +167,9 @@ public enum PhoneNumberNormalizer {
         case .premiumNumber:
             return "Premium-rate numbers cannot be dialed through Bluebox."
         case .abroadNumber:
-            return "Bluebox currently supports ordinary US and Canada numbers (+1)."
+            return "Bluebox currently calls ordinary US phone numbers (+1) only."
         case .notANumber:
-            return "Enter a valid 10-digit US or Canada phone number."
+            return "Enter a valid 10-digit US phone number."
         }
     }
 
@@ -161,6 +180,6 @@ public enum PhoneNumberNormalizer {
     }
 
     private static func isEmergencyShortCode(_ plain: String) -> Bool {
-        plain == "988" || isN11(plain)
+        emergencyShortCodes.contains(plain) || isN11(plain)
     }
 }

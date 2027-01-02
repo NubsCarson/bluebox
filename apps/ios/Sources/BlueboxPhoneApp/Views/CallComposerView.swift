@@ -3,8 +3,8 @@ import BlueboxPhoneCore
 #endif
 import SwiftUI
 
-/// Ultra-clean `Who · What · Go` Cloud Phone dialer with quick presets, voice selector
-/// (Skylar / Jacqueline / Gemma / Daniel / Archie / Your Voice), and parallel multi-call batching.
+/// Ultra-clean single-call `Who · What · Go` Cloud Phone dialer (US only, 1 active call at a time)
+/// synced with real account voices (`GET /api/cloud/voices`) and Apple Guideline 3.1.3(b) compliance.
 public struct CallComposerView: View {
     @Bindable var store: BlueboxStore
     @State private var phoneInput: String = ""
@@ -20,10 +20,16 @@ public struct CallComposerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     statusStrip
-                    presetsRow
-                    whoWhatGoCard
-                    voiceSelectorSection
-                    goActionSection
+
+                    if !store.state.isCloudCallsAvailable {
+                        cloudCallsClosedCard
+                    } else {
+                        setupGuidanceCards
+                        presetsRow
+                        whoWhatGoCard
+                        voiceSelectorSection
+                        goActionSection
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -31,6 +37,10 @@ public struct CallComposerView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(BlueboxTheme.obsidian.ignoresSafeArea())
+            .refreshable {
+                await store.refreshHealth()
+                await store.refreshAll()
+            }
             .navigationTitle("Bluebox")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -41,7 +51,7 @@ public struct CallComposerView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 LivePulseDot(color: BlueboxTheme.callerAmber)
-                                Text("\(store.state.activeCalls.count) Live")
+                                Text("Live Call")
                                     .font(.system(size: 13, weight: .bold))
                                     .foregroundStyle(BlueboxTheme.cream)
                             }
@@ -52,6 +62,20 @@ public struct CallComposerView: View {
                     }
                 }
             }
+            .onAppear(perform: consumePrefillIfPresent)
+            .onChange(of: store.prefillPhone) { _, _ in consumePrefillIfPresent() }
+            .onChange(of: store.prefillTask) { _, _ in consumePrefillIfPresent() }
+        }
+    }
+
+    private func consumePrefillIfPresent() {
+        if let prePhone = store.prefillPhone, !prePhone.isEmpty {
+            phoneInput = prePhone
+            store.prefillPhone = nil
+        }
+        if let preTask = store.prefillTask, !preTask.isEmpty {
+            taskInput = preTask
+            store.prefillTask = nil
         }
     }
 
@@ -61,7 +85,7 @@ public struct CallComposerView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 11, weight: .bold))
-                    Text("DEMO")
+                    Text("PREVIEW")
                         .font(.system(size: 11, weight: .bold))
                 }
                 .foregroundStyle(BlueboxTheme.callerAmber)
@@ -71,9 +95,9 @@ public struct CallComposerView: View {
             }
 
             HStack(spacing: 5) {
-                Image(systemName: "checkmark.shield.fill")
+                Image(systemName: store.state.activeOutboundCallerId != nil ? "checkmark.shield.fill" : "phone.badge.plus")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(BlueboxTheme.verifiedGreen)
+                    .foregroundStyle(store.state.activeOutboundCallerId != nil ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
                 Text(callerIdSummary)
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(BlueboxTheme.cream)
@@ -86,12 +110,103 @@ public struct CallComposerView: View {
 
             Spacer(minLength: 4)
 
-            Text("\(store.state.wallet.estimatedMinutesLeft) min")
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(BlueboxTheme.creamMuted)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(BlueboxTheme.obsidianCard, in: Capsule())
+            if store.state.walletLoaded {
+                Text("\(store.state.wallet.estimatedMinutesLeft) min")
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(BlueboxTheme.obsidianCard, in: Capsule())
+            }
+        }
+    }
+
+    private var cloudCallsClosedCard: some View {
+        BlueboxCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "phone.down.waves.left.and.right")
+                        .font(.system(size: 24))
+                        .foregroundStyle(BlueboxTheme.electricBlueGlow)
+                    Text("Cloud Calls Unavailable")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(BlueboxTheme.cream)
+                }
+
+                Text("Cloud Phone calls are currently turned off on this Bluebox server. Check back shortly or refresh status below.")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+
+                Button {
+                    Task {
+                        await store.refreshHealth()
+                        await store.refreshAll()
+                    }
+                } label: {
+                    Label("Refresh Status", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var setupGuidanceCards: some View {
+        if !store.state.activeCalls.isEmpty {
+            BlueboxCard {
+                HStack(spacing: 12) {
+                    LivePulseDot(color: BlueboxTheme.callerAmber)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("1 call is live right now")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(BlueboxTheme.cream)
+                        Text("Bluebox runs 1 Cloud Call at a time. Open Live Stage to follow or hang up.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(BlueboxTheme.creamMuted)
+                    }
+                    Spacer()
+                    Button("View") {
+                        store.selectedTab = .live
+                    }
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(BlueboxTheme.electricBlue, in: Capsule())
+                }
+            }
+        }
+
+        // Apple Guideline 3.1.3(b): neutral read-only notice — NO payment CTA, NO price, NO external checkout link
+        if !store.state.session.isDemo && store.state.walletLoaded && !store.state.wallet.plan.open {
+            BlueboxCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Plan Required for Cloud Calls", systemImage: "info.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(BlueboxTheme.callerAmber)
+                    Text("An active Bluebox plan is required before placing Cloud Calls. You can manage your Bluebox plan and balance on your account online.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if !store.state.session.isDemo && store.state.activeOutboundCallerId == nil {
+            BlueboxCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Set Up Your Bluebox Number", systemImage: "phone.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(BlueboxTheme.electricBlueGlow)
+                    Text("Activate a dedicated US Bluebox number on the Account tab so businesses see your line and can call you back.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+                    Button {
+                        store.selectedTab = .numbers
+                    } label: {
+                        Text("Open Numbers & Account")
+                    }
+                    .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
+                }
+            }
         }
     }
 
@@ -106,30 +221,25 @@ public struct CallComposerView: View {
                 HStack(spacing: 10) {
                     ForEach(CallPreset.defaults) { preset in
                         Button {
-                            let appliedTask = store.applyPreset(preset)
-                            taskInput = appliedTask
-                            phoneInput = ""
-                            labelInput = ""
+                            let applied = store.applyPreset(preset)
+                            phoneInput = applied.phone
+                            labelInput = applied.label
+                            taskInput = applied.task
                         } label: {
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.title)
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(BlueboxTheme.cream)
-                                    Text(preset.badge)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(preset.targets.count > 1 ? BlueboxTheme.callerAmber : BlueboxTheme.electricBlueGlow)
-                                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preset.title)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(BlueboxTheme.cream)
+                                Text(preset.badge)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(BlueboxTheme.electricBlueGlow)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(BlueboxTheme.obsidianCard, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .strokeBorder(
-                                        preset.targets.count > 1 ? BlueboxTheme.callerAmber.opacity(0.42) : BlueboxTheme.hairline,
-                                        lineWidth: 1
-                                    )
+                                    .strokeBorder(BlueboxTheme.hairline, lineWidth: 1)
                             }
                         }
                         .buttonStyle(.plain)
@@ -147,102 +257,40 @@ public struct CallComposerView: View {
                     HStack {
                         stepBadge("1", title: "Who")
                         Spacer()
-                        if !store.state.queuedTargets.isEmpty {
-                            Text("\(store.state.queuedTargets.count) queued")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(BlueboxTheme.callerAmber)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(BlueboxTheme.callerAmberSoft, in: Capsule())
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        VStack(spacing: 8) {
-                            TextField("Phone number · e.g. (415) 555-0188", text: $phoneInput)
-                                .keyboardType(.phonePad)
-                                .font(.system(size: 16, weight: .medium, design: .monospaced))
-                                .foregroundStyle(BlueboxTheme.cream)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(BlueboxTheme.hairline, lineWidth: 1)
-                                }
-
-                            TextField("Optional name · e.g. Tartine Bistro", text: $labelInput)
-                                .font(.system(size: 14.5))
-                                .foregroundStyle(BlueboxTheme.cream)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(BlueboxTheme.hairline, lineWidth: 1)
-                                }
-                        }
-
-                        Button {
-                            if store.addTarget(rawPhone: phoneInput, label: labelInput) {
-                                phoneInput = ""
-                                labelInput = ""
-                            }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 18, weight: .bold))
-                                Text("Queue")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundStyle(BlueboxTheme.cream)
-                            .frame(width: 62, height: 86)
-                            .background(BlueboxTheme.electricBlueSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(BlueboxTheme.electricBlueGlow.opacity(0.45), lineWidth: 1)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(PhoneNumberNormalizer.normalizeUSCanada(phoneInput) == nil)
-                        .opacity(PhoneNumberNormalizer.normalizeUSCanada(phoneInput) == nil ? 0.4 : 1)
-                        .accessibilityLabel("Add number to parallel call batch")
-                    }
-
-                    if !store.state.queuedTargets.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(store.state.queuedTargets) { target in
-                                HStack(spacing: 10) {
-                                    Image(systemName: "phone.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(BlueboxTheme.electricBlueGlow)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(target.displayName)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(BlueboxTheme.cream)
-                                        Text(PhoneNumberNormalizer.formatDisplay(target.e164))
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(BlueboxTheme.creamMuted)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        store.removeTarget(id: target.id)
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(BlueboxTheme.creamFaint)
-                                    }
-                                    .accessibilityLabel("Remove \(target.displayName)")
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            }
-                        }
-                    } else {
-                        Text("Tip: Tap + Queue to line up 2, 3, or more numbers and dial them simultaneously.")
-                            .font(.system(size: 12.5))
+                        Text("US numbers (+1)")
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(BlueboxTheme.creamFaint)
                     }
+
+                    TextField("US phone number · e.g. (415) 555-0188", text: $phoneInput)
+                        .keyboardType(.phonePad)
+                        .font(.system(size: 16, weight: .medium, design: .monospaced))
+                        .foregroundStyle(BlueboxTheme.cream)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(phoneFieldBorder, lineWidth: 1)
+                        }
+
+                    if !phoneInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let validation = PhoneNumberNormalizer.validationMessage(for: phoneInput) {
+                        Text(validation)
+                            .font(.system(size: 12))
+                            .foregroundStyle(BlueboxTheme.callerAmber)
+                    }
+
+                    TextField("Optional place name · e.g. Tartine Bistro", text: $labelInput)
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(BlueboxTheme.cream)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(BlueboxTheme.hairline, lineWidth: 1)
+                        }
                 }
 
                 Divider().overlay(BlueboxTheme.hairline)
@@ -300,7 +348,7 @@ public struct CallComposerView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(VoiceOption.readyCatalog) { voice in
+                    ForEach(store.state.availableVoices) { voice in
                         let selected = store.state.selectedVoiceId == voice.id
                         Button {
                             store.selectVoice(voice.id)
@@ -334,6 +382,12 @@ public struct CallComposerView: View {
                     }
                 }
             }
+
+            if !store.state.availableVoices.contains(where: \.isOwnVoice) {
+                Text("Your cloned voices from your Bluebox account appear here automatically.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(BlueboxTheme.creamFaint)
+            }
         }
     }
 
@@ -341,9 +395,9 @@ public struct CallComposerView: View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 Task {
-                    let launched = await store.launchParallelCalls(
-                        directRawPhone: phoneInput,
-                        directLabel: labelInput,
+                    let launched = await store.placeCall(
+                        rawPhone: phoneInput,
+                        label: labelInput,
                         task: taskInput
                     )
                     if launched {
@@ -356,8 +410,8 @@ public struct CallComposerView: View {
                     ProgressView().tint(.white)
                 } else {
                     HStack(spacing: 8) {
-                        Image(systemName: effectiveTargetCount > 1 ? "phone.connection.fill" : "phone.fill")
-                        Text(goButtonTitle)
+                        Image(systemName: "phone.fill")
+                        Text("Go · Place Call")
                     }
                 }
             }
@@ -367,38 +421,31 @@ public struct CallComposerView: View {
             HStack(spacing: 6) {
                 Image(systemName: "lock.shield")
                     .font(.system(size: 11.5))
-                Text("Not recorded · Opens naturally: “\(BlueboxCallPolicy.openingLine(direction: .outbound, callerName: store.state.callerName))”")
+                Text("Not recorded · 1 call at a time · Opens naturally: “\(BlueboxCallPolicy.openingLine(direction: .outbound, callerName: store.state.callerName))”")
                     .font(.system(size: 12))
             }
             .foregroundStyle(BlueboxTheme.creamFaint)
         }
     }
 
-    private var effectiveTargetCount: Int {
-        var count = store.state.queuedTargets.count
-        if let direct = PhoneNumberNormalizer.normalizeUSCanada(phoneInput),
-           !store.state.queuedTargets.contains(where: { $0.e164 == direct }) {
-            count += 1
+    private var phoneFieldBorder: Color {
+        if PhoneNumberNormalizer.normalizeUS(phoneInput) != nil {
+            return BlueboxTheme.verifiedGreen.opacity(0.6)
         }
-        return count
+        return BlueboxTheme.hairline
     }
 
     private var canLaunch: Bool {
-        effectiveTargetCount > 0 && !taskInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var goButtonTitle: String {
-        if effectiveTargetCount > 1 {
-            return "Go · Launch \(effectiveTargetCount) Parallel Calls"
-        }
-        return "Go · Place Cloud Phone Call"
+        let hasValidPhone = PhoneNumberNormalizer.normalizeUS(phoneInput) != nil || !store.state.queuedTargets.isEmpty
+        let hasTask = !taskInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasValidPhone && hasTask && store.state.activeCalls.isEmpty
     }
 
     private var callerIdSummary: String {
         if let active = store.state.activeOutboundCallerId {
             return PhoneNumberNormalizer.formatDisplay(active)
         }
-        return store.state.session.phoneMasked ?? "Verified Caller ID"
+        return "No line set"
     }
 
     private func stepBadge(_ num: String, title: String) -> some View {

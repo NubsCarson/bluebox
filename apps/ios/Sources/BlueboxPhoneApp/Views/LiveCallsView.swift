@@ -2,13 +2,19 @@
 import BlueboxPhoneCore
 #endif
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// Live Multi-Call Stage: displays ALL active inbound AND outbound Cloud Phone calls simultaneously,
-/// live transcript bubbles, natural opening (no AI-first opening), "Not recorded" badge,
-/// inline DTMF keypad, and instant `#d3271a` Hang Up controls.
+/// Live Stage & Recent Call History:
+/// - Displays active inbound or outbound Cloud Phone call with live transcript bubbles,
+///   human-friendly voice name, "Not recorded" badge, inline DTMF keypad, and red Hang Up button.
+/// - Expandable Recent Calls cards with full transcript view + Copy & Share controls.
 public struct LiveCallsView: View {
     @Bindable var store: BlueboxStore
     @State private var expandedDTMFCallId: String?
+    @State private var expandedRecentCallIds: Set<String> = []
+    @State private var copiedCallId: String?
 
     public init(store: BlueboxStore) {
         self.store = store
@@ -23,9 +29,6 @@ public struct LiveCallsView: View {
                     if store.state.activeCalls.isEmpty {
                         emptyActiveStage
                     } else {
-                        if store.state.activeCalls.count > 1 {
-                            hangUpAllBar
-                        }
                         ForEach(store.state.activeCalls) { call in
                             activeCallCard(call)
                         }
@@ -97,16 +100,6 @@ public struct LiveCallsView: View {
         }
     }
 
-    private var hangUpAllBar: some View {
-        Button {
-            Task { await store.hangUpAll() }
-        } label: {
-            Label("Hang Up All \(store.state.activeCalls.count) Active Calls", systemImage: "phone.down.fill")
-                .font(.system(size: 14.5, weight: .bold))
-        }
-        .buttonStyle(BlueboxPrimaryButtonStyle(kind: .hangupRed))
-    }
-
     private var emptyActiveStage: some View {
         BlueboxCard {
             VStack(alignment: .leading, spacing: 14) {
@@ -114,12 +107,12 @@ public struct LiveCallsView: View {
                     Image(systemName: "phone.badge.waveform.fill")
                         .font(.system(size: 24))
                         .foregroundStyle(BlueboxTheme.electricBlueGlow)
-                    Text("No active calls right now")
+                    Text("No active call right now")
                         .font(.system(size: 19, weight: .bold, design: .rounded))
                         .foregroundStyle(BlueboxTheme.cream)
                 }
 
-                Text("Queue one or several parallel calls from Dial, or answer incoming calls automatically on your $1/mo Bluebox line.")
+                Text("Start an outbound call from Dial, or let Bluebox answer incoming calls on your dedicated US Bluebox line.")
                     .font(.system(size: 14))
                     .foregroundStyle(BlueboxTheme.creamMuted)
 
@@ -127,7 +120,7 @@ public struct LiveCallsView: View {
                     Button {
                         store.selectedTab = .dial
                     } label: {
-                        Label("Start Calls", systemImage: "phone.arrow.up.right.fill")
+                        Label("Start a Call", systemImage: "phone.arrow.up.right.fill")
                     }
                     .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
 
@@ -151,7 +144,6 @@ public struct LiveCallsView: View {
 
         return BlueboxCard {
             VStack(alignment: .leading, spacing: 14) {
-                // Header row: direction + status + timer + "Not recorded"
                 HStack(alignment: .center, spacing: 8) {
                     HStack(spacing: 6) {
                         LivePulseDot(color: accent)
@@ -179,7 +171,6 @@ public struct LiveCallsView: View {
                         .monospacedDigit()
                 }
 
-                // Target info + voice + Not recorded badge
                 VStack(alignment: .leading, spacing: 4) {
                     Text(call.displayTitle)
                         .font(.system(size: 20, weight: .bold, design: .rounded))
@@ -193,7 +184,7 @@ public struct LiveCallsView: View {
                         Text("·")
                             .foregroundStyle(BlueboxTheme.creamFaint)
 
-                        Text(VoiceOption.displayName(for: call.voice))
+                        Text(VoiceOption.displayName(for: call.voice, catalog: store.state.availableVoices))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(BlueboxTheme.creamMuted)
 
@@ -209,7 +200,6 @@ public struct LiveCallsView: View {
                     }
                 }
 
-                // Live Transcript Bubbles
                 VStack(alignment: .leading, spacing: 8) {
                     if call.turns.isEmpty {
                         HStack(spacing: 8) {
@@ -228,12 +218,10 @@ public struct LiveCallsView: View {
                     }
                 }
 
-                // Inline DTMF keypad toggle (for IVR phone menus)
                 if expandedDTMFCallId == call.id {
                     dtmfKeypad(for: call.id)
                 }
 
-                // Instant Red Hang Up + DTMF Keypad row
                 HStack(spacing: 10) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -352,8 +340,27 @@ public struct LiveCallsView: View {
                 .padding(.top, 6)
 
             ForEach(store.state.recentCalls) { call in
-                BlueboxCard {
-                    VStack(alignment: .leading, spacing: 8) {
+                recentCallCard(call)
+            }
+        }
+    }
+
+    private func recentCallCard(_ call: CloudCallRecord) -> some View {
+        let isExpanded = expandedRecentCallIds.contains(call.id)
+        let shareText = call.formattedTranscriptForSharing(voices: store.state.availableVoices)
+
+        return BlueboxCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        if isExpanded {
+                            expandedRecentCallIds.remove(call.id)
+                        } else {
+                            expandedRecentCallIds.insert(call.id)
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Image(systemName: call.direction == .inbound ? "phone.arrow.down.left" : "phone.arrow.up.right")
                                 .font(.system(size: 12, weight: .bold))
@@ -365,24 +372,84 @@ public struct LiveCallsView: View {
                             Text(BlueboxCallPolicy.formatDuration(seconds: call.seconds))
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .foregroundStyle(BlueboxTheme.creamMuted)
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(BlueboxTheme.creamFaint)
                         }
 
                         if !call.result.isEmpty {
                             Text(call.result)
                                 .font(.system(size: 14))
                                 .foregroundStyle(BlueboxTheme.creamMuted)
+                                .multilineTextAlignment(.leading)
                         }
 
-                        HStack {
-                            Text(call.status == .failed ? "Failed · $0.00" : "Settled · \(BlueboxCallPolicy.formatCurrency(micros: call.chargedMicros))")
-                                .font(.system(size: 12, design: .monospaced))
+                        HStack(spacing: 8) {
+                            Text(call.status == .failed ? "Did not connect" : "Completed")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(BlueboxTheme.creamFaint)
+                            Text("·")
+                                .foregroundStyle(BlueboxTheme.creamFaint)
+                            Text(VoiceOption.displayName(for: call.voice, catalog: store.state.availableVoices))
+                                .font(.system(size: 12))
                                 .foregroundStyle(BlueboxTheme.creamFaint)
                             Spacer()
-                            Text("Not recorded")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(BlueboxTheme.creamFaint)
+                            if !call.turns.isEmpty {
+                                Text("\(call.turns.count) turns")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(BlueboxTheme.electricBlueGlow)
+                            }
                         }
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    Divider().overlay(BlueboxTheme.hairline)
+
+                    if call.turns.isEmpty {
+                        Text("No transcript turns recorded for this call.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(BlueboxTheme.creamFaint)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(call.turns) { turn in
+                                transcriptBubble(turn: turn, isInbound: call.direction == .inbound)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            #if canImport(UIKit)
+                            UIPasteboard.general.string = shareText
+                            #endif
+                            copiedCallId = call.id
+                            store.bannerSuccess = "Call summary copied."
+                        } label: {
+                            Label(copiedCallId == call.id ? "Copied" : "Copy", systemImage: copiedCallId == call.id ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(BlueboxTheme.cream)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(BlueboxTheme.obsidianInput, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        ShareLink(item: shareText) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(BlueboxTheme.cream)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(BlueboxTheme.obsidianInput, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
+                    .padding(.top, 2)
                 }
             }
         }

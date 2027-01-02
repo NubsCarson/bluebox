@@ -25,9 +25,7 @@ final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
     private let handler: (URLRequest) throws -> (Int, Data)
 
     var recorded: [RecordedCall] {
-        lock.lock()
-        defer { lock.unlock() }
-        return _recorded
+        lock.withLock { _recorded }
     }
 
     private func record(_ entry: RecordedCall) {
@@ -60,23 +58,23 @@ final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
-// MARK: - 1. E.164 Normalization Tests (Parity with number.vibe)
+// MARK: - 1. E.164 US-Only Normalization Tests (Parity with PR #20 `number.vibe`)
 
 final class PhoneNumberNormalizerTests: XCTestCase {
-    func testNormalizesFormattedUSAndCanadaNumbers() {
-        XCTAssertEqual(PhoneNumberNormalizer.normalizeUSCanada("(415) 555-0199"), "+14155550199")
-        XCTAssertEqual(PhoneNumberNormalizer.normalizeUSCanada("415.555.0199"), "+14155550199")
-        XCTAssertEqual(PhoneNumberNormalizer.normalizeUSCanada("1-415-555-0199"), "+14155550199")
-        XCTAssertEqual(PhoneNumberNormalizer.normalizeUSCanada("+1 415 555 0199"), "+14155550199")
+    func testNormalizesFormattedUSNumbers() {
+        XCTAssertEqual(PhoneNumberNormalizer.normalizeUS("(415) 555-0199"), "+14155550199")
+        XCTAssertEqual(PhoneNumberNormalizer.normalizeUS("415.555.0199"), "+14155550199")
+        XCTAssertEqual(PhoneNumberNormalizer.normalizeUS("1-415-555-0199"), "+14155550199")
+        XCTAssertEqual(PhoneNumberNormalizer.normalizeUS("+1 415 555 0199"), "+14155550199")
         XCTAssertEqual(PhoneNumberNormalizer.formatDisplay("4155550199"), "+1 (415) 555-0199")
     }
 
-    func testRejectsEmergencyNumbers() {
-        XCTAssertEqual(PhoneNumberNormalizer.readNumber("911").kind, .emergencyNumber)
-        XCTAssertEqual(PhoneNumberNormalizer.readNumber("988").kind, .emergencyNumber)
-        XCTAssertEqual(PhoneNumberNormalizer.readNumber("411").kind, .emergencyNumber)
-        XCTAssertFalse(PhoneNumberNormalizer.mayDial("911"))
-        XCTAssertNil(PhoneNumberNormalizer.normalizeUSCanada("988"))
+    func testRejectsAllEmergencyShortCodes() {
+        for code in ["911", "933", "988", "411", "112", "999", "000", "110", "118", "119"] {
+            XCTAssertEqual(PhoneNumberNormalizer.readNumber(code).kind, .emergencyNumber, "Expected emergency for \(code)")
+            XCTAssertFalse(PhoneNumberNormalizer.mayDial(code))
+            XCTAssertNil(PhoneNumberNormalizer.normalizeUS(code))
+        }
     }
 
     func testRejectsPremiumNumbers() {
@@ -86,18 +84,20 @@ final class PhoneNumberNormalizerTests: XCTestCase {
         XCTAssertFalse(PhoneNumberNormalizer.mayDial("9005550199"))
     }
 
-    func testRejectsAbroadAndCaribbeanNumbers() {
+    func testRejectsAbroadCaribbeanAndCanadianNumbers() {
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("+442079460958").kind, .abroadNumber)
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("+18095550199").kind, .abroadNumber)
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("242-555-0199").kind, .abroadNumber)
-        XCTAssertFalse(PhoneNumberNormalizer.mayDial("+442079460958"))
+        // Canadian area codes rejected under US-only PR #20 parity
+        XCTAssertEqual(PhoneNumberNormalizer.readNumber("+14165550199").kind, .abroadNumber)
+        XCTAssertEqual(PhoneNumberNormalizer.readNumber("604-555-0199").kind, .abroadNumber)
+        XCTAssertFalse(PhoneNumberNormalizer.mayDial("+14165550199"))
     }
 
     func testRejectsMalformedAndInvalidNANPNumbers() {
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("").kind, .notANumber)
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("abc").kind, .notANumber)
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("12345").kind, .notANumber)
-        // Area code starting with 1 or N11 exchange invalid
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("1155550199").kind, .notANumber)
         XCTAssertEqual(PhoneNumberNormalizer.readNumber("4154110199").kind, .notANumber)
     }
@@ -108,7 +108,7 @@ final class PhoneNumberNormalizerTests: XCTestCase {
     }
 }
 
-// MARK: - 2. API Client Payload Encoding, Headers & Decoding Tests
+// MARK: - 2. API Client Contract Tests (Health, Email Auth, Bearer `/v1/*`, Voices, `releasing`)
 
 final class BlueboxAPIClientTests: XCTestCase {
     private func jsonObject(_ data: Data?) throws -> [String: Any] {
@@ -116,178 +116,185 @@ final class BlueboxAPIClientTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
     }
 
-    func testPhoneAuthStartAndVerifyPayloadsAndAirgapHeaders() async throws {
+    func testHealthCapabilitiesAndEmailSignInFlow() async throws {
         let transport = MockHTTPTransport { req in
-            switch req.url?.path {
-            case "/api/cloud/auth/phone/start":
+            switch (req.httpMethod, req.url?.path) {
+            case ("GET", "/v1/health"):
                 let body = """
-                {"challengeId":"pauth_abc123","phoneMasked":"+1•••5550199","expiresAt":1800000600}
+                {"ok":true,"service":"bluebox-cloud","api_version":"v1","capabilities":{"voice":true,"ears":true,"brain":true,"find":true,"cloud_calls":true,"phone_sms_auth":false,"remote_mcp":true}}
                 """.data(using: .utf8)!
                 return (200, body)
-            case "/api/cloud/auth/phone/verify":
-                let body = """
-                {"accountId":"acc_01","isNewAccount":true,"phoneMasked":"+1•••5550199","verifiedCallerId":"+1•••5550199","freeCallEligible":true,"agentPaired":false}
-                """.data(using: .utf8)!
-                return (200, body)
+            case ("POST", "/api/cloud/codes"):
+                return (200, #"{"codeId":"code_abc","mailGoesTo":"Everybody"}"#.data(using: .utf8)!)
+            case ("POST", "/api/cloud/sessions"):
+                return (200, #"{"id":"acc_email_1","email":"alex@example.com","owner":false}"#.data(using: .utf8)!)
+            case ("DELETE", "/api/cloud/sessions"):
+                return (200, #"null"#.data(using: .utf8)!)
             default:
                 return (404, Data())
             }
         }
 
         let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com/", transport: transport)
-        let started = try await client.startPhoneSignIn(phone: "+14155550199")
-        XCTAssertEqual(started.challengeId, "pauth_abc123")
-        XCTAssertEqual(started.phoneMasked, "+1•••5550199")
+        let health = try await client.fetchHealth()
+        XCTAssertTrue(health.ok)
+        XCTAssertTrue(health.capabilities.cloudCalls)
+        XCTAssertFalse(health.capabilities.phoneSmsAuth)
 
-        let verified = try await client.verifyPhoneSignIn(challengeId: started.challengeId, code: "482910")
-        XCTAssertEqual(verified.accountId, "acc_01")
-        XCTAssertTrue(verified.verifiedCallerIdReady)
-        XCTAssertTrue(verified.freeCallEligible)
+        let started = try await client.startEmailSignIn(email: "alex@example.com")
+        XCTAssertEqual(started.codeId, "code_abc")
 
-        XCTAssertEqual(transport.recorded.count, 2)
-        let startReq = transport.recorded[0]
-        XCTAssertEqual(startReq.method, "POST")
-        XCTAssertEqual(startReq.url.absoluteString, "https://app.blueboxphone.com/api/cloud/auth/phone/start")
-        XCTAssertEqual(startReq.header("x-bluebox"), "1")
-        XCTAssertEqual(startReq.header("origin"), "https://app.blueboxphone.com")
-        let startPayload = try jsonObject(startReq.body)
-        XCTAssertEqual(startPayload["phone"] as? String, "+14155550199")
+        let account = try await client.verifyEmailSignIn(codeId: started.codeId, code: "123456", agreedVersion: 1)
+        XCTAssertEqual(account.id, "acc_email_1")
+        XCTAssertEqual(account.email, "alex@example.com")
 
-        let verifyReq = transport.recorded[1]
-        XCTAssertEqual(verifyReq.url.absoluteString, "https://app.blueboxphone.com/api/cloud/auth/phone/verify")
-        let verifyPayload = try jsonObject(verifyReq.body)
-        XCTAssertEqual(verifyPayload["challengeId"] as? String, "pauth_abc123")
-        XCTAssertEqual(verifyPayload["code"] as? String, "482910")
+        try await client.signOutSession()
+
+        let codeReq = transport.recorded[1]
+        XCTAssertEqual(codeReq.header("x-bluebox"), "1")
+        XCTAssertEqual(codeReq.header("origin"), "https://app.blueboxphone.com")
+        let codeBody = try jsonObject(codeReq.body)
+        XCTAssertEqual(codeBody["email"] as? String, "alex@example.com")
+
+        let sessionBody = try jsonObject(transport.recorded[2].body)
+        XCTAssertEqual(sessionBody["codeId"] as? String, "code_abc")
+        XCTAssertEqual(sessionBody["code"] as? String, "123456")
+        XCTAssertEqual(sessionBody["agreed"] as? Int, 1)
+
+        XCTAssertEqual(transport.recorded[3].method, "DELETE")
+        XCTAssertEqual(transport.recorded[3].url.path, "/api/cloud/sessions")
     }
 
-    func testStartOutboundCallEndAndDTMFPayloads() async throws {
+    func testBearerAPIKeyRoutesThroughV1AndDecodesSnakeCaseCalls() async throws {
         let transport = MockHTTPTransport { req in
-            switch req.url?.path {
-            case "/api/cloud/calls":
+            switch (req.httpMethod, req.url?.path) {
+            case ("GET", "/v1/calls"):
                 let body = """
-                {"callId":"call_99","carrier":"telnyx","carrierCallId":"tnx_99","fromNumber":"+14155550199","toNumber":"+14155550188"}
-                """.data(using: .utf8)!
-                return (201, body)
-            case "/api/cloud/calls/call_99/dtmf":
-                return (200, #"{"ok":true,"digits":"2"}"#.data(using: .utf8)!)
-            case "/api/cloud/calls/call_99/end":
-                return (200, #"{"ok":true}"#.data(using: .utf8)!)
-            default:
-                return (404, Data())
-            }
-        }
-
-        let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", transport: transport)
-        let started = try await client.startOutboundCall(
-            StartOutboundCallRequest(
-                to: "+14155550188",
-                task: "Ask if they have a table for 2 at 7:30 PM",
-                callerName: "Alex",
-                from: "+14155550199",
-                voice: "ready_skylar",
-                maxSeconds: 600,
-                carrier: .telnyx
-            )
-        )
-        XCTAssertEqual(started.callId, "call_99")
-        XCTAssertEqual(started.carrier, .telnyx)
-
-        let dtmf = try await client.sendDTMF(callId: "call_99", digits: "2")
-        XCTAssertTrue(dtmf.ok)
-        XCTAssertEqual(dtmf.digits, "2")
-
-        let ended = try await client.endCall(callId: "call_99")
-        XCTAssertTrue(ended.ok)
-
-        let startBody = try jsonObject(transport.recorded[0].body)
-        XCTAssertEqual(startBody["to"] as? String, "+14155550188")
-        XCTAssertEqual(startBody["task"] as? String, "Ask if they have a table for 2 at 7:30 PM")
-        XCTAssertEqual(startBody["callerName"] as? String, "Alex")
-        XCTAssertEqual(startBody["from"] as? String, "+14155550199")
-        XCTAssertEqual(startBody["voice"] as? String, "ready_skylar")
-        XCTAssertEqual(startBody["maxSeconds"] as? Int, 600)
-        XCTAssertEqual(startBody["carrier"] as? String, "telnyx")
-
-        let dtmfBody = try jsonObject(transport.recorded[1].body)
-        XCTAssertEqual(dtmfBody["digits"] as? String, "2")
-    }
-
-    func testDedicatedNumberCheckoutAndAutoRefillPayloads() async throws {
-        let transport = MockHTTPTransport { req in
-            switch req.url?.path {
-            case "/api/cloud/numbers/dedicated":
-                let body = """
-                {"number":{"id":"num_d1","accountId":"acc_01","e164":"+14155550120","kind":"dedicated_bluebox","carrier":"telnyx","carrierNumberId":"tnx_1","monthlyCents":100,"status":"active","inboundEnabled":true,"outboundEnabled":true,"isDefault":true,"verifiedAt":1800000000,"createdAt":1800000000}}
-                """.data(using: .utf8)!
-                return (201, body)
-            case "/api/cloud/checkout":
-                return (200, #"{"url":"https://checkout.stripe.com/c/pay/cs_test"}"#.data(using: .utf8)!)
-            case "/api/cloud/wallet/keep-going":
-                let body = """
-                {"left":9990000,"held":0,"usedToday":0,"dayLimit":50000000,"dayLimitToday":50000000,"stopped":false,"frozen":false,"disputed":false,"plan":{"item":"Bluebox","paidUntil":1802592000,"ending":false,"open":true,"cardSaidNo":false},"keepGoing":{"isOn":true,"limit":30000000,"addedThisMonth":0,"problem":null},"freeCall":{"answer":"ItIsUsedUp","triesLeft":0}}
+                {
+                  "open": true,
+                  "summary": {"reservedMicros": 900000, "spentMicros": 0, "activeInbound": 0, "activeOutbound": 1, "availableMicros": 9090000},
+                  "calls": [{
+                    "id": "call_v1_1",
+                    "direction": "outbound",
+                    "carrier": "twilio",
+                    "from": "+14155550120",
+                    "to": "+14155550188",
+                    "caller_name": "Alex",
+                    "task": "Book dinner",
+                    "voice": "cartesia:db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
+                    "status": "talking",
+                    "carrier_call_id": "CA12345",
+                    "seconds": 15,
+                    "max_seconds": 600,
+                    "reserved_micros": 900000,
+                    "charged_micros": 0,
+                    "broke": false,
+                    "ending": false,
+                    "result": "",
+                    "created_at": 1800000000,
+                    "ended_at": null,
+                    "turns": [{"who": "bluebox", "words": "Hi, I'm calling for Alex."}]
+                  }]
+                }
                 """.data(using: .utf8)!
                 return (200, body)
+            case ("POST", "/v1/calls"):
+                return (201, #"{"id":"call_v1_2","callId":"call_v1_2","carrier":"twilio","carrierCallId":"CA99","from":"+14155550120","to":"+14155550188"}"#.data(using: .utf8)!)
             default:
                 return (404, Data())
             }
         }
 
-        let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", transport: transport)
-        let num = try await client.provisionDedicatedNumber(areaCode: "415", carrier: .telnyx)
-        XCTAssertEqual(num.number.monthlyCents, 100)
-        XCTAssertTrue(num.number.inboundEnabled)
+        let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", bearerToken: "bbx_key_aaaaaaaaaaaa", transport: transport)
+        let listed = try await client.listCalls()
+        XCTAssertEqual(listed.calls.count, 1)
+        let call = try XCTUnwrap(listed.calls.first)
+        XCTAssertEqual(call.fromNumber, "+14155550120")
+        XCTAssertEqual(call.toNumber, "+14155550188")
+        XCTAssertEqual(call.callerName, "Alex")
+        XCTAssertEqual(VoiceOption.displayName(for: call.voice), "Skylar")
 
-        let checkout = try await client.startCheckout(item: .topUp25)
-        XCTAssertTrue(checkout.url.hasPrefix("https://checkout.stripe.com/"))
-
-        let wallet = try await client.setAutoRefill(on: true, limitMicros: 30_000_000)
-        XCTAssertTrue(wallet.keepGoing.isOn)
-        XCTAssertEqual(wallet.keepGoing.limit, 30_000_000)
-
-        let dedBody = try jsonObject(transport.recorded[0].body)
-        XCTAssertEqual(dedBody["areaCode"] as? String, "415")
-        XCTAssertEqual(dedBody["carrier"] as? String, "telnyx")
-
-        let checkoutBody = try jsonObject(transport.recorded[1].body)
-        XCTAssertEqual(checkoutBody["item"] as? String, "TopUp25")
-
-        let keepBody = try jsonObject(transport.recorded[2].body)
-        XCTAssertEqual(keepBody["on"] as? Bool, true)
-        XCTAssertEqual(keepBody["limit"] as? Int, 30_000_000)
+        let placed = try await client.startOutboundCall(
+            StartOutboundCallRequest(to: "+14155550188", task: "Book dinner", callerName: "Alex", voice: "ready_skylar")
+        )
+        XCTAssertEqual(placed.callId, "call_v1_2")
+        XCTAssertEqual(transport.recorded[0].header("Authorization"), "Bearer bbx_key_aaaaaaaaaaaa")
+        XCTAssertEqual(transport.recorded[1].url.path, "/v1/calls")
     }
 
-    func testServerRefusalDecodesUserFacingMessage() async throws {
+    func testDecodesReleasingAndUnknownPhoneNumberStatusesSafely() async throws {
         let transport = MockHTTPTransport { _ in
-            let body = #"{"error":"TOO_OFTEN","message":"Too many tries.","why":"Too many codes sent to this number. Wait an hour and try again."}"#.data(using: .utf8)!
-            return (429, body)
+            let body = """
+            {"numbers":[
+              {"id":"num_1","accountId":"acc_1","e164":"+14155550120","kind":"dedicated_bluebox","carrier":"twilio","carrierNumberId":"PN123","monthlyCents":115,"status":"releasing","inboundEnabled":true,"outboundEnabled":true,"isDefault":true,"verifiedAt":1800000000,"createdAt":1800000000},
+              {"id":"num_2","accountId":"acc_1","e164":"+14155550121","kind":"dedicated_bluebox","carrier":"telnyx","carrierNumberId":"TN123","monthlyCents":100,"status":"migrating_future","inboundEnabled":false,"outboundEnabled":false,"isDefault":false,"verifiedAt":null,"createdAt":1800000000}
+            ]}
+            """.data(using: .utf8)!
+            return (200, body)
+        }
+
+        let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", transport: transport)
+        let res = try await client.listNumbers()
+        XCTAssertEqual(res.numbers.count, 2)
+        XCTAssertEqual(res.numbers[0].status, .releasing)
+        XCTAssertEqual(res.numbers[1].status, .unknown("migrating_future"))
+    }
+
+    func testFetchesRealAccountVoicesAndMapsProviderIDs() async throws {
+        let transport = MockHTTPTransport { _ in
+            let body = """
+            {
+              "voices": [{"id": "voice_own_1", "name": "Alex Clone", "createdAt": 1800000000}],
+              "ready": [
+                {"id": "ready_skylar", "name": "Skylar", "line": "Warm and friendly"},
+                {"id": "ready_daniel", "name": "Daniel", "line": "Calm and steady"}
+              ],
+              "speaksUnasked": "voice_own_1",
+              "allowed": 1,
+              "mayAdd": false,
+              "maySpeak": true
+            }
+            """.data(using: .utf8)!
+            return (200, body)
+        }
+
+        let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", transport: transport)
+        let view = try await client.fetchVoices()
+        let options = view.toVoiceOptions()
+        XCTAssertEqual(options.count, 3)
+        XCTAssertEqual(options[0].id, "voice_own_1")
+        XCTAssertTrue(options[0].isOwnVoice)
+        XCTAssertFalse(options.contains(where: { $0.id == "own_voice" }))
+        XCTAssertEqual(VoiceOption.displayName(for: "cartesia:9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", catalog: options), "Jacqueline")
+        XCTAssertEqual(VoiceOption.displayName(for: "cartesia:custom-cloned-id", catalog: options), "Alex Clone")
+    }
+
+    func testServerRefusalDecodesNeutralMessageForNoPlan() async throws {
+        let transport = MockHTTPTransport { _ in
+            let body = #"{"error":"NO_PLAN","message":"This needs a plan."}"#.data(using: .utf8)!
+            return (402, body)
         }
         let client = try BlueboxAPIClient(baseURLString: "https://app.blueboxphone.com", transport: transport)
         do {
-            _ = try await client.startPhoneSignIn(phone: "+14155550199")
-            XCTFail("Expected server refusal error")
+            _ = try await client.startOutboundCall(StartOutboundCallRequest(to: "+14155550188", task: "Test", callerName: "Alex"))
+            XCTFail("Expected NO_PLAN error")
         } catch let error as BlueboxAPIError {
-            XCTAssertEqual(
-                error,
-                .serverRefusal(
-                    statusCode: 429,
-                    code: "TOO_OFTEN",
-                    message: "Too many codes sent to this number. Wait an hour and try again."
-                )
-            )
+            XCTAssertEqual(error.refusalCode, "NO_PLAN")
+            XCTAssertFalse(error.localizedDescription.contains("$"))
         }
     }
 }
 
-// MARK: - 3. Multi-Call State Reducer Tests (Concurrent Inbound + Outbound)
+// MARK: - 3. Reducer & Call Policy Tests
 
 final class MultiCallReducerTests: XCTestCase {
-    func testTracksConcurrentInboundAndOutboundCallsSimultaneously() {
+    func testTracksInboundAndOutboundStateAndTranscriptsCleanly() {
         var state = MultiCallState()
         let out1 = CloudCallRecord(
             id: "call_out_1",
             accountId: "acc_1",
             direction: .outbound,
-            fromNumber: "+14155550199",
+            fromNumber: "+14155550120",
             toNumber: "+14155550141",
             callerName: "Alex",
             task: "Check plumber slot",
@@ -297,83 +304,20 @@ final class MultiCallReducerTests: XCTestCase {
             seconds: 12,
             createdAt: 1_800_000_100
         )
-        let out2 = CloudCallRecord(
-            id: "call_out_2",
-            accountId: "acc_1",
-            direction: .outbound,
-            fromNumber: "+14155550199",
-            toNumber: "+14155550142",
-            callerName: "Alex",
-            task: "Check plumber slot",
-            voice: "ready_skylar",
-            status: .ringing,
-            reservedMicros: 900_000,
-            seconds: 3,
-            createdAt: 1_800_000_101
-        )
-        let inbound1 = CloudCallRecord(
-            id: "call_in_1",
-            accountId: "acc_1",
-            direction: .inbound,
-            fromNumber: "+14155550155",
-            toNumber: "+14155550120",
-            callerName: "Alex",
-            task: "Answer missed call",
-            voice: "ready_jacqueline",
-            status: .talking,
-            reservedMicros: 270_000,
-            seconds: 8,
-            createdAt: 1_800_000_102
-        )
 
         MultiCallReducer.reduce(&state, action: .upsertCall(out1))
-        MultiCallReducer.reduce(&state, action: .upsertCall(out2))
-        MultiCallReducer.reduce(&state, action: .upsertCall(inbound1))
-
-        XCTAssertEqual(state.activeCalls.count, 3)
-        XCTAssertEqual(state.activeOutboundCalls.count, 2)
-        XCTAssertEqual(state.activeInboundCalls.count, 1)
-        XCTAssertEqual(state.summary.activeOutbound, 2)
-        XCTAssertEqual(state.summary.activeInbound, 1)
-        XCTAssertEqual(state.summary.reservedMicros, 2_070_000)
-
-        // Appending transcript turn & DTMF only updates the targeted call
-        MultiCallReducer.reduce(&state, action: .appendTurn(callId: "call_in_1", turn: CallTurn(who: .them, words: "Hi, is Alex available?")))
-        MultiCallReducer.reduce(&state, action: .sendDTMF(callId: "call_out_1", digits: "2#"))
-
-        XCTAssertEqual(state.calls.first(where: { $0.id == "call_in_1" })?.turns.count, 1)
-        XCTAssertEqual(state.calls.first(where: { $0.id == "call_out_1" })?.turns.last?.who, .dtmf)
-        XCTAssertEqual(state.calls.first(where: { $0.id == "call_out_1" })?.turns.last?.words, "2#")
-
-        // Ending one outbound call leaves the other outbound + inbound calls untouched
-        MultiCallReducer.reduce(&state, action: .settleCallEnded(callId: "call_out_1", seconds: 20, result: "Booked 2 PM.", failed: false, endedAt: 1_800_000_120))
-        XCTAssertEqual(state.activeCalls.count, 2)
+        XCTAssertEqual(state.activeCalls.count, 1)
         XCTAssertEqual(state.activeOutboundCalls.count, 1)
-        XCTAssertEqual(state.activeInboundCalls.count, 1)
-        XCTAssertEqual(state.recentCalls.count, 1)
-        XCTAssertEqual(state.recentCalls.first?.chargedMicros, 30_000)
 
-        // HangUpAll terminates every remaining active call
-        MultiCallReducer.reduce(&state, action: .hangUpAllActive(endedAt: 1_800_000_150))
+        MultiCallReducer.reduce(&state, action: .appendTurn(callId: "call_out_1", turn: CallTurn(who: .them, words: "Mission Plumbing speaking.")))
+        MultiCallReducer.reduce(&state, action: .sendDTMF(callId: "call_out_1", digits: "2#"))
+        XCTAssertEqual(state.calls.first?.turns.count, 2)
+        XCTAssertEqual(state.calls.first?.turns.last?.who, .dtmf)
+
+        MultiCallReducer.reduce(&state, action: .settleCallEnded(callId: "call_out_1", seconds: 20, result: "Booked 2 PM.", failed: false, endedAt: 1_800_000_120))
         XCTAssertEqual(state.activeCalls.count, 0)
-        XCTAssertEqual(state.recentCalls.count, 3)
-    }
-
-    func testBatchTargetQueueDeduplicatesAndClears() {
-        var state = MultiCallState()
-        let t1 = QueuedCallTarget(id: "1", label: "Shop A", e164: "+14155550141")
-        let t1Dup = QueuedCallTarget(id: "2", label: "Shop A Again", e164: "+14155550141")
-        let t2 = QueuedCallTarget(id: "3", label: "Shop B", e164: "+14155550142")
-
-        MultiCallReducer.reduce(&state, action: .enqueueTarget(t1))
-        MultiCallReducer.reduce(&state, action: .enqueueTarget(t1Dup))
-        MultiCallReducer.reduce(&state, action: .enqueueTarget(t2))
-
-        XCTAssertEqual(state.queuedTargets.count, 2)
-        MultiCallReducer.reduce(&state, action: .removeQueuedTarget(id: "1"))
-        XCTAssertEqual(state.queuedTargets.map(\.e164), ["+14155550142"])
-        MultiCallReducer.reduce(&state, action: .clearQueuedTargets)
-        XCTAssertTrue(state.queuedTargets.isEmpty)
+        XCTAssertEqual(state.recentCalls.count, 1)
+        XCTAssertTrue(state.recentCalls[0].formattedTranscriptForSharing(voices: state.availableVoices).contains("Booked 2 PM."))
     }
 
     func testNaturalOpeningNeverAnnouncesAIUpfront() {
@@ -389,124 +333,117 @@ final class MultiCallReducerTests: XCTestCase {
     }
 }
 
-// MARK: - 4. Demo-Mode State Transition Tests
+// MARK: - 4. Store Lifecycle, Persistent Session, Deep Links & Offline Preview Tests
 
 final class DemoModeTransitionTests: XCTestCase {
     @MainActor
-    func testDemoModeFullLifecycleTransitions() async {
-        let store = BlueboxStore(initialState: MultiCallState())
+    func testOfflinePreviewFullLifecycle() async {
+        let store = BlueboxStore(initialState: MultiCallState(), tokenStore: InMemoryTokenStore())
         XCTAssertFalse(store.state.session.isSignedIn)
 
-        // 1. Enter Demo Mode -> unlocks Verified Caller ID, OFF-by-default Auto-Refill, concurrent live calls
         store.enterDemoMode()
         XCTAssertTrue(store.state.session.isSignedIn)
         XCTAssertTrue(store.state.session.isDemo)
-        XCTAssertTrue(store.state.session.verifiedCallerIdReady)
-        XCTAssertFalse(store.state.wallet.keepGoing.isOn, "Auto-Refill must be OFF by default")
-        XCTAssertGreaterThanOrEqual(store.state.activeOutboundCalls.count, 1)
-        XCTAssertGreaterThanOrEqual(store.state.activeInboundCalls.count, 1)
+        XCTAssertEqual(store.state.activeCalls.count, 1)
 
-        // Verify seeded demo calls use natural openings (NO AI-first opening)
-        for call in store.state.activeCalls {
-            let blueboxFirst = call.turns.first(where: { $0.who == .bluebox })?.words.lowercased() ?? ""
-            XCTAssertFalse(blueboxFirst.contains("artificial intelligence"))
-            XCTAssertFalse(blueboxFirst.contains("i'm an ai"))
-        }
+        // Cannot start a 2nd call while 1 call is already active (1-at-a-time parity)
+        let blocked = await store.placeCall(rawPhone: "(415) 555-0188", label: "Shop", task: "Check hours")
+        XCTAssertFalse(blocked)
 
-        // 2. Apply 3-plumber parallel preset & launch 3 parallel calls at once
-        let threePlumbers = try! XCTUnwrap(CallPreset.defaults.first(where: { $0.id == "three_plumbers" }))
-        let task = store.applyPreset(threePlumbers)
-        XCTAssertEqual(store.state.queuedTargets.count, 3)
+        // Hang up active call -> now placing 1 new call succeeds
+        await store.hangUpAll()
+        XCTAssertEqual(store.state.activeCalls.count, 0)
 
-        let beforeActive = store.state.activeCalls.count
-        let launched = await store.launchParallelCalls(directRawPhone: "", directLabel: "", task: task)
-        XCTAssertTrue(launched)
+        let preset = try! XCTUnwrap(CallPreset.defaults.first)
+        let applied = store.applyPreset(preset)
+        let placed = await store.placeCall(rawPhone: applied.phone, label: applied.label, task: applied.task)
+        XCTAssertTrue(placed)
         XCTAssertEqual(store.selectedTab, .live)
-        XCTAssertTrue(store.state.queuedTargets.isEmpty)
-        XCTAssertEqual(store.state.activeCalls.count, beforeActive + 3)
+        XCTAssertEqual(store.state.activeCalls.count, 1)
 
-        // 3. Simulate an extra concurrent inbound call
-        let beforeInbound = store.state.activeInboundCalls.count
-        store.simulateInboundDemoCall()
-        XCTAssertEqual(store.state.activeInboundCalls.count, beforeInbound + 1)
-
-        // 4. Toggle dedicated $1/mo Bluebox number OFF then back ON
-        XCTAssertNotNil(store.state.dedicatedBlueboxNumber)
+        // Toggle dedicated number OFF then ON
         await store.toggleDedicatedNumber(enabled: false)
         XCTAssertNil(store.state.dedicatedBlueboxNumber)
         await store.toggleDedicatedNumber(enabled: true, areaCode: "650")
         XCTAssertEqual(store.state.dedicatedBlueboxNumber?.e164, "+16505550120")
-        XCTAssertEqual(store.state.dedicatedBlueboxNumber?.monthlyCents, 100)
 
-        // 5. Toggle $10 Auto-Refill ON then OFF, and apply $25 Top-Up
-        let balanceBefore = store.state.wallet.left
-        await store.buyCheckoutItem(.topUp25)
-        XCTAssertEqual(store.state.wallet.left, balanceBefore + 25_000_000)
-
-        await store.setAutoRefill(isOn: true, limitMicros: 50_000_000)
-        XCTAssertTrue(store.state.wallet.keepGoing.isOn)
-        XCTAssertEqual(store.state.wallet.keepGoing.limit, 50_000_000)
-
-        await store.setAutoRefill(isOn: false, limitMicros: 50_000_000)
-        XCTAssertFalse(store.state.wallet.keepGoing.isOn)
-
-        // 6. Hang up all active calls cleanly
-        await store.hangUpAll()
-        XCTAssertEqual(store.state.activeCalls.count, 0)
-
-        // 7. Sign out resets cleanly while preserving configured API base URL
-        store.updateAPIBaseURL("https://staging.blueboxphone.com/")
-        store.signOut()
+        await store.signOut()
         XCTAssertFalse(store.state.session.isSignedIn)
         XCTAssertTrue(store.state.calls.isEmpty)
-        XCTAssertEqual(store.state.apiBaseURL, "https://staging.blueboxphone.com")
     }
 
     @MainActor
-    func testLiveSignInAndParallelCallDispatchViaStore() async {
+    func testBootstrapRestoresKeychainAPIKeyAndHandlesSignOut() async {
+        let tokenStore = InMemoryTokenStore(initialKey: "bbx_key_bbbbbbbbbbbb")
         let transport = MockHTTPTransport { req in
             switch (req.httpMethod, req.url?.path) {
-            case ("POST", "/api/cloud/auth/phone/start"):
-                return (200, #"{"challengeId":"pauth_live1","phoneMasked":"+1•••5550199","expiresAt":1800000600}"#.data(using: .utf8)!)
-            case ("POST", "/api/cloud/auth/phone/verify"):
-                return (200, #"{"accountId":"acc_live1","isNewAccount":false,"phoneMasked":"+1•••5550199","verifiedCallerId":"+1•••5550199","freeCallEligible":false,"agentPaired":false}"#.data(using: .utf8)!)
-            case ("GET", "/api/cloud/calls"):
-                return (200, #"{"open":true,"summary":{"reservedMicros":0,"spentMicros":0,"activeInbound":0,"activeOutbound":0,"availableMicros":9990000},"calls":[]}"#.data(using: .utf8)!)
-            case ("GET", "/api/cloud/numbers"):
-                return (200, #"{"numbers":[{"id":"num_v1","accountId":"acc_live1","e164":"+14155550199","kind":"verified_caller_id","carrier":"telnyx","carrierNumberId":null,"monthlyCents":0,"status":"active","inboundEnabled":false,"outboundEnabled":true,"isDefault":false,"verifiedAt":1800000000,"createdAt":1800000000}]}"#.data(using: .utf8)!)
-            case ("GET", "/api/cloud/wallet"):
-                return (200, #"{"left":9990000,"held":0,"usedToday":0,"dayLimit":50000000,"dayLimitToday":50000000,"stopped":false,"frozen":false,"disputed":false,"plan":{"item":"Bluebox","paidUntil":1802592000,"ending":false,"open":true,"cardSaidNo":false},"keepGoing":{"isOn":false,"limit":30000000,"addedThisMonth":0,"problem":null},"freeCall":{"answer":"ItIsUsedUp","triesLeft":0}}"#.data(using: .utf8)!)
-            case ("POST", "/api/cloud/calls"):
-                let body = (try? JSONSerialization.jsonObject(with: req.httpBody ?? Data()) as? [String: Any]) ?? [:]
-                let to = (body["to"] as? String) ?? "+14155550141"
-                let id = "call_\(to.suffix(4))"
-                let payload = """
-                {"callId":"\(id)","carrier":"telnyx","carrierCallId":"tnx_\(id)","fromNumber":"+14155550199","toNumber":"\(to)"}
-                """.data(using: .utf8)!
-                return (201, payload)
+            case ("GET", "/v1/health"):
+                return (200, #"{"ok":true,"capabilities":{"cloud_calls":true,"phone_sms_auth":false}}"#.data(using: .utf8)!)
+            case ("GET", "/v1/calls"):
+                return (200, #"{"open":true,"summary":{"reservedMicros":0,"spentMicros":0,"activeInbound":0,"activeOutbound":0,"availableMicros":9000000},"calls":[]}"#.data(using: .utf8)!)
+            case ("GET", "/v1/numbers"):
+                return (200, #"{"numbers":[{"id":"num_tw","accountId":"acc_1","e164":"+14155550120","kind":"dedicated_bluebox","carrier":"twilio","carrierNumberId":"PN1","monthlyCents":115,"status":"active","inboundEnabled":true,"outboundEnabled":true,"isDefault":true,"verifiedAt":1800000000,"createdAt":1800000000}]}"#.data(using: .utf8)!)
+            case ("GET", "/api/cloud/voices"):
+                return (403, #"{"error":"NOT_ALLOWED","why":"Use web"}"#.data(using: .utf8)!)
             default:
                 return (200, #"{"ok":true}"#.data(using: .utf8)!)
             }
         }
 
-        let store = BlueboxStore(initialState: MultiCallState(), transport: transport)
-        await store.requestPhoneCode(rawPhone: "(415) 555-0199")
-        XCTAssertEqual(store.pendingChallengeId, "pauth_live1")
+        let store = BlueboxStore(initialState: MultiCallState(), transport: transport, tokenStore: tokenStore)
+        await store.bootstrapIfNeeded()
 
-        await store.verifyPhoneCode("123456")
         XCTAssertTrue(store.state.session.isSignedIn)
-        XCTAssertFalse(store.state.session.isDemo)
-        XCTAssertTrue(store.state.session.verifiedCallerIdReady)
-        XCTAssertFalse(store.state.wallet.keepGoing.isOn)
+        XCTAssertTrue(store.state.session.usesAPIKey)
+        XCTAssertTrue(store.state.isTwilioOnlyCarrier)
+        XCTAssertFalse(store.state.capabilities.phoneSmsAuth)
+        XCTAssertEqual(store.state.availableVoices.count, VoiceOption.readyCatalog.count)
 
-        XCTAssertTrue(store.addTarget(rawPhone: "(415) 555-0141", label: "Plumber 1"))
-        XCTAssertTrue(store.addTarget(rawPhone: "(415) 555-0142", label: "Plumber 2"))
-        let ok = await store.launchParallelCalls(directRawPhone: "", directLabel: "", task: "Check same-day sink repair")
-        XCTAssertTrue(ok)
-        XCTAssertEqual(store.selectedTab, .live)
+        await store.signOut()
+        XCTAssertFalse(store.state.session.isSignedIn)
+        XCTAssertNil(tokenStore.loadAPIKey())
+    }
 
-        let postCallRequests = transport.recorded.filter { $0.method == "POST" && $0.url.path == "/api/cloud/calls" }
-        XCTAssertEqual(postCallRequests.count, 2)
-        store.signOut()
+    @MainActor
+    func testEmailSignInSyncsVoicesAndDeepLinkPrefillsDialer() async {
+        let transport = MockHTTPTransport { req in
+            switch (req.httpMethod, req.url?.path) {
+            case ("GET", "/v1/health"):
+                return (200, #"{"ok":true,"capabilities":{"cloud_calls":true,"phone_sms_auth":false}}"#.data(using: .utf8)!)
+            case ("POST", "/api/cloud/codes"):
+                return (200, #"{"codeId":"code_live1","mailGoesTo":"Everybody"}"#.data(using: .utf8)!)
+            case ("POST", "/api/cloud/sessions"):
+                return (200, #"{"id":"acc_live1","email":"alex@example.com","owner":false}"#.data(using: .utf8)!)
+            case ("GET", "/api/cloud/calls"):
+                return (200, #"{"open":true,"summary":{"reservedMicros":0,"spentMicros":0,"activeInbound":0,"activeOutbound":0,"availableMicros":9990000},"calls":[]}"#.data(using: .utf8)!)
+            case ("GET", "/api/cloud/numbers"):
+                return (200, #"{"numbers":[]}"#.data(using: .utf8)!)
+            case ("GET", "/api/cloud/wallet"):
+                return (200, #"{"left":9990000,"held":0,"usedToday":0,"dayLimit":50000000,"dayLimitToday":50000000,"stopped":false,"frozen":false,"disputed":false,"plan":{"item":"Bluebox","paidUntil":1802592000,"ending":false,"open":true,"cardSaidNo":false},"keepGoing":{"isOn":false,"limit":30000000,"addedThisMonth":0,"problem":null}}"#.data(using: .utf8)!)
+            case ("GET", "/api/cloud/voices"):
+                return (200, #"{"voices":[{"id":"voice_cloned_7","name":"My Voice","createdAt":1800000000}],"ready":[{"id":"ready_skylar","name":"Skylar","line":"Warm and friendly"}],"speaksUnasked":"voice_cloned_7","allowed":1,"mayAdd":false,"maySpeak":true}"#.data(using: .utf8)!)
+            case ("DELETE", "/api/cloud/sessions"):
+                return (200, #"null"#.data(using: .utf8)!)
+            default:
+                return (200, #"{"ok":true}"#.data(using: .utf8)!)
+            }
+        }
+
+        let store = BlueboxStore(initialState: MultiCallState(), transport: transport, tokenStore: InMemoryTokenStore())
+        await store.requestEmailCode(rawEmail: "alex@example.com")
+        XCTAssertEqual(store.pendingEmailCodeId, "code_live1")
+
+        await store.verifyEmailCode("654321", agreed: true)
+        XCTAssertTrue(store.state.session.isSignedIn)
+        XCTAssertEqual(store.state.availableVoices.first?.id, "voice_cloned_7")
+        XCTAssertEqual(store.state.selectedVoiceId, "voice_cloned_7")
+
+        await store.handleDeepLink(URL(string: "blueboxphone://call?to=4155550188&task=Check%20hours")!)
+        XCTAssertEqual(store.selectedTab, .dial)
+        XCTAssertEqual(store.prefillPhone, "4155550188")
+        XCTAssertEqual(store.prefillTask, "Check hours")
+
+        await store.signOut()
+        XCTAssertTrue(transport.recorded.contains(where: { $0.method == "DELETE" && $0.url.path == "/api/cloud/sessions" }))
     }
 }

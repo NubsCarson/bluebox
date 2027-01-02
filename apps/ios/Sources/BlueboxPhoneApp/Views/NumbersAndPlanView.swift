@@ -3,21 +3,18 @@ import BlueboxPhoneCore
 #endif
 import SwiftUI
 
-/// Numbers & Account:
-/// - Verified Caller ID badge (`verifiedCallerIdReady`)
-/// - Optional `$1/mo` dedicated Bluebox number toggle (unlocks multi-call inbound answering)
-/// - `$9.99/mo` single plan + `$10`/`$25`/`$100` top-ups + OFF-by-default `$10` Auto-Refill switch
-/// - Configurable API Base URL (`https://app.blueboxphone.com` default)
+/// Numbers & Account (Apple Guideline 3.1.1 / 3.1.3(b) compliant):
+/// - Dedicated US Bluebox line activation & release (no dollar price CTAs or Stripe links)
+/// - Optional Verified Caller ID card (hidden when active carrier is Twilio)
+/// - Read-only account plan & remaining minutes status (no in-app purchase buttons or checkout URLs)
+/// - Configurable Cloud API endpoint & full Session Sign-Out
 public struct NumbersAndPlanView: View {
     @Bindable var store: BlueboxStore
     @State private var desiredAreaCode: String = "415"
     @State private var baseURLDraft: String = ""
-    @State private var selectedAutoRefillCapDollars: Int = 30
     @State private var extraCallerPhone: String = ""
     @State private var extraCallerCode: String = ""
     @State private var showAddCallerId: Bool = false
-
-    private let capOptionsDollars = [10, 30, 50, 100, 200]
 
     public init(store: BlueboxStore) {
         self.store = store
@@ -27,10 +24,11 @@ public struct NumbersAndPlanView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    verifiedCallerIdCard
                     dedicatedNumberCard
-                    planAndTopUpsCard
-                    autoRefillCard
+                    if !store.state.isTwilioOnlyCarrier && !store.state.session.usesAPIKey {
+                        verifiedCallerIdCard
+                    }
+                    accountStatusCard
                     serverAndSessionCard
                 }
                 .padding(.horizontal, 18)
@@ -40,18 +38,114 @@ public struct NumbersAndPlanView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(BlueboxTheme.obsidian.ignoresSafeArea())
             .refreshable {
+                await store.refreshHealth()
                 await store.refreshNumbersAndWallet()
             }
-            .navigationTitle("Numbers & Plan")
+            .navigationTitle("Numbers & Account")
             .navigationBarTitleDisplayMode(.large)
             .onAppear {
                 baseURLDraft = store.state.apiBaseURL
-                selectedAutoRefillCapDollars = max(10, store.state.wallet.keepGoing.limit / 1_000_000)
             }
         }
     }
 
-    // MARK: - Verified Caller ID
+    // MARK: - Dedicated US Bluebox Number
+
+    private var dedicatedNumberCard: some View {
+        let hasDedicated = store.state.dedicatedBlueboxNumber != nil
+
+        return BlueboxCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("Dedicated Bluebox Line")
+                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                                .foregroundStyle(BlueboxTheme.cream)
+                            if store.state.releasingBlueboxNumber != nil {
+                                Text("RELEASING")
+                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .foregroundStyle(BlueboxTheme.callerAmber)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(BlueboxTheme.callerAmberSoft, in: Capsule())
+                            }
+                        }
+                        Text("Your own US number for outbound calls and automatic inbound call answering.")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(BlueboxTheme.creamMuted)
+                    }
+
+                    Spacer()
+
+                    Toggle("", isOn: Binding(
+                        get: { hasDedicated },
+                        set: { newValue in
+                            Task {
+                                await store.toggleDedicatedNumber(enabled: newValue, areaCode: desiredAreaCode)
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(BlueboxTheme.electricBlue)
+                    .disabled(store.isBusy || !store.state.isCloudCallsAvailable)
+                }
+
+                if let dedicated = store.state.dedicatedBlueboxNumber {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(PhoneNumberNormalizer.formatDisplay(dedicated.e164))
+                                .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                .foregroundStyle(BlueboxTheme.callerAmber)
+                            Text("Inbound + Outbound active · US line")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(BlueboxTheme.creamMuted)
+                        }
+                        Spacer()
+                        Image(systemName: "phone.arrow.down.left.fill")
+                            .foregroundStyle(BlueboxTheme.callerAmber)
+                    }
+                    .padding(12)
+                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else if let releasing = store.state.releasingBlueboxNumber {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(PhoneNumberNormalizer.formatDisplay(releasing.e164))
+                                .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(BlueboxTheme.creamMuted)
+                            Text("Release in progress — pull down to refresh.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(BlueboxTheme.creamFaint)
+                        }
+                        Spacer()
+                        ProgressView().tint(BlueboxTheme.callerAmber)
+                    }
+                    .padding(12)
+                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else {
+                    HStack(spacing: 10) {
+                        Text("Preferred US area code")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(BlueboxTheme.creamMuted)
+                        TextField("415", text: $desiredAreaCode)
+                            .keyboardType(.numberPad)
+                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .foregroundStyle(BlueboxTheme.cream)
+                            .frame(width: 68)
+                            .multilineTextAlignment(.center)
+                            .padding(.vertical, 6)
+                            .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .onChange(of: desiredAreaCode) { _, val in
+                                let filtered = String(val.filter(\.isNumber).prefix(3))
+                                if filtered != val { desiredAreaCode = filtered }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Verified Caller ID (Hidden when carrier is Twilio)
 
     private var verifiedCallerIdCard: some View {
         BlueboxCard {
@@ -61,28 +155,24 @@ public struct NumbersAndPlanView: View {
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(BlueboxTheme.cream)
                     Spacer()
-                    Text(store.state.session.verifiedCallerIdReady ? "ACTIVE · $0/mo" : "PENDING")
+                    Text(store.state.verifiedCallerIdNumber != nil ? "ACTIVE" : "OPTIONAL")
                         .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(store.state.session.verifiedCallerIdReady ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
+                        .foregroundStyle(store.state.verifiedCallerIdNumber != nil ? BlueboxTheme.verifiedGreen : BlueboxTheme.creamMuted)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(
-                            store.state.session.verifiedCallerIdReady ? BlueboxTheme.verifiedGreenSoft : BlueboxTheme.callerAmberSoft,
+                            store.state.verifiedCallerIdNumber != nil ? BlueboxTheme.verifiedGreenSoft : BlueboxTheme.obsidianInput,
                             in: Capsule()
                         )
                 }
 
                 if let verified = store.state.verifiedCallerIdNumber {
                     Text(PhoneNumberNormalizer.formatDisplay(verified.e164))
-                        .font(.system(size: 22, weight: .bold, design: .monospaced))
-                        .foregroundStyle(BlueboxTheme.cream)
-                } else if let masked = store.state.session.phoneMasked {
-                    Text(masked)
-                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                        .font(.system(size: 20, weight: .bold, design: .monospaced))
                         .foregroundStyle(BlueboxTheme.cream)
                 }
 
-                Text("Outbound calls show your verified number so people pick up. Verified automatically when you signed in.")
+                Text("Verify your own US number to use as outbound Caller ID where supported by the active carrier.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(BlueboxTheme.creamMuted)
 
@@ -91,7 +181,7 @@ public struct NumbersAndPlanView: View {
                         showAddCallerId.toggle()
                     }
                 } label: {
-                    Label(showAddCallerId ? "Hide Caller ID Verification" : "Verify Another Caller ID", systemImage: "plus.circle")
+                    Label(showAddCallerId ? "Hide Verification Form" : "Verify a US Caller ID", systemImage: "plus.circle")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BlueboxTheme.electricBlueGlow)
                 }
@@ -136,229 +226,60 @@ public struct NumbersAndPlanView: View {
                     Task { await store.startAdditionalCallerIdVerification(rawNumber: extraCallerPhone) }
                 }
                 .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
-                .disabled(PhoneNumberNormalizer.normalizeUSCanada(extraCallerPhone) == nil)
+                .disabled(PhoneNumberNormalizer.normalizeUS(extraCallerPhone) == nil)
             }
         }
         .padding(.top, 4)
     }
 
-    // MARK: - Optional $1/mo Dedicated Bluebox Number
+    // MARK: - Read-Only Account & Plan Status (Apple Guideline 3.1.3(b) Compliant)
 
-    private var dedicatedNumberCard: some View {
-        let hasDedicated = store.state.dedicatedBlueboxNumber != nil
-
-        return BlueboxCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("Dedicated Bluebox Number")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(BlueboxTheme.cream)
-                            Text("$1/mo")
-                                .font(.system(size: 11.5, weight: .heavy))
-                                .foregroundStyle(BlueboxTheme.callerAmber)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(BlueboxTheme.callerAmberSoft, in: Capsule())
-                        }
-                        Text("Enables multi-call inbound answering & screening on your own Bluebox line.")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-                    }
-
-                    Spacer()
-
-                    Toggle("", isOn: Binding(
-                        get: { hasDedicated },
-                        set: { newValue in
-                            Task {
-                                await store.toggleDedicatedNumber(enabled: newValue, areaCode: desiredAreaCode)
-                            }
-                        }
-                    ))
-                    .labelsHidden()
-                    .tint(BlueboxTheme.electricBlue)
-                    .disabled(store.isBusy)
-                }
-
-                if let dedicated = store.state.dedicatedBlueboxNumber {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(PhoneNumberNormalizer.formatDisplay(dedicated.e164))
-                                .font(.system(size: 20, weight: .bold, design: .monospaced))
-                                .foregroundStyle(BlueboxTheme.callerAmber)
-                            Text("Inbound + Outbound enabled · Multi-call ready")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(BlueboxTheme.creamMuted)
-                        }
-                        Spacer()
-                        Image(systemName: "phone.arrow.down.left.fill")
-                            .foregroundStyle(BlueboxTheme.callerAmber)
-                    }
-                    .padding(12)
-                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                } else {
-                    HStack(spacing: 10) {
-                        Text("Preferred area code")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-                        TextField("415", text: $desiredAreaCode)
-                            .keyboardType(.numberPad)
-                            .font(.system(size: 15, weight: .bold, design: .monospaced))
-                            .foregroundStyle(BlueboxTheme.cream)
-                            .frame(width: 68)
-                            .multilineTextAlignment(.center)
-                            .padding(.vertical, 6)
-                            .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .onChange(of: desiredAreaCode) { _, val in
-                                let filtered = String(val.filter(\.isNumber).prefix(3))
-                                if filtered != val { desiredAreaCode = filtered }
-                            }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Single $9.99/mo Plan & Top-Ups
-
-    private var planAndTopUpsCard: some View {
+    private var accountStatusCard: some View {
         BlueboxCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Bluebox Single Plan")
+                        Text("Bluebox Account")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                             .foregroundStyle(BlueboxTheme.cream)
-                        Text("$9.99/mo · Includes $9.99 call credit (~100 min)")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
+                        if let label = store.state.session.accountLabel {
+                            Text(label)
+                                .font(.system(size: 13.5, design: .monospaced))
+                                .foregroundStyle(BlueboxTheme.creamMuted)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer()
-                    Text(store.state.wallet.plan.open ? "OPEN" : "FREE TIER")
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(store.state.wallet.plan.open ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            store.state.wallet.plan.open ? BlueboxTheme.verifiedGreenSoft : BlueboxTheme.callerAmberSoft,
-                            in: Capsule()
-                        )
-                }
-
-                HStack(spacing: 12) {
-                    walletMetric(title: "Balance", value: BlueboxCallPolicy.formatCurrency(micros: store.state.wallet.left))
-                    walletMetric(title: "Est. Minutes", value: "\(store.state.wallet.estimatedMinutesLeft) min")
-                    walletMetric(title: "Used Today", value: BlueboxCallPolicy.formatCurrency(micros: store.state.wallet.usedToday))
-                }
-
-                if !store.state.wallet.plan.open {
-                    Button {
-                        Task { await store.buyCheckoutItem(.bluebox) }
-                    } label: {
-                        Text("Start Bluebox Plan · $9.99/mo")
-                    }
-                    .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("ONE-TIME CREDIT TOP-UPS")
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(0.7)
-                        .foregroundStyle(BlueboxTheme.creamFaint)
-
-                    HStack(spacing: 10) {
-                        topUpButton(.topUp10)
-                        topUpButton(.topUp25)
-                        topUpButton(.topUp100)
+                    if store.state.walletLoaded {
+                        Text(store.state.wallet.plan.open ? "ACTIVE" : "INACTIVE")
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundStyle(store.state.wallet.plan.open ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                store.state.wallet.plan.open ? BlueboxTheme.verifiedGreenSoft : BlueboxTheme.callerAmberSoft,
+                                in: Capsule()
+                            )
                     }
                 }
-            }
-        }
-    }
 
-    private func topUpButton(_ item: CloudCheckoutItem) -> some View {
-        Button {
-            Task { await store.buyCheckoutItem(item) }
-        } label: {
-            VStack(spacing: 2) {
-                Text(item.priceLabel)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(BlueboxTheme.cream)
-                Text("Top-Up")
-                    .font(.system(size: 11, weight: .medium))
+                if store.state.walletLoaded {
+                    HStack(spacing: 12) {
+                        accountMetric(title: "Est. Minutes", value: "\(store.state.wallet.estimatedMinutesLeft) min")
+                        accountMetric(title: "Auto-Refill", value: store.state.wallet.keepGoing.isOn ? "On" : "Off")
+                    }
+                }
+
+                // Apple Guideline 3.1.3(b): plain neutral text with NO clickable checkout link or pricing CTA
+                Text("You can manage your Bluebox plan, balance, and cloned voices on your account online.")
+                    .font(.system(size: 13.5))
                     .foregroundStyle(BlueboxTheme.creamMuted)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(BlueboxTheme.hairlineStrong, lineWidth: 1)
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(store.isBusy)
-    }
-
-    // MARK: - OFF-by-Default $10 Auto-Refill
-
-    private var autoRefillCard: some View {
-        let keepGoing = store.state.wallet.keepGoing
-
-        return BlueboxCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("$10 Auto-Refill")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(BlueboxTheme.cream)
-                        Text("OFF by default. Adds $10 only when your balance drops below ~15 minutes, capped at your monthly limit.")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { keepGoing.isOn },
-                        set: { newValue in
-                            Task {
-                                await store.setAutoRefill(
-                                    isOn: newValue,
-                                    limitMicros: selectedAutoRefillCapDollars * 1_000_000
-                                )
-                            }
-                        }
-                    ))
-                    .labelsHidden()
-                    .tint(BlueboxTheme.electricBlue)
-                    .disabled(store.isBusy)
-                }
-
-                if keepGoing.isOn {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Monthly Auto-Refill Cap")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-
-                        Picker("Monthly Cap", selection: $selectedAutoRefillCapDollars) {
-                            ForEach(capOptionsDollars, id: \.self) { dollars in
-                                Text("$\(dollars)").tag(dollars)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: selectedAutoRefillCapDollars) { _, dollars in
-                            Task {
-                                await store.setAutoRefill(isOn: true, limitMicros: dollars * 1_000_000)
-                            }
-                        }
-                    }
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    // MARK: - API Base URL & Session Controls
+    // MARK: - API Endpoint & Session Controls
 
     private var serverAndSessionCard: some View {
         BlueboxCard {
@@ -399,16 +320,16 @@ public struct NumbersAndPlanView: View {
                 Divider().overlay(BlueboxTheme.hairline)
 
                 Button {
-                    store.signOut()
+                    Task { await store.signOut() }
                 } label: {
-                    Label(store.state.session.isDemo ? "Exit Demo Mode" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    Label(store.state.session.isDemo ? "Exit Offline Preview" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                 }
                 .buttonStyle(BlueboxPrimaryButtonStyle(kind: .hangupRed))
             }
         }
     }
 
-    private func walletMetric(title: String, value: String) -> some View {
+    private func accountMetric(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))

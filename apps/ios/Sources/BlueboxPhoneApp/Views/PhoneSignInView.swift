@@ -3,28 +3,57 @@ import BlueboxPhoneCore
 #endif
 import SwiftUI
 
-/// Network-style phone-number SMS sign-in (`/api/cloud/auth/phone/start` + 6-digit `/verify`)
-/// that automatically unlocks Verified Caller ID (`verifiedCallerIdReady`), plus a prominent
-/// offline Demo Mode toggle so users can test every screen immediately before DNS is live.
+private enum SignInTab: String, CaseIterable, Identifiable {
+    case email = "Email"
+    case apiKey = "API Key"
+    case phone = "Phone"
+
+    var id: String { rawValue }
+}
+
+/// Primary Bluebox Cloud Phone Sign-In screen:
+/// 1. Email 6-digit code sign-in FIRST (`/api/cloud/codes` + `/api/cloud/sessions`)
+/// 2. Web / Passkey sign-in & Keychain API Key sign-in (Turnstile-safe)
+/// 3. Phone SMS sign-in shown ONLY when `capabilities.phoneSmsAuth == true`
+/// 4. Subtle offline preview link tucked quietly at the bottom
 public struct PhoneSignInView: View {
     @Bindable var store: BlueboxStore
+    var onOpenWebSignIn: () -> Void
+
+    @State private var selectedMethod: SignInTab = .email
+    @State private var emailInput: String = ""
+    @State private var emailCode: String = ""
+    @State private var agreedToTerms: Bool = true
+
+    @State private var apiKeyInput: String = ""
+
     @State private var rawPhone: String = ""
     @State private var smsCode: String = ""
-    @State private var demoPreviewToggle: Bool = false
+
     @State private var showServerConfig: Bool = false
     @State private var serverURLDraft: String = ""
 
-    public init(store: BlueboxStore) {
+    public init(store: BlueboxStore, onOpenWebSignIn: @escaping () -> Void = {}) {
         self.store = store
+        self.onOpenWebSignIn = onOpenWebSignIn
+    }
+
+    private var availableTabs: [SignInTab] {
+        if store.state.capabilities.phoneSmsAuth {
+            return [.email, .apiKey, .phone]
+        }
+        return [.email, .apiKey]
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 headerSection
+                methodPicker
                 authCard
-                demoModeCard
+                webSignInCard
                 serverConfigFooter
+                offlinePreviewFooter
             }
             .padding(.horizontal, 20)
             .padding(.top, 36)
@@ -34,6 +63,14 @@ public struct PhoneSignInView: View {
         .background(BlueboxTheme.obsidian.ignoresSafeArea())
         .onAppear {
             serverURLDraft = store.state.apiBaseURL
+            if !store.state.capabilities.phoneSmsAuth && selectedMethod == .phone {
+                selectedMethod = .email
+            }
+        }
+        .onChange(of: store.state.capabilities.phoneSmsAuth) { _, enabled in
+            if !enabled && selectedMethod == .phone {
+                selectedMethod = .email
+            }
         }
     }
 
@@ -51,79 +88,251 @@ public struct PhoneSignInView: View {
                 }
             }
 
-            Text("Make real phone calls in parallel — from your own verified number.")
+            Text("Make real US phone calls right from your iPhone — natural voice, live transcript, never recorded.")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(BlueboxTheme.creamMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                featurePill(icon: "checkmark.shield.fill", text: "Verified Caller ID", color: BlueboxTheme.electricBlueGlow)
+                featurePill(icon: "phone.fill", text: "US Cloud Calls", color: BlueboxTheme.electricBlueGlow)
                 featurePill(icon: "waveform.slash", text: "Not recorded", color: BlueboxTheme.callerAmber)
             }
         }
     }
 
+    private var methodPicker: some View {
+        Picker("Sign-in method", selection: $selectedMethod) {
+            ForEach(availableTabs) { tab in
+                Text(tab.rawValue).tag(tab)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+
     private var authCard: some View {
         BlueboxCard {
             VStack(alignment: .leading, spacing: 16) {
-                if let masked = store.pendingMaskedPhone {
-                    verifyCodeStep(masked: masked)
-                } else {
-                    enterPhoneStep
+                switch selectedMethod {
+                case .email:
+                    if let pendingEmail = store.pendingEmailAddress {
+                        verifyEmailStep(email: pendingEmail)
+                    } else {
+                        enterEmailStep
+                    }
+                case .apiKey:
+                    apiKeyStep
+                case .phone:
+                    if let masked = store.pendingMaskedPhone {
+                        verifyPhoneStep(masked: masked)
+                    } else {
+                        enterPhoneStep
+                    }
                 }
             }
         }
     }
 
-    private var enterPhoneStep: some View {
+    // MARK: - 1. Primary Email Sign-In
+
+    private var enterEmailStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Sign in with your phone")
+                Text("Sign in with email")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
                     .foregroundStyle(BlueboxTheme.cream)
-                Text("One 6-digit SMS unlocks your account, your free starter call, and Verified Caller ID.")
+                Text("Enter your Bluebox email and we'll send a one-time 6-digit sign-in code.")
                     .font(.system(size: 14))
                     .foregroundStyle(BlueboxTheme.creamMuted)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("US / Canada Phone Number")
+                Text("Email Address")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(BlueboxTheme.creamFaint)
                     .textCase(.uppercase)
 
-                HStack(spacing: 10) {
-                    Text("+1")
-                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(BlueboxTheme.callerAmber)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(BlueboxTheme.callerAmberSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                TextField("you@example.com", text: $emailInput)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(BlueboxTheme.cream)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(isEmailValid ? BlueboxTheme.electricBlueGlow.opacity(0.6) : BlueboxTheme.hairlineStrong, lineWidth: 1.25)
+                    }
+            }
 
-                    TextField("(415) 555-0199", text: $rawPhone)
-                        .keyboardType(.phonePad)
-                        .textContentType(.telephoneNumber)
-                        .font(.system(size: 19, weight: .medium, design: .monospaced))
-                        .foregroundStyle(BlueboxTheme.cream)
+            Toggle(isOn: $agreedToTerms) {
+                Text("I am 18 or older and agree to the Bluebox Terms and Privacy Policy.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+            }
+            .tint(BlueboxTheme.electricBlue)
+
+            Button {
+                Task { await store.requestEmailCode(rawEmail: emailInput) }
+            } label: {
+                if store.isBusy {
+                    ProgressView().tint(.white)
+                } else {
+                    Label("Send 6-Digit Email Code", systemImage: "envelope.fill")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            }
+            .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+            .disabled(store.isBusy || !isEmailValid)
+        }
+    }
+
+    private func verifyEmailStep(email: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Check your email")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BlueboxTheme.cream)
+                Text("Enter the 6-digit code sent to \(email).")
+                    .font(.system(size: 14))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+            }
+
+            TextField("123456", text: $emailCode)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .multilineTextAlignment(.center)
+                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                .tracking(8)
+                .foregroundStyle(BlueboxTheme.cream)
+                .padding(.vertical, 14)
                 .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(phoneBorderColor, lineWidth: 1.25)
+                        .strokeBorder(BlueboxTheme.electricBlueGlow.opacity(0.65), lineWidth: 1.5)
+                }
+                .onChange(of: emailCode) { _, newValue in
+                    let digits = String(newValue.filter(\.isNumber).prefix(6))
+                    if digits != newValue { emailCode = digits }
                 }
 
-                if let normalized = PhoneNumberNormalizer.normalizeUSCanada(rawPhone) {
-                    Label("Verified Caller ID ready: \(PhoneNumberNormalizer.formatDisplay(normalized))", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(BlueboxTheme.verifiedGreen)
-                } else if !rawPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          let msg = PhoneNumberNormalizer.validationMessage(for: rawPhone) {
-                    Text(msg)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(BlueboxTheme.callerAmber)
+            Button {
+                Task { await store.verifyEmailCode(emailCode, agreed: agreedToTerms) }
+            } label: {
+                if store.isBusy {
+                    ProgressView().tint(.white)
+                } else {
+                    Label("Verify & Sign In", systemImage: "checkmark.seal.fill")
                 }
+            }
+            .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+            .disabled(store.isBusy || emailCode.count != 6)
+
+            HStack {
+                Button("Change email") {
+                    emailCode = ""
+                    store.resetEmailChallenge()
+                }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(BlueboxTheme.creamMuted)
+
+                Spacer()
+
+                Button("Resend code") {
+                    Task { await store.requestEmailCode(rawEmail: emailInput) }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(BlueboxTheme.electricBlueGlow)
+                .disabled(store.isBusy)
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: - 2. Keychain API Key Sign-In
+
+    private var apiKeyStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Connect with API key")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BlueboxTheme.cream)
+                Text("Paste a Bluebox API key from your account. It is stored securely in your iPhone Keychain.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+            }
+
+            SecureField("bbx_key_...", text: $apiKeyInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 15, weight: .medium, design: .monospaced))
+                .foregroundStyle(BlueboxTheme.cream)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(BlueboxTheme.hairlineStrong, lineWidth: 1.25)
+                }
+
+            Button {
+                Task { await store.signInWithAPIKey(apiKeyInput) }
+            } label: {
+                if store.isBusy {
+                    ProgressView().tint(.white)
+                } else {
+                    Label("Sign In with API Key", systemImage: "key.fill")
+                }
+            }
+            .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+            .disabled(store.isBusy || apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 12)
+        }
+    }
+
+    // MARK: - 3. Optional Phone SMS Sign-In (Shown ONLY when `phone_sms_auth == true`)
+
+    private var enterPhoneStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sign in with your US number")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BlueboxTheme.cream)
+                Text("Verify your US phone number with a 6-digit SMS code.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
+            }
+
+            HStack(spacing: 10) {
+                Text("+1")
+                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(BlueboxTheme.callerAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(BlueboxTheme.callerAmberSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                TextField("(415) 555-0199", text: $rawPhone)
+                    .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
+                    .font(.system(size: 19, weight: .medium, design: .monospaced))
+                    .foregroundStyle(BlueboxTheme.cream)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        PhoneNumberNormalizer.normalizeUS(rawPhone) != nil ? BlueboxTheme.verifiedGreen.opacity(0.6) : BlueboxTheme.hairlineStrong,
+                        lineWidth: 1.25
+                    )
+            }
+
+            if !rawPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let msg = PhoneNumberNormalizer.validationMessage(for: rawPhone) {
+                Text(msg)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BlueboxTheme.callerAmber)
             }
 
             Button {
@@ -136,17 +345,17 @@ public struct PhoneSignInView: View {
                 }
             }
             .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
-            .disabled(store.isBusy || PhoneNumberNormalizer.normalizeUSCanada(rawPhone) == nil)
+            .disabled(store.isBusy || PhoneNumberNormalizer.normalizeUS(rawPhone) == nil)
         }
     }
 
-    private func verifyCodeStep(masked: String) -> some View {
+    private func verifyPhoneStep(masked: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Enter 6-digit SMS code")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
                     .foregroundStyle(BlueboxTheme.cream)
-                Text("Sent to \(masked). Verifying auto-unlocks your Verified Caller ID.")
+                Text("Sent to \(masked).")
                     .font(.system(size: 14))
                     .foregroundStyle(BlueboxTheme.creamMuted)
             }
@@ -160,10 +369,6 @@ public struct PhoneSignInView: View {
                 .foregroundStyle(BlueboxTheme.cream)
                 .padding(.vertical, 14)
                 .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(BlueboxTheme.electricBlueGlow.opacity(0.65), lineWidth: 1.5)
-                }
                 .onChange(of: smsCode) { _, newValue in
                     let digits = String(newValue.filter(\.isNumber).prefix(6))
                     if digits != newValue { smsCode = digits }
@@ -175,7 +380,7 @@ public struct PhoneSignInView: View {
                 if store.isBusy {
                     ProgressView().tint(.white)
                 } else {
-                    Label("Verify & Unlock Caller ID", systemImage: "checkmark.seal.fill")
+                    Label("Verify & Sign In", systemImage: "checkmark.seal.fill")
                 }
             }
             .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
@@ -188,9 +393,7 @@ public struct PhoneSignInView: View {
                 }
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(BlueboxTheme.creamMuted)
-
                 Spacer()
-
                 Button("Resend SMS") {
                     Task { await store.requestPhoneCode(rawPhone: rawPhone) }
                 }
@@ -198,45 +401,26 @@ public struct PhoneSignInView: View {
                 .foregroundStyle(BlueboxTheme.electricBlueGlow)
                 .disabled(store.isBusy)
             }
-            .padding(.top, 2)
         }
     }
 
-    private var demoModeCard: some View {
+    // MARK: - Web / Passkey Auth Card (Turnstile-safe)
+
+    private var webSignInCard: some View {
         BlueboxCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                                .foregroundStyle(BlueboxTheme.callerAmber)
-                            Text("Try Demo Mode (Offline Preview)")
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundStyle(BlueboxTheme.cream)
-                        }
-                        Text("Explore parallel dialing, simultaneous inbound + outbound live transcripts, voices, and `$1/mo` dedicated lines right now — no DNS or carrier needed.")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Toggle("", isOn: $demoPreviewToggle)
-                        .labelsHidden()
-                        .tint(BlueboxTheme.callerAmber)
-                        .onChange(of: demoPreviewToggle) { _, on in
-                            if on {
-                                store.enterDemoMode()
-                            }
-                        }
-                }
-
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Use Passkey or Web Sign-In")
+                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BlueboxTheme.cream)
+                Text("Sign in with a Passkey or browser check, or copy an API key from your Bluebox account.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(BlueboxTheme.creamMuted)
                 Button {
-                    demoPreviewToggle = true
-                    store.enterDemoMode()
+                    onOpenWebSignIn()
                 } label: {
-                    Label("Open Interactive Demo", systemImage: "play.fill")
+                    Label("Open Web Sign-In", systemImage: "safari")
                 }
-                .buttonStyle(BlueboxPrimaryButtonStyle(kind: .cream))
+                .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
             }
         }
     }
@@ -300,11 +484,26 @@ public struct PhoneSignInView: View {
         }
     }
 
-    private var phoneBorderColor: Color {
-        if PhoneNumberNormalizer.normalizeUSCanada(rawPhone) != nil {
-            return BlueboxTheme.verifiedGreen.opacity(0.6)
+    private var offlinePreviewFooter: some View {
+        HStack {
+            Spacer()
+            Button {
+                store.enterDemoMode()
+            } label: {
+                Text("Preview interface offline")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(BlueboxTheme.creamFaint)
+                    .underline()
+            }
+            .buttonStyle(.plain)
+            Spacer()
         }
-        return BlueboxTheme.hairlineStrong
+        .padding(.top, 4)
+    }
+
+    private var isEmailValid: Bool {
+        let trimmed = emailInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.contains("@") && trimmed.contains(".") && trimmed.count >= 5
     }
 
     private func featurePill(icon: String, text: String, color: Color) -> some View {
