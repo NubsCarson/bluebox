@@ -12,8 +12,8 @@ export function hasKey({ lastFour, problem }: Account): boolean {
   return lastFour !== null && problem !== "SIGN_IN" && problem !== "NO_KEY";
 }
 
-export function mayHearAndSpeak({ hasSoundTool, isWhole }: PhoneSetUp): boolean {
-  return hasSoundTool && isWhole;
+export function mayHearAndSpeak({ hasSoundTool, mayHear, isWhole }: PhoneSetUp): boolean {
+  return hasSoundTool && mayHear && isWhole;
 }
 
 export function isPhoneReady(home: Home, phone: PhoneSetUp): boolean {

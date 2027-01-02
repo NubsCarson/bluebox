@@ -201,7 +201,7 @@ export function showAccount(answer: Answer<Account>): void {
 }
 
 export function showPhone(answer: Answer<PhoneSetUp>): void {
-  show({ phone: answer.ok ? answer.gives : (now.get().phone ?? { mayHangUp: false, hasSoundTool: false, isWhole: true, helper: "BlueboxHelper" }) });
+  show({ phone: answer.ok ? answer.gives : (now.get().phone ?? { mayHangUp: false, hasSoundTool: false, mayHear: true, isWhole: true, helper: "BlueboxHelper" }) });
   settle();
 }
 

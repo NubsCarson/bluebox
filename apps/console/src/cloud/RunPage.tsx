@@ -47,10 +47,8 @@ export default function RunPage() {
         <Command name="Open the Control Panel" text={CONSOLE_LINE} />
         <p>To update, run the first line again. Then stop Bluebox and start it again.</p>
         <p>Without a key Bluebox calls nobody. Your first call is free. After it, what is spoken, heard and answered is paid from your plan.</p>
-        <p className="break-words">
-          To remove it, delete ~/.local/share/bluebox and ~/.local/bin/bluebox. Your calls, your settings and your key are in ~/.bluebox. Delete that too if you
-          want to keep nothing.
-        </p>
+        <p>To remove it, run this. It deletes nothing yet. It says what would go, also from your AI agents, and how to go on:</p>
+        <Command name="Remove Bluebox" text="~/.local/bin/bluebox uninstall" />
       </Way>
 
       <Way title="In a container">
@@ -74,7 +72,7 @@ export default function RunPage() {
       <Way title="Then">
         <p>Tell your agent:</p>
         <Command name="Words for your agent" text="Read http://127.0.0.1:4290/SKILL.md and follow it." />
-        <p>It starts in the safe setting: practice calls only, no real phone rings. You change that yourself, in the Control Panel.</p>
+        <p>Then say who to call, and what for. Your request is the yes: Bluebox calls, and you can stop it at any time. It can also ask you before each call. You switch that on in the Control Panel.</p>
       </Way>
     </Page>
   );

@@ -63,7 +63,7 @@ import { lookAtAccount } from "./account-at-home.ts";
 import { createAgentSetUp } from "./agent-set-up.ts";
 import type { AiApps } from "./ai-apps.ts";
 import { describeCallLines, describeCallNotes } from "./call-note.ts";
-import { inspectSetupStatus, openMacSystemSettingsPane } from "./commands/setup.ts";
+import { askToHear, inspectSetupStatus, mayHear, openMacSystemSettingsPane } from "./commands/setup.ts";
 import {
   GENERAL_CALL_TASK,
   approvalDeskOf,
@@ -1171,6 +1171,11 @@ export function createLiveConsoleApiHandler(options: {
     if (request.pathname === "/api/console/setup/open" && request.method === "POST") {
       const parsed = tryParseJsonRecord(request.rawBody);
       const paneRaw = typeof parsed?.pane === "string" ? parsed.pane.trim().toLowerCase() : "";
+      if (paneRaw === "hearing") {
+        const { audioTapBin } = inspectVoiceEnvironment(options.store.dataDir);
+        const opened = askToHear(audioTapBin, await mayHear(audioTapBin), options.store.dataDir);
+        return consoleJson(200, { opened, report: await inspectSetupStatus(options.store.dataDir, options.voiceClient, { bypassCache: true }) });
+      }
       if (
         paneRaw !== "accessibility" &&
         paneRaw !== "contacts" &&
@@ -1181,7 +1186,7 @@ export function createLiveConsoleApiHandler(options: {
         return consoleJson(400, {
           ok: false,
           error: "invalid_pane",
-          message: "Use accessibility, contacts, microphone, audio, or reveal-helper.",
+          message: "Use accessibility, contacts, microphone, audio, hearing, or reveal-helper.",
         });
       }
       const opened = openMacSystemSettingsPane(paneRaw, options.store.dataDir);
