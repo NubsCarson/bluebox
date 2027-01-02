@@ -1,0 +1,76 @@
+// spec/cloud/access.md, "Story: Open an account and keep my keys to myself"
+import { serviceAddress, standInAddress, type Env } from "../env.vibe"
+import { Refused, type Asked } from "../http.vibe"
+import { verifyRobotToken } from "./robot-client.ts"
+
+const CLOUDFLARE_ROBOT_API = "https://challenges.cloudflare.com"
+const PUBLISHED_TEST_KEY = /^[123]x0{8,}/
+const OWN_COMPUTER = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/
+const LONGEST_TOKEN = 2_048
+
+function ownComputer(env: Env): boolean {
+  return OWN_COMPUTER.test(env.CLOUD_PUBLIC_URL.trim())
+}
+
+function allowedKey(env: Env, key: string): boolean {
+  return key !== "" && (ownComputer(env) || !PUBLISHED_TEST_KEY.test(key))
+}
+
+function siteKeyOf(env: Env): string {
+  return env.TURNSTILE_SITE_KEY?.trim() || env.CLOUD_TURNSTILE_SITE_KEY?.trim() || ""
+}
+
+function secretKeyOf(env: Env): string {
+  return env.TURNSTILE_SECRET_KEY?.trim() || env.CLOUD_TURNSTILE_SECRET?.trim() || ""
+}
+
+function robotApi(env: Env): string | undefined {
+  const raw = env.CLOUD_ROBOT_API?.trim() ?? ""
+  if (raw === "") {
+    return CLOUDFLARE_ROBOT_API
+  }
+  return ownComputer(env) ? serviceAddress(raw) : (standInAddress(raw) === undefined ? serviceAddress(raw) : undefined)
+}
+
+export function robotCheckReady(env: Env): boolean {
+  const site = siteKeyOf(env)
+  const secret = secretKeyOf(env)
+  return allowedKey(env, site) && allowedKey(env, secret) && robotApi(env) !== undefined
+}
+
+export function robotCheckOnPage(env: Env): string | null {
+  return robotCheckReady(env) ? siteKeyOf(env) : null
+}
+
+export effect function passRobotCheck(
+  asked: Asked,
+  rawToken: unknown,
+  allowExistingAccountFailOpen: boolean,
+): void!Refused {
+  const { env } = asked
+  const secret = secretKeyOf(env)
+  if (secret === "") {
+    return
+  }
+  const site = siteKeyOf(env)
+  const api = robotApi(env)
+  if (!allowedKey(env, secret) || (site !== "" && !allowedKey(env, site)) || api === undefined) {
+    throw new Refused({ code: "ROBOT_CHECK" })
+  }
+  if (typeof rawToken !== "string") {
+    throw new Refused({ code: "ROBOT_CHECK" })
+  }
+  const token = rawToken.trim()
+  if (token === "" || token.length > LONGEST_TOKEN) {
+    throw new Refused({ code: "ROBOT_CHECK" })
+  }
+  const remoteIp = asked.request.headers.get("cf-connecting-ip") ?? undefined
+  const answer = try orDie(tryPromise(() => verifyRobotToken(api, secret, token, remoteIp)))
+  if (answer === "ok") {
+    return
+  }
+  if (answer === "unreachable" && allowExistingAccountFailOpen) {
+    return
+  }
+  throw new Refused({ code: "ROBOT_CHECK" })
+}
