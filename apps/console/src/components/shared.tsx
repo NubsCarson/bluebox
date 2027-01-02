@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export function BlueboxMark({ className }: { readonly className: string }) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 32 32" className={className}>
+    <svg aria-hidden="true" data-bbx="mark" viewBox="0 0 32 32" className={className}>
       <rect x="2" y="2" width="28" height="28" rx="8" className="fill-primary" />
       {[10, 16, 22].flatMap((y) =>
         [10, 16, 22].map((x) => <circle key={`${String(x)}-${String(y)}`} cx={x} cy={y} r="1.9" className="fill-primary-foreground" />),
@@ -31,6 +31,7 @@ export function Panel({
     <section
       ref={onShown}
       id={id}
+      data-bbx="panel"
       aria-label={ariaLabel}
       className={cn(
         "flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl border border-border bg-card p-[min(1.25rem,6.25vw)] text-card-foreground shadow-sm sm:p-7",
@@ -47,6 +48,7 @@ export function NavLink({ href, here = false, children }: { readonly href: strin
   return (
     <a
       href={href}
+      data-bbx="nav-link"
       aria-current={here ? "page" : undefined}
       className={cn(
         "inline-flex min-h-11 items-center rounded-md px-2 font-medium whitespace-nowrap text-muted-foreground no-underline hover:text-foreground sm:px-3.5",
@@ -61,7 +63,10 @@ export function NavLink({ href, here = false, children }: { readonly href: strin
 
 export function HomeHeader({ low = false, children }: { readonly low?: boolean; readonly children?: ReactNode }) {
   return (
-    <header className={cn("mx-auto flex h-16 w-full max-w-5xl shrink-0 items-center justify-between px-5 sm:px-6", low ? "[@media(height<34rem)]:h-12" : null)}>
+    <header
+      data-bbx="home-header"
+      className={cn("mx-auto flex h-16 w-full max-w-5xl shrink-0 items-center justify-between px-5 sm:px-6", low ? "[@media(height<34rem)]:h-12" : null)}
+    >
       <a
         href="/"
         aria-label="bluebox Home"
@@ -82,9 +87,19 @@ const FOOTER: readonly (readonly [string, string])[] = [
   ["/developers", "For developers"],
 ];
 
-export function AppShell({ nav, help, children }: { readonly nav: ReactNode; readonly help?: string | null; readonly children: ReactNode }) {
+export function AppShell({
+  nav,
+  help,
+  liquid = false,
+  children,
+}: {
+  readonly nav: ReactNode;
+  readonly help?: string | null;
+  readonly liquid?: boolean;
+  readonly children: ReactNode;
+}) {
   return (
-    <div className="flex min-h-screen flex-col text-foreground">
+    <div data-bbx="shell" data-liquid-auth={liquid ? "" : undefined} className="flex min-h-screen flex-col text-foreground">
       <header className="sticky top-0 z-30 w-full border-b border-border bg-background max-[19.9rem]:static">
         <div className="mx-auto flex min-h-16 max-w-5xl items-center gap-x-1 px-[min(1rem,5vw)] sm:px-6">
           <div className="flex min-w-7 flex-1">

@@ -6,6 +6,7 @@ import { HomePage } from "./HomePage.tsx";
 import { pageAt } from "./pages.ts";
 
 const LazyConsolePage = lazy(() => import("./ConsolePage.tsx"));
+const LazyNotFoundPage = lazy(() => import("./cloud/NotFoundPage.tsx"));
 
 function readAddress(initialPath?: string): URL {
   const { origin } = window.location;
@@ -65,9 +66,14 @@ function pageFor(address: URL): ReactNode {
       </Suspense>
     );
   }
+  if (address.pathname === "/" || address.pathname === "" || address.pathname === "/index.html") {
+    return <HomePage />;
+  }
   const entry = pageAt(address.pathname);
   return entry === undefined ? (
-    <HomePage />
+    <Suspense fallback={<LoadingFallback what="Loading…" />}>
+      <LazyNotFoundPage />
+    </Suspense>
   ) : (
     <Suspense fallback={<LoadingFallback what="Loading…" />}>
       <entry.Page address={address} />

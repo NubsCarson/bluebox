@@ -306,7 +306,17 @@ function PersonLinks({ at, open }: { readonly at: string; readonly open: boolean
   );
 }
 
-export function Page({ at = "", wide = false, children }: { readonly at?: string; readonly wide?: boolean; readonly children: ReactNode }) {
+export function Page({
+  at = "",
+  wide = false,
+  liquid = false,
+  children,
+}: {
+  readonly at?: string;
+  readonly wide?: boolean;
+  readonly liquid?: boolean;
+  readonly children: ReactNode;
+}) {
   const here = useResource(surroundings);
   const nav =
     here.place === "HostedService" ? (
@@ -329,8 +339,17 @@ export function Page({ at = "", wide = false, children }: { readonly at?: string
       </>
     ) : null;
   return (
-    <AppShell nav={nav} help={here.offer?.supportEmail ?? null}>
-      <main className={wide ? "mx-auto flex max-w-5xl flex-col gap-10 px-[min(1rem,5vw)] pt-8 pb-20 sm:gap-14 sm:px-6 sm:pt-14" : "mx-auto flex max-w-2xl flex-col gap-6 px-[min(1rem,5vw)] pt-8 pb-20 sm:px-6 sm:pt-12"}>
+    <AppShell nav={nav} help={here.offer?.supportEmail ?? null} liquid={liquid}>
+      <main
+        data-lq={liquid ? "stage" : undefined}
+        className={
+          liquid
+            ? undefined
+            : wide
+              ? "mx-auto flex max-w-5xl flex-col gap-10 px-[min(1rem,5vw)] pt-8 pb-20 sm:gap-14 sm:px-6 sm:pt-14"
+              : "mx-auto flex max-w-2xl flex-col gap-6 px-[min(1rem,5vw)] pt-8 pb-20 sm:px-6 sm:pt-12"
+        }
+      >
         {children}
       </main>
     </AppShell>
