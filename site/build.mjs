@@ -468,14 +468,16 @@ function forAssistants(pages, { truth, facts: { ours } }) {
   const lines = (kind) => pages.filter((page) => page.kind === kind).map((page) => `- [${page.title}](${ADDRESS}${page.path}): ${page.description}`);
   return `# Bluebox
 
-> Bluebox makes a person's phone calls for them, over their own iPhone and from their own number. ${truth.open ? "It is open in the US." : `It is not open yet, and nothing is for sale today. Whoever wants it leaves an email address at ${ADDRESS}/get and gets one mail when it is their turn.`}
+> Bluebox makes a person's phone calls for them, over their own iPhone and Mac from their own number, or from any device or agent with Cloud Phone. ${truth.open ? "It is open in the US." : `It is not open yet, and nothing is for sale today. Whoever wants it leaves an email address at ${ADDRESS}/get and gets one mail when it is their turn.`}
 
 - The person types who to call and what they want, for example "Move my dentist to next week, not before 10".
 - The first thing the other side hears is for whom it calls: "${ours["first-words"]}" If they ask, it says it's an AI.
 - Pressing Go is the only yes. Bluebox then shows the name, the number and the errand, waits three seconds and calls. No number has to be saved or allowed before. It asks back only when something is missing, such as which of two people with the same name. One button stops it at any time, and the person can read along.
 - An AI app that the person connected once can start a call for them. A switch "Ask me before each call" exists and is off from the start.
 - Whoever says on the phone never to be called again is not called again by that person's Bluebox.
-- It needs an iPhone and a Mac with an Apple chip and macOS 14.4 or later, with the same Apple account. Once, before the first call, the Mac needs a sound part and two permissions, and Bluebox leads the person through that. There is no version for Windows, Android or Intel Macs. It starts in the US, and speaks only English.
+- **With your Mac + iPhone (Apple chip, macOS 14.4+):** Bluebox calls over your own iPhone from your own number. First call is free (up to 3 minutes, no card). Once, before the first call, the Mac needs a sound part and two permissions, and Bluebox leads the person through that.
+- **Without a Mac (Cloud Phone):** Works from any device or agent at https://app.blueboxphone.com/phone, via Remote MCP (https://app.blueboxphone.com/mcp for Claude, https://app.blueboxphone.com/mcp/openai for ChatGPT), or via CLI (\`bluebox call live --cloud\`). Requires the $9.99/mo plan + dedicated US number, US only, 1 call at a time (no free cloud call).
+- It starts in the US, and speaks only English.
 - Cartesia hears and speaks, Cerebras thinks, and Cloudflare is the spare for hearing and thinking. No sound is recorded. During a call its sound and words pass through Bluebox's service and these companies. The written call is kept on the person's Mac and nowhere at Bluebox. What an AI agent reads of it goes to the maker of that agent's model.
 - It can pick up for you when you switch that on. We have only tried that with our own test line.
 - Documentation: https://docs.blueboxphone.com (machine-readable index: https://docs.blueboxphone.com/llms.txt)

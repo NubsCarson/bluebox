@@ -120,7 +120,7 @@ const PRICE: Beat = { loud: 1.25, l: "$9.99\nA MONTH", r: "ABOUT 7¢\nA MINUTE",
 const FREE: Beat = { l: "YOUR\nFIRST CALL\nIS FREE.", r: "THEN\n$9.99\nA MONTH.", both: "YOUR FIRST CALL\nIS FREE. THEN\n$9.99 A MONTH.", aloud: FIRST_CALL.join(" ") };
 const HOW_FREE = ["First call: 3 minutes, hold music counts, no card", "/for/your-first-call"] as const;
 const NEEDS: Note = IS_OPEN
-  ? ["Works in your agent or on your Mac.", "First call free, then $9.99 a month."]
+  ? ["Mac + iPhone, or Cloud Phone from any device.", "First Mac call free, then $9.99 a month."]
   : ["First call free, then $9.99 a month.", "Not open yet. Leave your email and we will write once."];
 const NOT_YET = IS_OPEN ? "Starts in the US" : "Not open yet";
 const LEGAL = [DOCS, ["Privacy", "/privacy"], ["Terms", "/terms"]] as const;
@@ -130,7 +130,7 @@ export const SHORT: Readonly<Record<string, Scene>> = {
   "/prices": {
     world: sale,
     get: NOT_YET,
-    note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan: $9.99 a month. More problems? Add $10, $25 or $100.", HOW_FREE],
+    note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan: $9.99 a month. Cloud Phone uses a dedicated US number. Add $10, $25 or $100.", HOW_FREE],
     beats: [{ ...PRICE, moves: [TAPE], stay: 3.6 }, { l: "BUT WAIT.", r: "THE FIRST\nONE IS\nFREE.", stay: 2.4, picture: SALE, moves: [TAPE] }, { ...FREE, picture: SALE, moves: [WORN] }],
     again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Still $9.99 a month, about 7 cents a minute."], { picture: SALE, moves: [TAPE] }), get: NOT_YET }],
   },

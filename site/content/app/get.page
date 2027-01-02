@@ -1,11 +1,11 @@
 ---
 path: /get
 title: Get Bluebox: what it costs
-description: <<open? Works in your agent or on your Mac. Sign in at app.blueboxphone.com or paste one line. :: Not open yet. Leave your email and we will write once.>> First call free, then $9.99 a month.
+description: <<open? Call with your Mac + iPhone, or from any device with Cloud Phone and Remote MCP. :: Not open yet. Leave your email and we will write once.>> First call free, then $9.99 a month.
 h1: Get Bluebox.
-card: Two devices, one line, and Dave is ahead of you.
+card: Mac + iPhone from your own number, or Cloud Phone from any device.
 next: 
-updated: 2026-12-31
+updated: 2027-01-02
 ---
 
-You need an iPhone and a Mac with an Apple chip (M1 or newer) and macOS 14.4 or later. {{first-call}} The first one lasts at most 3 minutes, and hold music counts. It needs no card. {{plan}} buys {{plan-calls}}. Changed your mind within 7 days after your first payment? You get back the money you did not use. <<open? Sign in at app.blueboxphone.com, or install from Terminal or your AI agent. :: It is not open yet, and nothing is for sale today. Leave your email, and you get one mail when it is your turn.>> It starts in the US.
+With an iPhone and a Mac with an Apple chip (M1 or newer) and macOS 14.4 or later: Bluebox calls from your own number. {{first-call}} The first Mac call lasts at most 3 minutes, and hold music counts. It needs no card. Without a Mac: use Cloud Phone from any device at app.blueboxphone.com/phone, connect Remote MCP (app.blueboxphone.com/mcp for Claude, app.blueboxphone.com/mcp/openai for ChatGPT), or run bluebox call live --cloud in the CLI (US only, 1 call at a time, {{plan}} a month + dedicated US number, no free cloud call). {{plan}} buys {{plan-calls}}. Changed your mind within 7 days after your first payment? You get back the money you did not use. <<open? Sign in at app.blueboxphone.com, or install from Terminal or your AI agent. :: It is not open yet, and nothing is for sale today. Leave your email, and you get one mail when it is your turn.>> It starts in the US.

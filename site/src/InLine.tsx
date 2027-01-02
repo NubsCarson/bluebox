@@ -170,9 +170,9 @@ export function InLine({ ref, done }: { readonly ref: Ref<HTMLFormElement>; read
         </button>
       </div>
 
-      <button type="button" className="bb-cloud-link" onClick={() => setShowWaitlist(true)}>
-        {mine !== "" ? `On the Cloud Phone list (${mine})` : "No Mac? Join the Cloud Phone waitlist →"}
-      </button>
+      <a className="bb-cloud-link" href="https://app.blueboxphone.com/phone" target="_blank" rel="noopener noreferrer">
+        No Mac? Call from any device with Cloud Phone →
+      </a>
     </div>
   );
 }
