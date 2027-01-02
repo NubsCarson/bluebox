@@ -49,10 +49,53 @@ describe("one click connects an AI app on this Mac", () => {
       const toml = read(home, ".codex/config.toml");
       for (let again = 0; again < 2; again += 1) await shown(apps.answer("POST", { app: "codex" }));
       expect(read(home, ".codex/config.toml")).toBe(`${toml}\n[mcp_servers.bluebox]\ncommand = "/Users/dave/bin/bluebox"\nargs = ["mcp","--stdio","--actor","Codex"]\nstartup_timeout_sec = 60\ntool_timeout_sec = 180\n`);
-      expect(read(home, ".codex/skills/bluebox/SKILL.md")).toBe("# Bluebox\n");
+      expect(read(home, ".agents/skills/bluebox/SKILL.md")).toBe("# Bluebox\n");
       await shown(apps.answer("DELETE", { app: "codex" }));
       expect(read(home, ".codex/config.toml")).toBe(toml);
-      expect(fs.existsSync(path.join(home, ".codex/skills/bluebox/SKILL.md"))).toBe(false);
+      expect(fs.existsSync(path.join(home, ".agents/skills/bluebox"))).toBe(false);
+    });
+  });
+
+  test("the words lie once where several agents read them, Codex does not find them twice, and the words of somebody else stay", async () => {
+    await withHome(async (home, apps) => {
+      const [codexBefore, shared, grok] = [".codex/skills/bluebox/SKILL.md", ".agents/skills/bluebox/SKILL.md", ".grok/skills/bluebox/SKILL.md"];
+      const isThere = (file: string) => fs.existsSync(path.join(home, file));
+      put(home, ".grok/config.toml", "");
+      put(home, codexBefore, "---\nname: bluebox\n---\nolder words, ~/.local/bin/bluebox do call_start");
+      for (const app of ["codex", "grok"]) await shown(apps.answer("POST", { app }));
+      expect([isThere(codexBefore), read(home, shared), read(home, grok)]).toEqual([false, "# Bluebox\n", "# Bluebox\n"]);
+      await shown(apps.answer("DELETE", { app: "codex" }));
+      expect([isThere(shared), isThere(grok)]).toEqual([true, true]);
+      await shown(apps.answer("DELETE", { app: "grok" }));
+      expect([isThere(shared), isThere(grok)]).toEqual([false, false]);
+
+      fs.mkdirSync(path.join(home, ".agents/skills/bluebox"), { recursive: true });
+      fs.symlinkSync(path.join(home, ".agents/skills/bluebox"), path.join(home, ".codex/skills/bluebox"));
+      for (const method of ["POST", "DELETE"]) await shown(apps.answer(method, { app: "codex" }));
+      expect([isThere(shared), fs.lstatSync(path.join(home, ".codex/skills/bluebox")).isSymbolicLink()]).toEqual([false, true]);
+      fs.unlinkSync(path.join(home, ".codex/skills/bluebox"));
+
+      put(home, shared, "words that somebody else wrote");
+      await shown(apps.answer("POST", { app: "codex" }));
+      expect([read(home, shared), read(home, codexBefore)]).toEqual(["words that somebody else wrote", "# Bluebox\n"]);
+      await shown(apps.answer("DELETE", { app: "codex" }));
+      expect([read(home, shared), isThere(codexBefore)]).toEqual(["words that somebody else wrote", false]);
+    });
+  });
+
+  test("VS Code with Copilot is there as soon as VS Code is, and gets it in the settings of Copilot, which its command line reads, too", async () => {
+    await withHome(async (home, apps) => {
+      fs.mkdirSync(path.join(home, "Library/Application Support/Code/User"), { recursive: true });
+      expect((await shown(apps.answer("GET", undefined))).map(({ name, isConnected }) => [name, isConnected])).toEqual([["VS Code with Copilot", false]]);
+      const [copilot] = await shown(apps.answer("POST", { app: "copilot" }));
+      expect(copilot?.isConnected).toBe(true);
+      expect(JSON.parse(read(home, ".copilot/mcp-config.json"))).toEqual({ mcpServers: { bluebox: { type: "stdio", ...ENTRY, args: [...ENTRY.args, "--actor", "VS Code with Copilot"], tools: ["*"] } } });
+      expect(read(home, ".copilot/skills/bluebox/SKILL.md")).toBe("# Bluebox\n");
+      await shown(apps.answer("DELETE", { app: "copilot" }));
+      expect(JSON.parse(read(home, ".copilot/mcp-config.json"))).toEqual({ mcpServers: {} });
+      put(home, ".copilot/installed-plugins/bluebox/bluebox/plugin.json", fs.readFileSync(path.join(REPO_ROOT, "plugins/bluebox/plugin.json"), "utf8"));
+      expect((await shown(apps.answer("POST", { app: "copilot" })))[0]?.isConnected).toBe(true);
+      expect(JSON.parse(read(home, ".copilot/mcp-config.json"))).toEqual({ mcpServers: {} });
     });
   });
 

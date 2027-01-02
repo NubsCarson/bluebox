@@ -58,7 +58,7 @@ in_the_empty_home sh "$home/install.sh" | tee "$home/said"
 printf '\nInstalled in %s seconds.\n' "$(($(date +%s) - started))"
 grep -q "Codex has Bluebox from its next start on." "$home/said" || fail "the agent that ran it was not connected"
 grep -q "bluebox/bin\|\.local/bin/bluebox" "$home/.codex/config.toml" || fail "nothing stands in the settings of the agent"
-[ -f "$home/.codex/skills/bluebox/SKILL.md" ] || fail "the agent did not get the skill"
+[ -f "$home/.agents/skills/bluebox/SKILL.md" ] || fail "the agent did not get the skill"
 ask calls_list | grep -q "There are no earlier calls on this Mac." || fail "Bluebox did not wake up by itself: $(ask calls_list)"
 ask call_start '{"who":"+19375550111","what":"Ask when they open."}' | grep -q "Nobody was called" || fail "a call without an account gave no plain answer"
 step=$(ask setup_next)
@@ -86,7 +86,7 @@ printf '%s' "$said" | grep -q "Then: ~/.local/bin/bluebox uninstall --yes" || fa
 [ -x "$bluebox" ] && [ -d "$home/.bluebox" ] || fail "the question alone has deleted something"
 gone=$(leave --yes)
 printf '%s' "$gone" | grep -q "Bluebox is gone from this computer." || fail "it did not go: $gone"
-for place in "$bluebox" "$home/.bluebox" "$home/.local/share/bluebox" "$home/.codex/skills/bluebox"; do
+for place in "$bluebox" "$home/.bluebox" "$home/.local/share/bluebox" "$home/.agents/skills/bluebox"; do
   [ ! -e "$place" ] || fail "it says that it is gone, but $place is still there"
 done
 ! grep -q bluebox "$home/.codex/config.toml" || fail "it still stands in the settings of the agent"
