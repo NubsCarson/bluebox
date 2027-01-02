@@ -105,6 +105,8 @@ describe("Where the pages are", () => {
     expect(terms).not.toContain("who did not agree to be called");
     expect(terms).toContain("It never calls 911, 988 or other emergency numbers.");
     expect(privacy).toContain("for one day how often a number was called");
+    expect(privacy).toContain("It also gets the name that Bluebox calls for");
+    expect(privacy).toContain("one sentence about what came out of that call, and the day");
   });
 
   test("the daily limits in the words of the billing, pricing and terms pages are the ones the wallet is proved with", () => {
