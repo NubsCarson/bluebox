@@ -54,7 +54,7 @@ Leave the second line running. In another terminal, enter your Bluebox key once 
 ~/.local/bin/bluebox console
 ```
 
-You make the key on your account page at [app.blueboxphone.com](https://app.blueboxphone.com/account), where you also copy your voice. **The hosted service is not open yet**, so today nobody can get a key. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
+You make the key on your account page at [app.blueboxphone.com](https://app.blueboxphone.com/account), where you also copy your voice. `key add` does not show what you paste, keeps it in a file that only you can read, and never prints it. Without a key Bluebox calls nobody and says where to get one.
 
 A practice call, where no phone rings:
 
@@ -495,7 +495,8 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 | `apps/ios` | Bluebox Phone (iOS) | Native SwiftUI iOS 17+ app for Cloud Phone V2 (see [`apps/ios/README.md`](apps/ios/README.md)) |
 | `site` | `@bluebox/site` | The website: its front page, the calls to listen to and the articles. `pnpm site:check` also compares what it claims with the program |
 | `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
-| `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex, Cursor, Antigravity and Gemini CLI, with the same skill |
+| `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex, Cursor (now also Grok Build), Antigravity, Gemini CLI and others, with the same skill |
+| `plugins/bluebox-desktop`, `server.json` | Claude Desktop, MCP Registry | The double-click file for Claude Desktop, and its entry in the official registry. `scripts/agent-packages.sh` packs it |
 | `skills/bluebox/SKILL.md` | Agent Skill | Onboarding skill for any agent, served at `/SKILL.md` and `/.well-known/agent-skills/bluebox/SKILL.md` |
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
 | `docs/AGENTS.md` | Agents | Which AI agents work with Bluebox, what was tried and how, and what has to happen on the day of a release |
@@ -510,7 +511,7 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 ## Hosting
 
-The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain, plus the Cloud Phone V2 engine (dark-launched behind `CLOUD_CALLS_ENABLED="0"` — see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). Your first call is free. Then $9.99 a month. **Public sign-ups are not open yet.** In V1 it makes no phone calls itself: a call goes out over your own phone line, from your own computer.
+The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain, plus the Cloud Phone V2 engine (dark-launched behind `CLOUD_CALLS_ENABLED="0"` — see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). Your first call is free. Then $9.99 a month. It makes no phone calls itself yet: a call goes out over your own phone line, from your own computer.
 
 You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
 
