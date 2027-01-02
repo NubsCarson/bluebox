@@ -84,6 +84,8 @@ describe("Is this your Mac?", () => {
     await open(ADDRESS);
     const signIn = Array.from(container.querySelectorAll("a")).find((link) => link.textContent?.trim() === "Sign in" && link.href.includes("next="));
     expect(nextPage(new URL(signIn?.href ?? ORIGIN).searchParams.get("next"))).toBe(ADDRESS);
+    expect(nextPage("/oauth/consents")).toBe("/oauth/consents");
+    for (const wrong of ["/oauth/authorize", "/oauth/consents/revoke", "https://evil.example/oauth/consents"]) expect(nextPage(wrong)).toBe("/create");
     act(() => root?.unmount());
     container.remove();
     standIn.enter("rose@example.com");
