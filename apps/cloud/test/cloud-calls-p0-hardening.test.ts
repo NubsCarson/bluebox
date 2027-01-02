@@ -91,6 +91,7 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
       );
     }
     if (verifiedPhone !== undefined) {
+      carrier.allowTelnyxCallerId(verifiedPhone);
       await cloud.env.DB.prepare(
         `INSERT OR IGNORE INTO cloud_phone_numbers
            (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)

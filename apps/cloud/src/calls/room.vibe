@@ -1,13 +1,13 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out"; spec/cloud/money.md, "Story: Pay first, then use"
 import { DurableObject } from "cloudflare:workers"
-import { base64Decode, base64Encode, saysNeverCallAgain, sha256Hex } from "@bluebox/core"
+import { base64Decode, base64Encode, saysNeverCallAgain, sha256Hex, utf8Decode } from "@bluebox/core"
 import type { Message } from "../brain/brain-service.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { readWallet } from "../money/wallet.vibe"
-import { recordNeverCallFromCloudCall, settleCall } from "./book.vibe"
+import { markHangupOwed, recordNeverCallFromCloudCall, settleCall } from "./book.vibe"
 import { CARRIER_CALL_ID, DTMF_DIGITS, carrierByKind, type CarrierKind } from "./carrier.vibe"
 import { LISTENING, PHONE_RATE, dtmfMulaw8k, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
 import {
@@ -59,25 +59,89 @@ interface LiveCallState {
   readonly opening: string
 }
 
+interface StreamMediaFormat {
+  readonly encoding?: unknown
+  readonly sample_rate?: unknown
+  readonly sampleRate?: unknown
+  readonly channels?: unknown
+}
+
 interface CarrierStreamMessage {
   readonly event?: string
   readonly streamSid?: string
   readonly stream_id?: string
+  readonly callSid?: unknown
+  readonly call_control_id?: unknown
+  readonly client_state?: unknown
+  readonly customParameters?: Readonly<Record<string, unknown>>
+  readonly custom_parameters?: Readonly<Record<string, unknown>>
+  readonly media_format?: StreamMediaFormat
+  readonly mediaFormat?: StreamMediaFormat
   readonly start?: {
     readonly streamSid?: unknown
     readonly stream_id?: unknown
     readonly callSid?: unknown
     readonly call_control_id?: unknown
+    readonly client_state?: unknown
     readonly customParameters?: Readonly<Record<string, unknown>>
     readonly custom_parameters?: Readonly<Record<string, unknown>>
+    readonly media_format?: StreamMediaFormat
+    readonly mediaFormat?: StreamMediaFormat
   }
   readonly media?: { readonly payload?: unknown; readonly track?: unknown }
   readonly mark?: { readonly name?: unknown }
 }
 
+function isSupportedPhoneMediaFormat(message: CarrierStreamMessage): boolean {
+  const format = message.start?.media_format ?? message.start?.mediaFormat ?? message.media_format ?? message.mediaFormat
+  if (format === undefined) {
+    return true
+  }
+  const encoding = typeof format.encoding === "string" ? format.encoding.trim().toLowerCase() : ""
+  if (encoding !== "" && encoding !== "pcmu" && encoding !== "audio/x-mulaw") {
+    return false
+  }
+  const rateRaw = format.sample_rate ?? format.sampleRate
+  const rate = typeof rateRaw === "number" ? rateRaw : typeof rateRaw === "string" && /^\d+$/.test(rateRaw) ? Number(rateRaw) : undefined
+  if (rate !== undefined && rate !== PHONE_RATE) {
+    return false
+  }
+  const chanRaw = format.channels
+  const channels =
+    typeof chanRaw === "number" ? chanRaw : typeof chanRaw === "string" && /^\d+$/.test(chanRaw) ? Number(chanRaw) : undefined
+  if (channels !== undefined && channels !== 1) {
+    return false
+  }
+  return true
+}
+
 function parseWire(raw: unknown): CarrierStreamMessage | undefined {
   try {
     return typeof raw === "string" ? (JSON.parse(raw) as CarrierStreamMessage) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function secretFromStart(id: string, message: CarrierStreamMessage): string | undefined {
+  const start = message.start
+  const params = start?.customParameters ?? start?.custom_parameters ?? message.customParameters ?? message.custom_parameters ?? {}
+  if (typeof params.secret === "string" && params.secret !== "") {
+    return params.secret
+  }
+  const rawState = start?.client_state ?? message.client_state
+  if (typeof rawState !== "string" || rawState.trim() === "") {
+    return undefined
+  }
+  try {
+    const decoded = JSON.parse(utf8Decode(base64Decode(rawState.trim()))) as {
+      readonly callId?: unknown
+      readonly secret?: unknown
+    }
+    if (typeof decoded.callId === "string" && decoded.callId !== "" && decoded.callId !== id) {
+      return undefined
+    }
+    return typeof decoded.secret === "string" && decoded.secret !== "" ? decoded.secret : undefined
   } catch {
     return undefined
   }
@@ -112,7 +176,9 @@ export class CallRoom extends DurableObject<Env> {
   #quietBytes = 0
   #deafTurns = 0
   #broke = false
+  #hungUpCarrier = false
   #startedTalkingAt = 0
+  #closedAt = 0
   #deadlineMs = 0
   readonly #unproven = new Map<RoomSocket, number>()
   readonly #turns: CallTurn[] = []
@@ -183,7 +249,7 @@ export class CallRoom extends DurableObject<Env> {
   }
 
   #enqueue(work: void!Refused): void {
-    this.#work = this.#work.then(() => runPromise(work)).catch(() => this.#fail())
+    this.#work = this.#work.then(() => runPromise(work)).catch(() => (this.#closedAt > 0 ? undefined : this.#fail()))
   }
 
   #leave(): void {
@@ -195,8 +261,11 @@ export class CallRoom extends DurableObject<Env> {
   #onClose(socket: RoomSocket): void {
     this.#unproven.delete(socket)
     if (socket === this.#line) {
+      if (this.#closedAt === 0) {
+        this.#closedAt = nowSeconds()
+      }
       this.#leave()
-      this.#enqueue(this.#finishCleanClose())
+      this.#enqueue(this.#hangUp())
     }
   }
 
@@ -251,8 +320,7 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #begin(socket: RoomSocket, id: string, message: CarrierStreamMessage): void!! {
     const start = message.start
-    const params = start?.customParameters ?? start?.custom_parameters ?? {}
-    const secret = params.secret
+    const secret = secretFromStart(id, message)
     const row = try one<{
       readonly id: string
       readonly accountId: string
@@ -277,17 +345,39 @@ export class CallRoom extends DurableObject<Env> {
       closeSocket(socket, 1008, "unauthorized")
       return
     }
-    const rawCarrierId = start?.call_control_id ?? start?.callSid
+    const rawCarrierId = start?.call_control_id ?? start?.callSid ?? message.call_control_id ?? message.callSid
     const carrierIdFromWire = typeof rawCarrierId === "string" && CARRIER_CALL_ID.test(rawCarrierId) ? rawCarrierId : null
+    if (!isSupportedPhoneMediaFormat(message)) {
+      this.#live = {
+        id: row.id,
+        accountId: row.accountId,
+        direction: row.direction,
+        carrier: row.carrier,
+        toNumber: row.toNumber,
+        callerName: row.callerName,
+        task: row.task,
+        voice: row.voice,
+        carrierCallId: carrierIdFromWire ?? row.carrierCallId ?? "",
+        maxSeconds: row.maxSeconds,
+        opening: "",
+      }
+      this.#line = socket
+      try orDie(tryPromise(() => this.#fail()))
+      return
+    }
     const updated = try one<{ readonly carrierCallId: string | null; readonly ending: number }>(
       this.env.DB,
       `UPDATE cloud_calls SET status = 'talking', started_at = COALESCE(started_at, ?), carrier_call_id = COALESCE(carrier_call_id, ?)
-       WHERE id = ? AND status IN ('starting', 'ringing') RETURNING carrier_call_id AS carrierCallId, ending`,
+       WHERE id = ? AND status IN ('starting', 'ringing') AND ending = 0 RETURNING carrier_call_id AS carrierCallId, ending`,
       nowSeconds(),
       carrierIdFromWire,
       id,
     )
     if (updated === null || updated.ending === 1) {
+      const stopId = carrierIdFromWire ?? row.carrierCallId ?? ""
+      if (stopId !== "") {
+        carrierByKind(row.carrier).hangUp(this.env, stopId) catch () => undefined
+      }
       closeSocket(socket, 1000, "ended")
       return
     }
@@ -316,7 +406,7 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #listenAndReply(utterance: Uint8Array): void!Refused {
     const live = this.#live
-    if (live === undefined || this.#ending) {
+    if (live === undefined || this.#ending || this.#line === undefined) {
       return
     }
     const words =
@@ -339,6 +429,9 @@ export class CallRoom extends DurableObject<Env> {
   }
 
   effect #respondToSpeech(live: LiveCallState, heard: string): void!Refused {
+    if (this.#line === undefined || this.#ending) {
+      return
+    }
     try this.#writeTurn(live, "them", heard)
     if (live.direction === "outbound" && saysNeverCallAgain(heard)) {
       try recordNeverCallFromCloudCall(this.env, live.accountId, live.toNumber, nowSeconds())
@@ -459,7 +552,7 @@ export class CallRoom extends DurableObject<Env> {
   }
 
   async #fail(): Promise<void> {
-    if (this.#live === undefined) {
+    if (this.#live === undefined || this.#closedAt > 0) {
       return
     }
     this.#ending = true
@@ -497,21 +590,26 @@ export class CallRoom extends DurableObject<Env> {
   effect #finishCleanClose(): void!! {
     try this.#markEnding()
     const live = this.#live
-    if (live !== undefined && !this.#broke && live.carrier === "twilio" && this.#startedTalkingAt > 0) {
-      const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
-      try settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call ended." }, nowSeconds())
+    if (live !== undefined && !this.#broke && this.#startedTalkingAt > 0) {
+      const endAt = this.#closedAt > 0 ? this.#closedAt : nowSeconds()
+      const elapsed = Math.min(live.maxSeconds, Math.max(1, endAt - this.#startedTalkingAt))
+      try settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call ended." }, endAt)
     }
   }
 
   effect #hangUp(): void!! {
     this.#ending = true
-    const live = this.#live
-    if (live !== undefined && live.carrierCallId !== "") {
-      carrierByKind(live.carrier).hangUp(this.env, live.carrierCallId) catch () => undefined
-    }
-    this.#leave()
     if (!this.#broke) {
       try this.#finishCleanClose()
     }
+    const live = this.#live
+    if (live !== undefined && live.carrierCallId !== "" && !this.#hungUpCarrier) {
+      this.#hungUpCarrier = true
+      const hungOk = (carrierByKind(live.carrier).hangUp(this.env, live.carrierCallId) |> Effect.as(%, true)) catch () => false
+      if (!hungOk) {
+        try markHangupOwed(this.env.DB, live.id)
+      }
+    }
+    this.#leave()
   }
 }

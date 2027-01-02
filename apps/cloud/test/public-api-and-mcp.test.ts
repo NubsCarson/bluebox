@@ -485,6 +485,7 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
 
     if (accountRow !== null) {
       const nowSec = Math.floor(Date.now() / 1000);
+      carrier.allowTelnyxCallerId("+14155550166");
       await cloud.env.DB.prepare(
         `INSERT INTO cloud_phone_numbers
            (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)

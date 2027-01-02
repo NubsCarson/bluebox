@@ -430,47 +430,105 @@ export effect function provisionDedicatedNumber(
   }
   const owned = try one<{ readonly total: number }>(
     env.DB,
-    "SELECT COUNT(*) AS total FROM cloud_phone_numbers WHERE account_id = ? AND kind = 'dedicated_bluebox' AND status = 'active'",
+    `SELECT COUNT(*) AS total FROM cloud_phone_numbers
+     WHERE account_id = ? AND kind = 'dedicated_bluebox' AND status IN ('active', 'pending') AND release_requested_at IS NULL`,
     accountId,
   )
   if ((owned?.total ?? 0) >= MAX_DEDICATED_PER_ACCOUNT) {
     throw new Refused({ code: "TOO_OFTEN", why: "You reached the limit of dedicated Bluebox numbers on this account." })
   }
   const numberId = `num_${newCallId()}`
-  const priceMicros = dedicatedNumberPriceMicros(carrier.kind)
-  const held = try holdCloudCharge(env.DB, accountId, priceMicros, `cloud_number:new:${numberId}`, now)
+  const defaultCents = carrier.kind === "twilio" ? TWILIO_MONTHLY_NUMBER_CENTS : TELNYX_MONTHLY_NUMBER_CENTS
+  const initialPriceMicros = dedicatedNumberPriceMicros(carrier.kind, defaultCents)
+  const held = try holdCloudCharge(env.DB, accountId, initialPriceMicros, `cloud_number:new:${numberId}`, now)
+  try together(env.DB, [
+    sql(
+      env.DB,
+      `INSERT INTO cloud_phone_numbers
+         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at, next_bill_at, grace_until, warned_at, release_requested_at)
+       VALUES (?, ?, ?, 'dedicated_bluebox', ?, NULL, ?, 'pending', 0, 0, 0, NULL, ?, NULL, NULL, NULL, NULL)`,
+      numberId,
+      accountId,
+      `pending:${numberId}`,
+      carrier.kind,
+      defaultCents,
+      now,
+    ),
+  ])
   const provisioned =
-    carrier.provisionDedicatedNumber(env, options.areaCode) catch effect (refused) => {
+    carrier.provisionDedicatedNumber(env, options.areaCode, numberId) catch effect (refused) => {
       try releaseCloudCharge(env.DB, held, now)
+      if (carrier.findOrderByReference !== undefined) {
+        try markNumberReleasing(env.DB, numberId, now)
+      } else {
+        try markNumberReleased(env.DB, numberId, now)
+      }
       throw refused
     }
+  const finalPriceMicros = dedicatedNumberPriceMicros(carrier.kind, provisioned.monthlyCents)
+  if (provisioned.status === "pending") {
+    try releaseCloudCharge(env.DB, held, now)
+    try together(env.DB, [
+      sql(
+        env.DB,
+        `UPDATE cloud_phone_numbers
+         SET e164 = ?, carrier_number_id = ?, monthly_cents = ?, status = 'pending',
+             inbound_enabled = 0, outbound_enabled = 0, is_default = 0, release_requested_at = NULL
+         WHERE id = ?`,
+        provisioned.e164,
+        provisioned.carrierNumberId,
+        provisioned.monthlyCents,
+        numberId,
+      ),
+    ])
+    const pendingRow = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
+    if (pendingRow === null) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    return mapNumber(pendingRow)
+  }
   const saved =
     (effect {
       try together(env.DB, [
         sql(
           env.DB,
-          `INSERT INTO cloud_phone_numbers
-             (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at, next_bill_at, grace_until, warned_at)
-           VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?, ?, NULL, NULL)`,
-          numberId,
-          accountId,
+          `UPDATE cloud_phone_numbers
+           SET e164 = ?, carrier_number_id = ?, monthly_cents = ?, status = 'active',
+               inbound_enabled = 1, outbound_enabled = 1, is_default = 1, verified_at = ?,
+               next_bill_at = ?, grace_until = NULL, warned_at = NULL, release_requested_at = NULL
+           WHERE id = ?`,
           provisioned.e164,
-          carrier.kind,
           provisioned.carrierNumberId,
           provisioned.monthlyCents,
           now,
-          now,
           now + NUMBER_BILL_CYCLE_SECONDS,
+          numberId,
         ),
       ])
       const row = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
       if (row === null) {
         throw new Refused({ code: "PROVIDER_FAILED" })
       }
-      try finishCloudCharge(env.DB, held, priceMicros, now)
+      try finishCloudCharge(env.DB, held, Math.min(initialPriceMicros, finalPriceMicros), now)
       return mapNumber(row)
     }) catch effect (refused) => {
-      carrier.releaseDedicatedNumber(env, provisioned.carrierNumberId) catch () => undefined
+      try together(env.DB, [
+        sql(
+          env.DB,
+          `UPDATE cloud_phone_numbers
+           SET e164 = ?, carrier_number_id = ?, status = 'pending', release_requested_at = COALESCE(release_requested_at, ?),
+               inbound_enabled = 0, outbound_enabled = 0, is_default = 0
+           WHERE id = ?`,
+          provisioned.e164,
+          provisioned.carrierNumberId,
+          now,
+          numberId,
+        ),
+      ])
+      const relOk = (carrier.releaseDedicatedNumber(env, provisioned.carrierNumberId) |> Effect.as(%, true)) catch () => false
+      if (relOk) {
+        try markNumberReleased(env.DB, numberId, now)
+      }
       releaseCloudCharge(env.DB, held, now) catch () => undefined
       throw refused
     }
@@ -489,9 +547,11 @@ export effect function releaseAccountNumber(env: Env, accountId: string, numberI
   }
   if (row.kind === "dedicated_bluebox" && row.carrierNumberId !== null) {
     const carrier = carrierByKind(row.carrier)
-    if (carrier.isConfigured(env)) {
-      try carrier.releaseDedicatedNumber(env, row.carrierNumberId)
+    if (!carrier.isConfigured(env)) {
+      try markNumberReleasing(env.DB, numberId, now)
+      return
     }
+    try carrier.releaseDedicatedNumber(env, row.carrierNumberId)
   }
   try markNumberReleased(env.DB, numberId, now)
 }
@@ -701,13 +761,109 @@ effect function tryRenewDedicatedNumber(env: Env, row: DueNumberRow, now: number
   return false
 }
 
+effect function activatePendingDedicatedNumber(env: Env, row: DueNumberRow, resolvedId: string, e164: string, now: number): boolean!! {
+  const plan = try readPlan(env.DB, row.accountId, now)
+  if (!plan.open) {
+    return false
+  }
+  const priceMicros = dedicatedNumberPriceMicros(row.carrier, row.monthlyCents)
+  const refId = `cloud_number:new:${row.id}`
+  const activateStmt = sql(
+    env.DB,
+    `UPDATE cloud_phone_numbers
+     SET e164 = ?, carrier_number_id = ?, status = 'active',
+         inbound_enabled = 1, outbound_enabled = 1, is_default = 1,
+         verified_at = ?, next_bill_at = ?, grace_until = NULL, warned_at = NULL, release_requested_at = NULL
+     WHERE id = ? AND status = 'pending' AND release_requested_at IS NULL`,
+    e164 !== "" ? e164 : row.e164,
+    resolvedId,
+    now,
+    now + NUMBER_BILL_CYCLE_SECONDS,
+    row.id,
+  )
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const alreadyCharged = try one(
+      env.DB,
+      "SELECT 1 FROM wallet_lines WHERE account_id = ? AND project_id = ? AND kind = 'finish' LIMIT 1",
+      row.accountId,
+      refId,
+    )
+    if (alreadyCharged !== null) {
+      try together(env.DB, [activateStmt])
+      return true
+    }
+    const known = try readKnownWallet(env.DB, row.accountId)
+    const effectiveDay = Math.max(dayOf(now), known.wallet.day)
+    const reserved = known.cloudReserved ?? 0
+    if (
+      known.wallet.stopped ||
+      known.wallet.frozen ||
+      known.wallet.payments.some((payment) => payment.disputed) ||
+      left(known.wallet) - reserved < priceMicros ||
+      dayTotalOn(known.wallet, effectiveDay) + reserved + priceMicros > dayLimitOn(known.wallet, effectiveDay)
+    ) {
+      return false
+    }
+    const walletStmts = try prepareCloudChargeStatements(env.DB, row.accountId, known, priceMicros, refId, now)
+    if (walletStmts.length === 0) {
+      return false
+    }
+    const outcome =
+      (tryPromise(() => env.DB.batch([...walletStmts, activateStmt])) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
+    if (outcome === "saved") {
+      return true
+    }
+    if (outcome === "failed") {
+      return false
+    }
+  }
+  return false
+}
+
 effect function releaseDueNumber(env: Env, row: DueNumberRow, now: number): boolean!! {
+  const carrier = carrierByKind(row.carrier)
   if (row.carrierNumberId === null) {
+    if (carrier.findOrderByReference === undefined) {
+      try markNumberReleased(env.DB, row.id, now)
+      return true
+    }
+    if (!carrier.isConfigured(env)) {
+      return false
+    }
+    const found = carrier.findOrderByReference(env, row.id) catch () => "retry" as const
+    if (found === "retry") {
+      return false
+    }
+    if (found === null || found.status === "failure") {
+      try markNumberReleased(env.DB, row.id, now)
+      return true
+    }
+    const targetId = found.carrierNumberId !== "" ? found.carrierNumberId : found.orderId
+    if (targetId === "") {
+      return false
+    }
+    try together(env.DB, [
+      sql(
+        env.DB,
+        "UPDATE cloud_phone_numbers SET carrier_number_id = ?, e164 = CASE WHEN ? <> '' THEN ? ELSE e164 END WHERE id = ?",
+        targetId,
+        found.e164,
+        found.e164,
+        row.id,
+      ),
+    ])
+    if (found.status === "pending") {
+      return false
+    }
+    const relOk = (carrier.releaseDedicatedNumber(env, targetId) |> Effect.as(%, true)) catch () => false
+    if (!relOk) {
+      return false
+    }
     try markNumberReleased(env.DB, row.id, now)
     return true
   }
   try markNumberReleasing(env.DB, row.id, now)
-  const carrier = carrierByKind(row.carrier)
   if (!carrier.isConfigured(env)) {
     return false
   }
@@ -726,6 +882,46 @@ export effect function billAndReleaseDedicatedNumbers(
   let renewed = 0
   let warned = 0
   let released = 0
+
+  const pendingOrders = try many<DueNumberRow>(
+    env.DB,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId, monthly_cents AS monthlyCents,
+       next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
+     FROM cloud_phone_numbers
+     WHERE kind = 'dedicated_bluebox' AND status = 'pending' AND release_requested_at IS NULL
+     ORDER BY created_at ASC
+     LIMIT 100`,
+  )
+  for (const row of pendingOrders) {
+    const carrier = carrierByKind(row.carrier)
+    if (!carrier.isConfigured(env)) {
+      continue
+    }
+    const checked =
+      row.carrierNumberId !== null && carrier.checkOrderStatus !== undefined
+        ? carrier.checkOrderStatus(env, row.carrierNumberId) catch () => null
+        : carrier.findOrderByReference !== undefined
+          ? carrier.findOrderByReference(env, row.id) catch () => null
+          : null
+    if (checked === null || checked.status === "pending") {
+      continue
+    }
+    if (checked.status === "failure") {
+      try markNumberReleased(env.DB, row.id, now)
+      released += 1
+      continue
+    }
+    if (checked.carrierNumberId === "") {
+      continue
+    }
+    const activated = try activatePendingDedicatedNumber(env, row, checked.carrierNumberId, checked.e164, now)
+    if (!activated) {
+      try together(env.DB, [
+        sql(env.DB, "UPDATE cloud_phone_numbers SET carrier_number_id = ? WHERE id = ?", checked.carrierNumberId, row.id),
+      ])
+      try markNumberReleasing(env.DB, row.id, now)
+    }
+  }
 
   const releasing = try many<DueNumberRow>(
     env.DB,
