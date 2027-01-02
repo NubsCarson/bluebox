@@ -24,6 +24,7 @@ const OFFERS =
   /\b(?:how about|what about|(?:i|we) (?:could|can|might) (?:only )?(?:do|offer|give|fit|squeeze|get|move|put|make|take)(?! (?:that|it|this)\b)|(?:i|we)(?: ve| do| only| still| just)? (?:have|got)(?: only| still| just)? (?:a |an |one |some |something |nothing until |\d)|(?:the )?(?:earliest|next (?:free|open|available)|only (?:free |open )?(?:time|table|slot|thing))\b|would (?:\S+ ){1,3}(?:work|do|be okay|be fine|be all right|suit))/;
 
 const STOPS_IN_THE_MIDDLE = /(?:^|\s)(?:and|or|but|because|if|the|a|an|for|at|until|till|to|with|of|from|between|around|about|is|are|my|your|our|(?:from|between) \S+)$/i;
+const OPEN_RANGE = /(?:^|\s)(?:from|between)\s+\S+\s+(?:to|until|till|through|and)$/i;
 
 function plain(words: string): string {
   return words
@@ -80,7 +81,9 @@ export function saysBye(sentence: string): boolean {
 
 // spec/call/quick.md, "Story: Answer at once, and only when they are done / A goodbye comes only after they settled it, and then Bluebox hangs up"
 export function stopsInTheMiddle(words: string): boolean {
-  return !/[.!?…"')\]]$/.test(words.trim()) && STOPS_IN_THE_MIDDLE.test(words.trim());
+  const trimmed = words.trim();
+  const bare = trimmed.replace(/[.!?…"')\]]+$/, "").trim();
+  return OPEN_RANGE.test(bare) || (!/[.!?…"')\]]$/.test(trimmed) && STOPS_IN_THE_MIDDLE.test(trimmed));
 }
 
 export function isPartOf(words: string, whole: string, leastWords: number): boolean {

@@ -290,6 +290,20 @@ const askWhichPerson = (draft: Draft, name: string, people: number): Missing => 
   takes: (answer) => ({ who: answer.slice(0, MOST_WHO_LETTERS), what: draft.what === "" ? draft.who : draft.what, hasAsked: true }),
 });
 
+const askWhichTown = (draft: Draft, name: string): Missing => ({
+  question: `In which town should Bluebox look for ${name}?`,
+  kind: "text",
+  still: no(`Bluebox does not know which ${name} you mean.`, "Write the town or the phone number, then it can call."),
+  takes: (given) => ({ ...draft, town: given, hasAsked: true }),
+});
+
+const askTownIn = (name: string, question: string, takes: Missing["takes"]): Missing => ({
+  question,
+  kind: "text",
+  still: no(`Bluebox did not find ${name}.`, "Write the phone number behind the name, then it can call."),
+  takes,
+});
+
 const askWholeNumber = (draft: Draft): Missing => ({
   question: "Some digits are missing. What is the whole phone number, with the area code?",
   kind: "number",
@@ -329,15 +343,9 @@ export function createWishDesk(options: {
         return askNumber(draft, names, false);
       }
       const { answer, places, which, says = "" } = looked.gives;
-      const town = (question: string, takes: Missing["takes"]): Missing => ({
-        question,
-        kind: "text",
-        still: no(`Bluebox did not find ${name}.`, "Write the phone number behind the name, then it can call."),
-        takes,
-      });
-      if (answer === "NeedsTown") return town(`In which town should Bluebox look for ${name}?`, (area) => ({ ...draft, area, hasAsked: true }));
-      if (answer === "UnknownTown") return town(`Bluebox does not know this town${place === "" ? "" : `: ${place}`}. Which town and state is it?`, (given) => ({ ...draft, town: given, hasAsked: true }));
-      if (answer === "WhichTown") return town(`Which one is it: ${which.join(" or ")}?`, (given) => ({ ...draft, town: given, hasAsked: true }));
+      if (answer === "NeedsTown") return askTownIn(name, `In which town should Bluebox look for ${name}?`, (area) => ({ ...draft, area, hasAsked: true }));
+      if (answer === "UnknownTown") return askTownIn(name, `Bluebox does not know this town${place === "" ? "" : `: ${place}`}. Which town and state is it?`, (given) => ({ ...draft, town: given, hasAsked: true }));
+      if (answer === "WhichTown") return askTownIn(name, `Which one is it: ${which.join(" or ")}?`, (given) => ({ ...draft, town: given, hasAsked: true }));
       if (answer === "AskTheCompany") return { ...askNumber(draft, names, false), question: `${says} What is the phone number of ${name}?` };
       if (answer === "NothingFound") return askNumber(draft, names, false, names.length === 1 ? [name, place].filter((part) => part !== "").join(" in ") : "");
       const known = [...callIt, ...pickOne];
@@ -391,8 +399,10 @@ export function createWishDesk(options: {
       const isAllowed = (number: string) => whyNotThisNumber(number) === undefined;
       const saved = readSavedNames(dataDir).filter((one) => isAllowed(one.number) && standsForTheWish({ kind, town }, one));
       const somebody = await findByName({ saved, contacts: kind === "sort" || town !== "" ? undefined : options.contacts, mayLook: mayLookIntoContacts(dataDir), onlyWholeNames: town !== "" }, name, isAllowed);
-      if (kind !== "person" && isInManyTowns(somebody, saved)) unknown.push(name);
-      else if (somebody.what === "AskWhichPerson") {
+      if (kind !== "person" && isInManyTowns(somebody, saved)) {
+        if (town === "") return askWhichTown(draft, name);
+        unknown.push(name);
+      } else if (somebody.what === "AskWhichPerson") {
         if (somebody.found.length > Policy.mostPlaces) return askWhichPerson(draft, name, somebody.people);
         picks.push(...somebody.found);
       } else if (somebody.what === "CallThisPerson") {

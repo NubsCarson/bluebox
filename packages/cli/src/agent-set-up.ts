@@ -94,10 +94,17 @@ async function soundPartNeeds(devices: string): Promise<AgentRules.SoundPartNeed
   return AgentRules.soundPartNeeds(virtualMicrophoneIn(devices) !== undefined, addedAt > 0, addedAt * 1000 < Date.now() - os.uptime() * 1000);
 }
 
+async function listSoundDevices(audioRouteBin: string): Promise<string | undefined> {
+  return askTwice(
+    () => readCommand(audioRouteBin, ["--list"]),
+    (devices) => devices === undefined || virtualMicrophoneIn(devices) === undefined,
+  );
+}
+
 export async function hearsAndIsHeard(dataDir: string): Promise<HomeAnswer<null>> {
   if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return NOBODY_CALLED_FROM_HERE;
   const { audioRouteBin, audioTapBin } = inspectVoiceEnvironment(dataDir);
-  const [devices, hearing] = await Promise.all([readCommand(audioRouteBin, ["--list"]), mayHear(audioTapBin)]);
+  const [devices, hearing] = await Promise.all([listSoundDevices(audioRouteBin), mayHear(audioTapBin)]);
   const hasSoundPart = devices === undefined || devices === "" || virtualMicrophoneIn(devices) !== undefined;
   const step = AgentRules.setUpStep(true, hasSoundPart, hearing === "yes" || hearing === "unknown", true, false);
   if (AgentRules.mayStart(step)) return { ok: true, gives: null };
@@ -116,7 +123,7 @@ export function createAgentSetUp(doors: SetUpDoors) {
     if (!audioTapExists || !audioRouteExists) return INSTALL_AGAIN;
     const [account, soundPartNow, hearing, helper] = await Promise.all([
       doors.account(),
-      readCommand(audioRouteBin, ["--list"]).then((devices) => soundPartNeeds(devices ?? "")),
+      listSoundDevices(audioRouteBin).then((devices) => soundPartNeeds(devices ?? "")),
       askTwice(() => mayHear(audioTapBin), (said) => said === "unknown"),
       askTwice(() => runBlueboxHelper(dataDir, ["doctor", "--line"]), (said) => said === undefined),
     ]);

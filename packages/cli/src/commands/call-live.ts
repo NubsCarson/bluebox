@@ -1326,7 +1326,7 @@ async function runLiveDuplexSession(params: {
           },
           onGone: (trouble) => {
             const onlyRang = turnCount() === 0 && (firstRing.onlyRang() || !pickedUp);
-            const whyItIsOver = Call.whyItIsOver(!firstRing.wasSilent() || theySpoke(), onlyRang);
+            const whyItIsOver = Call.whyItIsOver(firstRing.wasHeard() || theySpoke(), onlyRang);
             const inWords = { NoSoundOfTheLine: IPHONE_WORDS.NoSound, NobodyAnswered: NOBODY_PICKED_UP_OUTCOME, TheyHungUp: THEY_HUNG_UP_OUTCOME }[whyItIsOver];
             const whyOver = trouble === undefined || somebodyIsThere() ? inWords : IPHONE_WORDS[trouble];
             if (!goodbye.isSaid()) overOutcome = whyOver;

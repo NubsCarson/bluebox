@@ -308,11 +308,24 @@ describe("the parts that are filled in", () => {
     [["four one five, five five five, oh one double nine"], "415-555-0199"],
     [["You can reach us at 555-0127."], "555-0127"],
     [["It's 1 415 555 0103."], "415-555-0103"],
+    [["My order number is 1234567, call me at 415-555-0144."], "415-555-0144"],
   ])('%j is their own number: %s (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing")', (turns, number) => {
     expect(theirNumber(turns)).toMatchObject({ kind: "ANumber", number });
   });
 
-  test.each(["Is his number still 415-555-0177?", "My card is 4242 4242 4242 4242.", "The code is 555 0123.", "I've got 415-555-0188 for her, that's the right one, yeah?", "Dave's number is 415 555 0177.", "482913", "On the 12th at 10:30."])(
+  test.each([
+    "Is his number still 415-555-0177?",
+    "My card is 4242 4242 4242 4242.",
+    "The code is 555 0123.",
+    "I've got 415-555-0188 for her, that's the right one, yeah?",
+    "Dave's number is 415 555 0177.",
+    "My order number is 1234567.",
+    "My tracking number is 1234567.",
+    "Confirmation number 1234567.",
+    "The invoice is 1234567.",
+    "482913",
+    "On the 12th at 10:30.",
+  ])(
     '"%s" holds no number that is said back (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing")',
     (heard) => expect(theirNumber([heard]).kind).not.toBe("ANumber"),
   );

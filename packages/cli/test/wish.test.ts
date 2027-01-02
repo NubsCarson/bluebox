@@ -205,7 +205,7 @@ describe("who and what become one wish", () => {
       expect(await places("Springfield")).toMatchObject({ view: { places: [{ ...springfield, street: null }] }, lookedUp: 0 });
       expect(await places("")).toMatchObject({ view: { state: "choose", found: [harborview, { ...springfield, street: null }] }, lookedUp: 0 });
       for (let at = 0; at < 4; at += 1) nameNumber(dir, `+1206555012${String(at)}`, "Luigi's", `Town ${"ABCD"[at] ?? ""}`);
-      expect(await places("")).toMatchObject({ view: { state: "ready", places: [springfield] }, lookedUp: 1 });
+      expect(await places("")).toMatchObject({ view: { state: "ask", question: "In which town should Bluebox look for Luigi's?" }, lookedUp: 0 });
     });
   }, 30_000);
 
@@ -320,6 +320,24 @@ describe("who and what become one wish", () => {
       expect(which.question).toBe("Which one is it: Dayton, Ohio or Dayton, Kentucky?");
       expect((await answered(desk, { wishId: which.wishId, answer: "Dayton, Ohio" }, "ready")).places).toEqual([{ name: "Luigi's", number: "+19375550111", street: "1 Main Street", town: "Dayton, Ohio" }]);
       expect(service.finds.at(-1)).toMatchObject({ place: "Dayton, Ohio" });
+    });
+  }, 30_000);
+
+  test("more than five saved places of one name ask for the town even when the web has one exact match", async () => {
+    await withWishes(async (service, dir) => {
+      const towns = ["Harborview, OH", "Dayton, OH", "Boston, MA", "Austin, TX", "Denver, CO", "Seattle, WA"];
+      for (const [index, town] of towns.entries()) {
+        nameNumber(dir, `+1415555010${String(index)}`, "Starbucks", town);
+      }
+      const desk = deskIn(dir);
+      service.brain = reads({ CALL: "Starbucks", TASK: "Are you open?", FIRST: "Are you open?" });
+      service.find = () => found({ name: "Starbucks", phone: "+19375550199", town: "Springfield, MO" });
+      const ask = await answered(desk, { who: "Starbucks", what: "are you open" }, "ask");
+      expect(ask).toMatchObject({ question: "In which town should Bluebox look for Starbucks?", kind: "text" });
+      expect(service.finds).toHaveLength(0);
+      expect((await answered(desk, { wishId: ask.wishId, answer: "Harborview, OH" }, "ready")).places).toEqual([
+        { name: "Starbucks", number: "+14155550100", street: null, town: "Harborview, OH" },
+      ]);
     });
   }, 30_000);
 

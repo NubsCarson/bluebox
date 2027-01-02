@@ -44,7 +44,7 @@ export function listenForTheFirstRing(onHeard: () => void): FirstRing {
     },
     canHear: () => canHear,
     wasHeard: () => hasSound,
-    wasSilent: () => hasListened && !hasSound,
+    wasSilent: () => !hasSound,
     onlyRang: () => hasRung && !hasMore,
   };
 }

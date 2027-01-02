@@ -6,6 +6,7 @@ import type { BlueboxStoreHandle } from "@bluebox/phone";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { NOTHING_IS_CLEAR, announceNote, createLineNote, describeCallNotes, readNote, writeCallNote } from "../src/call-note.ts";
+import { stopsInTheMiddle } from "../src/live-words.ts";
 import { NOBODY_PICKED_UP_OUTCOME, THEY_HUNG_UP_OUTCOME, ensureLiveCallRecord } from "../src/context.ts";
 import { withBlueboxStore } from "../src/index.ts";
 import { describeCallEnds } from "../src/home-calls.ts";
@@ -44,9 +45,21 @@ describe('one sentence says what came out (spec/call/index.md, "Story: Hear at o
     expect(read(paper("got it", "x ".repeat(80), "I have 7:30"))).toEqual({ ending: "GotIt", answer: "They said: “I have 7:30.”", ...HAVE });
     const half = (sentence: string, ...theirs: readonly string[]) => readNote(paper("got it", sentence, "from 9 to"), TASK, theirs).note;
     expect(half("They open at 9.", "Oak Street Dental.", "from 9 to")).toEqual({ ending: "NobodyCouldSay", answer: "They open at 9. I did not catch the rest.", proof: "from 9 to" });
+    expect(half("They open at 9.", "Oak Street Dental.", "from 9 to.")).toEqual({ ending: "NobodyCouldSay", answer: "They open at 9. I did not catch the rest.", proof: "from 9 to." });
+    expect(half("They open at 9. I did not catch the rest.", "from 9 to.", "Have a great rest of your day.")).toEqual({
+      ending: "NobodyCouldSay",
+      answer: "They open at 9. I did not catch the rest.",
+      proof: "from 9 to.",
+    });
     expect(half("They open at 9. I did not catch until when.", "from 9 to", "You are very welcome.")).toEqual({ ending: "NobodyCouldSay", answer: "They open at 9. I did not catch until when.", proof: "from 9 to" });
     expect(half("They are open from 9 to 4.", "from 9 to", "Until 4, sorry.")).toEqual({ ending: "GotIt", answer: "They are open from 9 to 4.", proof: "from 9 to" });
     expect(half("They are open from 9 to 4.", "We are open from 9 to 4.")).toMatchObject({ ending: "GotIt", answer: "They are open from 9 to 4." });
+    for (const unfinished of ["from 9 to.", "We are open from 9 to.", "between nine and...", "from Monday until?"]) {
+      expect(stopsInTheMiddle(unfinished), unfinished).toBe(true);
+    }
+    for (const whole of ["We are open from 9 to 4.", "I'm calling from Boston.", "Where are you from?"]) {
+      expect(stopsInTheMiddle(whole), whole).toBe(false);
+    }
     expect(read(paper("nobody picked up", "Only their voicemail answered.", ""))).toEqual({ ending: "NobodyPickedUp", answer: "Only their voicemail answered.", proof: null });
     for (const nonsense of ["", "Sure! They have a table.", "ENDING: completed\nSENTENCE: All good.\nPROOF: hello"]) {
       expect(read(nonsense), nonsense).toMatchObject({ ending: "NobodyCouldSay" });
