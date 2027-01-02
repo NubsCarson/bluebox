@@ -72,26 +72,32 @@ export interface WalletRow {
 export interface KnownWallet {
   readonly wallet: Wallet
   readonly seq: number
+  readonly cloudReserved?: number
 }
 
-export effect function walletFrom(row: WalletRow | null, accountId: string): KnownWallet!! {
+export effect function walletFrom(row: WalletRow | null, accountId: string, cloudReserved = 0): KnownWallet!! {
   if (row === null) {
-    return { wallet: initial, seq: 0 }
+    return { wallet: initial, seq: 0, cloudReserved }
   }
   const wallet = parseState(try orDie(Effect.try(() => JSON.parse(row.state) as unknown)))
   if (wallet === undefined) {
     return try Effect.die(new Error(`The wallet of ${accountId} breaks a money rule`))
   }
-  return { wallet, seq: row.seq }
+  return { wallet, seq: row.seq, cloudReserved }
 }
 
 export effect function readKnownWallet(db: D1Database, accountId: string): KnownWallet!! {
-  const row = try orDie(
+  const [walletSet, cloudSet] = try orDie(
     tryPromise(() =>
-      db.prepare("SELECT state, seq FROM wallets WHERE account_id = ?").bind(accountId).first<WalletRow>(),
+      db.batch([
+        db.prepare("SELECT state, seq FROM wallets WHERE account_id = ?").bind(accountId),
+        db.prepare("SELECT reserved_micros AS reservedMicros FROM cloud_call_accounts WHERE account_id = ?").bind(accountId),
+      ]),
     ),
   )
-  return try walletFrom(row, accountId)
+  const row = (walletSet?.results[0] ?? null) as WalletRow | null
+  const reserved = ((cloudSet?.results[0] as { readonly reservedMicros?: number } | undefined)?.reservedMicros) ?? 0
+  return try walletFrom(row, accountId, reserved)
 }
 
 export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
@@ -120,13 +126,13 @@ export effect function changeWallet(
   db: D1Database,
   accountId: string,
   now: number,
-  decide: (wallet: Wallet) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
+  decide: (wallet: Wallet, cloudReserved: number) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
   known?: KnownWallet,
   tries = TRIES_WHEN_TWO_WRITE_AT_ONCE,
 ): { readonly before: Wallet; readonly after: Wallet }!Refused {
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    const { wallet, seq } = attempt === 0 && known !== undefined ? known : try readKnownWallet(db, accountId)
-    const { event, otherwise, line } = decide(wallet)
+    const { wallet, seq, cloudReserved = 0 } = attempt === 0 && known !== undefined ? known : try readKnownWallet(db, accountId)
+    const { event, otherwise, line } = decide(wallet, cloudReserved)
     if (!enabled(wallet, event)) {
       throw new Refused({ code: otherwise })
     }
@@ -203,8 +209,7 @@ export effect function hold(db: D1Database, job: Job, now: number, known?: Known
   }
   const amount = Plans.chargeMicros(job.meter, job.mostUnits)
   const day = dayOf(now)
-  const reserved = try readCloudReserved(db, job.accountId)
-  const { before } = try changeWallet(db, job.accountId, now, (wallet) => {
+  const { before } = try changeWallet(db, job.accountId, now, (wallet, reserved) => {
     if (reserved > 0) {
       if (amount > left(wallet) - reserved) {
         return { event: { type: "hold", amount: left(wallet) + 1, day }, otherwise: "NO_MONEY", line: () => ({ kind: "hold", amount, day }) }
@@ -247,8 +252,7 @@ export effect function holdCloudCharge(
   now: number,
 ): CloudWalletHold!Refused {
   const day = dayOf(now)
-  const reserved = try readCloudReserved(db, accountId)
-  const { before } = try changeWallet(db, accountId, now, (wallet) => {
+  const { before } = try changeWallet(db, accountId, now, (wallet, reserved) => {
     if (reserved > 0) {
       if (amount > left(wallet) - reserved) {
         return { event: { type: "hold", amount: left(wallet) + 1, day }, otherwise: "NO_MONEY", line: () => ({ kind: "hold", amount, day }) }

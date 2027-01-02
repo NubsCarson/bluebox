@@ -3,15 +3,15 @@ DROP TRIGGER a_job_needs_an_open_desk;
 CREATE TRIGGER a_job_needs_an_open_desk BEFORE INSERT ON wallet_lines WHEN NEW.kind = 'hold'
 BEGIN
   SELECT CASE
-    WHEN NEW.meter IS NULL AND NEW.project_id LIKE 'cloud_call:%' THEN NULL
+    WHEN NEW.project_id LIKE 'cloud_call:%' THEN NULL
     WHEN desk.stopped = 1 THEN RAISE(ABORT, 'desk:STOPPED')
-    WHEN NEW.meter IS NULL AND desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
-    WHEN NEW.meter IS NOT NULL AND NEW.service = 'Speaking' AND desk.speaking_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
-    WHEN NEW.meter IS NOT NULL AND NEW.service = 'Listening' AND desk.listening_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN NEW.project_id LIKE 'cloud_number:%' AND desk.calls_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN COALESCE(NEW.project_id, '') NOT LIKE 'cloud_number:%' AND NEW.service = 'Speaking' AND desk.speaking_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
+    WHEN COALESCE(NEW.project_id, '') NOT LIKE 'cloud_number:%' AND NEW.service = 'Listening' AND desk.listening_open = 0 THEN RAISE(ABORT, 'desk:NOT_OPEN')
     WHEN NEW.day < desk.day THEN RAISE(ABORT, 'desk:HOUSE_LIMIT')
     WHEN (CASE WHEN desk.day = NEW.day THEN desk.day_total ELSE 0 END) + NEW.amount > desk.day_limit
       AND (
-        NEW.meter IS NULL
+        NEW.project_id LIKE 'cloud_number:%'
         OR (CASE WHEN desk.day = NEW.day THEN desk.day_total ELSE 0 END) + NEW.amount > desk.day_limit + desk.day_limit / 10
         OR NOT EXISTS (
           SELECT 1 FROM wallet_lines AS heard
