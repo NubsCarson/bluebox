@@ -63,6 +63,11 @@ interface CarrierStreamMessage {
   readonly event?: string
   readonly streamSid?: string
   readonly stream_id?: string
+  readonly callSid?: unknown
+  readonly call_control_id?: unknown
+  readonly client_state?: unknown
+  readonly customParameters?: Readonly<Record<string, unknown>>
+  readonly custom_parameters?: Readonly<Record<string, unknown>>
   readonly start?: {
     readonly streamSid?: unknown
     readonly stream_id?: unknown
@@ -84,12 +89,13 @@ function parseWire(raw: unknown): CarrierStreamMessage | undefined {
   }
 }
 
-function secretFromStart(id: string, start: CarrierStreamMessage["start"]): string | undefined {
-  const params = start?.customParameters ?? start?.custom_parameters ?? {}
+function secretFromStart(id: string, message: CarrierStreamMessage): string | undefined {
+  const start = message.start
+  const params = start?.customParameters ?? start?.custom_parameters ?? message.customParameters ?? message.custom_parameters ?? {}
   if (typeof params.secret === "string" && params.secret !== "") {
     return params.secret
   }
-  const rawState = start?.client_state
+  const rawState = start?.client_state ?? message.client_state
   if (typeof rawState !== "string" || rawState.trim() === "") {
     return undefined
   }
@@ -275,7 +281,7 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #begin(socket: RoomSocket, id: string, message: CarrierStreamMessage): void!! {
     const start = message.start
-    const secret = secretFromStart(id, start)
+    const secret = secretFromStart(id, message)
     const row = try one<{
       readonly id: string
       readonly accountId: string
@@ -300,7 +306,7 @@ export class CallRoom extends DurableObject<Env> {
       closeSocket(socket, 1008, "unauthorized")
       return
     }
-    const rawCarrierId = start?.call_control_id ?? start?.callSid
+    const rawCarrierId = start?.call_control_id ?? start?.callSid ?? message.call_control_id ?? message.callSid
     const carrierIdFromWire = typeof rawCarrierId === "string" && CARRIER_CALL_ID.test(rawCarrierId) ? rawCarrierId : null
     const updated = try one<{ readonly carrierCallId: string | null; readonly ending: number }>(
       this.env.DB,

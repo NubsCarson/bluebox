@@ -352,8 +352,11 @@ export const telnyxCarrier: Carrier = {
     if (order.status >= 300) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
+    const orderData = (parseJsonObject(order.bytes).data ?? {}) as Readonly<Record<string, unknown>>
+    const orderId = typeof orderData.id === "string" && orderData.id.trim() !== "" ? orderData.id.trim() : ""
     const resolvedId = lookupTelnyxPhoneNumberId(env, e164) catch () => ""
-    return { e164, carrierNumberId: resolvedId !== "" ? resolvedId : e164, monthlyCents: TELNYX_MONTHLY_NUMBER_CENTS }
+    const storedId = resolvedId !== "" ? resolvedId : orderId !== "" ? orderId : e164
+    return { e164, carrierNumberId: storedId, monthlyCents: TELNYX_MONTHLY_NUMBER_CENTS }
   },
   releaseDedicatedNumber: effect (env, carrierNumberId) => {
     let targetId = carrierNumberId.trim()
@@ -374,6 +377,13 @@ export const telnyxCarrier: Carrier = {
         throw new Refused({ code: "PROVIDER_FAILED" })
       }
       const orderData = (parseJsonObject(orderResp.bytes).data ?? {}) as Readonly<Record<string, unknown>>
+      const orderStatus = typeof orderData.status === "string" ? orderData.status.toLowerCase() : ""
+      if (orderStatus === "pending") {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      if (orderStatus === "failure") {
+        return
+      }
       const orderedNums = Array.isArray(orderData.phone_numbers) ? orderData.phone_numbers : []
       const firstNum = orderedNums[0] as Readonly<Record<string, unknown>> | undefined
       const orderedE164 = typeof firstNum?.phone_number === "string" ? firstNum.phone_number : ""

@@ -62,6 +62,7 @@ export interface FakeCarrierServer extends StandIn {
   readonly allowTwilioCallerId: (e164: string) => void;
   readonly setEmptyAreaCodes: (carrier: "telnyx" | "twilio", areaCodes: readonly string[]) => void;
   readonly delayNextTelnyxNumberLookup: (count?: number) => void;
+  readonly setTelnyxOrderStatus: (orderId: string, status: "pending" | "success" | "failure") => void;
   readonly failNextAnswerCall: (count?: number) => void;
   readonly failNextPlaceCall: (count?: number) => void;
   readonly failNextProvision: (count?: number) => void;
@@ -104,6 +105,7 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   const twilioVerifiedCallerIds = new Set<string>([TWILIO_FROM]);
   const emptyTelnyxAreas = new Set<string>();
   const emptyTwilioAreas = new Set<string>();
+  const telnyxOrderStatuses = new Map<string, "pending" | "success" | "failure">();
   let seq = 0;
   let numSeq = 2000;
   let delayTelnyxLookupRemaining = 0;
@@ -233,7 +235,8 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       if (!match) {
         return { status: 404, body: JSON.stringify({ errors: [{ code: "10005" }] }) };
       }
-      return { body: JSON.stringify({ data: { id: orderId, phone_numbers: [{ phone_number: match.e164 }] } }) };
+      const orderStatus = telnyxOrderStatuses.get(orderId) ?? "success";
+      return { body: JSON.stringify({ data: { id: orderId, status: orderStatus, phone_numbers: [{ phone_number: match.e164 }] } }) };
     }
 
     if (heard.method === "GET" && pathname === "/v2/phone_numbers") {
@@ -415,6 +418,9 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     },
     delayNextTelnyxNumberLookup: (count = 1) => {
       delayTelnyxLookupRemaining = count;
+    },
+    setTelnyxOrderStatus: (orderId: string, status: "pending" | "success" | "failure") => {
+      telnyxOrderStatuses.set(orderId, status);
     },
     failNextAnswerCall: (count = 1) => {
       failAnswerRemaining = count;

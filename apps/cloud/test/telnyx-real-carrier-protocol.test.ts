@@ -91,6 +91,7 @@ async function driveTelnyxClientStateSocket(params: {
   readonly carrierCallId: string;
   readonly clientState: string;
   readonly utteranceMulaw: Uint8Array;
+  readonly flatTopLevel?: boolean;
 }): Promise<{ readonly mediaCount: number; readonly closeCode: number | undefined }> {
   const ws = new WebSocket(params.wsUrl);
   let mediaCount = 0;
@@ -117,16 +118,26 @@ async function driveTelnyxClientStateSocket(params: {
     });
     ws.on("open", () => {
       ws.send(
-        JSON.stringify({
-          event: "start",
-          sequence_number: "1",
-          stream_id: `str-tnx-${params.carrierCallId}`,
-          start: {
-            call_control_id: params.carrierCallId,
-            client_state: params.clientState,
-            media_format: { encoding: "PCMU", sample_rate: 8000, channels: 1 },
-          },
-        }),
+        JSON.stringify(
+          params.flatTopLevel === true
+            ? {
+                event: "start",
+                sequence_number: "1",
+                stream_id: `str-tnx-${params.carrierCallId}`,
+                call_control_id: params.carrierCallId,
+                client_state: params.clientState,
+              }
+            : {
+                event: "start",
+                sequence_number: "1",
+                stream_id: `str-tnx-${params.carrierCallId}`,
+                start: {
+                  call_control_id: params.carrierCallId,
+                  client_state: params.clientState,
+                  media_format: { encoding: "PCMU", sample_rate: 8000, channels: 1 },
+                },
+              },
+        ),
       );
     });
     ws.on("message", (raw) => {
@@ -354,6 +365,7 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
       carrierCallId: "v3:in-cc-1",
       clientState: answeredCmd?.clientState ?? "",
       utteranceMulaw: makeTaggedUtteranceMulaw(2),
+      flatTopLevel: true,
     });
     expect(wsRes.mediaCount).toBeGreaterThanOrEqual(4);
     const inCallRow = await run(getCloudCall(cloud.env.DB, "acc_tnx_in", callIdFromUrl));
@@ -409,8 +421,13 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     carrier.delayNextTelnyxNumberLookup(1);
     const delayed = await run(provisionDedicatedNumber(cloud.env, "acc_tnx_rel", { carrier: "telnyx", areaCode: "415" }, NOW + 20));
     const delayedProv = carrier.provisioned.find((p) => p.e164 === delayed.e164);
-    expect(delayed.carrierNumberId).toBe(delayed.e164);
+    expect(delayed.carrierNumberId).toBe(delayedProv?.orderId);
 
+    carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "pending");
+    await expect(run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 25))).rejects.toThrow();
+    expect(carrier.released.some((r) => r.carrierNumberId === delayedProv?.carrierNumberId)).toBe(false);
+
+    carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "success");
     await run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 30));
     expect(carrier.released).toContainEqual({ carrier: "telnyx", carrierNumberId: delayedProv?.carrierNumberId ?? "" });
 
