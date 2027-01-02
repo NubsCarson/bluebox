@@ -56,6 +56,21 @@ describe("one click connects an AI app on this Mac", () => {
     });
   });
 
+  test("Grok Build and the Grok of the terminal get it in their own settings, which are those of Cursor and a file like the one of Codex", async () => {
+    await withHome(async (home, apps) => {
+      put(home, ".cursor/mcp.json", JSON.stringify({ mcpServers: { files: { command: "files" } } }));
+      put(home, ".grok/config.toml", '[compat.claude]\nmcps = true\n');
+      const toml = read(home, ".grok/config.toml");
+      expect((await shown(apps.answer("GET", undefined))).map(({ name, isConnected }) => [name, isConnected])).toEqual([["Grok Build", false], ["Grok", false]]);
+      for (const app of ["cursor", "grok"]) expect((await shown(apps.answer("POST", { app }))).find((one) => one.app === app)?.isConnected, app).toBe(true);
+      expect(JSON.parse(read(home, ".cursor/mcp.json"))).toEqual({ mcpServers: { files: { command: "files" }, bluebox: { ...ENTRY, args: [...ENTRY.args, "--actor", "Grok Build"] } } });
+      expect(read(home, ".grok/config.toml")).toBe(`${toml}\n[mcp_servers.bluebox]\ncommand = "/Users/dave/bin/bluebox"\nargs = ["mcp","--stdio","--actor","Grok"]\nstartup_timeout_sec = 60\ntool_timeout_sec = 180\n`);
+      expect(read(home, ".grok/skills/bluebox/SKILL.md")).toBe("# Bluebox\n");
+      await shown(apps.answer("DELETE", { app: "grok" }));
+      expect(read(home, ".grok/config.toml")).toBe(toml);
+    });
+  });
+
   test("OpenCode, OpenClaw, Gemini, Antigravity and Hermes get it where each of them looks, and nothing else of their settings changes", async () => {
     await withHome(async (home, apps) => {
       const entryFor = (name: string) => ({ ...ENTRY, args: [...ENTRY.args, "--actor", name] });
@@ -85,7 +100,7 @@ describe("one click connects an AI app on this Mac", () => {
   });
 
   test("the agent that asks is known by its own mark, and one that got Bluebox as a plugin is left as it is", async () => {
-    expect([{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "x" }, { GEMINI_CLI: "1" }, { OPENCODE: "1" }, { CURSOR_AGENT: "1" }, {}].map((env) => nameOfTheAgent(env))).toEqual(["Claude Code", "Codex", "Gemini CLI", "OpenCode", "Cursor", ""]);
+    expect([{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "x" }, { GEMINI_CLI: "1" }, { OPENCODE: "1" }, { CURSOR_AGENT: "1" }, {}].map((env) => nameOfTheAgent(env))).toEqual(["Claude Code", "Codex", "Gemini CLI", "OpenCode", "Grok Build", ""]);
     await withHome(async (home, apps) => {
       const toml = '[plugins."bluebox@bluebox"]\nenabled = true\n';
       put(home, ".codex/config.toml", toml);

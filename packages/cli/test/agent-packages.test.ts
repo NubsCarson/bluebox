@@ -29,18 +29,18 @@ const withHome = (run: (home: string, start: () => { readonly status: number | n
 describe("the packages for the agents", () => {
   test("all of them carry the same skill, the same version, and start the installed Bluebox under the name of their agent", () => {
     expect(text(`${PLUGIN}/skills/bluebox/SKILL.md`), `cp skills/bluebox/SKILL.md ${PLUGIN}/skills/bluebox/SKILL.md`).toBe(text("skills/bluebox/SKILL.md"));
-    expect(fs.existsSync(path.join(REPO_ROOT, PLUGIN, ".cursor-plugin"))).toBe(false);
     for (const file of fs.readdirSync(path.join(REPO_ROOT, PLUGIN), { recursive: true, withFileTypes: true }).filter((one) => one.isFile())) {
       const full = path.join(file.parentPath, file.name);
       if (!/\.(?:png|jpg|webp|ico)$/i.test(file.name)) {
-        expect(fs.readFileSync(full, "utf8").toLowerCase(), full).not.toContain("cursor");
+        expect(fs.readFileSync(full, "utf8").replaceAll(".cursor-plugin", "").toLowerCase(), full).not.toContain("cursor");
       }
     }
-    for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json", "gemini-extension.json"]) {
+    for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json", "gemini-extension.json"]) {
       expect(json(`${PLUGIN}/${manifest}`), manifest).toMatchObject({ name: "bluebox", version });
     }
     for (const [file, actor] of [
       [".codex-plugin/mcp.json", "Codex"],
+      [".cursor-plugin/plugin.json", "'Grok Build'"],
       ["mcp_config.json", "Antigravity"],
       ["gemini-extension.json", "'Gemini CLI'"],
     ] as const) {

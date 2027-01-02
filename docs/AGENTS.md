@@ -3,12 +3,12 @@
 Somebody who has an iPhone and a Mac with an Apple chip and macOS 14.4 or newer pastes one line into the agent they already use. The agent installs Bluebox, leads them through five small steps, and from then on "call Luigi's and get me a table for 4" is enough. The rules behind this are in [`spec/core/agents.md`](../spec/core/agents.md), and the words that every agent gets are in [`skills/bluebox/SKILL.md`](../skills/bluebox/SKILL.md).
 
 ```text
-Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
+Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://blueboxphone.com/install.sh | sh
 ```
 
 The line connects the agent that ran it, and no other. In the same chat the agent goes on through its shell (`~/.local/bin/bluebox do <tool>`). From its next start on it has the tools themselves.
 
-**The hosted service is not open yet, so today nobody can finish the first step.** Everything below was tried with a pretend service, a pretend Mac and a pretend phone line.
+The hosted service is open since January 1, 2027, and real calls were made with it from the command line. What stands below about each agent was tried with a pretend service, a pretend Mac and a pretend phone line.
 
 ## Which Agents, and What Was Tried
 
@@ -20,7 +20,9 @@ The line connects the agent that ran it, and no other. In the same chat the agen
 | Claude Code 2.1 | Connected: the plugin is installed from the marketplace file, and the 21 tools and the skill are there. Not walked, the account had no use left that week. | Jan 1, 2027 |
 | Antigravity 1.6 | Connected: the package passes its strict check and is installed, and it lists the server from our settings. Not walked. | Jan 1, 2027 |
 | OpenCode 2.4 | Connected: it reads the settings that we write, which are the same as its own `mcp add` writes. Not walked, its free models had no use left. | Jan 1, 2027 |
-| Claude Desktop, Cursor, Gemini CLI, OpenClaw, Hermes | Written. | |
+| Claude Desktop, Grok Build, Grok, Gemini CLI, OpenClaw, Hermes | Written. | |
+
+Grok Build is the program that was called Cursor until November 30, 2026. It kept the folder names `.cursor` and `.cursor-plugin`. Grok is the one in the terminal (`grok`). It also reads the plugins and the settings of Claude Code by itself.
 
 An agent that runs on a website, such as ChatGPT or Claude in the browser, runs on another computer and cannot use this Mac by itself. It needs [a link](../spec/core/link.md), and over a link nobody can call.
 
@@ -34,9 +36,8 @@ An agent that runs on a website, such as ChatGPT or Claude in the browser, runs 
 | Codex | `codex plugin marketplace add NubsCarson/bluebox`, then `codex plugin add bluebox@bluebox` |
 | Antigravity | `agy plugin install ~/.local/share/bluebox/current/plugins/bluebox` |
 | Gemini CLI | `gemini extensions install ~/.local/share/bluebox/current/plugins/bluebox` |
-| Cursor | Settings, Plugins, Add plugin from GitHub, `NubsCarson/bluebox` |
-
-The two lines with `NubsCarson/bluebox` work from the day on which this folder is on the main branch.
+| Grok Build | Customize, From GitHub Repository, `NubsCarson/bluebox`, Install |
+| Grok | `grok mcp add bluebox -- ~/.local/bin/bluebox mcp --stdio --actor Grok`, or nothing at all when Claude Code has Bluebox |
 
 ## Settings by Hand
 
@@ -47,7 +48,8 @@ The two lines with `NubsCarson/bluebox` work from the day on which this folder i
 | Claude Code | asks `claude mcp add --scope user` | |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` | `mcpServers.bluebox` |
 | Codex | `~/.codex/config.toml` | `[mcp_servers.bluebox]`, with 180 seconds for a tool |
-| Cursor | `~/.cursor/mcp.json` | `mcpServers.bluebox` |
+| Grok Build | `~/.cursor/mcp.json` | `mcpServers.bluebox` |
+| Grok | `~/.grok/config.toml` | `[mcp_servers.bluebox]`, with 180 seconds for a tool |
 | Gemini CLI | `~/.gemini/settings.json` | `mcpServers.bluebox` |
 | Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers.bluebox` |
 | OpenCode | `~/.config/opencode/opencode.json` | `mcp.servers.bluebox`, type `local` |

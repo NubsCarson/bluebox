@@ -106,11 +106,13 @@ async function askClaudeCode(home: string, _file: string, entry: AppEntry | unde
 
 const inJson = (text: string) => NAME in serversIn(text);
 const inMcp = (text: string) => NAME in serversOfMcp(text);
+const inToml = (text: string) => /^\[mcp_servers\.bluebox\]/m.test(text);
 const KINDS: readonly Kind[] = [
   { app: "claude", name: "Claude", folder: "Library/Application Support/Claude", settings: "Library/Application Support/Claude/claude_desktop_config.json", marks: [], isConnected: inJson, change: changeJson },
   { app: "claude-code", name: "Claude Code", folder: ".claude", settings: ".claude.json", skills: ".claude/skills", marks: ["CLAUDECODE"], plugin: { file: ".claude/plugins/installed_plugins.json", mark: /"bluebox@[^"]*"/ }, isConnected: inJson, change: askClaudeCode },
-  { app: "codex", name: "Codex", folder: ".codex", settings: ".codex/config.toml", skills: ".codex/skills", marks: ["CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"], plugin: { file: ".codex/config.toml", mark: /^\[plugins\."bluebox@[^"]*"\]\s*\nenabled = true/m }, isConnected: (text) => /^\[mcp_servers\.bluebox\]/m.test(text), change: changeToml },
-  { app: "cursor", name: "Cursor", folder: ".cursor", settings: ".cursor/mcp.json", skills: ".cursor/skills", marks: ["CURSOR_AGENT", "CURSOR_TRACE_ID"], isConnected: inJson, change: changeJson },
+  { app: "codex", name: "Codex", folder: ".codex", settings: ".codex/config.toml", skills: ".codex/skills", marks: ["CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"], plugin: { file: ".codex/config.toml", mark: /^\[plugins\."bluebox@[^"]*"\]\s*\nenabled = true/m }, isConnected: inToml, change: changeToml },
+  { app: "cursor", name: "Grok Build", folder: ".cursor", settings: ".cursor/mcp.json", skills: ".cursor/skills", marks: ["CURSOR_AGENT", "CURSOR_TRACE_ID"], isConnected: inJson, change: changeJson },
+  { app: "grok", name: "Grok", folder: ".grok", settings: ".grok/config.toml", skills: ".grok/skills", marks: [], isConnected: inToml, change: changeToml },
   { app: "gemini", name: "Gemini CLI", folder: ".gemini/settings.json", settings: ".gemini/settings.json", skills: ".gemini/skills", marks: ["GEMINI_CLI"], plugin: { file: ".gemini/extensions/bluebox/gemini-extension.json", mark: /"name": "bluebox"/ }, isConnected: inJson, change: changeJson },
   { app: "antigravity", name: "Antigravity", folder: ".gemini/config", settings: ".gemini/config/mcp_config.json", skills: ".gemini/config/skills", marks: ["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CLI"], plugin: { file: ".gemini/config/plugins/bluebox/plugin.json", mark: /"name": "bluebox"/ }, isConnected: inJson, change: changeJson },
   { app: "opencode", name: "OpenCode", folder: ".config/opencode", settings: ".config/opencode/opencode.json", skills: ".config/opencode/skills", marks: ["OPENCODE"], isConnected: inMcp, change: changeServersOfMcp(({ command, args }) => ({ type: "local", command: [command, ...args] })) },
