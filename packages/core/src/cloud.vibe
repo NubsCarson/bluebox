@@ -13,7 +13,7 @@ export const INSTALL_LINE = "curl -fsSL https://raw.githubusercontent.com/NubsCa
 export const CLOUD_ITEMS: readonly Item[] = ["Bluebox", "TopUp10", "TopUp25", "TopUp100"]
 export const CLOUD_METERS: readonly Meter[] = ["SpokenLetters", "HeardSeconds", "ThoughtTokens"]
 export const CLOUD_BRAIN_MODEL = "bluebox-brain"
-export const CLOUD_WORDS_VERSION = 1
+export const CLOUD_WORDS_VERSION = 2
 export const FREE_CALL_HEADER = "bluebox-mac"
 export const PLAN_PRICE = formatMicros(creditMicros("Bluebox"))
 
