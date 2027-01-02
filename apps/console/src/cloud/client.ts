@@ -1,4 +1,4 @@
-import type { AccountView, AskView, CloudCalls, DeskView, OfferView, RefusalCode, VoiceCheckWhy, VoicesView, WalletView } from "@bluebox/core";
+import type { AccountView, AskView, CloudCalls, DemoAnswerView, DemoView, DeskView, OfferView, RefusalCode, VoiceCheckWhy, VoicesView, WalletView } from "@bluebox/core";
 import { withTimeout } from "../timeout.ts";
 import { newDayWords } from "./words.ts";
 
@@ -46,6 +46,8 @@ const isDesk = has<DeskView>({ line: "record", neverCalled: "record", stopped: "
 export const isVoices = has<VoicesView>({ voices: "list", allowed: "number", mayAdd: "boolean", maySpeak: "boolean" });
 const isUrl = has<{ readonly url: string }>({ url: "string" });
 const isCode = has<{ readonly code: string; readonly account: AccountView }>({ code: "string", account: "record" });
+const isDemo = has<DemoView>({ id: "string", said: "string", sound: "string", secondsLeft: "number" });
+const isDemoAnswer = has<DemoAnswerView>({ heard: "string", said: "string", sound: "string", secondsLeft: "number" });
 const isNothing = (value: unknown): value is null => value === null;
 
 const ANSWERS: { readonly [K in keyof CloudCalls]: (value: unknown) => value is Gives<K> } = {
@@ -142,4 +144,34 @@ export async function callCloud<K extends keyof CloudCalls>(name: K, sending: Se
   } catch {
     return noAnswer(method);
   }
+}
+
+async function sendClip<T>(path: string, clip: Blob, good: (body: unknown) => body is T): Promise<Reply<T>> {
+  const form = new FormData();
+  form.set("file", clip, "clip");
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { accept: "application/json", "x-bluebox": "1" },
+      body: form,
+      signal: withTimeout(undefined, ANSWER_TIMEOUT_MS) ?? null,
+    });
+    const body = (await response.json()) as unknown;
+    if (!response.ok) {
+      const refusal = readRefusal(body);
+      return refusal === undefined ? noAnswer("POST") : { ok: false, refusal };
+    }
+    return good(body) ? { ok: true, gives: body } : noAnswer("POST");
+  } catch {
+    return noAnswer("POST");
+  }
+}
+
+// spec/core/plans.md, "Story: Talk to a copy of my own voice before I sign up"
+export function startDemo(clip: Blob): Promise<Reply<DemoView>> {
+  return sendClip("/api/cloud/demo", clip, isDemo);
+}
+
+export function sayInDemo(id: string, clip: Blob): Promise<Reply<DemoAnswerView>> {
+  return sendClip(`/api/cloud/demo/${encodeURIComponent(id)}/say`, clip, isDemoAnswer);
 }

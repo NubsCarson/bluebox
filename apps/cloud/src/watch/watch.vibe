@@ -10,6 +10,7 @@ import { tidyLinks } from "../links/links.vibe"
 import { settledForOwner, tellOwner } from "../money/attention.vibe"
 import { tidyMoney } from "../money/calls.vibe"
 import { DAY_SECONDS, dayOf } from "../money/wallet.vibe"
+import { tidyDemos } from "../voices/trial.vibe"
 import { tidyVoices } from "../voices/voices.vibe"
 import { deleteOldBackups, writeBackup } from "./backup.ts"
 import { writeToOwner } from "./letters.vibe"
@@ -47,6 +48,7 @@ const JOBS = {
   access: { work: tidyAccess, what: "Old sign-ins and codes are not deleted." },
   links: { work: tidyLinks, what: "Links are not looked after." },
   voices: { work: tidyVoices, what: "Voices that should be gone are not deleted on time." },
+  demos: { work: tidyDemos, what: "Trial copies of visitors' voices are not deleted after their two minutes." },
   places: { work: tidyPlaces, what: "Nobody looks how old the list of places is." },
   parts: { work: watchParts, what: "Nobody looks if the voice, the ears and the brain work." },
   dayMoney: { work: watchMoney, what: "Nobody looks at the limit of the day." },

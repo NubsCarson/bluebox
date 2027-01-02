@@ -24,6 +24,7 @@ const PAGES: Readonly<Record<string, PageEntry>> = {
   keys: { title: "Keys and links", Page: lazy(() => import("./cloud/KeysPage.tsx")) },
   run: { title: "Run it yourself", Page: lazy(() => import("./cloud/RunPage.tsx")) },
   "sign-in": { title: "Sign in", Page: lazy(() => import("./cloud/SignInPage.tsx")) },
+  "try-your-voice": { title: "Try your own voice", Page: lazy(() => import("./cloud/VoiceTrial.tsx")) },
   line: { title: "Get in line", Page: lazy(() => import("./cloud/LinePage.tsx")) },
   account: { title: "Account", Page: lazy(() => import("./cloud/AccountPage.tsx")) },
   billing: { title: "Billing", Page: lazy(() => import("./cloud/BillingPage.tsx")) },

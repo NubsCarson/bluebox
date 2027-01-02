@@ -3,14 +3,18 @@ import {
   CLOUD_LIMITS,
   CLOUD_METERS,
   CLOUD_REFUSALS,
+  CLOUD_VOICE_CONSENT,
   CLOUD_WORDS_VERSION,
   Links,
   MAC_PROOF,
   Plans,
+  base64Encode,
   VOICE_SCRIPT,
   type AccountView,
   type AskView,
   type CloudCalls,
+  type DemoAnswerView,
+  type DemoView,
   type DeskView,
   type LinkView,
   type MailGoesTo,
@@ -70,6 +74,8 @@ function refusal({ refused, why, check }: Refused): Response {
   const { status, message } = CLOUD_REFUSALS[refused];
   return Response.json({ error: refused, message: why ?? message, ...(check === undefined ? {} : { why: check }) }, { status });
 }
+
+const TRIAL_TURN_SECONDS = 40;
 
 function hum(seconds: number): Uint8Array<ArrayBuffer> {
   const samples = new Int16Array(Math.round(seconds * SOUND_RATE));
@@ -577,10 +583,32 @@ export class StandIn {
     return name.includes("/desk") && !this.signedIn.owner ? "NOT_FOUND" : undefined;
   }
 
+  micHears = `${CLOUD_VOICE_CONSENT} And now I keep talking.`;
+  copySays = "This is a stand-in. The real service answers in a copy of your voice.";
+  demoSecondsLeft = 0;
+
+  async #demo(request: Request, pathname: string): Promise<Response | undefined> {
+    if (request.method !== "POST" || !pathname.startsWith("/api/cloud/demo")) return undefined;
+    if (request.headers.get("x-bluebox") !== "1") return refusal(refuse("NOT_ALLOWED"));
+    const sound = base64Encode(new Uint8Array(await wav(hum(1)).arrayBuffer()));
+    if (pathname === "/api/cloud/demo") {
+      if (!Plans.mayStartDemo(this.micHears.includes(CLOUD_VOICE_CONSENT), 0, 0)) return refusal(refuse("NO_CONSENT"));
+      this.demoSecondsLeft = Plans.demoSeconds;
+      const made: DemoView = { id: "demo_1", said: "Hey, what's up? Does this sound alright?", sound, secondsLeft: this.demoSecondsLeft };
+      return Response.json(made);
+    }
+    if (this.demoSecondsLeft <= 0) return refusal(refuse("DEMO_OVER"));
+    this.demoSecondsLeft -= TRIAL_TURN_SECONDS;
+    const answer: DemoAnswerView = { heard: this.micHears, said: this.copySays, sound, secondsLeft: this.demoSecondsLeft };
+    return Response.json(answer);
+  }
+
   async answer(request: Request): Promise<Response | undefined> {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith("/api/cloud/")) return undefined;
     this.seen.push(`${request.method} ${pathname}`);
+    const demo = await this.#demo(request, pathname);
+    if (demo !== undefined) return demo;
     const sound = await this.#sound(request, pathname);
     if (sound !== undefined) return sound instanceof Response ? sound : refusal(sound);
     for (const [name, handler] of Object.entries(this.#handlers)) {

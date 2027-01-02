@@ -202,7 +202,9 @@ export function SignInForm({
           />
           <p data-lq={liquid ? "subcopy" : undefined} className={liquid ? undefined : "text-muted-foreground"}>
             {offer.signupsOpen
-              ? `No password. We send you a code to type in.${liquid ? " We'd call you with it, but we know why you're here." : ""}${takesNewPeople({ offer }) ? " If you are new, the code opens your account." : ""}`
+              ? liquid
+                ? `No password. We send you a code to type in. We'd call you with it, but we know why you're here.${takesNewPeople({ offer }) ? " If you are new, the code opens your account." : ""}`
+                : null
               : "New accounts are closed for now. If you already have one, or we let you in, we send you a code by email."}
           </p>
           <PressButton submit strong size="lg" busy={work.busy}>
@@ -295,7 +297,6 @@ export function SignInForm({
             <PressButton off={work.busy} onPress={() => work.attempt(() => enter(signInWithPasskey))}>
               Use my face or fingerprint
             </PressButton>
-            <p className="text-center text-sm text-muted-foreground">Only if you switched this on in your account before.</p>
           </div>
         )
       ) : null}

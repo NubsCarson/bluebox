@@ -5,6 +5,8 @@ import { creditMicros, type FreeCallAnswer, type Item, type Meter } from "../gen
 export * as Links from "../gen/core__link.effect.vibe"
 export * as Plans from "../gen/core__plans.effect.vibe"
 
+export const CLOUD_VOICE_CONSENT = "I agree that Bluebox may copy my voice."
+
 export const CLOUD_ADDRESS = "https://app.blueboxphone.com"
 export const CALLS_NEED = "an iPhone and a Mac with an Apple chip and macOS 14.4 or newer"
 export const WHERE_IT_STARTS = "It starts in the US."
@@ -100,6 +102,8 @@ export const CLOUD_REFUSALS = {
   BUSY: { status: 429, message: "Four jobs are already running. Wait for one to finish." },
   SAME_PRESS: { status: 409, message: "This press was spoken already. Look at your account to see what it cost." },
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
+  NO_CONSENT: { status: 400, message: `Say "${CLOUD_VOICE_CONSENT}" in the recording, then send it again.` },
+  DEMO_OVER: { status: 410, message: "The two minutes are over. Sign up to make a voice that stays, and call with it." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
   ROBOT_CHECK: { status: 403, message: "Finish the robot check, then try again." },
@@ -145,6 +149,20 @@ export interface ReadyVoiceView {
   readonly id: string
   readonly name: string
   readonly line: string
+}
+
+export interface DemoView {
+  readonly id: string
+  readonly said: string
+  readonly sound: string
+  readonly secondsLeft: number
+}
+
+export interface DemoAnswerView {
+  readonly heard: string
+  readonly said: string
+  readonly sound: string
+  readonly secondsLeft: number
 }
 
 export interface VoicesView {
