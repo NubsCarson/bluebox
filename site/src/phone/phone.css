@@ -173,6 +173,16 @@
   padding-bottom: 150px;
 }
 
+.bb-stage[data-form] .bb-right {
+  padding-bottom: clamp(80px, 12.5svh, 136px);
+}
+
+@media (861px <= width <= 1180px) {
+  .bb-stage[data-form] .bb-right {
+    padding-bottom: clamp(136px, 19svh, 172px);
+  }
+}
+
 .bb-stage[data-form] .bb-get {
   width: var(--w);
   flex-direction: column;
@@ -547,13 +557,17 @@
   }
 
   .bb-stage[data-form] {
-    --k: clamp(40px, min(var(--w) * 0.8, (100svh - 470px) / 4.4, 12svh), 170px);
+    --k: clamp(40px, min(var(--w) * 0.8, (100svh - 490px) / 4.4, 11svh), 170px);
+  }
+
+  .bb-stage[data-form] .bb-right {
+    padding-bottom: 6px;
   }
 
   .bb-stage[data-form] .bb-note {
     min-height: 0;
     padding: 4px 0 8px;
-    font-size: 15px;
+    font-size: 14.5px;
   }
 
   .bb-line .bb-doors {

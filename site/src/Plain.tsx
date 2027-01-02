@@ -38,6 +38,7 @@ export function Plain({ page, menu }: { readonly page: PageInfo; readonly menu: 
               </a>
             ) : null;
           })}
+          <a href="https://docs.blueboxphone.com">Docs</a>
         </nav>
       </div>
     </main>

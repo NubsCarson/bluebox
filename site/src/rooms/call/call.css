@@ -208,6 +208,12 @@
   }
 }
 
+.sl .sl-voice {
+  height: 50px;
+  padding: 0 22px;
+  font-size: 17px;
+}
+
 .sl .sl-next {
   gap: 0;
   position: relative;
@@ -284,6 +290,16 @@
   .sl .bb-go {
     padding: 0 18px;
   }
+
+  .sl .sl-voice {
+    height: 44px;
+    padding: 0 16px;
+    font-size: 15px;
+  }
+
+  .sl .sl-voice-end {
+    display: none;
+  }
 }
 
 @media (width <= 480px) {
@@ -294,6 +310,12 @@
 
   .sl .sl-next {
     padding: 0 26px;
+  }
+
+  .sl .sl-voice {
+    height: 40px;
+    padding: 0 13px;
+    font-size: 14px;
   }
 
   .sl-what {
@@ -318,6 +340,11 @@
 
   .sl .sl-next {
     padding: 0 20px;
+  }
+
+  .sl .sl-voice {
+    padding: 0 10px;
+    font-size: 13px;
   }
 }
 
@@ -355,6 +382,12 @@
   .sl .bb-go {
     height: 42px;
     font-size: 17px;
+  }
+
+  .sl .sl-voice {
+    height: 42px;
+    padding: 0 16px;
+    font-size: 15px;
   }
 }
 

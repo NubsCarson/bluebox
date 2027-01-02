@@ -137,7 +137,13 @@ export default function House() {
           {open ? "Press a key. Or don't." : null}
         </p>
         <div className="bb-switches">
-          {open ? null : <Go small />}
+          {open ? (
+            <a className="bb-bar-link" href="https://docs.blueboxphone.com">
+              Docs
+            </a>
+          ) : (
+            <Go small />
+          )}
           <button type="button" className="bb-sound" aria-pressed={isOn} aria-label="Sound" onClick={() => sound.set(!isOn)}>
             <Speaker on={isOn} />
             <span aria-hidden>{isOn ? "Sound on" : "Sound off"}</span>
@@ -166,6 +172,7 @@ export default function House() {
                   </a>
                 ) : null;
               })}
+              <a href="https://docs.blueboxphone.com">Docs</a>
             </nav>
           </noscript>
         </main>
