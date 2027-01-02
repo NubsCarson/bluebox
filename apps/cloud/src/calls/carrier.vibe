@@ -412,6 +412,8 @@ export const twilioCarrier: Carrier = {
       PhoneNumber: e164,
       VoiceUrl: `${publicOrigin(env)}/carrier/inbound/twilio`,
       VoiceMethod: "POST",
+      StatusCallback: `${publicOrigin(env)}/carrier/status/twilio`,
+      StatusCallbackMethod: "POST",
     })
     if (bought.status >= 300) {
       throw new Refused({ code: "PROVIDER_FAILED" })

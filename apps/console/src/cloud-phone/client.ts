@@ -109,8 +109,19 @@ export interface DemoBundle {
   readonly verifiedCallerId: string;
 }
 
+export interface CloudVoiceOption {
+  readonly id: string;
+  readonly name: string;
+}
+
 export const DEFAULT_AUTO_REFILL_LIMIT_MICROS = 50_000_000;
-export const CLOUD_VOICES = ["Skylar", "Jacqueline", "Gemma", "Daniel", "Archie"] as const;
+export const CLOUD_VOICES: readonly CloudVoiceOption[] = [
+  { id: "ready_skylar", name: "Skylar" },
+  { id: "ready_jacqueline", name: "Jacqueline" },
+  { id: "ready_gemma", name: "Gemma" },
+  { id: "ready_daniel", name: "Daniel" },
+  { id: "ready_archie", name: "Archie" },
+];
 export const QUICK_CALL_PROMPTS = [
   "A table for 4, Friday at 7",
   "Move my appointment to next week",
@@ -138,7 +149,10 @@ async function requestCloud<T>(
     const response = await fetch(path, {
       method,
       credentials: "include",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
+      headers: {
+        ...(method === "GET" ? {} : { "x-bluebox": "1" }),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(timeout === undefined ? {} : { signal: timeout }),
     });
@@ -175,6 +189,12 @@ export function startPhoneSignIn(phone: string, agentPairCode?: string, signal?:
 
 export function verifyPhoneSignIn(challengeId: string, code: string, signal?: AbortSignal): Promise<Reply<PhoneAuthVerifyResult>> {
   return requestCloud<PhoneAuthVerifyResult>("POST", "/api/cloud/auth/phone/verify", { challengeId, code }, signal);
+}
+
+export function fetchCloudHealth(
+  signal?: AbortSignal,
+): Promise<Reply<{ readonly capabilities?: { readonly phone_sms_auth?: boolean; readonly cloud_calls?: boolean } }>> {
+  return requestCloud("GET", "/v1/health", undefined, signal);
 }
 
 export function fetchCloudCalls(signal?: AbortSignal): Promise<Reply<CloudCallsSnapshot>> {

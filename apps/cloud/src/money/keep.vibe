@@ -282,7 +282,7 @@ export effect function addMore(env: Env, accountId: string, now: number): void!R
   try finishAsking(env, { accountId, askId, askCard, askedAt: now }, now)
 }
 
-effect function addMoreAndTell(env: Env, accountId: string, now: number): void!! {
+export effect function addMoreAndTell(env: Env, accountId: string, now: number): void!! {
   addMore(env, accountId, now) catch effect (refused) => {
     try logWarning(`Money was not added by itself yet: ${refused.code}`)
   }

@@ -218,7 +218,7 @@ describe("Cloudflare Turnstile robot check", () => {
       CLOUD_ROBOT_API: robots.url,
       CLOUD_TURNSTILE_SECRET: REAL_LIKE_SECRET_KEY,
     });
-    await cloud.env.DB.prepare("UPDATE desk SET signups_open = 1, calls_open = 1, stopped = 0").run();
+    await cloud.env.DB.prepare("UPDATE desk SET signups_open = 1, calls_open = 1, phone_sign_in_open = 1, stopped = 0").run();
 
     const existingPhone = "+14155550142";
     const existingHash = await run(phoneHashOf(cloud.env.DB, existingPhone));

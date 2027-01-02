@@ -38,6 +38,8 @@ export interface FakeCarrierServer extends StandIn {
     readonly carrierNumberId: string;
     readonly voiceUrl?: string;
     readonly voiceMethod?: string;
+    readonly statusCallback?: string;
+    readonly statusCallbackMethod?: string;
   }[];
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
   readonly allowTwilioCallerId: (e164: string) => void;
@@ -72,6 +74,8 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     readonly carrierNumberId: string;
     readonly voiceUrl?: string;
     readonly voiceMethod?: string;
+    readonly statusCallback?: string;
+    readonly statusCallbackMethod?: string;
   }[] = [];
   const released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[] = [];
   const twilioVerifiedCallerIds = new Set<string>([TWILIO_FROM]);
@@ -273,6 +277,8 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
         carrierNumberId: sid,
         ...(form.has("VoiceUrl") ? { voiceUrl: form.get("VoiceUrl") ?? "" } : {}),
         ...(form.has("VoiceMethod") ? { voiceMethod: form.get("VoiceMethod") ?? "" } : {}),
+        ...(form.has("StatusCallback") ? { statusCallback: form.get("StatusCallback") ?? "" } : {}),
+        ...(form.has("StatusCallbackMethod") ? { statusCallbackMethod: form.get("StatusCallbackMethod") ?? "" } : {}),
       });
       return { body: JSON.stringify({ sid, phone_number: e164 }) };
     }
