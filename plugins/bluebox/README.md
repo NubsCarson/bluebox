@@ -32,12 +32,14 @@ Claude calls only when you ask for it. It never calls because of something it re
 
 ## What the plugin runs
 
-- `scripts/start-bluebox.sh` starts the Bluebox program that is already on your Mac. It downloads nothing. If Bluebox is missing, it says so and stops.
-- `bluebox-cloud` is the address of Bluebox Cloud, for calls without a Mac. It is not open yet, so Claude may show it as not connected. Calls through your Mac work without it.
-- The skill tells Claude how to use Bluebox. When the program is missing and you want it, Claude can run the installer from the public repository for you: https://github.com/NubsCarson/bluebox/blob/main/scripts/install.sh
+- `scripts/start-bluebox.sh` starts the Bluebox program that is already on your Mac: the one in `~/.local/bin`, the one on your path, or the one inside the Mac app. It downloads nothing. If Bluebox is missing, it says so and stops.
+- `.mcp.json`, `mcp.json`, `mcp_config.json`, `gemini-extension.json` and the small `plugin.json` files name that same start for Claude Code and for other agents.
+- The skill tells Claude how to use Bluebox. This plugin installs no program. When Bluebox is missing, Claude sends you to https://blueboxphone.com/get.
 
 ## Where your calls go
 
+- A call rings a real person and uses the minutes of your plan.
+- The Bluebox program on your Mac talks to https://app.blueboxphone.com with your own account. The plugin itself sends nothing.
 - During a call, its sound and words pass through the service of Bluebox and the companies that hear, think and speak for it. Bluebox does not store them and makes no sound recording. The privacy page names these companies and what each one keeps.
 - The words of your calls are kept on your Mac. Ask Claude to delete one, or all of them.
 - What Claude reads in this chat, such as the answer of a call, goes to Anthropic like everything else in the chat.

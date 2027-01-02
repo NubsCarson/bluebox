@@ -1,6 +1,6 @@
 {
   "name": "bluebox",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
   "author": { "name": "Bluebox" },
   "homepage": "https://blueboxphone.com",
@@ -12,7 +12,7 @@
   "mcpServers": {
     "bluebox": {
       "command": "/bin/sh",
-      "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor 'Grok Build'"]
+      "args": ["${CURSOR_PLUGIN_ROOT}/scripts/start-bluebox.sh", "Grok Build"]
     }
   }
 }

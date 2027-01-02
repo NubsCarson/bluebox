@@ -1,0 +1,38 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bluebox",
+  "version": "1.0.0",
+  "description": "Phones a US number for you, waits on hold, gets through the phone menu, and brings back one plain answer with the words that prove it.",
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
+  "homepage": "https://blueboxphone.com",
+  "repository": "https://github.com/NubsCarson/bluebox",
+  "license": "MIT",
+  "keywords": ["phone", "calls", "voice"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Bluebox",
+        "shortDescription": "Makes your phone calls",
+        "longDescription": "Give Bluebox a US phone number and say what you need. An AI calls there for you, waits on hold, gets through the phone menu, and brings back one plain answer with the words that prove it. You can follow the call, hang up at any time and read earlier calls. No sound is recorded. It never calls emergency numbers. Needs a Bluebox account.",
+        "developerName": "Bluebox",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://blueboxphone.com",
+        "supportURL": "https://docs.blueboxphone.com/when-it-does-not-work",
+        "privacyPolicyURL": "https://app.blueboxphone.com/privacy",
+        "termsOfServiceURL": "https://app.blueboxphone.com/terms",
+        "defaultPrompt": [
+          "Call this restaurant and ask for a table for 4 on Friday at 7.",
+          "Call this shop and ask how late they are open today.",
+          "What came out of my last call?"
+        ],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      },
+      "publication": {
+        "countries": ["US"],
+        "release_notes": "First version: start a call, follow it, press a key in a menu, hang up, and read earlier calls."
+      }
+    }
+  }
+}

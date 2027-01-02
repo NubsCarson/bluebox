@@ -1,8 +1,8 @@
 {
   "name": "bluebox",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
-  "author": { "name": "Bluebox", "url": "https://blueboxphone.com" },
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
   "homepage": "https://blueboxphone.com",
   "repository": "https://github.com/NubsCarson/bluebox",
   "license": "MIT",
@@ -11,14 +11,21 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "Bluebox",
-    "shortDescription": "Makes your phone calls, over your own iPhone",
-    "longDescription": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, gets through menus, and brings back one plain answer with the sentence that proves it.",
+    "shortDescription": "Makes your phone calls",
+    "longDescription": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, gets through menus, and brings back one plain answer with the sentence that proves it. It says first for whom it calls. It makes no sound recording. Needs an iPhone, and a Mac with an Apple chip and macOS 14.4 or newer, with the Bluebox program on it.",
     "developerName": "Bluebox",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],
-    "composerIcon": "./assets/logo.svg",
-    "logo": "./assets/icon.png",
     "websiteURL": "https://blueboxphone.com",
-    "defaultPrompt": ["Call Luigi's in Dayton and ask for a table for 4 on Friday at 7."]
+    "supportURL": "https://docs.blueboxphone.com/when-it-does-not-work",
+    "privacyPolicyURL": "https://app.blueboxphone.com/privacy",
+    "termsOfServiceURL": "https://app.blueboxphone.com/terms",
+    "defaultPrompt": [
+      "Call Mom and ask if dinner on Sunday at 6 is good.",
+      "Call Luigi's in Dayton and ask for a table for 4 on Friday at 7.",
+      "What did the dentist say on the phone?"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

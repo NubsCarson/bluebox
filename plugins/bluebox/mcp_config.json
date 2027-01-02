@@ -2,11 +2,7 @@
   "mcpServers": {
     "bluebox": {
       "command": "/bin/sh",
-      "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor Antigravity"]
-    },
-    "bluebox-cloud": {
-      "type": "http",
-      "url": "https://app.blueboxphone.com/mcp"
+      "args": ["${PLUGIN_ROOT}/scripts/start-bluebox.sh", "Antigravity"]
     }
   }
 }

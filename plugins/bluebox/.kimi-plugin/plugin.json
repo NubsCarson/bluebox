@@ -1,0 +1,24 @@
+{
+  "name": "bluebox",
+  "version": "0.1.2",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
+  "homepage": "https://blueboxphone.com",
+  "license": "MIT",
+  "keywords": ["phone", "calls", "iphone", "mac", "voice"],
+  "interface": {
+    "displayName": "Bluebox",
+    "shortDescription": "Makes your phone calls",
+    "longDescription": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, gets through menus, and brings back one plain answer with the sentence that proves it. Needs an iPhone, and a Mac with an Apple chip and macOS 14.4 or newer, with the Bluebox program on it.",
+    "developerName": "Bluebox",
+    "websiteURL": "https://blueboxphone.com"
+  },
+  "skills": "./skills/",
+  "mcpServers": {
+    "bluebox": {
+      "command": "sh",
+      "args": ["scripts/start-bluebox.sh", "Kimi"],
+      "cwd": "./"
+    }
+  }
+}

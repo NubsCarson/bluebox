@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bluebox": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/start-bluebox.sh",
+      "args": ["An AI agent"]
+    }
+  }
+}

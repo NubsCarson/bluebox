@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "bluebox",
+  "displayName": "Bluebox",
+  "version": "0.1.2",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+  "logo": "assets/icon.png",
+  "suggestedPrompts": [
+    "Call Mom and ask if dinner on Sunday at 6 is good.",
+    "Call Luigi's in Dayton and ask for a table for 4 on Friday at 7.",
+    "What did the dentist say on the phone?"
+  ],
+  "author": { "name": "Bluebox", "email": "hello@blueboxphone.com", "url": "https://blueboxphone.com" },
+  "homepage": "https://blueboxphone.com",
+  "repository": "https://github.com/NubsCarson/bluebox",
+  "license": "MIT",
+  "keywords": ["phone", "calls", "iphone", "mac", "voice"]
+}
