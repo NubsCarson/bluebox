@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bluebox Cloud Phone</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="ambient-glow ambient-blue" aria-hidden="true"></div>
+    <div class="ambient-glow ambient-amber" aria-hidden="true"></div>
+
+    <main class="shell">
+      <header class="topbar glass-panel">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="mark-dot"></span>
+            <span class="mark-bars">
+              <span class="bar bar-sm"></span>
+              <span class="bar bar-lg"></span>
+              <span class="bar bar-md"></span>
+            </span>
+          </div>
+          <div class="brand-copy">
+            <h1>Bluebox</h1>
+            <p class="subtitle">Cloud Phone Desktop</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="connection-pill" class="status-pill is-checking" role="status">
+            <span class="pulse-dot"></span>
+            <span id="connection-label">Checking connection…</span>
+          </span>
+          <button id="btn-open-phone" class="btn btn-primary" type="button">
+            Open Cloud Phone
+          </button>
+          <button id="btn-new-call" class="btn btn-ghost" type="button">
+            New Call
+          </button>
+        </div>
+      </header>
+
+      <section id="offline-banner" class="glass-panel offline-card" hidden>
+        <div class="offline-head">
+          <div>
+            <span class="eyebrow">Connection Interrupted</span>
+            <h2>Unable to reach Bluebox Cloud</h2>
+          </div>
+          <button id="btn-retry" class="btn btn-primary" type="button">
+            Retry Connection
+          </button>
+        </div>
+        <p id="offline-reason" class="muted">
+          Check your network connection or update the Bluebox server URL below.
+        </p>
+        <div class="offline-meta">
+          <span id="offline-target" class="mono">https://app.blueboxphone.com/phone</span>
+          <span id="retry-countdown" class="muted"></span>
+        </div>
+      </section>
+
+      <section id="deeplink-banner" class="glass-panel notice-card" hidden>
+        <div class="notice-row">
+          <div>
+            <span class="eyebrow">Deep Link Received</span>
+            <p id="deeplink-text" class="mono"></p>
+          </div>
+          <button id="btn-dismiss-deeplink" class="btn btn-ghost btn-sm" type="button">
+            Dismiss
+          </button>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="glass-panel card" aria-labelledby="cloud-heading">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">Live Endpoint</span>
+              <h2 id="cloud-heading">Bluebox Cloud Connection</h2>
+            </div>
+            <button id="btn-recheck" class="btn btn-ghost btn-sm" type="button">
+              Check Now
+            </button>
+          </div>
+
+          <dl class="metrics">
+            <div class="metric">
+              <dt>Phone URL</dt>
+              <dd id="metric-phone-url" class="mono">https://app.blueboxphone.com/phone</dd>
+            </div>
+            <div class="metric">
+              <dt>Latency</dt>
+              <dd id="metric-latency">—</dd>
+            </div>
+            <div class="metric">
+              <dt>Service</dt>
+              <dd id="metric-service">bluebox-cloud</dd>
+            </div>
+          </dl>
+
+          <div class="cap-list" id="capability-pills" aria-label="Cloud capabilities">
+            <span class="cap-pill" data-cap="cloud_calls">Cloud Calls</span>
+            <span class="cap-pill" data-cap="voice">Voice</span>
+            <span class="cap-pill" data-cap="ears">Ears</span>
+            <span class="cap-pill" data-cap="brain">Brain</span>
+            <span class="cap-pill" data-cap="remote_mcp">Remote MCP</span>
+          </div>
+
+          <div class="card-footer">
+            <button id="btn-test-notify" class="btn btn-ghost btn-sm" type="button">
+              Test Call Notification
+            </button>
+            <button id="btn-open-docs" class="btn btn-link btn-sm" type="button">
+              Docs &amp; Guides
+            </button>
+          </div>
+        </section>
+
+        <section id="settings" class="glass-panel card" aria-labelledby="settings-heading">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">Desktop Preferences</span>
+              <h2 id="settings-heading">Server &amp; Native Settings</h2>
+            </div>
+            <button id="btn-reset-settings" class="btn btn-ghost btn-sm" type="button">
+              Reset
+            </button>
+          </div>
+
+          <form id="settings-form" class="settings-form">
+            <label class="field" for="server-url">
+              <span>Server Origin URL</span>
+              <input
+                id="server-url"
+                name="serverUrl"
+                type="url"
+                placeholder="https://app.blueboxphone.com"
+                autocomplete="off"
+                spellcheck="false"
+                required
+              />
+            </label>
+
+            <label class="toggle">
+              <input id="auto-connect" name="autoConnect" type="checkbox" checked />
+              <span>Automatically open Cloud Phone when reachable</span>
+            </label>
+
+            <label class="toggle">
+              <input id="notifications-enabled" name="notificationsEnabled" type="checkbox" checked />
+              <span>Enable native OS notifications for call events</span>
+            </label>
+
+            <label class="toggle">
+              <input id="minimize-to-tray" name="minimizeToTray" type="checkbox" />
+              <span>Keep Bluebox running in the system tray on window close</span>
+            </label>
+
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit">Save &amp; Check</button>
+              <span id="settings-feedback" class="muted" role="status"></span>
+            </div>
+          </form>
+        </section>
+
+        <section id="cli" class="glass-panel card card-wide" aria-labelledby="cli-heading">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">Terminal Integration</span>
+              <h2 id="cli-heading">Local Bluebox CLI (<code>--cloud</code>)</h2>
+            </div>
+            <div class="inline-actions">
+              <button id="btn-cli-rescan" class="btn btn-ghost btn-sm" type="button">
+                Rescan PATH
+              </button>
+              <button id="btn-cli-status" class="btn btn-ghost btn-sm" type="button">
+                Check Key Status
+              </button>
+            </div>
+          </div>
+
+          <div class="cli-grid">
+            <div class="cli-summary">
+              <div class="cli-badges">
+                <span id="cli-found-badge" class="cap-pill">Scanning…</span>
+                <span id="cli-cloud-badge" class="cap-pill">--cloud</span>
+                <span id="cli-key-badge" class="cap-pill">Cloud Key</span>
+              </div>
+              <p id="cli-path" class="mono muted">Searching system PATH…</p>
+              <p id="cli-hint" class="muted"></p>
+              <p id="cli-live-status" class="mono status-note" hidden></p>
+            </div>
+
+            <div class="cli-snippet">
+              <span class="eyebrow">Quick Cloud Call Command</span>
+              <pre id="cli-command" class="code-box">bluebox call live --cloud --to "+14155550199" --objective "Ask if they have a table for 4 Friday at 7"</pre>
+              <div class="inline-actions">
+                <button id="btn-copy-cli" class="btn btn-ghost btn-sm" type="button">
+                  Copy Command
+                </button>
+                <span id="copy-feedback" class="muted" role="status"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="footer muted">
+        <span>Deep links: <code>blueboxphone://phone</code> · <code>blueboxphone://new-call</code> · <code>blueboxphone://settings</code></span>
+        <span>System tray: Open Bluebox · New Call · Check Connection · Quit</span>
+      </footer>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
