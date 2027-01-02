@@ -1,7 +1,34 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bluebox",
   "displayName": "Bluebox",
   "version": "0.1.0",
   "logo": "assets/logo.svg",
-  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer."
+  "description": "Say who to call and what for. Bluebox phones in your voice over your Mac/iPhone or Bluebox Cloud, waits on hold, navigates phone menus, and brings back one plain answer.",
+  "author": { "name": "Bluebox", "url": "https://blueboxphone.com" },
+  "homepage": "https://blueboxphone.com",
+  "repository": "https://github.com/NubsCarson/bluebox",
+  "license": "MIT",
+  "keywords": ["phone", "calls", "voice", "ai-agent", "mcp", "cloud-phone"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Bluebox",
+        "shortDescription": "Never make a phone call again",
+        "longDescription": "Tell Bluebox who to call and what you need. It places the call in your voice (or a ready voice), waits on hold, navigates phone menus, never stores call recordings, and brings back one plain answer with the exact sentence that proves it. Works inside ChatGPT via Bluebox Cloud Remote MCP and on macOS via local Bluebox.",
+        "developerName": "Bluebox",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://blueboxphone.com",
+        "privacyPolicyURL": "https://blueboxphone.com/privacy",
+        "termsOfServiceURL": "https://blueboxphone.com/terms",
+        "defaultPrompt": [
+          "Ask Bluebox what it costs and how to place my first free call.",
+          "Call +19375550142 and ask if they have a table for 4 on Friday at 7."
+        ],
+        "composerIcon": "./assets/logo.svg",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
 }

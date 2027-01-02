@@ -2,16 +2,20 @@
   "name": "bluebox",
   "displayName": "Bluebox",
   "version": "0.1.0",
-  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac, waits on hold, and brings back one plain answer.",
+  "description": "Say who to call and what for. Bluebox phones over your own iPhone and Mac (or Bluebox Cloud), waits on hold, and brings back one plain answer.",
   "author": { "name": "Bluebox", "url": "https://blueboxphone.com" },
   "homepage": "https://blueboxphone.com",
   "repository": "https://github.com/NubsCarson/bluebox",
   "license": "MIT",
-  "keywords": ["phone", "calls", "iphone", "mac", "voice"],
+  "keywords": ["phone", "calls", "iphone", "mac", "voice", "cloud-phone"],
   "mcpServers": {
     "bluebox": {
       "command": "/bin/sh",
       "args": ["-c", "b=~/.local/bin/bluebox; [ -x \"$b\" ] || b=bluebox; exec \"$b\" mcp --stdio --actor 'Claude Code'"]
+    },
+    "bluebox-cloud": {
+      "type": "http",
+      "url": "https://app.blueboxphone.com/mcp"
     }
   }
 }
