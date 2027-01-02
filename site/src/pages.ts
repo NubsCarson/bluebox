@@ -24,8 +24,8 @@ export const PAGES: readonly PageInfo[] = [
   PAPERS,
   {
     path: "/prices", kind: "phone", key: "2", title: "Bluebox prices: what one phone call costs",
-    about: `${FIRST} A call minute is about 7 cents, ten minutes are about 70. ${IS_OPEN ? "There is one plan." : "Bluebox is not open yet."}`,
-    words: [FIRST, "At most 3 minutes, and hold music counts. A ready voice speaks, and you need no card. After that a plan pays.", "A call costs about 7 cents a minute, and it comes out of the $9.99. That is about 140 minutes of calls.", "There is one plan, and everything is in it: all ready voices, and one copy of your own. Used it up? You can add $10, $25 or $100. What you do not use never expires.", `${IS_OPEN ? "You need an iPhone and a Mac with an Apple chip." : "Nothing is for sale yet."}`],
+    about: `${FIRST} A call minute is about 7 cents, ten minutes are about 70. ${IS_OPEN ? "One plan for Mac + iPhone or Cloud Phone." : "Bluebox is not open yet."}`,
+    words: [FIRST, "On Mac + iPhone: your first call is free (at most 3 minutes, hold music counts, ready voice, no card). After that a plan pays.", "A call costs about 7 cents a minute, and it comes out of the $9.99. That is about 140 minutes of calls.", "There is one plan, and everything is in it: all ready voices, and one copy of your own. Used it up? You can add $10, $25 or $100. What you do not use never expires.", `${IS_OPEN ? "Without a Mac, Cloud Phone works from any device or agent (US only, 1 call at a time, $9.99/mo plan + dedicated US number, no free cloud call)." : "Nothing is for sale yet."}`],
   },
   {
     path: "/how", kind: "phone", key: "6", title: "How Bluebox works: who, what, go",
@@ -34,8 +34,8 @@ export const PAGES: readonly PageInfo[] = [
   },
   {
     path: "/truth", kind: "phone", key: "*", title: "The truth about Bluebox: what it is and what it can't do",
-    about: "It is an AI. If they ask, it says it's an AI. It needs an iPhone and a newer Mac. Pick-up is optional and tried only on our own test line.",
-    words: ["The truth. All of it.", "It is an AI. If they ask, it says it's an AI.", "It needs an iPhone and a Mac with an Apple chip, and it calls from your own number.", "It speaks in one of five ready voices, or in a copy of your own.", "Waiting on hold, pressing a key in a phone menu and leaving a message on a voicemail worked in real calls to our own test line. We have not tried them anywhere else yet.", "It can pick up for you when you switch that on. We have only tried that with our own test line.", "Only want to know if a shop is open? Gemini does that for free.", IS_OPEN ? "It is open. It starts in the US." : "It is not open yet. It starts in the US."],
+    about: "It is an AI. If they ask, it says it's an AI. Calls over your Mac + iPhone or Cloud Phone from any device (US only, 1 call at a time).",
+    words: ["The truth. All of it.", "It is an AI. If they ask, it says it's an AI.", "With an iPhone and a Mac with an Apple chip, it calls from your own number (first call free). Without a Mac, Cloud Phone works from any device or agent via app.blueboxphone.com/phone or Remote MCP ($9.99/mo plan + dedicated US number, US only, 1 call at a time, no free cloud call).", "It speaks in one of five ready voices, or in a copy of your own.", "Waiting on hold, pressing a key in a phone menu and leaving a message on a voicemail worked in real calls to our own test line. We have not tried them anywhere else yet.", "It can pick up for you when you switch that on. We have only tried that with our own test line.", "Only want to know if a shop is open? Gemini does that for free.", IS_OPEN ? "It is open. It starts in the US." : "It is not open yet. It starts in the US."],
   },
   {
     path: "/kyle", kind: "phone", key: "4", title: "Talk to Kyle. Or to his manager. Bluebox", about: "You asked the gym for the manager. The manager is Kyle, too. Next time, send us.",
@@ -47,8 +47,8 @@ export const PAGES: readonly PageInfo[] = [
   },
   {
     path: "/get", kind: "phone", key: "#", title: "Get Bluebox: what it costs",
-    about: `${IS_OPEN ? "Works in your agent or on your Mac. Sign in at app.blueboxphone.com or paste one line." : "Not open yet. Leave your email and we will write once."} ${FIRST}`,
-    words: ["Get Bluebox.", "Needs an iPhone and a Mac with an Apple chip. Works in your agent or on your Mac. Sign in at https://app.blueboxphone.com/sign-in or paste the SKILL.md line into your agent.", ...FOR_AN_AGENT, FIRST],
+    about: `${IS_OPEN ? "Call with your Mac + iPhone, or from any device with Cloud Phone and Remote MCP." : "Not open yet. Leave your email and we will write once."} ${FIRST}`,
+    words: ["Get Bluebox.", "With an iPhone and a Mac with an Apple chip: calls from your own number, first call free.", "Without a Mac (Cloud Phone): call from any device at https://app.blueboxphone.com/phone, via Remote MCP (https://app.blueboxphone.com/mcp for Claude, https://app.blueboxphone.com/mcp/openai for ChatGPT), or bluebox call live --cloud. US only, 1 call at a time, $9.99/mo plan + dedicated US number (no free cloud call).", ...FOR_AN_AGENT, FIRST],
   },
 ];
 const LOST: PageInfo = { path: "", kind: "phone", key: "", title: "Wrong number. Bluebox", about: "The page you have dialed is not in service.", words: ["Wrong number.", "The page you have dialed is not in service. Please hang up and try again."] };
