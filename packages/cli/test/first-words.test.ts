@@ -173,6 +173,8 @@ describe('what it says about itself later (spec/call/index.md, "Story: Hear at o
       "Answer everything they said since your last answer",
       "An answer with a question in it, an offer you just took, or waiting is not the end",
       "say that you call for Dave and what Dave wants",
+      '"Dave" only for Dave, and "you" or "your" for the person or place you called',
+      'for example "you are open from 9 to 4", never "Dave is open"',
       "What Dave wants: Ask for the blue bike",
     ]) {
       expect(prompt).toContain(part);

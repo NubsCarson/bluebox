@@ -131,6 +131,7 @@ export function timeFrom(given: string, last: string): string {
 }
 
 const IS_NOT_THEIR_OWN = /\b(?:his|her|their|the(?: right| same| correct)) (?:\w+ ){0,2}(?:number|phone|cell)\b|\b\w+'s (?:number|phone|cell)\b|\bfor (?:him|her|them)\b|\b(?:still|correct)\b|\bright\?/;
+const NOT_A_PHONE_NUMBER = /\b(?:order|tracking|confirmation|confirm|reference|ref|invoice|ticket|case|claim|booking|reservation|policy|member|membership|serial|receipt|parcel|package|shipment|delivery|flight|gate|room|apt|apartment|suite|unit|zip|postal|purchase|work|job|badge|license|licence|permit|check|cheque|batch|lot|account|id)(?: no| num| id)?$/;
 const FILLS = /^(?:and|uh|um|er|then|dash|area|code|is|it's|that's|my|number|the|so|okay|yeah|yes)$/;
 const TAKES_IT_BACK = /\b(?:no|sorry|wait|mean|actually|end)\b/;
 const LAST_GROUP = 4;
@@ -185,11 +186,16 @@ export function theirNumber(theirs: readonly string[]): TheirNumber {
     if (next !== undefined) runs = goesOn ? [...runs.slice(0, -1), { ...before, digits: `${before.digits}${next.digits}`, turn }, ...others] : [...runs, next, ...others];
   }
   const isPrivate = turns.some((words) => IS_PRIVATE.test(words.join(" ").replace(/\barea code\b/g, "")));
-  const at = runs.findLastIndex(({ digits }) => PickUpRules.isSaidBackAsTheirNumber(digits.length, true, isPrivate) && (digits.length !== 11 || digits.startsWith("1")));
+  const at = runs.findLastIndex(
+    ({ digits, wordsBefore }) =>
+      !NOT_A_PHONE_NUMBER.test(wordsBefore) &&
+      PickUpRules.isSaidBackAsTheirNumber(digits.length, true, isPrivate) &&
+      (digits.length !== 11 || digits.startsWith("1")),
+  );
   const found = runs[at];
   const after = runs[at + 1];
   const last = turns.length - 1;
-  if (found === undefined) return { kind: !isPrivate && isOnlyDigits[last] === true && runs.some(({ digits, turn }) => turn === last && digits.length >= LEAST_DIGITS_OF_A_HALF) ? "HalfANumber" : "NoNumber" };
+  if (found === undefined) return { kind: !isPrivate && isOnlyDigits[last] === true && runs.some(({ digits, turn, wordsBefore }) => turn === last && !NOT_A_PHONE_NUMBER.test(wordsBefore) && digits.length >= LEAST_DIGITS_OF_A_HALF) ? "HalfANumber" : "NoNumber" };
   const isCorrected = after?.digits.length === LAST_GROUP && TAKES_IT_BACK.test(after.wordsBefore);
   return { kind: "ANumber", number: inGroups(isCorrected ? `${found.digits.slice(0, -LAST_GROUP)}${after.digits}` : found.digits), isNew: found.turn === last || (isCorrected && after.turn === last) };
 }

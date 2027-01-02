@@ -14,6 +14,13 @@ import { askIfMeant, tellWhoSaidNever } from "./never-list.ts";
 export const NOTHING_IS_CLEAR = "It is not clear what came out. Their exact words are below.";
 export const THE_REST_IS_MISSING = "I did not catch the rest.";
 const SAYS_WHAT_IS_MISSING = /\b(?:not|[a-z]+n['’]t) (?:\w+ )?(?:catch|hear|get|say|clear|understand)\b/i;
+const COMMON_LATER_WORDS = new Set([
+  "about", "also", "been", "call", "calling", "care", "catch", "clear", "could", "from", "good", "great", "have",
+  "hear", "heard", "here", "just", "know", "missing", "more", "much", "nice", "okay", "only", "please", "rest",
+  "said", "should", "some", "sorry", "still", "sure", "take", "thank", "thanks", "that", "their", "them", "then",
+  "there", "they", "this", "today", "very", "welcome", "well", "were", "what", "when", "where", "which", "will",
+  "with", "would", "your",
+]);
 const LONGEST_NOTE = 120;
 const LONGEST_PROOF = 200;
 const RECORDING_WORDS = 28;
@@ -95,7 +102,16 @@ function sentenceWith(proof: string, theirWords: readonly string[]): Proof | nul
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / One plain sentence says what came out, only from what was said and only after the line is closed"
 function isOnlyHalf(answer: string, { sentence, cameLater }: Proof): boolean {
   const known = wordsOf(sentence);
-  const addsSomething = wordsOf(cameLater).trim().split(" ").some((word) => word !== "" && wordsOf(answer).includes(` ${word} `) && !known.includes(` ${word} `) && /\d|\p{L}{4}/u.test(word));
+  const stated = wordsOf(
+    answer
+      .split(/(?<=[.!?…])\s+/)
+      .filter((part) => !SAYS_WHAT_IS_MISSING.test(part))
+      .join(" "),
+  );
+  const addsSomething = wordsOf(cameLater)
+    .trim()
+    .split(" ")
+    .some((word) => word !== "" && !COMMON_LATER_WORDS.has(word) && stated.includes(` ${word} `) && !known.includes(` ${word} `) && /\d|\p{L}{4}/u.test(word));
   return stopsInTheMiddle(sentence) && !addsSomething;
 }
 

@@ -1,4 +1,5 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up"
+import { Call } from "@bluebox/core";
 import { describe, expect, test } from "vitest";
 import { listenForTheFirstRing } from "../src/first-ring.ts";
 import { RATE, hiss, holdTune, join, lineTone, madeSpeech, quiet } from "./hold-sounds.ts";
@@ -40,7 +41,8 @@ describe('whether the other phone was heard ringing (spec/call/index.md, "Story:
     const ring = listenForTheFirstRing(() => undefined);
     ring.take({});
     expect(ring.canHear()).toBe(false);
+    expect([ring.wasHeard(), ring.wasSilent(), Call.whyItIsOver(ring.wasHeard(), false)]).toEqual([false, true, "NoSoundOfTheLine"]);
     for (const event of [{ type: "ready" }, { type: "line" }, { type: "line", rate: 1, sound: "AAAA" }]) ring.take(event);
-    expect([ring.canHear(), ring.wasHeard(), ring.onlyRang()]).toEqual([true, false, false]);
+    expect([ring.canHear(), ring.wasHeard(), ring.wasSilent(), ring.onlyRang()]).toEqual([true, false, true, false]);
   });
 });
