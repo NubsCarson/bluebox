@@ -1,5 +1,56 @@
 import Foundation
 
+// MARK: - Canonical Server Contract Constants (`packages/core/src/cloud.vibe`, `apps/cloud/src/calls/`)
+
+public enum BlueboxCloudContract {
+    /// Must match `CLOUD_WORDS_VERSION` in `packages/core/src/cloud.vibe`.
+    public static let cloudWordsVersion: Int = 2
+    /// Must match `MAX_TASK_LETTERS` in `apps/cloud/src/calls/calls.vibe` & `v1.vibe`.
+    public static let maxTaskLetters: Int = 500
+    /// Must match `1_500` micros/sec reserve in `apps/cloud/src/calls/book.vibe`.
+    public static let callReserveMicrosPerSecond: Int = 1_500
+    /// Default 10-minute cap (`600` seconds) & minimum callable window (`60` seconds).
+    public static let defaultMaxCallSeconds: Int = 600
+    public static let minCallSeconds: Int = 60
+
+    public static let termsURL = URL(string: "https://blueboxphone.com/terms")!
+    public static let privacyURL = URL(string: "https://app.blueboxphone.com/privacy")!
+}
+
+// MARK: - Email Sign-In Code Formatter (`apps/cloud/src/access/secrets.ts`)
+
+/// Mirrors `newSignInCode` / `readSignInCode` in `apps/cloud/src/access/secrets.ts`:
+/// 4 + 4 uppercase characters from `A-Z` and `2-9` (formatted as `ABCD-2345`).
+public enum EmailSignInCodeFormatter {
+    private static let allowedScalars: Set<Unicode.Scalar> = {
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789"
+        return Set(letters.unicodeScalars)
+    }()
+
+    /// Filters user typing/paste into clean uppercase `XXXX-XXXX` (up to 8 valid characters).
+    public static func formatDraft(_ raw: String) -> String {
+        let filtered = raw.uppercased().unicodeScalars
+            .filter { allowedScalars.contains($0) }
+            .prefix(8)
+        let chars = filtered.map(String.init)
+        if chars.count > 4 {
+            return chars.prefix(4).joined() + "-" + chars.dropFirst(4).joined()
+        }
+        return chars.joined()
+    }
+
+    /// Returns canonical `XXXX-XXXX` when the input contains exactly 8 valid characters (`A-Z` / `2-9`), else `nil`.
+    public static func normalize(_ raw: String) -> String? {
+        let stripped = raw.uppercased().unicodeScalars
+            .filter { !CharacterSet.whitespacesAndNewlines.contains($0) && $0 != "-" }
+        guard stripped.count == 8, stripped.allSatisfy({ allowedScalars.contains($0) }) else {
+            return nil
+        }
+        let chars = stripped.map(String.init)
+        return chars.prefix(4).joined() + "-" + chars.dropFirst(4).joined()
+    }
+}
+
 // MARK: - Server Health & Capabilities (`GET /v1/health`)
 
 public struct CloudCapabilities: Codable, Equatable, Sendable {
@@ -72,6 +123,52 @@ public struct CloudHealthResponse: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Offer / Availability Status (`GET /api/cloud/offer` — pricing fields intentionally omitted)
+
+public enum MailGoesTo: String, Codable, Equatable, Sendable {
+    case everybody = "Everybody"
+    case peopleWithAnAccount = "PeopleWithAnAccount"
+    case nobody = "Nobody"
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = MailGoesTo(rawValue: raw) ?? .unknown
+    }
+}
+
+public struct CloudOfferResponse: Codable, Equatable, Sendable {
+    public let signupsOpen: Bool
+    public let mailGoesTo: MailGoesTo
+    public let stopped: Bool
+    public let robotCheck: String?
+
+    enum CodingKeys: String, CodingKey {
+        case signupsOpen, mailGoesTo, stopped, robotCheck
+    }
+
+    public init(
+        signupsOpen: Bool = true,
+        mailGoesTo: MailGoesTo = .everybody,
+        stopped: Bool = false,
+        robotCheck: String? = nil
+    ) {
+        self.signupsOpen = signupsOpen
+        self.mailGoesTo = mailGoesTo
+        self.stopped = stopped
+        self.robotCheck = robotCheck
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.signupsOpen = try c.decodeIfPresent(Bool.self, forKey: .signupsOpen) ?? false
+        self.mailGoesTo = try c.decodeIfPresent(MailGoesTo.self, forKey: .mailGoesTo) ?? .everybody
+        self.stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+        let rawRobot = try c.decodeIfPresent(String.self, forKey: .robotCheck)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.robotCheck = (rawRobot?.isEmpty == false) ? rawRobot : nil
+    }
+}
+
 // MARK: - Email Sign-In & Account (`apps/cloud/src/access/calls.vibe` & `sign-in.vibe`)
 
 public struct EmailCodeStartRequest: Codable, Equatable, Sendable {
@@ -86,9 +183,9 @@ public struct EmailCodeStartRequest: Codable, Equatable, Sendable {
 
 public struct EmailCodeStartResponse: Codable, Equatable, Sendable {
     public let codeId: String
-    public let mailGoesTo: String
+    public let mailGoesTo: MailGoesTo
 
-    public init(codeId: String, mailGoesTo: String) {
+    public init(codeId: String, mailGoesTo: MailGoesTo) {
         self.codeId = codeId
         self.mailGoesTo = mailGoesTo
     }
@@ -99,7 +196,7 @@ public struct EmailSessionCreateRequest: Codable, Equatable, Sendable {
     public let code: String
     public let agreed: Int?
 
-    public init(codeId: String, code: String, agreed: Int? = 1) {
+    public init(codeId: String, code: String, agreed: Int? = nil) {
         self.codeId = codeId
         self.code = code
         self.agreed = agreed
@@ -259,7 +356,7 @@ public struct CallTurn: Codable, Equatable, Sendable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let who = try container.decode(CallTurnSpeaker.self, forKey: .who)
         let words = try container.decode(String.self, forKey: .words)
-        self.id = "\(who.rawValue):\(words)"
+        self.id = UUID().uuidString
         self.who = who
         self.words = words
     }
@@ -268,6 +365,11 @@ public struct CallTurn: Codable, Equatable, Sendable, Identifiable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(who, forKey: .who)
         try container.encode(words, forKey: .words)
+    }
+
+    /// Returns a copy carrying a deterministic positional identifier so repeated identical sentences never collide in SwiftUI.
+    public func withPositionalId(index: Int) -> CallTurn {
+        CallTurn(id: "turn_\(index)_\(who.rawValue)", who: who, words: words)
     }
 }
 
@@ -315,21 +417,40 @@ public struct CloudCallRecord: Codable, Equatable, Sendable, Identifiable {
         direction == .outbound ? toNumber : fromNumber
     }
 
+    /// True after the backend 7-day privacy purge clears numbers, task, result, and turns (`tidyCloudCalls`).
+    public var isPurgedOlderCall: Bool {
+        !isActive && counterpartyNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (targetLabel?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
     public var displayTitle: String {
         if let label = targetLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
             return label
         }
-        return PhoneNumberNormalizer.formatDisplay(counterpartyNumber)
+        let number = counterpartyNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !number.isEmpty {
+            return PhoneNumberNormalizer.formatDisplay(number)
+        }
+        if createdAt > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(createdAt))
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            return "Older call · \(formatter.string(from: date))"
+        }
+        return "Older call"
     }
 
     /// Plain-text summary & transcript suitable for Copy / Share sheet.
     public func formattedTranscriptForSharing(voices: [VoiceOption]) -> String {
+        let numberSuffix = counterpartyNumber.isEmpty ? "" : " (\(PhoneNumberNormalizer.formatDisplay(counterpartyNumber)))"
         var lines: [String] = [
-            "Bluebox Call · \(displayTitle) (\(PhoneNumberNormalizer.formatDisplay(counterpartyNumber)))",
+            "Bluebox Call · \(displayTitle)\(numberSuffix)",
             "Direction: \(direction.rawValue.capitalized) · Duration: \(BlueboxCallPolicy.formatDuration(seconds: seconds)) · Voice: \(VoiceOption.displayName(for: voice, catalog: voices))",
         ]
         if !result.isEmpty {
             lines.append("Result: \(result)")
+        } else if isPurgedOlderCall {
+            lines.append("Call details and transcript were deleted automatically after 7 days.")
         }
         if !turns.isEmpty {
             lines.append("")
@@ -394,7 +515,7 @@ public struct CloudCallRecord: Codable, Equatable, Sendable, Identifiable {
         self.targetLabel = targetLabel
     }
 
-    /// Decodes both camelCase (`/api/cloud/calls`) and snake_case (`/v1/calls`) cleanly.
+    /// Decodes both camelCase (`/api/cloud/calls`) and snake_case (`/v1/calls`) cleanly, assigning unique positional IDs to turns.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decode(String.self, forKey: .id)
@@ -434,7 +555,10 @@ public struct CloudCallRecord: Codable, Equatable, Sendable, Identifiable {
             ?? 0
         self.endedAt = try c.decodeIfPresent(Int.self, forKey: .endedAt)
             ?? (try c.decodeIfPresent(Int.self, forKey: .ended_at))
-        self.turns = try c.decodeIfPresent([CallTurn].self, forKey: .turns) ?? []
+        let rawTurns = try c.decodeIfPresent([CallTurn].self, forKey: .turns) ?? []
+        self.turns = rawTurns.enumerated().map { idx, turn in
+            turn.withPositionalId(index: idx)
+        }
         self.targetLabel = nil
     }
 
@@ -729,7 +853,7 @@ public struct ProvisionDedicatedNumberRequest: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Read-Only Account Balance & Plan Status (Apple Guideline 3.1.3(b) Multiplatform Reader)
+// MARK: - Read-Only Account Balance & Plan Status (Apple Guideline 3.1.3(f) Compliant)
 
 public struct KeepGoingView: Codable, Equatable, Sendable {
     public var isOn: Bool
@@ -784,8 +908,26 @@ public struct WalletView: Codable, Equatable, Sendable {
     public var plan: WalletPlanView
     public var keepGoing: KeepGoingView
 
+    /// Whole callable seconds supported by the current available balance at `1_500` micros/sec (`book.vibe:624`).
+    public var affordableCallSeconds: Int {
+        max(0, left / BlueboxCloudContract.callReserveMicrosPerSecond)
+    }
+
+    /// Estimated whole callable minutes left based on the server's call reserve rate (`90_000` micros/min).
     public var estimatedMinutesLeft: Int {
-        max(0, left / 100_000)
+        affordableCallSeconds / 60
+    }
+
+    /// Suggested `maxSeconds` to send when placing a call without auto-refill (capped at 600s, nil if below 60s).
+    public var recommendedMaxCallSeconds: Int? {
+        if keepGoing.isOn {
+            return BlueboxCloudContract.defaultMaxCallSeconds
+        }
+        let secs = affordableCallSeconds
+        guard secs >= BlueboxCloudContract.minCallSeconds else {
+            return nil
+        }
+        return min(BlueboxCloudContract.defaultMaxCallSeconds, secs)
     }
 
     public init(
@@ -970,7 +1112,7 @@ public struct CloudRefusalBody: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Targets & Single-Call Presets (Truthful: 1 active call at a time)
+// MARK: - Targets & Single-Call Presets (Sample numbers strictly for offline preview — NEVER dialed in live mode!)
 
 public struct QueuedCallTarget: Equatable, Identifiable, Sendable {
     public let id: String
@@ -993,7 +1135,8 @@ public struct CallPreset: Equatable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let badge: String
-    public let targets: [QueuedCallTarget]
+    /// Sample preview target used ONLY in Offline Preview mode; live signed-in users get task-only presets.
+    public let previewTarget: QueuedCallTarget
     public let task: String
     public let recommendedVoiceId: String
 
@@ -1002,9 +1145,7 @@ public struct CallPreset: Equatable, Identifiable, Sendable {
             id: "dinner_table",
             title: "Book dinner for 2",
             badge: "Restaurant",
-            targets: [
-                QueuedCallTarget(id: "preset_d1", label: "Tartine Bistro", e164: "+14155550188"),
-            ],
+            previewTarget: QueuedCallTarget(id: "preset_d1", label: "Tartine Bistro", e164: "+14155550188"),
             task: "Ask if they have a table for two tonight around 7:30 PM, and hold it under my name if open.",
             recommendedVoiceId: "ready_jacqueline"
         ),
@@ -1012,9 +1153,7 @@ public struct CallPreset: Equatable, Identifiable, Sendable {
             id: "plumber_slot",
             title: "Check plumber slot",
             badge: "Home",
-            targets: [
-                QueuedCallTarget(id: "preset_p1", label: "Mission Plumbing", e164: "+14155550141"),
-            ],
+            previewTarget: QueuedCallTarget(id: "preset_p1", label: "Mission Plumbing", e164: "+14155550141"),
             task: "Ask if they have a technician available today for a leaking kitchen sink and what their dispatch fee is.",
             recommendedVoiceId: "ready_skylar"
         ),
@@ -1022,9 +1161,7 @@ public struct CallPreset: Equatable, Identifiable, Sendable {
             id: "pharmacy_rx",
             title: "Check pharmacy pickup",
             badge: "Errand",
-            targets: [
-                QueuedCallTarget(id: "preset_rx1", label: "Valencia Pharmacy", e164: "+14155550164"),
-            ],
+            previewTarget: QueuedCallTarget(id: "preset_rx1", label: "Valencia Pharmacy", e164: "+14155550164"),
             task: "Check if the prescription pickup is ready and ask what time the pharmacy counter closes tonight.",
             recommendedVoiceId: "ready_daniel"
         ),
@@ -1032,9 +1169,7 @@ public struct CallPreset: Equatable, Identifiable, Sendable {
             id: "dentist_move",
             title: "Reschedule dentist",
             badge: "Appointment",
-            targets: [
-                QueuedCallTarget(id: "preset_den1", label: "Pacific Dental Studio", e164: "+14155550175"),
-            ],
+            previewTarget: QueuedCallTarget(id: "preset_den1", label: "Pacific Dental Studio", e164: "+14155550175"),
             task: "Ask for their earliest afternoon opening next week to move a routine cleaning appointment.",
             recommendedVoiceId: "ready_gemma"
         ),

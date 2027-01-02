@@ -7,16 +7,31 @@ public protocol SecureTokenStore: Sendable {
     func loadAPIKey() -> String?
     func saveAPIKey(_ key: String)
     func deleteAPIKey()
+    /// Removes stale Keychain tokens surviving an app uninstall/reinstall when UserDefaults has been cleared.
+    func clearOnFreshInstallIfNeeded()
+}
+
+public extension SecureTokenStore {
+    func clearOnFreshInstallIfNeeded() {}
 }
 
 /// Keychain-backed store for persisting Bluebox API keys (`bbx_key_...`) across app launches.
 public struct KeychainTokenStore: SecureTokenStore {
     private let service: String
     private let account: String
+    private static let installSentinelKey = "bluebox.hasLaunchedBefore"
 
     public init(service: String = "com.blueboxphone.app.auth", account: String = "api_key") {
         self.service = service
         self.account = account
+    }
+
+    public func clearOnFreshInstallIfNeeded() {
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: Self.installSentinelKey) {
+            deleteAPIKey()
+            defaults.set(true, forKey: Self.installSentinelKey)
+        }
     }
 
     public func loadAPIKey() -> String? {

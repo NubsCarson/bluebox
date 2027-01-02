@@ -1,20 +1,42 @@
-# Bluebox Phone (Native SwiftUI iOS App)
+# Bluebox Phone (Native iOS · SwiftUI)
 
-Native iOS 17+ SwiftUI app for **Bluebox Cloud Phone**, synced with `apps/cloud` (`GET /v1/health`, Email 6-digit Sign-In, Keychain API Key `/v1/*` auth, real account voices via `GET /api/cloud/voices`, and Apple App Review Guideline 3.1.1 / 3.1.3(b) compliance).
+Native iOS 17+ SwiftUI client for **Bluebox Cloud Phone** (`com.blueboxphone.app`, v1.0 Build 3).
 
-## Screens
-- **Sign-In (`PhoneSignInView.swift`):** Email 6-digit code sign-in FIRST (`/api/cloud/codes` + `/api/cloud/sessions`), Keychain-backed API key sign-in + Passkey/Web sign-in sheet (`SFSafariViewController`), optional Phone SMS sign-in shown only when `GET /v1/health` reports `phone_sms_auth: true`, automatic session restore on launch, and a quiet offline preview link.
-- **Dialer (`CallComposerView.swift`):** Single-call `Who · What · Go` US dialer (1 active call at a time, US-only validation + full emergency code exclusions), real account cloned voices + ready voices (`Skylar`, `Daniel`, `Jacqueline`, `Gemma`, `Archie`), and clean status handling when Cloud Calls is closed or needs a dedicated line.
-- **Live Stage (`LiveCallsView.swift`):** Live call card with real-time transcript polling (`2.5s`), natural opening (never announces AI upfront; honest if asked), `"Not recorded"` badge, human-friendly voice names (resolving provider IDs), inline DTMF keypad, instant red **Hang Up**, and expandable Recent Call transcripts with Copy & Share.
-- **Numbers & Account (`NumbersAndPlanView.swift`):** Dedicated US Bluebox line activation/release (including `releasing` status support), carrier-aware Caller ID verification (hidden on Twilio-only accounts), read-only account plan & remaining minutes status (Apple Guideline 3.1.3(b) compliant — no in-app Stripe checkout or pricing CTAs), configurable API Base URL (`https://app.blueboxphone.com` default), and full session Sign Out (`DELETE /api/cloud/sessions` + Keychain/cookie cleanup).
+## Architecture
 
-## Build & Test
-- SwiftPM unit tests: `swift test`
-- iOS Simulator build & unit tests:
-  ```bash
-  xcodebuild test -project BlueboxPhone.xcodeproj -scheme BlueboxPhone -destination "platform=iOS Simulator,name=iPhone 18 Pro"
-  ```
-- Release Archive for TestFlight:
-  ```bash
-  xcodebuild -project BlueboxPhone.xcodeproj -scheme BlueboxPhone -configuration Release -destination "generic/platform=iOS" DEVELOPMENT_TEAM=<TEAM_ID> -allowProvisioningUpdates -archivePath out/BlueboxPhone.xcarchive archive
-  ```
+- **`Sources/BlueboxPhoneCore/`** — Cross-platform Swift core (`BlueboxPhoneCore` SwiftPM library):
+  - `PhoneNumberNormalizer.swift`: Exact US-only (50 states + DC + toll-free) area code allowlist mirroring `spec/cloud/find.md:mayBeOffered` & `apps/cloud/src/calls/number.vibe` (rejects emergency short codes `911/988/933/112/999/000/110/118/119`, premium `900`/`976`, Canada, Caribbean, and non-covered US territories; strips Unicode whitespace/NBSP/dashes/direction marks).
+  - `BlueboxModels.swift`: Server contract constants (`BlueboxCloudContract.cloudWordsVersion = 2`, `maxTaskLetters = 500`, `1_500` micros/sec reserve), 8-character email sign-in code formatter (`ABCD-2345`), `CloudOfferResponse`, `CloudHealthResponse`, `VoicesView`, `PhoneNumberStatus` (`releasing` + unknown fallback), positional `CallTurn` IDs, 7-day purged `"Older call"` display, dynamic `WalletView.recommendedMaxCallSeconds`, and dual camelCase/snake_case `/v1/calls` decoding.
+  - `KeychainTokenStore.swift`: iOS Keychain storage (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) with fresh-install sentinel wipe so reinstalling clears stale keys.
+  - `BlueboxAPIClient.swift`: Strict backend client for `/v1/health`, `/api/cloud/offer`, `/api/cloud/codes`, `/api/cloud/sessions`, `/api/cloud/account`, `DELETE /api/cloud/account`, `DELETE /api/cloud/sessions`, `/api/cloud/voices`, `/api/cloud/wallet` (read-only), `/api/cloud/calls*`, `/v1/calls*`, `/api/cloud/numbers*`, `/v1/numbers*` (65s carrier timeouts).
+  - `MultiCallReducer.swift` & `BlueboxStore.swift`: Deterministic state reducer + `@Observable` store supporting session restoration, offline retry, centralized `401 SIGN_IN` sign-out, quiet transient connection indicators, live call clock tracking, retryable Hang Up, Apple Guideline 5.1.2(i) third-party AI disclosure + opt-in, and Apple Guideline 5.1.1(v) permanent account deletion.
+- **`Sources/BlueboxPhoneApp/`** — Native iOS SwiftUI app target (`BlueboxPhone`):
+  - `PrivacyInfo.xcprivacy`: Apple Required-Reason Privacy Manifest (`UserDefaults` reason `CA92.1` + declared collected data types; `NSPrivacyTracking = false`).
+  - `Info.plist`: `blueboxphone://` URL scheme (`call` prefill + `account`/`numbers` navigation only — never imports keys) and `ITSAppUsesNonExemptEncryption = false`.
+  - `Views/`: Email 8-character code sign-in (`MUST_AGREE` unticked consent step + clickable Terms & Privacy links + optional Turnstile widget when enabled), Keychain API Key sign-in, single-call US Dialer (`Who · What · Go` with 500-char limit & explicit 5.1.2(i) AI consent sheet), Live Stage (ticking clock, retryable Hang Up, DTMF keypad, expandable transcripts w/ Copy & Share), and Numbers & Account (confirmation-gated dedicated line activation/release supporting up to 2 lines, factual Guideline 3.1.3(f) status, and 2-step permanent Delete Account).
+- **`Tests/BlueboxPhoneTests/`** — Unit test suite (`swift test` & Xcode test target) using real `apps/cloud` server response shapes.
+
+## App Store Compliance Summary
+
+- **Guideline 3.1.1 / 3.1.3(f):** Zero in-app checkout endpoints, zero dollar prices, zero external purchase links or CTAs — factual current-state account status only.
+- **Guideline 5.1.1(i):** Clickable Privacy Policy and Terms links on both Sign-In and Account screens.
+- **Guideline 5.1.1(v):** Two-step permanent **Delete Account** flow in the Account tab calling `DELETE /api/cloud/account`.
+- **Guideline 5.1.2(i):** Explicit plain-English Third-Party AI Disclosure & Opt-In modal (naming Cerebras, Cartesia, Cloudflare Workers AI / Deepgram, and Telnyx / Twilio) before placing the first live call.
+- **Privacy Manifest:** `PrivacyInfo.xcprivacy` bundled in `BlueboxPhone.app` resources declaring `UserDefaults` (`CA92.1`) and non-tracking data collection.
+
+## Building & Testing
+
+```bash
+# Core unit tests (SwiftPM)
+swift test --package-path apps/ios
+
+# iOS Simulator build (no simulator launch required)
+xcodebuild -project apps/ios/BlueboxPhone.xcodeproj \
+  -scheme BlueboxPhone \
+  -configuration Debug \
+  -destination "generic/platform=iOS Simulator" \
+  CODE_SIGNING_ALLOWED=NO \
+  build
+```
+
+> Note: `DEVELOPMENT_TEAM` is intentionally empty (`""`) in the committed Xcode project. Pass `DEVELOPMENT_TEAM=<YOUR_TEAM_ID>` on the `xcodebuild` command line when archiving for TestFlight or App Store distribution.

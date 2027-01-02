@@ -52,6 +52,8 @@ public struct MultiCallState: Equatable, Sendable {
     public var apiBaseURL: String
     public var capabilities: CloudCapabilities
     public var healthChecked: Bool
+    public var offer: CloudOfferResponse
+    public var offerLoaded: Bool
     public var callsOpen: Bool
     public var calls: [CloudCallRecord]
     public var summary: CloudCallAccountSummary
@@ -62,7 +64,6 @@ public struct MultiCallState: Equatable, Sendable {
     public var selectedVoiceId: String
     public var hasManuallyPickedVoice: Bool
     public var callerName: String
-    public var queuedTargets: [QueuedCallTarget]
 
     public var activeCalls: [CloudCallRecord] {
         calls.filter(\.isActive)
@@ -84,12 +85,22 @@ public struct MultiCallState: Equatable, Sendable {
         numbers.first { $0.kind == .verifiedCallerId && $0.status == .active }
     }
 
+    /// All active dedicated Bluebox numbers on the account (the server supports up to 2).
+    public var activeDedicatedNumbers: [AccountPhoneNumber] {
+        numbers.filter { $0.kind == .dedicatedBluebox && $0.status == .active }
+    }
+
+    /// All releasing dedicated Bluebox numbers currently being returned to the carrier.
+    public var releasingDedicatedNumbers: [AccountPhoneNumber] {
+        numbers.filter { $0.kind == .dedicatedBluebox && $0.status == .releasing }
+    }
+
     public var dedicatedBlueboxNumber: AccountPhoneNumber? {
-        numbers.first { $0.kind == .dedicatedBluebox && $0.status == .active }
+        activeDedicatedNumbers.first
     }
 
     public var releasingBlueboxNumber: AccountPhoneNumber? {
-        numbers.first { $0.kind == .dedicatedBluebox && $0.status == .releasing }
+        releasingDedicatedNumbers.first
     }
 
     public var activeOutboundCallerId: String? {
@@ -111,6 +122,8 @@ public struct MultiCallState: Equatable, Sendable {
         apiBaseURL: String = BlueboxAPIClient.defaultBaseURL,
         capabilities: CloudCapabilities = CloudCapabilities(),
         healthChecked: Bool = false,
+        offer: CloudOfferResponse = CloudOfferResponse(),
+        offerLoaded: Bool = false,
         callsOpen: Bool = true,
         calls: [CloudCallRecord] = [],
         summary: CloudCallAccountSummary = CloudCallAccountSummary(),
@@ -120,13 +133,14 @@ public struct MultiCallState: Equatable, Sendable {
         availableVoices: [VoiceOption] = VoiceOption.readyCatalog,
         selectedVoiceId: String = "ready_skylar",
         hasManuallyPickedVoice: Bool = false,
-        callerName: String = "Alex",
-        queuedTargets: [QueuedCallTarget] = []
+        callerName: String = ""
     ) {
         self.session = session
         self.apiBaseURL = apiBaseURL
         self.capabilities = capabilities
         self.healthChecked = healthChecked
+        self.offer = offer
+        self.offerLoaded = offerLoaded
         self.callsOpen = callsOpen
         self.calls = calls
         self.summary = summary
@@ -137,12 +151,12 @@ public struct MultiCallState: Equatable, Sendable {
         self.selectedVoiceId = selectedVoiceId
         self.hasManuallyPickedVoice = hasManuallyPickedVoice
         self.callerName = callerName
-        self.queuedTargets = queuedTargets
     }
 }
 
 public enum MultiCallAction: Equatable, Sendable {
     case syncHealth(CloudHealthResponse)
+    case syncOffer(CloudOfferResponse)
     case signedInEmail(AccountView)
     case signedInAPIKey(label: String)
     case signedInLive(PhoneAuthVerifyResponse, verifiedE164: String?)
@@ -153,12 +167,6 @@ public enum MultiCallAction: Equatable, Sendable {
     case syncVoices([VoiceOption], defaultVoiceId: String?)
     case selectVoice(String)
 
-    // Composer target queue
-    case enqueueTarget(QueuedCallTarget)
-    case removeQueuedTarget(id: String)
-    case replaceQueuedTargets([QueuedCallTarget])
-    case clearQueuedTargets
-
     // Call lifecycle
     case syncCalls(open: Bool, summary: CloudCallAccountSummary, calls: [CloudCallRecord])
     case upsertCall(CloudCallRecord)
@@ -166,6 +174,7 @@ public enum MultiCallAction: Equatable, Sendable {
     case appendTurn(callId: String, turn: CallTurn)
     case sendDTMF(callId: String, digits: String)
     case markCallEnding(callId: String)
+    case revertCallEnding(callId: String)
     case settleCallEnded(callId: String, seconds: Int, result: String, failed: Bool, endedAt: Int)
     case hangUpAllActive(endedAt: Int)
 
@@ -176,7 +185,7 @@ public enum MultiCallAction: Equatable, Sendable {
     case syncWallet(WalletView)
 }
 
-/// Pure deterministic state reducer for auth, capabilities, voices, calls, numbers, read-only account status, and offline preview.
+/// Pure deterministic state reducer for auth, capabilities, offer, voices, calls, numbers, read-only account status, and offline preview.
 public enum MultiCallReducer {
     public static func reduce(_ state: inout MultiCallState, action: MultiCallAction) {
         switch action {
@@ -187,8 +196,12 @@ public enum MultiCallReducer {
                 state.callsOpen = health.capabilities.cloudCalls
             }
 
+        case .syncOffer(let offer):
+            state.offer = offer
+            state.offerLoaded = true
+
         case .signedInEmail(let account):
-            let hasCallerId = state.verifiedCallerIdNumber != nil || state.dedicatedBlueboxNumber != nil
+            let hasCallerId = state.verifiedCallerIdNumber != nil || !state.activeDedicatedNumbers.isEmpty
             state.session = .live(
                 accountId: account.id,
                 label: account.email.isEmpty ? account.id : account.email,
@@ -197,7 +210,7 @@ public enum MultiCallReducer {
             )
 
         case .signedInAPIKey(let label):
-            let hasCallerId = state.verifiedCallerIdNumber != nil || state.dedicatedBlueboxNumber != nil
+            let hasCallerId = state.verifiedCallerIdNumber != nil || !state.activeDedicatedNumbers.isEmpty
             state.session = .live(
                 accountId: "api_key",
                 label: label,
@@ -301,9 +314,9 @@ public enum MultiCallReducer {
                     createdAt: now - 26,
                     endedAt: nil,
                     turns: [
-                        CallTurn(id: "t1", who: .them, words: "Tartine Bistro, how can I help you?"),
-                        CallTurn(id: "t2", who: .bluebox, words: "\(outboundOpening) Do you have a table for two tonight around 7:30?"),
-                        CallTurn(id: "t3", who: .them, words: "Let me check — yes, we have a 7:30 patio table open."),
+                        CallTurn(id: "t0", who: .them, words: "Tartine Bistro, how can I help you?"),
+                        CallTurn(id: "t1", who: .bluebox, words: "\(outboundOpening) Do you have a table for two tonight around 7:30?"),
+                        CallTurn(id: "t2", who: .them, words: "Let me check — yes, we have a 7:30 patio table open."),
                     ],
                     targetLabel: "Tartine Bistro"
                 ),
@@ -330,10 +343,10 @@ public enum MultiCallReducer {
                     createdAt: now - 4200,
                     endedAt: now - 4158,
                     turns: [
-                        CallTurn(id: "tp1", who: .them, words: "Valencia Pharmacy, press 2 for prescriptions."),
-                        CallTurn(id: "tp2", who: .dtmf, words: "2"),
-                        CallTurn(id: "tp3", who: .bluebox, words: "\(outboundOpening) Checking if today's pickup is ready and when the counter closes."),
-                        CallTurn(id: "tp4", who: .them, words: "Yes, it's ready right now and we're open until 8 PM."),
+                        CallTurn(id: "tp0", who: .them, words: "Valencia Pharmacy, press 2 for prescriptions."),
+                        CallTurn(id: "tp1", who: .dtmf, words: "2"),
+                        CallTurn(id: "tp2", who: .bluebox, words: "\(outboundOpening) Checking if today's pickup is ready and when the counter closes."),
+                        CallTurn(id: "tp3", who: .them, words: "Yes, it's ready right now and we're open until 8 PM."),
                     ],
                     targetLabel: "Valencia Pharmacy"
                 ),
@@ -342,16 +355,20 @@ public enum MultiCallReducer {
 
         case .signOut:
             let baseURL = state.apiBaseURL
-            let callerName = state.callerName
             let capabilities = state.capabilities
             let healthChecked = state.healthChecked
+            let offer = state.offer
+            let offerLoaded = state.offerLoaded
+            let preservedCallerName = state.session.isDemo ? "" : state.callerName
             state = MultiCallState(
                 session: .signedOut,
                 apiBaseURL: baseURL,
                 capabilities: capabilities,
                 healthChecked: healthChecked,
+                offer: offer,
+                offerLoaded: offerLoaded,
                 callsOpen: capabilities.cloudCalls,
-                callerName: callerName
+                callerName: preservedCallerName
             )
 
         case .setAPIBaseURL(let raw):
@@ -375,27 +392,11 @@ public enum MultiCallReducer {
             state.selectedVoiceId = voiceId
             state.hasManuallyPickedVoice = true
 
-        case .enqueueTarget(let target):
-            guard !state.queuedTargets.contains(where: { $0.e164 == target.e164 }) else { return }
-            state.queuedTargets = [target]
-
-        case .removeQueuedTarget(let id):
-            state.queuedTargets.removeAll { $0.id == id }
-
-        case .replaceQueuedTargets(let targets):
-            if let first = targets.first {
-                state.queuedTargets = [first]
-            } else {
-                state.queuedTargets = []
-            }
-
-        case .clearQueuedTargets:
-            state.queuedTargets.removeAll()
-
         case .syncCalls(let open, let summary, let calls):
-            let existingLabels = Dictionary(uniqueKeysWithValues: state.calls.compactMap { call in
-                call.targetLabel.map { (call.id, $0) }
-            })
+            let existingLabels = Dictionary(
+                state.calls.compactMap { call in call.targetLabel.map { (call.id, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
             state.callsOpen = open
             state.summary = summary
             state.calls = calls.map { call in
@@ -433,22 +434,28 @@ public enum MultiCallReducer {
 
         case .appendTurn(let callId, let turn):
             guard let idx = state.calls.firstIndex(where: { $0.id == callId }) else { return }
-            state.calls[idx].turns.append(turn)
+            let nextIndex = state.calls[idx].turns.count
+            state.calls[idx].turns.append(turn.withPositionalId(index: nextIndex))
 
         case .sendDTMF(let callId, let digits):
             guard let idx = state.calls.firstIndex(where: { $0.id == callId }) else { return }
             let clean = digits.filter { "0123456789*#ABCDwW".contains($0) }
             guard !clean.isEmpty else { return }
-            state.calls[idx].turns.append(CallTurn(who: .dtmf, words: clean))
+            let nextIndex = state.calls[idx].turns.count
+            state.calls[idx].turns.append(CallTurn(id: "turn_\(nextIndex)_dtmf", who: .dtmf, words: clean))
 
         case .markCallEnding(let callId):
             guard let idx = state.calls.firstIndex(where: { $0.id == callId }) else { return }
             state.calls[idx].ending = true
 
+        case .revertCallEnding(let callId):
+            guard let idx = state.calls.firstIndex(where: { $0.id == callId }) else { return }
+            state.calls[idx].ending = false
+
         case .settleCallEnded(let callId, let seconds, let result, let failed, let endedAt):
             guard let idx = state.calls.firstIndex(where: { $0.id == callId }) else { return }
             let bounded = min(max(seconds, 0), state.calls[idx].maxSeconds)
-            let charged = failed ? 0 : min(state.calls[idx].reservedMicros, bounded * 1_500)
+            let charged = failed ? 0 : min(state.calls[idx].reservedMicros, bounded * BlueboxCloudContract.callReserveMicrosPerSecond)
             state.calls[idx].status = failed ? .failed : .done
             state.calls[idx].ending = true
             state.calls[idx].seconds = failed ? 0 : bounded
@@ -465,7 +472,7 @@ public enum MultiCallReducer {
         case .hangUpAllActive(let endedAt):
             for idx in state.calls.indices where state.calls[idx].isActive {
                 let bounded = min(max(state.calls[idx].seconds, 0), state.calls[idx].maxSeconds)
-                let charged = min(state.calls[idx].reservedMicros, bounded * 1_500)
+                let charged = min(state.calls[idx].reservedMicros, bounded * BlueboxCloudContract.callReserveMicrosPerSecond)
                 state.calls[idx].status = .done
                 state.calls[idx].ending = true
                 state.calls[idx].chargedMicros = charged
@@ -500,7 +507,7 @@ public enum MultiCallReducer {
     }
 
     private static func refreshCallerIdReadiness(_ state: inout MultiCallState) {
-        let ready = state.verifiedCallerIdNumber != nil || state.dedicatedBlueboxNumber != nil
+        let ready = state.verifiedCallerIdNumber != nil || !state.activeDedicatedNumbers.isEmpty
         if case .live(let accountId, let label, let method, _) = state.session {
             state.session = .live(accountId: accountId, label: label, method: method, verifiedCallerIdReady: ready)
         }

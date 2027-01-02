@@ -3,8 +3,11 @@ import BlueboxPhoneCore
 #endif
 import SwiftUI
 
-/// Ultra-clean single-call `Who · What · Go` Cloud Phone dialer (US only, 1 active call at a time)
-/// synced with real account voices (`GET /api/cloud/voices`) and Apple Guideline 3.1.3(b) compliance.
+/// Single-call `Who · What · Go` Cloud Phone dialer (US only, 1 active call at a time):
+/// - Real account voices (`GET /api/cloud/voices`)
+/// - Task-only presets in live mode (sample 555 numbers strictly confined to Offline Preview)
+/// - Explicit Third-Party AI Disclosure & Opt-In sheet before first live call (Apple Guideline 5.1.2(i))
+/// - 500-character task cap, dynamic low-balance `maxSeconds`, factual Guideline 3.1.3(f) status notices
 public struct CallComposerView: View {
     @Bindable var store: BlueboxStore
     @State private var phoneInput: String = ""
@@ -38,7 +41,7 @@ public struct CallComposerView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(BlueboxTheme.obsidian.ignoresSafeArea())
             .refreshable {
-                await store.refreshHealth()
+                await store.refreshHealthAndOffer()
                 await store.refreshAll()
             }
             .navigationTitle("Bluebox")
@@ -52,7 +55,7 @@ public struct CallComposerView: View {
                             HStack(spacing: 6) {
                                 LivePulseDot(color: BlueboxTheme.callerAmber)
                                 Text("Live Call")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.footnote.weight(.bold))
                                     .foregroundStyle(BlueboxTheme.cream)
                             }
                             .padding(.horizontal, 10)
@@ -65,6 +68,9 @@ public struct CallComposerView: View {
             .onAppear(perform: consumePrefillIfPresent)
             .onChange(of: store.prefillPhone) { _, _ in consumePrefillIfPresent() }
             .onChange(of: store.prefillTask) { _, _ in consumePrefillIfPresent() }
+            .sheet(isPresented: $store.needsThirdPartyAIConsentPrompt) {
+                thirdPartyAIConsentSheet
+            }
         }
     }
 
@@ -74,7 +80,7 @@ public struct CallComposerView: View {
             store.prefillPhone = nil
         }
         if let preTask = store.prefillTask, !preTask.isEmpty {
-            taskInput = preTask
+            taskInput = String(preTask.prefix(BlueboxCloudContract.maxTaskLetters))
             store.prefillTask = nil
         }
     }
@@ -84,9 +90,9 @@ public struct CallComposerView: View {
             if store.state.session.isDemo {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.caption2.weight(.bold))
                     Text("PREVIEW")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.caption2.weight(.bold))
                 }
                 .foregroundStyle(BlueboxTheme.callerAmber)
                 .padding(.horizontal, 9)
@@ -96,10 +102,10 @@ public struct CallComposerView: View {
 
             HStack(spacing: 5) {
                 Image(systemName: store.state.activeOutboundCallerId != nil ? "checkmark.shield.fill" : "phone.badge.plus")
-                    .font(.system(size: 11.5))
+                    .font(.caption)
                     .foregroundStyle(store.state.activeOutboundCallerId != nil ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
                 Text(callerIdSummary)
-                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .font(.caption.weight(.medium).monospaced())
                     .foregroundStyle(BlueboxTheme.cream)
                     .lineLimit(1)
             }
@@ -112,7 +118,7 @@ public struct CallComposerView: View {
 
             if store.state.walletLoaded {
                 Text("\(store.state.wallet.estimatedMinutesLeft) min")
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .font(.caption.weight(.semibold).monospaced())
                     .foregroundStyle(BlueboxTheme.creamMuted)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -126,20 +132,20 @@ public struct CallComposerView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     Image(systemName: "phone.down.waves.left.and.right")
-                        .font(.system(size: 24))
+                        .font(.title2)
                         .foregroundStyle(BlueboxTheme.electricBlueGlow)
                     Text("Cloud Calls Unavailable")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .font(.title3.weight(.bold))
                         .foregroundStyle(BlueboxTheme.cream)
                 }
 
-                Text("Cloud Phone calls are currently turned off on this Bluebox server. Check back shortly or refresh status below.")
-                    .font(.system(size: 14.5))
+                Text("Cloud Phone calls are currently unavailable on this server.")
+                    .font(.subheadline)
                     .foregroundStyle(BlueboxTheme.creamMuted)
 
                 Button {
                     Task {
-                        await store.refreshHealth()
+                        await store.refreshHealthAndOffer()
                         await store.refreshAll()
                     }
                 } label: {
@@ -158,17 +164,17 @@ public struct CallComposerView: View {
                     LivePulseDot(color: BlueboxTheme.callerAmber)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("1 call is live right now")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.subheadline.weight(.bold))
                             .foregroundStyle(BlueboxTheme.cream)
                         Text("Bluebox runs 1 Cloud Call at a time. Open Live Stage to follow or hang up.")
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundStyle(BlueboxTheme.creamMuted)
                     }
                     Spacer()
                     Button("View") {
                         store.selectedTab = .live
                     }
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
@@ -177,15 +183,27 @@ public struct CallComposerView: View {
             }
         }
 
-        // Apple Guideline 3.1.3(b): neutral read-only notice — NO payment CTA, NO price, NO external checkout link
+        // Apple Guideline 3.1.3(f): factual current-state notices ONLY — no external purchase CTA or prices.
         if !store.state.session.isDemo && store.state.walletLoaded && !store.state.wallet.plan.open {
             BlueboxCard {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Plan Required for Cloud Calls", systemImage: "info.circle.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                    Label("No Active Plan", systemImage: "info.circle.fill")
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(BlueboxTheme.callerAmber)
-                    Text("An active Bluebox plan is required before placing Cloud Calls. You can manage your Bluebox plan and balance on your account online.")
-                        .font(.system(size: 13.5))
+                    Text("This account does not have an active Bluebox plan.")
+                        .font(.footnote)
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if !store.state.session.isDemo && store.state.walletLoaded && store.state.wallet.recommendedMaxCallSeconds == nil {
+            BlueboxCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Minutes Used Up", systemImage: "info.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BlueboxTheme.callerAmber)
+                    Text("This account does not have enough balance left for a call.")
+                        .font(.footnote)
                         .foregroundStyle(BlueboxTheme.creamMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -194,10 +212,10 @@ public struct CallComposerView: View {
             BlueboxCard {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Set Up Your Bluebox Number", systemImage: "phone.badge.plus")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(BlueboxTheme.electricBlueGlow)
                     Text("Activate a dedicated US Bluebox number on the Account tab so businesses see your line and can call you back.")
-                        .font(.system(size: 13.5))
+                        .font(.footnote)
                         .foregroundStyle(BlueboxTheme.creamMuted)
                     Button {
                         store.selectedTab = .numbers
@@ -213,7 +231,7 @@ public struct CallComposerView: View {
     private var presetsRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("QUICK PRESETS")
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.caption2.weight(.bold))
                 .tracking(0.8)
                 .foregroundStyle(BlueboxTheme.creamFaint)
 
@@ -222,16 +240,18 @@ public struct CallComposerView: View {
                     ForEach(CallPreset.defaults) { preset in
                         Button {
                             let applied = store.applyPreset(preset)
-                            phoneInput = applied.phone
-                            labelInput = applied.label
-                            taskInput = applied.task
+                            if store.state.session.isDemo {
+                                phoneInput = applied.phone
+                                labelInput = applied.label
+                            }
+                            taskInput = String(applied.task.prefix(BlueboxCloudContract.maxTaskLetters))
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(preset.title)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(BlueboxTheme.cream)
                                 Text(preset.badge)
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(BlueboxTheme.electricBlueGlow)
                             }
                             .padding(.horizontal, 14)
@@ -258,13 +278,13 @@ public struct CallComposerView: View {
                         stepBadge("1", title: "Who")
                         Spacer()
                         Text("US numbers (+1)")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(BlueboxTheme.creamFaint)
                     }
 
-                    TextField("US phone number · e.g. (415) 555-0188", text: $phoneInput)
+                    TextField("(415) 555-0188", text: $phoneInput)
                         .keyboardType(.phonePad)
-                        .font(.system(size: 16, weight: .medium, design: .monospaced))
+                        .font(.body.weight(.medium).monospaced())
                         .foregroundStyle(BlueboxTheme.cream)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 11)
@@ -277,12 +297,12 @@ public struct CallComposerView: View {
                     if !phoneInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        let validation = PhoneNumberNormalizer.validationMessage(for: phoneInput) {
                         Text(validation)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(BlueboxTheme.callerAmber)
                     }
 
                     TextField("Optional place name · e.g. Tartine Bistro", text: $labelInput)
-                        .font(.system(size: 14.5))
+                        .font(.subheadline)
                         .foregroundStyle(BlueboxTheme.cream)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
@@ -297,7 +317,15 @@ public struct CallComposerView: View {
 
                 // WHAT
                 VStack(alignment: .leading, spacing: 10) {
-                    stepBadge("2", title: "What")
+                    HStack {
+                        stepBadge("2", title: "What")
+                        Spacer()
+                        if taskInput.count >= 380 {
+                            Text("\(taskInput.count) / \(BlueboxCloudContract.maxTaskLetters)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(taskInput.count >= BlueboxCloudContract.maxTaskLetters ? BlueboxTheme.callerAmber : BlueboxTheme.creamFaint)
+                        }
+                    }
 
                     TextField(
                         "Ask if they have a table for 2 tonight around 7:30 PM…",
@@ -305,7 +333,7 @@ public struct CallComposerView: View {
                         axis: .vertical
                     )
                     .lineLimit(3...6)
-                    .font(.system(size: 15.5))
+                    .font(.body)
                     .foregroundStyle(BlueboxTheme.cream)
                     .padding(12)
                     .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -313,16 +341,21 @@ public struct CallComposerView: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(BlueboxTheme.hairline, lineWidth: 1)
                     }
+                    .onChange(of: taskInput) { _, newValue in
+                        if newValue.count > BlueboxCloudContract.maxTaskLetters {
+                            taskInput = String(newValue.prefix(BlueboxCloudContract.maxTaskLetters))
+                        }
+                    }
 
                     HStack(spacing: 10) {
                         Text("Calling for")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(BlueboxTheme.creamMuted)
-                        TextField("Your name", text: Binding(
+                        TextField("Optional — your first name", text: Binding(
                             get: { store.state.callerName },
                             set: { store.updateCallerName($0) }
                         ))
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(BlueboxTheme.cream)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -337,62 +370,86 @@ public struct CallComposerView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("VOICE")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .tracking(0.8)
                     .foregroundStyle(BlueboxTheme.creamFaint)
                 Spacer()
                 Text("Natural opening · Honest if asked")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(BlueboxTheme.creamMuted)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(store.state.availableVoices) { voice in
-                        let selected = store.state.selectedVoiceId == voice.id
-                        Button {
-                            store.selectVoice(voice.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: voice.isOwnVoice ? "mic.fill" : "waveform")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(selected ? .white : BlueboxTheme.electricBlueGlow)
-                                    Text(voice.name)
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundStyle(selected ? .white : BlueboxTheme.cream)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(store.state.availableVoices) { voice in
+                            let selected = store.state.selectedVoiceId == voice.id
+                            Button {
+                                store.selectVoice(voice.id)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: voice.isOwnVoice ? "mic.fill" : "waveform")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(selected ? .white : BlueboxTheme.electricBlueGlow)
+                                        Text(voice.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(selected ? .white : BlueboxTheme.cream)
+                                    }
+                                    Text(voice.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(selected ? Color.white.opacity(0.82) : BlueboxTheme.creamFaint)
+                                        .lineLimit(1)
                                 }
-                                Text(voice.subtitle)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(selected ? Color.white.opacity(0.82) : BlueboxTheme.creamFaint)
-                                    .lineLimit(1)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(
+                                    selected ? BlueboxTheme.electricBlue : BlueboxTheme.obsidianCard,
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(selected ? BlueboxTheme.electricBlueGlow : BlueboxTheme.hairline, lineWidth: 1)
+                                }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-                            .background(
-                                selected ? BlueboxTheme.electricBlue : BlueboxTheme.obsidianCard,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            )
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(selected ? BlueboxTheme.electricBlueGlow : BlueboxTheme.hairline, lineWidth: 1)
-                            }
+                            .id(voice.id)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(voice.name), \(voice.subtitle)")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
+                    }
+                }
+                .onChange(of: store.state.selectedVoiceId) { _, newVoiceId in
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(newVoiceId, anchor: .center)
                     }
                 }
             }
 
             if !store.state.availableVoices.contains(where: \.isOwnVoice) {
-                Text("Your cloned voices from your Bluebox account appear here automatically.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(BlueboxTheme.creamFaint)
+                Text(
+                    store.state.session.usesAPIKey
+                        ? "Sign in with your email to use your cloned voices from your Bluebox account."
+                        : "Your cloned voices from your Bluebox account appear here automatically."
+                )
+                .font(.caption)
+                .foregroundStyle(BlueboxTheme.creamFaint)
             }
         }
     }
 
     private var goActionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !store.state.session.isDemo,
+               store.state.walletLoaded,
+               !store.state.wallet.keepGoing.isOn,
+               let capped = store.state.wallet.recommendedMaxCallSeconds,
+               capped < BlueboxCloudContract.defaultMaxCallSeconds {
+                Text("Call limit: up to \(capped / 60) min based on remaining balance.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(BlueboxTheme.callerAmber)
+            }
+
             Button {
                 Task {
                     let launched = await store.placeCall(
@@ -420,11 +477,85 @@ public struct CallComposerView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "lock.shield")
-                    .font(.system(size: 11.5))
+                    .font(.caption)
                 Text("Not recorded · 1 call at a time · Opens naturally: “\(BlueboxCallPolicy.openingLine(direction: .outbound, callerName: store.state.callerName))”")
-                    .font(.system(size: 12))
+                    .font(.caption)
             }
             .foregroundStyle(BlueboxTheme.creamFaint)
+        }
+    }
+
+    /// Apple Guideline 5.1.2(i): Explicit third-party AI, voice, transcription, and carrier disclosure + opt-in before first live call.
+    private var thirdPartyAIConsentSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Before Bluebox places your first call")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(BlueboxTheme.cream)
+
+                    Text("To place and handle your phone call in real time, Bluebox sends your call instructions, optional caller name, destination phone number, and live call audio to these service providers:")
+                        .font(.body)
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+
+                    BlueboxCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            providerRow(name: "Cerebras", role: "AI conversation reasoning")
+                            providerRow(name: "Cartesia", role: "Voice synthesis")
+                            providerRow(name: "Cloudflare Workers AI / Deepgram", role: "Live speech transcription")
+                            providerRow(name: "Telnyx or Twilio", role: "US phone carrier routing")
+                        }
+                    }
+
+                    Text("Bluebox never stores audio recordings of your calls. Written call transcripts are kept temporarily and removed automatically after 7 days.")
+                        .font(.footnote)
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+
+                    Link("Read Privacy Policy", destination: BlueboxCloudContract.privacyURL)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BlueboxTheme.electricBlueGlow)
+
+                    VStack(spacing: 10) {
+                        Button {
+                            store.acceptThirdPartyAIConsent()
+                            Task {
+                                let launched = await store.placeCall(
+                                    rawPhone: phoneInput,
+                                    label: labelInput,
+                                    task: taskInput
+                                )
+                                if launched {
+                                    phoneInput = ""
+                                    labelInput = ""
+                                }
+                            }
+                        } label: {
+                            Label("I Agree — Allow AI Calls", systemImage: "checkmark.shield.fill")
+                        }
+                        .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+
+                        Button("Not Now") {
+                            store.needsThirdPartyAIConsentPrompt = false
+                        }
+                        .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(20)
+            }
+            .background(BlueboxTheme.obsidian.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func providerRow(name: String, role: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(BlueboxTheme.cream)
+            Text(role)
+                .font(.caption)
+                .foregroundStyle(BlueboxTheme.creamMuted)
         }
     }
 
@@ -436,8 +567,9 @@ public struct CallComposerView: View {
     }
 
     private var canLaunch: Bool {
-        let hasValidPhone = PhoneNumberNormalizer.normalizeUS(phoneInput) != nil || !store.state.queuedTargets.isEmpty
-        let hasTask = !taskInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasValidPhone = PhoneNumberNormalizer.normalizeUS(phoneInput) != nil
+        let trimmedTask = taskInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTask = !trimmedTask.isEmpty && trimmedTask.count <= BlueboxCloudContract.maxTaskLetters
         return hasValidPhone && hasTask && store.state.activeCalls.isEmpty
     }
 
@@ -451,12 +583,12 @@ public struct CallComposerView: View {
     private func stepBadge(_ num: String, title: String) -> some View {
         HStack(spacing: 8) {
             Text(num)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .font(.caption.weight(.bold).monospaced())
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(BlueboxTheme.electricBlue, in: Circle())
             Text(title)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .font(.headline.weight(.bold))
                 .foregroundStyle(BlueboxTheme.cream)
         }
     }

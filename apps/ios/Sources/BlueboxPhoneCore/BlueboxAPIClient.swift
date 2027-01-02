@@ -26,10 +26,28 @@ public enum BlueboxAPIError: Error, LocalizedError, Equatable, Sendable {
     case serverRefusal(statusCode: Int, code: String, message: String)
     case decodingFailed(String)
     case transportError(String)
+    case cancelled
 
     public var refusalCode: String? {
         if case .serverRefusal(_, let code, _) = self { return code }
         return nil
+    }
+
+    public var isAuthFailure: Bool {
+        if case .serverRefusal(let status, let code, _) = self {
+            return status == 401 || code == "SIGN_IN"
+        }
+        return false
+    }
+
+    public var isCancellation: Bool {
+        if case .cancelled = self { return true }
+        return false
+    }
+
+    public var isTransportOrTimeout: Bool {
+        if case .transportError = self { return true }
+        return false
     }
 
     public var errorDescription: String? {
@@ -39,27 +57,38 @@ public enum BlueboxAPIError: Error, LocalizedError, Equatable, Sendable {
         case .invalidResponse:
             return "Unexpected response from Bluebox server."
         case .serverRefusal(_, let code, let message):
-            if code == "NO_PLAN" || code == "NO_MONEY" {
-                return "An active Bluebox plan with available minutes is required. Manage your Bluebox plan and balance on your account online."
+            // Strictly factual messages under Apple Guideline 3.1.3(f) — zero prices or purchase CTAs.
+            switch code {
+            case "NO_PLAN":
+                return "This account does not have an active Bluebox plan."
+            case "NO_MONEY":
+                return "This account does not have enough balance left for a call."
+            case "NOT_OPEN":
+                return "Cloud Phone calls are currently unavailable."
+            default:
+                return message
             }
-            return message
         case .decodingFailed(let detail):
             return "Could not parse server response: \(detail)"
         case .transportError(let detail):
             return detail
+        case .cancelled:
+            return nil
         }
     }
 }
 
-/// Strictly matches Bluebox Cloud Phone V2 & PR #20 endpoints (Apple Guideline 3.1.1 / 3.1.3(b) compliant — no in-app checkout):
-/// - `GET /v1/health` (capabilities: `cloud_calls`, `phone_sms_auth`, etc.)
-/// - `POST /api/cloud/codes`, `POST /api/cloud/sessions`, `GET /api/cloud/account`, `DELETE /api/cloud/sessions`
+/// Strictly matches Bluebox Cloud Phone V2 & PR #20 endpoints (Apple Guideline 3.1.1 / 3.1.3(f) / 5.1.1(v) compliant):
+/// - `GET /v1/health`, `GET /api/cloud/offer`
+/// - `POST /api/cloud/codes`, `POST /api/cloud/sessions` (8-char `ABCD-2345` code, `agreed: 2`), `GET /api/cloud/account`, `DELETE /api/cloud/sessions`, `DELETE /api/cloud/account`
 /// - `POST /api/cloud/auth/phone/start`, `POST /api/cloud/auth/phone/verify` (only when `phone_sms_auth == true`)
 /// - `GET /api/cloud/voices`
 /// - Calls & Numbers: `/api/cloud/calls*` & `/api/cloud/numbers*` (session cookie) OR `/v1/calls*` & `/v1/numbers*` (Bearer API key)
 /// - Read-only account balance status: `GET /api/cloud/wallet`
 public struct BlueboxAPIClient: Sendable {
     public static let defaultBaseURL = "https://app.blueboxphone.com"
+    public static let defaultTimeoutSeconds: TimeInterval = 20
+    public static let carrierOperationTimeoutSeconds: TimeInterval = 65
 
     public let baseURL: URL
     public let bearerToken: String?
@@ -115,7 +144,8 @@ public struct BlueboxAPIClient: Sendable {
         method: String,
         path: String,
         body: Body?,
-        attachBearer: Bool = true
+        attachBearer: Bool = true,
+        timeout: TimeInterval = BlueboxAPIClient.defaultTimeoutSeconds
     ) throws -> URLRequest {
         let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
         guard let url = URL(string: normalizedPath, relativeTo: baseURL)?.absoluteURL else {
@@ -123,7 +153,7 @@ public struct BlueboxAPIClient: Sendable {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         // Matches `cameFromOurPages(asked)` in `apps/cloud/src/session.vibe`
         request.setValue("1", forHTTPHeaderField: "x-bluebox")
@@ -138,14 +168,19 @@ public struct BlueboxAPIClient: Sendable {
         return request
     }
 
-    public func makeRequest(method: String, path: String, attachBearer: Bool = true) throws -> URLRequest {
+    public func makeRequest(
+        method: String,
+        path: String,
+        attachBearer: Bool = true,
+        timeout: TimeInterval = BlueboxAPIClient.defaultTimeoutSeconds
+    ) throws -> URLRequest {
         let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
         guard let url = URL(string: normalizedPath, relativeTo: baseURL)?.absoluteURL else {
             throw BlueboxAPIError.invalidBaseURL("\(baseURL.absoluteString)\(normalizedPath)")
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "x-bluebox")
         request.setValue(originHeaderValue, forHTTPHeaderField: "Origin")
@@ -173,9 +208,17 @@ public struct BlueboxAPIClient: Sendable {
         let http: HTTPURLResponse
         do {
             (data, http) = try await transport.send(request)
+        } catch is CancellationError {
+            throw BlueboxAPIError.cancelled
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw BlueboxAPIError.cancelled
         } catch let apiError as BlueboxAPIError {
             throw apiError
         } catch {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+                throw BlueboxAPIError.cancelled
+            }
             throw BlueboxAPIError.transportError(error.localizedDescription)
         }
 
@@ -197,6 +240,18 @@ public struct BlueboxAPIClient: Sendable {
         return (data, http)
     }
 
+    /// Returns true if a session cookie exists in `HTTPCookieStorage.shared` for this server host.
+    public func hasSessionCookie() -> Bool {
+        guard let host = baseURL.host?.lowercased(),
+              let cookies = HTTPCookieStorage.shared.cookies else { return false }
+        return cookies.contains { cookie in
+            let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            let hostMatches = (domain == host || host.hasSuffix(".\(domain)"))
+            let notExpired = cookie.expiresDate.map { $0 > Date() } ?? true
+            return hostMatches && notExpired && !cookie.value.isEmpty
+        }
+    }
+
     /// Removes session cookies for this server's host from `HTTPCookieStorage.shared`.
     public func clearSessionCookies() {
         guard let host = baseURL.host?.lowercased(),
@@ -209,14 +264,19 @@ public struct BlueboxAPIClient: Sendable {
         }
     }
 
-    // MARK: - Health & Capabilities
+    // MARK: - Health, Capabilities & Sign-In Availability
 
     public func fetchHealth() async throws -> CloudHealthResponse {
         let request = try makeRequest(method: "GET", path: "/v1/health", attachBearer: false)
         return try await perform(request, as: CloudHealthResponse.self)
     }
 
-    // MARK: - Email Auth & Session Lifecycle
+    public func fetchOffer() async throws -> CloudOfferResponse {
+        let request = try makeRequest(method: "GET", path: "/api/cloud/offer", attachBearer: false)
+        return try await perform(request, as: CloudOfferResponse.self)
+    }
+
+    // MARK: - Email Auth, Session Lifecycle & In-App Account Deletion
 
     public func startEmailSignIn(email: String, robotCheck: String? = nil) async throws -> EmailCodeStartResponse {
         let request = try makeRequest(
@@ -228,7 +288,7 @@ public struct BlueboxAPIClient: Sendable {
         return try await perform(request, as: EmailCodeStartResponse.self)
     }
 
-    public func verifyEmailSignIn(codeId: String, code: String, agreedVersion: Int? = 1) async throws -> AccountView {
+    public func verifyEmailSignIn(codeId: String, code: String, agreedVersion: Int? = nil) async throws -> AccountView {
         let request = try makeRequest(
             method: "POST",
             path: "/api/cloud/sessions",
@@ -245,6 +305,17 @@ public struct BlueboxAPIClient: Sendable {
 
     public func signOutSession() async throws {
         let request = try makeRequest(method: "DELETE", path: "/api/cloud/sessions", attachBearer: false)
+        try await performVoid(request)
+    }
+
+    /// Permanently deletes the signed-in account (`DELETE /api/cloud/account` -> `200 null`, Apple Guideline 5.1.1(v)).
+    public func deleteAccount() async throws {
+        let request = try makeRequest(
+            method: "DELETE",
+            path: "/api/cloud/account",
+            attachBearer: false,
+            timeout: Self.carrierOperationTimeoutSeconds
+        )
         try await performVoid(request)
     }
 
@@ -270,7 +341,7 @@ public struct BlueboxAPIClient: Sendable {
         return try await perform(request, as: PhoneAuthVerifyResponse.self)
     }
 
-    // MARK: - Voices
+    // MARK: - Voices (also validates API keys while `cloud_calls == false`)
 
     public func fetchVoices() async throws -> VoicesView {
         let request = try makeRequest(method: "GET", path: "/api/cloud/voices")
@@ -293,7 +364,12 @@ public struct BlueboxAPIClient: Sendable {
     }
 
     public func startOutboundCall(_ payload: StartOutboundCallRequest) async throws -> StartOutboundCallResponse {
-        let request = try makeRequest(method: "POST", path: callsBasePath, body: payload)
+        let request = try makeRequest(
+            method: "POST",
+            path: callsBasePath,
+            body: payload,
+            timeout: Self.carrierOperationTimeoutSeconds
+        )
         return try await perform(request, as: StartOutboundCallResponse.self)
     }
 
@@ -342,14 +418,19 @@ public struct BlueboxAPIClient: Sendable {
         let request = try makeRequest(
             method: "POST",
             path: "\(numbersBasePath)/dedicated",
-            body: ProvisionDedicatedNumberRequest(carrier: carrier, areaCode: areaCode)
+            body: ProvisionDedicatedNumberRequest(carrier: carrier, areaCode: areaCode),
+            timeout: Self.carrierOperationTimeoutSeconds
         )
         return try await perform(request, as: NumberResponse.self)
     }
 
     public func releaseNumber(numberId: String) async throws -> OkResponse {
         let encoded = numberId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? numberId
-        let request = try makeRequest(method: "DELETE", path: "\(numbersBasePath)/\(encoded)")
+        let request = try makeRequest(
+            method: "DELETE",
+            path: "\(numbersBasePath)/\(encoded)",
+            timeout: Self.carrierOperationTimeoutSeconds
+        )
         return try await perform(request, as: OkResponse.self)
     }
 

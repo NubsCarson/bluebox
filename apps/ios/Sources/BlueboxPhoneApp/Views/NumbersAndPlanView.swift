@@ -3,18 +3,29 @@ import BlueboxPhoneCore
 #endif
 import SwiftUI
 
-/// Numbers & Account (Apple Guideline 3.1.1 / 3.1.3(b) compliant):
-/// - Dedicated US Bluebox line activation & release (no dollar price CTAs or Stripe links)
-/// - Optional Verified Caller ID card (hidden when active carrier is Twilio)
-/// - Read-only account plan & remaining minutes status (no in-app purchase buttons or checkout URLs)
-/// - Configurable Cloud API endpoint & full Session Sign-Out
+/// Numbers & Account (Apple Guidelines 3.1.1 / 3.1.3(f) / 5.1.1(i) / 5.1.1(v) compliant):
+/// - Dedicated US Bluebox line activation & release ALWAYS gated behind explicit confirmation dialogs (supports up to 2 lines)
+/// - Verified Caller ID hidden when carrier is Twilio, API key auth, or Cloud Calls closed
+/// - Factual read-only account status card + clickable Privacy Policy & Terms links
+/// - Sign Out confirmation when a live call is active
+/// - Two-step permanent In-App Account Deletion (`DELETE /api/cloud/account`, Guideline 5.1.1(v))
 public struct NumbersAndPlanView: View {
     @Bindable var store: BlueboxStore
     @State private var desiredAreaCode: String = "415"
-    @State private var baseURLDraft: String = ""
     @State private var extraCallerPhone: String = ""
     @State private var extraCallerCode: String = ""
     @State private var showAddCallerId: Bool = false
+
+    // Confirmation dialogs
+    @State private var confirmProvisionDedicated: Bool = false
+    @State private var pendingReleaseNumber: AccountPhoneNumber?
+    @State private var confirmSignOutDuringCall: Bool = false
+    @State private var confirmDeleteStep1: Bool = false
+    @State private var confirmDeleteStep2: Bool = false
+
+    #if DEBUG
+    @State private var baseURLDraft: String = ""
+    #endif
 
     public init(store: BlueboxStore) {
         self.store = store
@@ -25,11 +36,18 @@ public struct NumbersAndPlanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     dedicatedNumberCard
-                    if !store.state.isTwilioOnlyCarrier && !store.state.session.usesAPIKey {
+
+                    if store.state.isCloudCallsAvailable && !store.state.isTwilioOnlyCarrier && !store.state.session.usesAPIKey {
                         verifiedCallerIdCard
                     }
+
                     accountStatusCard
-                    serverAndSessionCard
+
+                    #if DEBUG
+                    debugEndpointCard
+                    #endif
+
+                    sessionAndDeletionCard
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -38,83 +56,132 @@ public struct NumbersAndPlanView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(BlueboxTheme.obsidian.ignoresSafeArea())
             .refreshable {
-                await store.refreshHealth()
+                await store.refreshHealthAndOffer()
                 await store.refreshNumbersAndWallet()
             }
             .navigationTitle("Numbers & Account")
             .navigationBarTitleDisplayMode(.large)
             .onAppear {
+                #if DEBUG
                 baseURLDraft = store.state.apiBaseURL
+                #endif
+            }
+            .alert("Activate Dedicated Bluebox Line?", isPresented: $confirmProvisionDedicated) {
+                Button("Activate Line") {
+                    Task { await store.provisionDedicatedNumber(areaCode: desiredAreaCode) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Activating a dedicated US Bluebox number uses part of your available account balance now and renews every 30 days from your balance until released.")
+            }
+            .alert(
+                "Release \(pendingReleaseNumber.map { PhoneNumberNormalizer.formatDisplay($0.e164) } ?? "Number")?",
+                isPresented: Binding(
+                    get: { pendingReleaseNumber != nil },
+                    set: { if !$0 { pendingReleaseNumber = nil } }
+                )
+            ) {
+                Button("Release Permanently", role: .destructive) {
+                    if let num = pendingReleaseNumber {
+                        pendingReleaseNumber = nil
+                        Task { await store.releaseDedicatedNumber(numberId: num.id) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingReleaseNumber = nil
+                }
+            } message: {
+                Text("Releasing this number returns it to the phone carrier permanently. It cannot be recovered, and activating a new line later assigns a different number.")
+            }
+            .alert("A Call Is Live Right Now", isPresented: $confirmSignOutDuringCall) {
+                Button("Hang Up & Sign Out", role: .destructive) {
+                    Task { _ = await store.signOut(hangUpActiveFirst: true) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Signing out now will hang up your active call first.")
+            }
+            .alert("Delete Your Bluebox Account?", isPresented: $confirmDeleteStep1) {
+                Button("Continue", role: .destructive) {
+                    confirmDeleteStep2 = true
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently cancels your plan, stops active calls, releases all Bluebox phone numbers, and deletes your call transcripts and cloned voices.")
+            }
+            .alert("Confirm Permanent Deletion", isPresented: $confirmDeleteStep2) {
+                Button("Delete Permanently", role: .destructive) {
+                    Task { _ = await store.deleteAccount() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This action cannot be undone. Your Bluebox account will be closed immediately.")
             }
         }
     }
 
-    // MARK: - Dedicated US Bluebox Number
+    // MARK: - Dedicated US Bluebox Numbers (up to 2 per account, explicit confirmation on buy & release)
 
     private var dedicatedNumberCard: some View {
-        let hasDedicated = store.state.dedicatedBlueboxNumber != nil
+        let activeLines = store.state.activeDedicatedNumbers
+        let releasingLines = store.state.releasingDedicatedNumbers
 
         return BlueboxCard {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("Dedicated Bluebox Line")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(BlueboxTheme.cream)
-                            if store.state.releasingBlueboxNumber != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dedicated Bluebox Line")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(BlueboxTheme.cream)
+                    Text("Your own US number for outbound calls and automatic inbound call answering. Uses part of your account balance every 30 days until released.")
+                        .font(.footnote)
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+                }
+
+                ForEach(activeLines) { line in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(PhoneNumberNormalizer.formatDisplay(line.e164))
+                                .font(.title3.weight(.bold).monospaced())
+                                .foregroundStyle(BlueboxTheme.callerAmber)
+                            Text("Inbound + Outbound active · US line")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(BlueboxTheme.creamMuted)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            pendingReleaseNumber = line
+                        } label: {
+                            Text("Release")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(BlueboxTheme.hangupRed)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(BlueboxTheme.hangupRedSoft, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isBusy)
+                        .accessibilityLabel("Release \(PhoneNumberNormalizer.formatDisplay(line.e164))")
+                    }
+                    .padding(12)
+                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+
+                ForEach(releasingLines) { line in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(PhoneNumberNormalizer.formatDisplay(line.e164))
+                                    .font(.headline.monospaced())
+                                    .foregroundStyle(BlueboxTheme.creamMuted)
                                 Text("RELEASING")
-                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .font(.caption2.weight(.heavy))
                                     .foregroundStyle(BlueboxTheme.callerAmber)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
                                     .background(BlueboxTheme.callerAmberSoft, in: Capsule())
                             }
-                        }
-                        Text("Your own US number for outbound calls and automatic inbound call answering.")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(BlueboxTheme.creamMuted)
-                    }
-
-                    Spacer()
-
-                    Toggle("", isOn: Binding(
-                        get: { hasDedicated },
-                        set: { newValue in
-                            Task {
-                                await store.toggleDedicatedNumber(enabled: newValue, areaCode: desiredAreaCode)
-                            }
-                        }
-                    ))
-                    .labelsHidden()
-                    .tint(BlueboxTheme.electricBlue)
-                    .disabled(store.isBusy || !store.state.isCloudCallsAvailable)
-                }
-
-                if let dedicated = store.state.dedicatedBlueboxNumber {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(PhoneNumberNormalizer.formatDisplay(dedicated.e164))
-                                .font(.system(size: 20, weight: .bold, design: .monospaced))
-                                .foregroundStyle(BlueboxTheme.callerAmber)
-                            Text("Inbound + Outbound active · US line")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(BlueboxTheme.creamMuted)
-                        }
-                        Spacer()
-                        Image(systemName: "phone.arrow.down.left.fill")
-                            .foregroundStyle(BlueboxTheme.callerAmber)
-                    }
-                    .padding(12)
-                    .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                } else if let releasing = store.state.releasingBlueboxNumber {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(PhoneNumberNormalizer.formatDisplay(releasing.e164))
-                                .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(BlueboxTheme.creamMuted)
                             Text("Release in progress — pull down to refresh.")
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundStyle(BlueboxTheme.creamFaint)
                         }
                         Spacer()
@@ -122,14 +189,16 @@ public struct NumbersAndPlanView: View {
                     }
                     .padding(12)
                     .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                } else {
+                }
+
+                if activeLines.count < 2 && store.state.isCloudCallsAvailable {
                     HStack(spacing: 10) {
                         Text("Preferred US area code")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(BlueboxTheme.creamMuted)
                         TextField("415", text: $desiredAreaCode)
                             .keyboardType(.numberPad)
-                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .font(.subheadline.weight(.bold).monospaced())
                             .foregroundStyle(BlueboxTheme.cream)
                             .frame(width: 68)
                             .multilineTextAlignment(.center)
@@ -139,24 +208,40 @@ public struct NumbersAndPlanView: View {
                                 let filtered = String(val.filter(\.isNumber).prefix(3))
                                 if filtered != val { desiredAreaCode = filtered }
                             }
+                        Spacer()
                     }
+
+                    Button {
+                        confirmProvisionDedicated = true
+                    } label: {
+                        if store.isBusy {
+                            ProgressView().tint(.white)
+                        } else {
+                            Label(
+                                activeLines.isEmpty ? "Activate Dedicated Line" : "Add Second Dedicated Line",
+                                systemImage: "phone.badge.plus"
+                            )
+                        }
+                    }
+                    .buttonStyle(BlueboxPrimaryButtonStyle(kind: .electricBlue))
+                    .disabled(store.isBusy)
                 }
             }
         }
     }
 
-    // MARK: - Verified Caller ID (Hidden when carrier is Twilio)
+    // MARK: - Verified Caller ID (Hidden when Cloud Calls closed, API key auth, or carrier is Twilio)
 
     private var verifiedCallerIdCard: some View {
         BlueboxCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label("Verified Caller ID", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.headline.weight(.bold))
                         .foregroundStyle(BlueboxTheme.cream)
                     Spacer()
                     Text(store.state.verifiedCallerIdNumber != nil ? "ACTIVE" : "OPTIONAL")
-                        .font(.system(size: 11, weight: .heavy))
+                        .font(.caption2.weight(.heavy))
                         .foregroundStyle(store.state.verifiedCallerIdNumber != nil ? BlueboxTheme.verifiedGreen : BlueboxTheme.creamMuted)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -168,12 +253,12 @@ public struct NumbersAndPlanView: View {
 
                 if let verified = store.state.verifiedCallerIdNumber {
                     Text(PhoneNumberNormalizer.formatDisplay(verified.e164))
-                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .font(.title3.weight(.bold).monospaced())
                         .foregroundStyle(BlueboxTheme.cream)
                 }
 
                 Text("Verify your own US number to use as outbound Caller ID where supported by the active carrier.")
-                    .font(.system(size: 13.5))
+                    .font(.footnote)
                     .foregroundStyle(BlueboxTheme.creamMuted)
 
                 Button {
@@ -182,7 +267,7 @@ public struct NumbersAndPlanView: View {
                     }
                 } label: {
                     Label(showAddCallerId ? "Hide Verification Form" : "Verify a US Caller ID", systemImage: "plus.circle")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(BlueboxTheme.electricBlueGlow)
                 }
                 .buttonStyle(.plain)
@@ -198,11 +283,11 @@ public struct NumbersAndPlanView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let pendingE164 = store.pendingNumberVerificationE164 {
                 Text("Enter 6-digit SMS code sent to \(PhoneNumberNormalizer.formatDisplay(pendingE164))")
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundStyle(BlueboxTheme.creamMuted)
                 TextField("123456", text: $extraCallerCode)
                     .keyboardType(.numberPad)
-                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .font(.headline.monospaced())
                     .foregroundStyle(BlueboxTheme.cream)
                     .padding(10)
                     .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -218,7 +303,7 @@ public struct NumbersAndPlanView: View {
             } else {
                 TextField("(415) 555-0190", text: $extraCallerPhone)
                     .keyboardType(.phonePad)
-                    .font(.system(size: 16, design: .monospaced))
+                    .font(.body.monospaced())
                     .foregroundStyle(BlueboxTheme.cream)
                     .padding(10)
                     .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -226,13 +311,13 @@ public struct NumbersAndPlanView: View {
                     Task { await store.startAdditionalCallerIdVerification(rawNumber: extraCallerPhone) }
                 }
                 .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
-                .disabled(PhoneNumberNormalizer.normalizeUS(extraCallerPhone) == nil)
+                .disabled(store.isBusy || PhoneNumberNormalizer.normalizeUS(extraCallerPhone) == nil)
             }
         }
         .padding(.top, 4)
     }
 
-    // MARK: - Read-Only Account & Plan Status (Apple Guideline 3.1.3(b) Compliant)
+    // MARK: - Factual Read-Only Account Status (Apple Guideline 3.1.3(f) + 5.1.1(i))
 
     private var accountStatusCard: some View {
         BlueboxCard {
@@ -240,11 +325,11 @@ public struct NumbersAndPlanView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Bluebox Account")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .font(.headline.weight(.bold))
                             .foregroundStyle(BlueboxTheme.cream)
                         if let label = store.state.session.accountLabel {
                             Text(label)
-                                .font(.system(size: 13.5, design: .monospaced))
+                                .font(.footnote.monospaced())
                                 .foregroundStyle(BlueboxTheme.creamMuted)
                                 .lineLimit(1)
                         }
@@ -252,7 +337,7 @@ public struct NumbersAndPlanView: View {
                     Spacer()
                     if store.state.walletLoaded {
                         Text(store.state.wallet.plan.open ? "ACTIVE" : "INACTIVE")
-                            .font(.system(size: 11, weight: .heavy))
+                            .font(.caption2.weight(.heavy))
                             .foregroundStyle(store.state.wallet.plan.open ? BlueboxTheme.verifiedGreen : BlueboxTheme.callerAmber)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -270,22 +355,29 @@ public struct NumbersAndPlanView: View {
                     }
                 }
 
-                // Apple Guideline 3.1.3(b): plain neutral text with NO clickable checkout link or pricing CTA
-                Text("You can manage your Bluebox plan, balance, and cloned voices on your account online.")
-                    .font(.system(size: 13.5))
+                // Factual status text only (Guideline 3.1.3(f) — zero external purchase CTA or prices).
+                Text("Plan status and estimated minutes reflect your Bluebox account.")
+                    .font(.footnote)
                     .foregroundStyle(BlueboxTheme.creamMuted)
                     .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 16) {
+                    Link("Privacy Policy", destination: BlueboxCloudContract.privacyURL)
+                    Text("·").foregroundStyle(BlueboxTheme.creamFaint)
+                    Link("Terms", destination: BlueboxCloudContract.termsURL)
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(BlueboxTheme.electricBlueGlow)
             }
         }
     }
 
-    // MARK: - API Endpoint & Session Controls
-
-    private var serverAndSessionCard: some View {
+    #if DEBUG
+    private var debugEndpointCard: some View {
         BlueboxCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text("CLOUD API ENDPOINT")
-                    .font(.system(size: 11.5, weight: .bold))
+                Text("CLOUD API ENDPOINT (DEBUG)")
+                    .font(.caption2.weight(.bold))
                     .tracking(0.8)
                     .foregroundStyle(BlueboxTheme.creamFaint)
 
@@ -293,7 +385,7 @@ public struct NumbersAndPlanView: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(size: 14, design: .monospaced))
+                    .font(.footnote.monospaced())
                     .foregroundStyle(BlueboxTheme.cream)
                     .padding(11)
                     .background(BlueboxTheme.obsidianInput, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -304,27 +396,62 @@ public struct NumbersAndPlanView: View {
 
                 HStack(spacing: 10) {
                     Button("Save API URL") {
-                        store.updateAPIBaseURL(baseURLDraft)
-                        baseURLDraft = store.state.apiBaseURL
-                        store.bannerSuccess = "API URL saved: \(store.state.apiBaseURL)"
+                        Task {
+                            if await store.updateAPIBaseURL(baseURLDraft) {
+                                baseURLDraft = store.state.apiBaseURL
+                                store.bannerSuccess = "API URL saved: \(store.state.apiBaseURL)"
+                            }
+                        }
                     }
                     .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
 
                     Button("Default") {
-                        baseURLDraft = BlueboxAPIClient.defaultBaseURL
-                        store.updateAPIBaseURL(BlueboxAPIClient.defaultBaseURL)
+                        Task {
+                            baseURLDraft = BlueboxAPIClient.defaultBaseURL
+                            _ = await store.updateAPIBaseURL(BlueboxAPIClient.defaultBaseURL)
+                        }
                     }
                     .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
                 }
+            }
+        }
+    }
+    #endif
 
-                Divider().overlay(BlueboxTheme.hairline)
+    // MARK: - Session Controls & In-App Account Deletion (Guideline 5.1.1(v))
 
+    private var sessionAndDeletionCard: some View {
+        BlueboxCard {
+            VStack(alignment: .leading, spacing: 12) {
                 Button {
-                    Task { await store.signOut() }
+                    if !store.state.session.isDemo && !store.state.activeCalls.isEmpty {
+                        confirmSignOutDuringCall = true
+                    } else {
+                        Task { _ = await store.signOut(hangUpActiveFirst: false) }
+                    }
                 } label: {
                     Label(store.state.session.isDemo ? "Exit Offline Preview" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                 }
-                .buttonStyle(BlueboxPrimaryButtonStyle(kind: .hangupRed))
+                .buttonStyle(BlueboxPrimaryButtonStyle(kind: .obsidianOutline))
+                .disabled(store.isBusy)
+
+                if !store.state.session.isDemo {
+                    Divider().overlay(BlueboxTheme.hairline)
+
+                    if store.state.session.usesAPIKey {
+                        Text("To permanently delete your Bluebox account inside this app, sign out of your API key and sign in with your email address first.")
+                            .font(.caption)
+                            .foregroundStyle(BlueboxTheme.creamFaint)
+                    } else {
+                        Button(role: .destructive) {
+                            confirmDeleteStep1 = true
+                        } label: {
+                            Label("Delete Account", systemImage: "trash.fill")
+                        }
+                        .buttonStyle(BlueboxPrimaryButtonStyle(kind: .hangupRed))
+                        .disabled(store.isBusy)
+                    }
+                }
             }
         }
     }
@@ -332,10 +459,10 @@ public struct NumbersAndPlanView: View {
     private func accountMetric(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(BlueboxTheme.creamFaint)
             Text(value)
-                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .font(.headline.monospaced())
                 .foregroundStyle(BlueboxTheme.cream)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
