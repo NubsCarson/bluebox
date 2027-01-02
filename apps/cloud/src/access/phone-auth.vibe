@@ -1,7 +1,7 @@
 // spec/cloud/access.md, "Story: Open an account and keep my keys to myself"; spec/cloud/free.md, "Story: Try one real call before I pay"
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core"
-import { selectCarrier } from "../calls/carrier.vibe"
+import { callsCarrierReady, selectCarrier } from "../calls/carrier.vibe"
 import { enforceGlobalAndPhoneSmsOtpCaps, mayDialNumber, readNumber } from "../calls/number.vibe"
 import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
 import { one, sql, together } from "../db.vibe"
@@ -76,17 +76,24 @@ effect function assertBrowserAirgap(asked: Asked): void!Refused {
   }
 }
 
+effect function assertPhoneSignInOpen(env: Env): void!Refused {
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!desk.phoneSignInOpen || !callsCarrierReady(env)) {
+    throw new Refused({ code: "NOT_OPEN", why: "Phone sign-in is not open yet." })
+  }
+}
+
 export effect function initAgentPhoneHandoff(
   asked: Asked,
   proofHash: string,
 ): { readonly pairCode: string; readonly verifyUrl: string; readonly expiresAt: number }!Refused {
   const { env, now } = asked
+  try assertPhoneSignInOpen(env)
   if (!PROOF_PATTERN.test(proofHash)) {
     throw new Refused({ code: "BAD_REQUEST", why: "A 64-hex SHA-256 proof hash is required." })
-  }
-  const desk = try readDesk(env.DB)
-  if (desk.stopped) {
-    throw new Refused({ code: "STOPPED" })
   }
   if (!(try consumeRateBucket(env.DB, "phone-auth-handoff-ip", visitor(asked), now, IP_HANDOFFS_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN" })
@@ -119,10 +126,7 @@ export effect function startPhoneAuth(
 ): { readonly challengeId: string; readonly phoneMasked: string; readonly expiresAt: number }!Refused {
   const { env, now } = asked
   try assertBrowserAirgap(asked)
-  const desk = try readDesk(env.DB)
-  if (desk.stopped) {
-    throw new Refused({ code: "STOPPED" })
-  }
+  try assertPhoneSignInOpen(env)
   const dialed = readNumber(input.phone)
   if (!mayDialNumber(dialed)) {
     throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US phone number in E.164 format." })
@@ -267,6 +271,7 @@ export effect function verifyPhoneAuth(
 ): VerifiedPhoneAuthResult!Refused {
   const { env, now } = asked
   try assertBrowserAirgap(asked)
+  try assertPhoneSignInOpen(env)
   if (!(try consumeRateBucket(env.DB, "phone-auth-verify-ip", visitor(asked), now, IP_VERIFIES_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN" })
   }
@@ -392,6 +397,7 @@ export effect function claimAgentPhoneHandoff(
   input: { readonly pairCode: string; readonly secret: string },
 ): { readonly ok: true; readonly accountId: string; readonly apiKey: string; readonly verifiedCallerIdReady: true }!Refused {
   const { env, now } = asked
+  try assertPhoneSignInOpen(env)
   if (!PAIR_CODE_PATTERN.test(input.pairCode) || input.secret.trim() === "") {
     throw new Refused({ code: "BAD_REQUEST" })
   }

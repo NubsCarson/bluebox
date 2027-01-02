@@ -1,5 +1,5 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { DeskSwitch, DeskView } from "@bluebox/core";
+import type { DeskDoorSwitch, DeskView } from "@bluebox/core";
 import { Alert, Input } from "@repo/ui";
 import { useState } from "react";
 import { Panel } from "../components/shared.tsx";
@@ -11,17 +11,19 @@ import { counted, dollars, momentWords } from "./words.ts";
 
 const NEXT_IN = 10;
 
-const DOORS: readonly { readonly name: Exclude<DeskSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
+const DOORS: readonly { readonly name: Exclude<DeskDoorSwitch, "stopped">; readonly what: string; readonly means: string }[] = [
   { name: "signupsOpen", what: "Sign-ups", means: "New people can open an account" },
   { name: "linksOpen", what: "Links", means: "Links carry requests, one for each plan" },
   { name: "speakingOpen", what: "Speaking", means: "People can copy their voice, type and buy" },
   { name: "listeningOpen", what: "Listening", means: "Keys can turn sound into text" },
   { name: "freeOpen", what: "Free calls", means: "Everybody can try one call before paying" },
+  { name: "callsOpen", what: "Cloud calls", means: "People can call without a Mac" },
+  { name: "phoneSignInOpen", what: "Phone sign-in", means: "People can sign in with a text message" },
 ];
 
 function SwitchesWindow({ view }: { readonly view: DeskView }) {
   const work = useWork();
-  const flip = (name: DeskSwitch, on: boolean) =>
+  const flip = (name: DeskDoorSwitch, on: boolean) =>
     work.run("POST /api/cloud/desk/switch", { asks: { name, on } }, showDesk);
   return (
     <Panel title="Switches">

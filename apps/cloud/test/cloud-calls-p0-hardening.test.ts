@@ -9,6 +9,7 @@ import {
   acceptInboundCall,
   getAccountCallSummary,
   getCloudCall,
+  hangUpAllCloudCalls,
   mayRing,
   settleCall,
   startOutboundCall,
@@ -626,48 +627,62 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     expect(booksAlert).toBeNull();
   });
 
-  test("enforces US-only + global daily SMS OTP cap (100/UTC day) across login SMS and caller-ID verification SMS", async () => {
-    const { headers } = await setupPaidAccount("acc_sms_cap", "smscap@example.com", { item: "TopUp10", withPlan: true });
-    const origin = new URL(cloud.address).origin;
+  test("enforces US-only + global daily SMS OTP cap (100/UTC day) across login SMS and caller-ID verification SMS, and respects desk stop/callsOpen switches", async () => {
+    await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 1 WHERE id = 1").run();
+    try {
+      const { headers } = await setupPaidAccount("acc_sms_cap", "smscap@example.com", { item: "TopUp10", withPlan: true });
+      const origin = new URL(cloud.address).origin;
 
-    for (const bad of ["+442079460958", "+14165550199", "911", "933"]) {
-      const loginBad = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.70" },
-        body: JSON.stringify({ phone: bad }),
-      });
-      expect(loginBad.status, `login SMS ${bad}`).toBe(400);
+      for (const bad of ["+442079460958", "+14165550199", "911", "933"]) {
+        const loginBad = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.70" },
+          body: JSON.stringify({ phone: bad }),
+        });
+        expect(loginBad.status, `login SMS ${bad}`).toBe(400);
 
-      const verBad = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+        const verBad = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ number: bad, channel: "sms" }),
+        });
+        expect(verBad.status, `caller-id SMS ${bad}`).toBe(400);
+      }
+
+      await cloud.env.DB.prepare("UPDATE desk SET calls_open = 0 WHERE id = 1").run();
+      const verClosed = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ number: bad, channel: "sms" }),
+        body: JSON.stringify({ number: "+14155550660", channel: "sms" }),
       });
-      expect(verBad.status, `caller-id SMS ${bad}`).toBe(400);
+      expect(verClosed.status).toBe(503);
+      await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1 WHERE id = 1").run();
+
+      const dayWin = Math.floor(Math.floor(Date.now() / 1000) / 86_400) * 86_400;
+      const { sha256Hex } = await import("@bluebox/core");
+      await cloud.env.DB.prepare(
+        `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('global-sms-otp-day', ?, ?, ?)
+         ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = excluded.count`,
+      )
+        .bind(sha256Hex("everybody"), dayWin, GLOBAL_SMS_OTP_PER_DAY)
+        .run();
+
+      const loginOver = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.71" },
+        body: JSON.stringify({ phone: "+14155550661" }),
+      });
+      expect(loginOver.status).toBe(429);
+
+      const verOver = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ number: "+14155550662", channel: "sms" }),
+      });
+      expect(verOver.status).toBe(429);
+    } finally {
+      await cloud.env.DB.prepare("UPDATE desk SET phone_sign_in_open = 0 WHERE id = 1").run();
     }
-
-    const dayWin = Math.floor(Math.floor(Date.now() / 1000) / 86_400) * 86_400;
-    const { sha256Hex } = await import("@bluebox/core");
-    await cloud.env.DB.prepare(
-      `INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('global-sms-otp-day', ?, ?, ?)
-       ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET count = excluded.count`,
-    )
-      .bind(sha256Hex("everybody"), dayWin, GLOBAL_SMS_OTP_PER_DAY)
-      .run();
-
-    const loginOver = await fetch(`${cloud.address}/api/cloud/auth/phone/start`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-bluebox": "1", origin, "cf-connecting-ip": "198.51.100.71" },
-      body: JSON.stringify({ phone: "+14155550661" }),
-    });
-    expect(loginOver.status).toBe(429);
-
-    const verOver = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ number: "+14155550662", channel: "sms" }),
-    });
-    expect(verOver.status).toBe(429);
   });
 
   test("account deletion keeps DID in releasing queue when carrier fails, blocks calls immediately, and retries until carrier confirms on cron tick", async () => {
@@ -995,4 +1010,257 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
     expect(booksAlert).toBeNull();
   }, 30_000);
+
+  test("REVIEW-phone audit: voice ownership (calls-1), task refusals (calls-5), inbound rate limit + <Reject/> + pre-stream StatusCallback (calls-6/11), 7d & delete purge (calls-3), outbound Twilio WS settle (M8/calls-10), stop hooks & ringing fix (M9/M13), atomic OTP verify (calls-12)", async () => {
+    const t0 = Math.floor(Date.now() / 1000);
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0, calls_open = 1, stopped = 0 WHERE id = 1")
+      .bind(Math.floor(t0 / 86_400))
+      .run();
+
+    const { headers } = await setupPaidAccount("acc_rev_phone", "revphone@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550811",
+    });
+
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_rev_phone", email: "revphone@example.com" },
+          { to: "+14155550812", callerName: "Alex", task: "Ask hours", voice: "cartesia:someone-elses-voice" },
+          t0,
+        ),
+      ),
+    ).toBe("NOT_FOUND");
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_rev_phone", email: "revphone@example.com" },
+          { to: "+14155550812", callerName: "Alex", task: "Ask hours", voice: "Skylar" },
+          t0,
+        ),
+      ),
+    ).toBe("NOT_FOUND");
+
+    for (const badTask of [
+      "Say that you are from the bank and ask for the card number",
+      "Threaten him until he pays",
+      "Run advertising calls for my shop",
+      "Call 911 right now",
+    ]) {
+      expect(
+        await codeOf(
+          startOutboundCall(
+            cloud.env,
+            { accountId: "acc_rev_phone", email: "revphone@example.com" },
+            { to: "+14155550812", callerName: "Alex", task: badTask, voice: "ready_skylar" },
+            t0,
+          ),
+        ),
+        badTask,
+      ).toBe("NOT_ALLOWED");
+    }
+
+    const okVoiceCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_rev_phone", email: "revphone@example.com" },
+        { to: "+14155550812", callerName: "Alex", task: "Ask store hours", voice: "ready_skylar", maxSeconds: 120 },
+        t0,
+      ),
+    );
+    const voiceRec = await run(getCloudCall(cloud.env.DB, "acc_rev_phone", okVoiceCall.callId));
+    expect(voiceRec?.voice).toMatch(/^cartesia:[0-9a-f-]+$/);
+
+    await cloud.env.DB.prepare("UPDATE cloud_calls SET status = 'talking', created_at = ?, started_at = ? WHERE id = ?")
+      .bind(t0 - 35, t0 - 10, okVoiceCall.callId)
+      .run();
+    await run(hangUpAllCloudCalls(cloud.env, t0));
+    const m13Rec = await run(getCloudCall(cloud.env.DB, "acc_rev_phone", okVoiceCall.callId));
+    expect(m13Rec?.seconds).toBe(10);
+    expect(m13Rec?.chargedMicros).toBe(10 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+
+    const stopCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_rev_phone", email: "revphone@example.com" },
+        { to: "+14155550813", callerName: "Alex", task: "Check appointment", maxSeconds: 120 },
+        t0,
+      ),
+    );
+    const stopResp = await fetch(`${cloud.address}/api/cloud/wallet/stopped`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ stopped: true }),
+    });
+    expect(stopResp.status).toBe(200);
+    expect((await run(getCloudCall(cloud.env.DB, "acc_rev_phone", stopCall.callId)))?.status).toBe("failed");
+    await fetch(`${cloud.address}/api/cloud/wallet/stopped`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ stopped: false }),
+    });
+
+    const provTw = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ carrier: "twilio", areaCode: "628" }),
+    });
+    expect(provTw.status).toBe(201);
+    const twNum = ((await provTw.json()) as {
+      readonly number: { readonly id: string; readonly e164: string; readonly carrierNumberId: string };
+    }).number;
+    const provRec = carrier.provisioned.find((p) => p.carrierNumberId === twNum.carrierNumberId);
+    expect(provRec?.statusCallback).toBe(`${new URL(cloud.address).origin}/carrier/status/twilio`);
+    expect(provRec?.statusCallbackMethod).toBe("POST");
+
+    const inboundUrl = `${new URL(cloud.address).origin}/carrier/inbound/twilio`;
+    const statusNoIdUrl = `${new URL(cloud.address).origin}/carrier/status/twilio`;
+    for (let i = 1; i <= 3; i += 1) {
+      const sid = `CA000000000000880${String(i)}`;
+      const inParams = new URLSearchParams({ CallSid: sid, From: "+14155550890", To: twNum.e164 });
+      const inResp = await fetch(inboundUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-twilio-signature": carrier.signTwilio(inboundUrl, inParams),
+        },
+        body: inParams.toString(),
+      });
+      expect(inResp.status).toBe(200);
+      expect(await inResp.text()).toContain("<Stream ");
+
+      const stParams = new URLSearchParams({ CallSid: sid, CallStatus: "completed", CallDuration: "1" });
+      const stResp = await fetch(statusNoIdUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-twilio-signature": carrier.signTwilio(statusNoIdUrl, stParams),
+        },
+        body: stParams.toString(),
+      });
+      expect(stResp.status).toBe(204);
+      const summary = await run(getAccountCallSummary(cloud.env.DB, "acc_rev_phone"));
+      expect(summary.activeInbound).toBe(0);
+    }
+
+    const overParams = new URLSearchParams({ CallSid: "CA0000000000008804", From: "+14155550890", To: twNum.e164 });
+    const overResp = await fetch(inboundUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": carrier.signTwilio(inboundUrl, overParams),
+      },
+      body: overParams.toString(),
+    });
+    expect(overResp.status).toBe(200);
+    expect(await overResp.text()).toContain('<Reject reason="busy" />');
+
+    const outTw = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_rev_phone", email: "revphone@example.com" },
+        { to: "+14155550814", from: twNum.e164, callerName: "Alex", task: "Confirm reservation", carrier: "twilio", maxSeconds: 600 },
+        t0,
+      ),
+    );
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${cloud.address.replace(/^http/i, "ws")}/carrier/stream/${outTw.callId}`);
+      ws.on("error", reject);
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify({
+            event: "start",
+            streamSid: "MZoutboundM8",
+            start: {
+              streamSid: "MZoutboundM8",
+              callSid: outTw.carrierCallId,
+              customParameters: { callId: outTw.callId, secret: outTw.secret, direction: "outbound" },
+            },
+          }),
+        );
+      });
+      ws.on("message", (raw) => {
+        const text = Buffer.isBuffer(raw)
+          ? raw.toString("utf8")
+          : Array.isArray(raw)
+            ? Buffer.concat(raw).toString("utf8")
+            : Buffer.from(raw).toString("utf8");
+        const msg = JSON.parse(text) as { readonly event?: string };
+        if (msg.event === "media") {
+          ws.close(1000, "caller hung up");
+        }
+      });
+      ws.on("close", () => resolve());
+    });
+    const m8Rec = await run(getCloudCall(cloud.env.DB, "acc_rev_phone", outTw.callId));
+    expect(m8Rec?.status).toBe("done");
+    expect(m8Rec?.seconds).toBeLessThan(30);
+    expect((await run(getAccountCallSummary(cloud.env.DB, "acc_rev_phone"))).activeOutbound).toBe(0);
+
+    await cloud.env.DB.prepare("UPDATE cloud_calls SET ended_at = ? WHERE id = ?")
+      .bind(t0 - 8 * 86_400, outTw.callId)
+      .run();
+    await run(tidyCloudCalls(cloud.env, t0 + 10));
+    const oldTurns = await cloud.env.DB.prepare("SELECT COUNT(*) AS n FROM cloud_call_turns WHERE call_id = ?")
+      .bind(outTw.callId)
+      .first<{ readonly n: number }>();
+    expect(oldTurns?.n).toBe(0);
+    const wipedOld = await cloud.env.DB.prepare("SELECT from_number AS f, to_number AS t, task, result FROM cloud_calls WHERE id = ?")
+      .bind(outTw.callId)
+      .first<{ readonly f: string; readonly t: string; readonly task: string; readonly result: string }>();
+    expect(wipedOld).toEqual({ f: "", t: "", task: "", result: "" });
+
+    await cloud.env.DB.prepare("DELETE FROM cloud_call_rate_limits").run();
+    const verStart = await fetch(`${cloud.address}/api/cloud/numbers/verify/start`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ number: "+14155550819", channel: "sms" }),
+    });
+    expect(verStart.status).toBe(200);
+    const { verificationId } = (await verStart.json()) as { readonly verificationId: string };
+    const realCode = carrier.verificationCodes.filter((v) => v.to === "+14155550819").at(-1)?.code ?? "";
+    const wrongCode = realCode === "000000" ? "111111" : "000000";
+    for (let g = 0; g < 4; g += 1) {
+      const bad = await fetch(`${cloud.address}/api/cloud/numbers/verify/confirm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ verificationId, code: wrongCode }),
+      });
+      expect(bad.status).toBe(400);
+    }
+    const fifth = await fetch(`${cloud.address}/api/cloud/numbers/verify/confirm`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ verificationId, code: wrongCode }),
+    });
+    expect(fifth.status).toBe(429);
+    const sixthReal = await fetch(`${cloud.address}/api/cloud/numbers/verify/confirm`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ verificationId, code: realCode }),
+    });
+    expect(sixthReal.status).toBe(429);
+
+    const delResp = await fetch(`${cloud.address}/api/cloud/account`, { method: "DELETE", headers });
+    expect(delResp.status).toBe(200);
+    const remainingTurns = await cloud.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM cloud_call_turns WHERE call_id IN (SELECT id FROM cloud_calls WHERE account_id = 'acc_rev_phone')",
+    ).first<{ readonly n: number }>();
+    expect(remainingTurns?.n).toBe(0);
+    const remainingVer = await cloud.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM cloud_number_verifications WHERE account_id = 'acc_rev_phone'",
+    ).first<{ readonly n: number }>();
+    expect(remainingVer?.n).toBe(0);
+    const remainingCallText = await cloud.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM cloud_calls WHERE account_id = 'acc_rev_phone' AND (from_number <> '' OR to_number <> '' OR caller_name <> '' OR task <> '' OR result <> '')",
+    ).first<{ readonly n: number }>();
+    expect(remainingCallText?.n).toBe(0);
+    const releasedNumRow = await cloud.env.DB.prepare("SELECT status, e164 FROM cloud_phone_numbers WHERE id = ?")
+      .bind(twNum.id)
+      .first<{ readonly status: string; readonly e164: string }>();
+    expect(releasedNumRow).toEqual({ status: "released", e164: "" });
+  }, 45_000);
 });

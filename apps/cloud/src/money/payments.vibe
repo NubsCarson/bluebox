@@ -19,6 +19,7 @@ import { one } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import type { Refused } from "../http.vibe"
 import { passAHoldOn } from "../access/marks.vibe"
+import { hangUpAccountCloudCalls } from "../calls/book.vibe"
 import { hangUpLinks } from "../links/links.vibe"
 import { settledForOwner, tellOwner, whatOwnerWasTold } from "./attention.vibe"
 import { closeOrders, openOrders } from "./orders.vibe"
@@ -266,6 +267,7 @@ effect function holdForAStolenCard(env: Env, charge: StoppedCharge | null, now: 
     try passAHoldOn(db, account.id, now)
   } else {
     try hangUpLinks(env, now, account.id)
+    try hangUpAccountCloudCalls(env, account.id, now)
   }
   return true
 }
@@ -392,6 +394,9 @@ export effect function settlePayment(env: Env, paymentId: string, now: number): 
   }
   if (account.closedAt === null) {
     try hangUpLinks(env, now, account.id)
+    if (disputed || putsOnHold(dispute)) {
+      try hangUpAccountCloudCalls(env, account.id, now)
+    }
   } else {
     try passAHoldOn(db, account.id, now)
   }

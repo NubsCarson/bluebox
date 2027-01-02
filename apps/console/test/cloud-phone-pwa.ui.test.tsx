@@ -88,45 +88,93 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     expect(pageAt("/phone")?.title).toBe("Cloud Phone");
   });
 
-  test("signs in by SMS with automatic Verified Caller ID, launches 3 parallel outbound calls alongside an active inbound call, sends DTMF, hangs up, manages dedicated $1/mo number, and toggles off-by-default auto-refill with 0 console errors", async () => {
+  test("M3: shows honest full-screen closed notice with /get link and ZERO preview, ZERO internal env names, and ZERO payment buttons (even with ?demo=1)", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ error: "NOT_OPEN", message: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." }, 503),
+    );
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<CloudPhoneApp address={new URL("https://app.blueboxphone.com/phone?demo=1")} />));
+
+    await waitForView(() => {
+      expect(container.textContent).toContain("Not open yet.");
+      expect(container.textContent).toContain("Calls without a Mac are not open yet");
+    });
+
+    expect(container.textContent).not.toContain("CLOUD_CALLS_ENABLED");
+    expect(container.textContent).not.toContain("Open interactive preview");
+    expect(container.textContent).not.toContain("Preview");
+    expect(container.textContent).not.toContain("Call started");
+    expect(container.querySelector('[data-cloud-phone-tabs]')).toBeNull();
+    expect(container.querySelector('a[href="/billing"]')).toBeNull();
+    expect(container.querySelector('a[href="/get"]')).not.toBeNull();
+    expect(consoleError).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  test("keeps phone SMS sign-in hidden when phone_sms_auth is OFF and sends signed-out visitors to /sign-in", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+      if (url === "/api/cloud/calls") {
+        return Promise.resolve(jsonResponse({ error: "SIGN_IN", message: "Sign in first." }, 401));
+      }
+      if (url === "/v1/health") {
+        return Promise.resolve(jsonResponse({ ok: true, capabilities: { cloud_calls: true, phone_sms_auth: false } }));
+      }
+      return Promise.resolve(jsonResponse({ error: "NOT_FOUND" }, 404));
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<CloudPhoneApp address={new URL("https://app.blueboxphone.com/phone")} />));
+
+    await waitForView(() => {
+      expect(container.textContent).toContain("Sign in first.");
+    });
+
+    expect(container.querySelector('a[href="/sign-in"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("Send code");
+    expect(container.textContent).not.toContain("Preview");
+    expect(consoleError).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  test("sends x-bluebox header on POST/DELETE (A3), uses ready_skylar voice ID (calls-1), omits carrier:'telnyx' (M7), shows truthful 1-call / $1.15 / US-only / no-free-call copy (M12), sends DTMF, hangs up, and toggles auto-refill with 0 console errors", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const now = 1_800_000_000;
-    let signedIn = false;
     let keepGoingOn = false;
     let callCounter = 0;
 
-    const numbers: AccountPhoneNumber[] = [];
-    const calls: CloudCallRecord[] = [
+    const numbers: AccountPhoneNumber[] = [
       {
-        id: "call_inbound_1",
+        id: "num_tw_1",
         accountId: "acc_phone_1",
-        direction: "inbound",
-        carrier: "telnyx",
-        fromNumber: "+14155550177",
-        toNumber: "+14155550142",
-        callerName: "Alex",
-        task: "Answer missed calls",
-        voice: "Skylar",
-        status: "talking",
-        carrierCallId: "cc_in_1",
-        reservedMicros: 270_000,
-        chargedMicros: 0,
-        seconds: 18,
-        maxSeconds: 180,
-        day: 20_833,
-        broke: false,
-        ending: false,
-        result: "",
-        createdAt: now - 18,
-        endedAt: null,
-        turns: [
-          { who: "bluebox", words: "Hi, you reached Alex's line — how can I help?", at: now - 16 },
-          { who: "them", words: "Hi, calling from Dr. Lee's office to confirm Thursday at 2.", at: now - 8 },
-        ],
+        e164: "+14155550142",
+        kind: "dedicated_bluebox",
+        carrier: "twilio",
+        carrierNumberId: "PN_tw_1",
+        monthlyCents: 115,
+        status: "active",
+        inboundEnabled: true,
+        outboundEnabled: true,
+        isDefault: true,
+        verifiedAt: now,
+        createdAt: now,
       },
     ];
-
-    const startedPayloads: unknown[] = [];
+    const calls: CloudCallRecord[] = [];
+    const writeHeaders: Record<string, string>[] = [];
+    const startedPayloads: Record<string, unknown>[] = [];
+    const provisionPayloads: Record<string, unknown>[] = [];
     const dtmfPayloads: { readonly callId: string; readonly digits: string }[] = [];
     const endedCallIds: string[] = [];
     const keepGoingPayloads: unknown[] = [];
@@ -134,11 +182,11 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     const snapshot = (): CloudCallsSnapshot => ({
       open: true,
       summary: {
-        reservedMicros: 1_000_000,
+        reservedMicros: 900_000,
         spentMicros: 0,
-        activeInbound: calls.filter((c) => c.direction === "inbound" && c.status === "talking").length,
-        activeOutbound: calls.filter((c) => c.direction === "outbound" && c.status === "talking").length,
-        availableMicros: 9_000_000,
+        activeInbound: 0,
+        activeOutbound: calls.filter((c) => c.status === "talking").length,
+        availableMicros: 9_100_000,
       },
       calls: [...calls],
     });
@@ -147,51 +195,23 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      if (method !== "GET") {
+        writeHeaders.push((init?.headers as Record<string, string> | undefined) ?? {});
+      }
 
       if (method === "GET" && url === "/api/cloud/calls") {
-        if (!signedIn) return Promise.resolve(jsonResponse({ error: "SIGN_IN", message: "Sign in first." }, 401));
         return Promise.resolve(jsonResponse(snapshot()));
       }
-      if (method === "POST" && url === "/api/cloud/auth/phone/start") {
-        return Promise.resolve(jsonResponse({ challengeId: "chal_sms_1", phoneMasked: "+1•••5550199", expiresAt: now + 600 }));
-      }
-      if (method === "POST" && url === "/api/cloud/auth/phone/verify") {
-        signedIn = true;
-        numbers.push({
-          id: "num_cid_1",
-          accountId: "acc_phone_1",
-          e164: "+14155550199",
-          kind: "verified_caller_id",
-          carrier: "telnyx",
-          carrierNumberId: null,
-          monthlyCents: 0,
-          status: "active",
-          inboundEnabled: false,
-          outboundEnabled: true,
-          isDefault: true,
-          verifiedAt: now,
-          createdAt: now,
-        });
-        return Promise.resolve(
-          jsonResponse({
-            accountId: "acc_phone_1",
-            isNewAccount: true,
-            phoneMasked: "+1•••5550199",
-            verifiedCallerId: "+14155550199",
-            freeCallEligible: true,
-            agentPaired: false,
-          }),
-        );
-      }
       if (method === "POST" && url === "/api/cloud/numbers/dedicated") {
+        provisionPayloads.push(body);
         const added: AccountPhoneNumber = {
           id: `num_ded_${String(numbers.length + 1)}`,
           accountId: "acc_phone_1",
-          e164: "+14155550142",
+          e164: "+16285550143",
           kind: "dedicated_bluebox",
-          carrier: "telnyx",
-          carrierNumberId: "tn_ded_1",
-          monthlyCents: 100,
+          carrier: "twilio",
+          carrierNumberId: "PN_tw_2",
+          monthlyCents: 115,
           status: "active",
           inboundEnabled: true,
           outboundEnabled: true,
@@ -230,14 +250,14 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
           id: callId,
           accountId: "acc_phone_1",
           direction: "outbound",
-          carrier: "telnyx",
-          fromNumber: "+14155550199",
+          carrier: "twilio",
+          fromNumber: "+14155550142",
           toNumber,
           callerName,
           task,
-          voice: "Skylar",
+          voice: typeof body.voice === "string" ? body.voice : "ready_skylar",
           status: "talking",
-          carrierCallId: `cc_${callId}`,
+          carrierCallId: `CA_${callId}`,
           reservedMicros: 900_000,
           chargedMicros: 0,
           seconds: 2,
@@ -250,7 +270,7 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
           endedAt: null,
           turns: [{ who: "bluebox", words: `Hi, calling for ${callerName} — ${task}`, at: now + callCounter }],
         });
-        return Promise.resolve(jsonResponse({ callId, carrier: "telnyx", carrierCallId: `cc_${callId}`, fromNumber: "+14155550199", toNumber }, 201));
+        return Promise.resolve(jsonResponse({ callId, carrier: "twilio", carrierCallId: `CA_${callId}`, fromNumber: "+14155550142", toNumber }, 201));
       }
       if (method === "POST" && url.endsWith("/dtmf")) {
         const callId = url.split("/")[4] ?? "";
@@ -277,89 +297,30 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     act(() => root.render(<CloudPhoneApp address={new URL("https://app.blueboxphone.com/phone")} />));
 
     await waitForView(() => {
-      expect(container.textContent).toContain("Sign in with your phone");
-    });
-
-    const phoneInput = container.querySelector<HTMLInputElement>('input[name="phone"]');
-    expect(phoneInput).not.toBeNull();
-    act(() => {
-      if (phoneInput !== null) setFieldValue(phoneInput, "(415) 555-0199");
-    });
-    act(() => {
-      findButton(container, "Send code").click();
-    });
-
-    await waitForView(() => {
-      expect(container.textContent).toContain("+1•••5550199");
-    });
-
-    const codeInput = container.querySelector<HTMLInputElement>('input[name="code"]');
-    expect(codeInput).not.toBeNull();
-    act(() => {
-      if (codeInput !== null) setFieldValue(codeInput, "482910");
-    });
-    act(() => {
-      findButton(container, "Verify and sign in").click();
-    });
-
-    await waitForView(() => {
-      expect(container.textContent).toContain("Your number is verified for Caller ID ✓");
-      expect(container.textContent).toContain("1 free call is ready");
-    });
-
-    act(() => {
-      findButton(container, "Get dedicated $1/mo Bluebox number").click();
-    });
-    await waitForView(() => {
-      expect(container.textContent).toContain("Dedicated Bluebox number ready: +1 (415) 555-0142");
-    });
-
-    act(() => {
-      findButton(container, "Open Cloud Phone").click();
-    });
-    await waitForView(() => {
       expect(container.textContent).toContain("Who should Bluebox call?");
+    });
+
+    expect(container.textContent).toContain("1 US call at a time");
+    expect(container.textContent).not.toContain("Add another parallel call");
+    expect(container.textContent).not.toContain("10+");
+
+    const tel = container.querySelector<HTMLInputElement>('input[type="tel"]');
+    const area = container.querySelector<HTMLTextAreaElement>("textarea");
+    expect(tel).not.toBeNull();
+    expect(area).not.toBeNull();
+    act(() => {
+      if (tel !== null) setFieldValue(tel, "+14155550101");
+      if (area !== null) setFieldValue(area, "Table for 4 at 7pm");
+    });
+    act(() => {
+      findButton(container, "Go").click();
+    });
+
+    await waitForView(() => {
+      expect(startedPayloads).toHaveLength(1);
       expect(container.textContent).toContain("Live (1)");
     });
-
-    act(() => {
-      findButton(container, "+ Add another parallel call").click();
-      findButton(container, "+ Add another parallel call").click();
-    });
-
-    const telInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="tel"]'));
-    const textareas = Array.from(container.querySelectorAll<HTMLTextAreaElement>("textarea"));
-    expect(telInputs).toHaveLength(3);
-    expect(textareas).toHaveLength(3);
-
-    act(() => {
-      const targets = [
-        ["+14155550101", "Table for 4 at 7pm"],
-        ["+14155550102", "Table for 4 at 7:15pm"],
-        ["+14155550103", "Table for 4 at 7:30pm"],
-      ] as const;
-      targets.forEach(([who, what], idx) => {
-        const tel = telInputs[idx];
-        const area = textareas[idx];
-        if (tel !== undefined) setFieldValue(tel, who);
-        if (area !== undefined) setFieldValue(area, what);
-      });
-    });
-
-    act(() => {
-      findButton(container, "Go · Call 3 at once").click();
-    });
-
-    await waitForView(() => {
-      expect(startedPayloads).toHaveLength(3);
-      expect(container.textContent).toContain("Live (4)");
-      expect(container.textContent).toContain("Inbound: 1 · Outbound: 3");
-    });
-
-    expect(container.textContent).toContain("Not recorded");
-    expect(container.textContent).not.toContain("I'm an AI");
-    expect(container.textContent).toContain("Hi, calling for Alex — Table for 4 at 7pm");
-    expect(container.textContent).toContain("Dr. Lee's office");
+    expect(startedPayloads[0]?.voice).toBe("ready_skylar");
 
     act(() => {
       findButton(container, "Keypad").click();
@@ -370,7 +331,6 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     await waitForView(() => {
       expect(dtmfPayloads).toHaveLength(1);
       expect(dtmfPayloads[0]?.digits).toBe("2");
-      expect(container.textContent).toContain("Sent keypad tone 2.");
     });
 
     act(() => {
@@ -378,45 +338,43 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
     });
     await waitForView(() => {
       expect(endedCallIds).toHaveLength(1);
-      expect(container.textContent).toContain("Live (3)");
+      expect(container.textContent).toContain("Live (0)");
     });
 
     act(() => {
       findButton(container, "Numbers").click();
     });
     await waitForView(() => {
-      expect(container.textContent).toContain("Your number is verified for Caller ID ✓");
-      expect(container.textContent).toContain("+1 (415) 555-0142");
+      expect(container.textContent).toContain("$1.15/mo");
+      expect(container.textContent).not.toContain("10+ simultaneous");
+      expect(container.textContent).not.toContain("US/Canada");
+    });
+
+    act(() => {
+      findButton(container, "Add dedicated number ($1.15/mo)").click();
+    });
+    await waitForView(() => {
+      expect(provisionPayloads).toHaveLength(1);
+      expect(provisionPayloads[0]?.carrier).toBeUndefined();
     });
 
     act(() => {
       findButton(container, "Release").click();
     });
     await waitForView(() => {
-      expect(container.textContent).not.toContain("Inbound + Outbound · $1/mo");
-    });
-
-    act(() => {
-      findButton(container, "Add dedicated $1/mo number").click();
-    });
-    await waitForView(() => {
-      expect(container.textContent).toContain("Inbound + Outbound · $1/mo");
+      expect(container.textContent).toContain("Number released.");
     });
 
     act(() => {
       findButton(container, "Plan").click();
     });
     await waitForView(() => {
-      expect(container.textContent).toContain("1 free call, then $9.99/mo");
-      expect(container.textContent).toContain("$10");
-      expect(container.textContent).toContain("$25");
-      expect(container.textContent).toContain("$100");
+      expect(container.textContent).toContain("$9.99/mo plan required for cloud calls");
+      expect(container.textContent).not.toContain("1 free call, then");
     });
 
     const autoRefillSwitch = container.querySelector<HTMLButtonElement>('button[role="switch"]');
-    expect(autoRefillSwitch).not.toBeNull();
     expect(autoRefillSwitch?.getAttribute("aria-checked")).toBe("false");
-
     act(() => {
       autoRefillSwitch?.click();
     });
@@ -425,55 +383,10 @@ describe("Mobile-first Cloud Phone Web/PWA UI", () => {
       expect(autoRefillSwitch?.getAttribute("aria-checked")).toBe("true");
     });
 
+    expect(writeHeaders.length).toBeGreaterThan(0);
+    expect(writeHeaders.every((hdrs) => hdrs["x-bluebox"] === "1")).toBe(true);
     expect(consoleError).not.toHaveBeenCalled();
-    act(() => root.unmount());
-    container.remove();
-  });
 
-  test("gates cleanly when CLOUD_CALLS_ENABLED is off and runs interactive mobile preview at 390x844 with 0 console errors", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
-    Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse({ error: "NOT_OPEN", message: "Cloud Phone calls are disabled behind CLOUD_CALLS_ENABLED." }, 503),
-    );
-
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    act(() => root.render(<CloudPhoneApp address={new URL("https://app.blueboxphone.com/phone")} />));
-
-    await waitForView(() => {
-      expect(container.textContent).toContain("CLOUD_CALLS_ENABLED");
-      expect(container.textContent).toContain("Open interactive preview");
-    });
-
-    act(() => {
-      findButton(container, "Open interactive preview").click();
-    });
-    await waitForView(() => {
-      expect(container.querySelector('[data-cloud-phone-tabs]')).not.toBeNull();
-      expect(container.textContent).toContain("Live (2)");
-    });
-
-    act(() => {
-      findButton(container, "Live (2)").click();
-    });
-    await waitForView(() => {
-      expect(container.textContent).toContain("Inbound: 1 · Outbound: 1");
-      expect(container.textContent).toContain("Westside Auto");
-      expect(container.textContent).toContain("Luigi's Brentwood");
-    });
-
-    act(() => {
-      findButton(container, "Hang up").click();
-    });
-    await waitForView(() => {
-      expect(container.textContent).toContain("Live (1)");
-    });
-
-    expect(consoleError).not.toHaveBeenCalled();
     act(() => root.unmount());
     container.remove();
   });

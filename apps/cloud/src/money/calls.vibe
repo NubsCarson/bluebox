@@ -6,7 +6,7 @@ import { dayLimitOn, heldNow, left, moneyBackUntilDay, moneyComesBack } from "..
 import type { OpenHandlers, OwnerHandlers, PersonHandlers } from "../handlers.vibe"
 import { invite, letTheNextIn } from "../access/line.vibe"
 import { countTry } from "../access/tries.vibe"
-import { hangUpAllCloudCalls, isCloudCallsFlagOn } from "../calls/book.vibe"
+import { hangUpAccountCloudCalls, hangUpAllCloudCalls, isCloudCallsFlagOn } from "../calls/book.vibe"
 import { callsCarrierReady } from "../calls/carrier.vibe"
 import { viewFree } from "../free/calls.vibe"
 import { Refused, afterwards, readFields, textField, type Asked, type Person, type PlainRoute } from "../http.vibe"
@@ -108,6 +108,9 @@ export const moneyPersonCalls: PersonHandlers<
       try countTry(asked, "wallet-change", accountId)
     }
     try setWallet(env.DB, accountId, { type: stopped ? "stop" : "resume" }, now)
+    if (stopped) {
+      try hangUpAccountCloudCalls(env, accountId, now)
+    }
     return { gives: try walletView(env.DB, accountId, now) }
   },
   "POST /api/cloud/wallet/day-limit": effect (asked, { accountId }) => {
@@ -180,7 +183,18 @@ export const moneyOwnerCalls: OwnerHandlers = {
         })
       }
     }
-    const why = on ? whyItStaysClosed(fields.name, { ...env, AI: hasModels(env) ? "here" : "" }) : ""
+    if (fields.name === "phoneSignInOpen" && on) {
+      if (!isCloudCallsFlagOn(env) || !callsCarrierReady(env)) {
+        throw new Refused({
+          code: "NOT_SET_UP",
+          why: "Phone sign-in needs CLOUD_CALLS_ENABLED=1 and a configured carrier (Telnyx or Twilio).",
+        })
+      }
+    }
+    const why =
+      on && fields.name !== "phoneSignInOpen"
+        ? whyItStaysClosed(fields.name, { ...env, AI: hasModels(env) ? "here" : "" })
+        : ""
     if (!maySwitch(on, why === "")) {
       throw new Refused({ code: "NOT_SET_UP", why })
     }
@@ -215,8 +229,12 @@ export const moneyOwnerCalls: OwnerHandlers = {
   },
   "POST /api/cloud/desk/freeze": effect ({ env, now, request }) => {
     const fields = try readFields(request)
-    const accountId = try setHold(env.DB, try textField(fields, "email", 254), try flag(fields, "frozen"), now)
+    const frozen = try flag(fields, "frozen")
+    const accountId = try setHold(env.DB, try textField(fields, "email", 254), frozen, now)
     try hangUpLinks(env, now, accountId)
+    if (frozen) {
+      try hangUpAccountCloudCalls(env, accountId, now)
+    }
     return { gives: try deskView(env, now) }
   },
   "POST /api/cloud/desk/let-in": effect (asked) => {

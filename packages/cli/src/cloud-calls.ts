@@ -19,6 +19,7 @@ export interface CloudCallRecord {
   readonly to: string;
   readonly status: string;
   readonly objective?: string;
+  readonly result?: string | null;
   readonly answer?: string | null;
   readonly outcome?: string | null;
   readonly turns?: readonly CloudCallTurn[];
@@ -52,9 +53,16 @@ function codeFrom(body: Readonly<Record<string, unknown>> | undefined): string {
 function parseTurns(raw: unknown): readonly CloudCallTurn[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return raw.flatMap((entry) => {
-    if (!isRecord(entry) || typeof entry.text !== "string") return [];
-    const speaker = typeof entry.speaker === "string" ? entry.speaker : "unknown";
-    return [{ speaker, text: entry.text }];
+    if (!isRecord(entry)) return [];
+    const text = typeof entry.words === "string" ? entry.words : typeof entry.text === "string" ? entry.text : undefined;
+    if (text === undefined) return [];
+    const speaker =
+      typeof entry.who === "string"
+        ? entry.who
+        : typeof entry.speaker === "string"
+          ? entry.speaker
+          : "unknown";
+    return [{ speaker, text }];
   });
 }
 
@@ -63,15 +71,36 @@ function parseCloudCall(raw: Readonly<Record<string, unknown>>, fallback: { read
   const callId = typeof inner.callId === "string" ? inner.callId : typeof inner.id === "string" ? inner.id : fallback.callId ?? "";
   const to = typeof inner.to === "string" ? inner.to : typeof inner.destination === "string" ? inner.destination : fallback.to ?? "";
   const status = typeof inner.status === "string" ? inner.status : "queued";
-  const objective = typeof inner.objective === "string" ? inner.objective : fallback.objective;
-  const answer = typeof inner.answer === "string" ? inner.answer : inner.answer === null ? null : undefined;
-  const outcome = typeof inner.outcome === "string" ? inner.outcome : inner.outcome === null ? null : undefined;
+  const objective =
+    typeof inner.task === "string"
+      ? inner.task
+      : typeof inner.objective === "string"
+        ? inner.objective
+        : fallback.objective;
+  const result = typeof inner.result === "string" ? inner.result : inner.result === null ? null : undefined;
+  const answer =
+    typeof inner.answer === "string"
+      ? inner.answer
+      : inner.answer === null
+        ? null
+        : result !== undefined && result !== ""
+          ? result
+          : undefined;
+  const outcome =
+    typeof inner.outcome === "string"
+      ? inner.outcome
+      : inner.outcome === null
+        ? null
+        : result !== undefined && result !== ""
+          ? result
+          : undefined;
   const turns = parseTurns(inner.turns ?? raw.turns);
   return {
     callId,
     to,
     status,
     ...(objective === undefined ? {} : { objective }),
+    ...(result === undefined ? {} : { result }),
     ...(answer === undefined ? {} : { answer }),
     ...(outcome === undefined ? {} : { outcome }),
     ...(turns === undefined ? {} : { turns }),
@@ -115,7 +144,7 @@ async function askCloudCalls(
   if (response.status === 404 || response.status === 503 || code === "NOT_OPEN") {
     return { ok: false, error: "CLOUD_NOT_OPEN", message: CLOUD_CALLS_OPENING_SOON };
   }
-  if (response.status === 401 || response.status === 403 || code === "SIGN_IN") {
+  if (response.status === 401 || code === "SIGN_IN") {
     return {
       ok: false,
       error: "SIGN_IN",
@@ -125,8 +154,15 @@ async function askCloudCalls(
   if (response.status === 402 || code === "NO_MONEY" || code === "NO_PLAN") {
     return {
       ok: false,
-      error: "NO_MONEY",
+      error: code === "NO_PLAN" ? "NO_PLAN" : "NO_MONEY",
       message: messageFrom(parsed) || "Add funds or start the $9.99/mo plan at https://app.blueboxphone.com/plans to place Cloud Phone calls.",
+    };
+  }
+  if (response.status === 403) {
+    return {
+      ok: false,
+      error: code || "NOT_ALLOWED",
+      message: messageFrom(parsed) || "Bluebox Cloud refused this request.",
     };
   }
   return {
@@ -139,9 +175,9 @@ async function askCloudCalls(
 export async function startCloudCall(access: HostedAccess, input: StartCloudCallInput): Promise<CloudCallAnswer<CloudCallRecord>> {
   const payload: Record<string, unknown> = {
     to: input.to,
-    objective: input.objective,
-    ...(input.voiceId ? { voiceId: input.voiceId } : {}),
-    ...(input.callerName ? { callerName: input.callerName } : {}),
+    task: input.objective,
+    ...(input.voiceId ? { voice: input.voiceId } : {}),
+    ...(input.callerName ? { caller_name: input.callerName } : {}),
   };
   const answer = await askCloudCalls(access, "POST", "/v1/calls", payload);
   if (!answer.ok) return answer;
@@ -189,5 +225,5 @@ export async function endCloudCall(
 }
 
 export function isCloudCallTerminal(status: string): boolean {
-  return ["completed", "ended", "failed", "no_answer", "busy", "cancelled", "canceled"].includes(status.toLowerCase());
+  return ["done", "completed", "ended", "failed", "no_answer", "busy", "cancelled", "canceled"].includes(status.toLowerCase());
 }
