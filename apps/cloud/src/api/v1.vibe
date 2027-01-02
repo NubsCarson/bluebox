@@ -17,6 +17,7 @@ import type { CarrierKind } from "../calls/carrier.vibe"
 import { listAccountNumbers, provisionDedicatedNumber, releaseAccountNumber, type AccountPhoneNumber } from "../calls/number.vibe"
 import { one } from "../db.vibe"
 import { MAX_JSON_BYTES, Refused, json, readFields, textField, type Asked, type PlainRoute } from "../http.vibe"
+import { findingIsOpen } from "../mcp/find.vibe"
 import { scopeCovers, verifyAccessToken, type OAuthScope } from "../mcp/oauth-store.vibe"
 import { readDesk } from "../money/gate.vibe"
 import { readPersonHere } from "../session.vibe"
@@ -108,7 +109,7 @@ effect function getHealth(asked: Asked): Response!Refused {
         voice: !desk.stopped && desk.speakingOpen && hasVoiceService(env),
         ears: !desk.stopped && desk.listeningOpen && hasModels(env),
         brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
-        find: !desk.stopped && desk.speakingOpen && env.PLACES !== undefined,
+        find: try findingIsOpen(asked),
         cloud_calls: callsOpen,
         phone_sms_auth: try phoneSignInOpen(env),
         remote_mcp: !desk.stopped,

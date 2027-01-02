@@ -383,8 +383,11 @@ describe("What an AI app may do while calls are closed", () => {
   // spec/cloud/find.md, "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day"
   test("finds a number only for a signed-in person with a plan, within the same limits as everywhere else", async () => {
     const luigi = { words: "Luigi's", place: "Harborview, OH" };
+    const health = async () => ((await words(await cloud.fetch("/v1/health"))).capabilities as Readonly<Record<string, boolean>>).find;
     expect((await app.tool("find_business_number", luigi, "")).more.error).toBe("NOT_OPEN");
+    expect(await health()).toBe(false);
     await loadPlaces(cloud);
+    expect(await health()).toBe(true);
     expect(JSON.stringify((await app.rpc("tools/list")).result)).toContain("find_business_number");
     expect((await app.tool("bluebox_info")).text).toContain("It finds the phone numbers of US businesses.");
 
