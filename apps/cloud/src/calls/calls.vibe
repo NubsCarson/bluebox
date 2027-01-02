@@ -10,6 +10,7 @@ import {
   isCloudCallsFlagOn,
   isCloudCallsOpen,
   listCloudCalls,
+  markHangupOwed,
   sendCloudCallDtmf,
   settleCall,
   startOutboundCall,
@@ -204,31 +205,80 @@ effect function settleCarrierStatus(
   paramId: string,
 ): void!! {
   const report = carrierByKind(kind).parseStatusWebhook(rawBody, contentType)
-  if (report === null || !report.over) {
+  if (report === null) {
     return
   }
-  let callId = paramId.trim()
-  let neverConnected = false
-  if (callId === "" && report.carrierCallId !== "") {
-    const found = try one<{ readonly id: string; readonly startedAt: number | null }>(
-      asked.env.DB,
-      `SELECT id, started_at AS startedAt FROM cloud_calls
-       WHERE carrier_call_id = ? AND status IN ('starting', 'ringing', 'talking')
-       ORDER BY created_at DESC LIMIT 1`,
-      report.carrierCallId,
-    )
-    if (found !== null) {
-      callId = found.id
-      neverConnected = found.startedAt === null
+  const trimmedParam = paramId.trim()
+  if (!report.over) {
+    if (trimmedParam !== "" && report.carrierCallId !== "") {
+      const stoppedRow = try one<{ readonly id: string; readonly status: string; readonly ending: number }>(
+        asked.env.DB,
+        "SELECT id, status, ending FROM cloud_calls WHERE id = ?",
+        trimmedParam,
+      )
+      if (stoppedRow !== null && (stoppedRow.ending === 1 || stoppedRow.status === "done" || stoppedRow.status === "failed")) {
+        const hungOk = (carrierByKind(kind).hangUp(asked.env, report.carrierCallId) |> Effect.as(%, true)) catch () => false
+        if (!hungOk) {
+          try markHangupOwed(asked.env.DB, stoppedRow.id, report.carrierCallId)
+        }
+      }
     }
-  }
-  if (callId === "") {
     return
   }
+  const row =
+    trimmedParam !== ""
+      ? try one<{
+          readonly id: string
+          readonly status: string
+          readonly startedAt: number | null
+          readonly maxSeconds: number
+        }>(
+          asked.env.DB,
+          `SELECT id, status, started_at AS startedAt, max_seconds AS maxSeconds FROM cloud_calls
+           WHERE id = ? AND status IN ('starting', 'ringing', 'talking')`,
+          trimmedParam,
+        )
+      : report.carrierCallId !== ""
+        ? try one<{
+            readonly id: string
+            readonly status: string
+            readonly startedAt: number | null
+            readonly maxSeconds: number
+          }>(
+            asked.env.DB,
+            `SELECT id, status, started_at AS startedAt, max_seconds AS maxSeconds FROM cloud_calls
+             WHERE carrier_call_id = ? AND status IN ('starting', 'ringing', 'talking')
+             ORDER BY created_at DESC LIMIT 1`,
+            report.carrierCallId,
+          )
+        : null
+  if (row === null) {
+    return
+  }
+  if (kind === "telnyx") {
+    const talked = row.status === "talking" && row.startedAt !== null
+    const seconds = talked ? Math.min(row.maxSeconds, Math.max(1, asked.now - (row.startedAt ?? asked.now))) : 0
+    try settleCall(
+      asked.env,
+      row.id,
+      {
+        seconds,
+        status: talked ? "done" : "failed",
+        result: talked
+          ? "The call ended."
+          : trimmedParam === ""
+            ? "Caller hung up before connecting. It cost nothing."
+            : "Nobody answered. It cost nothing.",
+      },
+      asked.now,
+    )
+    return
+  }
+  const neverConnected = trimmedParam === "" && row.startedAt === null
   const billed = report.answered && !neverConnected
   try settleCall(
     asked.env,
-    callId,
+    row.id,
     {
       seconds: billed ? report.seconds : 0,
       status: billed ? "done" : "failed",
@@ -334,6 +384,12 @@ effect function handleInboundWebhook(asked: Asked): Response!Refused {
           { seconds: 0, status: "failed", result: "The call could not be answered. It cost nothing.", broke: true },
           asked.now,
         )
+        if (event.carrierCallId !== "") {
+          const hungOk = (carrier.hangUp(asked.env, event.carrierCallId) |> Effect.as(%, true)) catch () => false
+          if (!hungOk) {
+            try markHangupOwed(asked.env.DB, accepted.callId, event.carrierCallId)
+          }
+        }
       }
       return json(200, { ok: true })
     }

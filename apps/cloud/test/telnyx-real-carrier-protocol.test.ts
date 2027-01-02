@@ -7,10 +7,19 @@ import {
   getAccountCallSummary,
   getCloudCall,
   startOutboundCall,
+  tidyCloudCalls,
 } from "../src/calls/book.vibe";
-import { provisionDedicatedNumber, releaseAccountNumber } from "../src/calls/number.vibe";
-import { recordPayment } from "../src/money/wallet.vibe";
-import { addAccount, run } from "./cloud.ts";
+import { telnyxCarrier } from "../src/calls/carrier.vibe";
+import {
+  billAndReleaseDedicatedNumbers,
+  listAccountNumbers,
+  provisionDedicatedNumber,
+  releaseAccountNumber,
+  startCallerIdVerification,
+} from "../src/calls/number.vibe";
+import { readWallet, recordPayment } from "../src/money/wallet.vibe";
+import { left } from "../gen/cloud__money.ts";
+import { addAccount, codeOf, run } from "./cloud.ts";
 import { startCartesia, cartesiaVars, type FakeCartesia } from "./fake-cartesia.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
 import { brainVars, startCerebras, type FakeCerebras } from "./fake-cerebras.ts";
@@ -288,7 +297,12 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     const lateHangup = JSON.stringify({
       data: {
         event_type: "call.hangup",
-        payload: { call_control_id: started.carrierCallId, duration_secs: 60, hangup_cause: "normal_clearing" },
+        occurred_at: new Date((NOW + 30) * 1000).toISOString(),
+        payload: {
+          call_control_id: started.carrierCallId,
+          start_time: new Date(NOW * 1000).toISOString(),
+          hangup_cause: "normal_clearing",
+        },
       },
     });
     const statusRes = await fetch(`${cloud.address}/carrier/status/telnyx/${started.callId}`, {
@@ -414,7 +428,12 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     const preStreamHangup = await postSigned({
       data: {
         event_type: "call.hangup",
-        payload: { call_control_id: "v3:in-prestream-1", duration_secs: 2, hangup_cause: "normal_clearing" },
+        occurred_at: new Date((NOW + 2) * 1000).toISOString(),
+        payload: {
+          call_control_id: "v3:in-prestream-1",
+          start_time: new Date(NOW * 1000).toISOString(),
+          hangup_cause: "normal_clearing",
+        },
       },
     });
     expect(preStreamHangup.status).toBe(200);
@@ -449,10 +468,22 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     carrier.delayNextTelnyxNumberLookup(1);
     const delayed = await run(provisionDedicatedNumber(cloud.env, "acc_tnx_rel", { carrier: "telnyx", areaCode: "415" }, NOW + 20));
     const delayedProv = carrier.provisioned.find((p) => p.e164 === delayed.e164);
+    expect(delayed.status).toBe("pending");
     expect(delayed.carrierNumberId).toBe(delayedProv?.orderId);
 
     carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "pending");
-    await expect(run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 25))).rejects.toThrow();
+    await run(billAndReleaseDedicatedNumbers(cloud.env, NOW + 22));
+    expect((await run(listAccountNumbers(cloud.env.DB, "acc_tnx_rel"))).some((n) => n.id === delayed.id)).toBe(false);
+
+    carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "success");
+    await run(billAndReleaseDedicatedNumbers(cloud.env, NOW + 25));
+    expect((await run(listAccountNumbers(cloud.env.DB, "acc_tnx_rel"))).some((n) => n.id === delayed.id)).toBe(true);
+
+    await cloud.env.DB.prepare("UPDATE cloud_phone_numbers SET carrier_number_id = ? WHERE id = ?")
+      .bind(delayedProv?.orderId ?? "", delayed.id)
+      .run();
+    carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "pending");
+    await expect(run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 26))).rejects.toThrow();
     expect(carrier.released.some((r) => r.carrierNumberId === delayedProv?.carrierNumberId)).toBe(false);
 
     carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "success");
@@ -557,4 +588,196 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
       carrier.setEmptyAreaCodes("telnyx", []);
     }
   }, 30_000);
+
+  test("covers second Telnyx review fixes a-f and 5 small items (real hangup timing, voice verify block, pending/failed/timeout orders, local+voice+price filter, verified caller ID, codec mismatch, owed hangup retry, unconfigured release, 90018 DTMF)", async () => {
+    await fundAccount("acc_rev2", "rev2@example.com");
+
+    expect(await codeOf(startCallerIdVerification(cloud.env, "acc_rev2", "+14155558100", "voice", NOW))).toBe("NOT_OPEN");
+
+    await cloud.env.DB.prepare(
+      `INSERT INTO cloud_phone_numbers
+         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+       VALUES ('num_rev2_unver', 'acc_rev2', '+14155558101', 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+    )
+      .bind(NOW, NOW)
+      .run();
+    const placedBeforeUnver = carrier.placedCalls.length;
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_rev2", email: "rev2@example.com" },
+          { to: "+14155558199", from: "+14155558101", callerName: "Sam", task: "Should reject unverified on Telnyx" },
+          NOW,
+        ),
+      ),
+    ).toBe("CALLER_ID_REQUIRED");
+    expect(carrier.placedCalls.length).toBe(placedBeforeUnver);
+
+    carrier.setNextTelnyxAvailableNumbers([
+      {
+        phone_number: "+18005550101",
+        phone_number_type: "toll_free",
+        features: [{ name: "voice" }],
+        cost_information: { currency: "USD", monthly_cost: "1.00", upfront_cost: "1.00" },
+      },
+      {
+        phone_number: "+14155558201",
+        phone_number_type: "local",
+        features: [{ name: "sms" }],
+        cost_information: { currency: "USD", monthly_cost: "1.00", upfront_cost: "1.00" },
+      },
+      {
+        phone_number: "+14155558202",
+        phone_number_type: "local",
+        features: [{ name: "voice" }],
+        cost_information: { currency: "USD", monthly_cost: "5.00", upfront_cost: "1.00" },
+      },
+      {
+        phone_number: "+14155558203",
+        phone_number_type: "local",
+        features: [{ name: "voice" }, { name: "sms" }],
+        cost_information: { currency: "USD", monthly_cost: "1.00", upfront_cost: "1.00" },
+      },
+    ]);
+    const filteredDid = await run(provisionDedicatedNumber(cloud.env, "acc_rev2", { carrier: "telnyx", areaCode: "415" }, NOW));
+    expect(filteredDid.e164).toBe("+14155558203");
+    expect(filteredDid.status).toBe("active");
+
+    const balBeforePending = left(await run(readWallet(cloud.env.DB, "acc_rev2")));
+    carrier.setNextTelnyxOrderStatus("failure");
+    expect(await codeOf(provisionDedicatedNumber(cloud.env, "acc_rev2", { carrier: "telnyx", areaCode: "415" }, NOW))).toBe("PROVIDER_FAILED");
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rev2")))).toBe(balBeforePending);
+
+    carrier.setNextTelnyxOrderStatus("pending");
+    const pendingFailDid = await run(provisionDedicatedNumber(cloud.env, "acc_rev2", { carrier: "telnyx", areaCode: "415" }, NOW));
+    expect(pendingFailDid.status).toBe("pending");
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rev2")))).toBe(balBeforePending);
+    carrier.setTelnyxOrderStatus(pendingFailDid.carrierNumberId ?? "", "failure");
+    await run(billAndReleaseDedicatedNumbers(cloud.env, NOW + 300));
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rev2")))).toBe(balBeforePending);
+
+    carrier.timeoutNextTelnyxOrder(1);
+    const provCountBeforeTimeout = carrier.provisioned.length;
+    expect(await codeOf(provisionDedicatedNumber(cloud.env, "acc_rev2", { carrier: "telnyx", areaCode: "415" }, NOW))).toBe("PROVIDER_FAILED");
+    expect(left(await run(readWallet(cloud.env.DB, "acc_rev2")))).toBe(balBeforePending);
+    const orphaned = carrier.provisioned[provCountBeforeTimeout];
+    expect(orphaned).toBeDefined();
+    await run(billAndReleaseDedicatedNumbers(cloud.env, NOW + 600));
+    expect(carrier.released).toContainEqual({ carrier: "telnyx", carrierNumberId: orphaned?.carrierNumberId ?? "" });
+
+    const hangupEarlyCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_rev2", email: "rev2@example.com" },
+        { to: "+14155558301", from: filteredDid.e164, callerName: "Sam", task: "Check hangup before WS close", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    const nowLive = Math.floor(Date.now() / 1000);
+    await cloud.env.DB.prepare("UPDATE cloud_calls SET status = 'talking', started_at = ? WHERE id = ?")
+      .bind(nowLive - 42, hangupEarlyCall.callId)
+      .run();
+    const realHangupBody = JSON.stringify({
+      data: {
+        event_type: "call.hangup",
+        occurred_at: new Date(nowLive * 1000).toISOString(),
+        payload: {
+          call_control_id: hangupEarlyCall.carrierCallId,
+          start_time: new Date((nowLive - 45) * 1000).toISOString(),
+          hangup_cause: "normal_clearing",
+        },
+      },
+    });
+    const earlyHangupRes = await fetch(`${cloud.address}/carrier/status/telnyx/${hangupEarlyCall.callId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...carrier.signTelnyx(realHangupBody, nowLive) },
+      body: realHangupBody,
+    });
+    expect(earlyHangupRes.status).toBe(204);
+    const settledEarly = await run(getCloudCall(cloud.env.DB, "acc_rev2", hangupEarlyCall.callId));
+    expect(settledEarly?.status).toBe("done");
+    expect(settledEarly?.seconds).toBeGreaterThanOrEqual(42);
+    expect(settledEarly?.seconds).toBeLessThanOrEqual(45);
+    expect(settledEarly?.chargedMicros).toBe((settledEarly?.seconds ?? 0) * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+
+    const badCodecCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_rev2", email: "rev2@example.com" },
+        { to: "+14155558302", from: filteredDid.e164, callerName: "Sam", task: "Check codec mismatch", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    const badCodecPlaced = carrier.placedCalls.find((c) => c.carrierCallId === badCodecCall.carrierCallId);
+    const badCodecState = (JSON.parse(badCodecPlaced?.rawBody ?? "{}") as { readonly client_state?: string }).client_state ?? "";
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${cloud.address.replace(/^http/i, "ws")}/carrier/stream/${badCodecCall.callId}`);
+      ws.on("error", reject);
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify({
+            event: "start",
+            stream_id: `str-codec-${badCodecCall.callId}`,
+            start: {
+              call_control_id: badCodecCall.carrierCallId,
+              client_state: badCodecState,
+              media_format: { encoding: "G722", sample_rate: 8000, channels: 1 },
+            },
+          }),
+        );
+      });
+      ws.on("close", () => resolve());
+    });
+    const badCodecRow = await run(getCloudCall(cloud.env.DB, "acc_rev2", badCodecCall.callId));
+    expect(badCodecRow?.status).toBe("failed");
+    expect(badCodecRow?.broke).toBe(true);
+    expect(badCodecRow?.chargedMicros).toBe(0);
+    expect(carrier.hungUp.some((h) => h.carrier === "telnyx" && h.carrierCallId === badCodecCall.carrierCallId)).toBe(true);
+
+    carrier.failNextDtmfAlreadyEnded(1);
+    await expect(run(telnyxCarrier.sendDtmf(cloud.env, badCodecCall.carrierCallId, "1"))).resolves.toBeUndefined();
+
+    const lateAnsweredBody = JSON.stringify({
+      data: {
+        event_type: "call.answered",
+        payload: { call_control_id: "v3:late-stopped-call" },
+      },
+    });
+    const lateAnsweredRes = await fetch(`${cloud.address}/carrier/status/telnyx/${badCodecCall.callId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...carrier.signTelnyx(lateAnsweredBody, NOW) },
+      body: lateAnsweredBody,
+    });
+    expect(lateAnsweredRes.status).toBe(204);
+    expect(carrier.hungUp.some((h) => h.carrier === "telnyx" && h.carrierCallId === "v3:late-stopped-call")).toBe(true);
+
+    carrier.failNextAnswerCall(1);
+    carrier.failNextHangUp(1);
+    const failAnsBody = JSON.stringify({
+      data: {
+        event_type: "call.initiated",
+        payload: { direction: "incoming", from: "+14155558399", to: filteredDid.e164, call_control_id: "v3:owed-hangup-1" },
+      },
+    });
+    const failAnsRes = await fetch(`${cloud.address}/carrier/inbound/telnyx`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...carrier.signTelnyx(failAnsBody, NOW) },
+      body: failAnsBody,
+    });
+    expect(failAnsRes.status).toBe(200);
+    expect(carrier.hungUp.some((h) => h.carrierCallId === "v3:owed-hangup-1")).toBe(false);
+    await run(tidyCloudCalls(cloud.env, NOW + 60));
+    expect(carrier.hungUp.some((h) => h.carrierCallId === "v3:owed-hangup-1")).toBe(true);
+
+    const noKeyEnv = { ...cloud.env, TELNYX_API_KEY: "", TELNYX_CONNECTION_ID: "" };
+    await run(releaseAccountNumber(noKeyEnv, "acc_rev2", filteredDid.id, NOW + 100));
+    const afterUnconfiguredRelease = await cloud.env.DB.prepare(
+      "SELECT status, release_requested_at AS reqAt FROM cloud_phone_numbers WHERE id = ?",
+    )
+      .bind(filteredDid.id)
+      .first<{ readonly status: string; readonly reqAt: number | null }>();
+    expect(afterUnconfiguredRelease?.status).toBe("pending");
+    expect(afterUnconfiguredRelease?.reqAt).not.toBeNull();
+  }, 45_000);
 });

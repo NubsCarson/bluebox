@@ -149,6 +149,20 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
         NOW,
       ),
     );
+    const callBlockedBeforeTelnyxVerify = await fetch(`${cloud.address}/api/cloud/calls`, {
+      method: "POST",
+      headers: browserHeaders("198.51.100.11", sessionCookie),
+      body: JSON.stringify({
+        to: "+14155550201",
+        from: phone,
+        callerName: "Alex",
+        task: "Check business hours",
+      }),
+    });
+    expect(callBlockedBeforeTelnyxVerify.status).toBe(403);
+    expect(((await callBlockedBeforeTelnyxVerify.json()) as { readonly error: string }).error).toBe("CALLER_ID_REQUIRED");
+
+    carrier.allowTelnyxCallerId(phone);
     const callResp = await fetch(`${cloud.address}/api/cloud/calls`, {
       method: "POST",
       headers: browserHeaders("198.51.100.11", sessionCookie),

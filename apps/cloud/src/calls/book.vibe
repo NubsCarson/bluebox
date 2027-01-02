@@ -608,13 +608,16 @@ export effect function startOutboundCall(
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
   }
-  if (carrier.kind === "twilio" && !(fromResolved.kind === "dedicated_bluebox" && fromResolved.carrier === "twilio")) {
+  if (!(fromResolved.kind === "dedicated_bluebox" && fromResolved.carrier === carrier.kind)) {
     const allowed =
       carrier.isOutboundCallerIdAllowed !== undefined ? try carrier.isOutboundCallerIdAllowed(env, fromResolved.e164) : false
     if (!allowed) {
       throw new Refused({
         code: "CALLER_ID_REQUIRED",
-        why: "Twilio requires a dedicated Twilio Bluebox number or a number verified in Twilio Outgoing Caller IDs.",
+        why:
+          carrier.kind === "twilio"
+            ? "Twilio requires a dedicated Twilio Bluebox number or a number verified in Twilio Outgoing Caller IDs."
+            : "Telnyx requires a dedicated Telnyx Bluebox number or a number verified in Telnyx Verified Numbers.",
       })
     }
   }
@@ -683,17 +686,29 @@ export effect function startOutboundCall(
       throw refused
     }
 
-  try together(env.DB, [
-    sql(
-      env.DB,
-      `UPDATE cloud_calls
-       SET carrier_call_id = COALESCE(carrier_call_id, ?),
-           status = CASE status WHEN 'starting' THEN 'ringing' ELSE status END
-       WHERE id = ? AND status IN ${RUNNING}`,
-      placed.carrierCallId,
+  const updated = try one<{ readonly status: string; readonly ending: number }>(
+    env.DB,
+    `UPDATE cloud_calls
+     SET carrier_call_id = COALESCE(carrier_call_id, ?),
+         status = CASE WHEN status = 'starting' AND ending = 0 THEN 'ringing' ELSE status END
+     WHERE id = ? AND status IN ${RUNNING}
+     RETURNING status, ending`,
+    placed.carrierCallId,
+    callId,
+  )
+  if (updated === null || updated.ending === 1) {
+    try settleCall(
+      env,
       callId,
-    ),
-  ])
+      { seconds: 0, status: "failed", result: "The call was stopped before connecting. It cost nothing.", broke: true },
+      now,
+    )
+    const hungOk = (carrier.hangUp(env, placed.carrierCallId) |> Effect.as(%, true)) catch () => false
+    if (!hungOk) {
+      try markHangupOwed(env.DB, callId, placed.carrierCallId)
+    }
+    throw new Refused({ code: "STOPPED", why: "The call was stopped before it connected." })
+  }
   return {
     callId,
     carrier: carrier.kind,
@@ -820,6 +835,19 @@ interface ActiveCallStopRow {
   readonly maxSeconds: number
 }
 
+export effect function markHangupOwed(db: D1Database, callId: string, carrierCallId?: string): void!! {
+  try together(db, [
+    sql(
+      db,
+      `UPDATE cloud_calls
+       SET ending = 0, carrier_call_id = COALESCE(carrier_call_id, ?)
+       WHERE id = ? AND status IN ('done', 'failed')`,
+      carrierCallId ?? null,
+      callId,
+    ),
+  ])
+}
+
 effect function stopAndSettleActiveRows(env: Env, rows: readonly ActiveCallStopRow[], reason: string, now: number): number!! {
   for (const row of rows) {
     try together(env.DB, [
@@ -832,8 +860,9 @@ effect function stopAndSettleActiveRows(env: Env, rows: readonly ActiveCallStopR
       ),
     ])
     try orDie(tryPromise(() => stopRoom(env.CALLROOM, row.id)))
+    let hungOk = true
     if (row.carrierCallId !== null) {
-      carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
+      hungOk = (carrierByKind(row.carrier).hangUp(env, row.carrierCallId) |> Effect.as(%, true)) catch () => false
     }
     const talked = row.status === "talking"
     const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - (row.startedAt ?? row.createdAt))) : 0
@@ -848,6 +877,9 @@ effect function stopAndSettleActiveRows(env: Env, rows: readonly ActiveCallStopR
       },
       now,
     )
+    if (!hungOk && row.carrierCallId !== null) {
+      try markHangupOwed(env.DB, row.id, row.carrierCallId)
+    }
   }
   return rows.length
 }
@@ -895,8 +927,9 @@ export effect function tidyCloudCalls(env: Env, now: number): number!! {
   )
   for (const row of stale) {
     try orDie(tryPromise(() => stopRoom(env.CALLROOM, row.id)))
+    let hungOk = true
     if (row.carrierCallId !== null) {
-      carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
+      hungOk = (carrierByKind(row.carrier).hangUp(env, row.carrierCallId) |> Effect.as(%, true)) catch () => false
     }
     const talked = row.status === "talking"
     const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - (row.startedAt ?? row.createdAt))) : 0
@@ -918,6 +951,31 @@ export effect function tidyCloudCalls(env: Env, now: number): number!! {
           },
       now,
     )
+    if (!hungOk && row.carrierCallId !== null) {
+      try markHangupOwed(env.DB, row.id, row.carrierCallId)
+    }
+  }
+  const owedHangups = try many<{
+    readonly id: string
+    readonly carrier: CarrierKind
+    readonly carrierCallId: string
+  }>(
+    env.DB,
+    `SELECT id, carrier, carrier_call_id AS carrierCallId
+     FROM cloud_calls
+     WHERE status IN ('done', 'failed') AND ending = 0 AND carrier_call_id IS NOT NULL AND created_at >= ?
+     LIMIT 50`,
+    now - 6 * HOUR_SECONDS,
+  )
+  for (const owed of owedHangups) {
+    const carrier = carrierByKind(owed.carrier)
+    if (!carrier.isConfigured(env)) {
+      continue
+    }
+    const ok = (carrier.hangUp(env, owed.carrierCallId) |> Effect.as(%, true)) catch () => false
+    if (ok) {
+      try together(env.DB, [sql(env.DB, "UPDATE cloud_calls SET ending = 1 WHERE id = ?", owed.id)])
+    }
   }
   const missingWalletDebits = try many<{ readonly callId: string; readonly accountId: string; readonly amountMicros: number }>(
     env.DB,

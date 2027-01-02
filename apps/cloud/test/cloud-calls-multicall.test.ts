@@ -296,6 +296,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
       );
     }
     if (verifiedNumber !== undefined) {
+      carrier.allowTelnyxCallerId(verifiedNumber);
       await cloud.env.DB.prepare(
         `INSERT OR IGNORE INTO cloud_phone_numbers
            (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
@@ -435,6 +436,15 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     });
     expect(selfLoopAttempt.status).toBe(400);
 
+    const unverifiedOnTelnyx = await fetch(`${cloud.address}/api/cloud/calls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ to: "+14155550191", from: "+14155550155", callerName: "Alex", task: "Check hours", carrier: "telnyx" }),
+    });
+    expect(unverifiedOnTelnyx.status).toBe(403);
+    expect(((await unverifiedOnTelnyx.json()) as { readonly error: string }).error).toBe("CALLER_ID_REQUIRED");
+
+    carrier.allowTelnyxCallerId("+14155550155");
     const outboundWithVerified = await fetch(`${cloud.address}/api/cloud/calls`, {
       method: "POST",
       headers,
@@ -629,10 +639,16 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     }
 
     const settleTime = NOW + 60;
+    const occurredAt = new Date(settleTime * 1000).toISOString();
+    const startTime = new Date(NOW * 1000).toISOString();
     await Promise.all([
       ...inboundCalls.map((c) => {
         const rawBody = JSON.stringify({
-          data: { event_type: "call.hangup", payload: { call_control_id: c.carrierCallId, duration_secs: 45, hangup_cause: "normal_clearing" } },
+          data: {
+            event_type: "call.hangup",
+            occurred_at: occurredAt,
+            payload: { call_control_id: c.carrierCallId, start_time: startTime, hangup_cause: "normal_clearing" },
+          },
         });
         return fetch(`${cloud.address}/carrier/status/telnyx/${c.callId}`, {
           method: "POST",
@@ -642,7 +658,11 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
       }),
       ...outboundCalls.map((c) => {
         const rawBody = JSON.stringify({
-          data: { event_type: "call.hangup", payload: { call_control_id: c.carrierCallId, duration_secs: 60, hangup_cause: "normal_clearing" } },
+          data: {
+            event_type: "call.hangup",
+            occurred_at: occurredAt,
+            payload: { call_control_id: c.carrierCallId, start_time: startTime, hangup_cause: "normal_clearing" },
+          },
         });
         return fetch(`${cloud.address}/carrier/status/telnyx/${c.callId}`, {
           method: "POST",
@@ -653,7 +673,11 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     ]);
 
     const duplicateRaw = JSON.stringify({
-      data: { event_type: "call.hangup", payload: { call_control_id: firstOutbound?.carrierCallId ?? "", duration_secs: 60, hangup_cause: "normal_clearing" } },
+      data: {
+        event_type: "call.hangup",
+        occurred_at: occurredAt,
+        payload: { call_control_id: firstOutbound?.carrierCallId ?? "", start_time: startTime, hangup_cause: "normal_clearing" },
+      },
     });
     const dupResp = await fetch(`${cloud.address}/carrier/status/telnyx/${firstOutbound?.callId ?? ""}`, {
       method: "POST",
