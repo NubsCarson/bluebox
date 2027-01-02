@@ -17,7 +17,7 @@ import {
   usedOn,
 } from "../money/wallet.vibe"
 import { keyedPrint } from "../never/keyed.ts"
-import { callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
+import { DTMF_DIGITS, callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
 import {
   billAndReleaseDedicatedNumbers,
   isOwnBlueboxNumber,
@@ -26,7 +26,7 @@ import {
   resolveInboundOwner,
   resolveOutboundCallerId,
 } from "./number.vibe"
-import { newCallId, stopRoom } from "./outside.ts"
+import { newCallId, sendRoomDtmf, stopRoom } from "./outside.ts"
 import type { CallDirection, CallTurn } from "./policy.ts"
 
 const RUNNING = "('starting', 'ringing', 'talking')"
@@ -537,10 +537,21 @@ export effect function startOutboundCall(
   if (try isOwnBlueboxNumber(env.DB, dialed.number)) {
     throw new Refused({ code: "BAD_REQUEST", why: "Bluebox cannot call its own dedicated number." })
   }
-  const fromResolved = try resolveOutboundCallerId(env, person.accountId, input.from)
-  const carrier = selectCarrier(env, input.carrier ?? fromResolved.carrier)
+  const fromResolved = try resolveOutboundCallerId(env, person.accountId, input.from, input.carrier)
+  const carrier =
+    selectCarrier(env, input.carrier ?? fromResolved.carrier) ?? (input.carrier === undefined ? selectCarrier(env) : undefined)
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
+  }
+  if (carrier.kind === "twilio" && !(fromResolved.kind === "dedicated_bluebox" && fromResolved.carrier === "twilio")) {
+    const allowed =
+      carrier.isOutboundCallerIdAllowed !== undefined ? try carrier.isOutboundCallerIdAllowed(env, fromResolved.e164) : false
+    if (!allowed) {
+      throw new Refused({
+        code: "CALLER_ID_REQUIRED",
+        why: "Twilio requires a dedicated Twilio Bluebox number or a number verified in Twilio Outgoing Caller IDs.",
+      })
+    }
   }
   const callerKey = person.email.includes("@") ? mailboxOf(person.email) : person.accountId
   try mayRing(env.DB, callerKey, dialed.number, now, false)
@@ -828,6 +839,9 @@ export effect function tidyCloudCalls(env: Env, now: number): number!! {
 }
 
 export effect function sendCloudCallDtmf(env: Env, accountId: string, callId: string, digits: string): void!Refused {
+  if (!DTMF_DIGITS.test(digits)) {
+    throw new Refused({ code: "BAD_REQUEST" })
+  }
   const row = try one<{ readonly carrier: CarrierKind; readonly carrierCallId: string | null; readonly status: string }>(
     env.DB,
     "SELECT carrier, carrier_call_id AS carrierCallId, status FROM cloud_calls WHERE id = ? AND account_id = ?",
@@ -836,6 +850,9 @@ export effect function sendCloudCallDtmf(env: Env, accountId: string, callId: st
   )
   if (row === null || row.carrierCallId === null || (row.status !== "talking" && row.status !== "ringing")) {
     throw new Refused({ code: "NOT_FOUND" })
+  }
+  if (row.carrier === "twilio" && (try orDie(tryPromise(() => sendRoomDtmf(env.CALLROOM, callId, digits))))) {
+    return
   }
   try carrierByKind(row.carrier).sendDtmf(env, row.carrierCallId, digits)
 }

@@ -1,5 +1,6 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/cloud/never.md, "Story: Be left alone by every Bluebox"
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { WebSocket } from "ws";
 import { left } from "../gen/cloud__money.ts";
 import { addKey } from "../src/access/account.vibe";
 import {
@@ -27,6 +28,7 @@ import { setNever } from "../src/never/never.vibe";
 import { addUpBooks } from "../src/watch/money.vibe";
 import { OWNER_EMAIL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
 import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
+import { cartesiaVars, startCartesia, type FakeCartesia } from "./fake-cartesia.ts";
 import { startMail, type FakeMail } from "./fake-mail.ts";
 import { startOpenCloud, type OpenCloud } from "./home.ts";
 
@@ -35,14 +37,17 @@ const NOW = Math.floor(Date.now() / 1000);
 
 describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
   let carrier: FakeCarrierServer;
+  let cartesia: FakeCartesia;
   let mail: FakeMail;
   let cloud: OpenCloud;
 
   beforeAll(async () => {
     carrier = await startFakeCarrier();
+    cartesia = await startCartesia();
     mail = await startMail();
     cloud = await startOpenCloud({
       ...carrier.envVars(),
+      ...cartesiaVars(cartesia),
       CLOUD_MAIL_API: mail.url,
       CLOUD_MAIL_FROM: "codes@example.com",
       CLOUD_NEVER_KEY: NEVER_KEY,
@@ -53,6 +58,7 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
   afterAll(async () => {
     await cloud.close();
     await carrier.close();
+    await cartesia.close();
     await mail.close();
   });
 
@@ -802,4 +808,191 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
     expect(booksAlert).toBeNull();
   });
+
+  test("Twilio end-to-end audit: X-Twilio-Signature (with query string), VoiceUrl provisioning, $1.15 DID pricing + renewal, 21210 caller-ID guard, live in-band DTMF without dropping WS, hangup, and inbound settlement", async () => {
+    const t0 = Math.floor(Date.now() / 1000);
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(t0 / 86_400)).run();
+    const { headers } = await setupPaidAccount("acc_twilio_audit", "twilioaudit@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550721",
+    });
+
+    const unverifiedErr = await fetch(`${cloud.address}/api/cloud/calls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        to: "+14155550722",
+        from: "+14155550721",
+        callerName: "Alex",
+        task: "Unverified Twilio caller ID check",
+        carrier: "twilio",
+      }),
+    });
+    expect(unverifiedErr.status).toBe(403);
+    expect(((await unverifiedErr.json()) as { readonly error: string }).error).toBe("CALLER_ID_REQUIRED");
+    expect(left(await run(readWallet(cloud.env.DB, "acc_twilio_audit")))).toBe(10_000_000);
+
+    carrier.allowTwilioCallerId("+14155550721");
+    const verifiedOk = await fetch(`${cloud.address}/api/cloud/calls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        to: "+14155550722",
+        from: "+14155550721",
+        callerName: "Alex",
+        task: "Verified Twilio OutgoingCallerId check",
+        carrier: "twilio",
+        maxSeconds: 120,
+      }),
+    });
+    expect(verifiedOk.status).toBe(201);
+    const outCall = (await verifiedOk.json()) as { readonly callId: string; readonly carrierCallId: string };
+
+    const statusUrl = `${new URL(cloud.address).origin}/carrier/status/twilio/${outCall.callId}`;
+    const badStatusParams = new URLSearchParams({ CallSid: outCall.carrierCallId, CallStatus: "completed", CallDuration: "45" });
+    const badStatusRes = await fetch(statusUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": "bad-sig" },
+      body: badStatusParams.toString(),
+    });
+    expect(badStatusRes.status).toBe(403);
+
+    const statusWithQuery = `${statusUrl}?attempt=1`;
+    const okStatusRes = await fetch(statusWithQuery, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": carrier.signTwilio(statusWithQuery, badStatusParams),
+      },
+      body: badStatusParams.toString(),
+    });
+    expect(okStatusRes.status).toBe(204);
+    const settledOut = await run(getCloudCall(cloud.env.DB, "acc_twilio_audit", outCall.callId));
+    expect(settledOut?.status).toBe("done");
+    expect(settledOut?.chargedMicros).toBe(45 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_twilio_audit")))).toBe(10_000_000 - 45 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+
+    const provTwilio = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ carrier: "twilio", areaCode: "628" }),
+    });
+    expect(provTwilio.status).toBe(201);
+    const twNum = ((await provTwilio.json()) as {
+      readonly number: { readonly id: string; readonly e164: string; readonly carrierNumberId: string; readonly monthlyCents: number };
+    }).number;
+    expect(twNum.monthlyCents).toBe(115);
+    const provRecord = carrier.provisioned.find((p) => p.carrierNumberId === twNum.carrierNumberId);
+    expect(provRecord?.voiceUrl).toBe(`${new URL(cloud.address).origin}/carrier/inbound/twilio`);
+    expect(provRecord?.voiceMethod).toBe("POST");
+    const balanceAfterProv = 10_000_000 - 45 * CLOUD_CALL_RATE_MICROS_PER_SECOND - 1_150_000;
+    expect(left(await run(readWallet(cloud.env.DB, "acc_twilio_audit")))).toBe(balanceAfterProv);
+
+    const inboundUrl = `${new URL(cloud.address).origin}/carrier/inbound/twilio?region=us1`;
+    const inboundParams = new URLSearchParams({
+      CallSid: "CA0000000000009999",
+      From: "+14155550729",
+      To: twNum.e164,
+    });
+    const badInbound = await fetch(inboundUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": carrier.signTwilio(`${new URL(cloud.address).origin}/carrier/inbound/twilio`, inboundParams),
+      },
+      body: inboundParams.toString(),
+    });
+    expect(badInbound.status).toBe(403);
+
+    const okInbound = await fetch(inboundUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": carrier.signTwilio(inboundUrl, inboundParams),
+      },
+      body: inboundParams.toString(),
+    });
+    expect(okInbound.status).toBe(200);
+    const twiml = await okInbound.text();
+    expect(twiml).toContain("<Connect>");
+    expect(twiml).toContain("<Stream ");
+    expect(twiml).not.toMatch(/<Record\b/i);
+
+    const callIdMatch = /name="callId" value="([^"]+)"/.exec(twiml);
+    const secretMatch = /name="secret" value="([^"]+)"/.exec(twiml);
+    expect(callIdMatch?.[1]).toBeDefined();
+    expect(secretMatch?.[1]).toBeDefined();
+    const inboundCallId = callIdMatch?.[1] ?? "";
+    const inboundSecret = secretMatch?.[1] ?? "";
+
+    const wsUrl = `${cloud.address.replace(/^http/i, "ws")}/carrier/stream/${inboundCallId}`;
+    const dtmfBefore = carrier.dtmfSent.length;
+    const wsFrames: { readonly event?: string; readonly streamSid?: string; readonly stream_id?: string }[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      let dtmfTriggered = false;
+      ws.on("error", reject);
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify({
+            event: "start",
+            streamSid: "MZtwilio0001",
+            start: {
+              streamSid: "MZtwilio0001",
+              callSid: "CA0000000000009999",
+              customParameters: { callId: inboundCallId, secret: inboundSecret, direction: "inbound" },
+            },
+          }),
+        );
+      });
+      ws.on("message", (raw) => {
+        const text = Buffer.isBuffer(raw)
+          ? raw.toString("utf8")
+          : Array.isArray(raw)
+            ? Buffer.concat(raw).toString("utf8")
+            : Buffer.from(raw).toString("utf8");
+        const msg = JSON.parse(text) as { readonly event?: string; readonly streamSid?: string; readonly stream_id?: string };
+        wsFrames.push(msg);
+        if (!dtmfTriggered && msg.event === "media") {
+          dtmfTriggered = true;
+          void fetch(`${cloud.address}/api/cloud/calls/${inboundCallId}/dtmf`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ digits: "42#" }),
+          }).then(async (resp) => {
+            expect(resp.status).toBe(200);
+            const endResp = await fetch(`${cloud.address}/api/cloud/calls/${inboundCallId}/end`, { method: "POST", headers });
+            expect(endResp.status).toBe(200);
+          });
+        }
+      });
+      ws.on("close", () => resolve());
+    });
+
+    expect(wsFrames.length).toBeGreaterThan(10);
+    expect(wsFrames.every((f) => f.streamSid === "MZtwilio0001" && f.stream_id === undefined)).toBe(true);
+    expect(carrier.dtmfSent.length).toBe(dtmfBefore);
+    expect(carrier.hungUp.some((h) => h.carrier === "twilio" && h.carrierCallId === "CA0000000000009999")).toBe(true);
+
+    const inboundDone = await run(getCloudCall(cloud.env.DB, "acc_twilio_audit", inboundCallId));
+    expect(inboundDone?.status).toBe("done");
+    expect(inboundDone?.turns.some((t) => t.who === "dtmf" && t.words === "42#")).toBe(true);
+
+    const twDue = (
+      await cloud.env.DB.prepare("SELECT next_bill_at AS nextBillAt FROM cloud_phone_numbers WHERE id = ?")
+        .bind(twNum.id)
+        .first<{ readonly nextBillAt: number }>()
+    )!.nextBillAt;
+    const balanceBeforeRenew = left(await run(readWallet(cloud.env.DB, "acc_twilio_audit")));
+    await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_twilio_audit'").bind(twDue + 60 * 86_400).run();
+    const twRenew = await run(billAndReleaseDedicatedNumbers(cloud.env, twDue + 10));
+    expect(twRenew.renewed).toBeGreaterThanOrEqual(1);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_twilio_audit")))).toBe(balanceBeforeRenew - 1_150_000);
+
+    await cloud.env.DB.prepare("UPDATE watch SET books_day = 0 WHERE id = 1").run();
+    await run(addUpBooks(cloud.env, twDue + 10));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
+  }, 30_000);
 });

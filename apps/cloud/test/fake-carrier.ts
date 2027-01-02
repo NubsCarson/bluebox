@@ -32,8 +32,15 @@ export interface FakeCarrierServer extends StandIn {
   readonly hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[];
   readonly dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[];
   readonly verificationCodes: SentVerificationCode[];
-  readonly provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[];
+  readonly provisioned: {
+    readonly carrier: "telnyx" | "twilio";
+    readonly e164: string;
+    readonly carrierNumberId: string;
+    readonly voiceUrl?: string;
+    readonly voiceMethod?: string;
+  }[];
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
+  readonly allowTwilioCallerId: (e164: string) => void;
   readonly failNextPlaceCall: (count?: number) => void;
   readonly failNextProvision: (count?: number) => void;
   readonly failNextRelease: (count?: number) => void;
@@ -59,8 +66,15 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   const hungUp: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string }[] = [];
   const dtmfSent: { readonly carrier: "telnyx" | "twilio"; readonly carrierCallId: string; readonly digits: string }[] = [];
   const verificationCodes: SentVerificationCode[] = [];
-  const provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[] = [];
+  const provisioned: {
+    readonly carrier: "telnyx" | "twilio";
+    readonly e164: string;
+    readonly carrierNumberId: string;
+    readonly voiceUrl?: string;
+    readonly voiceMethod?: string;
+  }[] = [];
   const released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[] = [];
+  const twilioVerifiedCallerIds = new Set<string>([TWILIO_FROM]);
   let seq = 0;
   let numSeq = 2000;
   let failPlaceRemaining = 0;
@@ -186,6 +200,14 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
         failPlaceRemaining -= 1;
         return { status: 503, body: JSON.stringify({ message: "simulated twilio outage" }) };
       }
+      const from = form.get("From") ?? "";
+      const ownedTwilio = provisioned.some((p) => p.carrier === "twilio" && p.e164 === from);
+      if (!ownedTwilio && !twilioVerifiedCallerIds.has(from)) {
+        return {
+          status: 400,
+          body: JSON.stringify({ code: 21210, message: "The source phone number provided is not yet verified for your account." }),
+        };
+      }
       const sid = `CA${String((seq += 1)).padStart(16, "0")}`;
       const streamMatch = /url="([^"]+)"/.exec(twiml);
       placedCalls.push({
@@ -233,11 +255,25 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
       return { body: JSON.stringify({ available_phone_numbers: [{ phone_number: e164 }] }) };
     }
 
+    if (heard.method === "GET" && rest === "OutgoingCallerIds.json") {
+      const requested = new URL(heard.path, "http://127.0.0.1").searchParams.get("PhoneNumber");
+      const matches = [...twilioVerifiedCallerIds]
+        .filter((num) => requested === null || num === requested)
+        .map((num, idx) => ({ sid: `PNVER${String(idx + 1).padStart(12, "0")}`, phone_number: num }));
+      return { body: JSON.stringify({ outgoing_caller_ids: matches }) };
+    }
+
     if (heard.method === "POST" && rest === "IncomingPhoneNumbers.json") {
       const form = new URLSearchParams(raw);
       const e164 = form.get("PhoneNumber") ?? "";
       const sid = `PN${String((seq += 1)).padStart(16, "0")}`;
-      provisioned.push({ carrier: "twilio", e164, carrierNumberId: sid });
+      provisioned.push({
+        carrier: "twilio",
+        e164,
+        carrierNumberId: sid,
+        ...(form.has("VoiceUrl") ? { voiceUrl: form.get("VoiceUrl") ?? "" } : {}),
+        ...(form.has("VoiceMethod") ? { voiceMethod: form.get("VoiceMethod") ?? "" } : {}),
+      });
       return { body: JSON.stringify({ sid, phone_number: e164 }) };
     }
 
@@ -269,6 +305,9 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     verificationCodes,
     provisioned,
     released,
+    allowTwilioCallerId: (e164: string) => {
+      twilioVerifiedCallerIds.add(e164);
+    },
     failNextPlaceCall: (count = 1) => {
       failPlaceRemaining = count;
     },

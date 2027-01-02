@@ -17,7 +17,13 @@ import {
   readKnownWallet,
   releaseCloudCharge,
 } from "../money/wallet.vibe"
-import { carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
+import {
+  TELNYX_MONTHLY_NUMBER_CENTS,
+  TWILIO_MONTHLY_NUMBER_CENTS,
+  carrierByKind,
+  selectCarrier,
+  type CarrierKind,
+} from "./carrier.vibe"
 import { newCallId, newVerificationCode, sameText } from "./outside.ts"
 
 const ABROAD_AREAS: readonly string[] = [
@@ -41,6 +47,16 @@ export const NUMBER_GRACE_SECONDS = 7 * DAY_SECONDS
 export const GLOBAL_SMS_OTP_PER_DAY = 100
 export const SMS_OTP_PER_PHONE_HOUR = 3
 export const SMS_OTP_PER_PHONE_DAY = 5
+
+export function dedicatedNumberPriceMicros(carrier: CarrierKind, monthlyCents?: number): number {
+  const cents =
+    monthlyCents !== undefined && monthlyCents > 0
+      ? monthlyCents
+      : carrier === "twilio"
+        ? TWILIO_MONTHLY_NUMBER_CENTS
+        : TELNYX_MONTHLY_NUMBER_CENTS
+  return Math.max(DEDICATED_NUMBER_PRICE_MICROS, cents * 10_000)
+}
 
 effect function consumeOtpBucket(
   db: D1Database,
@@ -206,7 +222,8 @@ export effect function resolveOutboundCallerId(
   env: Env,
   accountId: string,
   requestedFrom?: string,
-): { readonly e164: string; readonly carrier: CarrierKind }!Refused {
+  preferredCarrier?: CarrierKind,
+): { readonly e164: string; readonly carrier: CarrierKind; readonly kind: PhoneNumberKind }!Refused {
   const active = try listAccountNumbers(env.DB, accountId)
   const usable = active.filter((item) => item.outboundEnabled)
   if (requestedFrom !== undefined && requestedFrom.trim() !== "") {
@@ -218,15 +235,29 @@ export effect function resolveOutboundCallerId(
     if (owned === undefined) {
       throw new Refused({ code: "NOT_ALLOWED", why: "Verify this caller ID or provision it before using it on outbound calls." })
     }
-    return { e164: owned.e164, carrier: owned.carrier }
+    return { e164: owned.e164, carrier: owned.carrier, kind: owned.kind }
+  }
+  const preferredDedicated =
+    preferredCarrier !== undefined
+      ? usable.find((item) => item.kind === "dedicated_bluebox" && item.carrier === preferredCarrier)
+      : undefined
+  if (preferredDedicated !== undefined) {
+    return { e164: preferredDedicated.e164, carrier: preferredDedicated.carrier, kind: preferredDedicated.kind }
   }
   const dedicated = usable.find((item) => item.kind === "dedicated_bluebox")
   if (dedicated !== undefined) {
-    return { e164: dedicated.e164, carrier: dedicated.carrier }
+    return { e164: dedicated.e164, carrier: dedicated.carrier, kind: dedicated.kind }
+  }
+  const preferredVerified =
+    preferredCarrier !== undefined
+      ? usable.find((item) => item.kind === "verified_caller_id" && item.carrier === preferredCarrier)
+      : undefined
+  if (preferredVerified !== undefined) {
+    return { e164: preferredVerified.e164, carrier: preferredVerified.carrier, kind: preferredVerified.kind }
   }
   const verified = usable.find((item) => item.kind === "verified_caller_id")
   if (verified !== undefined) {
-    return { e164: verified.e164, carrier: verified.carrier }
+    return { e164: verified.e164, carrier: verified.carrier, kind: verified.kind }
   }
   throw new Refused({
     code: "CALLER_ID_REQUIRED",
@@ -386,7 +417,8 @@ export effect function provisionDedicatedNumber(
     throw new Refused({ code: "TOO_OFTEN", why: "You reached the limit of dedicated Bluebox numbers on this account." })
   }
   const numberId = `num_${newCallId()}`
-  const held = try holdCloudCharge(env.DB, accountId, DEDICATED_NUMBER_PRICE_MICROS, `cloud_number:new:${numberId}`, now)
+  const priceMicros = dedicatedNumberPriceMicros(carrier.kind)
+  const held = try holdCloudCharge(env.DB, accountId, priceMicros, `cloud_number:new:${numberId}`, now)
   const provisioned =
     carrier.provisionDedicatedNumber(env, options.areaCode) catch effect (refused) => {
       try releaseCloudCharge(env.DB, held, now)
@@ -415,7 +447,7 @@ export effect function provisionDedicatedNumber(
       if (row === null) {
         throw new Refused({ code: "PROVIDER_FAILED" })
       }
-      try finishCloudCharge(env.DB, held, DEDICATED_NUMBER_PRICE_MICROS, now)
+      try finishCloudCharge(env.DB, held, priceMicros, now)
       return mapNumber(row)
     }) catch effect (refused) => {
       carrier.releaseDedicatedNumber(env, provisioned.carrierNumberId) catch () => undefined
@@ -511,6 +543,7 @@ interface DueNumberRow {
   readonly e164: string
   readonly carrier: CarrierKind
   readonly carrierNumberId: string | null
+  readonly monthlyCents: number
   readonly nextBillAt: number | null
   readonly graceUntil: number | null
   readonly warnedAt: number | null
@@ -522,6 +555,7 @@ effect function tryRenewDedicatedNumber(env: Env, row: DueNumberRow, now: number
   if (!plan.open) {
     return false
   }
+  const priceMicros = dedicatedNumberPriceMicros(row.carrier, row.monthlyCents)
   const dueAt = row.nextBillAt ?? row.createdAt + NUMBER_BILL_CYCLE_SECONDS
   const refId = `cloud_number:renew:${row.id}:${String(dueAt)}`
   const nextDue = Math.max(now, dueAt) + NUMBER_BILL_CYCLE_SECONDS
@@ -553,19 +587,12 @@ effect function tryRenewDedicatedNumber(env: Env, row: DueNumberRow, now: number
       known.wallet.stopped ||
       known.wallet.frozen ||
       known.wallet.payments.some((payment) => payment.disputed) ||
-      left(known.wallet) - reserved < DEDICATED_NUMBER_PRICE_MICROS ||
-      dayTotalOn(known.wallet, effectiveDay) + reserved + DEDICATED_NUMBER_PRICE_MICROS > dayLimitOn(known.wallet, effectiveDay)
+      left(known.wallet) - reserved < priceMicros ||
+      dayTotalOn(known.wallet, effectiveDay) + reserved + priceMicros > dayLimitOn(known.wallet, effectiveDay)
     ) {
       return false
     }
-    const walletStmts = try prepareCloudChargeStatements(
-      env.DB,
-      row.accountId,
-      known,
-      DEDICATED_NUMBER_PRICE_MICROS,
-      refId,
-      now,
-    )
+    const walletStmts = try prepareCloudChargeStatements(env.DB, row.accountId, known, priceMicros, refId, now)
     if (walletStmts.length === 0) {
       return false
     }
@@ -610,7 +637,7 @@ export effect function billAndReleaseDedicatedNumbers(
 
   const releasing = try many<DueNumberRow>(
     env.DB,
-    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId, monthly_cents AS monthlyCents,
        next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
      FROM cloud_phone_numbers
      WHERE kind = 'dedicated_bluebox' AND status = 'pending' AND release_requested_at IS NOT NULL
@@ -629,7 +656,7 @@ export effect function billAndReleaseDedicatedNumbers(
   }
   const due = try many<DueNumberRow>(
     env.DB,
-    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId, monthly_cents AS monthlyCents,
        next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
      FROM cloud_phone_numbers
      WHERE kind = 'dedicated_bluebox' AND status = 'active'
@@ -657,6 +684,8 @@ export effect function billAndReleaseDedicatedNumbers(
     }
     if (row.graceUntil === null) {
       const graceUntil = now + NUMBER_GRACE_SECONDS
+      const cents = Math.round(dedicatedNumberPriceMicros(row.carrier, row.monthlyCents) / 10_000)
+      const priceLabel = `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`
       try together(env.DB, [
         sql(env.DB, "UPDATE cloud_phone_numbers SET grace_until = ?, warned_at = ? WHERE id = ? AND status = 'active'", graceUntil, now, row.id),
       ])
@@ -665,7 +694,7 @@ export effect function billAndReleaseDedicatedNumbers(
           to: account.email,
           subject: "Your Bluebox phone number will be released in 7 days",
           text: [
-            `We could not take $1.00 to keep your Bluebox number (${row.e164}) active.`,
+            `We could not take $${priceLabel} to keep your Bluebox number (${row.e164}) active.`,
             "",
             `Renew your plan or add funds at ${env.CLOUD_PUBLIC_URL}/billing within 7 days to keep this number.`,
             "If nothing is added in 7 days, Bluebox will release the number automatically so you are never charged again.",
