@@ -392,7 +392,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: "contacts_search",
     annotations: ONLY_LOOKS,
     description:
-      "Look up a phone number in the Contacts of this Mac, by a name, a nickname or a company. It changes nothing there and calls nobody. To call somebody you do not need it: call_start looks there by itself. Use it only when the person asks for a number.",
+      "Look up a phone number in the Contacts of this Mac, by at least 2 letters of a name, a nickname or a company. It changes nothing there and calls nobody. To call somebody you do not need it: call_start looks there by itself. Use it only when the person asks for a number.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

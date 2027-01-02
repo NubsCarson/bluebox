@@ -1157,6 +1157,34 @@ describe('Bluebox MCP Server (spec/voice/index.md, "Story: Track daemon readines
       ) catch (err) => ({ code: err.code })
       try Effect.try(() => assert.strictEqual((blankQueryErr as { readonly code?: string }).code, "INVALID_INPUT"))
 
+      const oneLetterErr = executeMcpTool(
+        { actorId: "agent" },
+        "contacts_search",
+        { query: "a" },
+      ) catch (err) => ({ code: err.code, message: err.message })
+      try Effect.try(() => assert.strictEqual((oneLetterErr as { readonly code?: string }).code, "INVALID_INPUT"))
+      try Effect.try(() => assert.isTrue(String((oneLetterErr as { readonly message?: string }).message).includes("at least 2 letters")))
+
+      const oneLetterPunctErr = executeMcpTool(
+        { actorId: "agent" },
+        "contacts_search",
+        { query: "a." },
+      ) catch (err) => ({ code: err.code })
+      try Effect.try(() => assert.strictEqual((oneLetterPunctErr as { readonly code?: string }).code, "INVALID_INPUT"))
+
+      let ranOsascript = false
+      const shortDirect = try Effect.promise(() =>
+        searchContacts("a", {
+          platform: "darwin",
+          execOsascript: async () => {
+            ranOsascript = true
+            return { stdout: JSON.stringify({ contacts: [], truncated: false }), stderr: "" }
+          },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(ranOsascript, false))
+      try Effect.try(() => assert.deepStrictEqual(shortDirect.contacts, []))
+
       const deniedScopeErr = executeMcpTool(
         { actorId: "remote-agent", scopes: ["voice:read"] },
         "contacts_search",
@@ -1319,6 +1347,7 @@ describe('A connected AI app finds a place, calls, follows and hangs up (spec/po
         ["call_rehearse", { destination: "Luigi's", objective: "a table" }, "destination is not a whole phone number", "destination, objective, and if you like callId, idempotencyKey, voiceId, callerTurns, maxTurns"],
         ["contacts_search", { name: "Mom" }, "query is missing, and it does not know name", "query, and if you like limit"],
         ["contacts_search", { query: " " }, "query is empty", "query, and if you like limit"],
+        ["contacts_search", { query: "a" }, "query has to be at least 2 letters", "query, and if you like limit"],
         ["contacts_search", { query: "Mom", limit: 26 }, "limit has to be at most 25", "query, and if you like limit"],
         ["pick_up", { change: "maybe" }, "change has to be one of on, off, look, take_over", "change, and if you like until, rings, contacts, ringThrough, strangers, mayTell, name"],
         ["call_read", { callId: 7 }, "callId has to be a text", "callId"],

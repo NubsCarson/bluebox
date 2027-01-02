@@ -46,7 +46,9 @@ import {
 } from "@bluebox/phone"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import {
+  MIN_CONTACTS_QUERY_LENGTH,
   clampContactsLimit,
+  hasEnoughContactsQuery,
   type ContactsSearchResult,
 } from "./contacts.ts"
 import { permissionOfTool } from "./permissions.vibe"
@@ -1222,6 +1224,12 @@ effect function handleContactsSearch(ctx: McpCallContext, input: Record<string, 
     throw new McpToolError({
       code: "INVALID_INPUT",
       message: howToAsk("contacts_search", ["query is empty"]),
+    })
+  }
+  if (!hasEnoughContactsQuery(query)) {
+    throw new McpToolError({
+      code: "INVALID_INPUT",
+      message: howToAsk("contacts_search", [`query has to be at least ${String(MIN_CONTACTS_QUERY_LENGTH)} letters`]),
     })
   }
   const limit = clampContactsLimit(typeof input.limit === "number" ? input.limit : undefined)

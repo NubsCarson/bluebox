@@ -6,6 +6,12 @@ const execFileAsync = promisify(execFile);
 
 export const DEFAULT_CONTACTS_LIMIT = 10;
 export const MAX_CONTACTS_LIMIT = 25;
+export const MIN_CONTACTS_QUERY_LENGTH = 2;
+
+/** @throws {never} */
+export function hasEnoughContactsQuery(query: string): boolean {
+  return query.trim().replace(/[^\p{L}\p{N}]/gu, "").length >= MIN_CONTACTS_QUERY_LENGTH;
+}
 
 const DEFAULT_OSASCRIPT_TIMEOUT_MS = 8_000;
 const TIMED_OUT = "Contacts lookup timed out";
@@ -79,7 +85,7 @@ export const CONTACTS_JXA_SCRIPT = [
   "  var limit = parseInt(String(argv[1] || '10'), 10);",
   "  if (!isFinite(limit) || limit < 1) { limit = 10; }",
   "  if (limit > 25) { limit = 25; }",
-  "  if (!query) { return JSON.stringify({ contacts: [], truncated: false }); }",
+  "  if (!query || together.length < 2) { return JSON.stringify({ contacts: [], truncated: false }); }",
   "  var app = Application('Contacts');",
   "  var people = app.people;",
   "  var count = people.length;",
@@ -329,6 +335,16 @@ export async function searchContacts(
       platform: "darwin",
       query: "",
       contacts: [],
+    };
+  }
+
+  if (!hasEnoughContactsQuery(trimmed)) {
+    return {
+      supported: true,
+      platform: "darwin",
+      query: trimmed,
+      contacts: [],
+      hint: `Write at least ${String(MIN_CONTACTS_QUERY_LENGTH)} letters or digits to search Contacts.`,
     };
   }
 

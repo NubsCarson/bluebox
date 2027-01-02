@@ -46,6 +46,8 @@ export {
   CONTACTS_JXA_SCRIPT,
   DEFAULT_CONTACTS_LIMIT,
   MAX_CONTACTS_LIMIT,
+  MIN_CONTACTS_QUERY_LENGTH,
+  hasEnoughContactsQuery,
   searchContacts,
   type ContactEntry,
   type ContactPhoneEntry,
