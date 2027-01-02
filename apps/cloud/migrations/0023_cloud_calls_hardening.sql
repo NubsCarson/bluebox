@@ -1,7 +1,10 @@
 ALTER TABLE cloud_phone_numbers ADD COLUMN next_bill_at INTEGER;
 ALTER TABLE cloud_phone_numbers ADD COLUMN grace_until INTEGER;
 ALTER TABLE cloud_phone_numbers ADD COLUMN warned_at INTEGER;
+ALTER TABLE cloud_phone_numbers ADD COLUMN release_requested_at INTEGER;
 CREATE INDEX cloud_phone_numbers_due ON cloud_phone_numbers (next_bill_at) WHERE kind = 'dedicated_bluebox' AND status = 'active';
+CREATE INDEX cloud_phone_numbers_releasing ON cloud_phone_numbers (release_requested_at) WHERE kind = 'dedicated_bluebox' AND status = 'pending' AND release_requested_at IS NOT NULL;
+CREATE UNIQUE INDEX wallet_lines_cloud_renew_once ON wallet_lines (account_id, project_id) WHERE project_id LIKE 'cloud_number:renew:%' AND kind = 'finish';
 ALTER TABLE cloud_calls ADD COLUMN started_at INTEGER;
 
 DROP TRIGGER a_job_needs_an_open_desk;

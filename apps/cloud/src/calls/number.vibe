@@ -2,12 +2,21 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
 import { mayBeOffered } from "../../gen/cloud__find.ts"
+import { dayLimitOn, dayTotalOn, left } from "../../gen/cloud__money.ts"
 import { mailWorks, sendMail } from "../access/mail.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
-import { DAY_SECONDS, finishCloudCharge, holdCloudCharge, releaseCloudCharge } from "../money/wallet.vibe"
+import {
+  DAY_SECONDS,
+  dayOf,
+  finishCloudCharge,
+  holdCloudCharge,
+  prepareCloudChargeStatements,
+  readKnownWallet,
+  releaseCloudCharge,
+} from "../money/wallet.vibe"
 import { carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
 import { newCallId, newVerificationCode, sameText } from "./outside.ts"
 
@@ -83,7 +92,7 @@ export interface AccountPhoneNumber {
   readonly carrier: CarrierKind
   readonly carrierNumberId: string | null
   readonly monthlyCents: number
-  readonly status: "pending" | "active" | "released"
+  readonly status: "pending" | "active" | "releasing" | "released"
   readonly inboundEnabled: boolean
   readonly outboundEnabled: boolean
   readonly isDefault: boolean
@@ -105,11 +114,12 @@ interface PhoneNumberRow {
   readonly isDefault: number
   readonly verifiedAt: number | null
   readonly createdAt: number
+  readonly releaseRequestedAt: number | null
 }
 
 const NUMBER_COLUMNS = `id, account_id AS accountId, e164, kind, carrier, carrier_number_id AS carrierNumberId,
   monthly_cents AS monthlyCents, status, inbound_enabled AS inboundEnabled, outbound_enabled AS outboundEnabled,
-  is_default AS isDefault, verified_at AS verifiedAt, created_at AS createdAt`
+  is_default AS isDefault, verified_at AS verifiedAt, created_at AS createdAt, release_requested_at AS releaseRequestedAt`
 
 function mapNumber(row: PhoneNumberRow): AccountPhoneNumber {
   return {
@@ -120,7 +130,7 @@ function mapNumber(row: PhoneNumberRow): AccountPhoneNumber {
     carrier: row.carrier,
     carrierNumberId: row.carrierNumberId,
     monthlyCents: row.monthlyCents,
-    status: row.status,
+    status: row.status === "pending" && row.releaseRequestedAt !== null ? "releasing" : row.status,
     inboundEnabled: row.inboundEnabled === 1,
     outboundEnabled: row.outboundEnabled === 1,
     isDefault: row.isDefault === 1,
@@ -441,6 +451,34 @@ export effect function releaseAccountNumber(env: Env, accountId: string, numberI
   ])
 }
 
+effect function markNumberReleasing(db: D1Database, numberId: string, now: number): void!! {
+  try together(db, [
+    sql(
+      db,
+      `UPDATE cloud_phone_numbers
+       SET status = 'pending', release_requested_at = COALESCE(release_requested_at, ?),
+           is_default = 0, inbound_enabled = 0, outbound_enabled = 0
+       WHERE id = ? AND status <> 'released'`,
+      now,
+      numberId,
+    ),
+  ])
+}
+
+effect function markNumberReleased(db: D1Database, numberId: string, now: number): void!! {
+  try together(db, [
+    sql(
+      db,
+      `UPDATE cloud_phone_numbers
+       SET status = 'released', released_at = COALESCE(released_at, ?),
+           is_default = 0, inbound_enabled = 0, outbound_enabled = 0
+       WHERE id = ?`,
+      now,
+      numberId,
+    ),
+  ])
+}
+
 export effect function releaseAllAccountNumbers(env: Env, accountId: string, now: number): number!! {
   const rows = try many<PhoneNumberRow>(
     env.DB,
@@ -449,22 +487,18 @@ export effect function releaseAllAccountNumbers(env: Env, accountId: string, now
   )
   let released = 0
   for (const row of rows) {
-    let carrierOk = true
-    if (row.kind === "dedicated_bluebox" && row.carrierNumberId !== null) {
-      const carrier = carrierByKind(row.carrier)
-      if (carrier.isConfigured(env)) {
-        carrierOk = (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
-      }
+    if (row.kind !== "dedicated_bluebox" || row.carrierNumberId === null) {
+      try markNumberReleased(env.DB, row.id, now)
+      released += 1
+      continue
     }
+    try markNumberReleasing(env.DB, row.id, now)
+    const carrier = carrierByKind(row.carrier)
+    const carrierOk = carrier.isConfigured(env)
+      ? (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
+      : false
     if (carrierOk) {
-      try together(env.DB, [
-        sql(
-          env.DB,
-          "UPDATE cloud_phone_numbers SET status = 'released', released_at = ?, is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ?",
-          now,
-          row.id,
-        ),
-      ])
+      try markNumberReleased(env.DB, row.id, now)
       released += 1
     }
   }
@@ -488,46 +522,81 @@ effect function tryRenewDedicatedNumber(env: Env, row: DueNumberRow, now: number
   if (!plan.open) {
     return false
   }
-  const refId = `cloud_number:renew:${row.id}:${String(now)}`
-  const charged =
-    (effect {
-      const held = try holdCloudCharge(env.DB, row.accountId, DEDICATED_NUMBER_PRICE_MICROS, refId, now)
-      try finishCloudCharge(env.DB, held, DEDICATED_NUMBER_PRICE_MICROS, now)
-      return true
-    }) catch () => false
-  if (!charged) {
-    return false
-  }
-  const nextDue = Math.max(now, row.nextBillAt ?? row.createdAt) + NUMBER_BILL_CYCLE_SECONDS
-  try together(env.DB, [
-    sql(
+  const dueAt = row.nextBillAt ?? row.createdAt + NUMBER_BILL_CYCLE_SECONDS
+  const refId = `cloud_number:renew:${row.id}:${String(dueAt)}`
+  const nextDue = Math.max(now, dueAt) + NUMBER_BILL_CYCLE_SECONDS
+  const advanceStmt = sql(
+    env.DB,
+    `UPDATE cloud_phone_numbers
+     SET next_bill_at = ?, grace_until = NULL, warned_at = NULL
+     WHERE id = ? AND status = 'active' AND COALESCE(next_bill_at, created_at + ?) = ?`,
+    nextDue,
+    row.id,
+    NUMBER_BILL_CYCLE_SECONDS,
+    dueAt,
+  )
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const alreadyCharged = try one(
       env.DB,
-      "UPDATE cloud_phone_numbers SET next_bill_at = ?, grace_until = NULL, warned_at = NULL WHERE id = ? AND status = 'active'",
-      nextDue,
-      row.id,
-    ),
-  ])
-  return true
+      "SELECT 1 FROM wallet_lines WHERE account_id = ? AND project_id = ? AND kind = 'finish' LIMIT 1",
+      row.accountId,
+      refId,
+    )
+    if (alreadyCharged !== null) {
+      try together(env.DB, [advanceStmt])
+      return true
+    }
+    const known = try readKnownWallet(env.DB, row.accountId)
+    const effectiveDay = Math.max(dayOf(now), known.wallet.day)
+    const reserved = known.cloudReserved ?? 0
+    if (
+      known.wallet.stopped ||
+      known.wallet.frozen ||
+      known.wallet.payments.some((payment) => payment.disputed) ||
+      left(known.wallet) - reserved < DEDICATED_NUMBER_PRICE_MICROS ||
+      dayTotalOn(known.wallet, effectiveDay) + reserved + DEDICATED_NUMBER_PRICE_MICROS > dayLimitOn(known.wallet, effectiveDay)
+    ) {
+      return false
+    }
+    const walletStmts = try prepareCloudChargeStatements(
+      env.DB,
+      row.accountId,
+      known,
+      DEDICATED_NUMBER_PRICE_MICROS,
+      refId,
+      now,
+    )
+    if (walletStmts.length === 0) {
+      return false
+    }
+    const outcome =
+      (tryPromise(() => env.DB.batch([...walletStmts, advanceStmt])) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
+    if (outcome === "saved") {
+      return true
+    }
+    if (outcome === "failed") {
+      return false
+    }
+  }
+  return false
 }
 
 effect function releaseDueNumber(env: Env, row: DueNumberRow, now: number): boolean!! {
-  if (row.carrierNumberId !== null) {
-    const carrier = carrierByKind(row.carrier)
-    if (carrier.isConfigured(env)) {
-      const ok = (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
-      if (!ok) {
-        return false
-      }
-    }
+  if (row.carrierNumberId === null) {
+    try markNumberReleased(env.DB, row.id, now)
+    return true
   }
-  try together(env.DB, [
-    sql(
-      env.DB,
-      "UPDATE cloud_phone_numbers SET status = 'released', released_at = ?, is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ?",
-      now,
-      row.id,
-    ),
-  ])
+  try markNumberReleasing(env.DB, row.id, now)
+  const carrier = carrierByKind(row.carrier)
+  if (!carrier.isConfigured(env)) {
+    return false
+  }
+  const ok = (carrier.releaseDedicatedNumber(env, row.carrierNumberId) |> Effect.as(%, true)) catch () => false
+  if (!ok) {
+    return false
+  }
+  try markNumberReleased(env.DB, row.id, now)
   return true
 }
 
@@ -535,9 +604,28 @@ export effect function billAndReleaseDedicatedNumbers(
   env: Env,
   now: number,
 ): { readonly renewed: number; readonly warned: number; readonly released: number }!! {
+  let renewed = 0
+  let warned = 0
+  let released = 0
+
+  const releasing = try many<DueNumberRow>(
+    env.DB,
+    `SELECT id, account_id AS accountId, e164, carrier, carrier_number_id AS carrierNumberId,
+       next_bill_at AS nextBillAt, grace_until AS graceUntil, warned_at AS warnedAt, created_at AS createdAt
+     FROM cloud_phone_numbers
+     WHERE kind = 'dedicated_bluebox' AND status = 'pending' AND release_requested_at IS NOT NULL
+     ORDER BY release_requested_at ASC
+     LIMIT 100`,
+  )
+  for (const row of releasing) {
+    if (try releaseDueNumber(env, row, now)) {
+      released += 1
+    }
+  }
+
   const desk = try readDesk(env.DB)
   if (desk.stopped) {
-    return { renewed: 0, warned: 0, released: 0 }
+    return { renewed, warned, released }
   }
   const due = try many<DueNumberRow>(
     env.DB,
@@ -551,9 +639,6 @@ export effect function billAndReleaseDedicatedNumbers(
     NUMBER_BILL_CYCLE_SECONDS,
     now,
   )
-  let renewed = 0
-  let warned = 0
-  let released = 0
   for (const row of due) {
     const account = try one<{ readonly email: string | null; readonly closedAt: number | null }>(
       env.DB,

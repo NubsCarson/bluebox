@@ -36,6 +36,7 @@ export interface FakeCarrierServer extends StandIn {
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
   readonly failNextPlaceCall: (count?: number) => void;
   readonly failNextProvision: (count?: number) => void;
+  readonly failNextRelease: (count?: number) => void;
   readonly signTelnyx: (rawBody: string, timestamp: number) => Readonly<Record<string, string>>;
   readonly signTwilio: (fullUrl: string, params: URLSearchParams) => string;
   readonly envVars: () => Readonly<Record<string, string>>;
@@ -64,6 +65,7 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   let numSeq = 2000;
   let failPlaceRemaining = 0;
   let failProvisionRemaining = 0;
+  let failReleaseRemaining = 0;
 
   const handleTelnyx = (heard: Heard): Said => {
     if (heard.bearer !== TELNYX_KEY) return { status: 401, body: JSON.stringify({ errors: [{ code: "10009" }] }) };
@@ -148,6 +150,10 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
 
     const delNum = /^\/v2\/phone_numbers\/([^/]+)$/.exec(pathname);
     if (heard.method === "DELETE" && delNum?.[1]) {
+      if (failReleaseRemaining > 0) {
+        failReleaseRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50302", detail: "simulated number release outage" }] }) };
+      }
       released.push({ carrier: "telnyx", carrierNumberId: decodeURIComponent(delNum[1]) });
       return { status: 204, body: "" };
     }
@@ -237,6 +243,10 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
 
     const delNum = /^IncomingPhoneNumbers\/([^/]+)\.json$/.exec(rest);
     if (heard.method === "DELETE" && delNum?.[1]) {
+      if (failReleaseRemaining > 0) {
+        failReleaseRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ message: "simulated twilio release outage" }) };
+      }
       released.push({ carrier: "twilio", carrierNumberId: decodeURIComponent(delNum[1]) });
       return { status: 204, body: "" };
     }
@@ -264,6 +274,9 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     },
     failNextProvision: (count = 1) => {
       failProvisionRemaining = count;
+    },
+    failNextRelease: (count = 1) => {
+      failReleaseRemaining = count;
     },
     signTelnyx: (rawBody: string, timestamp: number) => {
       const sig = crypto.sign(null, Buffer.from(`${String(timestamp)}|${rawBody}`, "utf8"), privateKey).toString("base64");

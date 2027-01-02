@@ -533,13 +533,24 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     expect(carrier.released.some((r) => r.carrierNumberId === delNum.carrierNumberId)).toBe(true);
     expect(await run(listAccountNumbers(cloud.env.DB, "acc_del_did"))).toHaveLength(0);
 
-    const month1 = NOW + NUMBER_BILL_CYCLE_SECONDS + 10;
+    const due1Row = (await cloud.env.DB.prepare(
+      "SELECT next_bill_at AS nextBillAt, created_at AS createdAt FROM cloud_phone_numbers WHERE id = ?",
+    )
+      .bind(num.id)
+      .first<{ readonly nextBillAt: number; readonly createdAt: number }>())!;
+    expect(due1Row.nextBillAt - due1Row.createdAt).toBe(NUMBER_BILL_CYCLE_SECONDS);
+    const month1 = due1Row.nextBillAt + 10;
     await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_rebill'").bind(month1 + 30 * 86_400).run();
     const renewedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, month1));
     expect(renewedRes.renewed).toBeGreaterThanOrEqual(1);
     expect(left(await run(readWallet(cloud.env.DB, "acc_rebill")))).toBe(8_000_000);
 
-    const month2 = month1 + NUMBER_BILL_CYCLE_SECONDS + 10;
+    const due2 = (
+      await cloud.env.DB.prepare("SELECT next_bill_at AS nextBillAt FROM cloud_phone_numbers WHERE id = ?")
+        .bind(num.id)
+        .first<{ readonly nextBillAt: number }>()
+    )!.nextBillAt;
+    const month2 = due2 + 10;
     await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_rebill'").bind(month1).run();
     const mailCountBefore = mail.letters.length;
     const warnedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, month2));
@@ -548,7 +559,13 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
     expect(mail.letters.some((l) => l.to === "rebill@example.com" && l.text.includes("7 days"))).toBe(true);
     expect(await run(listAccountNumbers(cloud.env.DB, "acc_rebill"))).toHaveLength(1);
 
-    const afterGrace = month2 + NUMBER_GRACE_SECONDS + 10;
+    const graceRow = (await cloud.env.DB.prepare(
+      "SELECT grace_until AS graceUntil, warned_at AS warnedAt FROM cloud_phone_numbers WHERE id = ?",
+    )
+      .bind(num.id)
+      .first<{ readonly graceUntil: number; readonly warnedAt: number }>())!;
+    expect(graceRow.graceUntil - graceRow.warnedAt).toBe(NUMBER_GRACE_SECONDS);
+    const afterGrace = graceRow.graceUntil + 10;
     const releasedRes = await run(billAndReleaseDedicatedNumbers(cloud.env, afterGrace));
     expect(releasedRes.released).toBeGreaterThanOrEqual(1);
     expect(carrier.released.some((r) => r.carrierNumberId === num.carrierNumberId)).toBe(true);
@@ -645,5 +662,144 @@ describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
       body: JSON.stringify({ number: "+14155550662", channel: "sms" }),
     });
     expect(verOver.status).toBe(429);
+  });
+
+  test("account deletion keeps DID in releasing queue when carrier fails, blocks calls immediately, and retries until carrier confirms on cron tick", async () => {
+    const t0 = Math.floor(Date.now() / 1000);
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(t0 / 86_400)).run();
+    const { headers } = await setupPaidAccount("acc_del_retry", "delretry@example.com", { item: "TopUp10", withPlan: true });
+    const prov = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(prov.status).toBe(201);
+    const num = ((await prov.json()) as {
+      readonly number: { readonly id: string; readonly e164: string; readonly carrierNumberId: string };
+    }).number;
+
+    carrier.failNextRelease(2);
+
+    const delRes = await fetch(`${cloud.address}/api/cloud/account`, { method: "DELETE", headers });
+    expect(delRes.status).toBe(200);
+    expect(carrier.released.some((r) => r.carrierNumberId === num.carrierNumberId)).toBe(false);
+
+    const afterDeleteRow = await cloud.env.DB.prepare(
+      "SELECT status, release_requested_at AS releaseRequestedAt, released_at AS releasedAt, inbound_enabled AS inboundEnabled, outbound_enabled AS outboundEnabled FROM cloud_phone_numbers WHERE id = ?",
+    )
+      .bind(num.id)
+      .first<{
+        readonly status: string;
+        readonly releaseRequestedAt: number | null;
+        readonly releasedAt: number | null;
+        readonly inboundEnabled: number;
+        readonly outboundEnabled: number;
+      }>();
+    expect(afterDeleteRow?.status).toBe("pending");
+    expect(afterDeleteRow?.releaseRequestedAt).not.toBeNull();
+    expect(afterDeleteRow?.releasedAt).toBeNull();
+    expect(afterDeleteRow?.inboundEnabled).toBe(0);
+    expect(afterDeleteRow?.outboundEnabled).toBe(0);
+    expect(await run(listAccountNumbers(cloud.env.DB, "acc_del_retry"))).toHaveLength(0);
+    expect(
+      await codeOf(
+        acceptInboundCall(
+          cloud.env,
+          { carrier: "telnyx", fromNumber: "+14155550799", toNumber: num.e164, carrierCallId: "v3:blocked-releasing" },
+          t0 + 10,
+        ),
+      ),
+    ).toBe("NOT_FOUND");
+
+    await run(tidyCloudCalls(cloud.env, t0 + 60));
+    expect(carrier.released.some((r) => r.carrierNumberId === num.carrierNumberId)).toBe(false);
+    const afterFirstRetry = await cloud.env.DB.prepare("SELECT status, released_at AS releasedAt FROM cloud_phone_numbers WHERE id = ?")
+      .bind(num.id)
+      .first<{ readonly status: string; readonly releasedAt: number | null }>();
+    expect(afterFirstRetry?.status).toBe("pending");
+    expect(afterFirstRetry?.releasedAt).toBeNull();
+
+    await run(tidyCloudCalls(cloud.env, t0 + 120));
+    expect(carrier.released.filter((r) => r.carrierNumberId === num.carrierNumberId)).toHaveLength(1);
+    const afterSecondRetry = await cloud.env.DB.prepare("SELECT status, released_at AS releasedAt FROM cloud_phone_numbers WHERE id = ?")
+      .bind(num.id)
+      .first<{ readonly status: string; readonly releasedAt: number | null }>();
+    expect(afterSecondRetry?.status).toBe("released");
+    expect(afterSecondRetry?.releasedAt).toBe(t0 + 120);
+
+    await run(tidyCloudCalls(cloud.env, t0 + 180));
+    expect(carrier.released.filter((r) => r.carrierNumberId === num.carrierNumberId)).toHaveLength(1);
+  });
+
+  test("monthly dedicated-number renewal keys project_id on next_bill_at, commits atomically, and never double-charges on crash/retry for the same dueAt", async () => {
+    const t0 = Math.floor(Date.now() / 1000);
+    await cloud.env.DB.prepare("UPDATE desk SET day = ?, day_total = 0 WHERE id = 1").bind(Math.floor(t0 / 86_400)).run();
+    const { headers } = await setupPaidAccount("acc_renew_idem", "renewidem@example.com", { item: "TopUp10", withPlan: true });
+    const prov = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(prov.status).toBe(201);
+    const num = ((await prov.json()) as { readonly number: { readonly id: string } }).number;
+    expect(left(await run(readWallet(cloud.env.DB, "acc_renew_idem")))).toBe(9_000_000);
+
+    const initialDue = (
+      await cloud.env.DB.prepare("SELECT next_bill_at AS nextBillAt FROM cloud_phone_numbers WHERE id = ?")
+        .bind(num.id)
+        .first<{ readonly nextBillAt: number }>()
+    )!.nextBillAt;
+    const expectedRefId = `cloud_number:renew:${num.id}:${String(initialDue)}`;
+
+    const firstTick = initialDue + 10;
+    await cloud.env.DB.prepare("UPDATE plans SET paid_until = ? WHERE account_id = 'acc_renew_idem'").bind(firstTick + 60 * 86_400).run();
+    const firstRes = await run(billAndReleaseDedicatedNumbers(cloud.env, firstTick));
+    expect(firstRes.renewed).toBeGreaterThanOrEqual(1);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_renew_idem")))).toBe(8_000_000);
+
+    const linesAfterFirst = await cloud.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM wallet_lines WHERE account_id = 'acc_renew_idem' AND kind = 'finish' AND project_id = ?",
+    )
+      .bind(expectedRefId)
+      .first<{ readonly n: number }>();
+    expect(linesAfterFirst?.n).toBe(1);
+
+    await cloud.env.DB.prepare("UPDATE cloud_phone_numbers SET next_bill_at = ? WHERE id = ?").bind(initialDue, num.id).run();
+    const retryTick = initialDue + 999;
+    const retryRes = await run(billAndReleaseDedicatedNumbers(cloud.env, retryTick));
+    expect(retryRes.renewed).toBeGreaterThanOrEqual(1);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_renew_idem")))).toBe(8_000_000);
+
+    const allRenewLines = await cloud.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM wallet_lines WHERE account_id = 'acc_renew_idem' AND kind = 'finish' AND instr(project_id, ?) = 1",
+    )
+      .bind(`cloud_number:renew:${num.id}:`)
+      .first<{ readonly n: number }>();
+    expect(allRenewLines?.n).toBe(1);
+
+    const advancedDue = (
+      await cloud.env.DB.prepare("SELECT next_bill_at AS nextBillAt FROM cloud_phone_numbers WHERE id = ?")
+        .bind(num.id)
+        .first<{ readonly nextBillAt: number }>()
+    )!.nextBillAt;
+    expect(advancedDue).toBeGreaterThan(retryTick);
+
+    let uniqueRejected = false;
+    try {
+      await cloud.env.DB.prepare(
+        `INSERT INTO wallet_lines (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
+         VALUES ('acc_renew_idem', 9999, 'finish', ?, ?, 1000000, 999, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
+      )
+        .bind(retryTick, Math.floor(retryTick / 86_400), expectedRefId)
+        .run();
+    } catch {
+      uniqueRejected = true;
+    }
+    expect(uniqueRejected).toBe(true);
+
+    await cloud.env.DB.prepare("UPDATE watch SET books_day = 0 WHERE id = 1").run();
+    await run(addUpBooks(cloud.env, retryTick));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
   });
 });
