@@ -1,6 +1,6 @@
 // spec/cloud/desk.md, "Story: Stop everything with one switch"
 import type { D1Database } from "@cloudflare/workers-types"
-import { Plans, type DeskSwitch, type DeskView } from "@bluebox/core"
+import { Plans, type DeskDoorSwitch, type DeskView } from "@bluebox/core"
 import { shareReturned } from "../../gen/cloud__money.ts"
 import { many } from "../db.vibe"
 import { lineView } from "../access/line.vibe"
@@ -14,7 +14,7 @@ import { freeOn } from "../free/free.vibe"
 import { readDesk } from "./gate.vibe"
 import { dayOf, setWallet } from "./wallet.vibe"
 
-const SWITCH_COLUMNS: Readonly<Record<DeskSwitch, string>> = {
+const SWITCH_COLUMNS: Readonly<Record<DeskDoorSwitch, string>> = {
   stopped: "stopped",
   signupsOpen: "signups_open",
   linksOpen: "links_open",
@@ -22,6 +22,7 @@ const SWITCH_COLUMNS: Readonly<Record<DeskSwitch, string>> = {
   listeningOpen: "listening_open",
   freeOpen: "free_open",
   callsOpen: "calls_open",
+  phoneSignInOpen: "phone_sign_in_open",
 }
 
 const MOST_HELD_SHOWN = 100
@@ -34,11 +35,11 @@ interface PaymentGroup {
   readonly count: number
 }
 
-export function isDeskSwitch(value: unknown): value is DeskSwitch {
+export function isDeskSwitch(value: unknown): value is DeskDoorSwitch {
   return typeof value === "string" && Object.hasOwn(SWITCH_COLUMNS, value)
 }
 
-export effect function setDeskSwitch(db: D1Database, name: DeskSwitch, on: boolean): boolean!! {
+export effect function setDeskSwitch(db: D1Database, name: DeskDoorSwitch, on: boolean): boolean!! {
   const column = SWITCH_COLUMNS[name]
   const { meta } = try orDie(
     tryPromise(() =>
@@ -132,6 +133,7 @@ export effect function deskView(env: Env, now: number): DeskView!! {
     listeningOpen: desk.listeningOpen,
     freeOpen: desk.freeOpen,
     callsOpen: desk.callsOpen,
+    phoneSignInOpen: desk.phoneSignInOpen,
     free: { limit: desk.freeLimit, ...(try freeOn(db, now)) },
     dayTotal: desk.day === dayOf(now) ? desk.dayTotal : 0,
     dayLimit: desk.dayLimit,

@@ -57,6 +57,8 @@ describe("How the service runs, on the owner page", () => {
     expect(seen).not.toContain("none yet");
     expect(seen).not.toContain("has not looked at itself");
     expect(seen).not.toContain("Not set up yet");
+    expect(container.textContent).toContain("Cloud calls");
+    expect(container.textContent).toContain("Phone sign-in");
   });
 
   test("says when the timer stands still, when there is no copy yet, and what is missing, by name", async () => {

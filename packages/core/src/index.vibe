@@ -74,6 +74,7 @@ export {
   type AccountView,
   type AskView,
   type CloudCalls,
+  type DeskDoorSwitch,
   type DeskSwitch,
   type DeskView,
   type FreeCallView,

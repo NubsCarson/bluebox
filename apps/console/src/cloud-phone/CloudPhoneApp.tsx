@@ -2,15 +2,17 @@
 import { Alert, Button, cn, Input, Textarea } from "@repo/ui";
 import { useId, useState, useTransition } from "react";
 import { Tick } from "../calls/parts.tsx";
+import { LinkButton } from "../cloud/parts.tsx";
+import { Handset, PhoneStage } from "../cloud/PhoneStage.tsx";
 import { BlueboxMark } from "../components/shared.tsx";
 import { createResource, useResource } from "../resource.ts";
 import {
   CLOUD_VOICES,
   confirmCallerIdVerify,
-  createDemoBundle,
   DEFAULT_AUTO_REFILL_LIMIT_MICROS,
   endCloudCall,
   fetchCloudCalls,
+  fetchCloudHealth,
   fetchCloudNumbers,
   fetchCloudPlanState,
   formatMicrosAsDollars,
@@ -34,17 +36,12 @@ import { PhoneSignIn } from "./PhoneSignIn.tsx";
 
 type TabId = "call" | "live" | "numbers" | "plan";
 
-interface CallDraft {
-  readonly key: string;
-  readonly who: string;
-  readonly what: string;
-}
-
 interface LoadedWorkspace {
   readonly kind: "loading" | "sign-in" | "gated" | "ready";
   readonly calls: CloudCallsSnapshot | null;
   readonly numbers: readonly AccountPhoneNumber[];
   readonly plan: CloudPhonePlanState | null;
+  readonly phoneSmsAuthOpen: boolean;
   readonly notice: string;
 }
 
@@ -52,7 +49,7 @@ const EMPTY_PLAN: CloudPhonePlanState = {
   leftMicros: 0,
   planOpen: false,
   planEnding: false,
-  freeCallAvailable: true,
+  freeCallAvailable: false,
   keepGoingOn: false,
   keepGoingLimitMicros: DEFAULT_AUTO_REFILL_LIMIT_MICROS,
   keepGoingAddedMicros: 0,
@@ -64,13 +61,23 @@ const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"] a
 async function loadCloudPhoneState(signal: AbortSignal): Promise<LoadedWorkspace> {
   const callsReply = await fetchCloudCalls(signal);
   if (!callsReply.ok) {
-    if (callsReply.refusal.error === "SIGN_IN") {
-      return { kind: "sign-in", calls: null, numbers: [], plan: null, notice: "" };
-    }
     if (callsReply.refusal.error === "NOT_OPEN") {
-      return { kind: "gated", calls: null, numbers: [], plan: null, notice: callsReply.refusal.message };
+      return { kind: "gated", calls: null, numbers: [], plan: null, phoneSmsAuthOpen: false, notice: "" };
     }
-    return { kind: "sign-in", calls: null, numbers: [], plan: null, notice: callsReply.refusal.message };
+    const health = await fetchCloudHealth(signal);
+    const phoneSmsAuthOpen = health.ok && health.gives.capabilities?.phone_sms_auth === true;
+    const cloudCallsOpen = !health.ok || health.gives.capabilities?.cloud_calls !== false;
+    if (!cloudCallsOpen) {
+      return { kind: "gated", calls: null, numbers: [], plan: null, phoneSmsAuthOpen: false, notice: "" };
+    }
+    return {
+      kind: "sign-in",
+      calls: null,
+      numbers: [],
+      plan: null,
+      phoneSmsAuthOpen,
+      notice: callsReply.refusal.error === "SIGN_IN" ? "" : callsReply.refusal.message,
+    };
   }
   const [numbersReply, planReply] = await Promise.all([fetchCloudNumbers(signal), fetchCloudPlanState(signal)]);
   return {
@@ -78,13 +85,14 @@ async function loadCloudPhoneState(signal: AbortSignal): Promise<LoadedWorkspace
     calls: callsReply.gives,
     numbers: numbersReply.ok ? numbersReply.gives.numbers : [],
     plan: planReply.ok ? planReply.gives : EMPTY_PLAN,
+    phoneSmsAuthOpen: false,
     notice: "",
   };
 }
 
 function makeWorkspaceResource() {
   return createResource<LoadedWorkspace>(
-    { kind: "loading", calls: null, numbers: [], plan: null, notice: "" },
+    { kind: "loading", calls: null, numbers: [], plan: null, phoneSmsAuthOpen: false, notice: "" },
     loadCloudPhoneState,
   );
 }
@@ -96,6 +104,61 @@ function statusLabel(call: CloudCallRecord): string {
   if (call.status === "talking") return "Talking";
   if (call.status === "failed") return call.broke ? "Failed · $0" : "Ended";
   return "Done";
+}
+
+function numberMonthlyLabel(item: Pick<AccountPhoneNumber, "monthlyCents" | "carrier">): string {
+  const cents = item.monthlyCents > 0 ? item.monthlyCents : item.carrier === "twilio" ? 115 : 100;
+  return `${formatMicrosAsDollars(cents * 10_000)}/mo`;
+}
+
+function GatedScreen() {
+  return (
+    <PhoneStage room="blue" way={["/get", "Get Bluebox"]}>
+      <section aria-label="Cloud calls status" data-ph="step">
+        <div data-ph="middle">
+          <h1 data-ph="big">
+            Not open yet.
+            <Handset />
+          </h1>
+        </div>
+        <div data-ph="foot">
+          <div data-ph="small">
+            <p>Calls without a Mac are not open yet. Today Bluebox places calls through a Mac and an iPhone.</p>
+          </div>
+          <div data-ph="key">
+            <LinkButton href="/get" strong size="lg">
+              Get Bluebox
+            </LinkButton>
+          </div>
+        </div>
+      </section>
+    </PhoneStage>
+  );
+}
+
+function EmailSignInScreen() {
+  return (
+    <PhoneStage room="blue" way={["/get", "Get Bluebox"]}>
+      <section aria-label="Sign in for Cloud Phone" data-ph="step">
+        <div data-ph="middle">
+          <h1 data-ph="big">
+            Sign in first.
+            <Handset />
+          </h1>
+        </div>
+        <div data-ph="foot">
+          <div data-ph="small">
+            <p>Sign in with your Bluebox email account to place US calls without a Mac.</p>
+          </div>
+          <div data-ph="key">
+            <LinkButton href="/sign-in" strong size="lg">
+              Sign in
+            </LinkButton>
+          </div>
+        </div>
+      </section>
+    </PhoneStage>
+  );
 }
 
 function CallCard({
@@ -215,10 +278,10 @@ function CallCard({
 function CallDialerTab({
   callerName,
   onCallerName,
-  drafts,
-  onAddDraft,
-  onUpdateDraft,
-  onRemoveDraft,
+  who,
+  onWho,
+  what,
+  onWhat,
   voice,
   onVoice,
   activeNumbers,
@@ -229,10 +292,10 @@ function CallDialerTab({
 }: {
   readonly callerName: string;
   readonly onCallerName: (next: string) => void;
-  readonly drafts: readonly CallDraft[];
-  readonly onAddDraft: () => void;
-  readonly onUpdateDraft: (key: string, patch: Partial<Pick<CallDraft, "who" | "what">>) => void;
-  readonly onRemoveDraft: (key: string) => void;
+  readonly who: string;
+  readonly onWho: (next: string) => void;
+  readonly what: string;
+  readonly onWhat: (next: string) => void;
   readonly voice: string;
   readonly onVoice: (next: string) => void;
   readonly activeNumbers: readonly AccountPhoneNumber[];
@@ -247,12 +310,12 @@ function CallDialerTab({
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Who should Bluebox call?</h1>
         <p className="text-sm text-muted-foreground">
-          Queue one call or several at once. Bluebox calls them in parallel with a natural opening — never recorded.
+          Place 1 US call at a time with a natural opening. No audio recording.
         </p>
       </div>
 
       <form
-        aria-label="Start cloud calls"
+        aria-label="Start a cloud call"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit();
@@ -272,49 +335,33 @@ function CallDialerTab({
           />
         </div>
 
-        {drafts.map((row, index) => (
-          <div key={row.key} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold tracking-wider text-info uppercase">
-                {drafts.length > 1 ? `Call ${String(index + 1)}` : "Who · What"}
-              </span>
-              {drafts.length > 1 ? (
-                <Button type="button" variant="ghost" size="sm" onClick={() => onRemoveDraft(row.key)}>
-                  Remove
-                </Button>
-              ) : null}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-semibold text-foreground">
-                Who {drafts.length > 1 ? `(${String(index + 1)})` : ""}
-                <Input
-                  type="tel"
-                  inputMode="tel"
-                  placeholder="+1 (415) 555-0101"
-                  value={row.who}
-                  onChange={(event) => onUpdateDraft(row.key, { who: event.target.value })}
-                  className="mt-1 min-h-11"
-                />
-              </label>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-semibold text-foreground">
-                What {drafts.length > 1 ? `(${String(index + 1)})` : ""}
-                <Textarea
-                  rows={2}
-                  placeholder={QUICK_CALL_PROMPTS[0]}
-                  value={row.what}
-                  onChange={(event) => onUpdateDraft(row.key, { what: event.target.value })}
-                  className="mt-1"
-                />
-              </label>
-            </div>
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-sm font-semibold text-foreground">
+              Who (US phone number)
+              <Input
+                type="tel"
+                inputMode="tel"
+                placeholder="+1 (415) 555-0101"
+                value={who}
+                onChange={(event) => onWho(event.target.value)}
+                className="mt-1 min-h-11"
+              />
+            </label>
           </div>
-        ))}
-
-        <Button type="button" variant="outline" size="md" onClick={onAddDraft} className="w-full">
-          + Add another parallel call
-        </Button>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-sm font-semibold text-foreground">
+              What
+              <Textarea
+                rows={2}
+                placeholder={QUICK_CALL_PROMPTS[0]}
+                value={what}
+                onChange={(event) => onWhat(event.target.value)}
+                className="mt-1"
+              />
+            </label>
+          </div>
+        </div>
 
         <div className="flex flex-wrap gap-2">
           {QUICK_CALL_PROMPTS.map((prompt) => (
@@ -323,7 +370,7 @@ function CallDialerTab({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => onUpdateDraft(drafts[0]?.key ?? "draft_1", { what: prompt })}
+              onClick={() => onWhat(prompt)}
               className="rounded-full text-xs"
             >
               {prompt}
@@ -336,14 +383,14 @@ function CallDialerTab({
           <div role="group" aria-label="Voice picker" className="flex flex-wrap gap-1.5">
             {CLOUD_VOICES.map((candidate) => (
               <Button
-                key={candidate}
+                key={candidate.id}
                 type="button"
-                variant={voice === candidate ? "primary" : "outline"}
+                variant={voice === candidate.id ? "primary" : "outline"}
                 size="sm"
-                onClick={() => onVoice(candidate)}
+                onClick={() => onVoice(candidate.id)}
                 className="rounded-full"
               >
-                {candidate}
+                {candidate.name}
               </Button>
             ))}
           </div>
@@ -362,7 +409,8 @@ function CallDialerTab({
                       onClick={() => onSelectFrom(item.e164)}
                       className="rounded-full text-xs"
                     >
-                      {formatPhoneDisplay(item.e164)} {item.kind === "verified_caller_id" ? "✓" : "($1/mo)"}
+                      {formatPhoneDisplay(item.e164)}{" "}
+                      {item.kind === "verified_caller_id" ? "✓" : `(${numberMonthlyLabel(item)})`}
                     </Button>
                   );
                 })}
@@ -372,10 +420,10 @@ function CallDialerTab({
         </div>
 
         <Button type="submit" variant="primary" size="lg" loading={busy} className="min-h-14 w-full text-lg font-semibold">
-          {busy ? "Dialing…" : drafts.length > 1 ? `Go · Call ${String(drafts.length)} at once` : "Go"}
+          {busy ? "Dialing…" : "Go"}
         </Button>
         <p className="text-center text-xs text-muted-foreground">
-          Not recorded · Opens naturally for {callerName.trim() || "you"} (answers honestly if asked) · $0 on our-side failure.
+          US numbers only · 1 call at a time · Not recorded · $0 on our-side failure.
         </p>
       </form>
     </section>
@@ -385,7 +433,6 @@ function CallDialerTab({
 function LiveCallsTab({
   activeCalls,
   finishedCalls,
-  demoMode,
   busy,
   onRefresh,
   onNewCall,
@@ -394,31 +441,23 @@ function LiveCallsTab({
 }: {
   readonly activeCalls: readonly CloudCallRecord[];
   readonly finishedCalls: readonly CloudCallRecord[];
-  readonly demoMode: boolean;
   readonly busy: boolean;
   readonly onRefresh: () => void;
   readonly onNewCall: () => void;
   readonly onHangUp: (callId: string) => void;
   readonly onSendDtmf: (callId: string, digit: string) => void;
 }) {
-  const activeInboundCount = activeCalls.filter((call) => call.direction === "inbound").length;
-  const activeOutboundCount = activeCalls.filter((call) => call.direction === "outbound").length;
-
   return (
-    <section aria-label="Live multi-call stage" className="flex flex-col gap-4">
+    <section aria-label="Live call stage" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">Live calls ({String(activeCalls.length)})</h1>
-          <p className="text-sm text-muted-foreground">
-            Inbound: {String(activeInboundCount)} · Outbound: {String(activeOutboundCount)} · Isolated rooms
-          </p>
+          <p className="text-sm text-muted-foreground">1 call at a time · Never recorded</p>
         </div>
         <div className="flex gap-2">
-          {demoMode ? null : (
-            <Button type="button" variant="outline" size="sm" loading={busy} onClick={onRefresh}>
-              Refresh
-            </Button>
-          )}
+          <Button type="button" variant="outline" size="sm" loading={busy} onClick={onRefresh}>
+            Refresh
+          </Button>
           <Button type="button" variant="primary" size="sm" onClick={onNewCall}>
             + New call
           </Button>
@@ -428,7 +467,7 @@ function LiveCallsTab({
       {activeCalls.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
           <p className="text-base font-semibold text-foreground">No calls on the line right now.</p>
-          <p className="text-sm text-muted-foreground">Start one or several calls in parallel from the Call tab.</p>
+          <p className="text-sm text-muted-foreground">Start a US call from the Call tab.</p>
           <Button type="button" variant="primary" size="md" onClick={onNewCall}>
             Start a call
           </Button>
@@ -455,7 +494,6 @@ function LiveCallsTab({
 
 function NumbersTab({
   activeNumbers,
-  demoMode,
   busy,
   onProvisionDedicated,
   onReleaseNumber,
@@ -464,7 +502,6 @@ function NumbersTab({
   extraVerifyId,
 }: {
   readonly activeNumbers: readonly AccountPhoneNumber[];
-  readonly demoMode: boolean;
   readonly busy: boolean;
   readonly onProvisionDedicated: (areaCode: string) => void;
   readonly onReleaseNumber: (id: string) => void;
@@ -487,38 +524,17 @@ function NumbersTab({
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Numbers &amp; Caller ID</h1>
         <p className="text-sm text-muted-foreground">
-          Use your own verified Caller ID for outbound calls, or add a dedicated $1/mo Bluebox number for 10+ simultaneous inbound callers.
+          Add a dedicated Bluebox US number ($1.15/mo on Twilio, $1/mo on Telnyx) for outbound calls and answering inbound calls, 1 call at a time.
         </p>
-      </div>
-
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        <h2 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Verified Caller ID</h2>
-        {verifiedNumbers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No personal Caller ID verified yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {verifiedNumbers.map((item) => (
-              <li key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-ok/40 bg-background p-3">
-                <div className="flex items-center gap-2">
-                  <Tick className="text-ok" />
-                  <div>
-                    <p className="font-semibold text-foreground">{formatPhoneDisplay(item.e164)}</p>
-                    <p className="text-xs text-muted-foreground">Your number is verified for Caller ID ✓ · $0/mo</p>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
 
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Dedicated Bluebox number</h2>
-          <span className="text-sm font-semibold text-info">$1/mo</span>
+          <span className="text-sm font-semibold text-info">$1.15/mo on Twilio</span>
         </div>
         <p className="text-sm text-muted-foreground">
-          Answers 10+ simultaneous inbound calls when you forward missed calls or hand out a dedicated Bluebox line.
+          Works immediately for outbound US calls and answers inbound calls when you forward missed calls, 1 call at a time.
         </p>
 
         {dedicatedNumbers.length > 0 ? (
@@ -527,7 +543,9 @@ function NumbersTab({
               <li key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background p-3">
                 <div>
                   <p className="font-semibold text-foreground">{formatPhoneDisplay(item.e164)}</p>
-                  <p className="text-xs text-muted-foreground">Inbound + Outbound · $1/mo · {item.carrier}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Inbound + Outbound · {numberMonthlyLabel(item)} · {item.carrier}
+                  </p>
                 </div>
                 <Button type="button" variant="outline" size="sm" loading={busy} onClick={() => onReleaseNumber(item.id)}>
                   Release
@@ -540,7 +558,7 @@ function NumbersTab({
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex min-w-28 flex-1 flex-col gap-1">
             <label htmlFor={areaCodeId} className="text-xs text-muted-foreground">
-              Area code (optional)
+              US area code (optional)
             </label>
             <Input
               id={areaCodeId}
@@ -552,55 +570,77 @@ function NumbersTab({
             />
           </div>
           <Button type="button" variant="primary" size="md" loading={busy} onClick={() => onProvisionDedicated(areaCode)} className="min-h-11">
-            Add dedicated $1/mo number
+            Add dedicated number ($1.15/mo)
           </Button>
         </div>
       </div>
 
-      {demoMode ? null : (
-        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-          <h2 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Verify another personal number</h2>
-          {extraVerifyId === null ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="flex flex-1 flex-col gap-1">
-                <label htmlFor={extraPhoneId} className="text-xs text-muted-foreground">
-                  US/Canada number
-                </label>
-                <Input
-                  id={extraPhoneId}
-                  type="tel"
-                  inputMode="tel"
-                  placeholder="(415) 555-0199"
-                  value={extraPhone}
-                  onChange={(event) => setExtraPhone(event.target.value)}
-                />
-              </div>
-              <Button type="button" variant="outline" size="md" loading={busy} onClick={() => onStartExtraCallerId(extraPhone)} className="min-h-11">
-                Send 6-digit code
-              </Button>
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Verified Caller ID</h2>
+        <p className="text-xs text-muted-foreground">
+          US numbers only. With Twilio as carrier, outbound calls require a dedicated Bluebox number unless your number is also verified in Twilio Outgoing Caller IDs.
+        </p>
+        {verifiedNumbers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No personal Caller ID verified yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {verifiedNumbers.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-ok/40 bg-background p-3">
+                <div className="flex items-center gap-2">
+                  <Tick className="text-ok" />
+                  <div>
+                    <p className="font-semibold text-foreground">{formatPhoneDisplay(item.e164)}</p>
+                    <p className="text-xs text-muted-foreground">Verified Caller ID ✓ · $0/mo</p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Verify a personal US number</h2>
+        {extraVerifyId === null ? (
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-1 flex-col gap-1">
+              <label htmlFor={extraPhoneId} className="text-xs text-muted-foreground">
+                US phone number
+              </label>
+              <Input
+                id={extraPhoneId}
+                type="tel"
+                inputMode="tel"
+                placeholder="(415) 555-0199"
+                value={extraPhone}
+                onChange={(event) => setExtraPhone(event.target.value)}
+              />
             </div>
-          ) : (
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="flex flex-1 flex-col gap-1">
-                <label htmlFor={extraCodeId} className="text-xs text-muted-foreground">
-                  6-digit code
-                </label>
-                <Input
-                  id={extraCodeId}
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={extraCode}
-                  onChange={(event) => setExtraCode(event.target.value)}
-                />
-              </div>
-              <Button type="button" variant="primary" size="md" loading={busy} onClick={() => onConfirmExtraCallerId(extraCode)} className="min-h-11">
-                Confirm Caller ID
-              </Button>
+            <Button type="button" variant="outline" size="md" loading={busy} onClick={() => onStartExtraCallerId(extraPhone)} className="min-h-11">
+              Send 6-digit code
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-1 flex-col gap-1">
+              <label htmlFor={extraCodeId} className="text-xs text-muted-foreground">
+                6-digit code
+              </label>
+              <Input
+                id={extraCodeId}
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                value={extraCode}
+                onChange={(event) => setExtraCode(event.target.value)}
+              />
             </div>
-          )}
-        </div>
-      )}
+            <Button type="button" variant="primary" size="md" loading={busy} onClick={() => onConfirmExtraCallerId(extraCode)} className="min-h-11">
+              Confirm Caller ID
+            </Button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -618,7 +658,7 @@ function PlanTab({
     <section aria-label="Plan and Auto-Refill" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Plan &amp; Auto-Refill</h1>
-        <p className="text-sm text-muted-foreground">One simple Bluebox plan. No hidden tiers, no surprise charges.</p>
+        <p className="text-sm text-muted-foreground">One Bluebox plan. Cloud calls require an active plan; no free cloud call.</p>
       </div>
 
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
@@ -627,7 +667,7 @@ function PlanTab({
           <span className="text-lg font-semibold text-info">$9.99/mo</span>
         </div>
         <p className="text-sm text-muted-foreground">
-          1 free call, then $9.99/mo. Calls that fail on our side always cost $0.
+          $9.99/mo plan required for cloud calls (US numbers only, 1 call at a time). Calls that fail on our side always cost $0.
         </p>
         <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm">
           <span className="text-muted-foreground">Wallet balance</span>
@@ -681,26 +721,6 @@ function PlanTab({
   );
 }
 
-function GatedBanner({ onEnterDemo }: { readonly onEnterDemo: () => void }) {
-  return (
-    <section aria-label="Cloud Phone rollout" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 shadow-md">
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-semibold tracking-wider text-info uppercase">Cloud Phone V2</span>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Parallel Cloud Phone is coming right after V1</h1>
-        <p className="text-sm text-muted-foreground">
-          Cloud Phone calls are currently gated behind <span className="font-mono text-foreground">CLOUD_CALLS_ENABLED</span> while Mac + iPhone V1 launches first.
-        </p>
-      </div>
-      <Button type="button" variant="primary" size="lg" onClick={onEnterDemo} className="min-h-14 w-full text-lg font-semibold">
-        Open interactive preview
-      </Button>
-      <a href="/calls" className="text-center text-sm text-info underline underline-offset-4">
-        Use Mac + iPhone V1 now
-      </a>
-    </section>
-  );
-}
-
 function BottomTabs({
   tab,
   activeCount,
@@ -746,68 +766,7 @@ function BottomTabs({
   );
 }
 
-function appendDemoCalls(
-  prev: ReturnType<typeof createDemoBundle>,
-  ready: readonly { readonly who: string; readonly what: string }[],
-  fromNumber: string,
-  callerName: string,
-  voice: string,
-): ReturnType<typeof createDemoBundle> {
-  const now = Math.floor(Date.now() / 1000);
-  const created: readonly CloudCallRecord[] = ready.map((row, index) => ({
-    id: `demo_out_${String(now)}_${String(index)}`,
-    accountId: "demo_acc",
-    direction: "outbound",
-    carrier: "telnyx",
-    fromNumber,
-    toNumber: row.who,
-    callerName,
-    task: row.what,
-    voice,
-    status: "talking",
-    carrierCallId: `demo_cc_${String(now)}_${String(index)}`,
-    reservedMicros: 900_000,
-    chargedMicros: 0,
-    seconds: 1,
-    maxSeconds: 600,
-    day: Math.floor(now / 86_400),
-    broke: false,
-    ending: false,
-    result: "",
-    createdAt: now,
-    endedAt: null,
-    turns: [{ who: "bluebox", words: naturalOpeningPreview(callerName, row.what), at: now }],
-  }));
-  return {
-    ...prev,
-    calls: {
-      ...prev.calls,
-      calls: [...created, ...prev.calls.calls],
-      summary: { ...prev.calls.summary, activeOutbound: prev.calls.summary.activeOutbound + created.length },
-    },
-  };
-}
-
-function makeDemoDedicated(areaCode: string): AccountPhoneNumber {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    id: `demo_ded_${String(now)}`,
-    accountId: "demo_acc",
-    e164: `+1${areaCode.length === 3 ? areaCode : "415"}5550142`,
-    kind: "dedicated_bluebox",
-    carrier: "telnyx",
-    carrierNumberId: `tn_${String(now)}`,
-    monthlyCents: 100,
-    status: "active",
-    inboundEnabled: true,
-    outboundEnabled: true,
-    isDefault: false,
-    verifiedAt: now,
-    createdAt: now,
-  };
-}
-
-function TopBar({ demoMode, activeCount }: { readonly demoMode: boolean; readonly activeCount: number }) {
+function TopBar({ activeCount }: { readonly activeCount: number }) {
   return (
     <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur">
       <a href="/phone" className="flex items-center gap-2 text-base font-semibold tracking-tight text-foreground no-underline">
@@ -816,9 +775,7 @@ function TopBar({ demoMode, activeCount }: { readonly demoMode: boolean; readonl
       </a>
       <div className="flex items-center gap-2">
         <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground">Not recorded</span>
-        {demoMode ? (
-          <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-semibold text-warn">Preview</span>
-        ) : activeCount > 0 ? (
+        {activeCount > 0 ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-0.5 text-xs font-semibold text-ok">
             <span aria-hidden="true" data-bbx="pulse" className="size-2 rounded-full bg-ok" />
             {String(activeCount)} live
@@ -830,8 +787,6 @@ function TopBar({ demoMode, activeCount }: { readonly demoMode: boolean; readonl
 }
 
 function makeCloudPhoneActions({
-  demoMode,
-  setDemoData,
   loaded,
   resource,
   plan,
@@ -840,8 +795,10 @@ function makeCloudPhoneActions({
   verifiedCallerHint,
   callerName,
   voice,
-  drafts,
-  setDrafts,
+  who,
+  what,
+  setWho,
+  setWhat,
   setTab,
   setExtraVerifyId,
   extraVerifyId,
@@ -849,8 +806,6 @@ function makeCloudPhoneActions({
   setProblem,
   startTransition,
 }: {
-  readonly demoMode: boolean;
-  readonly setDemoData: (updater: (prev: ReturnType<typeof createDemoBundle>) => ReturnType<typeof createDemoBundle>) => void;
   readonly loaded: LoadedWorkspace;
   readonly resource: ReturnType<typeof makeWorkspaceResource>;
   readonly plan: CloudPhonePlanState;
@@ -859,8 +814,10 @@ function makeCloudPhoneActions({
   readonly verifiedCallerHint: string | null;
   readonly callerName: string;
   readonly voice: string;
-  readonly drafts: readonly CallDraft[];
-  readonly setDrafts: (next: readonly CallDraft[]) => void;
+  readonly who: string;
+  readonly what: string;
+  readonly setWho: (next: string) => void;
+  readonly setWhat: (next: string) => void;
   readonly setTab: (next: TabId) => void;
   readonly setExtraVerifyId: (next: string | null) => void;
   readonly extraVerifyId: string | null;
@@ -873,62 +830,38 @@ function makeCloudPhoneActions({
     if (refreshed.kind === "ready") resource.set(refreshed);
   };
 
-  const launchParallelCalls = () => {
-    const ready = drafts.map((row) => ({ who: row.who.trim(), what: row.what.trim() })).filter((row) => row.who !== "" && row.what !== "");
-    if (ready.length === 0) {
+  const launchCall = () => {
+    const cleanWho = who.trim();
+    const cleanWhat = what.trim();
+    if (cleanWho === "" || cleanWhat === "") {
       setProblem("Enter who to call and what to ask.");
       return;
     }
     setProblem("");
     setStatusMessage("");
     const effectiveFrom = selectedFrom !== "" ? selectedFrom : (activeNumbers[0]?.e164 ?? verifiedCallerHint ?? undefined);
-    if (demoMode) {
-      setDemoData((prev) => appendDemoCalls(prev, ready, effectiveFrom ?? "+14155550199", callerName.trim() || "Alex", voice));
-      setDrafts([{ key: `draft_${String(Date.now())}`, who: "", what: "" }]);
-      setTab("live");
-      setStatusMessage(ready.length === 1 ? "Call started." : `Started ${String(ready.length)} calls in parallel.`);
-      return;
-    }
     startTransition(async () => {
-      const replies = await Promise.all(
-        ready.map((row) =>
-          startCloudCall({
-            to: row.who,
-            task: row.what,
-            callerName: callerName.trim(),
-            voice,
-            ...(effectiveFrom === undefined ? {} : { from: effectiveFrom }),
-          }),
-        ),
-      );
-      const failed = replies.find((reply) => !reply.ok);
-      if (failed !== undefined && !failed.ok) setProblem(failed.refusal.message);
-      const succeeded = replies.filter((reply) => reply.ok).length;
-      if (succeeded > 0) {
-        await reloadNow();
-        setDrafts([{ key: `draft_${String(Date.now())}`, who: "", what: "" }]);
-        setTab("live");
-        setStatusMessage(succeeded === 1 ? "Call started." : `Started ${String(succeeded)} calls in parallel.`);
+      const reply = await startCloudCall({
+        to: cleanWho,
+        task: cleanWhat,
+        callerName: callerName.trim(),
+        voice,
+        ...(effectiveFrom === undefined ? {} : { from: effectiveFrom }),
+      });
+      if (!reply.ok) {
+        setProblem(reply.refusal.message);
+        return;
       }
+      await reloadNow();
+      setWho("");
+      setWhat("");
+      setTab("live");
+      setStatusMessage("Call started.");
     });
   };
 
   const handleHangUp = (callId: string) => {
     setProblem("");
-    if (demoMode) {
-      const now = Math.floor(Date.now() / 1000);
-      setDemoData((prev) => ({
-        ...prev,
-        calls: {
-          ...prev.calls,
-          calls: prev.calls.calls.map((call) =>
-            call.id === callId ? { ...call, status: "done", ending: false, endedAt: now, result: "You hung up." } : call,
-          ),
-        },
-      }));
-      setStatusMessage("Call ended.");
-      return;
-    }
     startTransition(async () => {
       const reply = await endCloudCall(callId);
       if (!reply.ok) setProblem(reply.refusal.message);
@@ -941,10 +874,6 @@ function makeCloudPhoneActions({
 
   const handleSendDtmf = (callId: string, digit: string) => {
     setProblem("");
-    if (demoMode) {
-      setStatusMessage(`Sent keypad tone ${digit}.`);
-      return;
-    }
     startTransition(async () => {
       const reply = await sendCloudCallDtmf(callId, digit);
       if (!reply.ok) setProblem(reply.refusal.message);
@@ -955,29 +884,20 @@ function makeCloudPhoneActions({
   const handleProvisionDedicated = (areaCode: string) => {
     setProblem("");
     const cleanArea = areaCode.replace(/\D/g, "").slice(0, 3);
-    if (demoMode) {
-      const created = makeDemoDedicated(cleanArea);
-      setDemoData((prev) => ({ ...prev, numbers: [...prev.numbers, created] }));
-      setStatusMessage(`Dedicated Bluebox number ${formatPhoneDisplay(created.e164)} is active ($1/mo).`);
-      return;
-    }
     startTransition(async () => {
-      const reply = await provisionDedicatedBlueboxNumber({ carrier: "telnyx", ...(cleanArea.length === 3 ? { areaCode: cleanArea } : {}) });
+      const reply = await provisionDedicatedBlueboxNumber(cleanArea.length === 3 ? { areaCode: cleanArea } : {});
       if (!reply.ok) setProblem(reply.refusal.message);
       else {
         await reloadNow();
-        setStatusMessage(`Dedicated Bluebox number ${formatPhoneDisplay(reply.gives.number.e164)} is active ($1/mo).`);
+        setStatusMessage(
+          `Dedicated Bluebox number ${formatPhoneDisplay(reply.gives.number.e164)} is active (${numberMonthlyLabel(reply.gives.number)}).`,
+        );
       }
     });
   };
 
   const handleReleaseNumber = (id: string) => {
     setProblem("");
-    if (demoMode) {
-      setDemoData((prev) => ({ ...prev, numbers: prev.numbers.filter((item) => item.id !== id) }));
-      setStatusMessage("Number released.");
-      return;
-    }
     startTransition(async () => {
       const reply = await releaseCloudPhoneNumber(id);
       if (!reply.ok) setProblem(reply.refusal.message);
@@ -990,7 +910,7 @@ function makeCloudPhoneActions({
 
   const handleStartExtraCallerId = (phone: string) => {
     if (phone.trim() === "") {
-      setProblem("Enter the number to verify.");
+      setProblem("Enter the US phone number to verify.");
       return;
     }
     setProblem("");
@@ -1027,11 +947,6 @@ function makeCloudPhoneActions({
     const nextOn = !plan.keepGoingOn;
     const limit = plan.keepGoingLimitMicros > 0 ? plan.keepGoingLimitMicros : DEFAULT_AUTO_REFILL_LIMIT_MICROS;
     setProblem("");
-    if (demoMode) {
-      setDemoData((prev) => ({ ...prev, plan: { ...prev.plan, keepGoingOn: nextOn } }));
-      setStatusMessage(nextOn ? "Auto-refill ($10) switched on." : "Auto-refill switched off.");
-      return;
-    }
     startTransition(async () => {
       const reply = await setCloudAutoRefill(nextOn, limit);
       if (!reply.ok) setProblem(reply.refusal.message);
@@ -1044,7 +959,7 @@ function makeCloudPhoneActions({
 
   return {
     reloadNow,
-    launchParallelCalls,
+    launchCall,
     handleHangUp,
     handleSendDtmf,
     handleProvisionDedicated,
@@ -1058,13 +973,12 @@ function makeCloudPhoneActions({
 export function CloudPhoneApp({ address }: { readonly address: URL }) {
   const [resource] = useState(makeWorkspaceResource);
   const loaded = useResource(resource);
-  const [demoMode, setDemoMode] = useState(address.searchParams.get("demo") === "1");
-  const [demoData, setDemoData] = useState(() => createDemoBundle());
   const [tab, setTab] = useState<TabId>("call");
   const [callerName, setCallerName] = useState("Alex");
-  const [voice, setVoice] = useState<string>(CLOUD_VOICES[0]);
+  const [voice, setVoice] = useState<string>(CLOUD_VOICES[0]?.id ?? "ready_skylar");
   const [selectedFrom, setSelectedFrom] = useState("");
-  const [drafts, setDrafts] = useState<readonly CallDraft[]>([{ key: "draft_1", who: "", what: "" }]);
+  const [who, setWho] = useState("");
+  const [what, setWhat] = useState("");
   const [extraVerifyId, setExtraVerifyId] = useState<string | null>(null);
   const [verifiedCallerHint, setVerifiedCallerHint] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
@@ -1072,15 +986,13 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
   const [busy, startTransition] = useTransition();
 
   const pairCode = address.searchParams.get("pair") ?? undefined;
-  const allCalls = (demoMode ? demoData.calls : loaded.calls)?.calls ?? [];
+  const allCalls = loaded.calls?.calls ?? [];
   const activeCalls = allCalls.filter(isActiveCall);
   const finishedCalls = allCalls.filter((call) => !isActiveCall(call));
-  const activeNumbers = (demoMode ? demoData.numbers : loaded.numbers).filter((item) => item.status === "active");
-  const plan = demoMode ? demoData.plan : (loaded.plan ?? EMPTY_PLAN);
+  const activeNumbers = loaded.numbers.filter((item) => item.status === "active");
+  const plan = loaded.plan ?? EMPTY_PLAN;
 
   const actions = makeCloudPhoneActions({
-    demoMode,
-    setDemoData,
     loaded,
     resource,
     plan,
@@ -1089,8 +1001,10 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
     verifiedCallerHint,
     callerName,
     voice,
-    drafts,
-    setDrafts,
+    who,
+    what,
+    setWho,
+    setWhat,
     setTab,
     setExtraVerifyId,
     extraVerifyId,
@@ -1099,21 +1013,9 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
     startTransition,
   });
 
-  const enterDemo = () => {
-    setDemoData(createDemoBundle(verifiedCallerHint ?? "+14155550199"));
-    setDemoMode(true);
-    setProblem("");
-    setStatusMessage("Interactive Cloud Phone preview active. No real carrier calls or charges.");
-  };
-
   const handleSignedIn = (verified: PhoneAuthVerifyResult, dedicated?: AccountPhoneNumber) => {
     setVerifiedCallerHint(verified.verifiedCallerId);
-    setStatusMessage(`Signed in · Your number ${formatPhoneDisplay(verified.verifiedCallerId)} is verified for Caller ID ✓`);
-    if (demoMode) {
-      const base = createDemoBundle(verified.verifiedCallerId);
-      setDemoData(dedicated === undefined ? base : { ...base, numbers: [...base.numbers, dedicated] });
-      return;
-    }
+    setStatusMessage(`Signed in as ${formatPhoneDisplay(verified.verifiedCallerId)}.`);
     startTransition(async () => {
       const next = await loadCloudPhoneState(new AbortController().signal);
       if (next.kind === "ready" && dedicated !== undefined && !next.numbers.some((item) => item.id === dedicated.id)) {
@@ -1124,20 +1026,26 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
     });
   };
 
-  const showWorkspace = demoMode || loaded.kind === "ready";
+  if (loaded.kind === "gated") {
+    return <GatedScreen />;
+  }
+  if (loaded.kind === "sign-in" && !loaded.phoneSmsAuthOpen) {
+    return <EmailSignInScreen />;
+  }
+
+  const showWorkspace = loaded.kind === "ready";
   return (
     <div data-cloud-phone="" className="min-h-dvh bg-background text-foreground">
       <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col">
-        <TopBar demoMode={demoMode} activeCount={activeCalls.length} />
+        <TopBar activeCount={activeCalls.length} />
         <main className="flex flex-1 flex-col gap-4 px-4 pt-5 pb-24">
-          {!demoMode && loaded.kind === "loading" ? (
+          {loaded.kind === "loading" ? (
             <div role="status" className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
               Loading Cloud Phone…
             </div>
           ) : null}
-          {!demoMode && loaded.kind === "gated" ? <GatedBanner onEnterDemo={enterDemo} /> : null}
-          {!demoMode && loaded.kind === "sign-in" ? (
-            <PhoneSignIn agentPairCode={pairCode} onSignedIn={handleSignedIn} onPreview={enterDemo} />
+          {loaded.kind === "sign-in" && loaded.phoneSmsAuthOpen ? (
+            <PhoneSignIn agentPairCode={pairCode} onSignedIn={handleSignedIn} />
           ) : null}
           {showWorkspace ? (
             <>
@@ -1151,26 +1059,23 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
                 <CallDialerTab
                   callerName={callerName}
                   onCallerName={setCallerName}
-                  drafts={drafts}
-                  onAddDraft={() =>
-                    setDrafts((prev) => [...prev, { key: `draft_${String(prev.length + 1)}_${String(Date.now())}`, who: "", what: prev[0]?.what ?? "" }])
-                  }
-                  onUpdateDraft={(key, patch) => setDrafts((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)))}
-                  onRemoveDraft={(key) => setDrafts((prev) => (prev.length <= 1 ? prev : prev.filter((row) => row.key !== key)))}
+                  who={who}
+                  onWho={setWho}
+                  what={what}
+                  onWhat={setWhat}
                   voice={voice}
                   onVoice={setVoice}
                   activeNumbers={activeNumbers}
                   selectedFrom={selectedFrom}
                   onSelectFrom={setSelectedFrom}
                   busy={busy}
-                  onSubmit={actions.launchParallelCalls}
+                  onSubmit={actions.launchCall}
                 />
               ) : null}
               {tab === "live" ? (
                 <LiveCallsTab
                   activeCalls={activeCalls}
                   finishedCalls={finishedCalls}
-                  demoMode={demoMode}
                   busy={busy}
                   onRefresh={() => startTransition(actions.reloadNow)}
                   onNewCall={() => setTab("call")}
@@ -1181,7 +1086,6 @@ export function CloudPhoneApp({ address }: { readonly address: URL }) {
               {tab === "numbers" ? (
                 <NumbersTab
                   activeNumbers={activeNumbers}
-                  demoMode={demoMode}
                   busy={busy}
                   onProvisionDedicated={actions.handleProvisionDedicated}
                   onReleaseNumber={actions.handleReleaseNumber}

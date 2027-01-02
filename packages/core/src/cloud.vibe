@@ -298,6 +298,7 @@ export interface DeskView {
   readonly listeningOpen: boolean
   readonly freeOpen: boolean
   readonly callsOpen?: boolean
+  readonly phoneSignInOpen?: boolean
   readonly dayTotal: number
   readonly dayLimit: number
   readonly free: { readonly limit: number; readonly spent: number; readonly running: number; readonly calls: number }
@@ -345,6 +346,7 @@ export interface OwnLinkView {
 }
 
 export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen" | "freeOpen" | "callsOpen"
+export type DeskDoorSwitch = DeskSwitch | "phoneSignInOpen"
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }
@@ -445,7 +447,7 @@ export interface PersonCalls {
 export interface OwnerCalls {
   readonly "GET /api/cloud/desk": { readonly asks: null; readonly gives: DeskView }
   readonly "POST /api/cloud/desk/switch": {
-    readonly asks: { readonly name: DeskSwitch; readonly on: boolean }
+    readonly asks: { readonly name: DeskDoorSwitch; readonly on: boolean }
     readonly gives: DeskView
   }
   readonly "POST /api/cloud/desk/day-limit": { readonly asks: { readonly micros: number }; readonly gives: DeskView }

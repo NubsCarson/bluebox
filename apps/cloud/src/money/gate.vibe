@@ -16,6 +16,7 @@ export interface DeskRow {
   readonly listeningOpen: boolean
   readonly freeOpen: boolean
   readonly callsOpen: boolean
+  readonly phoneSignInOpen: boolean
   readonly freeLimit: number
   readonly day: number
   readonly dayTotal: number
@@ -33,6 +34,7 @@ export function deskFrom(row: Readonly<Record<string, number>> | null | undefine
     listeningOpen: row?.listening_open === 1,
     freeOpen: row?.free_open === 1,
     callsOpen: row?.calls_open === 1,
+    phoneSignInOpen: row?.phone_sign_in_open === 1,
     freeLimit: row?.free_limit ?? 0,
     day: row?.day ?? 0,
     dayTotal: row?.day_total ?? 0,
