@@ -46,6 +46,32 @@ const EXAMPLES: Readonly<Partial<Record<McpToolName, Readonly<Record<string, unk
   contacts_search: { query: "Mom" },
 }
 
+// The short name that an app shows for a tool, such as in the list of what an agent may use.
+const TITLES: Readonly<Record<McpToolName, string>> = {
+  setup_next: "Get this Mac ready for calls",
+  voice_list: "List the voices",
+  voice_speak: "Speak a text out loud",
+  voice_transcribe: "Write down what was said",
+  voice_clone: "Copy the person's own voice",
+  place_find: "Find the number of a business",
+  call_start: "Call somebody",
+  call_rehearse: "Practise a call",
+  call_prepare: "Write a call down for later",
+  call_dial: "Start a prepared call",
+  call_status: "See how the call is going",
+  calls_list: "List earlier calls",
+  call_read: "Read the words of a call",
+  calls_delete: "Delete earlier calls",
+  pick_up: "Answer the person's own phone",
+  plan_status: "See what is left of the plan",
+  call_hangup: "Hang up",
+  call_relay_poll: "Hear the running call",
+  call_relay_reply: "Say something in the running call",
+  policy_status: "See the last tries to call",
+  numbers_list: "Show the address book",
+  contacts_search: "Look up a contact",
+}
+
 const CALL_MODE_ENUM = ["Rehearsal", "MacContinuity", "Carrier"] as const
 const VOICE_ACCESS_ENUM = ["VoicePublic", "VoicePrivate"] as const
 const VOICE_FORMAT_ENUM = ["wav", "raw", "mp3"] as const
@@ -407,8 +433,9 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
 
 export const MCP_SDK_TOOLS: readonly Tool[] = MCP_TOOL_DEFINITIONS.map((tool) => ({
   name: tool.name,
+  title: TITLES[tool.name],
   description: tool.description,
-  annotations: tool.annotations,
+  annotations: { title: TITLES[tool.name], ...tool.annotations },
   inputSchema: tool.inputSchema as Tool["inputSchema"],
 }))
 
