@@ -5,7 +5,6 @@ import SwiftUI
 
 public struct RootView: View {
     @Bindable var store: BlueboxStore
-    @Environment(\.openURL) private var openURL
 
     public init(store: BlueboxStore) {
         self.store = store
@@ -15,7 +14,10 @@ public struct RootView: View {
         ZStack(alignment: .top) {
             BlueboxTheme.obsidian.ignoresSafeArea()
 
-            if !store.state.session.isSignedIn {
+            if store.isBootstrapping && !store.state.session.isSignedIn {
+                bootstrappingView
+                    .transition(.opacity)
+            } else if !store.state.session.isSignedIn {
                 PhoneSignInView(store: store)
                     .transition(.opacity)
             } else {
@@ -23,22 +25,35 @@ public struct RootView: View {
                     .transition(.opacity)
             }
 
-            if let banner = activeBanner {
-                bannerOverlay(message: banner.message, isError: banner.isError)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(50)
+            VStack(spacing: 8) {
+                if let banner = activeBanner {
+                    bannerOverlay(message: banner.message, isError: banner.isError)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else if let issue = store.connectionIssue, !issue.isEmpty, store.state.session.isSignedIn {
+                    quietConnectionPill(issue)
+                        .transition(.opacity)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .zIndex(50)
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: store.state.session.isSignedIn)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: store.bannerError)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: store.bannerSuccess)
-        .onChange(of: store.pendingCheckoutURL) { _, url in
-            guard let url else { return }
-            openURL(url)
-            store.pendingCheckoutURL = nil
+        .animation(.easeInOut(duration: 0.2), value: store.connectionIssue)
+    }
+
+    private var bootstrappingView: some View {
+        VStack(spacing: 16) {
+            BlueboxMark(size: 62)
+            ProgressView()
+                .tint(BlueboxTheme.electricBlueGlow)
+            Text("Connecting to Bluebox…")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(BlueboxTheme.creamMuted)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var mainTabs: some View {
@@ -58,7 +73,7 @@ public struct RootView: View {
 
             NumbersAndPlanView(store: store)
                 .tabItem {
-                    Label("Numbers", systemImage: "person.crop.circle.badge.checkmark")
+                    Label("Account", systemImage: "person.crop.circle.badge.checkmark")
                 }
                 .tag(AppTab.numbers)
         }
@@ -75,24 +90,58 @@ public struct RootView: View {
         return nil
     }
 
+    private func quietConnectionPill(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.exclamationmark")
+                .foregroundStyle(BlueboxTheme.callerAmber)
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(BlueboxTheme.creamMuted)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(BlueboxTheme.obsidianElevated, in: Capsule())
+        .overlay { Capsule().strokeBorder(BlueboxTheme.hairline, lineWidth: 1) }
+    }
+
     private func bannerOverlay(message: String, isError: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? BlueboxTheme.hangupRed : BlueboxTheme.verifiedGreen)
-            Text(message)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(BlueboxTheme.cream)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                store.clearBanners()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(BlueboxTheme.creamMuted)
-                    .padding(6)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(isError ? BlueboxTheme.hangupRed : BlueboxTheme.verifiedGreen)
+                Text(message)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(BlueboxTheme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    store.clearBanners()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(BlueboxTheme.creamMuted)
+                        .padding(6)
+                }
+                .accessibilityLabel("Dismiss")
             }
-            .accessibilityLabel("Dismiss")
+
+            if isError, let action = store.recoveryAction {
+                switch action {
+                case .getDedicatedNumber:
+                    Button {
+                        store.clearBanners()
+                        store.selectedTab = .numbers
+                    } label: {
+                        Label("Set Up Dedicated Bluebox Number", systemImage: "phone.badge.plus")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(BlueboxTheme.electricBlue, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
