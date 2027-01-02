@@ -12,6 +12,7 @@ import { initCommand } from "./init.ts";
 import { keyCommand } from "./key.ts";
 import { mcpCommand } from "./mcp.ts";
 import { numbersCommand } from "./numbers.ts";
+import { openCommand } from "./open.ts";
 import { pairCommand } from "./pair.ts";
 import { pickUpCommand } from "./pick-up.ts";
 import { policyCommand } from "./policy.ts";
@@ -26,6 +27,7 @@ export const commands: readonly RegisteredCommand[] = [
   initCommand,
   keyCommand,
   serveCommand,
+  openCommand,
   consoleCommand,
   setupCommand,
   doCommand,

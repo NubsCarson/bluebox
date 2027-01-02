@@ -68,7 +68,7 @@ describe("Running Bluebox yourself", () => {
         });
       };
       const first = install("one");
-      expect(first).toContain(`${home}/.local/bin/bluebox console\n`);
+      expect(first).toContain(`${home}/.local/bin/bluebox open\n`);
       expect(first).toContain(`${home}/.local/bin/bluebox do setup_next\n`);
       expect(first).not.toContain("This was an update");
       onA("Linux");

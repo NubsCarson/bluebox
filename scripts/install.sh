@@ -185,7 +185,7 @@ END
   else
     say "An AI agent stops here and tells its person: Bluebox belongs on a Mac with an iPhone, and the same line installs it there. Here nobody can be called, and nothing has to be set up."
   fi
-  say "A person without an agent starts with: $BIN_DIR/bluebox serve, and then in a second window: $BIN_DIR/bluebox console"
+  say "A person without an agent starts with: $BIN_DIR/bluebox open"
 }
 
 main "$@"
