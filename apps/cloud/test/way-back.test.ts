@@ -229,6 +229,69 @@ describe("Bringing the database back", () => {
     }
   }, 180_000);
 
+  test("keeps the apps and the numbers that came since then, and lets no app in that a person sent away and no number back that was returned", async () => {
+    const [then, today] = [path.join(home, "then"), path.join(home, "back")];
+    const before = String(now - 2 * HOUR);
+    const later = String(now - 60);
+    const app = (id: string, at: string) => `INSERT INTO mcp_oauth_clients (id, name, redirect_uris, auth_method, surface, kind, created_at) VALUES ('${id}', 'App', '[]', 'none', 'full', 'dcr', ${at})`;
+    const number = (id: string, e164: string, at: string) =>
+      `INSERT INTO cloud_phone_numbers (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, verified_at, created_at) VALUES ('${id}', 'acc_ann', '${e164}', 'dedicated_bluebox', 'telnyx', '${id}', 100, 'active', ${at}, ${at})`;
+    rows(
+      [
+        app("app_then", before),
+        `INSERT INTO mcp_oauth_grants (id, client_id, account_id, scopes, resource, created_at, expires_at) VALUES ('grt_then', 'app_then', 'acc_ann', '[]', '', ${before}, 4000000000)`,
+        `INSERT INTO mcp_oauth_tokens (hash, kind, grant_id, client_id, resource, scopes, created_at, expires_at) VALUES ('token', 'refresh', 'grt_then', 'app_then', '', '[]', ${before}, 4000000000)`,
+        number("num_kept", "+14155550141", before),
+        number("num_returned", "+14155550142", before),
+        number("num_leaving", "+14155550143", before),
+      ].join(";"),
+    );
+    fs.rmSync(then, { recursive: true, force: true });
+    fs.cpSync(today, then, { recursive: true });
+    rows(
+      [
+        `UPDATE mcp_oauth_grants SET revoked_at = ${later}`,
+        app("app_new", later),
+        `UPDATE cloud_phone_numbers SET status = 'released', released_at = ${later} WHERE id = 'num_returned'`,
+        `UPDATE cloud_phone_numbers SET status = 'pending', release_requested_at = ${later} WHERE id = 'num_leaving'`,
+        number("num_new", "+14155550142", later),
+      ].join(";"),
+    );
+    said.length = 0;
+    expect(await script.restoreAt(tools(), { at: new Date((now - HOUR) * 1000).toISOString() }, placeAt("back"))).toBe(true);
+    expect(rows("SELECT (SELECT COUNT(*) FROM mcp_oauth_grants) AS grants, (SELECT COUNT(*) FROM mcp_oauth_tokens) AS tokens")).toEqual([{ grants: 0, tokens: 0 }]);
+    expect(rows("SELECT id FROM mcp_oauth_clients ORDER BY id")).toEqual([{ id: "app_new" }, { id: "app_then" }]);
+    expect(rows("SELECT id, status, released_at IS NOT NULL AS gone FROM cloud_phone_numbers ORDER BY id")).toEqual([
+      { id: "num_kept", status: "active", gone: 0 },
+      { id: "num_leaving", status: "pending", gone: 0 },
+      { id: "num_new", status: "active", gone: 0 },
+      { id: "num_returned", status: "released", gone: 1 },
+    ]);
+    for (const line of ["numbers returned since then: 2. They stay returned.", "new AI apps that asked to connect since then: 1. They are kept.", "new phone numbers since then: 1. They are kept."]) {
+      expect(said.join("\n")).toContain(line);
+    }
+  }, 180_000);
+
+  test("fills an empty database from a copy that is older than the newest tables", async () => {
+    const old = await startCloud({}, "0017");
+    try {
+      const { DB: db, BACKUP: store } = old.env;
+      if (store === undefined) throw new Error("There is no store");
+      const names = fs.readdirSync(path.join(CLOUD, "migrations")).filter((name) => name < "0018").sort();
+      await db.prepare("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)").run();
+      await db.batch(names.map((name) => db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").bind(name)));
+      await addAccount(old.env, "acc_early", "early@example.com");
+      const copy = await writeBackup(db, store, now);
+      const files = new Map(await Promise.all(["list.json", ...copy.pieces].map(async (piece) => [piece, (await (await store.get(`${copy.folder}/${piece}`))?.text()) ?? ""] as const)));
+      const where = placeAt("from-an-old-copy");
+      const withCopy: Tools = { ...tools(), wrangler: (args) => (args[0] === "r2" ? (files.get((args[3] ?? "").split("/").at(-1) ?? "") ?? "") : realWrangler(args)) };
+      expect(await script.restoreFrom(withCopy, { from: copy.folder }, () => where, [])).toBe(true);
+      expect(rows("SELECT id, (SELECT COUNT(*) FROM mcp_oauth_clients) AS apps, (SELECT stopped FROM desk) AS stopped FROM accounts", "from-an-old-copy")).toEqual([{ id: "acc_early", apps: 0, stopped: 1 }]);
+    } finally {
+      await old.close();
+    }
+  }, 180_000);
+
   test("brings back no switch that somebody turned since then: keep going, the count of the month, holds, stops and the owner's own page", async () => {
     const [then, today] = [path.join(home, "then"), path.join(home, "back")];
     const before = String(now - 2 * HOUR);

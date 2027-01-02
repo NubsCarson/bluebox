@@ -3,7 +3,7 @@ export interface Column {
   readonly key: number;
 }
 
-const NOT_KEPT: ReadonlySet<string> = new Set(["sessions", "sign_in_codes", "passkey_challenges", "key_codes", "tries", "waste", "voice_samples", "free_work", "customer_letters"]);
+const NOT_KEPT: ReadonlySet<string> = new Set(["sessions", "sign_in_codes", "passkey_challenges", "key_codes", "tries", "waste", "voice_samples", "free_work", "customer_letters", "mcp_oauth_auth_requests", "mcp_oauth_codes", "mcp_oauth_tokens", "mcp_oauth_grants"]);
 
 export const OUR_PARTS = `SELECT type, name, sql FROM sqlite_master
   WHERE sql IS NOT NULL AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid`;

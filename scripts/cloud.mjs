@@ -178,22 +178,29 @@ export function backups(tools, store = STORE) {
 const SINCE = {
   accounts: "created_at", projects: "created_at", customers: undefined, orders: "created_at", passkeys: "created_at",
   api_keys: "created_at", links: "created_at", voices: "created_at", line: undefined, never_call: "added_at", never_said: "added_at", took_away: "at",
+  mcp_oauth_clients: "created_at", cloud_phone_numbers: "created_at",
 };
 
 const THE_LINE = "the line";
 const IT_TAKES = "It takes some minutes, and nobody can work in that time.";
 
-const removals = (since) => ({
+const removals = (since, has) => ({
   "accounts closed": `SELECT 'UPDATE accounts SET email = NULL, closed_at = ' || closed_at || ', email_mark = ' || quote(email_mark) || ' WHERE id = ' || quote(id) || ';' AS command FROM accounts WHERE closed_at >= ${since}`,
   "passkeys removed": `SELECT 'UPDATE passkeys SET name = ' || quote(name) || ', public_key = ' || quote(public_key) || ', removed_at = ' || removed_at || ' WHERE id = ' || quote(id) || ';' AS command FROM passkeys WHERE removed_at >= ${since}`,
   "keys removed": `SELECT 'UPDATE api_keys SET name = ' || quote(name) || ', removed_at = ' || removed_at || ' WHERE id = ' || quote(id) || ';' AS command FROM api_keys WHERE removed_at >= ${since}`,
   "links removed": `SELECT 'UPDATE links SET name = '''', code_hash = NULL, code_expires_at = NULL, key_hash = NULL, removed_at = ' || removed_at || ' WHERE id = ' || quote(id) || ';' AS command FROM links WHERE removed_at >= ${since}`,
   [THE_LINE]: "SELECT 'DELETE FROM line;' AS command",
   "voices removed": `SELECT 'UPDATE voices SET name = ' || quote(name) || ', removed_at = ' || removed_at || ', provider_gone_at = ' || quote(provider_gone_at) || ' WHERE id = ' || quote(id) || ';' AS command FROM voices WHERE removed_at >= ${since} OR provider_gone_at >= ${since}`,
+  ...(has("cloud_phone_numbers") && {
+    "numbers returned": `SELECT 'UPDATE cloud_phone_numbers SET status = ' || quote(status) || ', released_at = ' || quote(released_at) || ', release_requested_at = ' || quote(release_requested_at) || ', is_default = 0, inbound_enabled = 0, outbound_enabled = 0 WHERE id = ' || quote(id) || ';' AS command FROM cloud_phone_numbers WHERE released_at >= ${since} OR release_requested_at >= ${since}`,
+  }),
 });
+
+const hasTable = (columns) => (table) => columns.some(({ tableName }) => tableName === table);
 
 const NEW_ONES = {
   never_call: "numbers that are never called again", never_said: "words of somebody who wants no calls", took_away: "mailboxes that want no mail",
+  mcp_oauth_clients: "AI apps that asked to connect", cloud_phone_numbers: "phone numbers",
 };
 
 const NOT_A_SETTING = new Set(["id", "stopped", "day", "day_total"]);
@@ -223,9 +230,9 @@ UPDATE projects SET name = '' WHERE account_id IN (SELECT id FROM accounts WHERE
 
 function whatChangedSince(tools, since, where) {
   const commandsOf = (command) => askDatabase(tools, command, where).map((row) => row.command);
-  const gone = Object.entries(removals(since)).map(([what, command]) => ({ what, commands: commandsOf(command) }));
   const columns = askDatabase(tools, OUR_COLUMNS, where);
-  const came = Object.keys(SINCE).map((table) => ({ table, commands: commandsOf(cameSince(columns, table, since)) }));
+  const gone = Object.entries(removals(since, hasTable(columns))).map(([what, command]) => ({ what, commands: commandsOf(command) }));
+  const came = Object.keys(SINCE).filter(hasTable(columns)).map((table) => ({ table, commands: commandsOf(cameSince(columns, table, since)) }));
   const [{ used }] = askDatabase(tools, `SELECT COALESCE(SUM(amount), 0) AS used FROM wallet_lines WHERE kind = 'finish' AND at >= ${since}`, where);
   return { gone, came, used, chosen: whatPeopleChose(tools, columns, commandsOf, where) };
 }
@@ -241,8 +248,8 @@ function whatPeopleChose(tools, columns, commandsOf, where) {
 
 function takenAwaySince(tools, since, where) {
   const columns = askDatabase(tools, OUR_COLUMNS, where);
-  const gone = Object.entries(removals(since)).filter(([what]) => what !== THE_LINE).map(([, command]) => command);
-  const never = Object.keys(NEW_ONES).map((table) => cameSince(columns, table, since));
+  const gone = Object.entries(removals(since, hasTable(columns))).filter(([what]) => what !== THE_LINE).map(([, command]) => command);
+  const never = Object.keys(NEW_ONES).filter(hasTable(columns)).map((table) => cameSince(columns, table, since));
   return [...gone, ...never].flatMap((command) => askDatabase(tools, command, where)).map(({ command }) => command);
 }
 
@@ -379,7 +386,7 @@ export async function restoreAt(tools, { at, exactly = false }, where) {
   }
   tools.say("  Payments since then are read again from Stripe by themselves, within ten minutes.");
   if (moment < Date.now() - STRIPE_LOOKS_BACK_MS) tools.say("  WARNING: only the payments of the last seven days are read again by themselves. Look up older ones in Stripe.");
-  tools.say("  Everybody signs in again. Everything stays stopped until you say go-on.");
+  tools.say("  Everybody signs in again and connects their AI apps again. Everything stays stopped until you say go-on.");
   if (!(await sure(tools, "restore", IT_TAKES))) return false;
   const commandsOf = ({ gone, came, chosen }) => [...gone, ...came, chosen].flatMap(({ commands }) => commands);
   return setOut(tools, { line, to, exactly, word: "restore" }, () => commandsOf(read()), where);
@@ -415,6 +422,7 @@ export async function restoreFrom(tools, { from }, whereNow, store = STORE) {
   const [found] = askDatabase(tools, `SELECT ${Object.keys(rows).map((table) => `(SELECT COUNT(*) FROM "${table}") AS "${table}"`).join(", ")}`, where);
   const short = Object.entries(rows).filter(([table, count]) => (table === "wallet_lines" ? found[table] > count : found[table] !== count));
   if (short.length > 0) throw new Error(`The copy did not arrive whole: ${short.map(([table, count]) => `${table} has ${found[table]} of ${count}`).join(", ")}. Nothing uses it yet.`);
+  tools.wrangler(["d1", "migrations", "apply", "DB", ...flagsOf(where)]);
   runFile(tools, `${KEEP_IS_OFF}\n${AFTERWARDS}`, where);
   fs.rmSync(noteFile(tools), { force: true });
   tools.say("The database is filled, and everything is stopped. Now connect the service to it: node scripts/cloud.mjs publish. Then: node scripts/cloud.mjs go-on");
