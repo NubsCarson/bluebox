@@ -3,7 +3,7 @@
 Somebody who has an iPhone and a Mac with an Apple chip and macOS 14.4 or newer pastes one line into the agent they already use. The agent installs Bluebox, leads them through five small steps, and from then on "call Luigi's and get me a table for 4" is enough. The rules behind this are in [`spec/core/agents.md`](../spec/core/agents.md), and the words that every agent gets are in [`skills/bluebox/SKILL.md`](../skills/bluebox/SKILL.md).
 
 ```text
-Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://blueboxphone.com/install.sh | sh
+Install Bluebox, so that you can make phone calls for me. Run this, then do what it says: curl -fsSL https://raw.githubusercontent.com/NubsCarson/bluebox/main/scripts/install.sh | sh
 ```
 
 The line connects the agent that ran it, and no other. In the same chat the agent goes on through its shell (`~/.local/bin/bluebox do <tool>`). From its next start on it has the tools themselves.
