@@ -175,7 +175,7 @@ describe("the packages for the agents", () => {
     const skill = text("skills/bluebox/SKILL.md");
     expect(skill).not.toMatch(INSTALLS_FROM_THE_NET);
     expect(skill).toContain(`\`${IN_THE_MAC_APP}\``);
-    expect(skill).toContain("send the person to https://blueboxphone.com/get");
+    expect(skill).toContain("give the person this page: https://blueboxphone.com/get");
     expect(skill).toContain("For a business, look up its phone number first and pass the number");
   });
 
