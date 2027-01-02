@@ -525,6 +525,21 @@ describe("Bluebox Cloud Remote MCP + OAuth 2.1 (ChatGPT / Claude / Codex / Antig
     );
     expect((callEnd.body.result as { readonly structuredContent: { readonly ok: boolean } }).structuredContent.ok).toBe(true);
 
+    const oauthBuyNum = await cloud.fetch("/v1/numbers/dedicated", {
+      method: "POST",
+      headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" },
+      body: JSON.stringify({ area_code: "415" }),
+    });
+    expect(oauthBuyNum.status).toBe(403);
+    expect(((await oauthBuyNum.json()) as { readonly error: string }).error).toBe("NOT_ALLOWED");
+
+    const oauthDelNum = await cloud.fetch("/v1/numbers/num_chatgpt_ver", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${tokens.access_token}` },
+    });
+    expect(oauthDelNum.status).toBe(403);
+    expect(((await oauthDelNum.json()) as { readonly error: string }).error).toBe("NOT_ALLOWED");
+
     const consentsRes = await cloud.fetch("/oauth/consents", { headers: { cookie: `__Host-bluebox=${sessionCookie}` } });
     expect(consentsRes.status).toBe(200);
     expect(await consentsRes.text()).toContain("ChatGPT");

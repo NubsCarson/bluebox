@@ -1,11 +1,13 @@
 // spec/call/index.md, "Story: Hear at once who calls and why, and read in one sentence what came out"; spec/cloud/money.md, "Story: Pay first, then use"
 import { DurableObject } from "cloudflare:workers"
-import { base64Decode, base64Encode, sha256Hex } from "@bluebox/core"
+import { base64Decode, base64Encode, saysNeverCallAgain, sha256Hex } from "@bluebox/core"
 import type { Message } from "../brain/brain-service.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { settleCall } from "./book.vibe"
+import { readDesk } from "../money/gate.vibe"
+import { readWallet } from "../money/wallet.vibe"
+import { recordNeverCallFromCloudCall, settleCall } from "./book.vibe"
 import { CARRIER_CALL_ID, DTMF_DIGITS, carrierByKind, type CarrierKind } from "./carrier.vibe"
 import { LISTENING, PHONE_RATE, dtmfMulaw8k, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
 import {
@@ -48,6 +50,7 @@ interface LiveCallState {
   readonly accountId: string
   readonly direction: CallDirection
   readonly carrier: CarrierKind
+  readonly toNumber: string
   readonly callerName: string
   readonly task: string
   readonly voice: string
@@ -255,6 +258,7 @@ export class CallRoom extends DurableObject<Env> {
       readonly accountId: string
       readonly direction: CallDirection
       readonly carrier: CarrierKind
+      readonly toNumber: string
       readonly callerName: string
       readonly task: string
       readonly voice: string
@@ -264,7 +268,7 @@ export class CallRoom extends DurableObject<Env> {
       readonly ending: number
     }>(
       this.env.DB,
-      `SELECT id, account_id AS accountId, direction, carrier, caller_name AS callerName, task, voice,
+      `SELECT id, account_id AS accountId, direction, carrier, to_number AS toNumber, caller_name AS callerName, task, voice,
          secret_hash AS secretHash, carrier_call_id AS carrierCallId, max_seconds AS maxSeconds, ending
        FROM cloud_calls WHERE id = ? AND status IN ('starting', 'ringing')`,
       id,
@@ -296,6 +300,7 @@ export class CallRoom extends DurableObject<Env> {
       accountId: row.accountId,
       direction: row.direction,
       carrier: row.carrier,
+      toNumber: row.toNumber,
       callerName: row.callerName,
       task: row.task,
       voice: row.voice,
@@ -335,6 +340,19 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #respondToSpeech(live: LiveCallState, heard: string): void!Refused {
     try this.#writeTurn(live, "them", heard)
+    if (live.direction === "outbound" && saysNeverCallAgain(heard)) {
+      try recordNeverCallFromCloudCall(this.env, live.accountId, live.toNumber, nowSeconds())
+      try this.#saveResult(live, "They asked not to be called again. Bluebox added this number to the never-call list.")
+      try this.#say(live, "Understood, we won't call this number again. Goodbye.", true)
+      return
+    }
+    const desk = try readDesk(this.env.DB)
+    const wallet = try readWallet(this.env.DB, live.accountId)
+    if (desk.stopped || wallet.stopped || wallet.frozen || wallet.payments.some((payment) => payment.disputed)) {
+      try this.#saveResult(live, "The call was stopped.")
+      try this.#say(live, GOODBYE, true)
+      return
+    }
     if (this.#turns.length >= MAX_CALL_TURNS) {
       try this.#saveResult(live, "The call reached the turn limit and ended politely.")
       try this.#say(live, GOODBYE, true)
@@ -459,15 +477,10 @@ export class CallRoom extends DurableObject<Env> {
       this.#broke = false
       return
     }
-    const blueboxTurns = this.#turns.filter((turn) => turn.who === "bluebox").length
-    const conversed = blueboxTurns >= 2 && this.#startedTalkingAt > 0
-    const elapsed = conversed ? Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt)) : 0
     const done = settleCall(
       this.env,
       live.id,
-      conversed
-        ? { seconds: elapsed, status: "done", result: "The call ended early after speaking.", broke: false }
-        : { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true },
+      { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true },
       nowSeconds(),
     )
     this.#broke = await runPromise(done).then(() => false, () => true)
@@ -484,7 +497,7 @@ export class CallRoom extends DurableObject<Env> {
   effect #finishCleanClose(): void!! {
     try this.#markEnding()
     const live = this.#live
-    if (live !== undefined && !this.#broke && live.direction === "inbound" && live.carrier === "twilio" && this.#startedTalkingAt > 0) {
+    if (live !== undefined && !this.#broke && live.carrier === "twilio" && this.#startedTalkingAt > 0) {
       const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
       try settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call ended." }, nowSeconds())
     }

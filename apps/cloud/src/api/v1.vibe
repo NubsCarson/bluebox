@@ -113,7 +113,7 @@ effect function getHealth(asked: Asked): Response!Refused {
         brain: !desk.stopped && desk.speakingOpen && hasBrain(env),
         find: !desk.stopped && desk.speakingOpen && env.PLACES !== undefined,
         cloud_calls: callsOpen,
-        phone_sms_auth: !desk.stopped && callsCarrierReady(env),
+        phone_sms_auth: !desk.stopped && desk.phoneSignInOpen && callsCarrierReady(env),
         remote_mcp: !desk.stopped,
       },
       endpoints: {
@@ -221,6 +221,12 @@ effect function getV1Numbers(asked: Asked): Response!Refused {
 effect function postV1DedicatedNumber(asked: Asked): Response!Refused {
   try requireCallsFlag(asked)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  if (principal.authKind === "oauth") {
+    throw new Refused({
+      code: "NOT_ALLOWED",
+      why: "Connected assistants cannot buy phone numbers. Add a number in https://app.blueboxphone.com/phone or with an API key.",
+    })
+  }
   const fields = try readFields(asked.request)
   const carrier = typeof fields.carrier === "string" ? parseCarrierKind(fields.carrier) : undefined
   const rawArea = typeof fields.area_code === "string" ? fields.area_code : typeof fields.areaCode === "string" ? fields.areaCode : undefined
@@ -237,6 +243,12 @@ effect function postV1DedicatedNumber(asked: Asked): Response!Refused {
 effect function deleteV1Number(asked: Asked): Response!Refused {
   try requireCallsFlag(asked)
   const principal = try resolveApiPrincipal(asked, "bluebox:call")
+  if (principal.authKind === "oauth") {
+    throw new Refused({
+      code: "NOT_ALLOWED",
+      why: "Connected assistants cannot delete phone numbers. Manage numbers in https://app.blueboxphone.com/phone or with an API key.",
+    })
+  }
   try releaseAccountNumber(asked.env, principal.accountId, asked.params.id ?? "", asked.now)
   return json(200, { ok: true })
 }
