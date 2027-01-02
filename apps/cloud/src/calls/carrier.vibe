@@ -10,10 +10,11 @@ export type CarrierKind = "telnyx" | "twilio"
 export const CARRIER_CALL_ID = /^[A-Za-z0-9:._-]{2,128}$/
 export const DTMF_DIGITS = /^[0-9*#ABCDwW]{1,32}$/
 const DEFAULT_RING_SECONDS = 30
-const TELNYX_MONTHLY_NUMBER_CENTS = 100
-const TWILIO_MONTHLY_NUMBER_CENTS = 115
+export const TELNYX_MONTHLY_NUMBER_CENTS = 100
+export const TWILIO_MONTHLY_NUMBER_CENTS = 115
 const TELNYX_ALREADY_ENDED = /"code":\s*"?90018"?/
 const TWILIO_ALREADY_ENDED = /"code":\s*"?21220"?/
+const TWILIO_UNVERIFIED_CALLER_ID = /"code":\s*"?21210"?/
 const NOBODY_STATUSES: readonly string[] = ["busy", "failed", "no-answer", "canceled", "cancelled", "rejected", "timeout"]
 
 export interface PlaceCallParams {
@@ -36,6 +37,7 @@ export interface StreamXmlParams {
 
 export interface WebhookCheck {
   readonly pathname: string
+  readonly search?: string
   readonly rawBody: string
   readonly formFields?: URLSearchParams
   readonly headers: Headers
@@ -68,6 +70,7 @@ export interface Carrier {
   readonly provisionDedicatedNumber: (env: Env, areaCode?: string) => ProvisionedNumber!Refused
   readonly releaseDedicatedNumber: (env: Env, carrierNumberId: string) => void!Refused
   readonly sendVerificationCode: (env: Env, to: string, code: string, channel: "sms" | "voice") => void!Refused
+  readonly isOutboundCallerIdAllowed?: (env: Env, e164: string) => boolean!Refused
 }
 
 function publicOrigin(env: Env): string {
@@ -337,10 +340,17 @@ export const twilioCarrier: Carrier = {
       From: params.from,
       Twiml: twiml,
       StatusCallback: params.statusWebhookUrl,
+      StatusCallbackMethod: "POST",
       Timeout: String(params.ringSeconds ?? DEFAULT_RING_SECONDS),
       TimeLimit: String(params.maxSeconds),
     })
     if (answer.status >= 300) {
+      if (TWILIO_UNVERIFIED_CALLER_ID.test(utf8Decode(answer.bytes))) {
+        throw new Refused({
+          code: "CALLER_ID_REQUIRED",
+          why: "Twilio requires a dedicated Twilio Bluebox number or a number verified in Twilio Outgoing Caller IDs.",
+        })
+      }
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
     const { sid } = parseJsonObject(answer.bytes)
@@ -375,7 +385,10 @@ export const twilioCarrier: Carrier = {
     const fields = check.formFields ?? new URLSearchParams(check.rawBody)
     const signed = [...new Set(fields.keys())]
       .sort()
-      .reduce((text, name) => `${text}${name}${fields.get(name) ?? ""}`, `${publicOrigin(env)}${check.pathname}`)
+      .reduce(
+        (text, name) => `${text}${name}${fields.getAll(name).join("")}`,
+        `${publicOrigin(env)}${check.pathname}${check.search ?? ""}`,
+      )
     const expected = tryPromise(() => twilioSignature(token, signed)) catch () => ""
     return expected !== "" && sameText(expected, signature)
   },
@@ -395,7 +408,11 @@ export const twilioCarrier: Carrier = {
     if (typeof e164 !== "string" || !/^\+1[2-9]\d{9}$/.test(e164)) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
-    const bought = try askTwilio(env, "IncomingPhoneNumbers.json", "POST", { PhoneNumber: e164 })
+    const bought = try askTwilio(env, "IncomingPhoneNumbers.json", "POST", {
+      PhoneNumber: e164,
+      VoiceUrl: `${publicOrigin(env)}/carrier/inbound/twilio`,
+      VoiceMethod: "POST",
+    })
     if (bought.status >= 300) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
@@ -425,6 +442,15 @@ export const twilioCarrier: Carrier = {
     if (answer.status >= 300) {
       throw new Refused({ code: "PROVIDER_FAILED" })
     }
+  },
+  isOutboundCallerIdAllowed: effect (env, e164) => {
+    const query = new URLSearchParams({ PhoneNumber: e164 })
+    const answer = try askTwilio(env, `OutgoingCallerIds.json?${query.toString()}`, "GET")
+    if (answer.status >= 300) {
+      throw new Refused({ code: "PROVIDER_FAILED" })
+    }
+    const list = parseJsonObject(answer.bytes).outgoing_caller_ids
+    return Array.isArray(list) && list.some((entry) => (entry as { readonly phone_number?: unknown })?.phone_number === e164)
   },
 }
 

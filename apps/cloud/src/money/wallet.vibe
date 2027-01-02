@@ -1,7 +1,8 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"
-import type { D1Database } from "@cloudflare/workers-types"
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { Plans, type RefusalCode, type WalletLineKind } from "@bluebox/core"
 import {
+  dayLimitOn,
   dayTotalOn,
   enabled,
   initial,
@@ -13,6 +14,7 @@ import {
   type Event,
   type Wallet,
 } from "../../gen/cloud__money.ts"
+import { one, sql } from "../db.vibe"
 import { endFreeJob, setAsideFree } from "../free/purse.vibe"
 import { Refused } from "../http.vibe"
 
@@ -70,30 +72,45 @@ export interface WalletRow {
 export interface KnownWallet {
   readonly wallet: Wallet
   readonly seq: number
+  readonly cloudReserved?: number
 }
 
-export effect function walletFrom(row: WalletRow | null, accountId: string): KnownWallet!! {
+export effect function walletFrom(row: WalletRow | null, accountId: string, cloudReserved = 0): KnownWallet!! {
   if (row === null) {
-    return { wallet: initial, seq: 0 }
+    return { wallet: initial, seq: 0, cloudReserved }
   }
   const wallet = parseState(try orDie(Effect.try(() => JSON.parse(row.state) as unknown)))
   if (wallet === undefined) {
     return try Effect.die(new Error(`The wallet of ${accountId} breaks a money rule`))
   }
-  return { wallet, seq: row.seq }
+  return { wallet, seq: row.seq, cloudReserved }
 }
 
 export effect function readKnownWallet(db: D1Database, accountId: string): KnownWallet!! {
-  const row = try orDie(
+  const [walletSet, cloudSet] = try orDie(
     tryPromise(() =>
-      db.prepare("SELECT state, seq FROM wallets WHERE account_id = ?").bind(accountId).first<WalletRow>(),
+      db.batch([
+        db.prepare("SELECT state, seq FROM wallets WHERE account_id = ?").bind(accountId),
+        db.prepare("SELECT reserved_micros AS reservedMicros FROM cloud_call_accounts WHERE account_id = ?").bind(accountId),
+      ]),
     ),
   )
-  return try walletFrom(row, accountId)
+  const row = (walletSet?.results[0] ?? null) as WalletRow | null
+  const reserved = ((cloudSet?.results[0] as { readonly reservedMicros?: number } | undefined)?.reservedMicros) ?? 0
+  return try walletFrom(row, accountId, reserved)
 }
 
 export effect function readWallet(db: D1Database, accountId: string): Wallet!! {
   return (try readKnownWallet(db, accountId)).wallet
+}
+
+export effect function readCloudReserved(db: D1Database, accountId: string): number!! {
+  const row = try one<{ readonly reservedMicros: number }>(
+    db,
+    "SELECT reserved_micros AS reservedMicros FROM cloud_call_accounts WHERE account_id = ?",
+    accountId,
+  )
+  return row?.reservedMicros ?? 0
 }
 
 const DESK_REFUSALS: readonly RefusalCode[] = ["STOPPED", "NOT_OPEN", "HOUSE_LIMIT"]
@@ -109,13 +126,13 @@ export effect function changeWallet(
   db: D1Database,
   accountId: string,
   now: number,
-  decide: (wallet: Wallet) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
+  decide: (wallet: Wallet, cloudReserved: number) => { readonly event: Event; readonly otherwise: RefusalCode; readonly line: (next: Wallet) => Line },
   known?: KnownWallet,
   tries = TRIES_WHEN_TWO_WRITE_AT_ONCE,
 ): { readonly before: Wallet; readonly after: Wallet }!Refused {
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    const { wallet, seq } = attempt === 0 && known !== undefined ? known : try readKnownWallet(db, accountId)
-    const { event, otherwise, line } = decide(wallet)
+    const { wallet, seq, cloudReserved = 0 } = attempt === 0 && known !== undefined ? known : try readKnownWallet(db, accountId)
+    const { event, otherwise, line } = decide(wallet, cloudReserved)
     if (!enabled(wallet, event)) {
       throw new Refused({ code: otherwise })
     }
@@ -192,21 +209,197 @@ export effect function hold(db: D1Database, job: Job, now: number, known?: Known
   }
   const amount = Plans.chargeMicros(job.meter, job.mostUnits)
   const day = dayOf(now)
-  const { before } = try changeWallet(db, job.accountId, now, (wallet) => ({
-    event: { type: "hold", amount, day },
-    otherwise: whyNoJob(wallet, amount),
-    line: () => ({
-      kind: "hold",
-      amount,
-      day,
-      holdId: wallet.nextHold,
-      service: job.service,
-      meter: job.meter,
-      units: job.mostUnits,
-      projectId: job.projectId,
-    }),
-  }), known)
+  const { before } = try changeWallet(db, job.accountId, now, (wallet, reserved) => {
+    if (reserved > 0) {
+      if (amount > left(wallet) - reserved) {
+        return { event: { type: "hold", amount: left(wallet) + 1, day }, otherwise: "NO_MONEY", line: () => ({ kind: "hold", amount, day }) }
+      }
+      if (dayTotalOn(wallet, day) + reserved + amount > dayLimitOn(wallet, day)) {
+        return { event: { type: "hold", amount: dayLimitOn(wallet, day) + 1, day }, otherwise: "DAY_LIMIT", line: () => ({ kind: "hold", amount, day }) }
+      }
+    }
+    return {
+      event: { type: "hold", amount, day },
+      otherwise: whyNoJob(wallet, amount),
+      line: () => ({
+        kind: "hold",
+        amount,
+        day,
+        holdId: wallet.nextHold,
+        service: job.service,
+        meter: job.meter,
+        units: job.mostUnits,
+        projectId: job.projectId,
+      }),
+    }
+  }, known)
   return { ...job, holdId: before.nextHold, amount, day }
+}
+
+export interface CloudWalletHold {
+  readonly accountId: string
+  readonly holdId: number
+  readonly amount: number
+  readonly day: number
+  readonly refId: string
+}
+
+export effect function holdCloudCharge(
+  db: D1Database,
+  accountId: string,
+  amount: number,
+  refId: string,
+  now: number,
+): CloudWalletHold!Refused {
+  const day = dayOf(now)
+  const { before } = try changeWallet(db, accountId, now, (wallet, reserved) => {
+    if (reserved > 0) {
+      if (amount > left(wallet) - reserved) {
+        return { event: { type: "hold", amount: left(wallet) + 1, day }, otherwise: "NO_MONEY", line: () => ({ kind: "hold", amount, day }) }
+      }
+      if (dayTotalOn(wallet, day) + reserved + amount > dayLimitOn(wallet, day)) {
+        return { event: { type: "hold", amount: dayLimitOn(wallet, day) + 1, day }, otherwise: "DAY_LIMIT", line: () => ({ kind: "hold", amount, day }) }
+      }
+    }
+    return {
+      event: { type: "hold", amount, day },
+      otherwise: whyNoJob(wallet, amount),
+      line: () => ({
+        kind: "hold",
+        amount,
+        day,
+        holdId: wallet.nextHold,
+        service: "Speaking",
+        projectId: refId,
+      }),
+    }
+  })
+  return { accountId, holdId: before.nextHold, amount, day, refId }
+}
+
+export effect function finishCloudCharge(db: D1Database, held: CloudWalletHold, charge: number, now: number): void!Refused {
+  try changeWallet(db, held.accountId, now, () => ({
+    event: { type: "finish", holdId: held.holdId, charge },
+    otherwise: "BAD_REQUEST",
+    line: () => ({
+      kind: "finish",
+      amount: charge,
+      day: held.day,
+      holdId: held.holdId,
+      unspent: held.amount - charge,
+      service: "Speaking",
+      projectId: held.refId,
+    }),
+  }), undefined, TRIES_UNTIL_A_JOB_IS_SETTLED)
+}
+
+export effect function releaseCloudCharge(db: D1Database, held: CloudWalletHold, now: number): void!Refused {
+  try changeWallet(db, held.accountId, now, () => ({
+    event: { type: "release", holdId: held.holdId, lost: 0 },
+    otherwise: "BAD_REQUEST",
+    line: () => ({
+      kind: "release",
+      amount: 0,
+      day: held.day,
+      holdId: held.holdId,
+      unspent: held.amount,
+      service: "Speaking",
+      projectId: held.refId,
+    }),
+  }), undefined, TRIES_UNTIL_A_JOB_IS_SETTLED)
+}
+
+export effect function prepareCloudChargeStatements(
+  db: D1Database,
+  accountId: string,
+  known: KnownWallet,
+  charge: number,
+  refId: string,
+  now: number,
+): readonly D1PreparedStatement[]!! {
+  const applied = Math.min(Math.floor(charge), Math.max(0, left(known.wallet)))
+  if (applied <= 0) {
+    return []
+  }
+  const effectiveDay = Math.max(dayOf(now), known.wallet.day)
+  const nextDayTotal = (effectiveDay === known.wallet.day ? known.wallet.dayTotal : 0) + applied
+  const holdId = known.wallet.nextHold
+  const candidate: Wallet = {
+    ...known.wallet,
+    nextHold: holdId + 1,
+    used: known.wallet.used + applied,
+    day: effectiveDay,
+    dayTotal: nextDayTotal,
+  }
+  if (parseState(candidate) === undefined) {
+    return []
+  }
+  const encoded = try orDie(Effect.try(() => JSON.stringify(candidate)))
+  return [
+    sql(
+      db,
+      `INSERT INTO wallet_lines
+         (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
+       VALUES (?, ?, 'hold', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
+      accountId,
+      known.seq + 1,
+      now,
+      effectiveDay,
+      applied,
+      holdId,
+      refId,
+    ),
+    sql(
+      db,
+      `INSERT INTO wallet_lines
+         (account_id, seq, kind, at, day, amount, hold_id, unspent, service, meter, units, project_id, payment_id, dropped)
+       VALUES (?, ?, 'finish', ?, ?, ?, ?, 0, 'Speaking', NULL, 0, ?, NULL, 0)`,
+      accountId,
+      known.seq + 2,
+      now,
+      effectiveDay,
+      applied,
+      holdId,
+      refId,
+    ),
+    sql(
+      db,
+      `INSERT INTO wallets (account_id, state, seq) VALUES (?, ?, ?)
+       ON CONFLICT (account_id) DO UPDATE SET state = excluded.state, seq = excluded.seq`,
+      accountId,
+      encoded,
+      known.seq + 2,
+    ),
+  ]
+}
+
+export effect function settleCloudCharge(
+  db: D1Database,
+  accountId: string,
+  charge: number,
+  refId: string,
+  now: number,
+): boolean!! {
+  if (charge <= 0) {
+    return true
+  }
+  for (let attempt = 0; attempt < TRIES_UNTIL_A_JOB_IS_SETTLED; attempt += 1) {
+    const known = try readKnownWallet(db, accountId)
+    const statements = try prepareCloudChargeStatements(db, accountId, known, charge, refId, now)
+    if (statements.length === 0) {
+      return false
+    }
+    const saved =
+      (tryPromise(() => db.batch([...statements])) |> Effect.as(%, "saved" as const)) catch (failure) =>
+        String(failure.cause).includes("UNIQUE constraint failed: wallet_lines") ? ("again" as const) : ("failed" as const)
+    if (saved === "saved") {
+      return true
+    }
+    if (saved === "failed") {
+      return false
+    }
+  }
+  return false
 }
 
 export effect function finish(db: D1Database, held: Held, units: number, now: number): void!Refused {

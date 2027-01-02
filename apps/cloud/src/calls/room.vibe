@@ -6,10 +6,12 @@ import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
 import { settleCall } from "./book.vibe"
-import { CARRIER_CALL_ID, carrierByKind, type CarrierKind } from "./carrier.vibe"
-import { LISTENING, PHONE_RATE, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
+import { CARRIER_CALL_ID, DTMF_DIGITS, carrierByKind, type CarrierKind } from "./carrier.vibe"
+import { LISTENING, PHONE_RATE, dtmfMulaw8k, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
 import {
   closeSocket,
+  notLiveResponse,
+  okResponse,
   openRoom,
   sameText,
   synthesizePcm24k,
@@ -50,6 +52,7 @@ interface LiveCallState {
   readonly task: string
   readonly voice: string
   readonly carrierCallId: string
+  readonly maxSeconds: number
   readonly opening: string
 }
 
@@ -106,12 +109,32 @@ export class CallRoom extends DurableObject<Env> {
   #quietBytes = 0
   #deafTurns = 0
   #broke = false
+  #startedTalkingAt = 0
+  #deadlineMs = 0
   readonly #unproven = new Map<RoomSocket, number>()
   readonly #turns: CallTurn[] = []
   #work: Promise<void> = Promise.resolve()
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
+    if (request.method === "POST" && url.pathname.endsWith("/hangup")) {
+      await runPromise(this.#hangUp())
+      return okResponse()
+    }
+    if (request.method === "POST" && url.pathname.endsWith("/dtmf")) {
+      const live = this.#live
+      if (live === undefined || this.#line === undefined || this.#ending || live.carrier !== "twilio") {
+        return notLiveResponse()
+      }
+      const parsed = (await request.json().catch(() => null)) as { readonly digits?: unknown } | null
+      const digits = typeof parsed?.digits === "string" ? parsed.digits : ""
+      if (!DTMF_DIGITS.test(digits)) {
+        return notLiveResponse()
+      }
+      this.#sendInBandDtmf(digits)
+      await runPromise(this.#writeTurn(live, "dtmf", digits))
+      return okResponse()
+    }
     const id = url.pathname.split("/").at(-1) ?? ""
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return upgradeRequiredResponse()
@@ -123,8 +146,17 @@ export class CallRoom extends DurableObject<Env> {
       (data) => this.#onMessage(socket, id, parseWire(data)),
       () => this.#onClose(socket),
     )
-    await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    await this.#scheduleAlarm()
     return answer
+  }
+
+  async #scheduleAlarm(): Promise<void> {
+    const nextRetry = this.#broke || this.#unproven.size > 0 ? Date.now() + PROVE_WITHIN_MS : Infinity
+    const nextDeadline = this.#live !== undefined && !this.#ending && this.#deadlineMs > 0 ? this.#deadlineMs : Infinity
+    const target = Math.min(nextRetry, nextDeadline)
+    if (Number.isFinite(target)) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, target))
+    }
   }
 
   async alarm(): Promise<void> {
@@ -134,12 +166,17 @@ export class CallRoom extends DurableObject<Env> {
         closeSocket(socket, 1008, "unverified")
       }
     }
+    if (this.#live !== undefined && !this.#ending && this.#deadlineMs > 0 && Date.now() >= this.#deadlineMs) {
+      const live = this.#live
+      const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
+      await runPromise(this.#saveResult(live, "The call reached its time limit."))
+      await runPromise(this.#hangUp())
+      await runPromise(settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call reached its time limit." }, nowSeconds()))
+    }
     if (this.#broke && this.#live !== undefined) {
       await this.#markBroken()
     }
-    if (this.#broke || this.#unproven.size > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
-    }
+    await this.#scheduleAlarm()
   }
 
   #enqueue(work: void!Refused): void {
@@ -156,7 +193,7 @@ export class CallRoom extends DurableObject<Env> {
     this.#unproven.delete(socket)
     if (socket === this.#line) {
       this.#leave()
-      this.#enqueue(this.#markEnding())
+      this.#enqueue(this.#finishCleanClose())
     }
   }
 
@@ -170,6 +207,10 @@ export class CallRoom extends DurableObject<Env> {
       return
     }
     if (message.event === "media" && typeof message.media?.payload === "string") {
+      const track = typeof message.media.track === "string" ? message.media.track.toLowerCase() : ""
+      if (track === "outbound" || track === "outbound_track") {
+        return
+      }
       this.#hearAudio(base64Decode(message.media.payload))
     } else if (message.event === "mark" && message.mark?.name === LAST_MARK) {
       this.#enqueue(this.#hangUp())
@@ -191,7 +232,7 @@ export class CallRoom extends DurableObject<Env> {
     this.#ear = heard.ear
     if (heard.bargedIn && this.#speaking) {
       this.#speaking = false
-      this.#tell({ event: "clear", streamSid: this.#streamId, stream_id: this.#streamId })
+      this.#tellCarrier({ event: "clear" })
     }
     this.#quietBytes = heard.ear.talking || heard.said.length > 0 ? 0 : this.#quietBytes + sound.byteLength
     for (const utterance of heard.said) {
@@ -219,11 +260,12 @@ export class CallRoom extends DurableObject<Env> {
       readonly voice: string
       readonly secretHash: string
       readonly carrierCallId: string | null
+      readonly maxSeconds: number
       readonly ending: number
     }>(
       this.env.DB,
       `SELECT id, account_id AS accountId, direction, carrier, caller_name AS callerName, task, voice,
-         secret_hash AS secretHash, carrier_call_id AS carrierCallId, ending
+         secret_hash AS secretHash, carrier_call_id AS carrierCallId, max_seconds AS maxSeconds, ending
        FROM cloud_calls WHERE id = ? AND status IN ('starting', 'ringing')`,
       id,
     )
@@ -235,8 +277,9 @@ export class CallRoom extends DurableObject<Env> {
     const carrierIdFromWire = typeof rawCarrierId === "string" && CARRIER_CALL_ID.test(rawCarrierId) ? rawCarrierId : null
     const updated = try one<{ readonly carrierCallId: string | null; readonly ending: number }>(
       this.env.DB,
-      `UPDATE cloud_calls SET status = 'talking', carrier_call_id = COALESCE(carrier_call_id, ?)
+      `UPDATE cloud_calls SET status = 'talking', started_at = COALESCE(started_at, ?), carrier_call_id = COALESCE(carrier_call_id, ?)
        WHERE id = ? AND status IN ('starting', 'ringing') RETURNING carrier_call_id AS carrierCallId, ending`,
+      nowSeconds(),
       carrierIdFromWire,
       id,
     )
@@ -257,8 +300,12 @@ export class CallRoom extends DurableObject<Env> {
       task: row.task,
       voice: row.voice,
       carrierCallId: updated.carrierCallId ?? "",
+      maxSeconds: row.maxSeconds,
       opening,
     }
+    this.#startedTalkingAt = nowSeconds()
+    this.#deadlineMs = Date.now() + row.maxSeconds * 1000
+    try orDie(tryPromise(() => this.#scheduleAlarm()))
     this.#enqueue(this.#say(this.#live, opening, false))
   }
 
@@ -302,9 +349,14 @@ export class CallRoom extends DurableObject<Env> {
         throw new Refused({ code: "PROVIDER_FAILED" })
       }
     const action = parseBrainAction(live.direction, live.callerName, rawReply)
-    if (action.dtmfDigits !== "" && live.carrierCallId !== "") {
-      try carrierByKind(live.carrier).sendDtmf(this.env, live.carrierCallId, action.dtmfDigits)
-      try this.#writeTurn(live, "dtmf", action.dtmfDigits)
+    if (action.dtmfDigits !== "") {
+      if (live.carrier === "twilio") {
+        this.#sendInBandDtmf(action.dtmfDigits)
+        try this.#writeTurn(live, "dtmf", action.dtmfDigits)
+      } else if (live.carrierCallId !== "") {
+        try carrierByKind(live.carrier).sendDtmf(this.env, live.carrierCallId, action.dtmfDigits)
+        try this.#writeTurn(live, "dtmf", action.dtmfDigits)
+      }
     }
     if (action.endCall) {
       try this.#saveResult(live, action.say !== "" ? action.say : "The call ended.")
@@ -341,21 +393,39 @@ export class CallRoom extends DurableObject<Env> {
       return
     }
     this.#speaking = true
-    for (let at = 0; at < sound.byteLength; at += SOUND_PART_BYTES) {
-      const payload = base64Encode(sound.subarray(at, Math.min(at + SOUND_PART_BYTES, sound.byteLength)))
-      this.#tell({
-        event: "media",
-        streamSid: this.#streamId,
-        stream_id: this.#streamId,
-        media: { payload },
-      })
-    }
+    this.#streamMulaw(sound)
     this.#quietBytes = -sound.byteLength
     try this.#writeTurn(live, "bluebox", words)
     if (last) {
       this.#ending = true
-      this.#tell({ event: "mark", streamSid: this.#streamId, stream_id: this.#streamId, mark: { name: LAST_MARK } })
+      this.#tellCarrier({ event: "mark", mark: { name: LAST_MARK } })
     }
+  }
+
+  #streamMulaw(sound: Uint8Array): void {
+    for (let at = 0; at < sound.byteLength; at += SOUND_PART_BYTES) {
+      const payload = base64Encode(sound.subarray(at, Math.min(at + SOUND_PART_BYTES, sound.byteLength)))
+      this.#tellCarrier({ event: "media", media: { payload } })
+    }
+  }
+
+  #sendInBandDtmf(digits: string): void {
+    if (this.#line === undefined) {
+      return
+    }
+    const tones = dtmfMulaw8k(digits)
+    if (tones.byteLength === 0) {
+      return
+    }
+    this.#streamMulaw(tones)
+  }
+
+  #tellCarrier(message: Readonly<Record<string, unknown>>): void {
+    if (this.#live?.carrier === "twilio") {
+      this.#tell({ ...message, streamSid: this.#streamId })
+      return
+    }
+    this.#tell({ ...message, stream_id: this.#streamId })
   }
 
   #tell(message: Readonly<Record<string, unknown>>): void {
@@ -389,7 +459,17 @@ export class CallRoom extends DurableObject<Env> {
       this.#broke = false
       return
     }
-    const done = settleCall(this.env, live.id, { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true }, nowSeconds())
+    const blueboxTurns = this.#turns.filter((turn) => turn.who === "bluebox").length
+    const conversed = blueboxTurns >= 2 && this.#startedTalkingAt > 0
+    const elapsed = conversed ? Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt)) : 0
+    const done = settleCall(
+      this.env,
+      live.id,
+      conversed
+        ? { seconds: elapsed, status: "done", result: "The call ended early after speaking.", broke: false }
+        : { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true },
+      nowSeconds(),
+    )
     this.#broke = await runPromise(done).then(() => false, () => true)
   }
 
@@ -401,6 +481,15 @@ export class CallRoom extends DurableObject<Env> {
     try together(this.env.DB, [sql(this.env.DB, `UPDATE cloud_calls SET ending = 1 WHERE id = ? AND status IN ${RUNNING}`, id)])
   }
 
+  effect #finishCleanClose(): void!! {
+    try this.#markEnding()
+    const live = this.#live
+    if (live !== undefined && !this.#broke && live.direction === "inbound" && live.carrier === "twilio" && this.#startedTalkingAt > 0) {
+      const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
+      try settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call ended." }, nowSeconds())
+    }
+  }
+
   effect #hangUp(): void!! {
     this.#ending = true
     const live = this.#live
@@ -409,7 +498,7 @@ export class CallRoom extends DurableObject<Env> {
     }
     this.#leave()
     if (!this.#broke) {
-      try this.#markEnding()
+      try this.#finishCleanClose()
     }
   }
 }

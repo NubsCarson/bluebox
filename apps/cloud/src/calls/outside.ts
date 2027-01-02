@@ -135,6 +135,43 @@ export async function askRoom(rooms: DurableObjectNamespace, name: string, reque
 }
 
 /** @throws {never} */
+export async function stopRoom(rooms: DurableObjectNamespace | undefined, name: string): Promise<void> {
+  if (rooms === undefined) return;
+  try {
+    await rooms.get(rooms.idFromName(name)).fetch(new Request("https://room/hangup", { method: "POST" }) as never);
+  } catch {
+    return;
+  }
+}
+
+/** @throws {never} */
+export async function sendRoomDtmf(rooms: DurableObjectNamespace | undefined, name: string, digits: string): Promise<boolean> {
+  if (rooms === undefined) return false;
+  try {
+    const response = (await rooms.get(rooms.idFromName(name)).fetch(
+      new Request("https://room/dtmf", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ digits }),
+      }) as never,
+    )) as unknown as Response;
+    return response.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+/** @throws {never} */
+export function okResponse(): Response {
+  return new Response("ok", { status: 200 });
+}
+
+/** @throws {never} */
+export function notLiveResponse(): Response {
+  return new Response("not live", { status: 409 });
+}
+
+/** @throws {never} */
 export function tellSocket(socket: RoomSocket, message: Readonly<Record<string, unknown>>): boolean {
   try {
     socket.send(JSON.stringify(message));

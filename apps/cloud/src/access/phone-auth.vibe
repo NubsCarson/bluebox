@@ -2,7 +2,7 @@
 import type { D1Database } from "@cloudflare/workers-types"
 import { CLOUD_WORDS_VERSION, sha256Hex } from "@bluebox/core"
 import { selectCarrier } from "../calls/carrier.vibe"
-import { mayDialNumber, readNumber } from "../calls/number.vibe"
+import { enforceGlobalAndPhoneSmsOtpCaps, mayDialNumber, readNumber } from "../calls/number.vibe"
 import { newCallId, newVerificationCode, sameText } from "../calls/outside.ts"
 import { one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
@@ -125,7 +125,7 @@ export effect function startPhoneAuth(
   }
   const dialed = readNumber(input.phone)
   if (!mayDialNumber(dialed)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US or Canada phone number in E.164 format." })
+    throw new Refused({ code: "BAD_REQUEST", why: "Enter a valid US phone number in E.164 format." })
   }
   const pairCode = input.agentPairCode?.trim()
   if (pairCode !== undefined && pairCode !== "" && !PAIR_CODE_PATTERN.test(pairCode)) {
@@ -138,6 +138,7 @@ export effect function startPhoneAuth(
   const phoneHash = try phoneHashOf(env.DB, dialed.number)
   const existing = (try one(env.DB, "SELECT 1 FROM accounts WHERE phone_hash = ? AND closed_at IS NULL", phoneHash)) !== null
   try passRobotCheck(asked, input.robotCheck, existing)
+  try enforceGlobalAndPhoneSmsOtpCaps(env.DB, dialed.number, now)
   if (!(try consumeRateBucket(env.DB, "phone-auth-phone-hour", phoneHash, now, PHONE_STARTS_PER_HOUR))) {
     throw new Refused({ code: "TOO_OFTEN", why: "Too many codes sent to this number. Wait an hour and try again." })
   }
