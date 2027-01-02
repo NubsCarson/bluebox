@@ -372,7 +372,7 @@ export class StandIn {
     "POST /api/cloud/line/link": () => null,
     "POST /api/cloud/line/leave": ({ token }) => (token === LEAVE_TOKEN ? null : refuse("NOT_FOUND", "This link does not work any more. Ask for a new one below.")),
     "POST /api/cloud/sessions": ({ code, agreed }) => {
-      if (code.toUpperCase().replace(/\s/g, "") !== RIGHT_CODE) return refuse("NOT_ALLOWED");
+      if (code.toUpperCase().replace(/[\s-]/g, "") !== RIGHT_CODE.replace("-", "")) return refuse("NOT_ALLOWED");
       if (this.isNew && agreed !== CLOUD_WORDS_VERSION) return refuse("MUST_AGREE");
       this.isNew = false;
       return this.enter(this.#email);
