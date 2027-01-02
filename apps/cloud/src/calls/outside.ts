@@ -135,6 +135,21 @@ export async function askRoom(rooms: DurableObjectNamespace, name: string, reque
 }
 
 /** @throws {never} */
+export async function stopRoom(rooms: DurableObjectNamespace | undefined, name: string): Promise<void> {
+  if (rooms === undefined) return;
+  try {
+    await rooms.get(rooms.idFromName(name)).fetch(new Request("https://room/hangup", { method: "POST" }) as never);
+  } catch {
+    return;
+  }
+}
+
+/** @throws {never} */
+export function okResponse(): Response {
+  return new Response("ok", { status: 200 });
+}
+
+/** @throws {never} */
 export function tellSocket(socket: RoomSocket, message: Readonly<Record<string, unknown>>): boolean {
   try {
     socket.send(JSON.stringify(message));

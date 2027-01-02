@@ -1,10 +1,12 @@
 // spec/cloud/never.md, "Story: Be left alone by every Bluebox"; spec/cloud/money.md, "Story: Pay first, then use"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
+import { mayBeOffered } from "../../gen/cloud__find.ts"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused } from "../http.vibe"
-import { workingWallet } from "../money/gate.vibe"
+import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
+import { finishCloudCharge, holdCloudCharge, releaseCloudCharge } from "../money/wallet.vibe"
 import { carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
 import { newCallId, newVerificationCode, sameText } from "./outside.ts"
 
@@ -22,7 +24,8 @@ const PREMIUM_EXCHANGES: readonly string[] = ["976"]
 const VERIFICATION_TTL_SECONDS = 600
 const VERIFICATION_MAX_TRIES = 5
 const MAX_VERIFICATIONS_PER_HOUR = 5
-const MAX_DEDICATED_PER_ACCOUNT = 5
+export const MAX_DEDICATED_PER_ACCOUNT = 2
+export const DEDICATED_NUMBER_PRICE_MICROS = 1_000_000
 
 export type NumberKind = "OrdinaryNumber" | "EmergencyNumber" | "PremiumNumber" | "AbroadNumber" | "NotANumber"
 
@@ -94,7 +97,7 @@ export function readNumber(raw: string): DialedNumber {
     return { kind: "NotANumber", number: "" }
   }
   const plain = digits.replace(/^\+/, "")
-  if (/^(?:[2-9]11|988)$/.test(plain)) {
+  if (/^(?:[2-9]11|933|988|112|999|000|110|118|119)$/.test(plain)) {
     return { kind: "EmergencyNumber", number: plain }
   }
   if (digits.startsWith("+") && !plain.startsWith("1")) {
@@ -108,7 +111,10 @@ export function readNumber(raw: string): DialedNumber {
   if (PREMIUM_AREAS.includes(area) || PREMIUM_EXCHANGES.includes(exchange)) {
     return { kind: "PremiumNumber", number }
   }
-  return { kind: ABROAD_AREAS.includes(area) ? "AbroadNumber" : "OrdinaryNumber", number }
+  if (ABROAD_AREAS.includes(area) || !mayBeOffered(Number(area), Number(exchange), false)) {
+    return { kind: "AbroadNumber", number }
+  }
+  return { kind: "OrdinaryNumber", number }
 }
 
 export function mayDialNumber(dialed: DialedNumber): boolean {
@@ -157,7 +163,7 @@ export effect function resolveOutboundCallerId(
   if (requestedFrom !== undefined && requestedFrom.trim() !== "") {
     const dialed = readNumber(requestedFrom)
     if (!mayDialNumber(dialed)) {
-      throw new Refused({ code: "BAD_REQUEST", why: "That caller ID is not a valid US or Canada number." })
+      throw new Refused({ code: "BAD_REQUEST", why: "That caller ID is not a valid US phone number." })
     }
     const owned = usable.find((item) => item.e164 === dialed.number)
     if (owned === undefined) {
@@ -173,12 +179,10 @@ export effect function resolveOutboundCallerId(
   if (verified !== undefined) {
     return { e164: verified.e164, carrier: verified.carrier }
   }
-  const fallbackCarrier = selectCarrier(env)
-  const fallbackFrom = fallbackCarrier?.defaultFromNumber(env) ?? ""
-  if (fallbackCarrier !== undefined && fallbackFrom !== "") {
-    return { e164: fallbackFrom, carrier: fallbackCarrier.kind }
-  }
-  throw new Refused({ code: "BAD_REQUEST", why: "Verify your caller ID or add a dedicated Bluebox number first." })
+  throw new Refused({
+    code: "CALLER_ID_REQUIRED",
+    why: "Add a Bluebox number or verify your own phone number before placing calls.",
+  })
 }
 
 export effect function startCallerIdVerification(
@@ -307,7 +311,18 @@ export effect function provisionDedicatedNumber(
   options: { readonly carrier?: CarrierKind; readonly areaCode?: string },
   now: number,
 ): AccountPhoneNumber!Refused {
+  const desk = try readDesk(env.DB)
+  if (desk.stopped) {
+    throw new Refused({ code: "STOPPED" })
+  }
+  if (!desk.callsOpen) {
+    throw new Refused({ code: "NOT_OPEN" })
+  }
   try workingWallet(env.DB, accountId)
+  const plan = try readPlan(env.DB, accountId, now)
+  if (!plan.open) {
+    throw new Refused({ code: "NO_PLAN", why: "An active Bluebox plan is required before adding a dedicated phone number." })
+  }
   const carrier = selectCarrier(env, options.carrier)
   if (carrier === undefined) {
     throw new Refused({ code: "NOT_OPEN" })
@@ -320,29 +335,43 @@ export effect function provisionDedicatedNumber(
   if ((owned?.total ?? 0) >= MAX_DEDICATED_PER_ACCOUNT) {
     throw new Refused({ code: "TOO_OFTEN", why: "You reached the limit of dedicated Bluebox numbers on this account." })
   }
-  const provisioned = try carrier.provisionDedicatedNumber(env, options.areaCode)
   const numberId = `num_${newCallId()}`
-  try together(env.DB, [
-    sql(
-      env.DB,
-      `INSERT INTO cloud_phone_numbers
-         (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
-       VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?)`,
-      numberId,
-      accountId,
-      provisioned.e164,
-      carrier.kind,
-      provisioned.carrierNumberId,
-      provisioned.monthlyCents,
-      now,
-      now,
-    ),
-  ])
-  const saved = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
-  if (saved === null) {
-    throw new Refused({ code: "PROVIDER_FAILED" })
-  }
-  return mapNumber(saved)
+  const held = try holdCloudCharge(env.DB, accountId, DEDICATED_NUMBER_PRICE_MICROS, `cloud_number:${numberId}`, now)
+  const provisioned =
+    carrier.provisionDedicatedNumber(env, options.areaCode) catch effect (refused) => {
+      try releaseCloudCharge(env.DB, held, now)
+      throw refused
+    }
+  const saved =
+    (effect {
+      try together(env.DB, [
+        sql(
+          env.DB,
+          `INSERT INTO cloud_phone_numbers
+             (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+           VALUES (?, ?, ?, 'dedicated_bluebox', ?, ?, ?, 'active', 1, 1, 1, ?, ?)`,
+          numberId,
+          accountId,
+          provisioned.e164,
+          carrier.kind,
+          provisioned.carrierNumberId,
+          provisioned.monthlyCents,
+          now,
+          now,
+        ),
+      ])
+      const row = try one<PhoneNumberRow>(env.DB, `SELECT ${NUMBER_COLUMNS} FROM cloud_phone_numbers WHERE id = ?`, numberId)
+      if (row === null) {
+        throw new Refused({ code: "PROVIDER_FAILED" })
+      }
+      try finishCloudCharge(env.DB, held, DEDICATED_NUMBER_PRICE_MICROS, now)
+      return mapNumber(row)
+    }) catch effect (refused) => {
+      carrier.releaseDedicatedNumber(env, provisioned.carrierNumberId) catch () => undefined
+      releaseCloudCharge(env.DB, held, now) catch () => undefined
+      throw refused
+    }
+  return saved
 }
 
 export effect function releaseAccountNumber(env: Env, accountId: string, numberId: string, now: number): void!Refused {

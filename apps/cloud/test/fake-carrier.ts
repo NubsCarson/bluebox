@@ -35,6 +35,7 @@ export interface FakeCarrierServer extends StandIn {
   readonly provisioned: { readonly carrier: "telnyx" | "twilio"; readonly e164: string; readonly carrierNumberId: string }[];
   readonly released: { readonly carrier: "telnyx" | "twilio"; readonly carrierNumberId: string }[];
   readonly failNextPlaceCall: (count?: number) => void;
+  readonly failNextProvision: (count?: number) => void;
   readonly signTelnyx: (rawBody: string, timestamp: number) => Readonly<Record<string, string>>;
   readonly signTwilio: (fullUrl: string, params: URLSearchParams) => string;
   readonly envVars: () => Readonly<Record<string, string>>;
@@ -62,6 +63,7 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
   let seq = 0;
   let numSeq = 2000;
   let failPlaceRemaining = 0;
+  let failProvisionRemaining = 0;
 
   const handleTelnyx = (heard: Heard): Said => {
     if (heard.bearer !== TELNYX_KEY) return { status: 401, body: JSON.stringify({ errors: [{ code: "10009" }] }) };
@@ -133,6 +135,10 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     }
 
     if (heard.method === "POST" && pathname === "/v2/number_orders") {
+      if (failProvisionRemaining > 0) {
+        failProvisionRemaining -= 1;
+        return { status: 503, body: JSON.stringify({ errors: [{ code: "50301", detail: "simulated number order outage" }] }) };
+      }
       const payload = JSON.parse(raw) as { readonly phone_numbers?: readonly { readonly phone_number?: string }[] };
       const e164 = payload.phone_numbers?.[0]?.phone_number ?? "";
       const carrierNumberId = `tnx-num-${String((seq += 1))}`;
@@ -255,6 +261,9 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
     released,
     failNextPlaceCall: (count = 1) => {
       failPlaceRemaining = count;
+    },
+    failNextProvision: (count = 1) => {
+      failProvisionRemaining = count;
     },
     signTelnyx: (rawBody: string, timestamp: number) => {
       const sig = crypto.sign(null, Buffer.from(`${String(timestamp)}|${rawBody}`, "utf8"), privateKey).toString("base64");

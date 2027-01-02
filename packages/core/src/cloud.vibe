@@ -102,6 +102,7 @@ export const CLOUD_REFUSALS = {
   TOO_OFTEN: { status: 429, message: "Too many tries. Wait a few minutes." },
   OFFLINE: { status: 503, message: "The computer behind this link is not connected. Wake it and run: bluebox serve" },
   NOT_ALLOWED: { status: 403, message: "This is not allowed." },
+  CALLER_ID_REQUIRED: { status: 403, message: "Add a Bluebox number or verify your own phone number before placing calls." },
   ROBOT_CHECK: { status: 403, message: "Finish the robot check, then try again." },
   NOT_FOUND: { status: 404, message: "There is nothing here." },
   BAD_REQUEST: { status: 400, message: "Something in this request is missing or wrong." },
@@ -279,6 +280,7 @@ export interface DeskView {
   readonly speakingOpen: boolean
   readonly listeningOpen: boolean
   readonly freeOpen: boolean
+  readonly callsOpen?: boolean
   readonly dayTotal: number
   readonly dayLimit: number
   readonly free: { readonly limit: number; readonly spent: number; readonly running: number; readonly calls: number }
@@ -325,7 +327,7 @@ export interface OwnLinkView {
   readonly allowed: readonly Permission[]
 }
 
-export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen" | "freeOpen"
+export type DeskSwitch = "stopped" | "signupsOpen" | "linksOpen" | "speakingOpen" | "listeningOpen" | "freeOpen" | "callsOpen"
 
 export interface OpenCalls {
   readonly "GET /api/cloud/offer": { readonly asks: null; readonly gives: OfferView }

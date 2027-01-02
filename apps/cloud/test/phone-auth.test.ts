@@ -21,7 +21,10 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
 
   beforeAll(async () => {
     carrier = await startFakeCarrier();
-    cloud = await startOpenCloud({ ...carrier.envVars() });
+    cloud = await startOpenCloud({
+      ...carrier.envVars(),
+      CLOUD_NEVER_KEY: "test-never-key-".repeat(3),
+    });
     await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1, signups_open = 1, stopped = 0, day_limit = 500000000").run();
   }, 60_000);
 
@@ -131,6 +134,11 @@ describe("Phone-number SMS sign-in, automatic Verified Caller ID, and Agent Brow
       monthlyCents: 0,
     });
 
+    await cloud.env.DB.prepare(
+      "INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of, card_said_no) VALUES (?, 'Bluebox', ?, ?, 0, ?, 0) ON CONFLICT (account_id) DO UPDATE SET paid_until = excluded.paid_until, as_of = excluded.as_of",
+    )
+      .bind(verified.accountId, `sub_${verified.accountId}`, NOW + 30 * 86_400, NOW)
+      .run();
     await run(
       recordPayment(
         cloud.env.DB,

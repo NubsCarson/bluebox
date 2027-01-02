@@ -10,6 +10,7 @@ import { CARRIER_CALL_ID, carrierByKind, type CarrierKind } from "./carrier.vibe
 import { LISTENING, PHONE_RATE, hear, pcm24kToMulaw8k, plainSound, type Ear } from "./hearing.vibe"
 import {
   closeSocket,
+  okResponse,
   openRoom,
   sameText,
   synthesizePcm24k,
@@ -50,6 +51,7 @@ interface LiveCallState {
   readonly task: string
   readonly voice: string
   readonly carrierCallId: string
+  readonly maxSeconds: number
   readonly opening: string
 }
 
@@ -106,12 +108,18 @@ export class CallRoom extends DurableObject<Env> {
   #quietBytes = 0
   #deafTurns = 0
   #broke = false
+  #startedTalkingAt = 0
+  #deadlineMs = 0
   readonly #unproven = new Map<RoomSocket, number>()
   readonly #turns: CallTurn[] = []
   #work: Promise<void> = Promise.resolve()
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
+    if (request.method === "POST" && url.pathname.endsWith("/hangup")) {
+      await runPromise(this.#hangUp())
+      return okResponse()
+    }
     const id = url.pathname.split("/").at(-1) ?? ""
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return upgradeRequiredResponse()
@@ -123,8 +131,17 @@ export class CallRoom extends DurableObject<Env> {
       (data) => this.#onMessage(socket, id, parseWire(data)),
       () => this.#onClose(socket),
     )
-    await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
+    await this.#scheduleAlarm()
     return answer
+  }
+
+  async #scheduleAlarm(): Promise<void> {
+    const nextRetry = this.#broke || this.#unproven.size > 0 ? Date.now() + PROVE_WITHIN_MS : Infinity
+    const nextDeadline = this.#live !== undefined && !this.#ending && this.#deadlineMs > 0 ? this.#deadlineMs : Infinity
+    const target = Math.min(nextRetry, nextDeadline)
+    if (Number.isFinite(target)) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, target))
+    }
   }
 
   async alarm(): Promise<void> {
@@ -134,12 +151,17 @@ export class CallRoom extends DurableObject<Env> {
         closeSocket(socket, 1008, "unverified")
       }
     }
+    if (this.#live !== undefined && !this.#ending && this.#deadlineMs > 0 && Date.now() >= this.#deadlineMs) {
+      const live = this.#live
+      const elapsed = Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt))
+      await runPromise(this.#saveResult(live, "The call reached its time limit."))
+      await runPromise(this.#hangUp())
+      await runPromise(settleCall(this.env, live.id, { seconds: elapsed, status: "done", result: "The call reached its time limit." }, nowSeconds()))
+    }
     if (this.#broke && this.#live !== undefined) {
       await this.#markBroken()
     }
-    if (this.#broke || this.#unproven.size > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + PROVE_WITHIN_MS)
-    }
+    await this.#scheduleAlarm()
   }
 
   #enqueue(work: void!Refused): void {
@@ -219,11 +241,12 @@ export class CallRoom extends DurableObject<Env> {
       readonly voice: string
       readonly secretHash: string
       readonly carrierCallId: string | null
+      readonly maxSeconds: number
       readonly ending: number
     }>(
       this.env.DB,
       `SELECT id, account_id AS accountId, direction, carrier, caller_name AS callerName, task, voice,
-         secret_hash AS secretHash, carrier_call_id AS carrierCallId, ending
+         secret_hash AS secretHash, carrier_call_id AS carrierCallId, max_seconds AS maxSeconds, ending
        FROM cloud_calls WHERE id = ? AND status IN ('starting', 'ringing')`,
       id,
     )
@@ -257,8 +280,12 @@ export class CallRoom extends DurableObject<Env> {
       task: row.task,
       voice: row.voice,
       carrierCallId: updated.carrierCallId ?? "",
+      maxSeconds: row.maxSeconds,
       opening,
     }
+    this.#startedTalkingAt = nowSeconds()
+    this.#deadlineMs = Date.now() + row.maxSeconds * 1000
+    try orDie(tryPromise(() => this.#scheduleAlarm()))
     this.#enqueue(this.#say(this.#live, opening, false))
   }
 
@@ -389,7 +416,17 @@ export class CallRoom extends DurableObject<Env> {
       this.#broke = false
       return
     }
-    const done = settleCall(this.env, live.id, { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true }, nowSeconds())
+    const blueboxTurns = this.#turns.filter((turn) => turn.who === "bluebox").length
+    const conversed = blueboxTurns >= 2 && this.#startedTalkingAt > 0
+    const elapsed = conversed ? Math.min(live.maxSeconds, Math.max(1, nowSeconds() - this.#startedTalkingAt)) : 0
+    const done = settleCall(
+      this.env,
+      live.id,
+      conversed
+        ? { seconds: elapsed, status: "done", result: "The call ended early after speaking.", broke: false }
+        : { seconds: 0, status: "failed", result: BROKE_RESULT, broke: true },
+      nowSeconds(),
+    )
     this.#broke = await runPromise(done).then(() => false, () => true)
   }
 

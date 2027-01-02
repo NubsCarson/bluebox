@@ -1,0 +1,496 @@
+// spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/cloud/never.md, "Story: Be left alone by every Bluebox"
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { left } from "../gen/cloud__money.ts";
+import { addKey } from "../src/access/account.vibe";
+import {
+  CLOUD_CALL_RATE_MICROS_PER_SECOND,
+  DEFAULT_INBOUND_MAX_SECONDS,
+  acceptInboundCall,
+  getAccountCallSummary,
+  getCloudCall,
+  mayRing,
+  settleCall,
+  startOutboundCall,
+  tidyCloudCalls,
+} from "../src/calls/book.vibe";
+import { DEDICATED_NUMBER_PRICE_MICROS, MAX_DEDICATED_PER_ACCOUNT } from "../src/calls/number.vibe";
+import { hold, readWallet, recordPayment, setWallet } from "../src/money/wallet.vibe";
+import { setNever } from "../src/never/never.vibe";
+import { addUpBooks } from "../src/watch/money.vibe";
+import { OWNER_EMAIL, addAccount, codeOf, run, signIn, startCloud, type RunningCloud } from "./cloud.ts";
+import { startFakeCarrier, type FakeCarrierServer } from "./fake-carrier.ts";
+import { startOpenCloud, type OpenCloud } from "./home.ts";
+
+const NEVER_KEY = "test-never-key-".repeat(3);
+const NOW = Math.floor(Date.now() / 1000);
+
+describe("Cloud Phone P0 & P1 Hardening Regressions (PR #15)", () => {
+  let carrier: FakeCarrierServer;
+  let cloud: OpenCloud;
+
+  beforeAll(async () => {
+    carrier = await startFakeCarrier();
+    cloud = await startOpenCloud({
+      ...carrier.envVars(),
+      CLOUD_NEVER_KEY: NEVER_KEY,
+    });
+    await cloud.env.DB.prepare("UPDATE desk SET calls_open = 1, speaking_open = 1, stopped = 0, day_limit = 500000000").run();
+  }, 60_000);
+
+  afterAll(async () => {
+    await cloud.close();
+    await carrier.close();
+  });
+
+  async function setupPaidAccount(
+    accountId: string,
+    email: string,
+    options: { readonly item?: "TopUp10" | "TopUp100"; readonly withPlan?: boolean; readonly verifiedPhone?: string } = {},
+  ): Promise<{ readonly headers: Readonly<Record<string, string>>; readonly apiKey: string }> {
+    const { item = "TopUp10", withPlan = true, verifiedPhone } = options;
+    await addAccount(cloud.env, accountId, email);
+    await cloud.env.DB.prepare("INSERT OR IGNORE INTO projects (id, account_id, name, created_at) VALUES (?, ?, 'Default', ?)")
+      .bind(`prj_${accountId}`, accountId, NOW)
+      .run();
+    if (withPlan) {
+      await cloud.env.DB.prepare(
+        "INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of, card_said_no) VALUES (?, 'Bluebox', ?, ?, 0, ?, 0) ON CONFLICT (account_id) DO UPDATE SET paid_until = excluded.paid_until, as_of = excluded.as_of",
+      )
+        .bind(accountId, `sub_${accountId}`, NOW + 30 * 86_400, NOW)
+        .run();
+    }
+    if (item !== undefined) {
+      await run(
+        recordPayment(
+          cloud.env.DB,
+          accountId,
+          { id: `pi_${accountId}`, item, charged: item === "TopUp100" ? 10_000 : 1_000, returned: 0, disputed: false, readAt: 1 },
+          NOW,
+        ),
+      );
+    }
+    if (verifiedPhone !== undefined) {
+      await cloud.env.DB.prepare(
+        `INSERT OR IGNORE INTO cloud_phone_numbers
+           (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+         VALUES (?, ?, ?, 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+      )
+        .bind(`num_ver_${accountId}`, accountId, verifiedPhone, NOW, NOW)
+        .run();
+    }
+    const cookie = await signIn(cloud.env, accountId, `tok_${accountId}`);
+    const apiKey = await run(addKey(cloud.env.DB, `prj_${accountId}`, "Test Key", NOW));
+    return {
+      headers: {
+        ...cookie,
+        "x-bluebox": "1",
+        origin: new URL(cloud.address).origin,
+        "content-type": "application/json",
+      },
+      apiKey,
+    };
+  }
+
+  test("P0-1: dedicated number provision requires active paid plan + $1.00 wallet debit, refunds on carrier failure, and caps at 2 numbers", async () => {
+    await addAccount(cloud.env, "acc_p0_unpaid", "p0-unpaid@example.com");
+    const unpaidCookie = await signIn(cloud.env, "acc_p0_unpaid", "tok_p0_unpaid");
+    const unpaidHeaders = { ...unpaidCookie, "x-bluebox": "1", origin: new URL(cloud.address).origin, "content-type": "application/json" };
+
+    const unpaidProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers: unpaidHeaders,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(unpaidProv.status).toBe(402);
+    expect(((await unpaidProv.json()) as { readonly error: string }).error).toBe("NO_PLAN");
+
+    await cloud.env.DB.prepare(
+      "INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of, card_said_no) VALUES ('acc_p0_unpaid', 'Bluebox', 'sub_p0_empty', ?, 0, ?, 0)",
+    )
+      .bind(NOW + 30 * 86_400, NOW)
+      .run();
+    const zeroBalanceProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers: unpaidHeaders,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(zeroBalanceProv.status).toBe(402);
+    expect(((await zeroBalanceProv.json()) as { readonly error: string }).error).toBe("NO_MONEY");
+
+    const { headers } = await setupPaidAccount("acc_p0_paidnum", "p0-paidnum@example.com", { item: "TopUp10", withPlan: true });
+    const beforeLeft = left(await run(readWallet(cloud.env.DB, "acc_p0_paidnum")));
+    expect(beforeLeft).toBe(10_000_000);
+
+    carrier.failNextProvision(1);
+    const failedProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(failedProv.status).toBe(502);
+    expect(left(await run(readWallet(cloud.env.DB, "acc_p0_paidnum")))).toBe(beforeLeft);
+
+    for (let i = 0; i < MAX_DEDICATED_PER_ACCOUNT; i += 1) {
+      const okProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ areaCode: "415" }),
+      });
+      expect(okProv.status).toBe(201);
+    }
+    expect(left(await run(readWallet(cloud.env.DB, "acc_p0_paidnum")))).toBe(beforeLeft - MAX_DEDICATED_PER_ACCOUNT * DEDICATED_NUMBER_PRICE_MICROS);
+
+    const thirdProv = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(thirdProv.status).toBe(429);
+    expect(((await thirdProv.json()) as { readonly error: string }).error).toBe("TOO_OFTEN");
+
+    await run(addUpBooks(cloud.env, NOW));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
+  });
+
+  test("P0-2: never falls back to shared TELNYX_FROM_NUMBER/TWILIO_FROM_NUMBER — refuses unverified users with 403 CALLER_ID_REQUIRED across /api/cloud/calls, /v1/calls, and /mcp", async () => {
+    const { headers, apiKey } = await setupPaidAccount("acc_p0_nocid", "p0-nocid@example.com", { item: "TopUp10", withPlan: true });
+    const placedBefore = carrier.placedCalls.length;
+
+    const webRes = await fetch(`${cloud.address}/api/cloud/calls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ to: "+14155550191", callerName: "Alex", task: "Check hours" }),
+    });
+    expect(webRes.status).toBe(403);
+    expect(((await webRes.json()) as { readonly error: string }).error).toBe("CALLER_ID_REQUIRED");
+
+    const v1Res = await fetch(`${cloud.address}/v1/calls`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ to: "+14155550191", caller_name: "Alex", task: "Check hours" }),
+    });
+    expect(v1Res.status).toBe(403);
+    expect(((await v1Res.json()) as { readonly error: string }).error).toBe("CALLER_ID_REQUIRED");
+
+    const mcpRes = await fetch(`${cloud.address}/mcp`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "bluebox_call_start", arguments: { to: "+14155550191", task: "Check hours", caller_name: "Alex" } },
+      }),
+    });
+    expect(mcpRes.status).toBe(200);
+    const mcpBody = (await mcpRes.json()) as { readonly result: { readonly isError: boolean; readonly structuredContent: { readonly error: string } } };
+    expect(mcpBody.result.isError).toBe(true);
+    expect(mcpBody.result.structuredContent.error).toBe("CALLER_ID_REQUIRED");
+    expect(carrier.placedCalls).toHaveLength(placedBefore);
+  });
+
+  test("P0-3: synchronizes Cloud Call reserves & settlements with wallets.state + wallet_lines, prevents double-spend across TTS, enforces active plan and wallet.dayLimit", async () => {
+    await setupPaidAccount("acc_p0_noplan", "p0-noplan@example.com", {
+      item: "TopUp10",
+      withPlan: false,
+      verifiedPhone: "+14155550201",
+    });
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_p0_noplan", email: "p0-noplan@example.com" },
+          { to: "+14155550299", callerName: "Alex", task: "Check hours" },
+          NOW,
+        ),
+      ),
+    ).toBe("NO_PLAN");
+
+    const { headers, apiKey } = await setupPaidAccount("acc_p0_wallet", "p0-wallet@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550202",
+    });
+    const started = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_p0_wallet", email: "p0-wallet@example.com" },
+        { to: "+14155550298", callerName: "Alex", task: "Check hours", maxSeconds: 600 },
+        NOW,
+      ),
+    );
+    const reserved = 600 * CLOUD_CALL_RATE_MICROS_PER_SECOND;
+
+    const walletResp = await fetch(`${cloud.address}/api/cloud/wallet`, { headers });
+    expect(walletResp.status).toBe(200);
+    const walletView = (await walletResp.json()) as { readonly left: number; readonly held: number };
+    expect(walletView.held).toBe(reserved);
+    expect(walletView.left).toBe(10_000_000 - reserved);
+
+    const mcpBal = await fetch(`${cloud.address}/mcp`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bluebox_balance", arguments: {} } }),
+    });
+    const mcpBalBody = (await mcpBal.json()) as { readonly result: { readonly structuredContent: { readonly left_micros: number } } };
+    expect(mcpBalBody.result.structuredContent.left_micros).toBe(10_000_000 - reserved);
+
+    const doubleSpendTts = await codeOf(
+      hold(
+        cloud.env.DB,
+        { accountId: "acc_p0_wallet", projectId: "prj_acc_p0_wallet", service: "Speaking", meter: "SpokenLetters", mostUnits: 95_000 },
+        NOW,
+      ),
+    );
+    expect(doubleSpendTts).toBe("NO_MONEY");
+
+    await run(settleCall(cloud.env, started.callId, { seconds: 60, status: "done", result: "Done" }, NOW));
+    const expectedCharge = 60 * CLOUD_CALL_RATE_MICROS_PER_SECOND;
+    const afterWallet = await run(readWallet(cloud.env.DB, "acc_p0_wallet"));
+    expect(afterWallet.used).toBe(expectedCharge);
+    expect(left(afterWallet)).toBe(10_000_000 - expectedCharge);
+
+    await run(setWallet(cloud.env.DB, "acc_p0_wallet", { type: "setDayLimit", limit: 200_000 }, NOW));
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_p0_wallet", email: "p0-wallet@example.com" },
+          { to: "+14155550297", callerName: "Alex", task: "Check hours", maxSeconds: 120 },
+          NOW,
+        ),
+      ),
+    ).toBe("DAY_LIMIT");
+
+    await cloud.env.DB.prepare("UPDATE watch SET books_day = 0 WHERE id = 1").run();
+    await run(addUpBooks(cloud.env, NOW));
+    const booksAlert = await cloud.env.DB.prepare("SELECT id FROM attention WHERE id = 'money:books' AND seen_at IS NULL").first();
+    expect(booksAlert).toBeNull();
+  });
+
+  test("P0-4: tidyCloudCalls cron reaper reaps stale calls older than max_seconds + 120s, releases reserves/slots, hangs up carrier, and prunes expired rate limits", async () => {
+    await setupPaidAccount("acc_p0_stale", "p0-stale@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550203",
+    });
+    const staleCall = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_p0_stale", email: "p0-stale@example.com" },
+        { to: "+14155550296", callerName: "Alex", task: "Orphan webhook test", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    await cloud.env.DB.prepare("INSERT INTO cloud_call_rate_limits (scope, key_hash, window_start, count) VALUES ('old-scope', 'h1', 1, 1)").run();
+    await cloud.env.DB.prepare("INSERT INTO cloud_call_unique_targets (caller_hash, window_start, target_hash) VALUES ('c1', 1, 't1')").run();
+
+    expect(await run(tidyCloudCalls(cloud.env, NOW + 200))).toBe(0);
+    expect((await run(getAccountCallSummary(cloud.env.DB, "acc_p0_stale"))).activeOutbound).toBe(1);
+
+    const reaped = await run(tidyCloudCalls(cloud.env, NOW + 120 + 120));
+    expect(reaped).toBe(1);
+    const afterRow = await run(getCloudCall(cloud.env.DB, "acc_p0_stale", staleCall.callId));
+    expect(afterRow?.status).toBe("failed");
+    expect(afterRow?.chargedMicros).toBe(0);
+    const afterSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_p0_stale"));
+    expect(afterSummary.activeOutbound).toBe(0);
+    expect(afterSummary.reservedMicros).toBe(0);
+    expect(carrier.hungUp.some((h) => h.carrierCallId === staleCall.carrierCallId)).toBe(true);
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS n FROM cloud_call_rate_limits WHERE window_start = 1").first()).toEqual({ n: 0 });
+    expect(await cloud.env.DB.prepare("SELECT COUNT(*) AS n FROM cloud_call_unique_targets WHERE window_start = 1").first()).toEqual({ n: 0 });
+  });
+
+  test("P0-5 + P1: /desk callsOpen switch hangs up active calls when turned OFF; enforces global 5-call cap, 1/user cap, 10/day cap, $5 desk brake, 180s inbound cap, and refused numbers on all 3 entrypoints", async () => {
+    await addAccount(cloud.env, "acc_owner_p0", OWNER_EMAIL);
+    const ownerCookie = await signIn(cloud.env, "acc_owner_p0", "tok_owner_p0");
+    const ownerHeaders = { ...ownerCookie, "x-bluebox": "1", origin: new URL(cloud.address).origin, "content-type": "application/json" };
+
+    const activeIds: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      await setupPaidAccount(`acc_glob_${String(i)}`, `glob-${String(i)}@example.com`, {
+        item: "TopUp10",
+        withPlan: true,
+        verifiedPhone: `+1415555031${String(i)}`,
+      });
+      const started = await run(
+        startOutboundCall(
+          cloud.env,
+          { accountId: `acc_glob_${String(i)}`, email: `glob-${String(i)}@example.com` },
+          { to: `+1415555041${String(i)}`, callerName: "Alex", task: "Global cap test", maxSeconds: 120 },
+          NOW,
+        ),
+      );
+      activeIds.push(started.carrierCallId);
+    }
+
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_glob_0", email: "glob-0@example.com" },
+          { to: "+14155550499", callerName: "Alex", task: "Second call on same account", maxSeconds: 120 },
+          NOW,
+        ),
+      ),
+    ).toBe("BUSY");
+
+    await setupPaidAccount("acc_glob_5", "glob-5@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550315",
+    });
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_glob_5", email: "glob-5@example.com" },
+          { to: "+14155550415", callerName: "Alex", task: "6th global active call", maxSeconds: 120 },
+          NOW,
+        ),
+      ),
+    ).toBe("BUSY");
+
+    const closeDesk = await fetch(`${cloud.address}/api/cloud/desk/switch`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ name: "callsOpen", on: false }),
+    });
+    expect(closeDesk.status).toBe(200);
+    expect(((await closeDesk.json()) as { readonly callsOpen: boolean }).callsOpen).toBe(false);
+    for (const cid of activeIds) {
+      expect(carrier.hungUp.some((h) => h.carrierCallId === cid)).toBe(true);
+    }
+    const stillActive = await cloud.env.DB.prepare("SELECT SUM(active_inbound + active_outbound) AS n FROM cloud_call_accounts").first<{ readonly n: number }>();
+    expect(stillActive?.n ?? 0).toBe(0);
+
+    const reopenDesk = await fetch(`${cloud.address}/api/cloud/desk/switch`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ name: "callsOpen", on: true }),
+    });
+    expect(reopenDesk.status).toBe(200);
+    expect(((await reopenDesk.json()) as { readonly callsOpen: boolean }).callsOpen).toBe(true);
+
+    const { headers: guardHeaders, apiKey: guardKey } = await setupPaidAccount("acc_p1_guard", "p1-guard@example.com", {
+      item: "TopUp10",
+      withPlan: true,
+      verifiedPhone: "+14155550399",
+    });
+    await run(setNever(cloud.env, "+14155550888", true, NOW));
+
+    for (const bad of ["911", "933", "988", "+19005550101", "+14159760101", "+14165550199", "+442079460958", "+14155550888"]) {
+      const r1 = await fetch(`${cloud.address}/api/cloud/calls`, {
+        method: "POST",
+        headers: guardHeaders,
+        body: JSON.stringify({ to: bad, callerName: "Alex", task: "Blocked number check" }),
+      });
+      expect(r1.status, `/api/cloud/calls ${bad}`).toBeGreaterThanOrEqual(400);
+
+      const r2 = await fetch(`${cloud.address}/v1/calls`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${guardKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ to: bad, caller_name: "Alex", task: "Blocked number check" }),
+      });
+      expect(r2.status, `/v1/calls ${bad}`).toBeGreaterThanOrEqual(400);
+
+      const r3 = await fetch(`${cloud.address}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${guardKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 9,
+          method: "tools/call",
+          params: { name: "bluebox_call_start", arguments: { to: bad, task: "Blocked number check", caller_name: "Alex" } },
+        }),
+      });
+      const r3Body = (await r3.json()) as { readonly result: { readonly isError: boolean } };
+      expect(r3Body.result.isError, `/mcp ${bad}`).toBe(true);
+    }
+
+    for (let i = 0; i < 10; i += 1) {
+      await run(mayRing(cloud.env.DB, "daycap@example.com", `+141555591${String(i).padStart(2, "0")}`, NOW, true));
+    }
+    expect(await codeOf(mayRing(cloud.env.DB, "daycap@example.com", "+14155559199", NOW + 7200, true))).toBe("TOO_OFTEN");
+
+    await cloud.env.DB.prepare("UPDATE desk SET day_limit = 5000000, day = ?, day_total = 4900000 WHERE id = 1")
+      .bind(Math.floor(NOW / 86_400))
+      .run();
+    expect(
+      await codeOf(
+        startOutboundCall(
+          cloud.env,
+          { accountId: "acc_p1_guard", email: "p1-guard@example.com" },
+          { to: "+14155550777", callerName: "Alex", task: "Over $5 desk cap", maxSeconds: 120 },
+          NOW,
+        ),
+      ),
+    ).toBe("HOUSE_LIMIT");
+    await cloud.env.DB.prepare("UPDATE desk SET day_limit = 500000000, day_total = 0 WHERE id = 1").run();
+
+    const dedRes = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+      method: "POST",
+      headers: guardHeaders,
+      body: JSON.stringify({ areaCode: "415" }),
+    });
+    expect(dedRes.status).toBe(201);
+    const dedE164 = ((await dedRes.json()) as { readonly number: { readonly e164: string } }).number.e164;
+    const inbound = await run(
+      acceptInboundCall(
+        cloud.env,
+        { carrier: "telnyx", fromNumber: "+14155550778", toNumber: dedE164, carrierCallId: "v3:in-180-check" },
+        NOW,
+      ),
+    );
+    const inboundRec = await run(getCloudCall(cloud.env.DB, "acc_p1_guard", inbound.callId));
+    expect(inboundRec?.maxSeconds).toBe(DEFAULT_INBOUND_MAX_SECONDS);
+    expect(inboundRec?.maxSeconds).toBe(180);
+    await run(settleCall(cloud.env, inbound.callId, { seconds: 0, status: "failed", result: "Cleanup", broke: true }, NOW));
+  }, 45_000);
+
+  test("fail-closes never_call protection when CLOUD_NEVER_KEY is missing or shorter than 32 chars", async () => {
+    let bareCloud: RunningCloud | undefined;
+    try {
+      bareCloud = await startCloud({
+        ...carrier.envVars(),
+        CLOUD_NEVER_KEY: "too-short",
+      });
+      await bareCloud.env.DB.prepare("UPDATE desk SET calls_open = 1, stopped = 0, day_limit = 500000000").run();
+      await addAccount(bareCloud.env, "acc_no_never", "nonever@example.com");
+      await bareCloud.env.DB.prepare(
+        "INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of, card_said_no) VALUES ('acc_no_never', 'Bluebox', 'sub_nonever', ?, 0, ?, 0)",
+      )
+        .bind(NOW + 30 * 86_400, NOW)
+        .run();
+      await run(
+        recordPayment(
+          bareCloud.env.DB,
+          "acc_no_never",
+          { id: "pi_nonever", item: "TopUp10", charged: 1_000, returned: 0, disputed: false, readAt: 1 },
+          NOW,
+        ),
+      );
+      await bareCloud.env.DB.prepare(
+        `INSERT INTO cloud_phone_numbers
+           (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+         VALUES ('num_nonever', 'acc_no_never', '+14155550911', 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+      )
+        .bind(NOW, NOW)
+        .run();
+
+      expect(
+        await codeOf(
+          startOutboundCall(
+            bareCloud.env,
+            { accountId: "acc_no_never", email: "nonever@example.com" },
+            { to: "+14155550999", callerName: "Alex", task: "Should fail closed" },
+            NOW,
+          ),
+        ),
+      ).toBe("NOT_OPEN");
+    } finally {
+      await bareCloud?.close();
+    }
+  }, 30_000);
+});

@@ -1,17 +1,17 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/desk.md, "Story: Stop everything with one switch"; spec/cloud/never.md, "Story: Be left alone by every Bluebox"
 import type { D1Database } from "@cloudflare/workers-types"
 import { sha256Hex } from "@bluebox/core"
-import { left } from "../../gen/cloud__money.ts"
+import { dayLimitOn, left } from "../../gen/cloud__money.ts"
 import { mailboxOf } from "../access/marks.vibe"
 import { many, one, sql, together } from "../db.vibe"
 import type { Env } from "../env.vibe"
 import { Refused, type Person } from "../http.vibe"
-import { readDesk, workingWallet } from "../money/gate.vibe"
-import { dayOf, readWallet } from "../money/wallet.vibe"
+import { readDesk, readPlan, workingWallet } from "../money/gate.vibe"
+import { dayOf, readCloudReserved, readWallet, settleCloudCharge, usedOn } from "../money/wallet.vibe"
 import { keyedPrint } from "../never/keyed.ts"
 import { callsCarrierReady, carrierByKind, selectCarrier, type CarrierKind } from "./carrier.vibe"
 import { isOwnBlueboxNumber, mayDialNumber, readNumber, resolveInboundOwner, resolveOutboundCallerId } from "./number.vibe"
-import { newCallId } from "./outside.ts"
+import { newCallId, stopRoom } from "./outside.ts"
 import type { CallDirection, CallTurn } from "./policy.ts"
 
 const RUNNING = "('starting', 'ringing', 'talking')"
@@ -25,13 +25,16 @@ export const DEFAULT_INBOUND_MAX_SECONDS = 180
 export const MIN_CALL_SECONDS = 60
 
 export const RING_LIMITS = {
-  callerPerHour: 20,
-  callerPerDay: 50,
+  callerPerHour: 10,
+  callerPerDay: 10,
   callerToNumberPerDay: 5,
   globalToNumberPerDay: 15,
-  uniqueTargetsPerHour: 15,
-  failedCallsPerDay: 15,
+  uniqueTargetsPerHour: 10,
+  uniqueTargetsPerDay: 10,
+  failedCallsPerDay: 10,
 } as const
+
+export const STALE_CALL_GRACE_SECONDS = 120
 
 export interface CloudCallRecord {
   readonly id: string
@@ -149,10 +152,10 @@ effect function assertCloudCallsOpen(env: Env): void!Refused {
   }
 }
 
-effect function isOnNeverCallList(env: Env, e164: string): boolean!! {
+effect function isOnNeverCallList(env: Env, e164: string): boolean!Refused {
   const secret = (env.CLOUD_NEVER_KEY ?? "").trim()
   if (secret.length < SHORTEST_NEVER_SECRET) {
-    return false
+    throw new Refused({ code: "NOT_OPEN", why: "Do-not-call protection (CLOUD_NEVER_KEY) is not configured." })
   }
   const print = try orDie(tryPromise(() => keyedPrint(secret, e164)))
   const found = try one(env.DB, "SELECT 1 FROM never_call WHERE number_hash = ?", print)
@@ -201,8 +204,9 @@ export effect function mayRing(
     throw new Refused({ code: "TOO_OFTEN", why: "Too many failed calls today. Try again after midnight UTC." })
   }
   const callerHash = sha256Hex(callerKey)
+  const callerDayHash = sha256Hex(`day:${callerKey}`)
   const targetHash = sha256Hex(targetNumber)
-  const alreadyHitTarget =
+  const alreadyHitHour =
     (try one(
       db,
       "SELECT 1 FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ? AND target_hash = ?",
@@ -210,7 +214,7 @@ export effect function mayRing(
       hourWin,
       targetHash,
     )) !== null
-  if (!alreadyHitTarget) {
+  if (!alreadyHitHour) {
     const distinctRow = try one<{ readonly total: number }>(
       db,
       "SELECT COUNT(*) AS total FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ?",
@@ -221,6 +225,28 @@ export effect function mayRing(
       throw new Refused({
         code: "TOO_OFTEN",
         why: "Mass outbound calling is blocked. You reached the hourly limit of unique numbers.",
+      })
+    }
+  }
+  const alreadyHitDay =
+    (try one(
+      db,
+      "SELECT 1 FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ? AND target_hash = ?",
+      callerDayHash,
+      dayWin,
+      targetHash,
+    )) !== null
+  if (!alreadyHitDay) {
+    const distinctDayRow = try one<{ readonly total: number }>(
+      db,
+      "SELECT COUNT(*) AS total FROM cloud_call_unique_targets WHERE caller_hash = ? AND window_start = ?",
+      callerDayHash,
+      dayWin,
+    )
+    if ((distinctDayRow?.total ?? 0) >= RING_LIMITS.uniqueTargetsPerDay) {
+      throw new Refused({
+        code: "TOO_OFTEN",
+        why: "Mass outbound calling is blocked. You reached the daily limit of unique numbers.",
       })
     }
   }
@@ -239,16 +265,34 @@ export effect function mayRing(
       throw new Refused({ code: "TOO_OFTEN", why })
     }
   }
-  if (record && !alreadyHitTarget) {
-    try together(db, [
-      sql(
-        db,
-        "INSERT OR IGNORE INTO cloud_call_unique_targets (caller_hash, window_start, target_hash) VALUES (?, ?, ?)",
-        callerHash,
-        hourWin,
-        targetHash,
-      ),
-    ])
+  if (record) {
+    const inserts = [
+      ...(!alreadyHitHour
+        ? [
+            sql(
+              db,
+              "INSERT OR IGNORE INTO cloud_call_unique_targets (caller_hash, window_start, target_hash) VALUES (?, ?, ?)",
+              callerHash,
+              hourWin,
+              targetHash,
+            ),
+          ]
+        : []),
+      ...(!alreadyHitDay
+        ? [
+            sql(
+              db,
+              "INSERT OR IGNORE INTO cloud_call_unique_targets (caller_hash, window_start, target_hash) VALUES (?, ?, ?)",
+              callerDayHash,
+              dayWin,
+              targetHash,
+            ),
+          ]
+        : []),
+    ]
+    if (inserts.length > 0) {
+      try together(db, inserts)
+    }
   }
 }
 
@@ -258,7 +302,8 @@ function mapTriggerError(detail: string): Refused | undefined {
   if (detail.includes("desk:NOT_OPEN")) return new Refused({ code: "NOT_OPEN" })
   if (detail.includes("desk:HOUSE_LIMIT")) return new Refused({ code: "HOUSE_LIMIT" })
   if (detail.includes("desk:NO_MONEY")) return new Refused({ code: "NO_MONEY" })
-  if (detail.includes("desk:BUSY")) return new Refused({ code: "BUSY", why: "Too many simultaneous calls are already running on this account." })
+  if (detail.includes("desk:HOUSE_BUSY")) return new Refused({ code: "BUSY", why: "Bluebox is at its global active call limit right now. Try again shortly." })
+  if (detail.includes("desk:BUSY")) return new Refused({ code: "BUSY", why: "You already have a call running. Finish it before starting another." })
   if (detail.includes("desk:NOT_FOUND")) return new Refused({ code: "NOT_FOUND" })
   return undefined
 }
@@ -285,7 +330,7 @@ export effect function getAccountCallSummary(db: D1Database, accountId: string):
     spentMicros,
     activeInbound: row?.activeInbound ?? 0,
     activeOutbound: row?.activeOutbound ?? 0,
-    availableMicros: Math.max(0, walletLeft - reservedMicros - spentMicros),
+    availableMicros: Math.max(0, walletLeft - reservedMicros),
   }
 }
 
@@ -423,6 +468,9 @@ export effect function settleCall(
         ),
       ]),
     ) |> Effect.as(%, true)) catch () => false
+  if (settled && chargedMicros > 0) {
+    try settleCloudCharge(env.DB, row.accountId, chargedMicros, `cloud_call:${row.id}`, now)
+  }
   if (settled && shouldRollback && row.direction === "outbound") {
     const account = try one<{ readonly email: string | null }>(env.DB, "SELECT email FROM accounts WHERE id = ?", row.accountId)
     const callerKey = typeof account?.email === "string" && account.email !== "" ? mailboxOf(account.email) : row.accountId
@@ -447,9 +495,13 @@ export effect function startOutboundCall(
 ): { readonly callId: string; readonly carrier: CarrierKind; readonly carrierCallId: string; readonly fromNumber: string; readonly toNumber: string; readonly secret: string }!Refused {
   try assertCloudCallsOpen(env)
   const wallet = try workingWallet(env.DB, person.accountId)
+  const plan = try readPlan(env.DB, person.accountId, now)
+  if (!plan.open) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
   const dialed = readNumber(input.to)
   if (!mayDialNumber(dialed)) {
-    throw new Refused({ code: "BAD_REQUEST", why: "Bluebox can only call ordinary US and Canada numbers." })
+    throw new Refused({ code: "BAD_REQUEST", why: "Bluebox can only call ordinary US phone numbers." })
   }
   if (try isOnNeverCallList(env, dialed.number)) {
     throw new Refused({ code: "NOT_ALLOWED", why: "This number asked Bluebox never to call it." })
@@ -467,7 +519,13 @@ export effect function startOutboundCall(
 
   const maxSeconds = Math.max(MIN_CALL_SECONDS, Math.min(DEFAULT_MAX_CALL_SECONDS, Math.floor(input.maxSeconds ?? DEFAULT_MAX_CALL_SECONDS)))
   const reservedMicros = maxSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND
-  const walletLeft = left(wallet)
+  const walletLeft = Math.max(0, left(wallet))
+  const reservedNow = try readCloudReserved(env.DB, person.accountId)
+  const remainingDayBudget = Math.max(0, dayLimitOn(wallet, dayOf(now)) - usedOn(wallet, now))
+  if (reservedNow + reservedMicros > remainingDayBudget && reservedNow + reservedMicros <= walletLeft) {
+    throw new Refused({ code: "DAY_LIMIT" })
+  }
+  const maxBudgetMicros = Math.min(walletLeft, remainingDayBudget)
   const callId = `call_${newCallId()}`
   const secret = newCallId()
   const secretHash = sha256Hex(secret)
@@ -486,7 +544,7 @@ export effect function startOutboundCall(
     carrierCallId: null,
     reservedMicros,
     maxSeconds,
-    maxBudgetMicros: walletLeft,
+    maxBudgetMicros,
     now,
   })
 
@@ -554,9 +612,19 @@ export effect function acceptInboundCall(
     throw new Refused({ code: "NOT_FOUND", why: "No active Bluebox dedicated number matches that inbound line." })
   }
   const wallet = try workingWallet(env.DB, ownerNumber.accountId)
-  const walletLeft = left(wallet)
+  const plan = try readPlan(env.DB, ownerNumber.accountId, now)
+  if (!plan.open) {
+    throw new Refused({ code: "NO_PLAN" })
+  }
+  const walletLeft = Math.max(0, left(wallet))
+  const reservedNow = try readCloudReserved(env.DB, ownerNumber.accountId)
+  const remainingDayBudget = Math.max(0, dayLimitOn(wallet, dayOf(now)) - usedOn(wallet, now))
   const maxSeconds = DEFAULT_INBOUND_MAX_SECONDS
   const reservedMicros = maxSeconds * CLOUD_CALL_RATE_MICROS_PER_SECOND
+  if (reservedNow + reservedMicros > remainingDayBudget && reservedNow + reservedMicros <= walletLeft) {
+    throw new Refused({ code: "DAY_LIMIT" })
+  }
+  const maxBudgetMicros = Math.min(walletLeft, remainingDayBudget)
   const callId = `call_${newCallId()}`
   const secret = newCallId()
   const secretHash = sha256Hex(secret)
@@ -577,7 +645,7 @@ export effect function acceptInboundCall(
     carrierCallId: input.carrierCallId !== "" ? input.carrierCallId : null,
     reservedMicros,
     maxSeconds,
-    maxBudgetMicros: walletLeft,
+    maxBudgetMicros,
     now,
   })
 
@@ -614,9 +682,93 @@ export effect function hangUpCloudCall(env: Env, accountId: string, callId: stri
       callId,
     ),
   ])
+  try orDie(tryPromise(() => stopRoom(env.CALLROOM, callId)))
   if (row.carrierCallId !== null) {
     try carrierByKind(row.carrier).hangUp(env, row.carrierCallId)
   }
+}
+
+export effect function hangUpAllCloudCalls(env: Env, now: number): number!! {
+  const active = try many<{
+    readonly id: string
+    readonly carrier: CarrierKind
+    readonly carrierCallId: string | null
+    readonly status: string
+    readonly createdAt: number
+    readonly maxSeconds: number
+  }>(
+    env.DB,
+    `SELECT id, carrier, carrier_call_id AS carrierCallId, status, created_at AS createdAt, max_seconds AS maxSeconds
+     FROM cloud_calls WHERE status IN ${RUNNING} LIMIT 100`,
+  )
+  for (const row of active) {
+    try together(env.DB, [
+      sql(
+        env.DB,
+        `UPDATE cloud_calls SET ending = 1, result = CASE WHEN result = '' THEN 'Calls were closed by the owner.' ELSE result END
+         WHERE id = ? AND status IN ${RUNNING}`,
+        row.id,
+      ),
+    ])
+    try orDie(tryPromise(() => stopRoom(env.CALLROOM, row.id)))
+    if (row.carrierCallId !== null) {
+      carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
+    }
+    const talked = row.status === "talking"
+    const elapsed = talked ? Math.min(row.maxSeconds, Math.max(1, now - row.createdAt)) : 0
+    try settleCall(
+      env,
+      row.id,
+      {
+        seconds: elapsed,
+        status: talked ? "done" : "failed",
+        result: "Calls were closed by the owner.",
+        broke: !talked,
+      },
+      now,
+    )
+  }
+  return active.length
+}
+
+export effect function tidyCloudCalls(env: Env, now: number): number!! {
+  const stale = try many<{
+    readonly id: string
+    readonly carrier: CarrierKind
+    readonly carrierCallId: string | null
+  }>(
+    env.DB,
+    `SELECT id, carrier, carrier_call_id AS carrierCallId
+     FROM cloud_calls
+     WHERE status IN ${RUNNING} AND created_at + max_seconds + ? <= ?
+     LIMIT 100`,
+    STALE_CALL_GRACE_SECONDS,
+    now,
+  )
+  for (const row of stale) {
+    try orDie(tryPromise(() => stopRoom(env.CALLROOM, row.id)))
+    if (row.carrierCallId !== null) {
+      carrierByKind(row.carrier).hangUp(env, row.carrierCallId) catch () => undefined
+    }
+    try settleCall(
+      env,
+      row.id,
+      {
+        seconds: 0,
+        status: "failed",
+        result: "The call timed out without a carrier hangup notice and cost nothing.",
+        broke: true,
+      },
+      now,
+    )
+  }
+  const cutoff = now - 2 * DAY_SECONDS
+  try together(env.DB, [
+    sql(env.DB, "DELETE FROM cloud_call_rate_limits WHERE window_start < ?", cutoff),
+    sql(env.DB, "DELETE FROM cloud_call_unique_targets WHERE window_start < ?", cutoff),
+    sql(env.DB, "DELETE FROM cloud_number_verifications WHERE expires_at < ? AND verified_at IS NULL", now - DAY_SECONDS),
+  ])
+  return stale.length
 }
 
 export effect function sendCloudCallDtmf(env: Env, accountId: string, callId: string, digits: string): void!Refused {

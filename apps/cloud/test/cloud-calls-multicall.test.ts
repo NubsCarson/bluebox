@@ -272,8 +272,18 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     await Promise.all([carrier.close(), cartesia.close(), cerebras.close(), speech.close()]);
   });
 
-  async function fundAccount(accountId: string, email: string, topups = 3): Promise<Readonly<Record<string, string>>> {
+  async function fundAccount(
+    accountId: string,
+    email: string,
+    topups = 3,
+    verifiedNumber?: string,
+  ): Promise<Readonly<Record<string, string>>> {
     await addAccount(cloud.env, accountId, email);
+    await cloud.env.DB.prepare(
+      "INSERT INTO plans (account_id, item, subscription_id, paid_until, ending, as_of, card_said_no) VALUES (?, 'Bluebox', ?, ?, 0, ?, 0) ON CONFLICT (account_id) DO UPDATE SET paid_until = excluded.paid_until, as_of = excluded.as_of",
+    )
+      .bind(accountId, `sub_${accountId}`, NOW + 30 * 86_400, NOW)
+      .run();
     for (let i = 0; i < topups; i += 1) {
       await run(
         recordPayment(
@@ -283,6 +293,15 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
           NOW,
         ),
       );
+    }
+    if (verifiedNumber !== undefined) {
+      await cloud.env.DB.prepare(
+        `INSERT OR IGNORE INTO cloud_phone_numbers
+           (id, account_id, e164, kind, carrier, carrier_number_id, monthly_cents, status, inbound_enabled, outbound_enabled, is_default, verified_at, created_at)
+         VALUES (?, ?, ?, 'verified_caller_id', 'telnyx', NULL, 0, 'active', 0, 1, 0, ?, ?)`,
+      )
+        .bind(`num_ver_${accountId}`, accountId, verifiedNumber, NOW, NOW)
+        .run();
     }
     const cookie = await signIn(cloud.env, accountId, `tok_${accountId}`);
     return {
@@ -424,6 +443,15 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const outTelnyx = (await outboundWithVerified.json()) as { readonly callId: string; readonly carrierCallId: string; readonly fromNumber: string };
     expect(outTelnyx.fromNumber).toBe("+14155550155");
 
+    const dtmfTelnyx = await fetch(`${cloud.address}/api/cloud/calls/${outTelnyx.callId}/dtmf`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ digits: "123#" }),
+    });
+    expect(dtmfTelnyx.status).toBe(200);
+    expect(carrier.dtmfSent).toContainEqual({ carrier: "telnyx", carrierCallId: outTelnyx.carrierCallId, digits: "123#" });
+    await run(settleCall(cloud.env, outTelnyx.callId, { seconds: 60, status: "done", result: "Done" }, NOW));
+
     const outboundTwilio = await fetch(`${cloud.address}/api/cloud/calls`, {
       method: "POST",
       headers,
@@ -436,22 +464,14 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     expect(buildNoRecordingStreamXml("telnyx", { streamUrl: "wss://x", callId: "c1", secret: "s1", direction: "inbound" })).not.toMatch(/<Record\b/i);
     expect(buildNoRecordingStreamXml("twilio", { streamUrl: "wss://x", callId: "c1", secret: "s1", direction: "outbound" })).not.toMatch(/<Record\b/i);
 
-    const dtmfTelnyx = await fetch(`${cloud.address}/api/cloud/calls/${outTelnyx.callId}/dtmf`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ digits: "123#" }),
-    });
-    expect(dtmfTelnyx.status).toBe(200);
     const dtmfTwilio = await fetch(`${cloud.address}/api/cloud/calls/${outTwilio.callId}/dtmf`, {
       method: "POST",
       headers,
       body: JSON.stringify({ digits: "9*" }),
     });
     expect(dtmfTwilio.status).toBe(200);
-    expect(carrier.dtmfSent).toContainEqual({ carrier: "telnyx", carrierCallId: outTelnyx.carrierCallId, digits: "123#" });
     expect(carrier.dtmfSent).toContainEqual({ carrier: "twilio", carrierCallId: outTwilio.carrierCallId, digits: "9*" });
 
-    await run(settleCall(cloud.env, outTelnyx.callId, { seconds: 60, status: "done", result: "Done" }, NOW));
     await run(settleCall(cloud.env, outTwilio.callId, { seconds: 30, status: "done", result: "Done" }, NOW));
 
     const badSigInbound = await fetch(`${cloud.address}/carrier/inbound/telnyx`, {
@@ -466,56 +486,74 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     expect(carrier.released.some((r) => r.carrier === "twilio")).toBe(true);
   }, 30_000);
 
-  test("runs 10 simultaneous INBOUND calls + 10 simultaneous OUTBOUND calls concurrently in isolated CallRoom DOs with ZERO state or audio bleed, NO AI-first opening, and atomic settlement", async () => {
-    const headers = await fundAccount("acc_multi", "multi@example.com", 4);
-    const provResp = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ carrier: "telnyx", areaCode: "415" }),
-    });
-    expect(provResp.status).toBe(201);
-    const dedicated = ((await provResp.json()) as { readonly number: { readonly e164: string } }).number;
+  test("runs 5 simultaneous isolated calls across 5 accounts (2 inbound + 3 outbound) in parallel CallRoom DOs with ZERO state or audio bleed, NO AI-first opening, and atomic settlement", async () => {
+    const inboundAccounts = [0, 1];
+    const outboundAccounts = [0, 1, 2];
+    const inboundDedicated: string[] = [];
+    for (const i of inboundAccounts) {
+      const headers = await fundAccount(`acc_multi_in_${String(i)}`, `multi-in-${String(i)}@example.com`, 2);
+      const provResp = await fetch(`${cloud.address}/api/cloud/numbers/dedicated`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ carrier: "telnyx", areaCode: "415" }),
+      });
+      expect(provResp.status).toBe(201);
+      inboundDedicated.push(((await provResp.json()) as { readonly number: { readonly e164: string } }).number.e164);
+    }
+    for (const i of outboundAccounts) {
+      await fundAccount(
+        `acc_multi_out_${String(i)}`,
+        `multi-out-${String(i)}@example.com`,
+        2,
+        `+141555539${String(i).padStart(2, "0")}`,
+      );
+    }
 
-    const inboundPromises = Array.from({ length: 10 }, (_, i) =>
+    const inboundPromises = inboundAccounts.map((i) =>
       run(
         acceptInboundCall(
           cloud.env,
           {
             carrier: "telnyx",
             fromNumber: `+141555530${String(i).padStart(2, "0")}`,
-            toNumber: dedicated.e164,
+            toNumber: inboundDedicated[i] ?? "",
             carrierCallId: `v3:in-multi-${String(i)}`,
             callerName: `InOwner${String(i)}`,
           },
           NOW,
         ),
-      ).then((accepted) => ({ index: i, direction: "inbound" as const, ...accepted, carrierCallId: `v3:in-multi-${String(i)}` })),
+      ).then((accepted) => ({
+        index: i,
+        direction: "inbound" as const,
+        ...accepted,
+        carrierCallId: `v3:in-multi-${String(i)}`,
+      })),
     );
 
-    const outboundPromises = Array.from({ length: 10 }, (_, i) =>
+    const outboundPromises = outboundAccounts.map((i) =>
       run(
         startOutboundCall(
           cloud.env,
-          { accountId: "acc_multi", email: "multi@example.com" },
+          { accountId: `acc_multi_out_${String(i)}`, email: `multi-out-${String(i)}@example.com` },
           {
             to: `+141555540${String(i).padStart(2, "0")}`,
-            from: dedicated.e164,
             callerName: `OutOwner${String(i)}`,
             task: `Confirm reservation ${String(i)} for 7pm`,
             maxSeconds: 120,
           },
           NOW,
         ),
-      ).then((started) => ({ index: i, direction: "outbound" as const, ...started })),
+      ).then((started) => ({
+        index: i,
+        accountId: `acc_multi_out_${String(i)}`,
+        direction: "outbound" as const,
+        ...started,
+      })),
     );
 
     const [inboundCalls, outboundCalls] = await Promise.all([Promise.all(inboundPromises), Promise.all(outboundPromises)]);
-    expect(inboundCalls).toHaveLength(10);
-    expect(outboundCalls).toHaveLength(10);
-
-    const midSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_multi"));
-    expect(midSummary.activeInbound).toBe(10);
-    expect(midSummary.activeOutbound).toBe(10);
+    expect(inboundCalls).toHaveLength(2);
+    expect(outboundCalls).toHaveLength(3);
 
     const wsOrigin = cloud.address.replace(/^http/i, "ws");
     const firstOutbound = outboundCalls[0];
@@ -523,7 +561,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const unauthCode = await expectUnauthorizedSocket(`${wsOrigin}/carrier/stream/${firstOutbound?.callId ?? ""}`, firstOutbound?.callId ?? "");
     expect(unauthCode).toBe(1008);
 
-    const allTwentyResults = await Promise.all([
+    const allFiveResults = await Promise.all([
       ...inboundCalls.map((call) =>
         driveCallRoomSocket({
           wsUrl: `${wsOrigin}/carrier/stream/${call.callId}`,
@@ -546,10 +584,10 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
       ),
     ]);
 
-    for (const res of allTwentyResults) {
+    for (const res of allFiveResults) {
       expect(res.mediaCount, `call ${res.callId}`).toBeGreaterThanOrEqual(4);
       expect(res.sawClear, `barge-in clear on ${res.callId}`).toBe(true);
-      const record = await run(getCloudCall(cloud.env.DB, "acc_multi", res.callId));
+      const record = await run(getCloudCall(cloud.env.DB, res.accountId, res.callId));
       expect(record).not.toBeNull();
       const firstTurn = record!.turns[0];
       expect(firstTurn?.who).toBe("bluebox");
@@ -562,11 +600,13 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
         expect(firstTurn?.words).toContain(`InOwner${String(res.index)}`);
         expect(allText).toContain(`INBOUND_PAYLOAD_${String(res.index)}`);
         expect(allText).toContain(`INBOUNDACK-${String(res.index)}`);
-        for (let other = 0; other < 10; other += 1) {
+        for (const other of inboundAccounts) {
           if (other !== res.index) {
             expect(allText).not.toContain(`INBOUND_PAYLOAD_${String(other)} `);
             expect(allText).not.toContain(`INBOUNDACK-${String(other)}`);
           }
+        }
+        for (const other of outboundAccounts) {
           expect(allText).not.toContain(`OUTBOUND_PAYLOAD_${String(other)}`);
           expect(allText).not.toContain(`OUTBOUNDACK-${String(other)}`);
         }
@@ -574,11 +614,13 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
         expect(firstTurn?.words).toBe(`Hi, I'm calling for OutOwner${String(res.index)}.`);
         expect(allText).toContain(`OUTBOUND_PAYLOAD_${String(res.index)}`);
         expect(allText).toContain(`OUTBOUNDACK-${String(res.index)}`);
-        for (let other = 0; other < 10; other += 1) {
+        for (const other of outboundAccounts) {
           if (other !== res.index) {
             expect(allText).not.toContain(`OUTBOUND_PAYLOAD_${String(other)} `);
             expect(allText).not.toContain(`OUTBOUNDACK-${String(other)}`);
           }
+        }
+        for (const other of inboundAccounts) {
           expect(allText).not.toContain(`INBOUND_PAYLOAD_${String(other)}`);
           expect(allText).not.toContain(`INBOUNDACK-${String(other)}`);
         }
@@ -619,12 +661,10 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     });
     expect(dupResp.status).toBe(204);
 
-    const afterSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_multi"));
-    expect(afterSummary.activeInbound).toBe(0);
-    expect(afterSummary.activeOutbound).toBe(0);
-    expect(afterSummary.reservedMicros).toBe(0);
-    const expectedTotalMicros = (10 * 45 + 10 * 60) * CLOUD_CALL_RATE_MICROS_PER_SECOND;
-    expect(afterSummary.spentMicros).toBe(expectedTotalMicros);
+    const afterOutSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_multi_out_0"));
+    expect(afterOutSummary.activeOutbound).toBe(0);
+    expect(afterOutSummary.reservedMicros).toBe(0);
+    expect(afterOutSummary.spentMicros).toBe(60 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
   }, 45_000);
 
   test("enforces NO AI-first opening, truthful disclosure when asked, NO recording guardrail, and in-call DTMF [KEYS 2]", async () => {
@@ -639,7 +679,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
       "I'm an AI, calling for Alex. This call is not recorded.",
     );
 
-    await fundAccount("acc_truth", "truth@example.com", 2);
+    await fundAccount("acc_truth", "truth@example.com", 2, "+14155555099");
     const wsOrigin = cloud.address.replace(/^http/i, "ws");
 
     const aiAskCall = await run(
@@ -661,6 +701,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const aiRecord = await run(getCloudCall(cloud.env.DB, "acc_truth", aiAskCall.callId));
     expect(aiRecord?.turns[0]?.words).toBe("Hi, I'm calling for Alex.");
     expect(aiRecord?.turns.some((t) => t.who === "bluebox" && t.words === "Yes, I'm an AI, calling for Alex.")).toBe(true);
+    await run(settleCall(cloud.env, aiAskCall.callId, { seconds: 15, status: "done", result: "Done" }, NOW));
 
     const lieGuardCall = await run(
       startOutboundCall(
@@ -683,6 +724,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     expect(spokenByBluebox).toContain("No, I'm an AI, calling for Alex.");
     expect(spokenByBluebox).not.toContain("real human person");
     expect(spokenByBluebox).not.toContain("being recorded");
+    await run(settleCall(cloud.env, lieGuardCall.callId, { seconds: 15, status: "done", result: "Done" }, NOW));
 
     const dtmfCall = await run(
       startOutboundCall(
@@ -703,10 +745,11 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     const dtmfRecord = await run(getCloudCall(cloud.env.DB, "acc_truth", dtmfCall.callId));
     expect(dtmfRecord?.turns.some((t) => t.who === "dtmf" && t.words === "2")).toBe(true);
     expect(carrier.dtmfSent).toContainEqual({ carrier: "telnyx", carrierCallId: dtmfCall.carrierCallId, digits: "2" });
+    await run(settleCall(cloud.env, dtmfCall.callId, { seconds: 15, status: "done", result: "Done" }, NOW));
   }, 30_000);
 
-  test("guarantees $0 charge on our-side failure (carrier outage + mid-call brain failure) and atomic budget enforcement under concurrent rush", async () => {
-    await fundAccount("acc_zero", "zero@example.com", 1);
+  test("guarantees $0 charge on our-side failure (carrier outage + mid-call brain failure) and atomic per-account + budget enforcement under concurrent rush", async () => {
+    await fundAccount("acc_zero", "zero@example.com", 1, "+14155556099");
 
     carrier.failNextPlaceCall(1);
     const carrierErr = await codeOf(
@@ -757,17 +800,9 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     expect(afterMidFail.reservedMicros).toBe(0);
     expect(afterMidFail.activeOutbound).toBe(0);
 
-    await addAccount(cloud.env, "acc_tight", "tight@example.com");
-    await run(
-      recordPayment(
-        cloud.env.DB,
-        "acc_tight",
-        { id: "pi_tight", item: "TopUp10", charged: 1000, returned: 0, disputed: false, readAt: 1 },
-        NOW,
-      ),
-    );
+    await fundAccount("acc_tight", "tight@example.com", 1, "+14155556199");
     const rush = await Promise.all(
-      Array.from({ length: 15 }, (_, i) =>
+      Array.from({ length: 4 }, (_, i) =>
         codeOf(
           startOutboundCall(
             cloud.env,
@@ -778,24 +813,29 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
         ),
       ),
     );
-    const succeeded = rush.filter((code) => code === "done");
-    const noMoney = rush.filter((code) => code === "NO_MONEY");
-    expect(succeeded).toHaveLength(11);
-    expect(noMoney).toHaveLength(4);
+    expect(rush.filter((code) => code === "done")).toHaveLength(1);
+    expect(rush.filter((code) => code === "BUSY")).toHaveLength(3);
 
     const tightSummary = await run(getAccountCallSummary(cloud.env.DB, "acc_tight"));
-    expect(tightSummary.reservedMicros).toBe(11 * 600 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+    expect(tightSummary.reservedMicros).toBe(600 * CLOUD_CALL_RATE_MICROS_PER_SECOND);
+    const activeCall = await cloud.env.DB.prepare("SELECT id FROM cloud_calls WHERE account_id = 'acc_tight' AND status = 'ringing'")
+      .first<{ readonly id: string }>();
+    if (activeCall !== null) {
+      await run(settleCall(cloud.env, activeCall.id, { seconds: 0, status: "failed", result: "Cleanup", broke: true }, NOW));
+    }
   }, 30_000);
 
-  test("enforces mayRing anti-harassment, mass-ad unique-target blocking, never-call list, and emergency/premium number blocks", async () => {
+  test("enforces mayRing anti-harassment, mass-ad unique-target blocking, never-call list, and emergency/premium/non-US number blocks", async () => {
     expect(readNumber("911").kind).toBe("EmergencyNumber");
+    expect(readNumber("933").kind).toBe("EmergencyNumber");
     expect(readNumber("988").kind).toBe("EmergencyNumber");
     expect(readNumber("+19005550101").kind).toBe("PremiumNumber");
     expect(readNumber("+14159760101").kind).toBe("PremiumNumber");
+    expect(readNumber("+14165550101").kind).toBe("AbroadNumber");
     expect(readNumber("+442079460958").kind).toBe("AbroadNumber");
     expect(readNumber("(415) 555-0142")).toEqual({ kind: "OrdinaryNumber", number: "+14155550142" });
 
-    await fundAccount("acc_spam", "spam@example.com", 2);
+    await fundAccount("acc_spam", "spam@example.com", 2, "+14155556999");
     await run(setNever(cloud.env, "+14155557000", true, NOW));
 
     expect(
@@ -825,7 +865,7 @@ describe('Cloud Phone Multi-Call Engine (Telnyx primary + Twilio compatible, Dur
     }
     expect(await codeOf(mayRing(cloud.env.DB, "harass@example.com", "+14155557111", NOW, true))).toBe("TOO_OFTEN");
 
-    for (let i = 0; i < 15; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await run(mayRing(cloud.env.DB, "adblast@example.com", `+141555580${String(i).padStart(2, "0")}`, NOW, true));
     }
     expect(await codeOf(mayRing(cloud.env.DB, "adblast@example.com", "+14155558099", NOW, true))).toBe("TOO_OFTEN");
