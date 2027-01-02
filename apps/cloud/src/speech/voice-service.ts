@@ -194,7 +194,7 @@ export async function startCounted(
   try {
     return await startSound(env, asked, signal);
   } catch (cause: unknown) {
-    if (!signal.aborted) {
+    if (!signal.aborted || cause instanceof VoiceServiceIsFull) {
       begun.asked -= asked.letters;
       begun.trouble = cause;
     }
