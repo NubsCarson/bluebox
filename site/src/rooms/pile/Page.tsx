@@ -11,8 +11,8 @@ import { Pile, type Said } from "./pile.ts";
 import { NoWebGL } from "./render.ts";
 import "./pile.css";
 
-const LINE = ["Say who to call and what you want.", "Our AI calls, from your own number. You don't."] as const;
-const FACTS = [...FIRST_CALL, ...(IS_OPEN ? [] : ["Not open yet."])];
+const LINE = ["Tell Bluebox what you need.", "It calls, talks in your voice, and tells you what they said."] as const;
+const FACTS = [IS_OPEN ? FIRST_CALL[0] : `${FIRST_CALL[0]} Not open yet.`] as const;
 
 function shrink(p: HTMLParagraphElement | null) {
   if (!p?.firstChild) return;
@@ -129,6 +129,9 @@ export default function Front({ house }: { readonly house: House }) {
                 <span>{fact}</span>{" "}
               </Fragment>
             ))}
+            <a className="docs-link" href="https://docs.blueboxphone.com">
+              Docs
+            </a>
           </p>
         </div>
         <div className="does">
@@ -141,7 +144,12 @@ export default function Front({ house }: { readonly house: House }) {
               {wrote ? "Throw another" : "Throw your own"}
             </button>
           )}
-          <Go />
+          <div className="actions">
+            <a className="bb-voice" href="https://app.blueboxphone.com/voice">
+              Use your voice
+            </a>
+            <Go />
+          </div>
         </div>
       </div>
     </main>

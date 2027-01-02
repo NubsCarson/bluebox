@@ -216,7 +216,7 @@ export default function Phone({ ref, menu, onPress, onInk }: { readonly ref: Ref
   const { scene, beat } = shown;
   const world = beat.world ?? scene.world;
   const field = scene.form ? <InLine ref={formRef} done={joined} /> : null;
-  const hasLine = AgentLine !== null && (scene.form || scene.agent);
+  const hasLine = AgentLine !== null && !scene.form && !!scene.agent;
   return (
     <div ref={show} role={menu ? "dialog" : "group"} aria-modal={menu || undefined} aria-label={menu ? "Menu" : "The phone"} className="bb-stage" style={{ "--ink": world.ink, "--under": world.under } as CSSProperties} data-awake={awake || undefined} data-warms={warms || undefined} data-keyless={keyless || undefined} data-dark={world.dark} data-bare={beat.bare || undefined} data-picture={!!beat.picture || undefined} data-plain={plain || undefined} data-form={scene.form || hasLine || undefined} data-agent={hasLine ? (scene.form ? "both" : "alone") : undefined} inert={!awake} onPointerMove={onMove}>
       <GlassStyles />

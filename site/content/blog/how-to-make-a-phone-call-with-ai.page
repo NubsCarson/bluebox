@@ -47,7 +47,7 @@ Leave out card numbers, passwords, your date of birth and everything about your 
 | To ask from inside ChatGPT or Claude | Telebee{{^telebee}} | A US or Canadian number that comes with the plan | {{telebee-price}}, after a free trial |
 | To pay per call, without a plan | CallForMe{{^callforme}} | Not stated | {{callforme-price}} |
 | To use what you already pay for | Grok Bot or Muse | Grok: a temporary number, or yours after you verify it{{^grok-number}}. Muse: a Meta number{{^muse-help}} | Grok from {{grok-price}}, Muse from {{muse}} |
-| Your own iPhone to dial while your Mac talks | Bluebox, ours | Your number | <<open? :: Not open yet.>> Planned: the first call is free, up to 3 minutes, no card. Then {{plan}} a month |
+| Your own iPhone to dial while your Mac talks | Bluebox, ours | Your number | <<open? :: Not open yet. >><<pricesConfirmed? The :: Planned: the>> first call is free, up to 3 minutes, no card. Then {{plan}} a month |
 
 "Not stated" means that we did not find it on their pages. It does not mean no. Mitra, Dropcall, OpenCall, Genspark, DialMCP and CALL-E call, too. They stand in [the table about whose number they show](/blog/whose-number).
 

@@ -78,7 +78,8 @@ const WORN: Move = { what: "tape", from: 0.3, to: 0.3, in: 0.1 };
 const CHEWS: Move = { what: "jaw", to: 0.8, in: 2.2, after: 0.9, how: "chew" };
 const joke = (world: World, l: string, r: string, note: Note, more: Partial<Beat> = {}): Scene => ({ world, beats: [{ l, r, ...more }], note });
 
-const WELCOME = ["Your call is important to somebody else now.", "Bluebox is an AI that makes your phone calls, from your own number."] as const;
+const DOCS = ["Docs", "https://docs.blueboxphone.com"] as const;
+const WELCOME = ["Your call is important to somebody else now.", "Bluebox is an AI that makes your phone calls, from your own number.", DOCS] as const;
 
 export const MENU: Scene = {
   world: blue,
@@ -115,21 +116,23 @@ export const LEAVING: Readonly<Record<string, Scene>> = {
   "9": joke(blue, "FROM", "THE TOP.", ["Everything you put off is back.", "It missed you."]),
 };
 
-const PRICE: Beat = { loud: 1.25, l: "$9.99\nA MONTH", r: "ABOUT 7¢\nA MINUTE", both: "$9.99\nA MONTH.\nABOUT 7¢\nA MINUTE.", picture: SALE, aloud: "$9.99 a month, and about 7 cents a call minute. Planned prices." };
+const PRICE: Beat = { loud: 1.25, l: "$9.99\nA MONTH", r: "ABOUT 7¢\nA MINUTE", both: "$9.99\nA MONTH.\nABOUT 7¢\nA MINUTE.", picture: SALE, aloud: "$9.99 a month, and about 7 cents a call minute." };
 const FREE: Beat = { l: "YOUR\nFIRST CALL\nIS FREE.", r: "THEN\n$9.99\nA MONTH.", both: "YOUR FIRST CALL\nIS FREE. THEN\n$9.99 A MONTH.", aloud: FIRST_CALL.join(" ") };
 const HOW_FREE = ["First call: 3 minutes, hold music counts, no card", "/for/your-first-call"] as const;
-const NEEDS: Note = ["Needs an iPhone, and a Mac with an Apple chip.", IS_OPEN ? "Planned price. It starts in the US." : "Planned price. In the US first. Not open yet.", HOW_FREE];
+const NEEDS: Note = IS_OPEN
+  ? ["Works in your agent or on your Mac.", "First call free, then $9.99 a month."]
+  : ["First call free, then $9.99 a month.", "Not open yet. Leave your email and we will write once."];
 const NOT_YET = IS_OPEN ? "Starts in the US" : "Not open yet";
-const LEGAL = [["Privacy", "/privacy"], ["Terms", "/terms"]] as const;
+const LEGAL = [DOCS, ["Privacy", "/privacy"], ["Terms", "/terms"]] as const;
 const WRITE_TO_US = ["Tell us on GitHub. Everybody can read it", "https://github.com/NubsCarson/bluebox/issues"] as const;
 
 export const SHORT: Readonly<Record<string, Scene>> = {
   "/prices": {
     world: sale,
     get: NOT_YET,
-    note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan, planned price. More problems? Add $10, $25 or $100.", HOW_FREE],
+    note: ["About 7 cents a minute. What is left never expires. Dave did.", "One plan: $9.99 a month. More problems? Add $10, $25 or $100.", HOW_FREE],
     beats: [{ ...PRICE, moves: [TAPE], stay: 3.6 }, { l: "BUT WAIT.", r: "THE FIRST\nONE IS\nFREE.", stay: 2.4, picture: SALE, moves: [TAPE] }, { ...FREE, picture: SALE, moves: [WORN] }],
-    again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Planned prices. They were planned last time, too."], { picture: SALE, moves: [TAPE] }), get: NOT_YET }],
+    again: [{ ...joke(sale, "STILL", "$9.99.", ["We checked.", "Still $9.99 a month, about 7 cents a minute."], { picture: SALE, moves: [TAPE] }), get: NOT_YET }],
   },
   "/how": {
     world: call,
@@ -140,7 +143,7 @@ export const SHORT: Readonly<Record<string, Scene>> = {
   },
   "/truth": {
     world: milk,
-    note: ["Hold, phone menus and voicemail worked in real calls to our own test line, and were tried nowhere else yet.", IS_OPEN ? "It can't pick up when somebody calls you. It starts in the US." : "It can't pick up when somebody calls you. It is not open yet.", ...LEGAL],
+    note: ["Hold, phone menus and voicemail worked in real calls to our own test line, and were tried nowhere else yet.", IS_OPEN ? "It can pick up for you when you switch that on. We have only tried that with our own test line. It starts in the US." : "It can pick up for you when you switch that on. We have only tried that with our own test line. It is not open yet.", ...LEGAL],
     beats: [
       { l: "IT IS\nAN AI.", r: "ASK, AND\nIT SAYS SO.", both: "IT IS AN AI.\nASK, AND IT\nSAYS SO.", stay: 2.8, aloud: "It is an AI. If they ask, it says it's an AI." },
       { l: "IT WAITED\nON HOLD.", r: "ON OUR\nOWN TEST\nLINE.", both: "IT WAITED ON HOLD.\nON OUR OWN\nTEST LINE." },
