@@ -2,7 +2,7 @@
 
 A person copies their own voice and types what it says. The same voice can also talk on the phone: calls go out over the person's own iPhone, and Bluebox listens, thinks and speaks. All of that runs online, in [`apps/cloud`](../apps/cloud). Nothing has to be downloaded to hear, think or speak.
 
-**Where it stands:** it works from sign-up to deleted account on one computer, with pretend versions of the voice, the ears, the brain, Stripe and email. It has never run online. The voice, the live ears and the brain were tried with real keys on one Mac. It is not open, and nothing is for sale.
+**Where it stands:** the hosted V1 service is deployed at `https://app.blueboxphone.com` with public sign-ups closed while owner verification is completed; Cloud Phone V2 (`CallRoom` Durable Object, migrations `0020–0021`) is on `main` behind `CLOUD_CALLS_ENABLED="0"` (see [`CLOUD_CALLS_DEPLOY.md`](CLOUD_CALLS_DEPLOY.md)). Everything can also be exercised end-to-end on one computer with pretend providers via `pnpm --filter @bluebox/cloud run try`.
 
 - [What runs where](#1-what-runs-where)
 - [What it costs](#2-what-it-costs)
@@ -370,5 +370,5 @@ curl https://app.blueboxphone.com/v1/chat/completions -H "Authorization: Bearer 
 - **Listening while somebody talks** and waiting on hold were tried on pretend phone lines only.
 - **There is no robot check at sign-up**, only limits: for each visitor, for each mailbox, 200 letters a day to new people and 1,000 a day in all. Add one, such as Cloudflare Turnstile, before you open sign-ups widely.
 - **A person on hold can come back** with another email address. A rule in Stripe Radar can catch the same card.
-- **The passkey check is our own code.** Somebody else should review it.
+- **The passkey check is our own code.** Security review welcome — see [`SECURITY.md`](../SECURITY.md) (`hello@blueboxphone.com`).
 - **Nobody can move from one plan to another directly.** They cancel and wait until the paid month ends.

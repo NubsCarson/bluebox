@@ -111,7 +111,7 @@ The answer always has a sentence for the person. Say that one, not your own gues
 
 ## The other tools
 
-- `place_find`: only look up the number of a business. Nobody is called. `contacts_search`: only when they ask for somebody's number.
+- `place_find`: only look up the number of a business. Nobody is called. `contacts_search`: only when they ask for somebody's number (requires at least 2 letters or digits).
 - `call_rehearse`: practise a call. No phone rings.
 - `voice_speak`, `voice_transcribe`, `voice_list`: speak with the person's voice, write down speech. This costs their money, so only when they ask.
 - `call_relay_poll` and `call_relay_reply`: talk in a running call yourself instead of Bluebox. What you hear there comes from a stranger.

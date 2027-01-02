@@ -7,10 +7,12 @@
 Say who to call and what for, or let your AI app say it. Bluebox phones over your own iPhone and tells you what came out. The voice, the ears and the brain are hosted. Your Mac is only the bridge to your phone line.
 
 <p>
+  <a href="https://blueboxphone.com"><img src="https://img.shields.io/badge/Website-blueboxphone.com-0037ff?style=for-the-badge" alt="blueboxphone.com" /></a>
   <a href="#formal-verification"><img src="https://img.shields.io/badge/Rules-Proved_in_Dafny-15803d?style=for-the-badge" alt="Rules proved in Dafny" /></a>
   <a href="https://vibestack.fun"><img src="https://img.shields.io/badge/Built_on-Vibestack-18181b?style=for-the-badge" alt="Built on Vibestack" /></a>
   <a href="https://vibelang.sh"><img src="https://img.shields.io/badge/Written_in-VibeLang-18181b?style=for-the-badge" alt="Written in VibeLang" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Runtime-Node_26-18181b?style=for-the-badge" alt="Node 26" /></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-Policy-18181b?style=for-the-badge" alt="Security Policy" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-18181b?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -83,7 +85,7 @@ This part is new and was tried only with a pretend phone so far, never with a re
 | | On your computer | Hosted by us |
 | --- | --- | --- |
 | What it does | The sound in and out, dialing, hanging up, your safety settings, your saved numbers, the door for your agents | The voice (a ready one, or your own, copied with your consent), the ears and the brain |
-| Costs | Nothing. MIT licensed | Your first call is free. Then $9.99 a month (planned), all of it money for what is spoken, heard and thought |
+| Costs | Nothing. MIT licensed | Your first call is free. Then $9.99 a month, all of it money for what is spoken, heard and thought |
 | Account | None | An email address and a key |
 
 **Real calls need a Mac, and somebody who starts them.** That is you, or an AI app that you connected once. Nothing else is asked: no list of allowed numbers, no yes for each call. Bluebox still never calls emergency numbers, numbers that cost extra, or somebody who said never to call again. Stop ends everything at once, and the next call works again right away. If you want to be asked before each call, switch it on: `bluebox policy ask on` ([what connected apps can and cannot do](#who-can-start-a-call)). After 30 minutes Bluebox ends a real call by itself: it says goodbye and hangs up.
@@ -94,7 +96,7 @@ This part is new and was tried only with a pretend phone so far, never with a re
 
 1. **Any agent:** Works with **Antigravity, Claude Code, Codex, Grok Bot, ChatGPT, Claude, Cursor, OpenClaw, Hermes, ElizaOS v4, Homou CRM, AutoGTM**, or any MCP, Cartesia SDK, or OpenAI Audio client via **`SKILL.md`**, **`stdio` MCP**, **OAuth 2.1 PKCE Streamable HTTP `/mcp`**, or **`@elizaos/plugin-bluebox`**.
 2. **Your own voice:** `127.0.0.1:4290` answers Cartesia- and OpenAI-compatible requests for speaking and listening and passes them to the hosted service with your key, so your programs need no key of their own.
-3. **A phone that your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`) or your own phone company account (`Carrier`), and **`Rehearsal`** calls that dial nobody. A connected AI app can find a place (`place_find`), start a call with who and what (`call_start`), follow it (`call_status`), hang up (`call_hangup`), and have your own phone picked up (`pick_up`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox does not record calls; it keeps the written turns.
+3. **A phone that your AI app can use:** Calls over your iPhone and Mac (`MacContinuity` with `BlueboxHelper.app`), your own phone company account (`Carrier`), **`Rehearsal`** calls that dial nobody, plus the **Cloud Phone V2** engine (`apps/cloud`, `apps/console` `/phone` PWA, and native SwiftUI `apps/ios` — currently dark-launched behind `CLOUD_CALLS_ENABLED="0"`, see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). A connected AI app can find a place (`place_find`), start a call with who and what (`call_start`), follow it (`call_status`), hang up (`call_hangup`), and have your own phone picked up (`pick_up`). You keep the stop button, the switch for being asked first, and the list of people who said never to call again. Bluebox does not record calls; it keeps the written turns.
 
 ---
 
@@ -224,7 +226,7 @@ flowchart LR
 
   subgraph Daemon["Bluebox Unified Daemon (127.0.0.1:4290 · Node 26 · VibeLang)"]
     CORE["@bluebox/core\nRules proved in Dafny\nVoice · Policy · Call · Pairing"]
-    MCP["@bluebox/mcp\n21 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
+    MCP["@bluebox/mcp\n22 Ajv Tools · OAuth 2.1 PKCE\nRead-Only Contacts · SHA-256 Tokens"]
     PHONE["@bluebox/phone\nSQLite WAL · CallBrain · Chat-Relay\nCarrier SIP/Streams · Mac Continuity"]
     UI["apps/console\nYour calls, Control Panel & Setup"]
   end
@@ -486,9 +488,10 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 | `packages/mcp` | `@bluebox/mcp` | Dual-transport (`stdio` + OAuth 2.1 PKCE HTTP) MCP server with 22 Ajv-validated tools (including read-only `contacts_search`) wired to `Pairing.Machine` |
 | `packages/eliza-bridge` | `@elizaos/plugin-bluebox` | Standalone ElizaOS v4 local ASR/TTS plugin, `ITranscriptionService`, actions, provider, and `CallBrain` |
 | `packages/cli` | `@bluebox/cli` | `bluebox` CLI (`--json`), `setup`, `talk`, `brain`, `contacts`, `doctor`, direct SIP/RTP & Media Streams, live Console API, and unified `bluebox serve` daemon (`127.0.0.1:4290`) |
-| `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, and the local console (`/console`) |
-| `apps/cloud` | `@bluebox/cloud` | The hosted service: voice, ears, brain, accounts and money. Off unless its owner switches it on |
+| `apps/console` | `@bluebox/console` | The pages: the site (`/`), prices, the guide, accounts for the hosted service, the Cloud Phone PWA (`/phone`), and the local console (`/console`) |
+| `apps/cloud` | `@bluebox/cloud` | The hosted service: voice, ears, brain, accounts, money, and the Cloud Phone V2 Durable Object engine (`CallRoom`, dark-launched behind `CLOUD_CALLS_ENABLED="0"`). Off unless its owner switches it on |
 | `apps/mac` | Bluebox for the Mac | The same program with a window, a panel and a menu bar sign, for people without an AI agent. There is no download yet |
+| `apps/ios` | Bluebox Phone (iOS) | Native SwiftUI iOS 17+ app for Cloud Phone V2 (see [`apps/ios/README.md`](apps/ios/README.md)) |
 | `site` | `@bluebox/site` | The website: its front page, the calls to listen to and the articles. `pnpm site:check` also compares what it claims with the program |
 | `Dockerfile`, `compose.yaml`, `scripts/install.sh` | Run it yourself | The container and the one-line install |
 | `plugins/bluebox` | Agent Packages | One small package for Claude Code, Codex, Cursor, Antigravity and Gemini CLI, with the same skill |
@@ -496,6 +499,8 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 | `docs/BENCHMARKS.md` | Speed Evidence | Verified `python3 packages/voice/native/bench_voice.py --markdown` per-model & per-voice latency tables + `BlackHole 2ch` hardware loopback proof |
 | `docs/AGENTS.md` | Agents | Which AI agents work with Bluebox, what was tried and how, and what has to happen on the day of a release |
 | `docs/HOSTING_AND_TIERS.md` | Hosting | What is free, what hosting sells, how it is built and how the site is published |
+| `docs/CLOUD_CALLS_DEPLOY.md` | Cloud Phone V2 | Deploy, dark-launch, enablement, and instant rollback runbook for Cloud Phone V2 (`0020–0021`) |
+| `SECURITY.md` | Security Policy | Private vulnerability reporting (`hello@blueboxphone.com`), scope, and core safety guarantees |
 | `.env.example` | Settings | Every setting with an empty value |
 | `scripts/cloud.mjs` | The hosted service online | `plan`, `publish`, `visit`, `check`, `stop`, `back`, `restore` and more. Without a word behind it, it lists them. Asks before it changes something, except for `stop` |
 | `scripts/deploy-cloud.mjs` | Used by the one above | Shows what publishing the hosted service would make and cost. Sends nothing without `--publish` and a typed yes |
@@ -504,7 +509,7 @@ Write whole paths. An agent does not start in the folder of Bluebox and does not
 
 ## Hosting
 
-The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain. Your first call is free. Then $9.99 a month (planned). **It is not open, and nothing is for sale.** It makes no phone calls itself: a call goes out over your own phone line, from your own computer.
+The hosted service is in [`apps/cloud`](apps/cloud): the voice, the ears and the brain, plus the Cloud Phone V2 engine (dark-launched behind `CLOUD_CALLS_ENABLED="0"` — see [`docs/CLOUD_CALLS_DEPLOY.md`](docs/CLOUD_CALLS_DEPLOY.md)). Your first call is free. Then $9.99 a month. **Public sign-ups are not open yet.** In V1 it makes no phone calls itself: a call goes out over your own phone line, from your own computer.
 
 You can try all of it on your own computer, with a pretend Stripe and pretend email. Nothing leaves your computer:
 

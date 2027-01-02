@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a bug in Bluebox CLI, MCP, Cloud, Console, Mac, or iOS
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** paste API keys, tokens, private email addresses, or real personal phone numbers.
+        For security vulnerabilities, see [SECURITY.md](../../SECURITY.md) or email `hello@blueboxphone.com`.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI / Daemon (@bluebox/cli)
+        - MCP Server / Agent Skills (@bluebox/mcp)
+        - Hosted Cloud Worker (apps/cloud)
+        - Web Console / PWA (apps/console)
+        - Native Mac App / Sound Bridge (apps/mac, packages/voice)
+        - Native iOS App (apps/ios)
+        - Website (site)
+        - Docs / Packaging
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `...`
+        2. Observe `...`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g. macOS 15.3 (Apple Silicon), Node 26.x, Bluebox 0.1.0"

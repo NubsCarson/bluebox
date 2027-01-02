@@ -1,0 +1,29 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Bluebox
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do with Bluebox that is hard or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, command, or interface you would like to see.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Calling & Live Conversation
+        - MCP Tools & Agent Integrations
+        - Cloud Phone & Numbers
+        - Mac / iOS Apps & Audio
+        - Console & Website
+        - Safety, Billing & Specs

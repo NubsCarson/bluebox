@@ -1,7 +1,26 @@
 {
   "name": "bluebox",
   "version": "0.1.0",
-  "description": "MIT-licensed local-first Voice OS and Agent Phone platform built on Vibestack, VibeLang, and Node 26.",
+  "description": "MIT-licensed Voice OS and Agent Phone platform (Mac Continuity, Cloud Phone V2, MCP, iOS) built on Vibestack, VibeLang, and Node 26.",
+  "homepage": "https://blueboxphone.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NubsCarson/bluebox.git"
+  },
+  "bugs": {
+    "url": "https://github.com/NubsCarson/bluebox/issues",
+    "email": "hello@blueboxphone.com"
+  },
+  "keywords": [
+    "bluebox",
+    "voice-os",
+    "agent-phone",
+    "mcp",
+    "ai-agents",
+    "vibestack",
+    "vibelang",
+    "dafny"
+  ],
   "license": "MIT",
   "private": true,
   "type": "module",
