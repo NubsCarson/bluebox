@@ -952,7 +952,8 @@ private func factsOfTheLine() -> [String: any Sendable] {
 }
 
 private func whoHasTheNumber(_ number: String) -> [String: Any] {
-    guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return ["ok": true, "mayLook": false] }
+    guard !number.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ["ok": true, "mayLook": false, "authorized": false] }
+    guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return ["ok": true, "mayLook": false, "authorized": false] }
     let name = { (contact: CNContact) in
         let whole = plain(CNContactFormatter.string(from: contact, style: .fullName) ?? "")
         return whole.isEmpty ? plain(contact.organizationName) : whole
