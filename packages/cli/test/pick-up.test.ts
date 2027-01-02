@@ -8,6 +8,7 @@ import { switchOff, switchOn } from "../src/pick-up/switch.ts";
 import { readWishToPickUp, saveWishToPickUp } from "../src/pick-up/wish.ts";
 import { cli, until } from "./call-rig.ts";
 import { pause } from "./harness.ts";
+import { brainForCallers } from "./pick-up-brain.ts";
 import { STRANGER, takenOn, withRingingMac, type RingingMac } from "./pick-up-rig.ts";
 
 const OPENING = "Hi, this is Dave's phone. What can I do for you?";
@@ -18,7 +19,7 @@ describe('Bluebox picks up on the Mac (spec/call/pickup.md, "Story: Let Bluebox 
   test('a stranger rings, hears whose phone it is, leaves a message, and the person reads one line (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', async () => {
     await withRingingMac(async (mac) => {
       mac.cloud.note = () => NOTE;
-      mac.cloud.reply = () => "I'll tell Dave that the cleaning moves to Tuesday at ten. Thank you, goodbye. [END_CALL]";
+      mac.cloud.reply = brainForCallers((heard) => (heard.includes("all") ? { act: "BYE" } : { act: "DECIDE", thing: "the cleaning to Tuesday at ten", name: "Anna", call: "-" }));
       const desk = await mac.waiting();
       expect(mac.steps()).toEqual([]);
       const fetched = () => mac.cloud.of("/tts/bytes").filter(({ text }) => text === OPENING).length;
@@ -34,15 +35,21 @@ describe('Bluebox picks up on the Mac (spec/call/pickup.md, "Story: Let Bluebox 
       expect(mac.spoken()).toEqual([OPENING]);
       await pause(800);
       await mac.says("This is Anna from Oak Street Dental, we have to move the cleaning to Tuesday at ten.");
+      await until(() => mac.spoken().length > 3, 10_000);
+      await pause(1_500);
+      await mac.says("No, that's all, thanks.");
       await until(() => desk.seen().includes("Anna from Oak Street Dental wants"), 20_000);
       expect(mac.steps()).toEqual(["mic BlackHole 2ch", "answer pressed", "end pressed", "mic Room Mic"]);
-      expect(mac.spoken().join(" ")).toBe(`${OPENING} I'll tell Dave that the cleaning moves to Tuesday at ten. Thank you, goodbye.`);
+      const answer = "Hi, Anna. I can't decide that, but I'll tell Dave about the cleaning to Tuesday at ten. Is the number you're calling from a good one to reach you?";
+      expect(mac.spoken().join(" ")).toBe(`${OPENING} ${answer} Thanks for calling. Goodbye.`);
       const [call] = await takenOn(mac);
       expect(call).toMatchObject({ destination: "+14155550142", status: "CallCompleted", outcome: "completed", audioRouteLeased: false, needsHangup: false });
       expect(call?.words).toEqual([
         `TurnAgent: ${OPENING}`,
         "TurnCaller: This is Anna from Oak Street Dental, we have to move the cleaning to Tuesday at ten.",
-        "TurnAgent: I'll tell Dave that the cleaning moves to Tuesday at ten. Thank you, goodbye.",
+        `TurnAgent: ${answer}`,
+        "TurnCaller: No, that's all, thanks.",
+        "TurnAgent: Thanks for calling. Goodbye.",
       ]);
       expect((await mac.pickUp("messages")).out).toContain("Anna from Oak Street Dental wants to move your cleaning to Tuesday at 10.");
       expect(mac.cloud.asks.filter((asked) => asked.mac !== "")).toEqual([]);
@@ -114,11 +121,12 @@ describe('Bluebox picks up on the Mac (spec/call/pickup.md, "Story: Let Bluebox 
   ] as const)('in the seconds in which the sound part starts, %s: nobody is answered, and the microphone is never touched (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot")', async (_, change) => {
     await withRingingMac(async (mac) => {
       const python = path.join(mac.dir, "fake-path/python");
-      fs.writeFileSync(python, fs.readFileSync(python, "utf8").replace("exec ", ': > "$D/sound-part-starts"\n/bin/sleep 3\nexec '), { mode: 0o755 });
+      fs.writeFileSync(python, fs.readFileSync(python, "utf8").replace("exec ", ': > "$D/sound-part-starts"\nwhile [ ! -e "$D/change-is-made" ]; do /bin/sleep 0.05; done\nexec '), { mode: 0o755 });
       const desk = await mac.waiting();
       mac.somebodyCalls();
       await until(() => fs.existsSync(path.join(mac.dir, "sound-part-starts")), 20_000);
       await change(mac);
+      fs.writeFileSync(path.join(mac.dir, "change-is-made"), "");
       await until(() => desk.seen().includes("nobody was answered"), 20_000);
       expect(desk.seen()).toContain("Bluebox did not pick up. It was switched off, or you were busy on this Mac, before it could answer.");
       expect(mac.steps()).toEqual([]);
@@ -130,13 +138,13 @@ describe('Bluebox picks up on the Mac (spec/call/pickup.md, "Story: Let Bluebox 
     });
   }, A_TEST);
 
-  // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
-  test('strangers together have thirty minutes a day: a talk ends when they are over, and then the phone just rings (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty")', async () => {
+  // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day"
+  test('strangers together have thirty minutes a day: a talk ends when they are over, and then the phone just rings (spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day")', async () => {
     await withRingingMac(async (mac) => {
       const longTalk = { callId: "call-in-before", idempotencyKey: "call-in-before", destination: "+14155550199", voiceId: "", mode: "MacContinuity", status: "CallCompleted", objective: "", systemPrompt: "", transport: "MacContinuity", remoteCallId: "", recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 2, outcome: "completed", metadataJson: JSON.stringify({ pickedUp: 1, talkedSeconds: 1_738 }) } as const;
       const before = Date.now() - 7_200_000;
       await withBlueboxStore(mac.dir, (store) => Effect.runPromise(store.upsertCallRecord({ ...longTalk, createdAt: before, updatedAt: before, endedAt: before + 1_740_000 })));
-      mac.cloud.reply = () => "What can I pass on?";
+      mac.cloud.reply = brainForCallers(() => ({}));
       const desk = await mac.waiting();
       mac.somebodyCalls();
       await until(() => mac.spoken().length > 0, 20_000);

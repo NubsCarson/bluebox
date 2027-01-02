@@ -398,14 +398,50 @@ describe('nobody waits in silence for long, and on hold nothing is said (spec/ca
   test.each([
     ["brain", { brain: () => ({ afterMs: 9000 }) }],
     ["voice", { voice: (words: string) => (words === "Seven thirty works." ? { afterMs: 9000 } : {}) }],
-  ])('a slow %s is announced once after four seconds, and the answer still comes (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async (_, slow) => {
+  ])('a slow %s is announced once three seconds after their last word, and the answer still comes (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async (_, slow) => {
     const call = pretendCall(slow);
     await call.openIt();
-    const over = call.clock.now() + call.theySay("And what is the name?", { isDrafted: false });
+    const saidAfterMs = 450;
+    const lastWordAt = call.clock.now() + call.theySay("And what is the name?", { isDrafted: false, saidAfterMs }) - saidAfterMs;
     await call.run(16_000);
     expect(call.wordsHeard()).toEqual([OPENING, moment, "Seven thirty works.", "Could you book it for Rose?"]);
-    expect((call.heard[1]?.from ?? 0) - over).toBeGreaterThanOrEqual(3950);
-    expect((call.heard[1]?.from ?? 0) - over).toBeLessThanOrEqual(4100);
+    expect((call.heard[1]?.from ?? 0) - lastWordAt).toBeGreaterThanOrEqual(2950);
+    expect((call.heard[1]?.from ?? 0) - lastWordAt).toBeLessThanOrEqual(3150);
+  });
+
+  test('an answer that stops behind its first sentence is announced once, in one piece, and goes on when the rest comes (spec/call/quick.md, "Story: Answer at once, and only when they are done / Nobody waits in silence for long, and on hold nothing is said")', async () => {
+    const call = pretendCall({ voice: (words) => (words === "Could you book it for Rose?" ? { afterMs: 9000 } : {}) });
+    await call.openIt();
+    call.theySay("Seven is full, but I have seven thirty.");
+    await call.run(20_000);
+    expect(call.wordsHeard()).toEqual([OPENING, "Seven thirty works.", moment, "Could you book it for Rose?"]);
+    expect(call.heard.every(({ isWhole }) => isWhole)).toBe(true);
+    expect(call.written.filter((line) => line.startsWith("We:"))).toEqual([`We: ${OPENING}`, `We: ${moment}`, "We: Seven thirty works. Could you book it for Rose?"]);
+  });
+
+  test('ears that are on time and write nothing down have heard no words, so nothing is said about it (spec/call/quick.md, "Story: Answer at once, and only when they are done / Nobody waits in silence for long, and on hold nothing is said")', async () => {
+    const call = pretendCall();
+    await call.openIt();
+    await call.run(1000);
+    call.makeNoise(1500);
+    await call.run(7000);
+    expect(call.wordsHeard()).toEqual([OPENING]);
+  });
+
+  test('somebody whom late ears have not written down hears that Bluebox is there, and then is asked to say it again (spec/call/quick.md, "Story: Answer at once, and only when they are done / Nobody waits in silence for long, and on hold nothing is said")', async () => {
+    const call = pretendCall({ earsAreLate: () => true });
+    await call.openIt();
+    await call.run(1000);
+    call.makeNoise(1500);
+    await call.run(1500 + 2800);
+    expect(call.wordsHeard()).toEqual([OPENING]);
+    await call.run(400);
+    expect(call.wordsHeard()).toEqual([OPENING, moment]);
+    await call.run(5000);
+    expect(call.wordsHeard()).toEqual([OPENING, moment, LINES_OF_A_TALK.sayAgain]);
+    call.theySay("Seven is full.");
+    await call.run(3000);
+    expect(call.wordsHeard().slice(3)).toEqual(["Seven thirty works.", "Could you book it for Rose?"]);
   });
 
   test('after eight silent seconds it asks once whether they are there (spec/call/quick.md, "Story: Answer at once, and only when they are done")', async () => {

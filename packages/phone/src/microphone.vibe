@@ -81,9 +81,13 @@ function realDevices(devices: readonly AudioDevice[] | undefined, virtualMic: st
 }
 
 // spec/mac/sound.md, "Story: Speak into a call without another maker's program / Bluebox's own part comes first, and BlackHole still works"
+export function virtualMicrophoneIn(listed: string): (typeof VIRTUAL_MICROPHONES)[number] | undefined {
+  const devices = parseDevices(listed) ?? []
+  return VIRTUAL_MICROPHONES.find((name) => devices.some((device) => device.name === name && device.hasInput))
+}
+
 export effect function virtualMicrophone(route: RouteHelper): string {
-  const devices = (try readDevices(route)) ?? []
-  return VIRTUAL_MICROPHONES.find((name) => devices.some((device) => device.name === name && device.hasInput)) ?? VIRTUAL_MICROPHONES[1]
+  return virtualMicrophoneIn(tryPromise(() => route(["--list"])) catch () => "") ?? VIRTUAL_MICROPHONES[1]
 }
 
 // spec/mac/sound.md, "Story: Speak into a call without another maker's program / A Mac without another microphone can call too"

@@ -1,6 +1,8 @@
 // spec/call/hold.md, "Story: Wait on hold and get through a menu"
 import { concatPcm16 } from "@bluebox/voice";
 import { isRefusal } from "../hosted.ts";
+import { isOnlyAMhm } from "../live-words.ts";
+import { createBehindUs } from "./behind-us.ts";
 import type { Hear, Listen, Turn } from "./ears.ts";
 import { createLastWords } from "./last-words.ts";
 import { createListener } from "./listener.ts";
@@ -10,7 +12,7 @@ import { minutesInWords, waitedInVain } from "./prompts.ts";
 import { Hold } from "./rules.ts";
 import { createSecondListen, type HeardMenu } from "./second-listen.ts";
 import { LINE_RATE, MS_A_STEP } from "./sound.ts";
-import { createLineWatch, type Heard } from "./watch.ts";
+import type { Heard } from "./watch.ts";
 import { asksToWait, hasWords, isOftenInvented, isOnlyAHello, isPlainlyNotFinished, isSameLine, isShort, isSurelyRecorded, namesABeep, offersHelp, onlyAsksToWait, passesTheCallOn, tellsToStay, waitsForAnAnswer, whoSaid, type Speaker } from "./words.ts";
 
 export const HOLD_GOODBYE = "I have waited for a while now, so I have to hang up. I will try again another time. Thank you, and goodbye.";
@@ -73,15 +75,19 @@ export interface HoldHost {
   readonly holdMinutes: number;
   readonly openAfterMs: number;
   readonly rate: 8000 | 16_000;
+  readonly isOnTheMac?: boolean;
   readonly isTrue: (words: string) => boolean;
   readonly listen?: Listen;
   readonly isOnItsWay?: () => boolean;
   readonly hear: Hear;
   readonly think: (prompt: string, said: string) => Promise<string>;
   readonly greet: (heard: string) => void;
+  readonly greetUnheard?: (() => void) | undefined;
   readonly introduce: (machineSaid: string) => void;
   readonly answer: (heard: string) => void;
   readonly theyStopped: () => void;
+  readonly theyTalkedOverUs?: ((words: string) => void) | undefined;
+  readonly isOurEcho?: ((words: string) => boolean) | undefined;
   readonly heardNothing: () => void;
   readonly say: (words: string) => void;
   readonly sayGoodbye: (words: string) => void;
@@ -105,6 +111,7 @@ export interface HoldKeeper {
   readonly speaking: (isSpeaking: boolean) => void;
   readonly tick: () => void;
   readonly personIsThere: () => boolean;
+  readonly earsAreLate: () => boolean;
   readonly mayTalk: () => boolean;
   readonly isOld: (words: string | undefined) => boolean;
   readonly line: () => Hold.OnTheLine;
@@ -180,6 +187,9 @@ function createStay(host: HoldHost) {
     },
     opened: () => {
       talkedBefore = true;
+      since = undefined;
+      wasOnHold = false;
+      wasPassedOn = false;
     },
     hold: () => {
       if (person) since = clock;
@@ -465,8 +475,10 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
   };
 
   const takeTurn = (turn: Turn) => {
-    const { words, fromStep, toStep } = turn;
+    const { words, fromStep, toStep, overUs = "NotOverUs" } = turn;
     missed = 0;
+    if (overUs !== "NotOverUs" && host.isOurEcho?.(words) === true) return;
+    if (host.theyTalkedOverUs === undefined && Hold.isOnlyANod(overUs, isOnlyAMhm(words))) return;
     const isNoNewTurn = stay.personIsThere() ? lastWords.isALateOne(words) : hasWords(words) && keypad.isOfTheOldMenu(turn);
     if (isNoNewTurn) return;
     const isAPerson = stay.personIsThere() || heeded.by === "person";
@@ -478,6 +490,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
         listener.noteTheirVoice(turn);
         lastWords.note(words);
         answers.theySaid(words);
+        if (overUs !== "NotOverUs") host.theyTalkedOverUs?.(words);
         return;
       }
       startHold();
@@ -607,6 +620,7 @@ function createTalk(host: HoldHost, stay: ReturnType<typeof createStay>, mayAct:
     hasHeardAnybody: () => hasHeardAnybody,
     leavesAMessage: () => leavesAMessage,
     boxIsFull: () => boxIsFull,
+    hasHadMusic: () => hasHadMusic,
     startHold,
     hasJustPressed: keypad.hasJustPressed,
     talkedBehindUs: lastWords.talkedBehindUs,
@@ -662,6 +676,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
   let spokeUntil = 0;
   let saidGoodbyeAt = 0;
   let soundUntil = 0;
+  let sendsNothing = false;
   let musicBehindUsMs = 0;
   let musicMs = 0;
   let lookedForAt = Number.NEGATIVE_INFINITY;
@@ -686,20 +701,40 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
 
   const toLineRate = createLineRate(host.rate);
   const behindUsToLineRate = createLineRate(host.rate);
-  const behindUs = createLineWatch({ piece: () => undefined, step: () => undefined });
+  const behindUs = createBehindUs(host.rate, (piece) => {
+    if (piece.loudness === undefined || !talk.listener.isSofterThanThem(piece.loudness)) ears.takeBehindUs(piece);
+  });
 
   const feed = (pcm: Int16Array) => {
     talk.listener.hear(pcm, toLineRate(pcm));
   };
 
   const hearBehindUs = (pcm: Int16Array) => {
-    behindUs.push(behindUsToLineRate(pcm));
-    if (behindUs.voiceSince() !== undefined) talk.talkedBehindUs();
-    const music = behindUs.musicLoudness();
+    ears.playBehindUs(pcm);
+    behindUs.hear(pcm, behindUsToLineRate(pcm));
+    if (behindUs.watch.voiceSince() !== undefined) talk.talkedBehindUs();
+    const music = behindUs.watch.musicLoudness();
     musicBehindUsMs = music === undefined || talk.room.isTheirMusic(music) ? 0 : musicBehindUsMs + (pcm.length * 1000) / host.rate;
     if (musicBehindUsMs < MUSIC_BEHIND_US_MS || !stay.personIsThere()) return;
     talk.startHold();
     stay.show(minutesInWords(0));
+  };
+
+  // spec/call/hold.md, "Story: Wait on hold and get through a menu / Whoever talks while Bluebox speaks is heard from the first word"
+  const weBegin = () => {
+    const since = watch.forget();
+    const unfinished = since === undefined || ears.isLive() ? new Int16Array(0) : ears.soundSince(since);
+    behindUs.weBegin(unfinished, behindUsToLineRate(unfinished));
+    ears.weBegin();
+  };
+
+  const weAreDone = () => {
+    const unfinished = behindUs.weAreDone();
+    if (isOver) return;
+    if (!ears.isLive()) feed(unfinished);
+    else if (unfinished.length > 0) ears.takeBehindUs({ sound: unfinished, stepsAgo: 0, loudness: undefined, isWhole: false });
+    ears.weAreDone();
+    talk.listener.weHaveSpoken();
   };
 
   const followTheLine = (passedMs: number) => {
@@ -728,6 +763,19 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
     hasOpened = true;
     stay.opened();
     host.greet("");
+  };
+
+  const isWaitingForSomebody = () => stay.isOnHold() || talk.hasHadMusic();
+
+  // spec/call/hold.md, "Story: Wait on hold and get through a menu / Every new person hears first for whom Bluebox calls, and it is not repeated while they talk"
+  const greetWhoIsNotHeard = () => {
+    if (host.greetUnheard === undefined || isSpeaking || stay.personIsThere() || !isWaitingForSomebody() || talk.heededBy() !== "nobody") return;
+    const quietMs = Math.min(watch.quietMs(), watch.withoutMusicMs());
+    if (!Hold.somebodyIsWaiting(Math.floor(ears.unheardVoiceMs()), Math.floor(quietMs), talk.room.heardNow() === "quiet", ears.areLate())) return;
+    ears.forgetWhatWasNotHeard();
+    stay.opened();
+    stay.show(SOMEBODY_IS_THERE);
+    host.greetUnheard();
   };
 
   const leave = (outcome: string, goodbye: string) => {
@@ -782,13 +830,15 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
     stay.moveTo(now);
     if (isSpeaking && !isLeaving) {
       soundUntil = now;
-    } else if (now - soundUntil > NO_SOUND_MS) {
+    } else if (sendsNothing || !Hold.soundIsOnlyLate(Math.floor(now - soundUntil), host.isOnTheMac === true)) {
+      sendsNothing = true;
       feed(new Int16Array(Math.floor(((now - soundUntil) * host.rate) / 2000) * 2));
       soundUntil = now;
     }
     followTheLine(passedMs);
     talk.answerWhoWaits(!isSpeaking);
     openIfNobodyTalks();
+    greetWhoIsNotHeard();
     if (talk.heededBy() === "nobody") stay.showTheWait(talk.room.heardNow());
     lookAtTheClock();
   };
@@ -815,6 +865,7 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
         return;
       }
       soundUntil = host.now();
+      sendsNothing = false;
       feed(pcm);
       tick();
     },
@@ -824,10 +875,12 @@ export function createHoldKeeper(host: HoldHost): HoldKeeper {
       soundUntil = host.now();
       spokeUntil = now ? Number.POSITIVE_INFINITY : soundUntil;
       musicBehindUsMs = 0;
-      if (now && !isLeaving) watch.forget();
+      if (!now) weAreDone();
+      else if (!isLeaving) weBegin();
     },
     tick,
     personIsThere: stay.personIsThere,
+    earsAreLate: () => ears.areLate() && (stay.personIsThere() || !isWaitingForSomebody()),
     mayTalk: () => stay.personIsThere() && ["quiet", "voice"].includes(talk.room.heardNow()),
     isOld: talk.isOld,
     line: lineNow,

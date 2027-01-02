@@ -16,6 +16,7 @@ const THE_EARS_HAD_THEIR_CHANCE_STEPS = 100;
 const STEPS_A_SECOND = 1000 / MS_A_STEP;
 const SURELY_WORDS_STEPS = 25;
 const STEPS_RIGHT_BEFORE = 75;
+const MOST_PIECES_MISSED = 5;
 const LOUD_ENOUGH = 16_000;
 const MOST_GAIN = 60;
 
@@ -30,10 +31,11 @@ export interface LiveLine {
   readonly play: (sound: Int16Array) => void;
   readonly rest: () => void;
   readonly close: () => void;
+  readonly lateMs?: (() => number) | undefined;
 }
 
 export type Listen = (tell: (heard: LiveHeard) => void) => LiveLine;
-export type Hear = (wav: Uint8Array, span: { readonly fromMs: number; readonly toMs: number }) => Promise<string>;
+export type Hear = (wav: Uint8Array, span: { readonly fromMs: number; readonly toMs: number; readonly nowMs: number }) => Promise<string>;
 
 interface Span {
   readonly fromStep: number;
@@ -42,6 +44,14 @@ interface Span {
 
 export interface Turn extends Span {
   readonly words: string;
+  readonly overUs?: Hold.SaidOverUs;
+}
+
+export interface PieceBehindUs {
+  readonly sound: Int16Array;
+  readonly stepsAgo: number;
+  readonly loudness: number | undefined;
+  readonly isWhole: boolean;
 }
 
 function wavForEars(sound: Int16Array, rate: number): Uint8Array {
@@ -51,7 +61,7 @@ function wavForEars(sound: Int16Array, rate: number): Uint8Array {
   return encodePcm16ToWav(resamplePcm16(raised, rate, PIECE_RATE), PIECE_RATE, 1);
 }
 
-function createRing(size: number) {
+export function createRing(size: number) {
   const ring = new Int16Array(size);
   let written = 0;
   return {
@@ -71,13 +81,20 @@ function createRing(size: number) {
 
 function createUnheard() {
   let pieces: readonly Span[] = [];
+  let answeredUntil = 0;
+  const earsAnswered = (untilStep: number) => {
+    pieces = pieces.filter(({ toStep }) => toStep >= untilStep);
+  };
   return {
     add: (span: Span) => {
-      pieces = [...pieces, span];
+      if (span.toStep >= answeredUntil) pieces = [...pieces, span];
     },
-    earsAnswered: (untilStep: number) => {
-      pieces = pieces.filter(({ toStep }) => toStep >= untilStep);
+    earsAnswered,
+    turnIsOver: (untilStep: number) => {
+      answeredUntil = untilStep;
+      earsAnswered(untilStep);
     },
+    voiceMs: () => pieces.reduce((sum, { fromStep, toStep }) => sum + toStep - fromStep, 0) * MS_A_STEP,
     takeAll: (): readonly Span[] => {
       const all = pieces;
       pieces = [];
@@ -89,6 +106,7 @@ function createUnheard() {
 interface Draft {
   readonly words: string;
   readonly atStep: number;
+  readonly cameWhileTheyTalked: boolean;
 }
 
 export function createEars(options: {
@@ -98,6 +116,7 @@ export function createEars(options: {
   readonly steps: () => number;
   readonly voiceSince: () => number | undefined;
   readonly voiceBegan: () => number | undefined;
+  readonly theyStillTalk: (since: number) => boolean;
   readonly onTurn: (turn: Turn) => void;
   readonly onTrouble: (cause: unknown) => void;
   readonly onGone: () => void;
@@ -126,26 +145,29 @@ export function createEars(options: {
   let wasToldToEnd = false;
   let lateSteps = 0;
   let turnBeganAt = 0;
+  let overUsUntil = 0;
+  let weSpeak = false;
+  let beganOverUs = false;
+  let missedBehindUs: readonly PieceBehindUs[] = [];
 
-  const askTheEars = ({ fromStep, toStep }: Span): Promise<string> => {
-    const sound = kept.between(fromStep * samplesAStep, toStep * samplesAStep);
+  const askAbout = (sound: Int16Array, { fromStep, toStep }: Span): Promise<string> => {
     heardSamples += sound.length;
-    return options.hear(wavForEars(sound, rate), { fromMs: fromStep * MS_A_STEP, toMs: toStep * MS_A_STEP });
+    return options.hear(wavForEars(sound, rate), { fromMs: fromStep * MS_A_STEP, toMs: toStep * MS_A_STEP, nowMs: steps() * MS_A_STEP });
   };
+  const askTheEars = (span: Span): Promise<string> => askAbout(kept.between(span.fromStep * samplesAStep, span.toStep * samplesAStep), span);
 
   const noteNoWords = (span: Span) => {
     if (span.toStep - span.fromStep >= SURELY_WORDS_STEPS) withoutWords = [...withoutWords, span];
   };
 
-  const hearPiece = async (span: Span, earlier: Promise<void>): Promise<void> => {
-    const { fromStep, toStep } = span;
+  const hearPiece = async (ask: () => Promise<string>, span: Span, overUs: Hold.SaidOverUs, earlier: Promise<void>): Promise<void> => {
     inTheEars += 1;
     try {
-      const words = (await askTheEars(span)).trim();
+      const words = (await ask()).trim();
       await earlier;
       endedAt = steps();
       if (words === "" || isOftenInvented(words)) noteNoWords(span);
-      options.onTurn({ words, fromStep, toStep });
+      options.onTurn({ words, ...span, overUs });
     } catch (cause: unknown) {
       await earlier;
       noteNoWords(span);
@@ -157,7 +179,13 @@ export function createEars(options: {
 
   const hearInPieces = (span: Span) => {
     wentIntoTheEarsUntil = Math.max(wentIntoTheEarsUntil, span.toStep);
-    turnsBefore = hearPiece(span, turnsBefore);
+    turnsBefore = hearPiece(() => askTheEars(span), span, span.fromStep < overUsUntil ? "PartlyOverUs" : "NotOverUs", turnsBefore);
+  };
+
+  const hearPieceBehindUs = ({ sound, stepsAgo, isWhole }: PieceBehindUs) => {
+    const toStep = steps() - stepsAgo;
+    const ask = () => askAbout(sound, { fromStep: toStep - Math.round(sound.length / samplesAStep), toStep });
+    turnsBefore = hearPiece(ask, { fromStep: steps(), toStep: steps() }, isWhole ? "WhollyOverUs" : "PartlyOverUs", turnsBefore);
   };
 
   // spec/call/hold.md, "Story: Wait on hold and get through a menu / The ears are open whenever somebody may talk, and rest while the same sound goes on"
@@ -180,8 +208,18 @@ export function createEars(options: {
       options.onGone();
     }
     triesBefore += 1;
-    if (isOutOfMoney(cause)) options.onTrouble(cause);
-    else if (fromStep < toStep) hearInPieces({ fromStep: Math.max(fromStep, wentIntoTheEarsUntil), toStep });
+    const behindUs = missedBehindUs;
+    missedBehindUs = [];
+    if (isOutOfMoney(cause)) {
+      options.onTrouble(cause);
+      return;
+    }
+    const hearTheOpenTurn = () => {
+      if (fromStep < toStep) hearInPieces({ fromStep: Math.max(fromStep, wentIntoTheEarsUntil), toStep });
+    };
+    if (weSpeak) hearTheOpenTurn();
+    for (const piece of behindUs) hearPieceBehindUs(piece);
+    if (!weSpeak) hearTheOpenTurn();
   };
 
   const lookForTheEars = (personIsThere: boolean) => {
@@ -193,6 +231,8 @@ export function createEars(options: {
     lateSteps = 0;
     played = kept.written();
   };
+
+  const overUsNow = (): Hold.SaidOverUs => (!beganOverUs ? "NotOverUs" : weSpeak ? "WhollyOverUs" : "PartlyOverUs");
 
   const take = (heard: LiveHeard) => {
     if (heard.kind === "gone") {
@@ -207,12 +247,13 @@ export function createEars(options: {
       if (voiceBegan !== undefined) lateSteps = Math.min(MOST_LATE_STEPS, Math.max(0, steps() - voiceBegan - USUALLY_NOTICED_WITHIN_STEPS));
       openSince = Math.max(0, steps() - THEY_BEGAN_BEFORE_STEPS - lateSteps);
       turnBeganAt = openSince;
+      beganOverUs = weSpeak;
       taken = "";
       return;
     }
     const words = heard.kind === "nothing" ? "" : heard.words.slice(heard.words.startsWith(taken) ? taken.length : 0).trim();
     if (heard.kind === "draft") {
-      draft = words === "" ? undefined : { words, atStep: steps() };
+      draft = words === "" ? undefined : { words, atStep: steps(), cameWhileTheyTalked: options.theyStillTalk(openSince ?? steps()) };
       return;
     }
     const fromStep = openSince ?? steps();
@@ -220,8 +261,9 @@ export function createEars(options: {
     draft = undefined;
     taken = "";
     endedAt = steps();
-    unheard.earsAnswered(endedAt - lateSteps);
-    if (words !== "") options.onTurn({ words, fromStep, toStep: Math.max(fromStep + 1, endedAt - lateSteps) });
+    unheard.turnIsOver(endedAt - lateSteps);
+    missedBehindUs = [];
+    if (words !== "") options.onTurn({ words, fromStep, toStep: Math.max(fromStep + 1, endedAt - lateSteps), overUs: overUsNow() });
   };
 
   const playOn = () => {
@@ -235,6 +277,25 @@ export function createEars(options: {
 
   return {
     keep: kept.add,
+    soundSince: (step: number) => kept.between(Math.max(step, wentIntoTheEarsUntil) * samplesAStep, kept.written()),
+    weBegin: () => {
+      weSpeak = true;
+    },
+    weAreDone: () => {
+      weSpeak = false;
+      overUsUntil = steps();
+    },
+    isLive: () => mayBeLive,
+    playBehindUs: (sound: Int16Array) => {
+      if (!mayBeLive) return;
+      live ??= options.listen?.(take);
+      live?.play(sound);
+      heardSamples += sound.length;
+    },
+    takeBehindUs: (piece: PieceBehindUs) => {
+      if (mayBeLive) missedBehindUs = [...missedBehindUs, piece].slice(-MOST_PIECES_MISSED);
+      else hearPieceBehindUs(piece);
+    },
     getReady: () => {
       if (mayBeLive) live ??= options.listen?.(take);
     },
@@ -266,19 +327,22 @@ export function createEars(options: {
     draft: () => (openSince === undefined ? undefined : draft),
     takeTheDraft: () => {
       if (draft === undefined || openSince === undefined) return;
-      const { words, atStep } = draft;
+      const { words, atStep, cameWhileTheyTalked } = draft;
       const fromStep = openSince;
       taken = `${taken} ${words}`.trim();
       draft = undefined;
-      openSince = atStep;
+      openSince = cameWhileTheyTalked ? fromStep : atStep;
       endedAt = steps();
-      options.onTurn({ words, fromStep, toStep: atStep });
+      options.onTurn({ words, fromStep, toStep: atStep, overUs: overUsNow() });
     },
     endTheTurn: () => {
       if (live === undefined || openSince === undefined || wasToldToEnd) return;
       wasToldToEnd = true;
       live.rest();
     },
+    areLate: () => (mayBeLive ? (live?.lateMs?.() ?? 0) >= Hold.earsAreLateAfterMillis : inTheEars > 0),
+    unheardVoiceMs: unheard.voiceMs,
+    forgetWhatWasNotHeard: () => void unheard.takeAll(),
     hasTakenWords: () => taken !== "",
     lateMs: () => (mayBeLive ? lateSteps * MS_A_STEP : 0),
     haveHeardAllUntil: (step: number) => !mayBeLive || openSince === undefined || turnBeganAt >= step,

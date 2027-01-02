@@ -115,7 +115,11 @@ const RATE = 48_000;
 const PIECE = RATE / 20;
 let ringAt = 0;
 
-function passOnTheRingTone(): void {
+function passOnTheLine(): void {
+  if (has("silent-line")) {
+    const sound = Buffer.from(Float32Array.from({ length: PIECE }, (_, i) => ((i * 7) % 13) / 100_000).buffer);
+    tell({ type: "line", rate: RATE, sound: sound.toString("base64") });
+  }
   if (!has("ring-tone")) return;
   const ring = Float32Array.from({ length: PIECE }, (_, i) => {
     const at = (ringAt + i) / RATE;
@@ -132,6 +136,19 @@ function passOnWhatTheySaid(): void {
   fs.rmSync(place("caller-says"));
 }
 
+const CALLER_RATE = 8_000;
+const BYTES_IN_50_MS = (CALLER_RATE / 20) * Float32Array.BYTES_PER_ELEMENT;
+
+async function passOnTheSoundOfTheirWords(): Promise<void> {
+  if (!has("caller-sound")) return;
+  const sound = fs.readFileSync(place("caller-sound"));
+  for (let at = 0; at < sound.length; at += BYTES_IN_50_MS) {
+    tell({ type: "line", rate: CALLER_RATE, sound: sound.subarray(at, at + BYTES_IN_50_MS).toString("base64") });
+    await pause(50);
+  }
+  fs.rmSync(place("caller-sound"), { force: true });
+}
+
 process.on("SIGTERM", () => undefined);
 fs.writeFileSync(place("bridge-args"), `${args.join(" ")}\n`);
 fs.writeFileSync(place("bridge-env"), Object.entries(process.env).map(([name, value = ""]) => `${name}=${value}\n`).join(""));
@@ -142,7 +159,8 @@ tell({ type: "ready" });
 await pause(500);
 while (fs.existsSync(dir)) {
   passOnWhatTheySaid();
-  passOnTheRingTone();
+  await passOnTheSoundOfTheirWords();
+  passOnTheLine();
   if (fs.existsSync(dir)) fs.appendFileSync(place("events.log"), "speaking\n");
   await pause(50);
 }

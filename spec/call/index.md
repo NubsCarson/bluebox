@@ -623,24 +623,27 @@ pure def lawNobodyWaitsOnAQuietLine(quietSeconds: int): bool =
 
 ### One plain sentence says what came out, only from what was said and only after the line is closed
 
-When a call is over and its line is closed, the brain reads what was said and writes one short sentence for the person: "Friday at 7:30, table for four." It never holds up the hang-up, and when no sentence comes, the call is over all the same and the exact words are there. Each note has one of four endings: got it, they said no, nobody could say, nobody picked up. "Got it" and "they said no" need words of the other side that prove them. Bluebox looks these words up in the written call itself, and also checks that every number in the sentence was really said or stands in the task. When the proof is missing, the ending is "nobody could say". When nobody on the other side said a word, the brain is not asked at all. When only a [recording](./hold.md) answered, the note repeats what it said.
+When a call is over and its line is closed, the brain reads what was said and writes one short sentence for the person: "Friday at 7:30, table for four." It never holds up the hang-up, and when no sentence comes, the call is over all the same and the exact words are there. Each note has one of four endings: got it, they said no, nobody could say, nobody picked up. "Got it" and "they said no" need words of the other side that prove them. Bluebox looks these words up in the written call itself, and also checks that every number in the sentence was really said or stands in the task. When the proof is missing, the ending is "nobody could say". Half a sentence, such as "from 9 to", is no whole answer either: when the line lost the rest and it never came, the ending is "nobody could say", and the sentence says what is known and what is missing, such as "They open at 9. I did not catch until when." When nobody on the other side said a word, the brain is not asked at all. When only a [recording](./hold.md) answered, the note repeats what it said.
 
 ```quint
 type CallEnding = GotIt | TheySaidNo | NobodyCouldSay | NobodyPickedUp
 
-pure def callEnding(somebodySpoke: bool, brainSays: CallEnding, isProved: bool): CallEnding =
+pure def callEnding(somebodySpoke: bool, brainSays: CallEnding, isProved: bool, isWhole: bool): CallEnding =
   if (not(somebodySpoke) or brainSays == NobodyPickedUp) NobodyPickedUp
-  else if (isProved) brainSays
+  else if (isProved and (isWhole or brainSays != GotIt)) brainSays
   else NobodyCouldSay
 
 pure def mayWriteTheNote(status: CallStatus, maybeOnTheLine: bool): bool =
   isTerminalCall(status) and not(maybeOnTheLine)
 
-pure def lawNothingIsGotWithoutTheirOwnWords(somebodySpoke: bool, brainSays: CallEnding): bool =
-  callEnding(somebodySpoke, brainSays, false) != GotIt and callEnding(somebodySpoke, brainSays, false) != TheySaidNo
+pure def lawNothingIsGotWithoutTheirOwnWords(somebodySpoke: bool, brainSays: CallEnding, isWhole: bool): bool =
+  callEnding(somebodySpoke, brainSays, false, isWhole) != GotIt and callEnding(somebodySpoke, brainSays, false, isWhole) != TheySaidNo
 
-pure def lawSilenceIsNotANo(brainSays: CallEnding, isProved: bool): bool =
-  callEnding(false, brainSays, isProved) == NobodyPickedUp
+pure def lawHalfASentenceIsNoWholeAnswer(somebodySpoke: bool, brainSays: CallEnding, isProved: bool): bool =
+  callEnding(somebodySpoke, brainSays, isProved, false) != GotIt
+
+pure def lawSilenceIsNotANo(brainSays: CallEnding, isProved: bool, isWhole: bool): bool =
+  callEnding(false, brainSays, isProved, isWhole) == NobodyPickedUp
 
 pure def lawTheNoteComesAfterTheHangUp(status: CallStatus, maybeOnTheLine: bool): bool =
   mayWriteTheNote(status, maybeOnTheLine) implies (isTerminalCall(status) and not(maybeOnTheLine))
@@ -737,7 +740,7 @@ When macOS names another reason, a second try would not help either: the iPhone 
 
 To say more exactly why there is no direct link, Bluebox looks into the Wi-Fi of the Mac, but only after such a failed call. It knows the name of the iPhone from the microphone that macOS lists for it while it is near. It asks macOS for the address of this name in the Wi-Fi and sends up to three short signals there. When nothing comes back, the sentence names the VPN if everything this Mac sends goes through one, and else the Wi-Fi itself. When the name is not known in this Wi-Fi, the sentence says that the Mac does not see the iPhone there. A VPN can also hide an iPhone that is there, so with one Bluebox does not say that. macOS remembers a name for more than an hour, so no sentence claims that both are on the same Wi-Fi. When the iPhone has no microphone in the list, nothing is sent and the sentence above stays. The look takes at most five seconds, never leaves the Wi-Fi, and neither keeps nor shows the name or the address. It never stops a call before it was dialed, because a call can go through with the same VPN that was there when another one failed.
 
-"Nobody picked up" needs a sound of the call, such as ringing until the end. However long the End button was there, without any sound nobody knows that a phone rang. Then Bluebox waits four seconds for a late alert and says that no sound came from the iPhone, and what to do. When the Mac cannot hand the call over at all, the iPhone was not reached. When Bluebox itself pressed Call and then for 45 seconds there was no End button and no sound of a call, it stops trying and says the same. A missing End button still proves nothing about the line, so in that last case the person is asked to look at the iPhone, as always.
+"Nobody picked up" needs a sound of the call, such as ringing until the end. However long the End button was there, and even when macOS says that the call was picked up, without any sound nobody knows what happened at the other end. So Bluebox never says then that nobody picked up, and never that they hung up, also when it has said its own first sentence into the silence. Then Bluebox waits four seconds for a late alert and says that no sound came from the iPhone, and what to do. When the Mac cannot hand the call over at all, the iPhone was not reached. When Bluebox itself pressed Call and then for 45 seconds there was no End button and no sound of a call, it stops trying and says the same. A missing End button still proves nothing about the line, so in that last case the person is asked to look at the iPhone, as always.
 
 ```quint
 type BeforeTheCall = JustDial | TurnWifiOn | AllowCallsFromIPhone
@@ -786,6 +789,16 @@ pure def lawAnIPhoneThatAVpnMayHideIsNotCalledAway(look: WifiLook): bool =
 
 pure def lawASilentIPhoneIsKnownByTheTime(failedAfterSeconds: int): bool =
   (troubleByTheTime(failedAfterSeconds) == NotReached) iff failedAfterSeconds >= secondsASilentIPhoneTakes
+
+type WhyItIsOver = TheyHungUp | NobodyAnswered | NoSoundOfTheLine
+
+pure def whyItIsOver(lineWasHeard: bool, onlyRang: bool): WhyItIsOver =
+  if (not(lineWasHeard)) NoSoundOfTheLine
+  else if (onlyRang) NobodyAnswered
+  else TheyHungUp
+
+pure def lawNothingIsSaidAboutPeopleWhoWereNeverHeard(onlyRang: bool): bool =
+  whyItIsOver(false, onlyRang) == NoSoundOfTheLine
 
 pure val secondsWithoutASign = 45
 pure val secondsForALateAlert = 4

@@ -3,7 +3,7 @@ import { PickUpRules, saysNeverCallAgain, scrubSecrets, type Call } from "@blueb
 import type { ChatTurnMessage } from "../commands/brain.ts";
 import { thinkWhole, type HostedEngines } from "../hosted.ts";
 import type { WhoItSeems } from "./answer.ts";
-import { needsHelp } from "./in-danger.ts";
+import { theirNumber } from "./their-words.ts";
 import { asksForACode, hasOnlyKnownNumbers, soundsUrgent, type PhoneOwner } from "./words.ts";
 
 const MOST_TOKENS = 700;
@@ -49,7 +49,7 @@ function shortened(text: string, most: number): string {
 }
 
 function readLine(answer: string, name: string): string {
-  const found = new RegExp(`^\\W*${name}\\W*:\\s*(.+)$`, "im").exec(answer)?.[1] ?? "";
+  const found = new RegExp(`^\\W*${name}\\W*:[ \\t]*(.+)$`, "im").exec(answer)?.[1] ?? "";
   return found.replace(/[*_`#"“”]/g, "").replace(/\s+/g, " ").trim();
 }
 
@@ -85,15 +85,15 @@ function nameThatWasSaid(who: string, sources: readonly string[]): string {
 }
 
 function withoutTheNameOf(who: string, said: string): string {
-  const names = wordsOf(who).trim().split(" ");
+  const names = new Set(wordsOf(who).trim().split(" "));
   const words = said.split(/\s+/);
-  return names.every((name, at) => wordsOf(words[at] ?? "").trim() === name) ? words.slice(names.length).join(" ") : said;
+  const begins = words.findIndex((word) => !names.has(wordsOf(word).trim()));
+  return begins > 0 ? words.slice(begins).join(" ") : said;
 }
 
 function isUrgent(theirWords: readonly string[], seems: WhoItSeems, brainSaysSo: boolean): boolean {
-  const need = theirWords.map(needsHelp).find((one) => one !== undefined) ?? seems;
   const words = theirWords.join(" ");
-  return PickUpRules.isUrgent(need, brainSaysSo && soundsUrgent(words) && !asksForACode(words));
+  return PickUpRules.isUrgent(seems, brainSaysSo && soundsUrgent(words) && !asksForACode(words));
 }
 
 export function readMessage(answer: string, shown: string, theirWords: readonly string[], came: WhatCame = "AMessage", seems: WhoItSeems = "Ordinary"): { readonly message: Message; readonly isWhole: boolean } {
@@ -105,11 +105,14 @@ export function readMessage(answer: string, shown: string, theirWords: readonly 
   const what = BEGINS_WITH_A_VERB.test(withoutTheName) ? withoutTheName : said;
   const isWrongNumber = /^yes\b/i.test(readLine(answer, "WRONG NUMBER"));
   const warning = `${theirWords.some(asksForACode) ? GOT_NONE : ""}${theirWords.some(saysNeverCallAgain) && !/\b(?:never|not|stop|no more) (?:\w+ )?call/i.test(what) ? WANTS_NO_MORE_CALLS : ""}`;
-  const caller = who === "" ? shown : `${who}${who.includes(", ") ? "," : ""}`;
+  const caller = who === "" ? shown : `${who.charAt(0).toUpperCase()}${who.slice(1)}${who.includes(", ") ? "," : ""}`;
+  const number = theirNumber(theirWords);
+  const reach = (line: string) => (number.kind === "ANumber" && PickUpRules.addsTheirNumber(true, line.replace(/\D/g, "").includes(number.number.replace(/\D/g, "")) || theirNumber([line]).kind === "ANumber") ? ` Their number: ${number.number}.` : "");
   const isTrue = isOnlyWhatWasSaid(what, sources) && what.length <= LONGEST_LINE;
   const quotes = PickUpRules.quotesTheCaller(came, isTrue || isWrongNumber);
+  const wanted = quotes ? quoted(caller, theirWords) : `${caller}${what === withoutTheName ? " " : ": "}${what}${/[.!?]$/.test(what) ? "" : "."}`;
   const inWords: Readonly<Record<WhatCame, string>> = {
-    AMessage: isWrongNumber ? `${shown} called the wrong number.` : `${quotes ? quoted(caller, theirWords) : `${caller}${what === withoutTheName ? " " : ": "}${what}${/[.!?]$/.test(what) ? "" : "."}`}${warning}`,
+    AMessage: isWrongNumber ? `${shown} called the wrong number.` : `${wanted}${reach(wanted)}${warning}`,
     ASalesCall: `${caller} wanted to sell something. Bluebox said no, thank you.`,
     ARecording: `${quoted("A recording", theirWords)}`,
     NoWord: "",
@@ -125,6 +128,18 @@ export function readMessage(answer: string, shown: string, theirWords: readonly 
     },
     isWhole: !quotes && (came !== "AMessage" || !SPEAKS_AS_THE_CALLER.test(what)),
   };
+}
+
+const WHO_IS_MEANT: readonly (readonly [RegExp, string])[] = [
+  [/\bI(?:'m| am|\u2019m)\b/g, "they are"],
+  [/\bI was\b/g, "they were"],
+  [/\b(?:I|we|We)\b/g, "they"],
+  [/\b(?:me|us)\b/g, "them"],
+  [/\b(?:my|our)\b/g, "their"],
+];
+
+function aboutThem(line: string): string {
+  return line.includes("\u201c") ? line : WHO_IS_MEANT.reduce((words, [meant, them]) => words.replace(meant, them), line);
 }
 
 export function messageWithoutWords(shown: string): Message {
@@ -145,5 +160,5 @@ export async function writeTheMessage(engines: Pick<HostedEngines, "think">, { n
     last = { ...message, line: scrubSecrets(message.line).text };
     if (isWhole) return last;
   }
-  return last;
+  return { ...last, line: aboutThem(last.line) };
 }

@@ -21,10 +21,14 @@ import { NUMBER, latestCall, withDataDir, withFakeMac, type FakeMac } from "./ca
 import { toneFor } from "./cloud-rig.ts";
 import { REPO_ROOT, pause } from "./harness.ts";
 import { createOldKeyReader } from "./hold-line.ts";
+import { wordsHeard, type Voice } from "./pretend-ears.ts";
+import { voiceFor } from "./slow-line.ts";
 import { RATE, TALKERS, holdTune, lineTone, madeSpeech, quiet, type Talker } from "./hold-sounds.ts";
 
 const STORY = 'spec/call/hold.md, "Story: Wait on hold and get through a menu"';
 const LONG = 120_000;
+const EARS_RATE = 16_000;
+const WAV_HEADER = 44;
 const ERRAND = "Cancel my gym membership";
 const QUESTION = "Could you cancel my gym membership?";
 const OPENING = `Hi, I'm calling for Dave. ${QUESTION}`;
@@ -79,7 +83,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (r
     if (part.mark) fs.writeFileSync(path.join(dir, "mark-" + part.mark), String(Date.now()));
     if (part.untilSaid) {
       taken += part.untilSaid;
-      for (let i = 0; i < 150 && said < taken; i += 1) { if (speaking === 0) line(new Float32Array(800)); await wait(100); }
+      for (let i = 0; i < 150 && said < taken; i += 1) { line(new Float32Array(800)); await wait(100); }
     }
     for (let i = 0; i < 150 && part.untilKeys && !fs.readFileSync(path.join(dir, "events.log"), "utf8").includes("keys "); i += 1) { line(new Float32Array(800)); await wait(100); }
     if (!part.file) continue;
@@ -87,7 +91,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (r
     const sound = Float32Array.from(new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2), (sample) => sample / 32768);
     if (part.words) fs.writeFileSync(path.join(dir, "words-now"), part.words);
     for (let at = 0; at < sound.length; at += 800) {
-      if (speaking === 0) line(sound.slice(at, at + 800));
+      line(sound.slice(at, at + 800));
       await wait(100);
     }
   }
@@ -337,6 +341,7 @@ describe("a call over a phone company that waits", () => {
       readonly isOver: () => boolean;
       readonly outcome: () => string;
       readonly breakEars: (cause: Error) => void;
+      readonly hearOnlyTheSoundOf: (...sentences: readonly string[]) => void;
     }) => Promise<void>,
   ) =>
     withDataDir((dir) =>
@@ -350,6 +355,7 @@ describe("a call over a phone company that waits", () => {
         let isOver = false;
         let outcome = "";
         let earsTrouble: Error | undefined;
+        const voices: Voice[] = [];
         const call = { callId: "call-1", voiceId: "voice", objective: ERRAND };
         await ensureLiveCallRecord(store, { ...call, destination: NUMBER, mode: "Carrier", transport: "sip", status: "CallLive" });
         const hosted: HostedCall = {
@@ -360,8 +366,8 @@ describe("a call over a phone company that waits", () => {
             onSound(toneFor(text));
             return Promise.resolve();
           },
-          hear: () => {
-            const words = now;
+          hear: (wav) => {
+            const words = voices.length === 0 ? now : wordsHeard(new Int16Array(wav.slice(WAV_HEADER).buffer), EARS_RATE, voices);
             now = "";
             return earsTrouble === undefined ? Promise.resolve(words) : Promise.reject(earsTrouble);
           },
@@ -424,6 +430,7 @@ describe("a call over a phone company that waits", () => {
           breakEars: (cause) => {
             earsTrouble = cause;
           },
+          hearOnlyTheSoundOf: (...sentences) => voices.push(...sentences.map(voiceFor)),
         });
         isOpen = false;
         talk.close();
@@ -450,6 +457,20 @@ describe("a call over a phone company that waits", () => {
       await until(() => said.includes("Agent: Yes, please."), 3);
       expect(said).toEqual([`Caller: ${ANNA}`, `Agent: ${OPENING}`, `Caller: ${more}`, "Agent: Yes, please."]);
       expect(await lines()).toEqual([recordingInWords(MENU), "A menu: pressed 2", "On hold", "Somebody is there"]);
+    });
+  }, LONG);
+
+  test(`whoever answers on a phone account before Bluebox has finished is heard from the first word (${STORY})`, async () => {
+    await withTalk(async ({ play, until, said, hearOnlyTheSoundOf }) => {
+      const number = "Sure, what is your member number?";
+      hearOnlyTheSoundOf(ANNA, number);
+      await play(quiet(300));
+      await play(madeSpeech(ANNA, TALKERS.desk.made));
+      await until(() => said.includes(`Agent: ${OPENING}`), 3);
+      await play(quiet(600));
+      await play(madeSpeech(number, TALKERS.desk.made));
+      await until(() => said.includes("Agent: Yes, please."), 3);
+      expect(said).toEqual([`Caller: ${ANNA}`, `Agent: ${OPENING}`, `Caller: ${number}`, "Agent: Yes, please."]);
     });
   }, LONG);
 

@@ -31,7 +31,7 @@ describe('The built site keeps secrets out (spec/policy/index.md, "Story: Keep k
       fs.writeFileSync(path.join(tmpDir, "SKILL.md"), skillText);
       fs.writeFileSync(path.join(tmpDir, "licenses.txt"), "Bluebox\n\nMIT License\n\nCopyright (c) Ann <ann@example.com>\n");
       fs.writeFileSync(path.join(tmpDir, ".well-known/agent-skills/bluebox/SKILL.md"), skillText);
-      fs.writeFileSync(path.join(tmpDir, "assets/index.js"), "export const ok = true;\n");
+      fs.writeFileSync(path.join(tmpDir, "assets/index.js"), 'export const write = "Write to us at hello@blueboxphone.com.";\n');
       fs.writeFileSync(path.join(tmpDir, "assets/index.css"), "body { color: black; }\n");
 
       const cleanOut = execFileSync(process.execPath, [verifierScript, "--dir", tmpDir, "--json"], {
@@ -44,7 +44,7 @@ describe('The built site keeps secrets out (spec/policy/index.md, "Story: Keep k
       const syntheticLeak = ["sk", "live", "abcdef1234567890"].join("_");
       fs.writeFileSync(
         path.join(tmpDir, "assets/index.js"),
-        `export const leaked = "${syntheticLeak}";\nexport const home = "/Users/exampleuser/bluebox";\nexport const by = ["ann@example.com", "@Ann.Handle"];\n`,
+        `export const leaked = "${syntheticLeak}";\nexport const home = "/Users/exampleuser/bluebox";\nexport const by = ["hello@blueboxphone.com", "ann@example.com", "@Ann.Handle"];\nexport const near = "not-hello@blueboxphone.com";\n`,
       );
       let failed = false;
       try {
@@ -63,7 +63,7 @@ describe('The built site keeps secrets out (spec/policy/index.md, "Story: Keep k
         expect(dirtyReport.ok).toBe(false);
         expect(dirtyReport.leaks.some((entry) => entry.rule === "stripe-live-secret")).toBe(true);
         expect(dirtyReport.leaks.some((entry) => entry.rule === "personal-home-path")).toBe(true);
-        expect(dirtyReport.leaks.some((entry) => entry.rule === "personal-email")).toBe(true);
+        expect(dirtyReport.leaks.filter((entry) => entry.rule === "personal-email")).toHaveLength(2);
         expect(dirtyReport.leaks.filter((entry) => entry.rule === "private-word")).toHaveLength(1);
       }
       expect(failed).toBe(true);

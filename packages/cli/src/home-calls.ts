@@ -105,14 +105,30 @@ export interface HomeCalls {
   readonly close: () => Promise<void>;
 }
 
-export function readNames(dataDir: string): Readonly<Record<string, string>> {
-  const saved = tryParseJsonRecord(readTextIfExists(path.join(dataDir, NAMES_FILE)) ?? "") ?? {};
-  return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+export interface SavedName {
+  readonly number: string;
+  readonly name: string;
+  readonly town: string;
 }
 
-export function nameNumber(dataDir: string, number: string, name: string): void {
-  const { [number]: _before, ...others } = readNames(dataDir);
-  writePrivateFile(path.join(dataDir, NAMES_FILE), JSON.stringify(name === "" ? others : { ...others, [number]: name }));
+export function readSavedNames(dataDir: string): readonly SavedName[] {
+  const saved = tryParseJsonRecord(readTextIfExists(path.join(dataDir, NAMES_FILE)) ?? "") ?? {};
+  return Object.entries(saved).flatMap(([number, kept]) => {
+    const { name, town } = isRecord(kept) ? kept : { name: kept, town: "" };
+    return typeof name === "string" ? [{ number, name, town: typeof town === "string" ? town : "" }] : [];
+  });
+}
+
+export function readNames(dataDir: string): Readonly<Record<string, string>> {
+  return Object.fromEntries(readSavedNames(dataDir).map(({ number, name }) => [number, name]));
+}
+
+// spec/call/errand.md, "Story: Say who, what and go, and read one answer / A name from last time stands for a place only in its own town"
+export function nameNumber(dataDir: string, number: string, name: string, town = ""): void {
+  const before = readSavedNames(dataDir);
+  const where = town || (before.find((saved) => saved.number === number)?.town ?? "");
+  const kept = [...before.filter((saved) => saved.number !== number), ...(name === "" ? [] : [{ number, name, town: where }])];
+  writePrivateFile(path.join(dataDir, NAMES_FILE), JSON.stringify(Object.fromEntries(kept.map((saved) => [saved.number, saved.town === "" ? saved.name : { name: saved.name, town: saved.town }]))));
 }
 
 export function forgetNames(dataDir: string): void {

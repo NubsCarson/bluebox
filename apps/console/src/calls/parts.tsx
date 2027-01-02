@@ -8,7 +8,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import type { Turn } from "./home-api.ts";
 
 export const SAY_THIS = "Call Luigi's in Dayton and get me a table for 4 on Friday at 7.";
-export const CALLS_ONLY_FOR_YOU = "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.";
+export const CALLS_ONLY_FOR_YOU = "It calls when you press Go, or when an AI agent that you connected starts a call for you.";
 export const SAID_FIRST = `“${firstSentence("Ann")}”`;
 
 function beginAtTheTop(screen: HTMLElement | null): void {

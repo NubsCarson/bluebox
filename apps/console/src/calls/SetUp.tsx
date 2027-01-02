@@ -9,7 +9,7 @@ import { BlueboxMark } from "../components/shared.tsx";
 import { forgetKey, openMacSetting, saveKey, startSignIn, type Account, type SignIn } from "./home-api.ts";
 import { changeSomething, problemOf, showAccount, showPhone, tell, useFreshPhone } from "./home.ts";
 import { IPhoneSteps } from "./IPhone.tsx";
-import { BigPress, Fold, ForDevelopers, NewTab, Numbered, QuietPress, StepMark, Title } from "./parts.tsx";
+import { BigPress, CALLS_ONLY_FOR_YOU, Fold, ForDevelopers, NewTab, Numbered, QuietPress, StepMark, Title } from "./parts.tsx";
 import { isInTheMacApp } from "./mac-app.ts";
 import { hasKey, mayHearAndSpeak, stepOf, type SetUpFacts } from "./steps.ts";
 import { KEY_PAGE, SITE, START_PAGE, accountTrouble, whyNotSaved, type Lines } from "./words.ts";
@@ -165,7 +165,7 @@ function CallsFromTheIPhone() {
   return (
     <>
       {inTheApp ? (
-        <p>Your iPhone and your Mac are set. Bluebox calls when you press Go, and only then.</p>
+        <p>Your iPhone and your Mac are set. {CALLS_ONLY_FOR_YOU}</p>
       ) : (
         <>
           <p>It has to allow your Mac to use it, and your Mac has to want that.</p>

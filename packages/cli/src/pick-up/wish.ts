@@ -116,15 +116,16 @@ function andList(words: readonly string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
 }
 
-// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
-function limitInWords(talkedToday: number): string {
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day"
+function limitInWords(talkedToday: number, rangToday: number): string {
+  if (!PickUpRules.getsReadyForARing(rangToday)) return `It rang ${String(PickUpRules.mostRingsADay)} times within a day, so your phone just rings for now.`;
   const most = String(PickUpRules.mostTalkMinutesADay);
   const used = Math.ceil(talkedToday / 60);
   if (!PickUpRules.hasTimeForACaller(talkedToday)) return `The ${most} minutes a day for callers are used up, so your phone just rings for now.`;
   return `It talks with callers for at most ${most} minutes a day, about $2.${used === 0 ? "" : ` ${String(used)} ${used === 1 ? "is" : "are"} used.`}`;
 }
 
-export function wishInWords(wish: PickUpWish, now: number, talkedToday: number): readonly string[] {
+export function wishInWords(wish: PickUpWish, now: number, talkedToday: number, rangToday = 0): readonly string[] {
   if (!isOnNow(wish, now)) return ["Bluebox does not pick up. Your phone just rings."];
   const { contacts, names, takesStrangers, mayTell, rings } = wish;
   const friends = {
@@ -135,7 +136,7 @@ export function wishInWords(wish: PickUpWish, now: number, talkedToday: number):
   return [
     `Bluebox picks up ${untilInWords(wish.until, now)}, after ${String(rings)} ring${rings === 1 ? "" : "s"}.`,
     `${friends} ${takesStrangers ? "Numbers that are not in them are taken." : "Numbers that are not in them just ring."}`,
-    limitInWords(talkedToday),
+    limitInWords(talkedToday, rangToday),
     mayTell.length === 0 ? "It tells callers nothing about you, and takes a message." : `It may tell callers: ${mayTell.map((note) => `"${note}"`).join(", ")}`,
   ];
 }

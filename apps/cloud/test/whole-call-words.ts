@@ -1,6 +1,7 @@
 const THIN_RATE = 2_000;
 const LOOK_SAMPLES = 600;
 const LOOKS = 3;
+const BESIDE_THE_WORDS = LOOK_SAMPLES / 2;
 const SURELY_THE_SAME = 0.9;
 const NO_DOUBT = 0.95;
 const EVERY = 4;
@@ -41,7 +42,7 @@ function placeIn(look: Float64Array, voice: Float64Array): { readonly at: number
     return both / Math.sqrt(one * two || 1);
   };
   let best = { at: 0, like: 0 };
-  for (let at = 0; at + look.length <= voice.length; at += 1) {
+  for (let at = -BESIDE_THE_WORDS; at + look.length <= voice.length + BESIDE_THE_WORDS; at += 1) {
     const like = likenessAt(at, EVERY);
     if (like > best.like) best = { at, like };
   }
@@ -53,7 +54,7 @@ export function wordsHeard(samples: Int16Array, rate: number, voices: readonly V
   const third = Math.max(LOOK_SAMPLES, Math.floor(sound.length / LOOKS));
   let best = { like: SURELY_THE_SAME, words: "" };
   for (let from = 0; from + LOOK_SAMPLES <= sound.length && best.like < NO_DOUBT; from += third) {
-    const at = loudestIn(sound, from, Math.min(sound.length, from + third));
+    const at = loudestIn(sound, from, Math.min(sound.length, from + Math.max(third, LOOK_SAMPLES * 2)));
     const look = sound.slice(at, at + LOOK_SAMPLES);
     if (Math.sqrt(look.reduce((sum, one) => sum + one * one, 0) / LOOK_SAMPLES) < SOFTEST) continue;
     for (const { words, endsAt, thin } of voices) {

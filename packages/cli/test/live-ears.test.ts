@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { HostedTrouble } from "../src/hosted.ts";
 import { openLiveEars, type LiveEars } from "../src/live-ears.ts";
+import { pause } from "./harness.ts";
 
 const RATE = 8_000;
 const PIECE = 640;
@@ -112,6 +113,19 @@ test("keeps the last eight seconds between turns, and fifteen of an open one", a
   await expect.poll(() => news.at(-1), PATIENT).toBe("gone: NO_ANSWER");
   expect(returned()).toHaveLength(12 * PIECES_A_SECOND);
   expect([returned()[0], returned().at(-1)]).toEqual([2 * PIECES_A_SECOND + 1, 999 + 4 * PIECES_A_SECOND]);
+});
+
+// spec/call/hold.md, "Story: Wait on hold and get through a menu / Every new person hears first for whom Bluebox calls, and it is not repeated while they talk"
+test("knows how long the ears have not answered, and that they are on time again with the first sign of them", async () => {
+  say(1);
+  await expect.poll(() => ears.lateMs?.(), PATIENT).toBe(0);
+  line?.pause();
+  await pause(1100);
+  say(2);
+  await pause(700);
+  expect(ears.lateMs?.()).toBeGreaterThanOrEqual(600);
+  line?.resume();
+  await expect.poll(() => ears.lateMs?.(), PATIENT).toBe(0);
 });
 
 // spec/cloud/free.md, "Story: Try one real call before I pay / The three minutes begin with their first word, and the service counts them"

@@ -13,7 +13,7 @@ import { ANN, microphoneOf } from "./speaks.ts";
 import { OUTSIDE, OWNER, SERVICE, openTown, type Town } from "./town.ts";
 import { listenerFor, oneDoor } from "./whole-call-ears.ts";
 import { PretendHome, readRecording } from "./whole-call-home.ts";
-import { BOOKED_ANSWER, OPENING_AT_LUIGIS, SCENES, thinkLike, type Scene } from "./whole-call-scenes.ts";
+import { BOOKED_ANSWER, OPENING_AT_LUIGIS, SCENES, isOnlyADraft, thinkLike, type Scene } from "./whole-call-scenes.ts";
 
 const { values: options } = parseArgs({ options: { pictures: { type: "string" }, only: { type: "string" } } });
 const pictures = options.pictures === undefined ? undefined : path.resolve(options.pictures);
@@ -180,9 +180,12 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
     return home.wordsIn(samples, rate);
   });
   let thoughts: string[] = [];
+  let asked: string[] = [];
+  let unplanned: { readonly words: string; readonly at: number }[] = [];
   town.brain.say((messages) => {
-    const says = thinkLike(scene, (heard) => troubles.push(`${scene.name}: the brain was asked about words nobody planned: ${heard}`))(messages);
-    thoughts.push(`${messages.at(-1)?.content ?? ""} -> ${says}`);
+    asked.push(messages.at(-1)?.content ?? "");
+    const says = thinkLike(scene, (words) => unplanned.push({ words, at: asked.length }))(messages);
+    thoughts.push(`${asked.at(-1) ?? ""} -> ${says}`);
     used.tokens += tokensIn(messages) + THOUGHT_TOKENS + says.split(" ").length;
     return says;
   });
@@ -352,12 +355,18 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
     },
   };
 
+  const lookForLostWords = (name: string): void => {
+    for (const { words, at } of unplanned) {
+      if (!isOnlyADraft(words, asked.slice(at))) troubles.push(`${name}: the brain was asked about words nobody planned: ${words}`);
+    }
+  };
+
   let isFirst = true;
   let hasAnAnswer = false;
   for (const [name, play] of Object.entries(plays)) {
     if (only !== undefined && !isFirst && !only.includes(name)) continue;
     const from = performance.now();
-    thoughts = [];
+    [thoughts, asked, unplanned] = [[], [], []];
     try {
       if (hasAnAnswer) await screen.press("Done");
       hasAnAnswer = true;
@@ -377,6 +386,7 @@ async function main(town: Town, cartesia: FakeCartesia, ink: FakeEars, used: Use
       if (isFirst) throw cause;
       hasAnAnswer = false;
     }
+    lookForLostWords(name);
     isFirst = false;
   }
 

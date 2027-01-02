@@ -143,8 +143,16 @@ async function fetchSound(engines: HostedEngines, text: string, voiceId: string)
   return pcm;
 }
 
+function fileOfALine(address: string, dataDir: string, text: string, voiceId: string): string {
+  return path.join(dataDir, VOICE_LINES_FOLDER, `${sha256Hex(`${address}|${voiceId}|${text}`)}.pcm`);
+}
+
+export function isFetchedLine(address: string, dataDir: string, text: string, voiceId: string): boolean {
+  return fs.existsSync(fileOfALine(address, dataDir, text, voiceId));
+}
+
 export async function fetchLine(engines: HostedEngines, dataDir: string, text: string, voiceId: string): Promise<Uint8Array> {
-  const file = path.join(dataDir, VOICE_LINES_FOLDER, `${sha256Hex(`${engines.address}|${voiceId}|${text}`)}.pcm`);
+  const file = fileOfALine(engines.address, dataDir, text, voiceId);
   if (fs.existsSync(file)) {
     const kept = new Uint8Array(fs.readFileSync(file));
     if (isWholeLine(text, kept)) return kept;

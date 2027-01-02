@@ -11,6 +11,7 @@ import { READY_VOICES } from "./cloud-rig.ts";
 import { later, pause } from "./harness.ts";
 import type { PastCallPage } from "../src/past-calls.ts";
 import { withDates } from "../src/errand.ts";
+import { readSavedNames } from "../src/home-calls.ts";
 import { READ_IT, inOrder } from "./wish-rig.ts";
 
 const onMac = describe.skipIf(process.platform !== "darwin");
@@ -306,6 +307,28 @@ onMac("one Go for a whole wish on this Mac", () => {
     });
   }, 60_000);
 
+  // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A name from last time stands for a place only in its own town"
+  test("the name of a place is kept with its town, so the same name in another town does not ring there", async () => {
+    await withFakeMac(async (mac) => {
+      await onOwnPage(mac, person(false).ask, async (page) => {
+        const start = async (who: string, town: string) => {
+          mac.cloud.reply = (heard) => (heard === READ_IT ? inOrder({ CALL: who.includes(NUMBER.slice(2)) ? "Luigi's [number 1]" : "Luigi's", TOWN: town, TASK: ROOM, FIRST: ROOM }) : "Thank you. Goodbye. [END_CALL]");
+          return (await page.ask("POST", "call", { app: "Claude", who, what: "a room tonight, under $150" })).body;
+        };
+        const first = await start(`Luigi's in Harborview ${NUMBER.slice(2)}`, "Harborview");
+        expect(first).toMatchObject({ state: "calling", places: [{ name: "Luigi's", town: "Harborview" }] });
+        await until(() => mac.onCall(), 20_000);
+        expect((await page.ask("POST", "stop-errand", { errandId: first.errandId })).status).toBe(200);
+        await over(page);
+        expect(readSavedNames(mac.dir)).toEqual([{ number: NUMBER, name: "Luigi's", town: "Harborview" }]);
+        expect((await page.look()).metadata.names).toEqual({ [NUMBER]: "Luigi's" });
+        expect(await start("Luigi's in Springfield", "Springfield")).toMatchObject({ state: "ask", kind: "number", lookUp: "Luigi's" });
+        expect(await start("Luigi's in Harborview", "Harborview")).toMatchObject({ error: "just_called" });
+        expect(dialed(mac)).toEqual([NUMBER]);
+      });
+    });
+  }, 60_000);
+
   // spec/core/agents.md, "Story: Have my AI agent make calls for me / One wish is one call, and no agent calls a second time by itself"
   test("an app that calls the same number again within the hour needs the word of the person, the person does not, and a call that the iPhone never made does not count", async () => {
     await withFakeMac(async (mac) => {
@@ -339,26 +362,65 @@ onMac("one Go for a whole wish on this Mac", () => {
     });
   }, 180_000);
 
+  test("a call that was written down first and started within the hour needs the word of the person, too", async () => {
+    await withFakeMac(async (mac) => {
+      await onOwnPage(mac, person(false).ask, async (page) => {
+        const dial = async (more: object = {}) => {
+          await page.act("prepareCall", { destination: NUMBER, voiceId: "", mode: "MacContinuity", objective: "Ask for a room." });
+          const callId = (await page.look()).call.calls.at(-1)?.callId;
+          return { callId, ...(await page.ask("POST", "dial", { callId, ...more })) };
+        };
+        const inTime = { timeout: 20_000, interval: 500 };
+        for (const again of [false, true]) {
+          const { callId } = await vi.waitFor(async () => {
+            const answer = await dial({ again });
+            expect(answer.status).toBe(200);
+            return answer;
+          }, inTime);
+          await until(() => mac.onCall(), 20_000);
+          expect((await page.act("killCall", { callId, byHand: false })).status).toBe(200);
+          await vi.waitFor(async () => expect((await dial()).body).toMatchObject({ error: "just_called", message: expect.stringMatching(/^Bluebox called .+ ago\. What came out: You hung up\.$/) as string }), inTime);
+        }
+        expect(dialed(mac)).toEqual([NUMBER, NUMBER]);
+      });
+    });
+  }, 90_000);
+
   // spec/policy/index.md, "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again"
   test("after somebody who called from a number said never to call it, an app asks the person first, and the person reads it beside stop", async () => {
     await withFakeMac(async (mac) => {
       thinks(mac, NOTES);
       await onOwnPage(mac, person(false).ask, async (page) => {
+        const theySayNever = async (callId: string) => {
+          const at = Date.now() + 5;
+          await Effect.runPromise(page.store.upsertCallRecord({ ...taken, callId, idempotencyKey: callId, createdAt: at, updatedAt: at, endedAt: at }));
+          await Effect.runPromise(page.store.recordCallTurn({ callId, speaker: "TurnCaller", text: "Never call me again." }));
+        };
         const taken = { callId: "call-in-1", idempotencyKey: "call-in-1", destination: NUMBERS[1], voiceId: "", mode: "MacContinuity", status: "CallCompleted", objective: "", systemPrompt: "", transport: "MacContinuity", remoteCallId: "", recordRequested: false, recordingConsent: "ConsentNone", recordingSaved: false, recordingPath: "", audioRouteLeased: false, needsHangup: false, turnCount: 1, outcome: "completed", metadataJson: JSON.stringify({ pickedUp: 1 }), createdAt: Date.now(), updatedAt: Date.now(), endedAt: Date.now() } as const;
-        await Effect.runPromise(page.store.upsertCallRecord(taken));
-        await Effect.runPromise(page.store.recordCallTurn({ callId: "call-in-1", speaker: "TurnCaller", text: "Never call me again." }));
+        await theySayNever("call-in-1");
         const asked = { who: WHO[1], what: "a room tonight, under $150" };
         const start = async (more: object = {}) => (await page.ask("POST", "call", { app: "Claude", ...asked, ...more })).body;
         expect(await start()).toMatchObject({ error: "said_never_when_calling", message: expect.stringMatching(/^Nobody was called\. Somebody who called you from the number of Oak Inn on .* said never to call it again\. Anybody can show a number/) as string });
         expect(dialed(mac)).toEqual([]);
         const { body } = await page.ask("POST", "wish", asked);
         expect(body).toMatchObject({ state: "ready", secondsToStop: 10, there: expect.stringContaining("said never to call it again") as string });
-        const { errandId } = await start({ again: true });
-        await until(() => mac.onCall(), 20_000);
-        expect((await page.ask("POST", "stop-errand", { errandId })).status).toBe(200);
-        await over(page);
+        const callThemAllTheSame = async () => {
+          const { errandId } = await start({ again: true });
+          await until(() => mac.onCall(), 20_000);
+          expect((await page.ask("POST", "stop-errand", { errandId })).status).toBe(200);
+          await over(page);
+        };
+        await callThemAllTheSame();
         expect(dialed(mac)).toEqual([NUMBERS[1]]);
         expect((await page.ask("POST", "wish", asked)).body.there).not.toContain("never to call");
+
+        expect(await start()).toMatchObject({ error: "just_called" });
+        await theySayNever("call-in-2");
+        expect(await start({ again: true })).toMatchObject({ error: "said_never_when_calling", message: expect.stringMatching(/^Nobody was called\. Somebody who called you from the number of Oak Inn/) as string });
+        expect(await start()).toMatchObject({ error: "said_never_when_calling", message: expect.stringMatching(/said never to call it again\..+ Bluebox called Oak Inn .+ ago\. What came out: You hung up\./) as string });
+        expect(dialed(mac)).toHaveLength(1);
+        await callThemAllTheSame();
+        expect(dialed(mac)).toHaveLength(2);
       });
     });
   }, 120_000);

@@ -33,6 +33,7 @@ export interface LiveEars {
   readonly hear: (sound: Int16Array) => void;
   readonly rest: () => void;
   readonly close: () => void;
+  readonly lateMs?: () => number;
 }
 
 function troubleIn(body: string): HostedTrouble {
@@ -57,6 +58,7 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
   let isResting = true;
   let askedAt = 0;
   let answeredAt = 0;
+  let notAnsweredSince: number | undefined;
   let kept: Uint8Array[] = [];
   let keptWhenMaybeOver: number | undefined;
   let keptWhenRested: number | undefined;
@@ -127,17 +129,20 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
     if (names.length > 0) socket.send(JSON.stringify({ type: "names", names }));
     for (const sound of waiting) socket.send(sound);
     waiting = [];
+    notAnsweredSince = undefined;
   });
-  socket.on("message", (data: Buffer) => {
+  const isAnswered = () => {
     answeredAt = Date.now();
+    notAnsweredSince = undefined;
+  };
+  socket.on("message", (data: Buffer) => {
+    isAnswered();
     const raw = data.toString("utf8");
     const { type, text } = tryParseJsonRecord(raw) ?? {};
     if (isOver || typeof type !== "string" || !Object.hasOwn(tell, type)) return;
     tell[type]?.(typeof text === "string" ? text : "", raw);
   });
-  socket.on("pong", () => {
-    answeredAt = Date.now();
-  });
+  socket.on("pong", isAnswered);
   socket.on("unexpected-response", (_, response) => {
     let body = "";
     response.on("data", (part: Buffer) => {
@@ -154,6 +159,7 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
       const bytes = new Uint8Array(sound.buffer.slice(sound.byteOffset, sound.byteOffset + sound.byteLength) as ArrayBuffer);
       keep(bytes);
       if (socket.readyState !== WebSocket.OPEN) {
+        notAnsweredSince ??= Date.now();
         waiting.push(bytes);
         waitingBytes += bytes.byteLength;
         if (waitingBytes > MOST_WAITING_SECONDS * rate * 2) lose();
@@ -168,6 +174,7 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
       }
       if (now - askedAt >= LOOK_EVERY_MS) {
         askedAt = now;
+        notAnsweredSince ??= now;
         socket.ping();
       }
       socket.send(bytes);
@@ -182,5 +189,6 @@ export function openLiveEars(access: HostedAccess, { rate, names }: LiveWish, ne
       isOver = true;
       socket.close(1000);
     },
+    lateMs: () => (isOver || notAnsweredSince === undefined ? 0 : Date.now() - notAnsweredSince),
   };
 }

@@ -51,7 +51,7 @@ describe.each([...SIZES, { width: 320, height: 568, scheme: "light" }])("The fir
       "Bluebox makes your phone calls, from your own number.",
       "An example.",
       "It says for whom it calls before anything else. If they ask, it says it's an AI.",
-      "It calls when you want it, and only then: you press Go, or you ask your AI agent for a call.",
+      "It calls when you press Go, or when an AI agent that you connected starts a call for you.",
       "Or just tell your AI agent",
       AGENT_LINE,
       "Your first call is free. Then $9.99 a month.",

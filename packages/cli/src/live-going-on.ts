@@ -3,6 +3,7 @@ import { QuickRules } from "@bluebox/core";
 import { isSame } from "./live-words.ts";
 
 const CUT = "…";
+const SAYS_WHERE_HELP_IS = /\b(?:911|988)\b/;
 const ENDS_IN_THE_MIDDLE = /(?:^|\s)(?:and|or|but|so|because|if|like|the|a|an|for|at|on|to|with|of|in|is|are|my|your|our|um|uh|it's|i|we|then)$/i;
 const ENDS_WITH_DIGITS = /(?:(?:\b\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))\b[\s,-]*){3,}[.]?$|(?<![$:\d.,]|\b(?:at|until|till|before|after|costs?|is|for) )\b\d{3,4}[.]?$/i;
 const ENDS_A_PART = /[,;:–—]$/;
@@ -75,6 +76,7 @@ function wordsHeardOf(sentence: string, heard: string): number {
 }
 
 export function onlyTheRest(broken: BrokenOff, theyAskForIt: boolean, sentence: string): string {
+  if (SAYS_WHERE_HELP_IS.test(sentence)) return sentence;
   const whole = counted(sentence).length;
   const heardWords = Math.max(0, ...broken.heard.map((heard) => wordsHeardOf(sentence, heard)));
   const next = QuickRules.nextSentence(QuickRules.heardOfIt(heardWords, whole), theyAskForIt);

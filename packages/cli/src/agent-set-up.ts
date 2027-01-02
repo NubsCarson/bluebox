@@ -2,9 +2,10 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AgentRules, FREE_CALL_IN_WORDS, INSTALL_LINE, MORE_MINUTES_PAGE, NOT_A_MAC, isRecord, tryParseJsonRecord, whatIsLeftInWords, type SetUpAsk, type SetUpView } from "@bluebox/core";
-import { IPHONE_WORDS, isHelperTooOld } from "@bluebox/phone";
+import { IPHONE_WORDS, isHelperTooOld, virtualMicrophoneIn } from "@bluebox/phone";
 import { inspectVoiceEnvironment } from "@bluebox/voice";
 import { Effect } from "effect";
 import { openMacSystemSettingsPane, readCommand, runBlueboxHelper } from "./commands/setup.ts";
@@ -21,10 +22,10 @@ export const SOUND_PART = {
   address: "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg",
   sha256: "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf",
 } as const;
+export const SOUND_PART_FILE = "/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver";
 const NEEDS_MONEY: ReadonlySet<string> = new Set(["NO_PLAN", "FREE_LIMIT", "FREE_BUSY"]);
-const A_SOUND_PART = /blackhole|bluebox sound/i;
 const ONLY_ON_A_MAC = { ok: false, error: "not_a_mac", message: NOT_A_MAC } as const;
-const INSTALL_AGAIN = { ok: false, error: "install_again", message: `A part of Bluebox on this Mac is missing or too old. This line brings it back: ${INSTALL_LINE}. Nothing that was saved gets lost, but macOS may ask once more for the switch that lets Bluebox press End.` } as const;
+const INSTALL_AGAIN = { ok: false, error: "install_again", message: `A part of Bluebox on this Mac is missing or too old. This line brings it back: \`${INSTALL_LINE}\`. Nothing that was saved gets lost, but macOS may ask once more for the switch that lets Bluebox press End.` } as const;
 const NOBODY_WOULD_HEAR = { ok: false, error: "no_sound_part", message: "Nobody was called, because your Mac has no sound part yet. The other side would hear nothing." } as const;
 const BLUEBOX_WOULD_NOT_HEAR = { ok: false, error: "may_not_hear", message: "Nobody was called, because your Mac does not let Bluebox hear the call yet." } as const;
 const NO_INTERNET = { ok: false, error: "NO_ANSWER", message: "Bluebox did not answer. Check the internet connection of this Mac, then ask again." } as const;
@@ -46,7 +47,7 @@ interface Seen {
   readonly step: Step;
   readonly toCome: readonly (typeof STEPS)[number][];
   readonly mayHear: string;
-  readonly hasFile: boolean;
+  readonly soundPart: AgentRules.SoundPartNeeds;
   readonly line: Readonly<Record<string, unknown>>;
   readonly account: HomeAccount;
 }
@@ -83,11 +84,21 @@ async function mayHear(program: string): Promise<string> {
   return typeof said?.mayHear === "string" ? said.mayHear : "unknown";
 }
 
+async function askTwice<Answer>(ask: () => Promise<Answer>, isNone: (answer: Answer) => boolean): Promise<Answer> {
+  const first = await ask();
+  return isNone(first) ? ask() : first;
+}
+
+async function soundPartNeeds(devices: string): Promise<AgentRules.SoundPartNeeds> {
+  const addedAt = Number(await readCommand("/usr/bin/stat", ["-f", "%c", SOUND_PART_FILE]));
+  return AgentRules.soundPartNeeds(virtualMicrophoneIn(devices) !== undefined, addedAt > 0, addedAt * 1000 < Date.now() - os.uptime() * 1000);
+}
+
 export async function hearsAndIsHeard(dataDir: string): Promise<HomeAnswer<null>> {
   if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return NOBODY_CALLED_FROM_HERE;
   const { audioRouteBin, audioTapBin } = inspectVoiceEnvironment(dataDir);
   const [devices, hearing] = await Promise.all([readCommand(audioRouteBin, ["--list"]), mayHear(audioTapBin)]);
-  const hasSoundPart = devices === undefined || devices === "" || A_SOUND_PART.test(devices);
+  const hasSoundPart = devices === undefined || devices === "" || virtualMicrophoneIn(devices) !== undefined;
   const step = AgentRules.setUpStep(true, hasSoundPart, hearing === "yes" || hearing === "unknown", true, false);
   if (AgentRules.mayStart(step)) return { ok: true, gives: null };
   return step === "AddTheSoundPart" ? NOBODY_WOULD_HEAR : BLUEBOX_WOULD_NOT_HEAR;
@@ -103,29 +114,28 @@ export function createAgentSetUp(doors: SetUpDoors) {
     if (AgentRules.whereItGoesOn(process.platform === "darwin") === "TheirMac") return ONLY_ON_A_MAC;
     const { audioRouteBin, audioTapBin, audioTapExists, audioRouteExists } = inspectVoiceEnvironment(dataDir);
     if (!audioTapExists || !audioRouteExists) return INSTALL_AGAIN;
-    const [account, devices, hearing, helper, hasFile] = await Promise.all([
+    const [account, soundPartNow, hearing, helper] = await Promise.all([
       doors.account(),
-      readCommand(audioRouteBin, ["--list"]),
-      mayHear(audioTapBin),
-      runBlueboxHelper(dataDir, ["doctor", "--line"]),
-      readCommand("pkgutil", ["--pkg-info", "audio.existential.BlackHole2ch"]).then((said) => said !== undefined && said !== ""),
+      readCommand(audioRouteBin, ["--list"]).then((devices) => soundPartNeeds(devices ?? "")),
+      askTwice(() => mayHear(audioTapBin), (said) => said === "unknown"),
+      askTwice(() => runBlueboxHelper(dataDir, ["doctor", "--line"]), (said) => said === undefined),
     ]);
     if (helper === undefined || isHelperTooOld(helper) || hearing === "unknown") return INSTALL_AGAIN;
     if (account.problem === "NO_ANSWER") return NO_INTERNET;
     const line = isRecord(helper.line) ? helper.line : {};
     const hasAccount = account.lastFour !== null && account.problem !== "SIGN_IN";
     const iPhoneShares = (await doors.iPhoneIsReady()) || line.callsWithoutIPhone === true;
-    const isThere = [hasAccount, A_SOUND_PART.test(devices ?? ""), hearing === "yes", helper.trusted === true, iPhoneShares] as const;
-    return { ok: true, gives: { step: AgentRules.setUpStep(...isThere), toCome: STEPS.filter((step) => AgentRules.isStillToCome(step, ...isThere)), mayHear: hearing, hasFile, line, account } };
+    const isThere = [hasAccount, soundPartNow === "Nothing", hearing === "yes", helper.trusted === true, iPhoneShares] as const;
+    return { ok: true, gives: { step: AgentRules.setUpStep(...isThere), toCome: STEPS.filter((step) => AgentRules.isStillToCome(step, ...isThere)), mayHear: hearing, soundPart: soundPartNow, line, account } };
   };
 
-  const open = async ({ step, mayHear: hearing, hasFile }: Seen, doOpen: Open = openOnTheMac): Promise<void> => {
+  const open = async ({ step, mayHear: hearing, soundPart: needs }: Seen, doOpen: Open = openOnTheMac): Promise<void> => {
     if (step === "SignIn") {
       const start = doors.signIn();
       ({ word } = start);
       doOpen(start.address);
     }
-    if (step === "AddTheSoundPart" && !hasFile) {
+    if (step === "AddTheSoundPart" && needs === "TheInstaller") {
       const installer = await getTheSoundPart(path.join(dataDir, "downloads"), soundPart);
       hasInstaller = installer !== undefined;
       doOpen(installer ?? SOUND_PAGE);
@@ -137,10 +147,10 @@ export function createAgentSetUp(doors: SetUpDoors) {
     if (step === "AllowPressing") openMacSystemSettingsPane("accessibility", dataDir);
   };
 
-  const tell = ({ step, mayHear: hearing, hasFile, line, account }: Seen): string => {
+  const tell = ({ step, mayHear: hearing, soundPart: needs, line, account }: Seen): string => {
     if (step === "SignIn") return `A page has opened in your browser. Sign in there with your email, and press Yes when it shows the word ${word}.`;
     if (step === "AddTheSoundPart") {
-      if (hasFile) return "The sound part is installed, and your Mac needs one restart to see it. Restart it, open me again and say: go on with Bluebox.";
+      if (needs === "OneRestart") return "The sound part is installed, and your Mac needs one restart to see it. Restart it, open me again and say: go on with Bluebox.";
       const first = hasInstaller ? "An installer has opened." : "A page has opened where you get it. Open the file you get there.";
       return `${first} It is called BlackHole, and somebody else makes it. Press Continue, then Install, and type your Mac's password there. If it asks for a restart, do that, open me again and say: go on with Bluebox.`;
     }

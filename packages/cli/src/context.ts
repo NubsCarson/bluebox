@@ -46,7 +46,7 @@ import type { CliContext } from "./runner.ts";
 export { resolveDataDir };
 
 export const SOUND_BRIDGE_MISSING =
-  `The part of Bluebox that carries the sound of a call is missing on this computer. This line brings it back: ${INSTALL_LINE}. From the source: bash packages/voice/native/setup-voice-env.sh`;
+  `The part of Bluebox that carries the sound of a call is missing on this computer. This line brings it back: \`${INSTALL_LINE}\`. From the source: bash packages/voice/native/setup-voice-env.sh`;
 export const GENERAL_CALL_TASK = "Hold a natural, helpful phone conversation via Bluebox.";
 export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 export const LONGEST_GOODBYE_MS = 45_000;

@@ -8,7 +8,9 @@ Most people meet Bluebox inside an agent that they use already, such as Claude C
 
 ### The set-up shows one thing at a time, goes on by itself, and begins where it stopped
 
-One line installs Bluebox and connects the agent that ran it. Everything after that the agent does with one question, "what is next?". Bluebox looks at the Mac and answers with one step, what it is for in one sentence, and what the person has to press. It opens the right window itself. The steps are always the same five: sign in, add the sound part, allow Bluebox to hear the call, allow it to press Call and End, and let the iPhone share its calls. What is done is skipped, and the list of what is still to come names only what is really missing: somebody who only has to sign in again reads of no sound part that is there for weeks. Nothing is written down about how far somebody came: the answer comes from the Mac each time, so after a restart it goes on at the right step, and a step that somebody undid comes back.
+One line installs Bluebox and connects the agent that ran it. Everything after that the agent does with one question, "what is next?". Bluebox looks at the Mac and answers with one step, what it is for in one sentence, and what the person has to press. It opens the right window itself. The steps are always the same five: sign in, add the sound part, allow Bluebox to hear the call, allow it to press Call and End, and let the iPhone share its calls. A Mac that is busy may answer late, so a part that says nothing is asked once more before Bluebox calls it missing. What is done is skipped, and the list of what is still to come names only what is really missing: somebody who only has to sign in again reads of no sound part that is there for weeks. Nothing is written down about how far somebody came: the answer comes from the Mac each time, so after a restart it goes on at the right step, and a step that somebody undid comes back.
+
+The sound part is there only when the Mac lists one that Bluebox can speak through: its own, or BlackHole 2ch. The BlackHole with 16 or 64 channels is a different one and does not count. When none is listed, the installer opens. Only somebody whose sound part came after the last start of the Mac hears that one restart is needed, and nobody hears it twice: whoever took the part off before, or has restarted and still does not have it, gets the installer.
 
 A Mac cannot see whether the iPhone shares its calls. So this step is the last one, the person says that it is done, and the first call proves it.
 
@@ -22,6 +24,7 @@ On a computer that is not a Mac nobody can be called, and there is nothing to se
 
 ```quint
 type SetUpStep = SignIn | AddTheSoundPart | AllowHearing | AllowPressing | ShareTheIPhone | AllIsReady
+type SoundPartNeeds = Nothing | OneRestart | TheInstaller
 type AfterWaiting = ShowTheNext | WaitOnceMore | LeaveThemInPeace
 type WhereItGoesOn = TheSetUp | TheirMac
 
@@ -54,6 +57,15 @@ pure def lawWhatIsDoneIsNotNamedAgain(one: SetUpStep, hasAccount: bool, hasSound
 
 pure def lawWhoOnlySignsInAgainHasNothingLeft(one: SetUpStep): bool =
   not(isStillToCome(one, false, true, true, true, true))
+
+pure def soundPartNeeds(isListed: bool, hasItsFile: bool, hasRestartedSince: bool): SoundPartNeeds =
+  if (isListed) Nothing else if (hasItsFile and not(hasRestartedSince)) OneRestart else TheInstaller
+
+pure def lawNobodyRestartsTwiceOrForNothing(isListed: bool, hasItsFile: bool, hasRestartedSince: bool): bool =
+  soundPartNeeds(isListed, hasItsFile, hasRestartedSince) == OneRestart iff (not(isListed) and hasItsFile and not(hasRestartedSince))
+
+pure def lawWhoHasNoSoundPartGetsTheInstaller(hasRestartedSince: bool): bool =
+  soundPartNeeds(false, false, hasRestartedSince) == TheInstaller
 
 pure def mayStart(upTo: SetUpStep): bool =
   upTo == ShareTheIPhone or upTo == AllIsReady
@@ -186,7 +198,7 @@ pure def lawNothingUnknownIsPassedOver(hasAllItNeeds: bool): bool =
 
 ### One wish is one call, and no agent calls a second time by itself
 
-A second call rings a real phone again and may book the same table twice. So when an agent starts a call to a number that was called within the last hour, nobody is called at first. It hears what came out of the last call, tells the person, and offers to call again. When the person wants that, it says so with the call, and the call goes out. A call that the iPhone never made does not count, because it rang nowhere. Somebody who presses Go in Bluebox is never held up like this.
+A second call rings a real phone again and may book the same table twice. So when an agent starts a call to a number that was called within the last hour, nobody is called at first. It hears what came out of the last call, tells the person, and offers to call again. When the person wants that, it says so with the call, and the call goes out. That counts for a call that was written down first and started later, too. A call that the iPhone never made does not count, because it rang nowhere. Somebody who presses Go in Bluebox is never held up like this.
 
 ```quint
 type SecondCall = ItGoesOut | OfferItFirst

@@ -76,7 +76,7 @@ All of these have one thing in common. If it goes wrong, you are annoyed. In the
 ## What our own program does
 
 - It says for whom it calls. If they ask, it says it's an AI.
-- It calls when you press Go, and only then. You see who it will call, with name and number, and one button stops it.
+- It calls when you press Go, or when an AI agent that you connected starts the call for you. You see who it calls, with name and number, and one button stops it.
 - It refuses emergencies. It never says a card number, a PIN or a password, and it does not pretend to be you or anybody else.
 - If they say "don't call me again", it doesn't.
 - It stops after 30 minutes.

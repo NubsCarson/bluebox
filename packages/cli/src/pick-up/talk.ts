@@ -1,30 +1,30 @@
 // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot"
 import { PickUpRules, toErrorMessage } from "@bluebox/core";
-import { computePcm16Rms, encodePcm16ToWav } from "@bluebox/voice";
+import { encodePcm16ToWav } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import { KEEPER_RATE, createLineReader, type LineEvent } from "../hold/line-sound.ts";
-import { hasWords, isSurelyRecorded, whoSaid } from "../hold/words.ts";
+import { hasWords, isOftenInvented, isSurelyRecorded, whoSaid } from "../hold/words.ts";
 import { SOUND_RATE, createTroubleCounter, type HostedCall } from "../hosted-call.ts";
-import { createBridgeVoice, type BridgeEvent } from "../hosted-mac.ts";
+import type { BridgeEvent } from "../hosted-mac.ts";
 import { isOutOfMoney } from "../hosted.ts";
 import { LINES_OF_A_TALK, isLiveSpeech, keepTime, mouthOverTheBridge } from "../live-call.ts";
 import type { LiveEars, LiveNews } from "../live-ears.ts";
 import { createLiveTalk } from "../live-talk.ts";
 import { createTurnTimes } from "../live-times.ts";
-import { answerACaller, promptForACaller, type CallerShown, type WhoItSeems } from "./answer.ts";
+import { answerACaller, type CallerShown, type WhoItSeems } from "./answer.ts";
 import type { SpokenTurn } from "./message.ts";
-import { GOODBYE_TO_A_SELLER, NOT_INTERESTED, firstWordsForACaller, type PhoneOwner } from "./words.ts";
+import { cutTheLineIntoPieces, type PieceOfTheLine } from "./pieces.ts";
+import { EVERY_SENTENCE, whatWeSaid } from "./sentences.ts";
+import { firstWordsForACaller, type PhoneOwner } from "./words.ts";
 
 const LOOK_MS = 250;
-const LISTEN_AGAIN_AFTER_MS = 3_000;
-const MOST_TIMES_LISTENED_AGAIN = 5;
 const QUIET_BEFORE_LISTENING_AGAIN_MS = 600;
 const LONGEST_GAP_MS = 1_000;
-const SOFTEST_WORDS = 0.004;
 const SPEAKING_IS_OVER: ReadonlySet<string | undefined> = new Set(["spoke", "unsaid", "error"]);
 export const TIME_IS_OVER_FOR_A_CALLER = "I have to hang up now, but I'll pass on what you said. Goodbye.";
 const GOODBYE = "Goodbye.";
-export const LINES_FOR_A_CALLER = { ...LINES_OF_A_TALK, isItSettled: "Is there anything else that I should pass on?", goodbye: "Thank you for calling. Goodbye." } as const;
+export const GOODBYE_TO_A_SELLER = "Have a good day. Goodbye.";
+export const LINES_FOR_A_CALLER = { ...LINES_OF_A_TALK, isItSettled: EVERY_SENTENCE.AsksWhetherThereIsMore[0], goodbye: EVERY_SENTENCE.SaysGoodbye[0] } as const;
 
 export interface CallerTalkHost {
   readonly hosted: Pick<HostedCall, "say" | "hear" | "hearLive" | "think">;
@@ -54,16 +54,19 @@ export interface CallerTalk {
 
 export function talkWithACaller(host: CallerTalkHost): CallerTalk {
   const { hosted, owner, progress } = host;
-  const prompt = promptForACaller(owner, host.caller);
   const beginTurn = createTroubleCounter();
   const times = createTurnTimes(() => performance.now());
   let turn = beginTurn();
   let ears: LiveEars | undefined;
   let listenedAgain = 0;
-  let listenAgainAt = Number.POSITIVE_INFINITY;
+  let earsWentAt = Number.POSITIVE_INFINITY;
+  let piecesOnTheirWay = 0;
+  let pieceBefore: Promise<void> = Promise.resolve();
+  let theyBegan = false;
   let isSounding = false;
   let isRecording = false;
-  let hasSaidNo = false;
+  let noesInARow = 0;
+  let waitsForASeller = false;
   let lastWordsAt = performance.now();
   let seems: WhoItSeems = "Ordinary";
 
@@ -83,8 +86,8 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
     makesDrafts: () => true,
     mouth: mouthOverTheBridge(host.send),
     think: async (ask) => {
-      const thought = await answerACaller(hosted, owner, prompt, ask);
-      if (!ask.isDropped() && thought.caller !== "Ordinary" && !PickUpRules.isUrgent(seems, false)) seems = thought.caller;
+      const thought = await answerACaller(hosted, owner, host.caller, ask);
+      if (!ask.isDropped() && !PickUpRules.isUrgent(seems, false)) seems = thought.caller;
       return thought;
     },
     fetchSound: (words, onSound, signal) => hosted.say(words, onSound, signal),
@@ -96,9 +99,9 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
     weSaid: (words) => {
       host.wrote({ who: "Bluebox", text: words });
       lastWordsAt = performance.now();
-      if (!words.includes(NOT_INTERESTED)) return;
-      hasSaidNo = true;
-      talk.leave(GOODBYE_TO_A_SELLER);
+      waitsForASeller = whatWeSaid(owner.name, [words]).times("SaysNoToASeller") > 0;
+      noesInARow = waitsForASeller ? noesInARow + 1 : 0;
+      if (waitsForASeller && PickUpRules.sendsASellerAway(noesInARow, 0)) talk.leave(GOODBYE_TO_A_SELLER);
     },
     wordsAfterTrouble,
     answered: () => turn.done(),
@@ -134,19 +137,36 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
       talk.somebodyNew(words, "");
       return;
     }
-    if (hasSaidNo) talk.leave(GOODBYE_TO_A_SELLER);
+    waitsForASeller = false;
     talk.said(words);
   };
 
-  const hearPiece = async (sound: Int16Array): Promise<void> => {
-    if (computePcm16Rms(sound) < SOFTEST_WORDS) return;
+  // spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / A caller is heard also when the live ears go"
+  const pieceWasNotHeard = (cause: unknown) => {
+    turn = beginTurn();
+    const next = wordsAfterTrouble(cause);
+    if (next === "goodbye") talk.leave(LINES_FOR_A_CALLER.sorryGoodbye);
+    if (next === "ask-again") talk.askAgain();
+  };
+
+  const hearPiece = async ({ sound, isMusic }: PieceOfTheLine, before: Promise<void>): Promise<void> => {
+    piecesOnTheirWay += 1;
     try {
       const words = await hosted.hear(encodePcm16ToWav(sound, KEEPER_RATE, 1));
-      if (!isOver()) said(words);
+      await before;
+      if (!isOver()) said(isMusic && isOftenInvented(words) ? "" : words);
     } catch (cause: unknown) {
-      if (wordsAfterTrouble(cause) === "goodbye") talk.leave(LINES_FOR_A_CALLER.sorryGoodbye);
+      await before;
+      pieceWasNotHeard(cause);
+    } finally {
+      piecesOnTheirWay -= 1;
+      theyBegan = false;
     }
   };
+
+  const pieces = cutTheLineIntoPieces((piece) => {
+    pieceBefore = hearPiece(piece, pieceBefore);
+  });
 
   const news: LiveNews = {
     onBegan: () => {
@@ -170,34 +190,47 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
         return;
       }
       progress(`The live ears are gone: ${toErrorMessage(trouble)}`);
-      listenAgainAt = listenedAgain < MOST_TIMES_LISTENED_AGAIN ? performance.now() + LISTEN_AGAIN_AFTER_MS : Number.POSITIVE_INFINITY;
-      void hearPiece(notSaidYet);
+      earsWentAt = performance.now();
+      pieces.goOnBehind(notSaidYet);
     },
   };
 
   const listen = () => {
-    listenAgainAt = Number.POSITIVE_INFINITY;
+    earsWentAt = Number.POSITIVE_INFINITY;
     ears = hosted.hearLive?.(KEEPER_RATE, news);
+    if (ears !== undefined) pieces.leaveItToTheLiveEars();
   };
 
-  const inPieces = createBridgeVoice({
-    hosted,
-    send: host.send,
-    onHeard: ({ text }) => {
-      if (!isOver()) said(text);
-    },
-    onTrouble: (cause) => {
-      if (wordsAfterTrouble(cause) === "goodbye") talk.leave(LINES_FOR_A_CALLER.sorryGoodbye);
-    },
-    onFirstSound: () => undefined,
-  });
+  const mayListenAgain = () => {
+    const goneSeconds = Number.isFinite(earsWentAt) ? Math.floor((performance.now() - earsWentAt) / 1000) : 0;
+    const theyTalk = pieces.theyTalk() || talk.theirQuietMs() < QUIET_BEFORE_LISTENING_AGAIN_MS;
+    return PickUpRules.opensTheLiveEarsAgain(goneSeconds, listenedAgain, theyTalk, piecesOnTheirWay > 0);
+  };
+
+  const hearTheLine = (sound: Int16Array) => {
+    pieces.hear(sound);
+    if (PickUpRules.whoListens(ears !== undefined) === "TheLiveEars") {
+      ears?.hear(sound);
+      return;
+    }
+    if (pieces.theyTalk() && !theyBegan && !isRecording) talk.began();
+    theyBegan = pieces.theyTalk();
+  };
+
+  let lineSoundedAt = performance.now();
+  const endTheirSentenceWhenTheLineIsSilent = () => {
+    const isSilent = performance.now() - lineSoundedAt > LONGEST_GAP_MS;
+    if (isSilent && ears === undefined && pieces.theyTalk()) pieces.hear(new Int16Array(KEEPER_RATE));
+  };
 
   const quietSeconds = () => (isSounding ? 0 : Math.floor(Math.min(talk.theirQuietMs(), performance.now() - lastWordsAt) / 1000));
 
   const look = async (): Promise<void> => {
     while (!isOver()) {
       if (talk.isOpen() && PickUpRules.nobodyIsThere(quietSeconds())) talk.leave(isRecording ? "" : GOODBYE);
-      if (performance.now() >= listenAgainAt && talk.theirQuietMs() >= QUIET_BEFORE_LISTENING_AGAIN_MS) {
+      if (waitsForASeller && PickUpRules.sendsASellerAway(noesInARow, quietSeconds())) talk.leave(GOODBYE_TO_A_SELLER);
+      endTheirSentenceWhenTheLineIsSilent();
+      if (mayListenAgain()) {
         listenedAgain += 1;
         listen();
       }
@@ -206,13 +239,12 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
     ears?.close();
   };
 
-  let lineSoundedAt = performance.now();
   const readLine = createLineReader((sound) => {
     const now = performance.now();
     if (now - lineSoundedAt > LONGEST_GAP_MS) ears?.rest();
     lineSoundedAt = now;
     talk.lineSound(sound);
-    ears?.hear(sound);
+    hearTheLine(sound);
   });
 
   listen();
@@ -230,12 +262,7 @@ export function talkWithACaller(host: CallerTalkHost): CallerTalk {
         isSounding = false;
         lastWordsAt = performance.now();
       }
-      if (readLine(event)) return;
-      if (event.type === "pause" || event.type === "utterance") {
-        if (ears === undefined) inPieces.take(event);
-        return;
-      }
-      if (isLiveSpeech(event.id)) talk.take(event);
+      if (!readLine(event) && isLiveSpeech(event.id)) talk.take(event);
     },
     leave: talk.leave,
     fallSilent: () => {

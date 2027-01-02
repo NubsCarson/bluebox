@@ -1213,7 +1213,7 @@ describe('A connected AI app finds a place, calls, follows and hangs up (spec/po
         started.push({ app, wish })
         if ("what" in wish && wish.who === "") return { ok: true, gives: { state: "ask", wishId: "wish-1", question: "Who should Bluebox call?", kind: "name", lookUp: null } }
         if ("what" in wish && wish.what === "stop") return { ok: false, error: "stopped", message: "Nobody was called, because stop was pressed." }
-        return { ok: true, gives: { state: "calling", errandId: ERRAND.errandId, callId: "call-1", places: [{ name: "Harbor Dental", number: HARBOR, street: null }], task: ERRAND.task, says: "Hi", calledFor: "Dave", isFree: false, there: "It is 3 in the afternoon there." } }
+        return { ok: true, gives: { state: "calling", errandId: ERRAND.errandId, callId: "call-1", places: [{ name: "Harbor Dental", number: HARBOR, street: null, town: "Dayton, OH" }], task: ERRAND.task, says: "Hi", calledFor: "Dave", isFree: false, there: "It is 3 in the afternoon there." } }
       },
       dial: async () => ({ ok: true, gives: null }),
       errands: async () => ({ ok: true, gives: [ERRAND] }),
@@ -1247,6 +1247,7 @@ describe('A connected AI app finds a place, calls, follows and hangs up (spec/po
       try Effect.try(() => assert.strictEqual(asked.state, "ask"))
       const calling = try executeMcpTool(claude, "call_start", { wishId: asked.wishId, answer: "Harbor Dental in Dayton" })
       try Effect.try(() => assert.strictEqual((calling as { readonly state: string }).state, "calling"))
+      try Effect.try(() => assert.match((calling as { readonly next: string }).next, /whom Bluebox calls and in which town/))
       try Effect.try(() => assert.deepStrictEqual(started.map(({ app, wish }) => [app, wish]), [["Claude", { who: "", what: "are you open on Sunday" }], ["Claude", { wishId: "wish-1", answer: "Harbor Dental in Dayton" }]]))
       const followed = (try executeMcpTool(claude, "call_status", { errandId: "errand-1" })) as { readonly isOver: boolean; readonly tell: string; readonly answer: string; readonly theirWords: { readonly about: string; readonly words: string } }
       try Effect.try(() => assert.deepStrictEqual([followed.isOver, followed.tell, followed.answer, followed.theirWords.words], [true, "TheAnswerWithProof", "Open until 4.", "Sundays until four."]))

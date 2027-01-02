@@ -3,6 +3,7 @@ import path from "node:path";
 import { WishRules, type PlaceToPick } from "@bluebox/core";
 import { searchContacts, type ContactEntry, type ContactsSearchExecutor } from "@bluebox/mcp";
 import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
+import type { SavedName } from "./home-calls.ts";
 
 const MOST_FOUND = 25;
 const SAME_WORDS: readonly (readonly string[])[] = [
@@ -113,7 +114,7 @@ export async function lookInContacts(search: ContactsSearchExecutor, asked: stri
 }
 
 interface WhereToLook {
-  readonly saved: readonly (readonly [string, string])[];
+  readonly saved: readonly SavedName[];
   readonly contacts: ContactsSearchExecutor | undefined;
   readonly mayLook: boolean;
   readonly onlyWholeNames: boolean;
@@ -121,9 +122,9 @@ interface WhereToLook {
 
 export async function findByName({ saved, contacts, mayLook, onlyWholeNames }: WhereToLook, asked: string, isAllowed: (number: string) => boolean): Promise<InContacts> {
   const wanted = [asked, asked.replace(/^(?:my|the) /i, "")].map(plainName);
-  const same = saved.filter(([, name]) => wanted.includes(plainName(name)));
-  const near = same.length > 0 || onlyWholeNames ? same : saved.filter(([, name]) => plainName(name).includes(plainName(asked)));
-  const kept = near.map(([number, name]) => ({ name, number, street: null, town: null }));
+  const same = saved.filter(({ name }) => wanted.includes(plainName(name)));
+  const near = same.length > 0 || onlyWholeNames ? same : saved.filter(({ name }) => plainName(name).includes(plainName(asked)));
+  const kept = near.map(({ number, name, town }) => ({ name, number, street: null, town: town || null }));
   const isKnown = same.length === 1;
   if (!isKnown && contacts !== undefined) {
     const looked = await lookInContacts(contacts, asked, isAllowed);

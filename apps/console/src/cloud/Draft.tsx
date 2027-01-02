@@ -14,3 +14,13 @@ export function Draft({ title, openPlaces, children }: { readonly title: string;
     </Page>
   );
 }
+
+export function WhoWeAre() {
+  return (
+    <>
+      <h2>Who we are</h2>
+      <p>The hosted service is run by Eliza Research Corporation, PO Box 1074, Discovery Bay, CA 94505.</p>
+      <p>Write to us at hello@blueboxphone.com.</p>
+    </>
+  );
+}

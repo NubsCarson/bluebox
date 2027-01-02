@@ -38,9 +38,10 @@ describe("The pages as files, before anything runs", () => {
     }
   });
 
-  test("The front page says without a click what it is, what it costs, what it needs, and whether it is open", () => {
+  test("The front page says without a click what it is, what it costs and whether it is open, and /get says what it needs", () => {
     const words = textOf(pages.get("/") ?? "");
-    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then $9.99 a month (planned).", "an iPhone and a Mac with an Apple chip", IS_OPEN ? "It starts in the US" : "Not open yet"]) expect(words).toContain(fact);
+    for (const fact of ["Our AI calls, from your own number", "Your first call is free. Then $9.99 a month (planned).", ...(IS_OPEN ? [] : ["Not open yet"])]) expect(words).toContain(fact);
+    expect(textOf(pages.get("/get") ?? "")).toContain("an iPhone and a Mac with an Apple chip");
   });
 
   test("No page says any more that there is no free call, or that everything costs", () => {

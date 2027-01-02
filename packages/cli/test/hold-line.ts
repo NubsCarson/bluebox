@@ -196,8 +196,8 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
   };
   const say = (what: Uttered["what"], text: string, voiceMs?: number) => utter(what, text, text.length * MS_A_LETTER, voiceMs);
 
-  const hear = async (_wav: Uint8Array, span: { readonly fromMs: number; readonly toMs: number }): Promise<string> => {
-    const drift = heardStepsBehind * STEP_MS;
+  const hear = async (_wav: Uint8Array, span: { readonly fromMs: number; readonly toMs: number; readonly nowMs: number }): Promise<string> => {
+    const drift = now() + STEP_MS - span.nowMs;
     const words = all
       .filter(({ fromStep, toStep, words: text }) => text !== "" && Math.min(toStep * STEP_MS, span.toMs + drift) - Math.max(fromStep * STEP_MS, span.fromMs + drift) > 150)
       .map((part) => {
@@ -213,7 +213,6 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
     return heard;
   };
 
-  let heardStepsBehind = 0;
   const live = createPretendEars({ step: () => step, parts: () => all, change: call.ears, endTurns: call.earsEndTurns ?? true, lateSteps: (call.earsAreLateMs ?? 0) / STEP_MS, wordsLateSteps: (call.wordsAreLateMs ?? 0) / STEP_MS, lateLastWord: call.lateLastWord, lastWordLateSteps: (call.lastWordIsLateMs ?? 1000) / STEP_MS });
   const keeper = createHoldKeeper({
     now,
@@ -336,7 +335,6 @@ export async function pretendCall(call: PretendCall): Promise<CallReport> {
       const noise = call.noise === undefined ? (crackle() - 0.5) * 24 : (call.noise[(step * STEP + i) % call.noise.length] ?? 0);
       mixed[i] = Math.max(-32_768, Math.min(32_767, Math.round((mixed[i] ?? 0) + noise)));
     }
-    if (now() < speakingUntil) heardStepsBehind += 1;
     const heard = decodeMulaw(encodeMulaw(mixed));
     keeper.sound(call.isWide === true ? resamplePcm16(heard, RATE, 16_000) : heard);
     if (now() >= (call.liveEarsSayNothingUntilMs ?? 0)) live.hear();

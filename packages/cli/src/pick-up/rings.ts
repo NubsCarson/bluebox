@@ -3,8 +3,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PickUpRules, isRecord, normalizePhoneNumber, tryParseJsonRecord } from "@bluebox/core";
+import { PickUpRules, isRecord, normalizePhoneNumber, tryParseJson, tryParseJsonRecord } from "@bluebox/core";
 import type { CallRecord } from "@bluebox/phone";
+import { readTextIfExists, writePrivateFile } from "@bluebox/voice";
 import { Duration, Effect } from "effect";
 import { resolvePhoneUiBin } from "../commands/setup.ts";
 import { isOnNow, type PickUpWish } from "./wish.ts";
@@ -16,6 +17,7 @@ const MOST_STARTS_WITHOUT_A_LOOK = 3;
 const AN_HOUR_MS = 3_600_000;
 const A_DAY_MS = 24 * AN_HOUR_MS;
 const NOBODY_KNOWS = "Somebody";
+const RINGS_FILE = "rings-today.json";
 
 type Kind = "Number" | "Name" | "Hidden" | "Unclear";
 
@@ -102,7 +104,7 @@ function takenToday(calls: readonly CallRecord[], now: number): readonly CallRec
   return calls.filter((record) => wasPickedUp(record) && now - record.createdAt < A_DAY_MS);
 }
 
-// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty"
+// spec/call/pickup.md, "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day"
 export function talkedWithCallers(calls: readonly CallRecord[], now: number): number {
   const longest = PickUpRules.longestTakenMinutes * 60;
   return takenToday(calls, now)
@@ -113,14 +115,19 @@ export function talkedWithCallers(calls: readonly CallRecord[], now: number): nu
     .reduce((sum, seconds) => sum + seconds, 0);
 }
 
-export function countTheRings(now: () => number = () => Date.now()): { readonly mayGetReady: () => boolean; readonly gotReady: () => void } {
-  let rangAt: readonly number[] = [];
-  const today = () => rangAt.filter((at) => now() - at < A_DAY_MS);
+export function ringsToday(dataDir: string, now: number): readonly number[] {
+  const kept = tryParseJson(readTextIfExists(path.join(dataDir, RINGS_FILE)) ?? "");
+  return Array.isArray(kept) ? kept.filter((at): at is number => typeof at === "number" && now - at < A_DAY_MS && at <= now) : [];
+}
+
+export function forgetTheRings(dataDir: string): void {
+  fs.rmSync(path.join(dataDir, RINGS_FILE), { force: true });
+}
+
+export function countTheRings(dataDir: string, now: () => number = () => Date.now()): { readonly mayGetReady: () => boolean; readonly gotReady: () => void } {
   return {
-    mayGetReady: () => PickUpRules.getsReadyForARing(today().length),
-    gotReady: () => {
-      rangAt = [...today(), now()];
-    },
+    mayGetReady: () => PickUpRules.getsReadyForARing(ringsToday(dataDir, now()).length),
+    gotReady: () => writePrivateFile(path.join(dataDir, RINGS_FILE), JSON.stringify([...ringsToday(dataDir, now()), now()])),
   };
 }
 

@@ -95,8 +95,10 @@ describe("Where the pages are", () => {
     for (const page of [terms, privacy]) {
       const open = page.match(/\[[A-Z][^\]]+\]/g)?.length ?? 0;
       expect(page.includes("still open")).toBe(open > 0);
-      expect(page).toContain(`${String(open)} places on this page are still open.`);
+      expect(page.includes(`${String(open)} places on this page are still open.`)).toBe(open > 1);
+      expect(page).toContain("Write to us at hello@blueboxphone.com.");
       expect(page).not.toMatch(/not in force|has not read it|lawyer (?:has )?read/);
+      expect(page).toContain("The hosted service is run by Eliza Research Corporation, PO Box 1074, Discovery Bay, CA 94505.");
     }
     expect(terms).toContain("Cartesia speaks, and listens in a call.");
     expect(terms).toContain("whoever asks hears at once that it is an AI");

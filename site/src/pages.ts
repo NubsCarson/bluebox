@@ -35,7 +35,7 @@ export const PAGES: readonly PageInfo[] = [
   {
     path: "/truth", kind: "phone", key: "*", title: "The truth about Bluebox: what it is and what it can't do",
     about: "It is an AI. If they ask, it says it's an AI. It needs an iPhone and a newer Mac. It does not take calls. Everything it can't do yet, on one page.",
-    words: ["The truth. All of it.", "It is an AI. If they ask, it says it's an AI.", "It needs an iPhone and a Mac with an Apple chip, and it calls from your own number.", "It speaks in one of five ready voices, or in a copy of your own.", "Waiting on hold, pressing a key in a phone menu and leaving a message on a voicemail worked in real calls to our own test line. We have not tried them anywhere else yet.", "It can't do yet: picking up when somebody calls you.", "Only want to know if a shop is open? Gemini does that for free.", IS_OPEN ? "It is open, in the US only." : "It is not open yet. It starts in the US."],
+    words: ["The truth. All of it.", "It is an AI. If they ask, it says it's an AI.", "It needs an iPhone and a Mac with an Apple chip, and it calls from your own number.", "It speaks in one of five ready voices, or in a copy of your own.", "Waiting on hold, pressing a key in a phone menu and leaving a message on a voicemail worked in real calls to our own test line. We have not tried them anywhere else yet.", "It can't do yet: picking up when somebody calls you.", "Only want to know if a shop is open? Gemini does that for free.", IS_OPEN ? "It is open. It starts in the US." : "It is not open yet. It starts in the US."],
   },
   {
     path: "/kyle", kind: "phone", key: "4", title: "Talk to Kyle. Or to his manager. Bluebox", about: "You asked the gym for the manager. The manager is Kyle, too. Next time, send us.",

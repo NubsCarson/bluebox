@@ -210,7 +210,7 @@ describe("Nobody but the person and the AI apps they connected starts a call", (
       expect(await calls.start("Claude", WISH)).toMatchObject({ ok: false, error: "NO_KEY" });
       expect(await calls.errands()).toEqual({ ok: true, gives: [] });
       expect(await calls.stop("errand-1")).toMatchObject({ ok: false, error: "not_found" });
-      expect(await calls.dial("call-1")).toMatchObject({ ok: false, error: "action_rejected" });
+      expect(await calls.dial("call-1", false)).toMatchObject({ ok: false, error: "action_rejected" });
     });
   }, 60_000);
 });

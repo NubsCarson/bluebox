@@ -37,7 +37,7 @@ pure def lawOnlyAWholeWishIsShown(isRefused: bool, isMissing: bool, hasAsked: bo
 
 ### A wish with a secret number in it is not called, and Bluebox says why
 
-A wish with a card number, a bank number, a social security number, a PIN or a password in it is not called, and nobody reads it: no brain, no service and no list. Bluebox says at once which of them it saw, that it never says one on the phone, and that the wish goes out as soon as it is taken out. It does not take it out by itself and call all the same, because then the other side asks for the card that the person believes to be on its way. The same holds for the answer to a question of Bluebox. Words about a card or a password are no secret: "my card was stolen" and "the password is expired" go out.
+A wish with a card number, a bank number, a social security number, a PIN or a password in it is not called, and nobody reads it: no brain, no service and no list. Bluebox says at once which of them it saw, that it never says one on the phone, and that the wish goes out as soon as it is taken out. It does not take it out by itself and call all the same, because then the other side asks for the card that the person believes to be on its way. The same holds for the answer to a question of Bluebox. Words about a card or a password are no secret: "my card was stolen" and "the password is expired" go out. The number of a parcel, an order or a phone is none either, also when it is long: a number counts as a bank account only with the length and the check digits that its country gives it, and as a card only when it begins like one and its check digit is right, or when the word card stands before it.
 
 ```quint
 pure def mayBeRead(isRefused: bool, hasASecret: bool): bool =
@@ -74,6 +74,23 @@ pure def lawAGuessIsNeverCalledUnasked(found: int, withThisName: int, anyWillDo:
 
 pure def lawASurePlaceOfAKindIsNeverAskedAbout(found: int, withThisName: int): bool =
   afterFinding(found, withThisName, true, false) == CallThemAll
+```
+
+### A name from last time stands for a place only in its own town
+
+After a call Bluebox keeps the name of the place with its number and its town. "Luigi's" alone is then the one from last time, and the answer shows its town. A wish that names a town means the place in that town. So a place from last time counts for it only when its town is the same. With another town beside it, or none, Bluebox looks the place up. Otherwise the table is booked at the Luigi's of another town, and nobody notices. When two of one name were called in two towns and the wish names none, the person picks. Somebody the person knows is the same one in every town.
+
+```quint
+type KeptTown = TheSameTown | AnotherTown | NoTownIsKept
+
+pure def theSavedNameCounts(isAPerson: bool, namesATown: bool, kept: KeptTown): bool =
+  isAPerson or not(namesATown) or kept == TheSameTown
+
+pure def lawAnotherTownIsAnotherPlace(kept: KeptTown): bool =
+  theSavedNameCounts(false, true, kept) iff kept == TheSameTown
+
+pure def lawWithoutATownTheOneFromLastTimeIsMeant(isAPerson: bool, kept: KeptTown): bool =
+  theSavedNameCounts(isAPerson, false, kept)
 ```
 
 ### A person is looked up in the Contacts of this Mac, and nobody is guessed

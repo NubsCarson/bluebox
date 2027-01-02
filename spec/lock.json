@@ -13,16 +13,242 @@
         "fb924584f114"
       ],
       "## Story: Gate recording persistence on consent and terminate or kill calls safely": [
-        "e47011ae62fe"
+        "d43bcbb238d6"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / Recording requires explicit consent, turns never decrease, and terminal calls stay terminal without an audio lease": [
-        "1e82dffa576c",
-        "c8fbce248764",
+        "a107e7cf3be2",
+        "798a8c05d580",
         "30561654e714"
       ],
       "Story: Gate recording persistence on consent and terminate or kill calls safely / No call on a real line lasts longer than 30 minutes, whichever way it was placed": [
-        "2873d4516d25",
+        "4525ff284f93",
         "1f31f5d2c2f0"
+      ],
+      "Story: Gate recording persistence on consent and terminate or kill calls safely / Nobody on a real line is left in silence when the hosted service stops answering": [
+        "385f918dd3db",
+        "532f3504fc58"
+      ],
+      "## Story: Hear at once who calls and why, and read in one sentence what came out": [
+        "2ceeaf10a0b9"
+      ],
+      "Story: Hear at once who calls and why, and read in one sentence what came out / Every real call says first for whom it calls, whoever asks is told the truth, and no setting takes that away": [
+        "f2b0a9b304ad",
+        "8e9798e87a5d",
+        "30561654e714"
+      ],
+      "Story: Hear at once who calls and why, and read in one sentence what came out / The first words come after a hello or two quiet seconds, once and in one breath": [
+        "fb4cc68f4206",
+        "efaf98937bde",
+        "30561654e714"
+      ],
+      "Story: Hear at once who calls and why, and read in one sentence what came out / One plain sentence says what came out, only from what was said and only after the line is closed": [
+        "4848f467afd3",
+        "d1332f09fc45",
+        "30561654e714"
+      ],
+      "Story: Hear at once who calls and why, and read in one sentence what came out / The Call window of the Mac is pressed only for the number of this call, and waits no longer than a minute": [
+        "492f6dc182ce",
+        "e261f475c968"
+      ],
+      "Story: Hear at once who calls and why, and read in one sentence what came out / An iPhone that the Mac cannot reach is named, and never counts as somebody who did not pick up": [
+        "0048c4a8ce5d",
+        "7b19e169037c"
+      ]
+    },
+    "spec/call/errand.md": {
+      "@document": [
+        "3cdeb94fbac6"
+      ],
+      "## Story: Say who, what and go, and read one answer": [
+        "bfcc42754ff4"
+      ],
+      "Story: Say who, what and go, and read one answer / A wish is read by the brain and checked by code, and at most one question comes back": [
+        "5861bc59e4d0",
+        "9d39abe7f2ab"
+      ],
+      "Story: Say who, what and go, and read one answer / A wish with a secret number in it is not called, and Bluebox says why": [
+        "33840504c309",
+        "61a521451407"
+      ],
+      "Story: Say who, what and go, and read one answer / What was found is called: the only one, the one with that name, or all of a kind": [
+        "f1cbfc598e0c",
+        "ac3c0ab22df0"
+      ],
+      "Story: Say who, what and go, and read one answer / A name from last time stands for a place only in its own town": [
+        "6e2960687fc0",
+        "4f4edff9d41b"
+      ],
+      "Story: Say who, what and go, and read one answer / A person is looked up in the Contacts of this Mac, and nobody is guessed": [
+        "c7d6a8032ddc",
+        "302f88492829"
+      ],
+      "Story: Say who, what and go, and read one answer / A new call knows what came out of the last one with the same number": [
+        "8bbd08f2433c",
+        "5c804dd43e04"
+      ],
+      "Story: Say who, what and go, and read one answer / Only the newest wish can go, with its places and words as they were shown, and it goes once": [
+        "9edd4a27cbd5",
+        "8d07b7de4da1"
+      ],
+      "Story: Say who, what and go, and read one answer / The places are called one after the other until the first good answer, or all of them when the wish asks for the best": [
+        "286ec4220d6e",
+        "ab8e04b90018"
+      ],
+      "Story: Say who, what and go, and read one answer / One ending and one answer stand for the whole wish": [
+        "1aed3442beca",
+        "46f64db2d1ba",
+        "14c0f4840c92"
+      ],
+      "Story: Say who, what and go, and read one answer / A day in the answer has its date, so it can be read a week later": [
+        "3b81d887fc3c",
+        "4dc8e5e4be27"
+      ],
+      "Story: Say who, what and go, and read one answer / A wish can be saved under a name, and using it again is a new wish": [
+        "cdf80e68cdb0",
+        "b32dce41497a"
+      ]
+    },
+    "spec/call/hold.md": {
+      "@document": [
+        "649db65662d2"
+      ],
+      "## Story: Wait on hold and get through a menu": [
+        "b6e089d7a449"
+      ],
+      "Story: Wait on hold and get through a menu / Bluebox always knows what it hears, and speaks only to a person or to a menu that has finished": [
+        "cdf92e68f21b",
+        "1890b957ef16"
+      ],
+      "Story: Wait on hold and get through a menu / Every new person hears first for whom Bluebox calls, and it is not repeated while they talk": [
+        "61b6563cd4fe",
+        "a07709e010d4",
+        "823138fb9b60"
+      ],
+      "Story: Wait on hold and get through a menu / Whoever talks while Bluebox speaks is heard from the first word": [
+        "d7e24656f03b",
+        "2685109d12dc"
+      ],
+      "Story: Wait on hold and get through a menu / Only phone keys are pressed, at most 12 at a time, and never a number that nobody wrote": [
+        "b49cd061dbc0",
+        "298bf6e91ff8"
+      ],
+      "Story: Wait on hold and get through a menu / A menu is heard to its end before a key is pressed": [
+        "a1e04e2c3978",
+        "ac98f6e4fe2d"
+      ],
+      "Story: Wait on hold and get through a menu / The person chooses how long to wait, 20 minutes unless they say otherwise": [
+        "6fc1fc446cce",
+        "49bc4d2a8849"
+      ],
+      "Story: Wait on hold and get through a menu / The ears are open whenever somebody may talk, and rest while the same sound goes on": [
+        "ffc7cb1cea63",
+        "641ce6bda461",
+        "cdfcfd4689bc"
+      ],
+      "Story: Wait on hold and get through a menu / The person reads in one line what happens on the line": [
+        "4e51579793e0",
+        "033a857bfc78"
+      ]
+    },
+    "spec/call/pickup.md": {
+      "@document": [
+        "a811d45271c8"
+      ],
+      "## Story: Let Bluebox pick up when I cannot": [
+        "7e4e153d2dad"
+      ],
+      "Story: Let Bluebox pick up when I cannot / It picks up only while it is switched on, and the person can always have the call": [
+        "a2118e89049b",
+        "49e893987a0a"
+      ],
+      "Story: Let Bluebox pick up when I cannot / It waits some rings, takes only the callers that the person gave it, and stays out when they are busy": [
+        "3094c6179c1d",
+        "552ab16dcb4d"
+      ],
+      "Story: Let Bluebox pick up when I cannot / Strangers cannot talk the plan empty in a day": [
+        "10f364904cfb",
+        "99e3ada67b7c"
+      ],
+      "Story: Let Bluebox pick up when I cannot / A caller is heard also when the live ears go": [
+        "093df1269f7e",
+        "bce813287d82"
+      ],
+      "Story: Let Bluebox pick up when I cannot / The caller hears first whose phone it is, and whoever asks is told that it is an AI": [
+        "f9e4be537d41",
+        "e1353b30ffc6"
+      ],
+      "Story: Let Bluebox pick up when I cannot / It takes a message, tells only what the person allowed, and agrees to nothing": [
+        "34c7a6303cb2",
+        "04d8b88e0b48"
+      ],
+      "Story: Let Bluebox pick up when I cannot / An emergency hears 911 first, a sales call gets one friendly no, and a recording gets no answer": [
+        "09bf463fbbbe",
+        "3a3d14d5c59d"
+      ],
+      "Story: Let Bluebox pick up when I cannot / Afterwards one line says who called and what they wanted, and every word is there": [
+        "61dc65671220",
+        "43de3435ba58"
+      ],
+      "Story: Let Bluebox pick up when I cannot / An AI agent switches it on when the person says so, and only then": [
+        "6272f76c11b2",
+        "e79108cf529f"
+      ],
+      "Story: Let Bluebox pick up when I cannot / What only a phone company can do": [
+        "fa99ed5cd186",
+        "f4b435572ba4"
+      ]
+    },
+    "spec/call/quick.md": {
+      "@document": [
+        "8de2d67c0d92"
+      ],
+      "## Story: Answer at once, and only when they are done": [
+        "728ebcbbd99d"
+      ],
+      "Story: Answer at once, and only when they are done / A draft may be made early, but only a turn that is over is answered, and only once": [
+        "7e64c6d5e1c5",
+        "33ef0958d13c",
+        "ca45fc934246"
+      ],
+      "Story: Answer at once, and only when they are done / They get through when they talk over Bluebox, and a short mhm does not stop it": [
+        "9412dd43e1d5",
+        "106189168dad"
+      ],
+      "Story: Answer at once, and only when they are done / After they got through it answers them and goes on from where it was, and never begins the same sentence again": [
+        "b944cbb94fc1",
+        "77a6edd747cd"
+      ],
+      "Story: Answer at once, and only when they are done / Nobody waits in silence for long, and on hold nothing is said": [
+        "be7644fac551",
+        "525ad83ceff2"
+      ],
+      "Story: Answer at once, and only when they are done / When the time is up, both sides finish their sentence first": [
+        "57120f86fd0f",
+        "8af9250a2e18"
+      ],
+      "Story: Answer at once, and only when they are done / Where the time before an answer went stands in the log of the call": [
+        "b4518bc78126",
+        "2d359d303dfd"
+      ],
+      "Story: Answer at once, and only when they are done / A goodbye comes only after they settled it, and then Bluebox hangs up": [
+        "1810f567896d",
+        "bdca24c7ee13"
+      ]
+    },
+    "spec/call/talk.md": {
+      "@document": [
+        "473027ec9642"
+      ],
+      "## Story: Talk in a call like somebody who listens": [
+        "4244f4eebb38"
+      ],
+      "Story: Talk in a call like somebody who listens / The first sentence comes first, and then one answer at a time to everything that was said since the last one": [
+        "831e177e31c5",
+        "d881977daa8c"
+      ],
+      "Story: Talk in a call like somebody who listens / A day or a time that the wish does not name is never agreed to": [
+        "c31cb5f2bf67",
+        "04d8cc857f25"
       ]
     },
     "spec/cloud/access.md": {
@@ -33,13 +259,60 @@
         "7469d901ce56"
       ],
       "Story: Open an account and keep my keys to myself / A code works once, for ten minutes and at most five tries, and new accounts open only while sign-ups are open": [
-        "58c597af35a5",
-        "2ccb71aa09e1"
+        "1ea1460c9ced",
+        "ac737377de7d"
+      ],
+      "Story: Open an account and keep my keys to myself / A stranger cannot use up a person's sign-in codes": [
+        "43efc6cccdb2",
+        "1d54ebb7a825"
+      ],
+      "Story: Open an account and keep my keys to myself / An address stands in line once, and only the owner lets somebody in while sign-ups are closed": [
+        "f585bd11fcad",
+        "1a5f5f28589a",
+        "6104f3f43a53"
+      ],
+      "Story: Open an account and keep my keys to myself / The terms and the privacy page say what Bluebox really does, and what is still open": [
+        "88301e622c06",
+        "7c17e7d0ba6e"
+      ],
+      "Story: Open an account and keep my keys to myself / An account opens only after one yes to being 18 and to the terms": [
+        "0d07904ff5c0",
+        "951bc013bdd5"
+      ],
+      "Story: Open an account and keep my keys to myself / When no more sign-in mails go out, the page says so and shows the line": [
+        "e7d21e81bee0",
+        "159108894b9c"
       ],
       "Story: Open an account and keep my keys to myself / A key belongs to one account for ever and never works again once it is removed": [
-        "5598946faee5",
-        "08f52c9319a9",
-        "2d8c3ec157cb"
+        "9b263bb04fbc",
+        "ce89b5dbd27c",
+        "6104f3f43a53"
+      ]
+    },
+    "spec/cloud/brain.md": {
+      "@document": [
+        "3dc954bed18e"
+      ],
+      "## Story: Let my calls think with the same key": [
+        "71e36ca13640"
+      ],
+      "Story: Let my calls think with the same key / The owner picks who runs the brain, and nothing changes over by itself": [
+        "f5797d2ef102",
+        "53ec9c1e54de"
+      ],
+      "Story: Let my calls think with the same key / A question and its answer have a most, and their highest price is set aside first": [
+        "2eb979dcad80",
+        "94c8c2530242"
+      ],
+      "Story: Let my calls think with the same key / Thinking is open exactly while speaking is, and costs what the brain counted": [
+        "eea413d13409",
+        "84fbd0d56979",
+        "52203dfb962a"
+      ],
+      "Story: Let my calls think with the same key / When only the owner can bring the brain back, a call ends with a goodbye and the owner is told at once": [
+        "b1defbc22385",
+        "59711c2af851",
+        "ca7c99175efb"
       ]
     },
     "spec/cloud/desk.md": {
@@ -50,87 +323,595 @@
         "381c36cc7021"
       ],
       "Story: Stop everything with one switch / Everything starts closed, and stopping refuses all new work without touching the other switches": [
-        "053b18560d00",
-        "c492749536d6"
+        "a57ca705da6c",
+        "25026f772643"
+      ],
+      "Story: Stop everything with one switch / A switch stays closed while something behind it is not set up, and says what": [
+        "130c53bcd765",
+        "49b2f3b58395"
       ],
       "Story: Stop everything with one switch / Work starts only in an open service and inside the day's limit for all customers together": [
-        "6c5581f634e0",
-        "6a4bc3d2ae8d",
-        "7d332f6ca2ba"
+        "60e6beb5a148",
+        "13ec2dfd580a",
+        "2bb529940d6a"
+      ],
+      "Story: Stop everything with one switch / Free calls have a switch and a limit of their own, and need speaking and listening": [
+        "8c3aadea20de",
+        "75dd6de16929",
+        "2bb529940d6a"
+      ]
+    },
+    "spec/cloud/ears.md": {
+      "@document": [
+        "514f40054afb"
+      ],
+      "## Story: Be heard right and at once": [
+        "911b9d7e573d"
+      ],
+      "Story: Be heard right and at once / Whisper writes down the pieces, and makes up no words in silence": [
+        "699d6786168b",
+        "415821310ca5"
+      ],
+      "Story: Be heard right and at once / Cartesia listens live, and without its key nobody does": [
+        "443b695408a6",
+        "36fe8cdad90d",
+        "10c0f9b2bbeb"
+      ],
+      "Story: Be heard right and at once / Phone sound is doubled on its way to the live ears, because they answer sooner then": [
+        "ddce1ef5166e",
+        "dcebe1a82a80"
+      ],
+      "Story: Be heard right and at once / Only a turn that is over may be acted on": [
+        "85801ba2a16a",
+        "90bac85c3c70"
+      ],
+      "Story: Be heard right and at once / A line that breaks comes back, and no word is lost": [
+        "014f5defbbea",
+        "9758574e6b47"
+      ],
+      "Story: Be heard right and at once / Ears that only the owner can bring back are gone at once, and the owner is told": [
+        "f2df5e15f2f8",
+        "b978698c09c8",
+        "f664e1d1085a"
+      ],
+      "Story: Be heard right and at once / Live sound is paid by the minute that was set aside, and only for the seconds that were sent": [
+        "bc21760410c3",
+        "466e419e42d1"
+      ],
+      "Story: Be heard right and at once / On hold the line rests, and rest is free": [
+        "56054a1bc99e",
+        "fdd5b88f390c"
+      ]
+    },
+    "spec/cloud/find.md": {
+      "@document": [
+        "d3a6a364bfe8"
+      ],
+      "## Story: Find a business's number": [
+        "732cb3936226"
+      ],
+      "Story: Find a business's number / Finding alone calls nobody, and only the number that was found is called": [
+        "708ba3d04dcc",
+        "023891d32781"
+      ],
+      "Story: Find a business's number / Only ordinary American numbers are offered, never emergency, premium-rate or foreign ones": [
+        "baf6f70022f3",
+        "11913f07d751"
+      ],
+      "Story: Find a business's number / Who looks for help in an emergency is told at once to call 911, however it is written": [
+        "df0369e371b7",
+        "b212b28f5dff",
+        "801dd79ab932"
+      ],
+      "Story: Find a business's number / The helpline of a known company is shown only with a local number and their own website, and otherwise nobody else is shown": [
+        "399987c29f90",
+        "bc08105ee68f"
+      ],
+      "Story: Find a business's number / A public office is shown only as the office itself, and otherwise its own website is named": [
+        "a14ea55d061c",
+        "31b1f2385b59"
+      ],
+      "Story: Find a business's number / At most one question comes back, and only when nobody could know the place": [
+        "6a97d767aa8a",
+        "16125a79edf7"
+      ],
+      "Story: Find a business's number / A place is understood however it is written, and the person's own state comes first": [
+        "6371a7b21fdb",
+        "a57be6587fe5"
+      ],
+      "Story: Find a business's number / Up to five places are shown, the exact name first, then the surest and then the nearest, and equal names are marked": [
+        "efa03633b831",
+        "8abd60565268"
+      ],
+      "Story: Find a business's number / The owner picks the source, and it stays closed until that source is ready": [
+        "531ac2be079c",
+        "147dcf6f2a9b"
+      ],
+      "Story: Find a business's number / The list is one month of Overture, and a broken or half loaded one never opens": [
+        "82cbc0043c54",
+        "4b20b80eb8bd",
+        "98c47a976b1b"
+      ],
+      "Story: Find a business's number / Finding needs an open plan with calls or the free call, costs nothing extra and has a limit for each day": [
+        "a77f05e8a607",
+        "7f007c780691"
+      ]
+    },
+    "spec/core/plans.md": {
+      "@document": [
+        "786b738a85f1"
+      ],
+      "## Story: See what hosting costs": [
+        "6d584f9b9b0b"
+      ],
+      "Story: See what hosting costs / There is one plan, and money bought for use is worth what was paid": [
+        "a7e48b5a2879",
+        "5932c5a6035c"
+      ],
+      "Story: See what hosting costs / The first call is free, and after it a plan pays": [
+        "a63f85fcca10",
+        "0e2feae32763"
+      ],
+      "Story: See what hosting costs / Each use is priced in whole units, above what it costs to buy": [
+        "1eca89f6fc3c",
+        "10b7bed84aff"
+      ],
+      "Story: See what hosting costs / Pages show money as minutes of speech, never more than it buys": [
+        "0da2db1f38f5",
+        "1c96d1af68b3",
+        "0cd3bbda9b1e"
+      ],
+      "Story: See what hosting costs / A quiet hint comes when about 15 minutes of calls are left": [
+        "9a8ab372b4d6",
+        "e0043474460a"
+      ],
+      "Story: See what hosting costs / Something is for sale only when its price is set up and speaking is switched on": [
+        "f16ac0e67a77",
+        "9bd260e72c49"
+      ],
+      "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
+        "c935119a056a",
+        "be7313bc4cb5"
+      ]
+    },
+    "spec/cloud/free.md": {
+      "@document": [
+        "44f92faccc40"
+      ],
+      "## Story: Try one real call before I pay": [
+        "c9bf29ae7e91"
+      ],
+      "Story: Try one real call before I pay / One free call belongs to one email address and one Mac, and only a call that reached somebody uses it up": [
+        "de8eeaa88538",
+        "0409c238ee4e",
+        "f77202786e28"
+      ],
+      "Story: Try one real call before I pay / The three minutes begin with their first word, and the service counts them": [
+        "7e71e6ac6f6b",
+        "c33e22e17de4",
+        "f77202786e28"
+      ],
+      "Story: Try one real call before I pay / A free call can cost us 25 cents at most, and all free calls of a day what the owner allows": [
+        "f694a8cd6799",
+        "2797eff3f73e"
+      ],
+      "Story: Try one real call before I pay / A free call speaks with a ready voice, to one place, and shows its price only after the answer": [
+        "4b53a0e273f8",
+        "96d0f51de692"
       ]
     },
     "spec/cloud/index.md": {
       "@document": [
-        "80e71714e9fe"
+        "998303656661"
+      ]
+    },
+    "spec/cloud/keep.md": {
+      "@document": [
+        "0dba14ae93b4"
+      ],
+      "## Story: Let it go on before my minutes run out": [
+        "393b7ea4ef38"
+      ],
+      "Story: Let it go on before my minutes run out / It is off until the person switches it on, and no month passes the limit that the person chose": [
+        "1d235efa61ba",
+        "621e0b79009d"
+      ],
+      "Story: Let it go on before my minutes run out / Money is added only when it is nearly gone, when it is of use today, and while the plan goes on": [
+        "7c9a040b35d3",
+        "46903266af5c",
+        "9984306d4f08"
+      ],
+      "Story: Let it go on before my minutes run out / What broke off in the middle is finished later, and nobody pays twice": [
+        "f8c00cb358cb",
+        "39065e1d446c",
+        "0815245d0430"
+      ],
+      "Story: Let it go on before my minutes run out / The person gets one letter each time, and reads on the page what was added": [
+        "db05536d04ab",
+        "0929fe8e99dc"
       ]
     },
     "spec/cloud/money.md": {
       "@document": [
-        "62b9a0526fdb"
+        "89d0e036279e"
       ],
       "## Story: Pay first, then use": [
         "7b09543652f7"
       ],
       "Story: Pay first, then use / A payment counts once, and refunds and open disputes take the money back out": [
         "12b489bc2e66",
-        "4ecaa864b3b0"
+        "6897bb2c399a"
       ],
       "Story: Pay first, then use / Money is set aside before the work and charged once, only when the work succeeds": [
-        "f759e832c120",
-        "e56ce6caa6ec",
-        "8186e334eb27"
+        "67bec4a63917",
+        "7bc00c355e8d",
+        "b48be71bd57b"
+      ],
+      "Story: Pay first, then use / One press is spoken and paid once": [
+        "33f8fdacc7ee",
+        "6e5d51f5afd8"
+      ],
+      "Story: Pay first, then use / Text that cannot be spoken is found before anything is set aside": [
+        "3bc424971c93",
+        "03b860c335d1"
+      ],
+      "Story: Pay first, then use / A full voice service is asked again for a few seconds, and then it costs nobody anything": [
+        "90cd5a8dd0ef",
+        "06bf69743367",
+        "f95feb5ad48d"
+      ],
+      "Story: Pay first, then use / Work that is dropped costs little, and a pause is short": [
+        "273e1b276bd6",
+        "1809c0754ed3"
+      ],
+      "Story: Pay first, then use / Who leaves in the first week reads that unused money comes back": [
+        "b985cb814b86",
+        "6fb1da85ca74",
+        "524b6d6a7981"
       ],
       "Story: Pay first, then use / Daily limits, the customer's stop and the owner's freeze refuse new work at once": [
-        "854b26dc215d",
+        "c519ff395bf5",
         "dabf0244e0e1",
-        "8186e334eb27"
+        "524b6d6a7981"
       ],
       "Story: Pay first, then use / A hold or a debt comes back with the person": [
-        "ffd9404c5c0f",
-        "156d82bda435",
-        "8186e334eb27"
+        "586a97673581",
+        "469d643dcc6b",
+        "524b6d6a7981"
       ],
       "## Story: Buy a plan or a top-up and get exactly that": [
         "9ea09912a653"
       ],
       "Story: Buy a plan or a top-up and get exactly that / Only the whole price of one thing counts": [
         "f85a768f7f23",
-        "0f8f8bfee3c0"
+        "ed65f65b9ce0"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / A top-up is sold only to somebody who can use it": [
+        "1e935326cbca",
+        "0f98df8f53c2"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / However often somebody presses, there is one order for the plan": [
+        "d80da31385dd",
+        "a52f2f9bcda8"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / Each payment is answered with a letter that reads Bluebox": [
+        "3b6e40c8bef4",
+        "42981efa7a14"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / A card that says no at the renewal is told to the person at once": [
+        "ae7c46f9ca39",
+        "cee72704bb94"
       ],
       "Story: Buy a plan or a top-up and get exactly that / A lost dispute returns the whole payment, and the account waits for the owner": [
-        "f604c9aec627",
-        "cd36e54b55f2",
-        "8186e334eb27"
+        "d3fac936bc0b",
+        "7784c53d1501",
+        "524b6d6a7981"
+      ],
+      "Story: Buy a plan or a top-up and get exactly that / A card that Stripe stopped as stolen puts the account on hold": [
+        "e67e62d20956",
+        "abba56921748"
       ],
       "Story: Buy a plan or a top-up and get exactly that / Test payments buy only for the owner": [
         "df6407f20401",
         "c84c3cacb7ce"
       ],
       "Story: Buy a plan or a top-up and get exactly that / Plan time is paid time that was not given back": [
-        "267835d810be",
-        "529240973233"
+        "429c20bc6542",
+        "2b0685cfe382"
+      ]
+    },
+    "spec/cloud/never.md": {
+      "@document": [
+        "a88b64ee589b"
+      ],
+      "## Story: Be left alone by every Bluebox": [
+        "4ab162c24f05"
+      ],
+      "Story: Be left alone by every Bluebox / A number that said never is called by nobody, and the service keeps no number": [
+        "0003e0966897",
+        "976a7ae1498c"
+      ]
+    },
+    "spec/cloud/voices.md": {
+      "@document": [
+        "0e5662ea98c0"
+      ],
+      "## Story: Speak with my own copied voice": [
+        "2e7914606322"
+      ],
+      "Story: Speak with my own copied voice / A voice is copied only after the person reads a fresh sentence out loud and agrees": [
+        "a835c64a93ac",
+        "b5f2b78ad4da"
+      ],
+      "Story: Speak with my own copied voice / Only the part that was really read is copied": [
+        "79a197edf979",
+        "803921b5baae"
+      ],
+      "Story: Speak with my own copied voice / The whole part has to sound like the person who says the fresh words": [
+        "fea6f29fcab1",
+        "fa37de613c24"
+      ],
+      "Story: Speak with my own copied voice / A new recording takes the place of the old voice in one step": [
+        "6a573cbe7e57",
+        "8697746d4c79",
+        "76fd92fe5318"
+      ],
+      "Story: Speak with my own copied voice / A copy whose answer got lost is found again and deleted": [
+        "7758a52c591b",
+        "a6588764176f",
+        "76fd92fe5318"
+      ],
+      "Story: Speak with my own copied voice / A copied voice belongs to one account, and a removed voice never comes back": [
+        "74afaa4ba1f4",
+        "503216e9e406",
+        "76fd92fe5318"
+      ],
+      "Story: Speak with my own copied voice / The owner can delete the voices of an account that is on hold": [
+        "a440722cdba9",
+        "3a983e905eae",
+        "76fd92fe5318"
+      ],
+      "Story: Speak with my own copied voice / Before paying a person has one voice and one fixed sentence, and a plan with money opens the rest": [
+        "0b658cc1e722",
+        "e3fbb2e89735"
+      ],
+      "Story: Speak with my own copied voice / Ready voices speak from the first day, without any copy": [
+        "158e408ee852",
+        "e21fdfeb4f0c",
+        "d7f6a4b8b6e0"
+      ],
+      "Story: Speak with my own copied voice / The ready voices are equally loud": [
+        "709f95e0a1ab",
+        "934e0510d213"
+      ],
+      "Story: Speak with my own copied voice / A ready voice that is gone is replaced by the next one": [
+        "1b72dac0c572",
+        "78ce81ea709e"
+      ],
+      "Story: Speak with my own copied voice / A voice stays seven days without a plan and thirty days after the last paid day": [
+        "bd2ab1859bd5",
+        "31985897fac7",
+        "76fd92fe5318"
+      ],
+      "Story: Speak with my own copied voice / Only the person and their own Mac look after the voices, and no agent ever makes one": [
+        "3cc0f8ae62cf",
+        "fe178c950101"
+      ]
+    },
+    "spec/cloud/watch.md": {
+      "@document": [
+        "4e6ca46b8daa"
+      ],
+      "## Story: Know when something is wrong without looking": [
+        "48c544b3d520"
+      ],
+      "Story: Know when something is wrong without looking / A part is called down only when most of its work fails, and a quiet hour changes nothing": [
+        "586a596ddf50",
+        "e4ed1d4550bd"
+      ],
+      "Story: Know when something is wrong without looking / Money that runs strange is told before it is gone": [
+        "3da23b26c5b2",
+        "32e6d4d2d781"
+      ],
+      "Story: Know when something is wrong without looking / The owner gets one mail for all new notes, never more than one in half an hour, and one each morning": [
+        "420de7fbc420",
+        "53ff62decc59"
+      ],
+      "Story: Know when something is wrong without looking / Every day the whole database is copied to another store, and the last whole copy is never deleted": [
+        "be664da5cd38",
+        "17cadfb848e1",
+        "40591f6cb45b"
+      ],
+      "Story: Know when something is wrong without looking / Anybody can ask whether the service is awake, and learns nothing else": [
+        "f50a9bbdc590",
+        "552985a5ad7c",
+        "7353c5230940"
+      ]
+    },
+    "spec/console/calls.md": {
+      "@document": [
+        "beee70d8485b"
+      ],
+      "## Story: Call somebody from my own phone": [
+        "1fe282d587d6"
+      ],
+      "Story: Call somebody from my own phone / One thing is on the screen, and a call that may be on the line always comes first": [
+        "dbfd2a940a43",
+        "3c6749afd7a3"
+      ],
+      "Story: Call somebody from my own phone / Go is the yes: the page shows whom it calls, waits a few seconds with a button to stop, and calls": [
+        "012c15c8f2e6",
+        "f6e5287d1f5b"
+      ],
+      "Story: Call somebody from my own phone / The page never says that a call is over before the line is closed": [
+        "5d8d147af99f",
+        "a9015499f057"
+      ],
+      "Story: Call somebody from my own phone / The answer is the headline, and a good one needs a sentence of the other side": [
+        "50c55a66abc7",
+        "4ee74e1c02eb"
+      ],
+      "Story: Call somebody from my own phone / The first call is free, and its price stands only below the answer": [
+        "eded85648973",
+        "7ac2203108fd"
+      ],
+      "Story: Call somebody from my own phone / A saved wish is one press away, and what changes each time is asked first": [
+        "33d0a0790580",
+        "92d90ba17585"
+      ],
+      "Story: Call somebody from my own phone / Earlier calls stay on the first page until the person deletes them": [
+        "d71c5a3212a5",
+        "f8d31b1e8439"
+      ],
+      "## Story: Get Bluebox ready to call": [
+        "0ceffdaa650a"
+      ],
+      "Story: Get Bluebox ready to call / One list, one thing open at a time, each with a tick when it is done": [
+        "ab69ab807809",
+        "d55a606f9f4a"
+      ],
+      "## Story: Learn what a call from my own phone is and costs": [
+        "978c4103a08c"
+      ],
+      "Story: Learn what a call from my own phone is and costs / What a call needs is said before anybody pays": [
+        "a4a3b1f0493b",
+        "25cfda04317d"
+      ],
+      "Story: Learn what a call from my own phone is and costs / Whoever wants to call finds the way, and never a closed door": [
+        "b2bbf560b897",
+        "7a232be4ea9a"
+      ],
+      "Story: Learn what a call from my own phone is and costs / A call minute is hearing, thinking and speaking for one minute, and is never shown for less than it can cost": [
+        "1a2d83c58ab0",
+        "7cb477f207d4"
+      ],
+      "## Story: See at once what Bluebox does for me": [
+        "c9567e0e5114"
+      ],
+      "Story: See at once what Bluebox does for me / Calls come first, the own voice second, and the button is there only when a call could work": [
+        "c957ebbcdce5",
+        "ccb78bc87634"
       ]
     },
     "spec/console/index.md": {
       "@document": [
-        "3129b42c8196"
+        "133e57781341"
       ],
       "## Story: Choose between running Bluebox myself and paying for hosting": [
-        "ea71da0c1e08"
+        "fbdf0c70a8b6"
       ],
       "Story: Choose between running Bluebox myself and paying for hosting / Only the hosted service sells, and a copy on my own computer never calls it": [
-        "4806b2e8227d",
+        "ecdae2334ef5",
         "f0e0cfc4d4cb"
       ],
       "Story: Choose between running Bluebox myself and paying for hosting / An address the pages do not know counts as the person's own computer": [
         "7c1f7421f63f",
         "0c67991b8031",
         "1fc141f995bb"
+      ],
+      "## Story: Make my own voice in the browser": [
+        "052cf5a8f3a7"
+      ],
+      "Story: Make my own voice in the browser / One thing is asked at a time, and payment is asked only after the voice was heard": [
+        "999056edc3a6",
+        "8e662b7919b7"
+      ],
+      "## Story: Type words and hear them in my voice": [
+        "121823e48c40"
+      ],
+      "Story: Type words and hear them in my voice / A ready voice can speak at once, and nobody has to make a voice first": [
+        "efb04b333fa7",
+        "59d8d24e0e91"
+      ],
+      "Story: Type words and hear them in my voice / One text at a time is spoken, when it fits and the plan allows it": [
+        "f0fca0b5044f",
+        "0771fc372232"
+      ],
+      "Story: Type words and hear them in my voice / A sound that broke off says what it cost, and nobody pays twice without knowing": [
+        "b7278e6f9eab",
+        "a5de17919946"
+      ]
+    },
+    "spec/core/agents.md": {
+      "@document": [
+        "b78c7085bc77"
+      ],
+      "## Story: Have my AI agent make calls for me": [
+        "93dc9b04ab68"
+      ],
+      "Story: Have my AI agent make calls for me / The set-up shows one thing at a time, goes on by itself, and begins where it stopped": [
+        "33264944e30a",
+        "cdc95efb501d"
+      ],
+      "Story: Have my AI agent make calls for me / Bluebox wakes up by itself, and only one of them runs on a Mac": [
+        "b2cda7338e9f",
+        "be89e58add41"
+      ],
+      "Story: Have my AI agent make calls for me / One small package for each agent, and the same words for all of them": [
+        "e1cd49d843e6",
+        "97da4ebb753d"
+      ],
+      "Story: Have my AI agent make calls for me / A call is followed quietly, and the answer is never made up": [
+        "19140b0d7ba9",
+        "79a9ad3f06bc",
+        "14c0f4840c92"
+      ],
+      "Story: Have my AI agent make calls for me / A tool that was asked wrongly says how to ask it right": [
+        "3d1727bd62ee",
+        "ad3ec2b9d3df"
+      ],
+      "Story: Have my AI agent make calls for me / One wish is one call, and no agent calls a second time by itself": [
+        "26395341c623",
+        "3e144aff232e"
+      ],
+      "Story: Have my AI agent make calls for me / An agent on this Mac can look back and delete, and what others said comes as their words": [
+        "5390aea40577",
+        "664cb320f007"
+      ],
+      "Story: Have my AI agent make calls for me / Whoever wants Bluebox gone gets it gone, and hears what is left": [
+        "ce4061236624",
+        "fb7bb63974fc"
+      ],
+      "Story: Have my AI agent make calls for me / What a call costs and what is left comes from Bluebox, and every no has the way on": [
+        "366ad05bf9b4",
+        "1d11541ae01a"
+      ],
+      "Story: Have my AI agent make calls for me / The own voice is offered once, after the first good answer, and never again": [
+        "57de0a840667",
+        "5d6320b1f95b"
+      ]
+    },
+    "spec/core/home.md": {
+      "@document": [
+        "14c5177625ad"
+      ],
+      "## Story: Look back at my calls": [
+        "ef36e84bf36d"
+      ],
+      "Story: Look back at my calls / Every call that is over stays on this Mac until the person deletes it": [
+        "8cf083304177",
+        "0a4e28c4d3e4"
+      ],
+      "Story: Look back at my calls / Deleting takes every word of a call, and all calls go only when none is running": [
+        "6ac9e191ba83",
+        "0879f597e4b6"
+      ],
+      "## Story: Pick who speaks for me and see what I have left": [
+        "90e6b3351886"
+      ],
+      "Story: Pick who speaks for me and see what I have left / The picked voice speaks while it is there, and there is always one that speaks if there is any": [
+        "5f981cce77c7",
+        "0bab596498f2"
+      ],
+      "Story: Pick who speaks for me and see what I have left / The minutes left are the ones the website counts, and paying stays on the website": [
+        "0637239878be",
+        "64b0c62de389",
+        "d3749ae4588c"
       ]
     },
     "spec/voice/index.md": {
       "@document": [
-        "ea3a80884a6d"
+        "ed316bc1a8dd"
       ],
       "## Story: Track daemon readiness and register or clone voices with consent": [
         "7533542dd5c9"
@@ -146,31 +927,76 @@
         "400d507bea03",
         "3fdc19a116e5",
         "0169da130c03"
+      ],
+      "## Story: Speak, listen and think with my own Bluebox key": [
+        "514ff49f2d16"
+      ],
+      "Story: Speak, listen and think with my own Bluebox key / Everything that speaks, listens or thinks is hosted, and nothing local steps in for it": [
+        "9a4c2bc2c079",
+        "845559baf136"
       ]
     },
     "spec/policy/index.md": {
       "@document": [
-        "c7b99b443885"
+        "f6b2d8ae69e9"
       ],
-      "## Story: Isolate provider secrets and govern outbound dialing safety postures": [
-        "6d511b322649"
+      "## Story: Press Go, and Bluebox calls": [
+        "62027df023f3"
       ],
-      "Story: Isolate provider secrets and govern outbound dialing safety postures / Secret API keys never leave the keyring and safety controls update cleanly": [
-        "56cb3432b810",
-        "b2ee697713ee"
+      "Story: Press Go, and Bluebox calls / Go is the only yes: a call that the person or an AI app they connected started goes out, and nothing else is asked": [
+        "6167c600dbbf",
+        "ebd21179fc53"
       ],
-      "## Story: Evaluate outbound dial attempts and record an immutable audit trail": [
-        "b81447d1a293"
+      "Story: Press Go, and Bluebox calls / Stop ends everything that runs and is planned, and the next Go works at once": [
+        "cb131bce4cdc",
+        "d4fa72f47f6a",
+        "d34f49095ebf"
       ],
-      "Story: Evaluate outbound dial attempts and record an immutable audit trail / Every dial evaluation enforces safety invariants and appends a strictly sequenced audit record": [
-        "1fe04741270d",
-        "13a76e7bf9d5",
-        "8685a28525ae"
+      "Story: Press Go, and Bluebox calls / One Go covers one wish: the places that were shown, each called once, and nothing else": [
+        "2bae31059074",
+        "3d2e1a8585ef"
+      ],
+      "Story: Press Go, and Bluebox calls / Emergency numbers, numbers that cost extra and numbers that are none are never called, and a call abroad says so": [
+        "25febe2e1f7b",
+        "493ffbcdceaa",
+        "d34f49095ebf"
+      ],
+      "Story: Press Go, and Bluebox calls / Somebody who says never to call again is not called again": [
+        "16d75bd39053",
+        "e413ce731641",
+        "d34f49095ebf"
+      ],
+      "Story: Press Go, and Bluebox calls / The same number is called at most five times in a day": [
+        "10216e08cc13",
+        "f5c3e2c79f7d",
+        "d34f49095ebf"
+      ],
+      "Story: Press Go, and Bluebox calls / What Bluebox does not do is refused in one place, on every way in": [
+        "a9bc9c7613bc",
+        "85d059425d1d",
+        "d34f49095ebf"
+      ],
+      "Story: Press Go, and Bluebox calls / The time at the other end stands beside stop, and at night there is more time to stop": [
+        "9cb875cecfab",
+        "27a4d5b236ea"
+      ],
+      "Story: Press Go, and Bluebox calls / Asking before each call is one switch, off from the start, and only a person turns it off again": [
+        "db0574893c4c",
+        "0f38f8f27bfa",
+        "d34f49095ebf"
+      ],
+      "## Story: Keep keys sealed and a true record of every call": [
+        "21b042cd0586"
+      ],
+      "Story: Keep keys sealed and a true record of every call / Secret API keys never leave the keyring, and the record grows until the person deletes their calls": [
+        "aecb034555cd",
+        "f582964349c7",
+        "f033838fad95"
       ]
     },
     "spec/pairing/index.md": {
       "@document": [
-        "2374227f06db"
+        "8590f5434023"
       ],
       "## Story: Pair agents through single-use human confirmation without leaking raw tokens": [
         "1181816457ba"
@@ -178,19 +1004,24 @@
       "Story: Pair agents through single-use human confirmation without leaking raw tokens / Pairing sessions and tokens are uniquely indexed, human-approved before collection, single-use, and non-regressing": [
         "4de4f2868892",
         "1553fb644e22"
+      ],
+      "Story: Pair agents through single-use human confirmation without leaking raw tokens / An AI app is connected with one click in Bluebox, and stays connected until the person takes it back": [
+        "1a224c335a75",
+        "6acd6459add9",
+        "97593f39131f"
       ]
     },
     "spec/core/index.md": {
       "@document": [
-        "34278b2a8e56"
+        "0f7ee3788107"
       ],
       "## Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems": [
-        "bcd3d721370d"
+        "292cd2b0bb39"
       ],
       "Story: Align audio lease, local voice streaming, dialing policy, recording consent, and pairing tokens across core subsystems / Cross-domain lease, streaming, policy, recording, and token laws hold unconditionally": [
-        "16a49c2d3b22",
-        "4836e90230e4",
-        "03f841ffb53c"
+        "3dfd980f973a",
+        "bcbf3474c1df",
+        "293892ade605"
       ]
     },
     "spec/core/link.md": {
@@ -201,7 +1032,7 @@
         "9add2d1e977a"
       ],
       "Story: Reach my own Bluebox from an online agent / Dialing, voice copying and contacts never pass a link, and the rest is chosen on the person's own computer": [
-        "1234020d1011",
+        "1580a64ffefb",
         "f839a32d0fa4"
       ],
       "Story: Reach my own Bluebox from an online agent / A voice marked private stays on the person's own computer": [
@@ -210,8 +1041,8 @@
         "99112ada1d7a"
       ],
       "Story: Reach my own Bluebox from an online agent / An agent on a link sees only the calls it prepared, and never what was said in them": [
-        "cf0b7233b70d",
-        "6ff0f44a950d"
+        "c61142051c28",
+        "644c8a3925e3"
       ],
       "Story: Reach my own Bluebox from an online agent / A request passes only from an agent the person approved, to a connected computer, within the month's limits": [
         "d2c1f7a055a9",
@@ -219,34 +1050,228 @@
         "99112ada1d7a"
       ]
     },
-    "spec/core/plans.md": {
-      "@document": [
-        "7bd2bfd67f83"
-      ],
-      "## Story: See what hosting costs": [
-        "77627bea75df"
-      ],
-      "Story: See what hosting costs / Every plan and top-up has one price, and money bought for use is worth what was paid": [
-        "3c52953e5ec9",
-        "a92883d59fc2"
-      ],
-      "Story: See what hosting costs / Each use is priced in whole units, above what it costs to buy": [
-        "a9263e5a6744",
-        "aae80ddfe5e4"
-      ],
-      "Story: See what hosting costs / Something is for sale only when its price is set up and what it buys is switched on": [
-        "c5c1b09423e9",
-        "f70315658ae8",
-        "5839d0ceb3a7"
-      ],
-      "Story: See what hosting costs / A plan is open for the time that was paid, plus three days": [
-        "1105236f2d6c",
-        "be7313bc4cb5"
-      ]
-    },
     "spec/index.md": {
       "@document": [
-        "5379c1f4d82c"
+        "57857e2d3a20"
+      ]
+    },
+    "spec/mac/index.md": {
+      "@document": [
+        "edf44e94cbc4"
+      ],
+      "## Story: Use Bluebox like any other app": [
+        "83c560017959"
+      ],
+      "Story: Use Bluebox like any other app / Four places, and never more": [
+        "2728a92c3863",
+        "13fd5ae7de57"
+      ],
+      "Story: Use Bluebox like any other app / One sentence stands on top, and it is always true": [
+        "57aabb609e68",
+        "1d4017a4f9a6"
+      ],
+      "Story: Use Bluebox like any other app / One phone line runs through the window": [
+        "917738b073fc",
+        "c03d8eeffbbc"
+      ],
+      "Story: Use Bluebox like any other app / Before a person is there, the page says what the line does": [
+        "fd029c865b36",
+        "9f394bdd4896"
+      ],
+      "Story: Use Bluebox like any other app / The red button never moves": [
+        "2e9c2e2fe22f",
+        "5a91aa7872b9"
+      ],
+      "Story: Use Bluebox like any other app / The words of a call come one by one": [
+        "4a6a0985cfe3",
+        "d78cbb03fc0d"
+      ],
+      "Story: Use Bluebox like any other app / Everything can be done with the keyboard": [
+        "c5d98e1a1e6f",
+        "d6181feeb2da"
+      ],
+      "Story: Use Bluebox like any other app / Bluebox never quits while a call may still be on the line": [
+        "66441d482a61",
+        "0076f01944e4"
+      ],
+      "Story: Use Bluebox like any other app / The menu says what is going on": [
+        "b62292510ee2",
+        "12f656d64821",
+        "0cd215316c86"
+      ],
+      "Story: Use Bluebox like any other app / Bluebox comes back by itself, but not for ever": [
+        "d06aeb20d7c8",
+        "c9cc58b7c9d0"
+      ],
+      "Story: Use Bluebox like any other app / No link can dial": [
+        "85de2f7444f3",
+        "af3a11ecb47e"
+      ],
+      "## Story: Ask for a call from wherever I am": [
+        "5e393cb4d3a5"
+      ],
+      "Story: Ask for a call from wherever I am / One bar takes the wish": [
+        "7e04cb685c18",
+        "bf99fd93d210"
+      ],
+      "Story: Ask for a call from wherever I am / Go is the only yes, and Stop is there before the first ring": [
+        "88c870e8633d",
+        "e87c8138637e",
+        "0d395daf5a6e"
+      ],
+      "Story: Ask for a call from wherever I am / A Go is good for two minutes": [
+        "2c70a3318714",
+        "5fe84c0f335b"
+      ],
+      "Story: Ask for a call from wherever I am / What is written during a call waits behind it": [
+        "337c861b2fa5",
+        "7eb5ff427c67",
+        "b44d8b49d892"
+      ],
+      "Story: Ask for a call from wherever I am / If you can't see the call, the pill is there": [
+        "04d89dd3c67f",
+        "5ef649f8bee3"
+      ],
+      "Story: Ask for a call from wherever I am / Every other door only fills in the bar": [
+        "ff7052823962",
+        "fb05dce462fb"
+      ],
+      "## Story: See and manage everything without the website": [
+        "188efca0838f"
+      ],
+      "Story: See and manage everything without the website / What was deleted can come back for a few seconds": [
+        "33b375d51280",
+        "7c9cc6c91f64"
+      ],
+      "Story: See and manage everything without the website / During a call the voices are silent, and the account stays": [
+        "7bc7a23369f7",
+        "cc3097fa82ae"
+      ],
+      "Story: See and manage everything without the website / A wish that still runs is no past call": [
+        "bbf7df15e602",
+        "78cc748f1b28"
+      ],
+      "Story: See and manage everything without the website / What belongs to this Mac stays on this Mac": [
+        "f15975aea5dd",
+        "498f0ac99667"
+      ],
+      "Story: See and manage everything without the website / One switch lets Bluebox pick up, and it shows what the program says": [
+        "05b31059b2c5",
+        "4dfd5bc694a6"
+      ],
+      "## Story: Get this Mac ready without Terminal": [
+        "1edccd164a15"
+      ],
+      "Story: Get this Mac ready without Terminal / One step is open at a time": [
+        "8b0e848de742",
+        "9676b1c6f8e3"
+      ],
+      "Story: Get this Mac ready without Terminal / The first call is free, and nobody is asked for a plan before it": [
+        "f3f583380889",
+        "9ca78796ee70"
+      ],
+      "Story: Get this Mac ready without Terminal / Wherever a person has to do something, there is a way on": [
+        "dbee8a73d308",
+        "1ccb47159f48"
+      ],
+      "Story: Get this Mac ready without Terminal / A word of the person is believed until the first call": [
+        "dd10787bdbb5",
+        "8dfcc5388e1f"
+      ],
+      "Story: Get this Mac ready without Terminal / The app brings its own parts and keeps the yes that a person gave": [
+        "9bb198e2b7ae",
+        "f35a5044269c"
+      ]
+    },
+    "spec/mac/sound.md": {
+      "@document": [
+        "64d782744a87"
+      ],
+      "## Story: Speak into a call without another maker's program": [
+        "ba90a79651fe"
+      ],
+      "Story: Speak into a call without another maker's program / Only what Bluebox says now is heard, and otherwise it is silent": [
+        "e1e5dfd5d20b",
+        "8e050ade1cc7"
+      ],
+      "Story: Speak into a call without another maker's program / Both ends always run at 48 kHz": [
+        "e9760b6e41b9",
+        "f2d3a51650b3"
+      ],
+      "Story: Speak into a call without another maker's program / Nobody picks it by accident": [
+        "fc0a88fa2617",
+        "03f505f3cb85"
+      ],
+      "Story: Speak into a call without another maker's program / One press and the Mac's password, never in a call": [
+        "37539294469b",
+        "d1a4bbfbfa13"
+      ],
+      "Story: Speak into a call without another maker's program / Only the part this app brought goes in": [
+        "d4529ade37cc",
+        "0575291c65ce"
+      ],
+      "Story: Speak into a call without another maker's program / There is always a way on": [
+        "ef4ebb04e683",
+        "19d00c90a391"
+      ],
+      "Story: Speak into a call without another maker's program / A part that silences the Mac does not stay": [
+        "faf459453fd4",
+        "0a3e155cc04f"
+      ],
+      "Story: Speak into a call without another maker's program / Bluebox's own part comes first, and BlackHole still works": [
+        "d20f3ad82604",
+        "8e265419a113"
+      ],
+      "Story: Speak into a call without another maker's program / A Mac without another microphone can call too": [
+        "92b6bd94678c",
+        "2249ad03c84b"
+      ],
+      "Story: Speak into a call without another maker's program / Taking it off leaves nothing behind": [
+        "4bad28d2a35f",
+        "582ada02f562",
+        "c7565ebeed77"
+      ]
+    },
+    "spec/mac/updates.md": {
+      "@document": [
+        "c3e08ae915ec"
+      ],
+      "## Story: Get Bluebox from the website and open it": [
+        "e89c7c3467ed"
+      ],
+      "Story: Get Bluebox from the website and open it / Only a copy that Apple has looked at is offered": [
+        "e10217ca7493",
+        "647b85c6a1d9"
+      ],
+      "Story: Get Bluebox from the website and open it / A yes of the person stays with the name and the maker": [
+        "0c46d662778f",
+        "aeef1e35472a"
+      ],
+      "## Story: Stay fresh without thinking about it": [
+        "6e910e83c3f9"
+      ],
+      "Story: Stay fresh without thinking about it / An update never goes in during a call": [
+        "a34e9cfdff77",
+        "41dca5cf4dd2"
+      ],
+      "Story: Stay fresh without thinking about it / Going back means a newer number with the older program": [
+        "d553261d079a",
+        "1754192112e5"
+      ],
+      "Story: Stay fresh without thinking about it / An older Bluebox keeps working with a newer service": [
+        "27f7d0982a17",
+        "e04e4a64d499"
+      ],
+      "## Story: Say what went wrong, only when I want to": [
+        "750d156c0fb1"
+      ],
+      "Story: Say what went wrong, only when I want to / A report leaves this Mac only when the person sends it": [
+        "1f6067edcca4",
+        "cdd2c9023707"
+      ],
+      "Story: Say what went wrong, only when I want to / A report says where it stopped and nothing about a call": [
+        "981e06ee4dec",
+        "c700239b357d"
       ]
     }
   },

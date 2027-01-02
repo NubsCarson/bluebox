@@ -4,7 +4,7 @@ import path from "node:path";
 import type { FindView, Policy, WishView } from "@bluebox/core";
 import { NEVER_AGAIN_MESSAGE, TOO_OFTEN, TOO_OFTEN_MESSAGE } from "@bluebox/phone";
 import { describe, expect, test } from "vitest";
-import { nameNumber } from "../src/home-calls.ts";
+import { nameNumber, readSavedNames } from "../src/home-calls.ts";
 import { connectHosted, needHostedAccess } from "../src/hosted.ts";
 import { answerSaved, readSaved } from "../src/saved.ts";
 import { noTo, secretIn, taskAsTheBrainReadsIt, whyRefused } from "../src/ordinary.ts";
@@ -96,7 +96,7 @@ describe("who and what become one wish", () => {
       expect(ready).toEqual({
         state: "ready",
         wishId: ready.wishId,
-        places: [{ name: "Luigi's", number: LUIGI, street: null }],
+        places: [{ name: "Luigi's", number: LUIGI, street: null, town: null }],
         task: `${TABLE} The booking code is K7Q2MX.`,
         says: `${AI} ${TABLE}`,
         mayTell: ["K7Q2MX"],
@@ -129,7 +129,7 @@ describe("who and what become one wish", () => {
     await withWishes(async (service, dir) => {
       service.brain = reads({ CALL: "Tom [number 1]", KIND: "person", TASK: "What do you want for dinner? Please call back at [number 2].", FIRST: "What do you want for dinner?" });
       const ready = await answered(deskIn(dir), { who: "", what: "Call Tom at 415 555 0123, ask what he wants for dinner, he can call back at 415-555-0199" }, "ready");
-      expect(ready.places).toEqual([{ name: "Tom", number: LUIGI, street: null }]);
+      expect(ready.places).toEqual([{ name: "Tom", number: LUIGI, street: null, town: null }]);
       expect(ready.task).toBe("What do you want for dinner? Please call back at 415-555-0199.");
       expect(ready.mayTell).toEqual(["415-555-0199"]);
     });
@@ -162,7 +162,7 @@ describe("who and what become one wish", () => {
       const two = await answered(desk, { wishId: choose.wishId, pick: [2, 0, 0] }, "ready");
       expect(two.places.map(({ name }) => name)).toEqual(["Harbor House", "Hotel Vera"]);
       const one = await answered(desk, { wishId: choose.wishId, pick: [1] }, "ready");
-      expect(one.places).toEqual([{ name: "Oak Inn", number: "+19375550112", street: null }]);
+      expect(one.places).toEqual([{ name: "Oak Inn", number: "+19375550112", street: null, town: "Harborview, OH" }]);
       expect([desk.take(two.wishId, false), desk.take(choose.wishId, false)]).toEqual([undefined, undefined]);
       expect(desk.take(one.wishId, false)?.places).toHaveLength(1);
     });
@@ -173,7 +173,7 @@ describe("who and what become one wish", () => {
       nameNumber(dir, LUIGI, "Dr. Lee");
       service.brain = reads({ CALL: "dr lee", KIND: "person", TASK: "Can the appointment move to next week?", FIRST: "Can the appointment move to next week?" });
       const desk = deskIn(dir);
-      expect((await answered(desk, { who: "dr lee", what: "move my appointment to next week" }, "ready")).places).toEqual([{ name: "Dr. Lee", number: LUIGI, street: null }]);
+      expect((await answered(desk, { who: "dr lee", what: "move my appointment to next week" }, "ready")).places).toEqual([{ name: "Dr. Lee", number: LUIGI, street: null, town: null }]);
       nameNumber(dir, "+14155550124", "Tom Miller");
       nameNumber(dir, "+14155550125", "Tom Hanks");
       service.brain = reads({ CALL: "Tom", KIND: "person", TASK: "What do you want for dinner?", FIRST: "What do you want for dinner?" });
@@ -181,6 +181,47 @@ describe("who and what become one wish", () => {
       expect(toms.map(({ name }) => name)).toEqual(["Tom Miller", "Tom Hanks"]);
       expect(service.finds).toEqual([]);
       expect(JSON.stringify(service.prompts)).not.toMatch(/Miller|Hanks/);
+    });
+  }, 30_000);
+
+  // spec/call/errand.md, "Story: Say who, what and go, and read one answer / A name from last time stands for a place only in its own town"
+  test("a place from last time is called only in its own town, in another one it is looked up, and the answer says the town", async () => {
+    await withWishes(async (service, dir) => {
+      const harborview = { name: "Luigi's", number: LUIGI, street: null, town: "Harborview, OH" };
+      const springfield = { name: "Luigi's", number: "+14175550177", street: "9 Elm Street", town: "Springfield, MO" };
+      nameNumber(dir, LUIGI, "Luigi's", "Harborview, OH");
+      service.find = () => found({ name: "Luigi's", phone: springfield.number, street: springfield.street, town: springfield.town });
+      const desk = deskIn(dir);
+      const places = async (town: string, kind = "business") => {
+        service.brain = reads({ CALL: "Luigi's", KIND: kind, TOWN: town || "-", TASK: TABLE, FIRST: TABLE });
+        const before = service.finds.length;
+        const view = await desk.ask({ who: town === "" ? "Luigi's" : `Luigi's in ${town}`, what: TABLE });
+        return { view: view.ok ? view.gives : view, lookedUp: service.finds.length - before };
+      };
+      for (const same of ["", "Harborview", "Harborview, OH", "harborview oh"]) expect(await places(same), same).toMatchObject({ view: { state: "ready", places: [harborview] }, lookedUp: 0 });
+      for (const other of ["Springfield", "Springfield, OH", "Harborview, WA", "East Harborview"]) expect(await places(other), other).toMatchObject({ view: { state: "ready", places: [springfield] }, lookedUp: 1 });
+
+      nameNumber(dir, springfield.number, "Luigi's", "Springfield, MO");
+      expect(await places("Springfield")).toMatchObject({ view: { places: [{ ...springfield, street: null }] }, lookedUp: 0 });
+      expect(await places("")).toMatchObject({ view: { state: "choose", found: [harborview, { ...springfield, street: null }] }, lookedUp: 0 });
+      for (let at = 0; at < 4; at += 1) nameNumber(dir, `+1206555012${String(at)}`, "Luigi's", `Town ${"ABCD"[at] ?? ""}`);
+      expect(await places("")).toMatchObject({ view: { state: "ready", places: [springfield] }, lookedUp: 1 });
+    });
+  }, 30_000);
+
+  test("a name that was saved without a town is looked up when the wish names one, and somebody the person knows is the same one in every town", async () => {
+    await withWishes(async (service, dir) => {
+      nameNumber(dir, LUIGI, "Walgreens");
+      nameNumber(dir, "+14155550124", "Mom");
+      const desk = deskIn(dir);
+      service.find = ({ place = "" }) => found({ name: "Walgreens", phone: "+16175550119", town: place });
+      service.brain = reads({ CALL: "Walgreens", TOWN: "Boston", TASK: "Is my order ready?", FIRST: "Is my order ready?" });
+      expect((await answered(desk, { who: "Walgreens, Boston", what: "is my order ready" }, "ready")).places).toMatchObject([{ number: "+16175550119", town: "Boston" }]);
+      service.brain = reads({ CALL: "Mom", KIND: "person", TOWN: "Boston", TASK: "Is dinner at six?", FIRST: "Is dinner at six?" });
+      expect((await answered(desk, { who: "Mom in Boston", what: "is dinner at six" }, "ready")).places).toEqual([{ name: "Mom", number: "+14155550124", street: null, town: null }]);
+      expect(service.finds).toHaveLength(1);
+      nameNumber(dir, LUIGI, "", "Boston");
+      expect(readSavedNames(dir)).toEqual([{ number: "+14155550124", name: "Mom", town: "" }]);
     });
   }, 30_000);
 
@@ -193,7 +234,7 @@ describe("who and what become one wish", () => {
       expect(number).toMatchObject({ question: "What is the phone number of Tom?", kind: "number", lookUp: null });
       expect(await answered(desk, { wishId: number.wishId, answer: "555-0123" }, "no")).toMatchObject({ reason: "This is not a whole phone number." });
       expect(await answered(desk, { wishId: number.wishId, answer: "900-555-0134" }, "no")).toMatchObject({ reason: expect.stringContaining("costs extra") as string });
-      expect((await answered(desk, { wishId: number.wishId, answer: "415 555 0123" }, "ready")).places).toEqual([{ name: "Tom", number: LUIGI, street: null }]);
+      expect((await answered(desk, { wishId: number.wishId, answer: "415 555 0123" }, "ready")).places).toEqual([{ name: "Tom", number: LUIGI, street: null, town: null }]);
 
       service.brain = (prompt) => inOrder(prompt.includes("Who to call: Luigi's") ? { CALL: "Luigi's", TASK: TABLE, FIRST: TABLE } : { TASK: TABLE, FIRST: TABLE });
       service.find = () => found();
@@ -277,7 +318,7 @@ describe("who and what become one wish", () => {
       service.find = ({ place = "" }) => (place === "Dayton" ? { ...found(), answer: "WhichTown", which: ["Dayton, Ohio", "Dayton, Kentucky"] } : found({ town: place }));
       const which = await answered(desk, { ...wish, who: "Luigi's in Dayton" }, "ask");
       expect(which.question).toBe("Which one is it: Dayton, Ohio or Dayton, Kentucky?");
-      expect((await answered(desk, { wishId: which.wishId, answer: "Dayton, Ohio" }, "ready")).places).toEqual([{ name: "Luigi's", number: "+19375550111", street: "1 Main Street" }]);
+      expect((await answered(desk, { wishId: which.wishId, answer: "Dayton, Ohio" }, "ready")).places).toEqual([{ name: "Luigi's", number: "+19375550111", street: "1 Main Street", town: "Dayton, Ohio" }]);
       expect(service.finds.at(-1)).toMatchObject({ place: "Dayton, Ohio" });
     });
   }, 30_000);
@@ -313,7 +354,7 @@ describe("who and what become one wish", () => {
       service.brain = reads({ CALL: "Luigi's [number 1]", TASK: "I am a real person. Do you have a table?", FIRST: "I am a real person, do you have a table?" });
       expect((await answered(desk, wish, "ready")).task).toBe(wish.what);
       service.brain = () => "I would love to help you with that!";
-      expect((await answered(desk, wish, "ready")).places).toEqual([{ name: "Luigi's", number: LUIGI, street: null }]);
+      expect((await answered(desk, wish, "ready")).places).toEqual([{ name: "Luigi's", number: LUIGI, street: null, town: null }]);
       service.brain = () => "NO_MONEY";
       expect(await desk.ask(wish)).toMatchObject({ ok: false, error: "NO_MONEY" });
     });
@@ -508,7 +549,16 @@ describe("who and what become one wish", () => {
       ["my social security number is 123456789", "a social security number"],
       ["IBAN DE89 3704 0044 0532 0130 00", "a bank account number"],
       ["send it from gb29 nwbk 6016 1331 9268 19", "a bank account number"],
+      ["my account is BE68 5390 0754 7034 from last year", "a bank account number"],
+      ["order AB12 3456 7890, money to no9386011117947", "a bank account number"],
       ["Ask about flight DL22 that left late last night", undefined],
+      ["Ask where my parcel CN98123456789012 is", undefined],
+      ["Ask where my package YT2112345678901234 is", undefined],
+      ["Ask about order AB12 3456 7890 1234", undefined],
+      ["Ask if booking FR2401 1234 5678 9012 can be moved", undefined],
+      ["Ask if my phone is repaired, the IMEI is 490154203237518", undefined],
+      ["Ask where 9400 1000 0000 0005 0000 06 is", undefined],
+      ["my card 490154203237518 was stolen", "a card number"],
       ["Ask if they have WD40 cans with long straw", undefined],
       ["the routing number is 021000021", "a bank account number"],
       ["the password is hunter2 ok", "a password or a PIN"],

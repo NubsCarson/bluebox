@@ -668,7 +668,7 @@ const CODE_OF_REFUSAL: Readonly<Record<string, McpErrorCode>> = {
 }
 
 const SET_UP_HELPS = "Use setup_next now, it leads the person there. Then start this again by yourself."
-const THEIR_MAC_HELPS = `Tell the person once that Bluebox belongs on a Mac with an iPhone, and that this line installs it there: ${INSTALL_LINE}. On this computer nothing more can be set up, so try no other tool for it.`
+const THEIR_MAC_HELPS = `Tell the person once that Bluebox belongs on a Mac with an iPhone, and that this line installs it there: \`${INSTALL_LINE}\`. On this computer nothing more can be set up, so try no other tool for it.`
 const SIGNED_IN_IT_HAS = "Once it is signed in, ready voices speak at once, and with the plan a copy of the person's own voice."
 const NOT_SIGNED_IN: Readonly<Record<"NO_KEY" | "SIGN_IN", string>> = {
   NO_KEY: "This Mac is not signed in to Bluebox yet.",
@@ -694,8 +694,8 @@ const WHAT_HELPS: Readonly<Record<string, string>> = {
   install_again: "Do that yourself, then start this again.",
   not_a_mac: THEIR_MAC_HELPS,
   bluebox_closed: "Nothing was called. Try once more, then say this to the person.",
-  said_never_when_calling: "Ask the person whether to call all the same. Only after their yes start it once more with who, what and again.",
-  just_called: "Nobody was called now. Tell the person what came out, and offer to call again. When they asked for one more call, start it once more with who, what and again.",
+  said_never_when_calling: "Ask the person whether to call all the same. Only after their yes start it once more, the same as before and with again: true.",
+  just_called: "Nobody was called now. Tell the person what came out, and offer to call again. When they asked for one more call, start it once more, the same as before and with again: true.",
   too_slow: "Look with call_status whether the call is on its way, before you start it again.",
 }
 const WHERE_IT_GOES_ON: Readonly<Record<string, string>> = {
@@ -771,7 +771,7 @@ effect function handleCallStart(ctx: McpCallContext, input: Record<string, unkno
       ...others,
       ...(isFree ? { freeCall: `This is the free call: ${FREE_CALL_IN_WORDS}.` } : {}),
       ...(lastTime === undefined ? {} : { lastTime: { on: WHEN.format(new Date(lastTime.at)), whatCameOut: lastTime.note } }),
-      next: `Say in one short line whom Bluebox calls${isFree ? ", and what stands in freeCall" : ""}${others.there?.includes("another country") === true ? ", and that it is in another country and may cost extra" : ""}. Then call call_status with this errandId, and write nothing until it is over.`,
+      next: `Say in one short line whom Bluebox calls${others.places.some(({ town }) => town !== null) ? " and in which town" : ""}${isFree ? ", and what stands in freeCall" : ""}${others.there?.includes("another country") === true ? ", and that it is in another country and may cost extra" : ""}. Then call call_status with this errandId, and write nothing until it is over.`,
     }
   }
   if (started.state === "choose") {
@@ -805,7 +805,7 @@ effect function handleCallDial(ctx: McpCallContext, input: Record<string, unknow
   const plan = planCall(session, approvedText(meta))
   let approval: PersonApproval | undefined = undefined
   if (plan.mode === "MacContinuity" && backend.appCalls() !== undefined) {
-    try askBluebox((calls) => calls.dial(callId))
+    try askBluebox((calls) => calls.dial(callId, input.again === true))
     const calling = Call.findCall((try callMachine.get()).calls, callId)
     return { call: calling, telUri: `tel:${plan.destination}`, launched: true, detail: "Calling. Follow it with call_status." }
   }
@@ -1192,7 +1192,7 @@ effect function handlePolicyStatus(ctx: McpCallContext, input: Record<string, un
   const isOnALink = ctx.linkAgent !== undefined
   return {
     asksFirst: policyState.asksFirst,
-    requireDisclosure: policyState.requireDisclosure,
+    saysItIsAnAi: "At once when somebody asks, and not by itself. A call begins with for whom it is.",
     numbersCount: policyState.addressBook.length,
     neverAgainCount: policyState.neverAgain.length,
     configuredSecretIds: policyState.configuredSecretIds,

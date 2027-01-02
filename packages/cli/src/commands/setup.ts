@@ -138,7 +138,7 @@ export function openMacSystemSettingsPane(
   if (pane === "reveal-helper") {
     const target = fs.existsSync(appBundle) ? appBundle : resolvePhoneUiBin(dataDir);
     if (!fs.existsSync(target)) {
-      return { ok: false, detail: `BlueboxHelper is not on this Mac. This line brings it: ${INSTALL_LINE}. From the source: bash packages/voice/native/setup-voice-env.sh` };
+      return { ok: false, detail: `BlueboxHelper is not on this Mac. This line brings it: \`${INSTALL_LINE}\`. From the source: bash packages/voice/native/setup-voice-env.sh` };
     }
     spawn("open", ["-R", target], { stdio: "ignore", detached: true }).unref();
     return { ok: true, detail: `Finder shows ${path.basename(target)}. Pull it into the list under Accessibility and switch it on.` };
@@ -216,7 +216,7 @@ async function computeSetupStatus(dataDir: string, voiceClient: VoiceClient): Pr
             status: soundReady ? ("ready" as const) : ("action_needed" as const),
             detail: soundReady
               ? "It is there."
-              : `It is missing. This line brings it: ${INSTALL_LINE}. From the source: bash packages/voice/native/setup-voice-env.sh`,
+              : `It is missing. This line brings it: \`${INSTALL_LINE}\`. From the source: bash packages/voice/native/setup-voice-env.sh`,
           },
         ]
       : []),

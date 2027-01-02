@@ -487,6 +487,8 @@ describe('Bluebox CLI & Unified Daemon (spec/policy/index.md, "Story: Press Go, 
       const policy = parseTool(await sendRpc(3, "tools/call", { name: "policy_status", arguments: {} }));
       expect(policy.isError).toBe(false);
       expect(policy.data.asksFirst).toBe(false);
+      expect(policy.data.saysItIsAnAi).toMatch(/^At once when somebody asks/);
+      expect(policy.data).not.toHaveProperty("requireDisclosure");
 
       const voices = parseTool(await sendRpc(4, "tools/call", { name: "voice_list", arguments: {} }));
       expect(voices.isError).toBe(false);
@@ -1254,6 +1256,14 @@ describe('the server and its voice worker (spec/voice/index.md, "Story: Track da
       expect(takenBack()).toBe("");
       await setupIn({}, "--rebuild-helper");
       expect(takenBack()).toBe("reset Accessibility dev.bluebox.helper\n");
+      fs.rmSync(path.join(dir, ".bluebox/BlueboxHelper.app"), { recursive: true });
+      homeOfTheAccount("/nobody/is/here");
+      await setupIn({});
+      expect(takenBack()).toBe("reset Accessibility dev.bluebox.helper\n");
+      fs.rmSync(path.join(dir, ".bluebox/BlueboxHelper.app"), { recursive: true });
+      homeOfTheAccount(dir);
+      await setupIn({});
+      expect(takenBack()).toBe("reset Accessibility dev.bluebox.helper\n".repeat(2));
 
       const log = path.join(dir, "uv.log");
       const packages = () => new Set(fs.readFileSync(log, "utf8").trim().split("\n").flatMap((line) => line.split(" ").slice(4)));

@@ -65,9 +65,33 @@ function wordsBehind(taken: readonly string[], whole: string): string {
   return whole.split(/\s+/).filter(Boolean).slice(count).join(" ");
 }
 
-async function lookForAnAgent(call: LiveConversation, isOver: () => boolean, tell: (isThere: boolean) => void): Promise<void> {
+function createTurnBook() {
+  let given = "";
+  let taken: readonly string[] = [];
+  return {
+    give: (words: string) => {
+      given = words;
+    },
+    take: (words: string) => {
+      taken = [...taken, words];
+    },
+    hasTaken: () => taken.length > 0,
+    forget: () => {
+      taken = [];
+    },
+    notYetGiven: (words: string): string => (words.startsWith(given) ? words.slice(given.length).trim() : words),
+    notYetTaken: (whole: string): string => {
+      const rest = wordsBehind(taken, whole);
+      taken = [];
+      given = whole;
+      return rest;
+    },
+  };
+}
+
+async function lookForAnAgent(call: LiveConversation, isOver: () => boolean, agent: { isThere: boolean }): Promise<void> {
   while (!isOver() && !call.isOver()) {
-    tell((await Effect.runPromise(call.relayHub.activeAgentCount(call.callId).pipe(Effect.catch(() => Effect.succeed(0))))) > 0);
+    agent.isThere = (await Effect.runPromise(call.relayHub.activeAgentCount(call.callId).pipe(Effect.catch(() => Effect.succeed(0))))) > 0;
     await Effect.runPromise(Effect.sleep(Duration.millis(LOOK_FOR_AN_AGENT_MS)));
   }
 }
@@ -110,6 +134,16 @@ function logOf({ store, ctx, callId }: LiveConversation) {
   };
 }
 
+function timesInTheLog(progress: (text: string) => void, theirQuietMs: () => number) {
+  const { theyWait, take, inWords } = createTurnTimes(() => performance.now());
+  const tell = (what: string) => {
+    take(what);
+    const shown = what === "sounds" ? inWords(theirQuietMs()) : "";
+    if (shown !== "") progress(`[bluebox] ${shown}`);
+  };
+  return { theyWait, tell };
+}
+
 export function holdLiveConversation(call: LiveConversation) {
   const { store, options, callId, first, hosted } = call;
   const { goodbye, recordTurn, speak } = call.speech;
@@ -118,18 +152,15 @@ export function holdLiveConversation(call: LiveConversation) {
   let turn = beginTurn();
   let failure = "";
   let ears: LiveEars | undefined;
-  let isSounding = false;
-  let isHeld = false;
-  let wasThere = false;
-  let isAccepted = false;
-  let taken: readonly string[] = [];
+  let [isHeld, wasThere, isAccepted, hasMetSomebody] = [false, false, false, false];
   let mayBePassedOnSince: number | undefined;
-  let hasAnAgent = false;
-  const times = createTurnTimes(() => performance.now());
   let pickedUpAt: number | undefined;
   let lastWords: string | undefined;
 
   const { progress, note } = logOf(call);
+  const book = createTurnBook();
+  const agent = { isThere: false };
+  const times = timesInTheLog(progress, () => talk.theirQuietMs());
 
   const wordsAfterTrouble = (cause: unknown) =>
     whatToSayAfter(call, cause, isHeld ? "goodbye" : turn.wordsAfter(cause), (why) => {
@@ -148,9 +179,10 @@ export function holdLiveConversation(call: LiveConversation) {
     lineRate: KEEPER_RATE,
     send: call.send,
     isOver: call.isOver,
-    hasAnAgent: () => hasAnAgent,
+    hasAnAgent: () => agent.isThere,
+    earsAreLate: () => line.earsAreLate(),
     askAgent: async (heard, isADraft) =>
-      isADraft && !hasAnAgent ? undefined : askConnectedAgent({ relayHub: call.relayHub, brain: call.brain, callId, heard, objective: taskForAnAgent(first, options.objective) }),
+      isADraft && !agent.isThere ? undefined : askConnectedAgent({ relayHub: call.relayHub, brain: call.brain, callId, heard, objective: taskForAnAgent(first, options.objective) }),
     theySaid: (words) => {
       writeDown("TurnCaller", words);
       turn = beginTurn();
@@ -162,16 +194,10 @@ export function holdLiveConversation(call: LiveConversation) {
     hangUp: () => {
       if (!goodbye.isSaid()) goodbye.say();
     },
-    tell: (what) => {
-      times.take(what);
-      const shown = what === "sounds" ? times.inWords(talk.theirQuietMs()) : "";
-      if (shown !== "") progress(`[bluebox] ${shown}`);
-    },
+    tell: times.tell,
   });
 
-  void lookForAnAgent(call, talk.isOver, (isThere) => {
-    hasAnAgent = isThere;
-  });
+  void lookForAnAgent(call, talk.isOver, agent);
 
   const sayInstead = (words: string) => {
     const mayBeSaid = talk.isOpen();
@@ -202,10 +228,20 @@ export function holdLiveConversation(call: LiveConversation) {
     talk.hold();
   };
 
-  const somebodyIsThere = (heard: string, sayFirst: string) => {
+  const theyBeginAgain = (answerThem: () => void) => {
     isHeld = false;
-    taken = [];
-    talk.somebodyNew(heard, sayFirst);
+    book.forget();
+    answerThem();
+  };
+
+  // spec/call/quick.md, "Story: Answer at once, and only when they are done / A draft may be made early, but only a turn that is over is answered, and only once"
+  const greet = (heard: string) => {
+    book.give(heard);
+    const isTheFirst = !hasMetSomebody;
+    hasMetSomebody ||= heard !== "";
+    if (!talk.isOpen()) talk.open(heard);
+    else if (isTheFirst || heard === "") theyBeginAgain(() => talk.beginAgain(heard, isTheFirst));
+    else theyBeginAgain(() => talk.somebodyNew(heard, sayOnlyWhoItIs(first.callerName).words));
   };
 
   const isTheirAnswer = (words: string): boolean => {
@@ -216,7 +252,7 @@ export function holdLiveConversation(call: LiveConversation) {
   };
 
   const takeLive = (words: string) => {
-    taken = [...taken, words];
+    book.take(words);
     mayBePassedOnSince = passesTheCallOn(words) ? performance.now() : undefined;
     talk.said(words);
   };
@@ -228,22 +264,29 @@ export function holdLiveConversation(call: LiveConversation) {
     };
     ears = open(rate, {
       onBegan: () => {
+        book.give("");
         keeper.onBegan();
         forTheTalk(talk.began);
       },
-      onWords: (words) => forTheTalk(() => talk.words(words), words),
+      onWords: (words) => forTheTalk(() => talk.words(book.notYetGiven(words)), words),
       onDraft: (words) => {
         keeper.onDraft(words);
-        forTheTalk(() => talk.draft(words), words);
+        forTheTalk(() => talk.draft(book.notYetGiven(words)), words);
       },
       onDraftOff: () => {
         keeper.onDraftOff();
         talk.draftOff();
       },
-      onSaid: (words) => {
-        isAccepted = taken.length > 0 && !line.isOld(words);
-        keeper.onSaid(words);
-        if (isTheirAnswer(words)) takeLive(words);
+      onSaid: (whole) => {
+        const words = book.notYetGiven(whole);
+        isAccepted = book.hasTaken() && !line.isOld(whole);
+        const isAnswered = talk.isAnsweredByTheOpening() && hasWords(words) && !line.isOld(whole);
+        keeper.onSaid(whole);
+        if (isAnswered) {
+          writeDown("TurnCaller", words);
+          book.take(words);
+        }
+        if (!isAnswered && hasWords(words) && isTheirAnswer(words)) takeLive(words);
         else talk.nothing();
       },
       onNothing: () => {
@@ -280,10 +323,8 @@ export function holdLiveConversation(call: LiveConversation) {
       if (isPassing(shown) || shown === "On hold") hold();
     },
     note,
-    greet: (heard) => {
-      if (talk.isOpen()) somebodyIsThere(heard, sayOnlyWhoItIs(first.callerName).words);
-      else talk.open(heard);
-    },
+    greet,
+    greetUnheard: () => greet(""),
     introduce: (machineSaid) => {
       wasThere = true;
       if (talk.isOpen()) speak(openingAfter(first, machineSaid));
@@ -292,13 +333,14 @@ export function holdLiveConversation(call: LiveConversation) {
     theyStopped: () => {
       isAccepted = true;
     },
-    heardNothing: () => {
-      taken = [];
+    theyTalkedOverUs: (words) => {
+      if (ears === undefined && !isHeld && talk.isOpen()) takeLive(words);
     },
+    heardNothing: book.forget,
     answer: (heard) => {
-      const rest = wordsBehind(taken, heard);
-      taken = [];
-      if (isHeld) somebodyIsThere(heard, "");
+      const rest = book.notYetTaken(heard);
+      hasMetSomebody = true;
+      if (isHeld) theyBeginAgain(() => talk.somebodyNew(heard, ""));
       else if (rest !== "") talk.said(rest);
     },
     finish: (outcome, words) => {
@@ -324,10 +366,7 @@ export function holdLiveConversation(call: LiveConversation) {
     onFirstSound: () => undefined,
   });
 
-  const readForTheTalk = createLineReader((sound) => {
-    talk.lineSound(sound);
-    if (isSounding) ears?.hear(sound);
-  });
+  const readForTheTalk = createLineReader(talk.lineSound);
 
   return {
     bridge,
@@ -348,8 +387,6 @@ export function holdLiveConversation(call: LiveConversation) {
         progress(`[bluebox] Duplex ready (in=${event.inputSource ?? "tap"}, out=${event.outputDevice ?? options.outputDevice})`);
         return;
       }
-      if (event.type === "sounding") isSounding = true;
-      if (SPEAKING_IS_OVER.has(event.type)) isSounding = false;
       readForTheTalk(event);
       const isLineSound = line.take(event);
       watchTheHold();

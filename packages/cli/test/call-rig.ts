@@ -39,6 +39,7 @@ import { runCliAsTestPerson } from "../src/testing.ts";
 import { withCloud, type FakeCloud } from "./cloud-rig.ts";
 import { pause } from "./harness.ts";
 import { madeSpeech } from "./hold-sounds.ts";
+import { writeProgram } from "./pretend-program.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 export const NUMBER = "+14155550101";
@@ -324,7 +325,7 @@ export const saidToTheEnd = (mac: FakeMac): readonly string[] => {
   return begun.map((line) => JSON.parse(line) as { readonly id?: string; readonly text: string }).filter(({ id = "" }) => id === "" || !cutOff.includes(id)).map(({ text }) => text);
 };
 
-type MacSetting = "bridge-delay" | "own-sound" | "mic-now" | "gone" | "fails-first" | "fails-with-alert" | "alert-shown" | "no-wifi" | "no-calls-from-iphone" | "ring-tone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number" | "unknown-words" | "iphone-in-wifi" | "vpn" | "window-shows" | "contact" | "no-keypad" | "unsure-keypad";
+type MacSetting = "bridge-delay" | "own-sound" | "mic-now" | "gone" | "fails-first" | "fails-with-alert" | "alert-shown" | "no-wifi" | "no-calls-from-iphone" | "ring-tone" | "old-helper" | "call-hidden" | "end-fails" | "blind" | "open-delay" | "doctor-delay" | "helper-delay" | "banner" | "end-delay" | "caller-says" | "silent-line" | "slow-voice" | "ringing" | "no-phone" | "talking" | "another-number" | "unknown-words" | "iphone-in-wifi" | "vpn" | "window-shows" | "contact" | "no-keypad" | "unsure-keypad";
 
 export interface FakeMac {
   readonly dir: string;
@@ -345,7 +346,7 @@ export interface FakeMac {
 
 function writePretendTool(dir: string, file: string, lines: readonly string[]): void {
   const helpers = [`D='${dir}'`, 'log() { echo "$*" >> "$D/events.log"; }', 'nap() { if [ -e "$D/$1" ]; then /bin/sleep "$(/bin/cat "$D/$1")"; fi; }'];
-  fs.writeFileSync(file, ["#!/bin/sh", ...helpers, ...lines, ""].join("\n"), { mode: 0o755 });
+  writeProgram(file, [...helpers, ...lines]);
 }
 
 export function writePretendWifi(dir: string, folder: string): void {

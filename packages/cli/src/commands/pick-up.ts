@@ -31,15 +31,16 @@ export const pickUpCommand = defineCommand({
     const [given = "status"] = positionals;
     const sub = SUBCOMMANDS.find((one) => one === given);
     if (sub === undefined) return { ok: false, exitCode: 2, message: `Unknown pick-up subcommand "${given}". Expected status, on, off, take or messages.` };
-    const [{ resolveDataDir, withBlueboxStore }, { wishInWords }, { keepPickingUp, whyThisMacCannotPickUp }, { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, talkedToday, waitInTheBackground }] = await Promise.all([
+    const [{ resolveDataDir, withBlueboxStore }, { wishInWords }, { keepPickingUp, whyThisMacCannotPickUp }, { ringsToday }, { goOnWaiting, howItStands, listTaken, switchOff, switchOn, takeOver, talkedToday, waitInTheBackground }] = await Promise.all([
       import("../context.ts"),
       import("../pick-up/wish.ts"),
       import("../pick-up/desk.ts"),
+      import("../pick-up/rings.ts"),
       import("../pick-up/switch.ts"),
     ]);
     const dataDir = resolveDataDir(flags["data-dir"], ctx.cwd);
 
-    const inWords = async (wish: PickUpWish) => wishInWords(wish, Date.now(), await withBlueboxStore(dataDir, talkedToday));
+    const inWords = async (wish: PickUpWish) => wishInWords(wish, Date.now(), await withBlueboxStore(dataDir, talkedToday), ringsToday(dataDir, Date.now()).length);
 
     const watch = () =>
       withBlueboxStore(dataDir, async (store): Promise<CommandResult> => {

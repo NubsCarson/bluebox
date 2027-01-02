@@ -14,6 +14,7 @@ export interface LiveAsk {
   readonly hello: string;
   readonly history: readonly TalkTurn[];
   readonly brokenOff: BrokenOff | undefined;
+  readonly turn: TheirTurn;
   readonly isADraft: boolean;
   readonly say: (sentence: string) => void;
   readonly isDropped: () => boolean;
@@ -49,7 +50,7 @@ export interface AnswerHost {
 }
 
 export interface AnswerMaker {
-  readonly begin: (ask: Pick<LiveAsk, "hello" | "history" | "brokenOff">, unanswered: readonly string[], guess: string | undefined) => Answer;
+  readonly begin: (ask: Pick<LiveAsk, "hello" | "history" | "brokenOff"> & { readonly wasAskedForTheRest: boolean }, unanswered: readonly string[], guess: string | undefined) => Answer;
   readonly excuse: (words: string) => Answer;
   readonly finish: (mine: Answer, thought: Thought) => void;
 }
@@ -61,8 +62,8 @@ export function saidTwice(history: readonly TalkTurn[], theySay: string): string
   return isTheSameAgain ? last : "";
 }
 
-export function theirTurn(words: string, history: readonly TalkTurn[]): TheirTurn {
-  return QuickRules.askedAgain(whatTheySaid(words), saidTwice(history, words) !== "");
+export function theirTurn(words: string, history: readonly TalkTurn[], wasAskedForTheRest: boolean): TheirTurn {
+  return QuickRules.brokeOffAgain(QuickRules.askedAgain(whatTheySaid(words), saidTwice(history, words) !== ""), wasAskedForTheRest);
 }
 
 export function forget(gone: Answer): void {
@@ -74,8 +75,8 @@ export function forget(gone: Answer): void {
 export function createAnswerMaker(host: AnswerHost): AnswerMaker {
   const { lines } = host;
 
-  const make = (heard: readonly string[], history: readonly TalkTurn[], guess: string | undefined, brokenOff?: BrokenOff): Answer => ({
-    turn: theirTurn(heard.at(-1) ?? "", history),
+  const make = (heard: readonly string[], turn: TheirTurn, guess: string | undefined, brokenOff?: BrokenOff): Answer => ({
+    turn,
     heard,
     brokenOff,
     brain: new AbortController(),
@@ -109,6 +110,7 @@ export function createAnswerMaker(host: AnswerHost): AnswerMaker {
     const whole = mine.speeches.map(({ words }) => words).join(" ");
     mine.endCall = QuickRules.hangsUp(mine.turn, wantsToEnd || saysBye(whole), endsWithAQuestion(whole));
     if (mine.endCall && !saysBye(whole)) add(mine, lines.goodbye);
+    if (QuickRules.asksForTheRest(mine.turn, endsWithAQuestion(whole))) add(mine, lines.sayAgain);
     if (mine.speeches.length === 0 && !mayBeQuiet) add(mine, mine.leftOutAGoodbye ? lines.isItSettled : mine.brokenOff?.rest || lines.sayAgain);
     mine.isMade = true;
     host.onMade(mine);
@@ -116,14 +118,16 @@ export function createAnswerMaker(host: AnswerHost): AnswerMaker {
 
   return {
     finish,
-    begin: ({ hello, history, brokenOff }, unanswered, guess) => {
+    begin: ({ hello, history, brokenOff, wasAskedForTheRest }, unanswered, guess) => {
       const heard = [...unanswered, ...(guess === undefined ? [] : [guess])];
-      const mine = make(heard, history, guess, brokenOff);
+      const turn = theirTurn(heard.at(-1) ?? "", history, wasAskedForTheRest);
+      const mine = make(heard, turn, guess, brokenOff);
       const made = host.think({
         heard: heard.join(" "),
         hello,
         history,
         brokenOff,
+        turn,
         isADraft: guess !== undefined,
         say: (sentence) => addSentence(mine, sentence),
         isDropped: () => mine.isDropped,
@@ -140,7 +144,7 @@ export function createAnswerMaker(host: AnswerHost): AnswerMaker {
       return mine;
     },
     excuse: (words) => {
-      const mine = make([], [], undefined);
+      const mine = make([], "TheyTellSomething", undefined);
       mine.speeches.push(makeSpeech("answer", words, mine));
       mine.isMade = true;
       return mine;

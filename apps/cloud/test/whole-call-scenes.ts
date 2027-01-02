@@ -151,6 +151,11 @@ export const SCENES = {
   },
 } as const satisfies Readonly<Record<string, Scene>>;
 
+// spec/call/quick.md, "Story: Answer at once, and only when they are done / A draft may be made early, but only a turn that is over is answered, and only once"
+export function isOnlyADraft(words: string, askedLater: readonly string[]): boolean {
+  return askedLater.some((later) => later.length > words.length && later.startsWith(words));
+}
+
 export function thinkLike({ reading, answers, note }: Scene, unknown: (asked: string) => void): (messages: Messages) => string {
   return (messages) => {
     const told = messages.filter(({ role }) => role !== "user").map(({ content }) => content).join("\n");

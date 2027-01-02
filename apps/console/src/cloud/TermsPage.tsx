@@ -1,6 +1,6 @@
 // spec/cloud/money.md, "Story: Pay first, then use"; spec/cloud/voices.md, "Story: Speak with my own copied voice"
 import { Links, Plans } from "@bluebox/core";
-import { Draft } from "./Draft.tsx";
+import { Draft, WhoWeAre } from "./Draft.tsx";
 import { aboutCallMinutes } from "../calls/minutes.ts";
 import { DAY_LIMITS, aboutMinutes, counted, dollars, priceOf } from "./words.ts";
 
@@ -8,7 +8,7 @@ const MONEY = Plans.creditMicros("Bluebox");
 
 export default function TermsPage() {
   return (
-    <Draft title="Terms for the hosted service" openPlaces={5}>
+    <Draft title="Terms for the hosted service" openPlaces={0}>
       <h2>What this covers</h2>
       <p>
         The service we host on this website, and what the Bluebox program on your computer does with your key: speaking, listening and answering. The program itself is
@@ -16,8 +16,8 @@ export default function TermsPage() {
       </p>
       <p>
         We do not do all of the work ourselves. Cartesia speaks, and listens in a call. Cerebras or Cloudflare thinks of the answers. Cloudflare listens when you read
-        your sentence for a copy, writes down sound that you send as a file, and listens in a call when Cartesia cannot. [Which of their rules also bind you: to be
-        written by a lawyer.]
+        your sentence for a copy, writes down sound that you send as a file, and listens in a call when Cartesia cannot. What their usage rules forbid is forbidden
+        here, too.
       </p>
 
       <h2>Your voice</h2>
@@ -27,7 +27,10 @@ export default function TermsPage() {
         <li>Your voice stays yours. You let us use it for one thing: to say what you, or a program with your key, ask it to say.</li>
         <li>Nobody else can use it through your account, as long as you keep your sign-in and your keys to yourself.</li>
         <li>You can delete it at any time. After that we cannot bring it back.</li>
-        <li>[Consent for voice as biometric data: to be written by a lawyer.]</li>
+        <li>
+          With that sentence you also agree that we and Cartesia make a copy of your voice, keep it, and use it to speak for you. In some places the law calls a copy
+          like this biometric data. The privacy page says how long it is kept. You can take your yes back by deleting the voice.
+        </li>
       </ul>
 
       <h2>Paying</h2>
@@ -59,8 +62,8 @@ export default function TermsPage() {
           already being made are charged, too. In a call, an answer that had begun is charged.
         </li>
         <li>
-          Within 7 days after your first payment you get back what you did not use. Write to us for that. [The exact words, and the rights of people in other
-          countries: to be written by a lawyer.]
+          Within 7 days after your first payment you get back what you did not use. Write to us for that, and it goes back to the card you paid with. Rights
+          that the law where you live gives you stay as they are.
         </li>
       </ul>
 
@@ -96,9 +99,12 @@ export default function TermsPage() {
         <li>We can stop the service, or put one account on hold, to prevent harm or a loss.</li>
       </ul>
 
-      <h2>Who we are</h2>
-      <p>[Legal name, address and support email: to be filled in before opening.]</p>
-      <p>[Which law applies, and limits on what we owe you: to be written by a lawyer.]</p>
+      <WhoWeAre />
+      <p>The law of California applies to these terms.</p>
+      <p>
+        As far as the law allows, the most we owe you is what you paid us in the twelve months before, and we do not pay for harm that followed only indirectly. Where
+        the law does not allow such a limit, it does not count.
+      </p>
     </Draft>
   );
 }
