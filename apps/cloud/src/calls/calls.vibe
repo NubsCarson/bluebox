@@ -269,9 +269,30 @@ effect function handleInboundWebhook(asked: Asked): Response!Refused {
       try settleCarrierStatus(asked, kind, rawBody, contentType, "")
       return json(200, { ok: true })
     }
+    if ((event.eventType === "streaming.stopped" || event.eventType === "streaming.failed") && event.carrierCallId !== "") {
+      const stillLive = try one<{ readonly id: string }>(
+        asked.env.DB,
+        "SELECT id FROM cloud_calls WHERE carrier_call_id = ? AND status IN ('starting', 'ringing', 'talking') LIMIT 1",
+        event.carrierCallId,
+      )
+      if (stillLive !== null) {
+        carrier.hangUp(asked.env, event.carrierCallId) catch () => undefined
+      }
+      return json(200, { ok: true })
+    }
     if (event.eventType === "call.initiated") {
       if (event.direction !== "" && event.direction !== "incoming") {
         return json(200, { ok: true })
+      }
+      if (event.carrierCallId !== "") {
+        const duplicate = try one<{ readonly id: string }>(
+          asked.env.DB,
+          "SELECT id FROM cloud_calls WHERE carrier_call_id = ? LIMIT 1",
+          event.carrierCallId,
+        )
+        if (duplicate !== null) {
+          return json(200, { ok: true })
+        }
       }
       const accepted =
         (effect {
@@ -283,7 +304,14 @@ effect function handleInboundWebhook(asked: Asked): Response!Refused {
         }) catch () => null
       if (accepted === null) {
         if (event.carrierCallId !== "") {
-          rejectTelnyxCallControl(asked.env, event.carrierCallId) catch () => undefined
+          const racedDuplicate = try one<{ readonly id: string }>(
+            asked.env.DB,
+            "SELECT id FROM cloud_calls WHERE carrier_call_id = ? LIMIT 1",
+            event.carrierCallId,
+          )
+          if (racedDuplicate === null) {
+            rejectTelnyxCallControl(asked.env, event.carrierCallId) catch () => undefined
+          }
         }
         return json(200, { ok: true })
       }

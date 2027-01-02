@@ -142,6 +142,7 @@ export class CallRoom extends DurableObject<Env> {
   #quietBytes = 0
   #deafTurns = 0
   #broke = false
+  #hungUpCarrier = false
   #startedTalkingAt = 0
   #deadlineMs = 0
   readonly #unproven = new Map<RoomSocket, number>()
@@ -226,7 +227,7 @@ export class CallRoom extends DurableObject<Env> {
     this.#unproven.delete(socket)
     if (socket === this.#line) {
       this.#leave()
-      this.#enqueue(this.#finishCleanClose())
+      this.#enqueue(this.#hangUp())
     }
   }
 
@@ -534,13 +535,14 @@ export class CallRoom extends DurableObject<Env> {
 
   effect #hangUp(): void!! {
     this.#ending = true
-    const live = this.#live
-    if (live !== undefined && live.carrierCallId !== "") {
-      carrierByKind(live.carrier).hangUp(this.env, live.carrierCallId) catch () => undefined
-    }
-    this.#leave()
     if (!this.#broke) {
       try this.#finishCleanClose()
     }
+    const live = this.#live
+    if (live !== undefined && live.carrierCallId !== "" && !this.#hungUpCarrier) {
+      this.#hungUpCarrier = true
+      carrierByKind(live.carrier).hangUp(this.env, live.carrierCallId) catch () => undefined
+    }
+    this.#leave()
   }
 }

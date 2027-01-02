@@ -345,10 +345,29 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     const answeredCmd = carrier.answeredTelnyxCalls.find((c) => c.carrierCallId === "v3:in-cc-1");
     expect(answeredCmd).toBeDefined();
     expect(answeredCmd?.streamTrack).toBe("both_tracks");
+    expect(answeredCmd?.streamCodec).toBe("PCMU");
     expect(answeredCmd?.streamBidirectionalMode).toBe("rtp");
     expect(answeredCmd?.streamBidirectionalCodec).toBe("PCMU");
+    expect(answeredCmd?.enableReconnect).toBe(false);
+    expect(answeredCmd?.commandId).toMatch(/^answer:call_/);
     expect(answeredCmd?.streamUrl).toMatch(/^ws:\/\/.+\/carrier\/stream\/call_/);
     expect(answeredCmd?.clientState).not.toBe("");
+
+    const summaryAfterFirstInit = await run(getAccountCallSummary(cloud.env.DB, "acc_tnx_in"));
+    const duplicateInit = await postSigned({
+      data: {
+        event_type: "call.initiated",
+        payload: { direction: "incoming", from: "+14155557202", to: did.e164, call_control_id: "v3:in-cc-1" },
+      },
+    });
+    expect(duplicateInit.status).toBe(200);
+    const dupRowCount = await cloud.env.DB.prepare("SELECT COUNT(*) AS cnt FROM cloud_calls WHERE carrier_call_id = ?")
+      .bind("v3:in-cc-1")
+      .first<{ readonly cnt: number }>();
+    expect(dupRowCount?.cnt).toBe(1);
+    expect((await run(getAccountCallSummary(cloud.env.DB, "acc_tnx_in"))).reservedMicros).toBe(summaryAfterFirstInit.reservedMicros);
+    expect(carrier.answeredTelnyxCalls.filter((c) => c.carrierCallId === "v3:in-cc-1")).toHaveLength(1);
+    expect(carrier.rejectedTelnyxCalls.filter((c) => c.carrierCallId === "v3:in-cc-1")).toHaveLength(0);
 
     const secondWhileBusy = await postSigned({
       data: {
@@ -382,6 +401,15 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     const preStreamCmd = carrier.answeredTelnyxCalls.find((c) => c.carrierCallId === "v3:in-prestream-1");
     expect(preStreamCmd).toBeDefined();
     const preStreamId = preStreamCmd?.streamUrl.split("/").at(-1) ?? "";
+
+    const streamFailed = await postSigned({
+      data: {
+        event_type: "streaming.failed",
+        payload: { call_control_id: "v3:in-prestream-1" },
+      },
+    });
+    expect(streamFailed.status).toBe(200);
+    expect(carrier.hungUp.filter((h) => h.carrier === "telnyx" && h.carrierCallId === "v3:in-prestream-1")).toHaveLength(1);
 
     const preStreamHangup = await postSigned({
       data: {
@@ -428,6 +456,10 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
     expect(carrier.released.some((r) => r.carrierNumberId === delayedProv?.carrierNumberId)).toBe(false);
 
     carrier.setTelnyxOrderStatus(delayedProv?.orderId ?? "", "success");
+    carrier.delayNextTelnyxNumberLookup(1);
+    await expect(run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 28))).rejects.toThrow();
+    expect(carrier.released.some((r) => r.carrierNumberId === delayedProv?.carrierNumberId)).toBe(false);
+
     await run(releaseAccountNumber(cloud.env, "acc_tnx_rel", delayed.id, NOW + 30));
     expect(carrier.released).toContainEqual({ carrier: "telnyx", carrierNumberId: delayedProv?.carrierNumberId ?? "" });
 
@@ -438,6 +470,73 @@ describe("Real Telnyx Call Control & Twilio Area-Code Fallback Protocol", () => 
       .run();
     await run(releaseAccountNumber(cloud.env, "acc_tnx_rel", legacy.id, NOW + 50));
     expect(carrier.released).toContainEqual({ carrier: "telnyx", carrierNumberId: legacyProv?.carrierNumberId ?? "" });
+
+    const e164Stored = await run(provisionDedicatedNumber(cloud.env, "acc_tnx_rel", { carrier: "telnyx", areaCode: "415" }, NOW + 60));
+    await cloud.env.DB.prepare("UPDATE cloud_phone_numbers SET carrier_number_id = ? WHERE id = ?")
+      .bind(e164Stored.e164, e164Stored.id)
+      .run();
+    carrier.delayNextTelnyxNumberLookup(1);
+    await expect(run(releaseAccountNumber(cloud.env, "acc_tnx_rel", e164Stored.id, NOW + 65))).rejects.toThrow();
+    await run(releaseAccountNumber(cloud.env, "acc_tnx_rel", e164Stored.id, NOW + 70));
+    const e164Prov = carrier.provisioned.find((p) => p.e164 === e164Stored.e164);
+    expect(carrier.released).toContainEqual({ carrier: "telnyx", carrierNumberId: e164Prov?.carrierNumberId ?? "" });
+  }, 30_000);
+
+  test("hangs up at Telnyx exactly once when WebSocket drops abnormally (code 1006)", async () => {
+    await fundAccount("acc_tnx_drop", "tnx-drop@example.com");
+    const did = await run(provisionDedicatedNumber(cloud.env, "acc_tnx_drop", { carrier: "telnyx", areaCode: "415" }, NOW));
+    const started = await run(
+      startOutboundCall(
+        cloud.env,
+        { accountId: "acc_tnx_drop", email: "tnx-drop@example.com" },
+        { to: "+14155557300", from: did.e164, callerName: "Sam", task: "Check hours", maxSeconds: 120 },
+        NOW,
+      ),
+    );
+    const placed = carrier.placedCalls.find((c) => c.carrierCallId === started.carrierCallId);
+    const placedPayload = JSON.parse(placed?.rawBody ?? "{}") as { readonly client_state?: string; readonly stream_codec?: string };
+    expect(placedPayload.stream_codec).toBe("PCMU");
+    const wsUrl = `${cloud.address.replace(/^http/i, "ws")}/carrier/stream/${started.callId}`;
+
+    const dropCode = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      let mediaFrames = 0;
+      let dropped = false;
+      ws.on("error", reject);
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify({
+            event: "start",
+            stream_id: `str-drop-${started.callId}`,
+            call_control_id: started.carrierCallId,
+            client_state: placedPayload.client_state ?? "",
+          }),
+        );
+      });
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(wsMessageText(raw)) as { readonly event?: string };
+        if (msg.event === "media") {
+          mediaFrames += 1;
+          if (!dropped && mediaFrames >= 2) {
+            dropped = true;
+            ws.terminate();
+          }
+        }
+      });
+      ws.on("close", (code) => resolve(code));
+    });
+    expect(dropCode).toBe(1006);
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const hangups = carrier.hungUp.filter((h) => h.carrier === "telnyx" && h.carrierCallId === started.carrierCallId);
+      const row = await run(getCloudCall(cloud.env.DB, "acc_tnx_drop", started.callId));
+      if (hangups.length >= 1 && row?.status === "done") break;
+      await Effect.runPromise(Effect.sleep(Duration.millis(50)));
+    }
+    expect(carrier.hungUp.filter((h) => h.carrier === "telnyx" && h.carrierCallId === started.carrierCallId)).toHaveLength(1);
+    const settled = await run(getCloudCall(cloud.env.DB, "acc_tnx_drop", started.callId));
+    expect(settled?.status).toBe("done");
+    expect((await run(getAccountCallSummary(cloud.env.DB, "acc_tnx_drop"))).activeOutbound).toBe(0);
   }, 30_000);
 
   test("falls back to any available US local number when requested area code (e.g. 415) has zero inventory on Twilio or Telnyx", async () => {

@@ -220,7 +220,11 @@ function firstTelnyxPhoneNumberId(bytes: Uint8Array): string {
 }
 
 effect function lookupTelnyxPhoneNumberId(env: Env, e164: string): string!Refused {
-  const query = new URLSearchParams({ "filter[phone_number]": e164, "page[size]": "1" })
+  const digits = e164.replace(/\D/g, "")
+  if (digits === "") {
+    return ""
+  }
+  const query = new URLSearchParams({ "filter[phone_number]": digits, "page[size]": "1" })
   const answer = try askTelnyx(env, `/v2/phone_numbers?${query.toString()}`, "GET")
   if (answer.status === 404) {
     return ""
@@ -243,8 +247,11 @@ export effect function answerTelnyxCallControl(
   const answer = try askTelnyx(env, `/v2/calls/${encodePathSegment(params.carrierCallId)}/actions/answer`, "POST", {
     stream_url: params.streamUrl,
     stream_track: "both_tracks",
+    stream_codec: "PCMU",
     stream_bidirectional_mode: "rtp",
     stream_bidirectional_codec: "PCMU",
+    enable_reconnect: false,
+    command_id: `answer:${params.callId}`,
     client_state: encodeClientState(params.callId, params.secret),
   })
   if (answer.status >= 300) {
@@ -277,11 +284,12 @@ export const telnyxCarrier: Carrier = {
       from: params.from,
       stream_url: params.streamUrl,
       stream_track: "both_tracks",
+      stream_codec: "PCMU",
       stream_bidirectional_mode: "rtp",
       stream_bidirectional_codec: "PCMU",
       webhook_url: params.statusWebhookUrl,
       timeout_secs: params.ringSeconds ?? DEFAULT_RING_SECONDS,
-      time_limit_secs: params.maxSeconds,
+      time_limit_secs: Math.max(60, params.maxSeconds),
       client_state: encodeClientState(params.callId, params.secret),
     })
     if (answer.status >= 300) {
@@ -363,7 +371,7 @@ export const telnyxCarrier: Carrier = {
     if (targetId.startsWith("+")) {
       const lookedUp = try lookupTelnyxPhoneNumberId(env, targetId)
       if (lookedUp === "") {
-        return
+        throw new Refused({ code: "PROVIDER_FAILED" })
       }
       targetId = lookedUp
     }
@@ -388,11 +396,11 @@ export const telnyxCarrier: Carrier = {
       const firstNum = orderedNums[0] as Readonly<Record<string, unknown>> | undefined
       const orderedE164 = typeof firstNum?.phone_number === "string" ? firstNum.phone_number : ""
       if (orderedE164 === "") {
-        return
+        throw new Refused({ code: "PROVIDER_FAILED" })
       }
       const resolvedId = try lookupTelnyxPhoneNumberId(env, orderedE164)
       if (resolvedId === "") {
-        return
+        throw new Refused({ code: "PROVIDER_FAILED" })
       }
       const retry = try askTelnyx(env, `/v2/phone_numbers/${encodePathSegment(resolvedId)}`, "DELETE")
       if (retry.status >= 300 && retry.status !== 404) {

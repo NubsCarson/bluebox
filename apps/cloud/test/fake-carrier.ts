@@ -30,8 +30,11 @@ export interface AnsweredTelnyxCall {
   readonly carrierCallId: string;
   readonly streamUrl: string;
   readonly streamTrack: string;
+  readonly streamCodec: string;
   readonly streamBidirectionalMode: string;
   readonly streamBidirectionalCodec: string;
+  readonly enableReconnect?: boolean;
+  readonly commandId: string;
   readonly clientState: string;
 }
 
@@ -169,8 +172,11 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
         carrierCallId: decodeURIComponent(answerMatch[1]),
         streamUrl: asStr(payload.stream_url),
         streamTrack: asStr(payload.stream_track),
+        streamCodec: asStr(payload.stream_codec),
         streamBidirectionalMode: asStr(payload.stream_bidirectional_mode),
         streamBidirectionalCodec: asStr(payload.stream_bidirectional_codec),
+        ...(typeof payload.enable_reconnect === "boolean" ? { enableReconnect: payload.enable_reconnect } : {}),
+        commandId: asStr(payload.command_id),
         clientState: asStr(payload.client_state),
       });
       return { body: JSON.stringify({ data: { result: "ok" } }) };
@@ -246,8 +252,11 @@ export async function startFakeCarrier(): Promise<FakeCarrierServer> {
         return { body: JSON.stringify({ data: [] }) };
       }
       const wanted = url.searchParams.get("filter[phone_number]");
+      if (wanted !== null && /\D/.test(wanted)) {
+        return { body: JSON.stringify({ data: [] }) };
+      }
       const matches = provisioned
-        .filter((p) => p.carrier === "telnyx" && (wanted === null || p.e164 === wanted))
+        .filter((p) => p.carrier === "telnyx" && (wanted === null || p.e164.replace(/\D/g, "") === wanted))
         .map((p) => ({ id: p.carrierNumberId, phone_number: p.e164, status: "active" }));
       return { body: JSON.stringify({ data: matches }) };
     }
